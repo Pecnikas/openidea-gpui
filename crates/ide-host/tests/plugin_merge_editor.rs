@@ -68,7 +68,7 @@ struct Fixture {
 impl Fixture {
     async fn new(consent: Consent, trusted: bool) -> Self {
         let tmp = tempfile::tempdir().unwrap();
-        let base = ide_core::canonicalize(tmp.path()).unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
         let root = base.join("project");
         conflicted_repo(&root);
         let outside = base.join("outside.txt");

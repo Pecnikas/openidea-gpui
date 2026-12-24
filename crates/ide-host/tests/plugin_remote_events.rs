@@ -1,7 +1,7 @@
 //! Remote protocol coverage for API 1.26: `problems-changed-paths` crosses the
 //! desktop/server RPC, including version skew between a legacy frontend and a
 //! path-subscribed plugin.
-use crate::common;
+mod common;
 
 use ide_core::ipc_path::to_ipc;
 use ide_host::plugins::remote_host::{PackageSyncReport, RemotePlugins, SYNC_PACKAGES};

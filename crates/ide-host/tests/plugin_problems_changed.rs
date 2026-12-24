@@ -1,6 +1,6 @@
 //! API 1.26 `problems-changed-paths`: capability/API gating, path filtering,
 //! bounded payloads, and version skew with the legacy `problems-changed` event.
-use crate::common;
+mod common;
 
 use ide_core::error::ErrorKind;
 use ide_core::ipc_path::to_ipc;
@@ -25,7 +25,7 @@ fn limits() -> Limits {
 }
 
 fn setup(tmp: &Path, plugins: &str) -> (Arc<Host>, Arc<PluginHost>, PathBuf) {
-    let root = ide_core::canonicalize(tmp).unwrap().join("project");
+    let root = dunce::canonicalize(tmp).unwrap().join("project");
     std::fs::create_dir_all(root.join("src")).unwrap();
     let host = Arc::new(Host::new(HostConfig { local_data_dir: tmp.join("local"), ..common::host_config(tmp) }));
     host.open_project("main", &root).unwrap();
@@ -82,7 +82,7 @@ async fn deliver(plugins: &Arc<PluginHost>, inv: Invocation) -> String {
 #[tokio::test(flavor = "multi_thread")]
 async fn problems_changed_paths_require_events_and_advertise_legacy() {
     let tmp = tempfile::tempdir().unwrap();
-    let root = ide_core::canonicalize(tmp.path()).unwrap().join("project");
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();
     let host =
         Arc::new(Host::new(HostConfig { local_data_dir: tmp.path().join("local"), ..common::host_config(tmp.path()) }));
@@ -170,7 +170,7 @@ async fn problems_changed_paths_deliver_typed_payloads_and_fall_back_to_full() {
     assert!(!one.contains("beta"), "{one}");
 
     // A path outside the window's project downgrades the event to a full refresh.
-    let outside = to_ipc(&ide_core::canonicalize(tmp.path()).unwrap().join("outside.txt"));
+    let outside = to_ipc(&dunce::canonicalize(tmp.path()).unwrap().join("outside.txt"));
     plugins.post_events(
         Some("main"),
         vec![WorkbenchEvent::ProblemsChangedPaths(ProblemsChangedPathsEvent { paths: vec![outside], full: false })],
