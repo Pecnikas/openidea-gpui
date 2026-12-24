@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{AppContext as _, ClipboardItem, Entity, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
+use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
