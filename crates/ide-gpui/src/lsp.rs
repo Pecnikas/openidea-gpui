@@ -1470,8 +1470,8 @@ impl Provider {
     }
 
     /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
-    /// symbol, a route's controller action. The target and the byte range of the name it was asked on.
-    fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Location, Range<usize>)> {
+    /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
+    fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Vec<Location>, Range<usize>)> {
         let source = text.to_string();
         let routes = crate::rails::is_routes(path).is_some();
         let reference = crate::rails::reference_at(&source, offset, routes)?;
@@ -1480,13 +1480,18 @@ impl Provider {
                 *from..*to
             }
         };
-        let (target, line, _) = crate::rails::declaration(path, &source, &reference)?;
-        let col = std::fs::read_to_string(&target)
-            .ok()
-            .and_then(|t| t.lines().nth(line as usize).map(|l| (l.len() - l.trim_start().len()) as u32))
-            .unwrap_or(0);
-        let at = Pos { line, col };
-        Some((Location { path: target.into(), range: ide_core::Range { start: at, end: at }, uri: None }, origin))
+        let locations: Vec<Location> = crate::rails::declarations(path, &source, &reference)
+            .into_iter()
+            .map(|(target, line, _)| {
+                let col = std::fs::read_to_string(&target)
+                    .ok()
+                    .and_then(|t| t.lines().nth(line as usize).map(|l| (l.len() - l.trim_start().len()) as u32))
+                    .unwrap_or(0);
+                let at = Pos { line, col };
+                Location { path: target.into(), range: ide_core::Range { start: at, end: at }, uri: None }
+            })
+            .collect();
+        (!locations.is_empty()).then_some((locations, origin))
     }
 }
 
@@ -1523,22 +1528,26 @@ impl DefinitionProvider for Provider {
                     return Ok(Vec::new());
                 }
                 guard.finish();
-                if let Some((location, origin)) = found
-                    && let Some(target_uri) = uri_of(&location.path)
-                {
+                if let Some((locations, origin)) = found {
                     let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
-                    let range = lsp_types::Range::new(to_lsp(location.range.start), to_lsp(location.range.end));
                     let origin = lsp_types::Range::new(
                         text.offset_to_position(origin.start),
                         text.offset_to_position(origin.end),
                     );
-                    *provider.definitions.borrow_mut() = vec![location];
-                    return Ok(vec![lsp_types::LocationLink {
-                        origin_selection_range: Some(origin),
-                        target_uri,
-                        target_range: range,
-                        target_selection_range: range,
-                    }]);
+                    let links = locations
+                        .iter()
+                        .filter_map(|location| {
+                            let range = lsp_types::Range::new(to_lsp(location.range.start), to_lsp(location.range.end));
+                            Some(lsp_types::LocationLink {
+                                origin_selection_range: Some(origin),
+                                target_uri: uri_of(&location.path)?,
+                                target_range: range,
+                                target_selection_range: range,
+                            })
+                        })
+                        .collect();
+                    *provider.definitions.borrow_mut() = locations;
+                    return Ok(links);
                 }
                 cx.update(|cx| provider.server_definitions(&text, offset, cx)).await
             });

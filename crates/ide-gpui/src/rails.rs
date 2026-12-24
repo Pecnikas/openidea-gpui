@@ -3,6 +3,7 @@
 //! symbols of callbacks (`before_action :load_user`) and on the controller actions of `config/routes.rb`.
 
 use regex::Regex;
+use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -44,39 +45,48 @@ enum RailsFile {
     Model { root: String, model: String },
 }
 
-const IRREGULAR: [(&str, &str); 4] = [("person", "people"), ("man", "men"), ("woman", "women"), ("child", "children")];
+/// ActiveSupport's default plural rules, first match wins.
+static PLURALS: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
+    [
+        (r"\b(equipment|information|rice|money|species|series|fish|sheep|jeans|police)$", "${1}"),
+        (r"(p)(?:erson|eople)$", "${1}eople"),
+        (r"(m)[ae]n$", "${1}en"),
+        (r"(child)(?:ren)?$", "${1}ren"),
+        (r"(quiz)$", "${1}zes"),
+        (r"^(ox)(?:en)?$", "${1}en"),
+        (r"^([ml])(?:ouse|ice)$", "${1}ice"),
+        (r"(matr|vert|ind)(?:ix|ex)$", "${1}ices"),
+        (r"(x|ch|ss|sh)$", "${1}es"),
+        (r"([^aeiouy]|qu)y$", "${1}ies"),
+        (r"([^f])fe$", "${1}ves"),
+        (r"([lr])f$", "${1}ves"),
+        (r"sis$", "ses"),
+        (r"([ti])(?:um|a)$", "${1}a"),
+        (r"(buffal|tomat)o$", "${1}oes"),
+        (r"(bus|alias|status)$", "${1}es"),
+        (r"(octop|vir)(?:us|i)$", "${1}i"),
+        (r"^(ax|test)is$", "${1}es"),
+        (r"s?$", "s"),
+    ]
+    .map(|(rule, plural)| (Regex::new(rule).unwrap(), plural))
+    .into()
+});
 
-fn consonant_y(word: &str, suffix_len: usize) -> bool {
-    word.len() > suffix_len && word[..word.len() - suffix_len].chars().last().is_some_and(|c| !"aeiou".contains(c))
-}
-
-pub fn pluralize(word: &str) -> String {
-    if let Some((_, plural)) = IRREGULAR.iter().find(|(s, _)| *s == word) {
-        return (*plural).to_owned();
+/// The plurals a Rails app may use for `word`: ActiveSupport's default, then the regular one, which apps configure
+/// where the default is odd (`human` → `humen`, `index` → `indices`).
+pub fn plurals(word: &str) -> Vec<String> {
+    let rails = PLURALS.iter().find(|(rule, _)| rule.is_match(word)).map(|(rule, plural)| rule.replace(word, *plural));
+    let consonant_y = word.strip_suffix('y').filter(|w| w.chars().last().is_some_and(|c| !"aeiou".contains(c)));
+    let regular = match consonant_y {
+        Some(stem) => format!("{stem}ies"),
+        None if ["s", "x", "z", "ch", "sh"].iter().any(|s| word.ends_with(s)) => format!("{word}es"),
+        None => format!("{word}s"),
+    };
+    let mut all = vec![rails.map_or_else(|| regular.clone(), Cow::into_owned)];
+    if all[0] != regular {
+        all.push(regular);
     }
-    if word.ends_with('y') && consonant_y(word, 1) {
-        return format!("{}ies", &word[..word.len() - 1]);
-    }
-    if ["s", "x", "z", "ch", "sh"].iter().any(|s| word.ends_with(s)) {
-        return format!("{word}es");
-    }
-    format!("{word}s")
-}
-
-pub fn singularize(word: &str) -> String {
-    if let Some((single, _)) = IRREGULAR.iter().find(|(_, p)| *p == word) {
-        return (*single).to_owned();
-    }
-    if word.ends_with("ies") && consonant_y(word, 3) {
-        return format!("{}y", &word[..word.len() - 3]);
-    }
-    if ["sses", "xes", "zes", "ches", "shes"].iter().any(|s| word.ends_with(s)) {
-        return word[..word.len() - 2].to_owned();
-    }
-    if word.ends_with('s') && !word.ends_with("ss") {
-        return word[..word.len() - 1].to_owned();
-    }
-    word.to_owned()
+    all
 }
 
 fn camel(s: &str) -> String {
@@ -188,6 +198,18 @@ fn last_segment(resource: &str) -> &str {
     resource.rsplit('/').next().unwrap_or(resource)
 }
 
+/// The models `resource` is named after. Rails derives the plural from the model; the way back is ambiguous.
+fn models(root: &str, resource: &str) -> Vec<Target> {
+    let dir = format!("{root}/app/models");
+    let plural = last_segment(resource);
+    list(&dir)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|n| n.strip_suffix(".rb").is_some_and(|m| m == plural || plurals(m).iter().any(|p| p == plural)))
+        .map(|n| target(format!("{dir}/{n}"), Group::Model))
+        .collect()
+}
+
 /// The Rails files related to `path` (`text` with the caret at byte `offset`), grouped as Rails names them.
 pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
     let path = path.to_string_lossy().replace('\\', "/");
@@ -195,11 +217,11 @@ pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
     match file {
         RailsFile::Controller { root, resource } => {
             let action = action_at(text, offset);
-            let model = singularize(last_segment(&resource));
+
             [
                 views(&root, &resource, action.as_deref()),
                 existing(format!("{root}/app/helpers/{resource}_helper.rb"), Group::Helper),
-                existing(format!("{root}/app/models/{model}.rb"), Group::Model),
+                models(&root, &resource),
             ]
             .concat()
         }
@@ -215,14 +237,15 @@ pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
             [controller(&root, &resource, None), views(&root, &resource, None)].concat()
         }
         RailsFile::Model { root, model } => {
-            let table = pluralize(last_segment(&model));
-            let migration = Regex::new(&format!(r"^\d+_\w*(?:create|to)_{}\.rb$", regex::escape(&table))).unwrap();
+            let resources = plurals(last_segment(&model));
+            let tables: Vec<String> = resources.iter().map(|t| regex::escape(t)).collect();
+            let migration = Regex::new(&format!(r"^\d+_\w*(?:create|to)_(?:{})\.rb$", tables.join("|"))).unwrap();
             let migrations = list(&format!("{root}/db/migrate"))
                 .unwrap_or_default()
                 .into_iter()
                 .filter(|n| migration.is_match(n))
                 .map(|n| target(format!("{root}/db/migrate/{n}"), Group::Migration));
-            controller(&root, &table, None).into_iter().chain(migrations).collect()
+            resources.iter().flat_map(|r| controller(&root, r, None)).chain(migrations).collect()
         }
     }
 }
@@ -230,8 +253,18 @@ pub fn targets(path: &Path, text: &str, offset: usize) -> Vec<Target> {
 /// A reference Go to Declaration resolves by Rails conventions; `from..to` is the name's byte range.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Reference {
-    Method { name: String, from: usize, to: usize },
-    Action { resource: String, action: Option<String>, from: usize, to: usize },
+    Method {
+        name: String,
+        from: usize,
+        to: usize,
+    },
+    /// `resources` are the names its controller may have.
+    Action {
+        resources: Vec<String>,
+        action: Option<String>,
+        from: usize,
+        to: usize,
+    },
 }
 
 static CALLBACK: LazyLock<Regex> = LazyLock::new(|| {
@@ -292,7 +325,7 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
             }
             if col > whole.start() && col < whole.end() - 1 {
                 return Some(Reference::Action {
-                    resource: format!("{namespace}{}", &m[2]),
+                    resources: vec![format!("{namespace}{}", &m[2])],
                     action: Some(m[3].to_owned()),
                     from: start + whole.start() + 1,
                     to: start + whole.end() - 1,
@@ -305,10 +338,9 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
             let sym = s.get(0)?;
             let from = names.start() + sym.start();
             if col >= from && col < from + sym.len() {
-                let resource = if &r[1] == "resource" { pluralize(&s[1]) } else { s[1].to_owned() };
-                let resource = format!("{namespace}{resource}");
+                let names = if &r[1] == "resource" { plurals(&s[1]) } else { vec![s[1].to_owned()] };
                 return Some(Reference::Action {
-                    resource,
+                    resources: names.iter().map(|name| format!("{namespace}{name}")).collect(),
                     action: None,
                     from: start + from + 1,
                     to: start + from + sym.len(),
@@ -337,33 +369,40 @@ pub fn is_routes(path: &Path) -> Option<PathBuf> {
     ROUTES.find(&s).map(|m| PathBuf::from(&s[..m.start()]))
 }
 
-/// Where Go to Declaration on `reference` in `path` (`text`) goes: the file and the 0-based line, with a label.
-pub fn declaration(path: &Path, text: &str, reference: &Reference) -> Option<(PathBuf, u32, String)> {
+/// Where Go to Declaration on `reference` in `path` (`text`) goes: the files and the 0-based lines, with a label.
+pub fn declarations(path: &Path, text: &str, reference: &Reference) -> Vec<(PathBuf, u32, String)> {
     match reference {
-        Reference::Method { name, .. } => {
-            if let Some(line) = def_line(text, name) {
-                return Some((path.to_path_buf(), line, name.clone()));
-            }
-            let s = path.to_string_lossy().replace('\\', "/");
-            static APP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|models)/").unwrap());
-            let m = APP.captures(&s)?;
-            let base = match &m[2] {
-                "models" => format!("{}/app/models/application_record.rb", &m[1]),
-                _ => format!("{}/app/controllers/application_controller.rb", &m[1]),
-            };
-            let base_text = std::fs::read_to_string(&base).ok()?;
-            Some((base.into(), def_line(&base_text, name)?, name.clone()))
+        Reference::Method { name, .. } => method(path, text, name).into_iter().collect(),
+        Reference::Action { resources, action, .. } => {
+            let Some(root) = is_routes(path) else { return Vec::new() };
+            resources.iter().filter_map(|r| routed(&root, r, action.as_deref())).collect()
         }
-        Reference::Action { resource, action, .. } => {
-            let root = is_routes(path)?;
-            let controller = root.join(format!("app/controllers/{resource}_controller.rb"));
-            let text = std::fs::read_to_string(&controller).ok()?;
-            let name = controller_name(resource);
-            match action {
-                Some(a) => Some((controller, def_line(&text, a)?, format!("{name}#{a}"))),
-                None => Some((controller, 0, name)),
-            }
-        }
+    }
+}
+
+fn method(path: &Path, text: &str, name: &str) -> Option<(PathBuf, u32, String)> {
+    if let Some(line) = def_line(text, name) {
+        return Some((path.to_path_buf(), line, name.to_owned()));
+    }
+    let s = path.to_string_lossy().replace('\\', "/");
+    static APP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*)/app/(controllers|models)/").unwrap());
+    let m = APP.captures(&s)?;
+    let base = match &m[2] {
+        "models" => format!("{}/app/models/application_record.rb", &m[1]),
+        _ => format!("{}/app/controllers/application_controller.rb", &m[1]),
+    };
+    let base_text = std::fs::read_to_string(&base).ok()?;
+    Some((base.into(), def_line(&base_text, name)?, name.to_owned()))
+}
+
+/// The controller of `resource`, at `action` when the route names one.
+fn routed(root: &Path, resource: &str, action: Option<&str>) -> Option<(PathBuf, u32, String)> {
+    let controller = root.join(format!("app/controllers/{resource}_controller.rb"));
+    let text = std::fs::read_to_string(&controller).ok()?;
+    let name = controller_name(resource);
+    match action {
+        Some(a) => Some((controller, def_line(&text, a)?, format!("{name}#{a}"))),
+        None => Some((controller, 0, name)),
     }
 }
 
@@ -407,16 +446,110 @@ end
     }
 
     #[test]
-    fn inflects_and_names() {
-        assert_eq!(pluralize("user"), "users");
-        assert_eq!(pluralize("category"), "categories");
-        assert_eq!(pluralize("box"), "boxes");
-        assert_eq!(pluralize("person"), "people");
-        assert_eq!(singularize("users"), "user");
-        assert_eq!(singularize("categories"), "category");
-        assert_eq!(singularize("addresses"), "address");
-        assert_eq!(singularize("people"), "person");
+    fn pluralizes_as_rails_does() {
+        for (singular, plural) in [
+            ("user", "users"),
+            ("category", "categories"),
+            ("day", "days"),
+            ("box", "boxes"),
+            ("address", "addresses"),
+            ("movie", "movies"),
+            ("cache", "caches"),
+            ("status", "statuses"),
+            ("alias", "aliases"),
+            ("bus", "buses"),
+            ("analysis", "analyses"),
+            ("quiz", "quizzes"),
+            ("index", "indices"),
+            ("medium", "media"),
+            ("wife", "wives"),
+            ("shelf", "shelves"),
+            ("wave", "waves"),
+            ("mouse", "mice"),
+            ("house", "houses"),
+            ("person", "people"),
+            ("sales_person", "sales_people"),
+            ("woman", "women"),
+            ("node_child", "node_children"),
+            ("news", "news"),
+            ("time_series", "time_series"),
+            ("equipment", "equipment"),
+            ("price", "prices"),
+        ] {
+            assert_eq!(plurals(singular)[0], plural, "{singular}");
+        }
+        assert_eq!(plurals("human"), ["humen", "humans"]);
         assert_eq!(controller_name("admin/order_items"), "Admin::OrderItemsController");
+    }
+
+    /// The paths under the project that `path` leads to when the project has `files`, all empty.
+    fn related(path: &str, files: &[&str]) -> Vec<String> {
+        let dir = tempfile::tempdir().unwrap();
+        for name in files {
+            let file = dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, "").unwrap();
+        }
+        targets(&dir.path().join(path), "", 0)
+            .iter()
+            .map(|t| t.path.strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/"))
+            .collect()
+    }
+
+    #[test]
+    fn links_controllers_and_models_with_irregular_plurals_both_ways() {
+        for (resource, model) in [
+            ("movies", "movie"),
+            ("cookies", "cookie"),
+            ("caches", "cache"),
+            ("statuses", "status"),
+            ("analyses", "analysis"),
+            ("quizzes", "quiz"),
+            ("news", "news"),
+            ("series", "series"),
+            ("sales_people", "sales_person"),
+            ("humans", "human"),
+            ("indexes", "index"),
+            ("indices", "index"),
+        ] {
+            let controller = format!("app/controllers/{resource}_controller.rb");
+            let file = format!("app/models/{model}.rb");
+            let files = [controller.as_str(), &file, "app/models/application_record.rb", "app/models/other_item.rb"];
+            assert_eq!(related(&controller, &files), [file.as_str()]);
+            assert_eq!(related(&file, &files), [controller.as_str()]);
+        }
+        // A singular controller (`resource :profile, controller: "profile"`) isn't derived from the model.
+        let files = ["app/controllers/profile_controller.rb", "app/models/profile.rb"];
+        assert_eq!(related(files[0], &files), [files[1]]);
+        assert_eq!(related(files[1], &files), Vec::<String>::new());
+        // Every model the name can come from.
+        let bases = ["app/models/base.rb", "app/models/basis.rb", "app/models/bases.txt"];
+        assert_eq!(related("app/controllers/bases_controller.rb", &bases), bases[..2]);
+        let migrations = [
+            "db/migrate/1_create_indices.rb",
+            "db/migrate/2_add_a_to_indexes.rb",
+            "db/migrate/3_create_index.rb",
+            "db/migrate/4_create_indexes_old.rb",
+        ];
+        assert_eq!(related("app/models/index.rb", &migrations), migrations[..2]);
+    }
+
+    #[test]
+    fn a_singular_resource_leads_to_the_controller_with_either_plural() {
+        let dir = tempfile::tempdir().unwrap();
+        let controllers = dir.path().join("app/controllers");
+        std::fs::create_dir_all(&controllers).unwrap();
+        for name in ["humans", "statuses", "saves", "safes"] {
+            std::fs::write(controllers.join(format!("{name}_controller.rb")), "").unwrap();
+        }
+        let labels = |route: &str| -> Vec<String> {
+            let reference = reference_at(route, route.len() - 2, true).unwrap();
+            declarations(&dir.path().join("config/routes.rb"), route, &reference).into_iter().map(|d| d.2).collect()
+        };
+        assert_eq!(labels("resource :human"), ["HumansController"]);
+        assert_eq!(labels("resource :status"), ["StatusesController"]);
+        assert_eq!(labels("resource :safe"), ["SavesController", "SafesController"]);
+        assert_eq!(labels("resource :user"), Vec::<String>::new());
     }
 
     #[test]
@@ -504,7 +637,9 @@ end
     fn name(r: Option<Reference>) -> Option<String> {
         match r? {
             Reference::Method { name, .. } => Some(name),
-            Reference::Action { resource, action, .. } => Some(format!("{resource}#{}", action.unwrap_or_default())),
+            Reference::Action { resources, action, .. } => {
+                Some(format!("{}#{}", resources.join("|"), action.unwrap_or_default()))
+            }
         }
     }
 
@@ -529,6 +664,7 @@ end
         assert_eq!(name(at("  resources :pho|tos", true)).as_deref(), Some("photos#"));
         assert_eq!(name(at("  resources :users, :pos|ts", true)).as_deref(), Some("posts#"));
         assert_eq!(name(at("  resource :prof|ile", true)).as_deref(), Some("profiles#"));
+        assert_eq!(name(at("  resource :hum|an", true)).as_deref(), Some("humen|humans#"));
         assert_eq!(name(at("  root 'pages#ho|me'", true)).as_deref(), Some("pages#home"));
         assert_eq!(at("  mount Sidekiq::W|eb", true), None);
     }
@@ -557,14 +693,14 @@ end
         let routes = root.join("config/routes.rb");
         let text = "Rails.application.routes.draw do\n  get \"users/:id\", to: \"admin/users#show\"\nend\n";
         let reference = reference_at(text, text.find("#show").unwrap(), true).unwrap();
-        let (path, line, label) = declaration(&routes, text, &reference).unwrap();
+        let (path, line, label) = declarations(&routes, text, &reference).remove(0);
         assert_eq!(
             (path, line, label.as_str()),
             (root.join("app/controllers/admin/users_controller.rb"), 7, "Admin::UsersController#show")
         );
         let controller = root.join("app/controllers/admin/users_controller.rb");
         let reference = reference_at(CONTROLLER, CONTROLLER.find(":load_user").unwrap() + 2, false).unwrap();
-        let (path, line, _) = declaration(&controller, CONTROLLER, &reference).unwrap();
+        let (path, line, _) = declarations(&controller, CONTROLLER, &reference).remove(0);
         assert_eq!((path, line), (root.join("app/controllers/application_controller.rb"), 1), "from the base class");
     }
 }
