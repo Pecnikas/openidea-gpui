@@ -1,4 +1,4 @@
-use super::{container, ssh, windows};
+use super::{container, ssh, windows, wsl};
 use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,6 +20,8 @@ impl Port {
 pub enum Tunnel {
     Ssh(ide_ssh::Tunnel),
     Container(ide_remote::container_tunnel::Tunnel),
+    /// A WSL distribution shares this machine's `localhost`: the port is already here.
+    Shared(u16),
 }
 
 impl Tunnel {
@@ -27,6 +29,7 @@ impl Tunnel {
         match self {
             Self::Ssh(t) => t.port(),
             Self::Container(t) => t.port(),
+            Self::Shared(port) => *port,
         }
     }
 }
@@ -35,6 +38,7 @@ impl Tunnel {
 pub enum Transport {
     Ssh { session: Arc<ide_ssh::Session>, windows: bool },
     Container(Arc<container::Container>),
+    Wsl(wsl::Target),
 }
 
 impl Transport {
@@ -43,6 +47,7 @@ impl Transport {
             Self::Ssh { session, windows: true } => windows::ports(session).await?,
             Self::Ssh { session, .. } => ssh::ports(session.clone()).await?,
             Self::Container(c) => c.listeners().await?,
+            Self::Wsl(target) => target.ports().await?,
         };
         Ok(ports.into_iter().map(Port::local).collect())
     }
@@ -53,6 +58,7 @@ impl Transport {
                 ide_ssh::Tunnel::listen_on(session.clone(), Some(port.1), "127.0.0.1", port.1).await.map(Tunnel::Ssh)
             }
             Self::Container(c) => c.forward(port).await,
+            Self::Wsl(_) => Ok(Tunnel::Shared(port.1)),
         }
     }
 }
@@ -69,6 +75,7 @@ pub struct Connected {
 pub enum Target {
     Ssh(ssh::Target),
     Container(PathBuf),
+    Wsl(wsl::Target),
 }
 
 impl Target {
@@ -76,6 +83,7 @@ impl Target {
         match self {
             Self::Ssh(target) => target.label(),
             Self::Container(_) => "Dev Container".into(),
+            Self::Wsl(target) => target.label(),
         }
     }
     pub async fn prepare(&self, host: &Host) -> IdeResult<Prepared> {
@@ -86,6 +94,14 @@ impl Target {
                     location: ready.location.clone(),
                     root: ready.root.clone(),
                     endpoint: Endpoint::Ssh(ready),
+                })
+            }
+            Self::Wsl(wsl) => {
+                let ready = wsl.prepare().await?;
+                Ok(Prepared {
+                    location: ready.location.clone(),
+                    root: ready.root.clone(),
+                    endpoint: Endpoint::Wsl(ready),
                 })
             }
             Self::Container(folder) => {
@@ -105,6 +121,7 @@ impl Target {
 enum Endpoint {
     Ssh(ssh::Prepared),
     Container(PathBuf),
+    Wsl(wsl::Prepared),
 }
 
 pub struct Prepared {
@@ -118,7 +135,7 @@ impl Prepared {
     pub fn container_folder(&self) -> Option<&std::path::Path> {
         match &self.endpoint {
             Endpoint::Container(folder) => Some(folder),
-            Endpoint::Ssh(_) => None,
+            Endpoint::Ssh(_) | Endpoint::Wsl(_) => None,
         }
     }
 
@@ -130,6 +147,10 @@ impl Prepared {
                 let windows = ssh.windows;
                 let (root, session) = ssh.connect(host, data, remote, window).await?;
                 Ok(Connected { root, transport: Transport::Ssh { session, windows }, tunnels: BTreeMap::new() })
+            }
+            Endpoint::Wsl(wsl) => {
+                let transport = Transport::Wsl(wsl.connect(host, data, remote, window).await?);
+                Ok(Connected { root: self.root, transport, tunnels: BTreeMap::new() })
             }
             Endpoint::Container(folder) => container::connect(host, folder, self.location, data, remote, window).await,
         }

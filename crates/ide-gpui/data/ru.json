@@ -2927,6 +2927,8 @@
   "Closed": "Закрыт",
   "Connect": "Подключиться",
   "Connect over SSH": "Подключение по SSH",
+  "Open a WSL Folder": "Открыть папку в WSL",
+  "WSL distribution": "Дистрибутив WSL",
   "Connecting to {host}": "Подключение к {host}",
   "Connection to {host} lost. Reconnecting in {seconds} s… {reason}": "Соединение с {host} потеряно. Повторное подключение через {seconds} с… {reason}",
   "Connection to {host} lost. {reason}": "Соединение с {host} потеряно. {reason}",

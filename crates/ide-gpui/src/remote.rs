@@ -1,5 +1,5 @@
 //! Projects on other machines: the connect dialog, and the connection of a window whose project runs on an
-//! `openidea-server` over SSH or in a dev container. Such a window never opens its project in the local host.
+//! `openidea-server` over SSH, in a dev container or in a WSL distribution. Such a window never opens its project in the local host.
 
 mod client;
 mod container;
@@ -9,6 +9,7 @@ mod ssh;
 mod transport;
 mod view;
 mod windows;
+mod wsl;
 
 use crate::backend::Backend;
 use crate::locale;
@@ -16,7 +17,9 @@ use crate::workspace::Workspace;
 pub(crate) use client::check_trust;
 #[cfg(test)]
 pub(crate) use client::testing;
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::*;
 use ide_core::IdeResult;
 pub use ports::PortsPanel;
@@ -26,20 +29,37 @@ pub use transport::Port;
 use transport::{Prepared, Target};
 
 pub fn open(cx: &mut App) {
-    open_window(None, cx)
+    let dialog = open_window(None, cx);
+    // Asking `wsl.exe` can take seconds.
+    let distros = cx.background_spawn(async { ide_core::wsl::list_distros() });
+    cx.spawn(async move |cx| {
+        let distros = distros.await;
+        if let Some((handle, dialog)) = dialog {
+            handle.update(cx, |_, window, cx| dialog.update(cx, |this, cx| this.offer_wsl(distros, window, cx))).ok();
+        }
+    })
+    .detach();
+}
+
+/// [`open`] on a machine with these WSL distributions.
+#[doc(hidden)]
+pub fn open_with_distros(distros: Vec<String>, cx: &mut App) {
+    if let Some((handle, dialog)) = open_window(None, cx) {
+        handle.update(cx, |_, window, cx| dialog.update(cx, |this, cx| this.offer_wsl(distros, window, cx))).ok();
+    }
 }
 
 pub fn reopen_container(folder: std::path::PathBuf, cx: &mut App) {
     open_window(Some(Target::Container(folder)), cx);
 }
 
-fn open_window(start: Option<Target>, cx: &mut App) {
+fn open_window(start: Option<Target>, cx: &mut App) -> Option<(AnyWindowHandle, Entity<ConnectWindow>)> {
     let height = px(if start.is_some() { 220. } else { 500. });
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, size(px(560.), height), cx))),
         ..Default::default()
     };
-    if let Err(e) = gpui_kit::open_window(options, cx, |window, cx| {
+    gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             let mut this = ConnectWindow::new(window, cx);
             if let Some(target) = start {
@@ -48,9 +68,9 @@ fn open_window(start: Option<Target>, cx: &mut App) {
             }
             this
         })
-    }) {
-        tracing::error!("Could not open remote development window: {e}");
-    }
+    })
+    .inspect_err(|e| tracing::error!("Could not open remote development window: {e}"))
+    .ok()
 }
 
 #[derive(Clone, Copy)]
@@ -70,6 +90,10 @@ struct ConnectWindow {
     password: bool,
     hosts: BTreeSet<String>,
     folders: Vec<String>,
+    /// The WSL distributions of this machine; without any the choice is not offered.
+    distros: Option<Entity<SelectState<Vec<SharedString>>>>,
+    /// The folder is in the chosen distribution, not on an SSH host.
+    wsl: bool,
     pending_key: Option<(Target, Action)>,
     pending_trust: Option<(Target, Prepared)>,
     /// The failed container start Try Again repeats.
@@ -120,12 +144,40 @@ impl ConnectWindow {
             hosts,
             password: false,
             folders: Vec::new(),
+            distros: None,
+            wsl: false,
             pending_key: None,
             pending_trust: None,
             failed: None,
             container: false,
             busy: false,
             status: String::new(),
+        }
+    }
+
+    fn offer_wsl(&mut self, distros: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if distros.is_empty() {
+            return;
+        }
+        let names: Vec<SharedString> = distros.into_iter().map(Into::into).collect();
+        let distros = cx.new(|cx| SelectState::new(names, Some(IndexPath::new(0)), window, cx));
+        cx.subscribe(&distros, |this, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+            this.folders.clear();
+            cx.notify();
+        })
+        .detach();
+        self.distros = Some(distros);
+        cx.notify();
+    }
+
+    fn choose_wsl(&mut self, wsl: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.wsl != wsl {
+            self.wsl = wsl;
+            self.folders.clear();
+            self.status.clear();
+            let first = if wsl { &self.path } else { &self.host };
+            first.update(cx, |s, cx| s.focus(window, cx));
+            cx.notify();
         }
     }
 
@@ -166,6 +218,16 @@ impl ConnectWindow {
         if self.busy {
             return;
         }
+        if self.wsl {
+            let distro = self.distros.as_ref().and_then(|d| d.read(cx).selected_value().cloned()).unwrap_or_default();
+            return match wsl::Target::new(&distro, &self.path.read(cx).value()) {
+                Ok(target) => self.attempt(Target::Wsl(target), action, window, cx),
+                Err(e) => {
+                    self.status = e.message;
+                    cx.notify();
+                }
+            };
+        }
         let target = ssh::Target::new(
             &self.local.host,
             &self.host.read(cx).value(),
@@ -197,6 +259,7 @@ impl ConnectWindow {
             match (request, action) {
                 (Target::Ssh(ssh), Action::Test) => ssh.test(&host).await.map(Response::Test),
                 (Target::Ssh(ssh), Action::Browse) => ssh.folders(&host).await.map(Response::Browse),
+                (Target::Wsl(wsl), Action::Browse) => wsl.folders().await.map(Response::Browse),
                 (request, _) => request.prepare(&host).await.map(Response::Connect),
             }
         });
@@ -225,7 +288,7 @@ impl ConnectWindow {
                         let values = [("folder", prepared.root.as_str()), ("host", &target.label())];
                         this.status = locale::messages(
                             match &target {
-                                Target::Ssh(_) => {
+                                Target::Ssh(_) | Target::Wsl(_) => {
                                     "Trust {folder} on {host}? Opening a project may run code on this host."
                                 }
                                 Target::Container(_) => {
@@ -274,7 +337,7 @@ impl ConnectWindow {
 
     fn connect(&mut self, target: Target, prepared: Prepared, window: &mut Window, cx: &mut Context<Self>) {
         self.status = locale::text(match &target {
-            Target::Ssh(_) => "Starting the remote server\u{2026}",
+            Target::Ssh(_) | Target::Wsl(_) => "Starting the remote server\u{2026}",
             Target::Container(_) => "Building the container and starting its server\u{2026}",
         })
         .to_string();
