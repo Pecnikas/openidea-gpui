@@ -130,7 +130,6 @@ pub mod javanav;
 pub mod javarun;
 pub mod jschain;
 pub mod jshell;
-pub mod jsintent;
 pub mod jsonpath;
 pub mod jsonrust;
 pub mod jsonstructs;

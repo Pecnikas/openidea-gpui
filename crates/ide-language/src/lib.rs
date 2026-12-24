@@ -43,7 +43,7 @@ pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKi
 pub use syntax::{
     DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
-pub use syntax::{EditorGrammar, JavaScriptIntention, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, StructLayout};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,

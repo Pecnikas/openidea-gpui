@@ -3794,8 +3794,5 @@
   "Module (mod.rs)": "Модуль (mod.rs)",
   "Choose Parent Module": "Выберите родительский модуль",
   "Rust module already exists at {path}": "Модуль Rust уже есть в {path}",
-  "Replace '{from}' with '{to}'": "Заменить «{from}» на «{to}»",
-  "Flip 'if-else'": "Поменять местами ветви «if-else»",
-  "Flip '{operator}'": "Поменять местами операнды «{operator}»",
-  "Flip '{operator}' to '{flipped}'": "Перевернуть «{operator}» в «{flipped}»"
+  "Flip 'if-else'": "Поменять местами ветви «if-else»"
 }
