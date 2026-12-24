@@ -3640,6 +3640,8 @@ pub struct DebugPanel {
     console_eval: Entity<ExprField>,
     /// The Memory tab's address field.
     memory_field: Entity<InputState>,
+    /// The console line under the pointer and its logger classes that the project has.
+    classes: (String, Vec<Link>),
     goroutine_query: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
@@ -3658,6 +3660,30 @@ pub struct DebugPanel {
 }
 
 impl DebugPanel {
+    /// Looks the logger classes of the console line under the pointer up, once while it stays there.
+    fn hover_classes(&mut self, text: String, cx: &mut Context<Self>) {
+        if self.classes.0 == text {
+            return;
+        }
+        let found = crate::loggerlinks::find(&text, &crate::links::find_links(&text));
+        self.classes = (text.clone(), Vec::new());
+        if found.is_empty() {
+            return;
+        }
+        let known = crate::loggerlinks::known(found, &self.debugger.read(cx).backend, cx);
+        cx.spawn(async move |this, cx| {
+            let known = known.await;
+            this.update(cx, |this, cx| {
+                if this.classes.0 == text && !known.is_empty() {
+                    this.classes.1 = known;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn new(
         workspace: WeakEntity<Workspace>,
         debugger: Entity<Debugger>,
@@ -3731,6 +3757,7 @@ impl DebugPanel {
             eval,
             console_eval,
             memory_field,
+            classes: Default::default(),
             goroutine_query,
             show_all: false,
             threads_open: false,
@@ -4733,8 +4760,13 @@ impl Render for DebugPanel {
                         Kind::Out | Kind::Err => plugin_rules.clone(),
                         _ => Default::default(),
                     };
+                    let classes = match l.kind {
+                        Kind::Out | Kind::Err if self.classes.0 == l.text => &self.classes.1[..],
+                        _ => &[],
+                    };
+                    let printed = matches!(l.kind, Kind::Out | Kind::Err).then(|| l.text.clone());
                     let color_of = |c| crate::term::default_color(c as usize, cx);
-                    let parts = rules.spans(&l.text).into_iter().enumerate().map(|(n, span)| {
+                    let parts = rules.spans(&l.text, classes).into_iter().enumerate().map(|(n, span)| {
                         let look = span.look;
                         let part = div()
                             .id(("dbg-link", i * 1000 + n))
@@ -4749,11 +4781,17 @@ impl Render for DebugPanel {
                             .when(look.dim, |d| d.opacity(0.66))
                             .child(l.text[span.range].to_owned());
                         let Some(link) = span.link else { return part };
+                        let part = part.debug_selector(move || format!("dbg-link-{i}-{n}"));
                         let (intel, root, workspace) = (intel.clone(), root.clone(), workspace.clone());
+                        let backend = self.debugger.read(cx).backend.clone();
                         let tip = if let Link::Plugin { tooltip, .. } = &link { tooltip.clone() } else { None };
-                        part.when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip))).on_click(move |_, _, cx| {
+                        part.when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip))).on_click(move |_, window, cx| {
                             match &link {
                                 Link::Url { url, .. } => cx.open_url(url),
+                                Link::Class { name, .. } => {
+                                    let window = Some(window.window_handle());
+                                    crate::loggerlinks::open(name.clone(), true, &workspace, window, &backend, cx);
+                                }
                                 Link::Plugin { run, .. } => {
                                     workspace.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();
                                 }
@@ -4773,6 +4811,12 @@ impl Render for DebugPanel {
                     });
                     div()
                         .id(("dbg-line", i))
+                        .debug_selector(move || format!("dbg-line-{i}"))
+                        .on_hover(cx.listener(move |this, over: &bool, _, cx| {
+                            if let Some(text) = printed.clone().filter(|_| *over) {
+                                this.hover_classes(text, cx);
+                            }
+                        }))
                         .px_2()
                         .flex()
                         .flex_row()

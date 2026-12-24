@@ -128,6 +128,7 @@ pub mod links;
 pub mod loadchanges;
 pub mod locale;
 pub mod logcat;
+mod loggerlinks;
 pub mod look;
 pub mod lsp;
 pub mod lspconsole;

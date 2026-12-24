@@ -290,6 +290,73 @@ fn a_clicked_file_link_in_the_output_opens_the_file_at_its_line(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_logged_class_links_to_its_source_and_asks_when_several_match(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(
+        cx,
+        &[
+            ("src/com/acme/OrderService.java", b"package com.acme;\n\npublic class OrderService {}\n"),
+            ("src/com/acme/Twice.java", b"package com.acme;\nclass Twice {}\n"),
+            ("src/com/apex/Twice.kt", b"package com.apex\nclass Twice\n"),
+        ],
+    );
+    rig.trust();
+    let run = run(&rig);
+    let script = "echo 'INFO c.a.OrderService - saved'; echo 'WARN c.a.Twice - slow'; echo 'INFO c.a.Absent - gone'";
+    start(&mut rig, sh("log", script));
+    show_run(&mut rig);
+    let view = run.read_with(&rig.cx, |r, _| r.view(0).unwrap().clone());
+    let printed = view.clone();
+    rig.until("the log", |cx| printed.read_with(cx, |v, _| v.text().lines().any(|l| l.starts_with("INFO c.a.Absent"))));
+    rig.cx.run_until_parked();
+    let row = |rig: &common::Rig, start: &str| {
+        view.read_with(&rig.cx, |v, _| {
+            let row = v.text().lines().position(|l| l.starts_with(start)).unwrap();
+            v.position_of(row, 8)
+        })
+    };
+    let class = row(&rig, "INFO c.a.OrderService");
+    assert!(
+        view.read_with(&rig.cx, |v, cx| v.link_shown_at(class, cx).is_none()),
+        "nothing before the pointer is there"
+    );
+    let linked = |rig: &mut common::Rig, at| {
+        rig.cx.simulate_mouse_move(at, None, Modifiers::default());
+        let view = view.clone();
+        rig.until("the link", |cx| view.read_with(cx, |v, cx| v.link_shown_at(at, cx).is_some()));
+    };
+    linked(&mut rig, class);
+    rig.cx.simulate_click(class, Modifiers::default());
+    let ws = rig.ws.clone();
+    rig.until("the class", |cx| {
+        ws.read_with(cx, |w, cx| {
+            let active = w.editors().read(cx).active();
+            active.is_some_and(|v| v.read(cx).path.ends_with("src/com/acme/OrderService.java"))
+        })
+    });
+    let line = rig.ws.read_with(&rig.cx, |w, cx| {
+        let v = w.editors().read(cx).active().unwrap().read(cx);
+        let s = v.state.read(cx);
+        ide_gpui::lsp::pos_at(s.text(), s.cursor()).line
+    });
+    assert_eq!(line, 2);
+
+    let twice = row(&rig, "WARN c.a.Twice");
+    linked(&mut rig, twice);
+    rig.cx.simulate_click(twice, Modifiers::default());
+    let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
+    rig.until("the chooser", |cx| quick.read_with(cx, |q, _| q.is_open()));
+    let mut offered: Vec<_> = quick.read_with(&rig.cx, |q, _| q.items().iter().map(|i| i.label.clone()).collect());
+    offered.sort();
+    assert_eq!(offered, ["Twice.java", "Twice.kt"]);
+    rig.cx.simulate_keystrokes("escape");
+
+    let absent = row(&rig, "INFO c.a.Absent");
+    rig.cx.simulate_mouse_move(absent, None, Modifiers::default());
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(view.read_with(&rig.cx, |v, cx| v.link_shown_at(absent, cx).is_none()), "a class of a library is no link");
+}
+
+#[gpui_kit::test]
 fn the_toolbar_clears_finds_wraps_and_the_tabs_reorder(cx: &mut TestAppContext) {
     let mut rig = common::rig(cx);
     rig.trust();

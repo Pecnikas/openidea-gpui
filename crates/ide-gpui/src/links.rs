@@ -27,6 +27,12 @@ pub enum Link {
         end: usize,
         target: FileTarget,
     },
+    /// A class a JVM logger printed (`loggerlinks`).
+    Class {
+        start: usize,
+        end: usize,
+        name: String,
+    },
     /// Text a plugin made clickable: runs its command.
     Plugin {
         start: usize,
@@ -39,9 +45,10 @@ pub enum Link {
 impl Link {
     pub fn range(&self) -> (usize, usize) {
         match self {
-            Link::Url { start, end, .. } | Link::File { start, end, .. } | Link::Plugin { start, end, .. } => {
-                (*start, *end)
-            }
+            Link::Url { start, end, .. }
+            | Link::File { start, end, .. }
+            | Link::Class { start, end, .. }
+            | Link::Plugin { start, end, .. } => (*start, *end),
         }
     }
 }

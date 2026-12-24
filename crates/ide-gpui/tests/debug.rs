@@ -2633,6 +2633,42 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let files: &[(&str, &[u8])] =
+        &[("src/com/acme/OrderService.java", b"package com.acme;\n\nclass OrderService {}\n")];
+    let mut rig = common::rig_with(cx, files);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    common::dap::scripted(&mut rig, order_frame);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debug::DebugTab::Console, cx));
+    show_debug(&mut rig);
+    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
+    let output = E::Output { category: "stdout".into(), output: "INFO c.a.OrderService - saved\n".into() };
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(session, &output, cx)));
+    rig.until("the log", |cx| dbg.read_with(cx, |d, _| d.console_text().contains("OrderService")));
+    rig.cx.run_until_parked();
+    let row = dbg.read_with(&rig.cx, |d, _| d.console_text().lines().position(|l| l.contains("OrderService"))).unwrap();
+    let link = leak(format!("dbg-link-{row}-1"));
+    assert!(rig.cx.debug_bounds(link).is_none(), "nothing before the pointer is there");
+    let line = at(&mut rig, leak(format!("dbg-line-{row}"))).center();
+    rig.cx.simulate_mouse_move(line, None, Modifiers::default());
+    rig.until("the link", |cx| cx.debug_bounds(link).is_some());
+    let link = at(&mut rig, link).center();
+    rig.cx.simulate_click(link, Modifiers::default());
+    let ws = rig.ws.clone();
+    rig.until("the class", |cx| {
+        ws.read_with(cx, |w, cx| {
+            let active = w.editors().read(cx).active();
+            active.is_some_and(|v| v.read(cx).path.ends_with("src/com/acme/OrderService.java"))
+        })
+    });
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
+#[gpui_kit::test]
 fn clear_all_in_console_empties_the_debug_console(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();

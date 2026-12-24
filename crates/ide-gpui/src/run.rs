@@ -2571,6 +2571,8 @@ impl Run {
             );
             view.attach(feed, cx);
             view.plugin_rules = Some(link_backend.window.clone());
+            let classes = link_backend.clone();
+            view.look_up_classes(Rc::new(move |found, cx| crate::loggerlinks::known(found, &classes, cx)));
             view.on_link(Rc::new(move |link, cx| {
                 open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));
@@ -2939,7 +2941,7 @@ fn render_chunk(chunk: OutputChunk, pty: bool) -> String {
     }
 }
 
-fn show(
+pub(crate) fn show(
     workspace: WeakEntity<Workspace>,
     window: Option<AnyWindowHandle>,
     path: PathBuf,
@@ -2986,6 +2988,7 @@ fn open_link_with(
     let target = match link {
         Link::Url { url, .. } => return cx.open_url(&url),
         Link::File { target, .. } => target,
+        Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
             return;
