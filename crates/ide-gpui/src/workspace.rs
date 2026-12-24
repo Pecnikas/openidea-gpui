@@ -593,6 +593,9 @@ impl Workspace {
     fn with_backend(backend: Backend, start: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::theme::attach(window, cx);
         crate::gfx::set_drawables(window);
+        crate::plugins::report_ui(&backend, cx);
+        crate::plugins::links::install(cx);
+        cx.observe_global::<theme::Palette>(|this, cx| crate::plugins::report_ui(&this.backend, cx)).detach();
         let intel = cx.new(|cx| Intel::new(&backend, cx));
         let breakpoints = cx.new(|_| Breakpoints::new(backend.clone()));
         let debugger = cx.new(|cx| Debugger::new(backend.clone(), breakpoints.clone(), intel.clone(), cx));
@@ -1253,8 +1256,9 @@ impl Workspace {
                 IntelEvent::PickItems(title, items) => {
                     this.quick.update(cx, |q, cx| q.pick(title.clone(), items.clone(), window, cx));
                 }
-                IntelEvent::Diagnostics(..) => {
+                IntelEvent::Diagnostics(path, _) => {
                     this.post_plugin_event(ide_plugin::WorkbenchEvent::ProblemsChanged, cx);
+                    this.plugin_problems_changed(path, cx);
                     cx.notify()
                 }
                 _ => {}
@@ -3738,6 +3742,10 @@ impl Workspace {
                     .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
                 self.open_file(path.clone(), pos, window, cx);
             }
+            E::OpenUrl(url) => {
+                let (url, me) = (url.clone(), cx.weak_entity());
+                cx.defer(move |cx| crate::plugins::links::open(&url, Some(&me), cx))
+            }
             E::Attention { task, title, reason, shown } => {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
             }
@@ -4369,6 +4377,7 @@ impl Workspace {
         let Some(all) = Backend::settings(cx) else { return };
         crate::filelinks::apply(cx);
         if crate::locale::set(&all.appearance.locale) {
+            crate::plugins::report_ui(&self.backend, cx);
             cx.set_menus(crate::menus::menus());
         }
         let setting = theme::Setting::from_settings(&all);
@@ -5956,7 +5965,7 @@ impl Workspace {
                     let target = match picked {
                         crate::chooser::Picked::Item(i) => targets[i].clone(),
                         crate::chooser::Picked::Text(line) => crate::runany::Target::Line(line),
-                        crate::chooser::Picked::Many(_) => return,
+                        crate::chooser::Picked::Many(_) | crate::chooser::Picked::Keys(_) => return,
                     };
                     me.update(cx, |this, cx| match target {
                         crate::runany::Target::Project(path) => this.open_project(path, None, window, cx),

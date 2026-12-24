@@ -320,6 +320,7 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -714,6 +715,7 @@ impl DocView {
             fields: None,
             blame,
             plugin_marks,
+            tab_title: Default::default(),
             marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
@@ -976,6 +978,15 @@ impl DocView {
     /// The byte ranges plugins marked.
     pub fn plugin_marked(&self) -> Vec<std::ops::Range<usize>> {
         self.plugin_marks.ranges()
+    }
+
+    /// The labels plugins put over the text, as they were painted last.
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+        self.plugin_marks.drawn_labels()
+    }
+
+    fn plugin_labels(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.plugin_marks.has_labels().then(|| self.plugin_marks.paint_labels(&self.state, cx))
     }
 
     /// The byte ranges plugins coloured from the syntax tree.
@@ -2178,6 +2189,11 @@ impl DocView {
             return path.split('?').next().and_then(|p| p.rsplit('/').next()).unwrap_or_default().to_owned();
         }
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// What its tab is called: as a plugin names it, else the file's name.
+    pub fn tab_name(&self) -> String {
+        self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
     }
 
     /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
@@ -4633,6 +4649,7 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
                                 .children(quick_doc)
@@ -4645,6 +4662,7 @@ impl Render for DocView {
                                 .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
+                                .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),
@@ -7592,7 +7610,7 @@ impl EditorArea {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).name()).active(i == g.active))
+                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).tab_name()).active(i == g.active))
                     .collect();
                 (*at, *gid, None, rows, "tabs-menu")
             }
@@ -7642,6 +7660,7 @@ impl EditorArea {
         let dirty = v.is_dirty();
         let name = v.name();
         let icon = icons::file_icon(&name, metrics::ICON, cx);
+        let (name, tooltip) = (v.tab_name(), v.tab_title.tooltip().map(str::to_owned));
         let active = self.shows(gi, i);
         let (close_view, middle_view) = (view.clone(), view.clone());
         let pinned = self.pinned.contains(&view.entity_id());
@@ -7664,6 +7683,7 @@ impl EditorArea {
             })
             .on_drop(cx.listener(move |this, d: &DraggedDocTab, _, cx| this.drop_tab(d, gid, i, cx)))
             .debug_selector(move || tab_key.clone())
+            .when_some(tooltip, |d, tip| d.tooltip(theme::tooltip(tip)))
             .group(group.clone())
             .flex()
             .flex_none()

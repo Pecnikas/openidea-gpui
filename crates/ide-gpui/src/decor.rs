@@ -298,7 +298,7 @@ pub struct Decor {
     pub outline: Outline,
     pub indent: (u8, bool),
     pub sticky_rows: usize,
-    tasks: [Option<Task<()>>; 15],
+    tasks: [Option<Task<()>>; 16],
 }
 
 #[derive(Clone, Copy)]
@@ -316,6 +316,7 @@ pub(crate) enum Slot {
     Colors,
     ServerColors,
     Plugins,
+    Actions,
     Indexed,
     Indexing,
 }
@@ -489,6 +490,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, Duration::ZERO, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
+    crate::plugins::tabtitles::refresh(view, cx);
     crate::cppcode::open(view, cx);
     crate::cargofeatures::refresh(view, cx);
 }
@@ -497,6 +499,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use crate::backend::BackendEvent;
     use ide_core::IdeEvent;
     crate::plugins::markers::on_event(view, event, cx);
+    crate::plugins::tabtitles::on_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
@@ -1605,6 +1608,10 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
         MarkKind::Recursive => {}
         MarkKind::Plugin(mark) => {
+            if let Some(action) = mark.action() {
+                crate::plugins::markers::run(view, action, cx);
+                return true;
+            }
             let mut places = mark.places();
             match places.len() {
                 // It says something and leads nowhere.

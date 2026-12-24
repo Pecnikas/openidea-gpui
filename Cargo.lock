@@ -6215,6 +6215,7 @@ dependencies = [
  "tree-sitter",
  "unicode-segmentation",
  "unicode-width",
+ "url",
  "uuid",
  "zip",
 ]
@@ -6302,6 +6303,7 @@ dependencies = [
  "ide-web",
  "ide-workspace",
  "ignore",
+ "image",
  "jsonschema",
  "notify 8.2.0",
  "parking_lot 0.12.5",

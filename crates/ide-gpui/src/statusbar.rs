@@ -553,7 +553,7 @@ impl StatusBar {
         match self.tasks.iter().find(|t| t.id == id).and_then(|t| t.plugin.as_ref()) {
             Some(task) => {
                 if let Some(host) = self.backend.plugins() {
-                    host.cancel_task(task);
+                    host.cancel_task(&self.backend.window, task);
                 }
             }
             None => {

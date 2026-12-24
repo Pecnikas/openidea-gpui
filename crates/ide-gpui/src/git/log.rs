@@ -9,6 +9,7 @@ use super::{Git, GitEvent, LogFilter, RepoState, date, day_range, range_label};
 use crate::ctxpop::{self, Row};
 use crate::difftab::ChainFile;
 use crate::icons;
+use crate::plugins::ui;
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::ActiveTheme as _;
@@ -21,7 +22,7 @@ use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{Branch, ChangeKind, LogOrder};
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -113,6 +114,8 @@ enum Menu {
     Containing(Point<Pixels>),
     Filter(FilterKind, Point<Pixels>),
     Commit(String, Point<Pixels>),
+    /// The picked changed files of a commit that still exist in it.
+    Files(Vec<PathBuf>, Point<Pixels>),
     Sort(Point<Pixels>),
     View(Point<Pixels>),
     Column(Col, Point<Pixels>),
@@ -263,6 +266,8 @@ pub struct LogPanel {
 const TAG_DELETE: usize = 200;
 const TAG_PUSH: usize = 1000;
 const TAG_REMOTES: usize = 32;
+/// Rows from here on are the plugins'.
+const PLUGIN: usize = 1_000_000;
 
 fn tag_push(tag: usize, remote: usize) -> usize {
     TAG_PUSH + tag * TAG_REMOTES + remote
@@ -570,6 +575,11 @@ impl LogPanel {
             Row::item(7, "Go to Child Commit"),
         ];
         rows.extend(tag_rows);
+        let entries = ui::git_menu(ui::GIT_LOG, &git.backend, cx);
+        if !entries.is_empty() {
+            rows.push(Row::Sep);
+            rows.extend(ui::rows(&entries, PLUGIN));
+        }
         rows
     }
 
@@ -643,6 +653,13 @@ impl LogPanel {
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));
                 self.browser = Some(browser.clone());
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).child(browser.clone()));
+            }
+            n if n >= PLUGIN => {
+                let ids = self.selection_of(&id);
+                let git = git.read(cx);
+                if let Some(entry) = ui::git_menu(ui::GIT_LOG, &git.backend, cx).get(n - PLUGIN) {
+                    self.git.clone().update(cx, |g, cx| g.run_plugin_commits(entry, &ids, window, cx));
+                }
             }
             n if n >= TAG_PUSH => {
                 let (tag, remote) = ((n - TAG_PUSH) / TAG_REMOTES, (n - TAG_PUSH) % TAG_REMOTES);
@@ -1854,6 +1871,22 @@ impl LogPanel {
                 })
                 .collect(),
         );
+        // The files each row stands for, a folder for all below it; deleted ones are gone.
+        let paths: Rc<Vec<Vec<PathBuf>>> = Rc::new(
+            file_rows
+                .iter()
+                .map(|(lead, file)| match file {
+                    Some((_, _, at)) => std::slice::from_ref(&files[*at]).iter().collect::<Vec<_>>(),
+                    None => {
+                        let dir = lead.trim_end_matches('/');
+                        files.iter().filter(|f| f.path.rsplit_once('/').is_some_and(|(d, _)| d == dir)).collect()
+                    }
+                })
+                .map(|of| {
+                    of.into_iter().filter(|f| f.kind != ChangeKind::Deleted).map(|f| base.join(&f.path)).collect()
+                })
+                .collect(),
+        );
         let file_list = uniform_list(
             "git-details-files",
             count,
@@ -1870,7 +1903,28 @@ impl LogPanel {
                             .flex_row()
                             .items_center()
                             .gap(px(6.))
-                            .when(this.file_picked(&commit_id, n), |d| d.bg(p.selected));
+                            .when(this.file_picked(&commit_id, n), |d| d.bg(p.selected))
+                            .on_mouse_down(MouseButton::Right, {
+                                let (id, paths) = (commit_id.clone(), paths.clone());
+                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                                    if !this.file_picked(&id, n) {
+                                        this.pick_file(&id, n, Modifiers::default(), window, cx);
+                                    }
+                                    let mut picked: Vec<PathBuf> = Vec::new();
+                                    for (_, of) in paths.iter().enumerate().filter(|(i, _)| this.file_picked(&id, *i)) {
+                                        of.iter().for_each(|p| {
+                                            if !picked.contains(p) {
+                                                picked.push(p.clone())
+                                            }
+                                        });
+                                    }
+                                    let backend = &this.git.read(cx).backend;
+                                    if !ui::changes_menu(ui::LOG_CHANGES, &picked, backend, cx).is_empty() {
+                                        this.menu = Some(Menu::Files(picked, e.position));
+                                    }
+                                    cx.notify();
+                                })
+                            });
                         match file {
                             None => {
                                 let id = commit_id.clone();
@@ -2115,6 +2169,23 @@ impl LogPanel {
                     })
                 };
                 Some(ctxpop::menu("git-column-menu", *at, &rows, pick, close, cx).into_any_element())
+            }
+            Menu::Files(files, at) => {
+                let entries = ui::changes_menu(ui::LOG_CHANGES, files, &self.git.read(cx).backend, cx);
+                let rows = ui::rows(&entries, 0);
+                let files = files.clone();
+                let pick = move |id: usize| -> ctxpop::Pick {
+                    let (me, run) = (me.clone(), entries[id].action(None, &files));
+                    Box::new(move |_, window, cx| {
+                        me.update(cx, |t, cx| {
+                            t.menu = None;
+                            cx.notify();
+                        })
+                        .ok();
+                        window.dispatch_action(run.boxed_clone(), cx);
+                    })
+                };
+                Some(ctxpop::menu("git-files-menu", *at, &rows, pick, close, cx).into_any_element())
             }
             Menu::Commit(commit, at) => {
                 let rows = self.commit_rows(commit, cx);

@@ -25,6 +25,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | file | what | why |
 |---|---|---|
 | `src/input/editor/lsp/completions.rs`, `gpui-component/src/input/popovers/{completion_menu,caret_anchored}.rs` | `CompletionMenuOptions::kind_icon` (the host draws the kind icon, the Lucide ones were not served); no empty documentation panel; the popup is shifted left to fit the window instead of squeezed | completion popup look (B28) |
+| `src/link_opener.rs`, `src/text/text_view.rs`, `gpui-component/src/input/popovers/mod.rs` | `LinkOpener`, a global that opens the links clicked in text views and hovers | plugins open links of their hosts in the IDE |
 | `src/input/base/state.rs` | `insert_pair`: a pair written at the cursors that the editor treats as closed by itself | `#{}` in Ruby strings (Smart Keys) |
 | `src/input/editor/spacers.rs` | `refresh_semantic_tokens` | asked again when the server becomes ready |
 | `src/input/base/state.rs`, `base/element.rs`, `base/tab_stops.rs`, `editor/display_map/inline_line.rs` | `InlayHint` (offset + label, and a colour for a swatch) on the state: `set_inlay_hints`, shifted through every edit, drawn as an empty-range inline fragment; tab stops of the piece after a hint start at its x; a click on a hint resolves to its offset | inlay hints (B13) |
