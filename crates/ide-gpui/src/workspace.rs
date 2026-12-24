@@ -1247,6 +1247,7 @@ impl Workspace {
                         this.http.pending = Some(source);
                     }
                     AreaEvent::Endpoint(endpoint) => this.url_actions((**endpoint).clone(), window, cx),
+                    AreaEvent::UrlRequest(url) => this.generate_url_request(url, window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::Edited { path, base_version, version, changes } => {
                         this.plugin_document_changed(path, *base_version, *version, changes, cx)

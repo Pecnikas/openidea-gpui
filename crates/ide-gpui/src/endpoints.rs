@@ -819,6 +819,17 @@ impl Workspace {
     /// Adds the endpoint's request to the generated requests and opens them there.
     pub fn generate_request(&mut self, endpoint: Endpoint, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.endpoint_request(endpoint, cx);
+        self.add_request(task, window, cx);
+    }
+
+    /// Adds a GET request to `url` to the generated requests and opens it there.
+    pub fn generate_url_request(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = ide_host::ops::fs::fs_scratches_dir(&self.backend().host).map(|d| d.into_path_buf());
+        let block = format!("### GET {url}\nGET {url}\n");
+        self.add_request(Task::ready(dir.map(|dir| (dir, block))), window, cx);
+    }
+
+    fn add_request(&mut self, task: Task<IdeResult<(PathBuf, String)>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let (dir, block) = match task.await {
                 Ok(found) => found,

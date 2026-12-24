@@ -88,6 +88,7 @@ pub mod hints;
 pub mod httpclient;
 pub mod httpcookies;
 pub mod httpedit;
+pub mod httpintent;
 pub mod httpjson;
 pub mod httpnav;
 pub mod icons;

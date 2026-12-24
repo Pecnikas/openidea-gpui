@@ -73,6 +73,8 @@ pub enum DocEvent {
     HttpRequest(u32),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    /// Generate Request in HTTP Client on this URL.
+    UrlRequest(String),
     /// Find Usages of the file itself: Show component usages.
     FileUsages,
     Saved,
@@ -486,6 +488,18 @@ impl DocView {
         if provider.is_some() && crate::javaintent::applies(&info.path) {
             let copy = crate::javaintent::CopyString { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
+        }
+        if provider.is_some() && !info.read_only && language == "http" {
+            let separate = crate::httpintent::Separate { indent: indent.unit() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(separate)));
+        }
+        if provider.is_some() && crate::httpintent::has_urls(&language) {
+            let request = crate::httpintent::UrlRequest {
+                backend: backend.clone(),
+                view: cx.weak_entity(),
+                language: language.clone(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(request)));
         }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
@@ -4763,6 +4777,7 @@ pub enum AreaEvent {
     Coverage(Box<ide_run::RunConfig>),
     Profile(Box<ide_run::RunConfig>),
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    UrlRequest(String),
     /// Send request `index` of `text`, the buffer of the `.http` file `path`.
     Http {
         path: PathBuf,
@@ -6292,6 +6307,7 @@ impl EditorArea {
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
+            DocEvent::UrlRequest(url) => cx.emit(AreaEvent::UrlRequest(url.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
             DocEvent::HttpRequest(row) => {
                 let text = view.read(cx).text(cx);

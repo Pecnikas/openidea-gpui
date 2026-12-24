@@ -700,6 +700,8 @@
   "HTTP Client: Select Environment": "Выбрать окружение HTTP-клиента",
   "HTTP Client: Show History": "История HTTP-клиента",
   "HTTP Client: Show Cookies": "Cookie HTTP-клиента",
+  "Put query parameters on separate lines": "Разместить параметры запроса на отдельных строках",
+  "Put form-urlencoded parameters on separate lines": "Разместить параметры формы на отдельных строках",
   "Cookies": "Cookie",
   "No cookies": "Нет cookie",
   "Domain": "Домен",
