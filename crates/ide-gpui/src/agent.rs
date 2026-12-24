@@ -472,6 +472,9 @@ impl AgentPanel {
                 if let BackendEvent::Ide(ide_core::event::IdeEvent::AutomationsChanged) = event {
                     this.load_automations(cx);
                 }
+                if let BackendEvent::Ide(ide_core::event::IdeEvent::TerminalExited { .. }) = event {
+                    this.terminal_exited(cx);
+                }
                 if let BackendEvent::Ide(ide_core::event::IdeEvent::SettingsChanged { .. }) = event {
                     this.load_display(cx);
                 }
@@ -748,6 +751,7 @@ impl AgentPanel {
         }
         self.providers = providers;
         self.restore_new_task(cx);
+        self.load_accounts(cx);
         cx.notify();
     }
 

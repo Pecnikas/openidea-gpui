@@ -18,7 +18,7 @@ use gpui_kit::*;
 use ide_agent::registry::{AgentRegistry, RegistryAgent, RegistryDistribution};
 use ide_agent::{
     AcpImportOutcome, AgentCliInstallResult, AgentCliOffer, AgentCliUpdateResult, AgentCommandReadOnlyReason,
-    AgentExecutable, AgentExecutables, AgentProbe, AgentProvider, AgentSource, CustomAgentInput,
+    AgentExecutable, AgentExecutables, AgentProbe, AgentProvider, AgentSource, ClaudeAuthStatus, CustomAgentInput,
 };
 use ide_core::{IdeResult, RequestId};
 use ide_host::ops;
@@ -44,6 +44,11 @@ pub struct AgentsPage {
     pub registry: Option<Result<AgentRegistry, String>>,
     /// Registry installs started here, by agent.
     pub installs: HashMap<String, Install>,
+    /// The account each signed-in Claude Code agent uses.
+    pub accounts: HashMap<String, ClaudeAuthStatus>,
+    accounts_asked: u64,
+    /// Sign In was started here: the account can change when its Terminal tab ends.
+    signing_in: bool,
 }
 
 /// A registry install in progress: its request (for Cancel) and its latest output.
@@ -268,6 +273,22 @@ pub fn update_text(update: &Update) -> (String, bool) {
     }
 }
 
+fn is_claude(agent: &AgentProvider) -> bool {
+    agent.base.as_deref().unwrap_or(&agent.id) == "claude"
+}
+
+/// Whose account an agent's sessions use; an API key or a cloud provider names none.
+pub fn account_text(account: &ClaudeAuthStatus) -> String {
+    match (&account.email, &account.organization) {
+        (Some(email), Some(organization)) => crate::locale::messages(
+            "Signed in as {email} ({organization})",
+            &[("email", email), ("organization", organization)],
+        ),
+        (Some(email), None) => crate::locale::message("Signed in as {email}", "email", email),
+        _ => crate::locale::text("Signed in").to_string(),
+    }
+}
+
 /// What importing `acp.json` did.
 pub fn import_notice(outcomes: &[AcpImportOutcome]) -> String {
     let saved: Vec<&str> = outcomes.iter().filter(|o| o.saved).map(|o| o.name.as_str()).collect();
@@ -310,10 +331,53 @@ impl AgentPanel {
                 notice: None,
                 registry: None,
                 installs: HashMap::new(),
+                accounts: HashMap::new(),
+                accounts_asked: 0,
+                signing_in: false,
             });
             self.load_registry(cx);
         }
         self.load_providers(cx);
+    }
+
+    /// Asks which account each installed Claude Code agent uses; a no-op while the page was not opened.
+    pub(super) fn load_accounts(&mut self, cx: &mut Context<Self>) {
+        let ids: Vec<String> = self
+            .providers
+            .iter()
+            .filter(|p| p.installed && p.can_sign_in && is_claude(p))
+            .map(|p| p.id.clone())
+            .collect();
+        let Some(page) = self.agents_page() else { return };
+        page.accounts_asked += 1;
+        let asked = page.accounts_asked;
+        page.accounts.retain(|id, _| ids.contains(id));
+        for id in ids {
+            let agent = id.clone();
+            let call = self
+                .backend
+                .call(cx, |host, w| async move { ops::agent::agent_claude_auth_status(&host, &w, agent).await });
+            cx.spawn(async move |this, cx| {
+                let status = call.await.ok().flatten();
+                this.update(cx, |this, cx| {
+                    let Some(page) = this.agents_page().filter(|p| p.accounts_asked == asked) else { return };
+                    match status.filter(|s| s.signed_in) {
+                        Some(status) => page.accounts.insert(id, status),
+                        None => page.accounts.remove(&id),
+                    };
+                    cx.notify();
+                })
+                .ok();
+            })
+            .detach();
+        }
+    }
+
+    /// A Terminal tab ended: after Sign In, it can be the one that changed the account.
+    pub(super) fn terminal_exited(&mut self, cx: &mut Context<Self>) {
+        if self.agents_page().is_some_and(|p| p.signing_in) {
+            self.load_accounts(cx);
+        }
     }
 
     /// Reads the ACP Registry (or the copy saved when it was last reached).
@@ -773,6 +837,9 @@ impl AgentPanel {
     pub fn agent_sign_in(&mut self, id: &str, cx: &mut Context<Self>) {
         let Some(agent) = self.providers.iter().find(|p| p.id == id) else { return };
         cx.emit(AgentPanelEvent::SignIn { agent: agent.id.clone(), name: agent.name.clone() });
+        if let Some(page) = self.agents_page() {
+            page.signing_in = true;
+        }
     }
 
     /// Installs the missing CLI of built-in agent `id` with the command its card shows.
@@ -1043,6 +1110,8 @@ impl AgentPanel {
             crate::locale::message("Based on {name}", "name", name)
         });
         let status = base.map_or(status.clone(), |base| format!("{base} \u{b7} {status}"));
+        let account = page.accounts.get(&agent.id).filter(|_| probe.is_none());
+        let status = account.map_or(status.clone(), |a| format!("{status} \u{b7} {}", account_text(a)));
         let button = |kind: &str, label: &'static str, id: &str| {
             let selector = format!("agent-agents-{kind}-{id}");
             Button::new(SharedString::from(selector.clone()))
@@ -1090,11 +1159,15 @@ impl AgentPanel {
         if agent.can_sign_in {
             let id = agent.id.clone();
             actions.push(
-                button("sign-in", "Sign In\u{2026}", &agent.id)
-                    .ghost()
-                    .when_some(agent.login_hint.clone(), |b, hint| b.tooltip(hint))
-                    .on_click(cx.listener(move |this, _, _, cx| this.agent_sign_in(&id, cx)))
-                    .into_any_element(),
+                button(
+                    "sign-in",
+                    if account.is_some() { "Switch Account\u{2026}" } else { "Sign In\u{2026}" },
+                    &agent.id,
+                )
+                .ghost()
+                .when_some(agent.login_hint.clone(), |b, hint| b.tooltip(hint))
+                .on_click(cx.listener(move |this, _, _, cx| this.agent_sign_in(&id, cx)))
+                .into_any_element(),
             );
         }
         let update = page.updates.get(&agent.id);

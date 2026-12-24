@@ -1920,6 +1920,40 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     }
 }
 
+/// A signed-in Claude Code names its account on its card, whose Sign In then switches it; the account is read again
+/// when the sign-in tab ends.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_claude_card_shows_the_account_its_sessions_use(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    let fake = a.rig.dir.path().join("fake-claude");
+    let account = a.rig.dir.path().join("account");
+    std::fs::write(&account, "one@example.org").unwrap();
+    let script = format!(
+        "#!/bin/sh\nif [ \"$*\" = \"auth status\" ]; then\n  \
+         printf '{{\"loggedIn\": true, \"email\": \"%s\"}}' \"$(cat {0:?})\"\nelse\n  \
+         printf two@example.org > {0:?}\nfi\n",
+        account.display().to_string()
+    );
+    std::fs::write(&fake, script).unwrap();
+    common::make_executable(&fake);
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("claude");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-configure-claude");
+    click(a.cx(), "agent-agents-details-command");
+    a.cx().simulate_input(&fake.display().to_string());
+    click(a.cx(), "agent-agents-details-apply");
+    let email = |p: &ide_gpui::agent::AgentPanel| {
+        p.agents.as_ref().and_then(|g| g.accounts.get("claude")).and_then(|s| s.email.clone())
+    };
+    a.wait("the account", |p| email(p).as_deref() == Some("one@example.org"));
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-sign-in-claude");
+    a.wait("the account signed in to", |p| email(p).as_deref() == Some("two@example.org"));
+}
+
 /// Duplicate adds a copy of a built-in agent under a free name with its own environment; the copy runs its base's
 /// command, its environment is edited in Configure, and Remove takes only the copy away.
 #[gpui_kit::test]

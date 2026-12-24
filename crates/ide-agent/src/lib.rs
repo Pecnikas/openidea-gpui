@@ -79,6 +79,16 @@ pub fn login_launch_without_project(
     spec.login_launch(cwd, None)
 }
 
+/// The account Claude Code agent `id` is signed in to, without an open project; `None` when unknown.
+pub fn claude_auth_status_without_project(
+    custom_agents_dir: Option<&Path>,
+    secrets: Option<&dyn EnvSecrets>,
+    cwd: &Path,
+    id: &str,
+) -> Option<ClaudeAuthStatus> {
+    provider::load(custom_agents_dir, secrets).into_iter().find(|p| p.id == id)?.claude_auth_status(cwd)
+}
+
 /// The built-in agent `id` is an instance of, or `id` itself, outside a project.
 pub fn base_provider_id_without_project(custom_agents_dir: Option<&Path>, id: &str) -> String {
     let specs = provider::load(custom_agents_dir, None);
@@ -1602,6 +1612,12 @@ impl AgentManager {
         let launch = spec.login_launch(&self.shared.paths.project_root, terminal_args.as_deref())?;
         self.shared.paths.catalogs.clear_failed_cooldown(&self.shared, id);
         Ok(launch)
+    }
+
+    /// The account Claude Code agent `id` is signed in to; `None` when unknown. Runs its CLI.
+    pub fn claude_auth_status(&self, id: &str) -> Option<ClaudeAuthStatus> {
+        let spec = self.shared.paths.provider_specs().into_iter().find(|p| p.id == id)?;
+        spec.claude_auth_status(&self.shared.paths.project_root)
     }
 
     /// The installs agent `id`'s Executable setting can choose (each with its `--version`,
