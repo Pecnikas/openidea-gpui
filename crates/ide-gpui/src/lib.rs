@@ -241,6 +241,7 @@ pub mod vim;
 pub mod welcome;
 pub mod whatsnew;
 pub mod wintabs;
+pub mod workflows;
 pub mod workspace;
 pub mod xmljava;
 pub mod yamlenter;

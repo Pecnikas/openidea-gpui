@@ -1390,6 +1390,34 @@ impl Provider {
         })
     }
 
+    /// The action or reusable workflow a `uses:` of a GitHub workflow names: its file, or its page on GitHub.
+    fn workflow_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if !crate::workflows::applies(&path) {
+            return None;
+        }
+        let (origin, target) = crate::workflows::target(&path, &text.to_string(), offset)?;
+        let target_uri = match target {
+            crate::workflows::Target::Url(url) => {
+                self.definitions.borrow_mut().clear();
+                url.parse().ok()?
+            }
+            crate::workflows::Target::File(file) => {
+                let start = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+                *self.definitions.borrow_mut() = vec![Location { path: file.clone().into(), range: start, uri: None }];
+                uri_of(&file)?
+            }
+        };
+        let origin = lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
+        let start = lsp_types::Range::default();
+        Some(lsp_types::LocationLink {
+            origin_selection_range: Some(origin),
+            target_uri,
+            target_range: start,
+            target_selection_range: start,
+        })
+    }
+
     /// The catalog alias a Gradle build script's accessor (`libs.ktor.client`) names, and the accessor's range.
     fn catalog_entry(
         &self,
@@ -1505,9 +1533,8 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
-        if let Some(link) =
-            self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx))
-        {
+        let own = self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx));
+        if let Some(link) = own.or_else(|| self.workflow_definition(text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
         if let Some(view) = self.view.upgrade()
