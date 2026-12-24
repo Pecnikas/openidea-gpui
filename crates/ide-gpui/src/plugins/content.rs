@@ -5,7 +5,7 @@ use crate::editor::TabMark;
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -158,8 +158,13 @@ impl ContentView {
     /// The plugin opened the tab again: its new text replaces a text the user has not changed.
     fn reopen(&mut self, tab: ContentTab, window: &mut Window, cx: &mut Context<Self>) {
         if !self.is_dirty(cx) {
+            let shown = &self.clean;
             self.editor.update(cx, |e, cx| {
-                e.set_value(tab.content.clone(), window, cx);
+                if tab.read_only {
+                    write_output(e, shown, tab.content.clone(), window, cx);
+                } else {
+                    e.set_value(tab.content.clone(), window, cx);
+                }
                 e.set_readonly(tab.read_only, cx);
             });
             (self.clean, self.read_only) = (tab.content, tab.read_only);
@@ -194,12 +199,16 @@ impl ContentView {
 
     fn shows_end(&self, cx: &App) -> bool {
         let e = self.editor.read(cx);
-        e.visible_row_range().is_none_or(|rows| rows.end >= e.display_map().display_row_count())
+        let (count, line) = (e.display_map().display_row_count(), f64::from(crate::viewopts::code_line_height()));
+        // A scroll that is not on screen yet counts too.
+        let below = |rows: usize| rows as f64 - e.scroll_y_f64() / line >= count as f64;
+        e.visible_row_range().is_none_or(|rows| rows.end >= count || below(rows.len()))
     }
 
     fn scroll_to_end(&self, cx: &mut App) {
         self.editor.update(cx, |e, cx| {
-            let rows = e.display_map().display_row_count() as f64;
+            // The rows are laid out with the first frame; until then the lines count.
+            let rows = e.display_map().display_row_count().max(e.text().lines_len()) as f64;
             e.set_scroll_y_f64(-rows * f64::from(crate::viewopts::code_line_height()), cx)
         });
     }
@@ -341,7 +350,8 @@ impl Render for ContentView {
 }
 
 impl Workspace {
-    /// Shows an output channel of a plugin in a tab of its own, at its end.
+    /// Shows an output channel of a plugin in a tab of its own, at its end; an open one that was scrolled up stays
+    /// where it is.
     pub(super) fn reveal_plugin_output(
         &mut self,
         plugin: &str,
@@ -359,8 +369,10 @@ impl Workspace {
             read_only: true,
             actions: Vec::new(),
         };
+        let key = tab_key(plugin, &output_key(channel));
+        let end = self.plugin_content(&key, cx).is_none_or(|v| v.read(cx).shows_end(cx));
         self.open_plugin_content(plugin, tab, window, cx);
-        if let Some(view) = self.plugin_content(&tab_key(plugin, &output_key(channel)), cx) {
+        if let Some(view) = self.plugin_content(&key, cx).filter(|_| end) {
             view.update(cx, |v, cx| v.scroll_to_end(cx));
         }
     }
@@ -492,11 +504,13 @@ mod tests {
                 (*n < OUTPUT_MAX).then_some(l)
             })
             .collect();
+        shown.push_str(&"y".repeat(OUTPUT_MAX - shown.len()));
         let gone = line(0).len() + line(1).len();
         let next = format!("{}{}", &shown[gone..], "x".repeat(gone));
         assert_eq!(output_change(&shown, &next), Some((gone, "x".repeat(gone).as_str())));
         shown = "same\n".repeat(OUTPUT_MAX / 5);
         let next = format!("{}end", &shown[5..]);
-        assert_eq!(output_change(&shown, &next), Some((5, "end")).filter(|_| next.len() >= OUTPUT_MAX - 4));
+        let (gone, tail) = output_change(&shown, &next).unwrap();
+        assert_eq!(format!("{}{tail}", &shown[gone..]), next, "identical lines");
     }
 }
