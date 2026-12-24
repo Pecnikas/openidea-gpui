@@ -80,3 +80,19 @@ fn a_tool_key_gives_the_tool_window_the_focus(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(focused(&mut rig), "cmd-1 focuses the Project tree");
 }
+
+/// The kit's fields, check boxes and buttons take the colour of controls, not the one of the frame behind the islands.
+#[gpui_kit::test]
+fn fields_and_buttons_have_the_colour_of_controls_in_every_theme(cx: &mut TestAppContext) {
+    use gpui_kit::component::ActiveTheme as _;
+    let mut rig = rig(cx);
+    for theme in ["light", "dark", "solarized-light"] {
+        rig.cx.update(|_, cx| {
+            let setting = ide_gpui::theme::Setting { theme: theme.into(), ..Default::default() };
+            ide_gpui::theme::set_setting(setting, false, cx);
+            assert_eq!(cx.theme().input_background(), ide_gpui::theme::palette(cx).control, "{theme}");
+            assert_eq!(cx.theme().button, ide_gpui::theme::palette(cx).control, "{theme}");
+            assert_eq!(cx.theme().secondary_active, ide_gpui::theme::palette(cx).selected, "toggled on in {theme}");
+        });
+    }
+}
