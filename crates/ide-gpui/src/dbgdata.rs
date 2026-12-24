@@ -5,12 +5,13 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-const LIBRARY: [&str; 9] = [
+const LIBRARY: [&str; 10] = [
     "/node_modules/",
     "/site-packages/",
     "/dist-packages/",
     "/.cargo/registry/",
     "/.rustup/",
+    "/rustc/",
     "/go/pkg/mod/",
     "/.m2/repository/",
     "/.gradle/caches/",
@@ -39,13 +40,14 @@ pub fn is_library(hint: Option<&str>, path: Option<&Path>, root: Option<&Path>) 
     }
     let Some(path) = path else { return true };
     let text = path.to_string_lossy();
-    if LIBRARY.iter().any(|l| text.contains(l))
-        || ["/usr/", "/opt/", "/Library/", "/System/"].iter().any(|p| text.starts_with(p))
-        || text.contains("/rustc/")
-    {
-        return true;
-    }
-    root.is_some_and(|r| !path.starts_with(r))
+    // The project itself may be in a package folder or below `/usr`: only what is below the project counts.
+    let start = match root {
+        Some(root) if !path.starts_with(root) => return true,
+        Some(root) => root.to_string_lossy().len(),
+        None if ["/usr/", "/opt/", "/Library/", "/System/"].iter().any(|p| text.starts_with(p)) => return true,
+        None => 0,
+    };
+    LIBRARY.iter().any(|l| text.get(start..).is_some_and(|below| below.contains(l)))
 }
 
 /// `frames.ts` `groupFrames`: a run of library frames collapses unless it is one frame, the first one or the selected one.
@@ -445,6 +447,35 @@ mod tests {
         save(&file, Path::new("/two"), &Saved::default());
         assert_eq!(load(&file, Path::new("/one")), saved);
         assert_eq!(load(&file, Path::new("/none")), Saved::default());
+    }
+
+    #[test]
+    fn a_project_below_a_system_or_package_folder_keeps_its_frames() {
+        let library = |path: &str, root: Option<&str>| is_library(None, Some(Path::new(path)), root.map(Path::new));
+        assert!(!library("/usr/src/app/main.py", Some("/usr/src/app")));
+        assert!(!library("/opt/venv/site-packages/tool/run.py", Some("/opt/venv/site-packages/tool")));
+        assert!(library("/usr/src/app/node_modules/x/i.js", Some("/usr/src/app")));
+        assert!(library("/usr/lib/python3/a.py", Some("/usr/src/app")));
+        assert!(library("/usr/lib/python3/a.py", None) && !library("/home/me/a.py", None));
+    }
+
+    #[test]
+    fn inline_values_near_quotes_and_in_string_templates() {
+        let names = |line: &str| identifiers(line, false);
+        assert_eq!(names("let größe = länge;"), ["let", "größe", "länge"]);
+        assert_eq!(names("total += price // don't round"), ["total", "price", "don", "t", "round"]);
+        assert_eq!(names("fn f(a: &'static str, b: &'static str)"), ["fn", "f", "a", "static", "str", "b"]);
+        assert_eq!(names("n = 1'000 + m; c = 'x'"), ["n", "m", "c"]);
+        assert_eq!(names(r#"say("it's", total)"#), ["say", "total"]);
+        assert_eq!(names("`hi ${user.name} ${n + 1}`"), ["user", "n"]);
+        assert_eq!(names(r##"puts "#{count} of #{all["k"]}""##), ["puts", "count", "all"]);
+        assert_eq!(names(r#"print(f"{total:.2f} {{no}} {name!r}")"#), ["print", "total", "name"]);
+        assert_eq!(names(r#"$"{total:c} {(a ? b : c)}""#), ["total", "a", "b", "c"]);
+        assert_eq!(names(r#"log("{total} $name")"#), ["log"]);
+        assert_eq!(identifiers(r#"println("$name: ${user.age} \$no")"#, true), ["println", "name", "user"]);
+        for typed in ["\"${", "f\"{a", "'", "`${a", "\"a\\"] {
+            names(typed);
+        }
     }
 
     #[test]
