@@ -4,6 +4,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::icons;
+use crate::plugins::buildtools::{self, BuildNode};
 use crate::prompt::Level;
 use crate::theme::{self, metrics};
 use crate::workspace::{ToolId, Workspace};
@@ -889,6 +890,9 @@ impl MavenPanel {
         self.menu = None;
         let node = self.rows(cx).into_iter().find(|r| r.key == key).map(|r| r.node);
         match (id, node) {
+            (id, _) if id >= buildtools::PLUGIN => {
+                buildtools::run(id, self.build_node(&key, cx).as_ref(), &self.backend.clone(), window, cx)
+            }
             (MENU_RUN, _) => self.run_row(&key, cx),
             (MENU_EDIT, _) => self.edit_row(&key, window, cx),
             (MENU_OPEN, Some(Node::Project(i))) => self.open_pom(i, window, cx),
@@ -906,6 +910,48 @@ impl MavenPanel {
     }
 
     fn menu_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
+        let mut rows = self.own_rows(key, cx);
+        buildtools::extend_menu(&mut rows, self.build_node(key, cx).as_ref(), &self.backend, cx);
+        rows
+    }
+
+    /// What plugins are told about the row `key`; `None` for profiles and run configurations, which have no project.
+    pub fn build_node(&self, key: &str, cx: &App) -> Option<BuildNode> {
+        let row = self.rows(cx).into_iter().find(|r| r.key == key)?;
+        let (project, kind, name) = match row.node {
+            Node::Project(i) => (i, "project", None),
+            Node::Goal { project, .. } if key.contains(":lifecycle:") => (project, "phase", Some(row.label)),
+            Node::Goal { project, .. } => (project, "goal", Some(row.label)),
+            Node::Dependency { project, .. } => (project, "dependency", Some(row.label)),
+            Node::Folder(i) => {
+                let folder = key.strip_prefix(&project_key(self.model.as_ref()?.projects.get(i)?))?;
+                match folder {
+                    ":lifecycle" => (i, "lifecycle", None),
+                    ":plugins" => (i, "plugins", None),
+                    ":deps" => (i, "dependencies", None),
+                    ":runs" => return None,
+                    _ => (i, "plugin", row.detail),
+                }
+            }
+            Node::Profiles | Node::Profile(_) | Node::Run { .. } => return None,
+        };
+        let (root, project) = (self.root.as_ref()?, self.model.as_ref()?.projects.get(project)?);
+        // Folders are named in the interface language: a plugin gets the same name in any.
+        let name = match kind {
+            "project" => project.artifact_id.clone(),
+            kind => name.unwrap_or_else(|| kind.to_owned()),
+        };
+        Some(BuildNode {
+            tool: "maven",
+            kind,
+            name,
+            project_dir: if project.dir.is_empty() { root.clone() } else { root.join(&project.dir) },
+            project_file: Some(root.join(&project.pom)),
+            project_path: None,
+        })
+    }
+
+    fn own_rows(&self, key: &str, cx: &App) -> Vec<crate::ctxpop::Row> {
         use crate::ctxpop::Row as R;
         let Some(row) = self.rows(cx).into_iter().find(|r| r.key == key) else { return Vec::new() };
         match row.node {
@@ -1067,6 +1113,8 @@ impl Render for MavenPanel {
         };
         let sep = || div().w(px(1.)).h(px(16.)).mx(px(2.)).bg(cx.theme().border);
         let output_open = self.output.read(cx).is_open();
+        let node = self.selected.as_ref().and_then(|key| self.build_node(key, cx));
+        let plugin_buttons = buildtools::toolbar("maven", node.as_ref(), &self.backend, cx);
         let toolbar = div()
             .flex_none()
             .h(px(28.))
@@ -1118,7 +1166,8 @@ impl Render for MavenPanel {
                     this.output.update(cx, |o, cx| o.toggle(cx));
                     cx.notify();
                 },
-            )));
+            )))
+            .children(plugin_buttons);
         let banner = match &self.sync {
             Sync::Running { message, .. } => Some((message.clone(), false)),
             Sync::Idle => self.error.clone().map(|e| (e, true)),

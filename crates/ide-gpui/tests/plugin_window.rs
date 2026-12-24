@@ -2049,3 +2049,64 @@ fn a_clicked_link_opens_in_the_plugin_that_takes_it_and_else_in_the_browser(cx: 
     open(&mut rig, url);
     rig.until("the browser", |cx| cx.opened_url().as_deref() == Some(url));
 }
+
+#[gpui_kit::test]
+fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
+    let pom = |body: &str| format!("<project><modelVersion>4.0.0</modelVersion>{body}</project>");
+    let shop = pom(
+        "<groupId>demo</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging>\
+         <modules><module>core</module></modules>",
+    );
+    let core = pom(
+        "<parent><groupId>demo</groupId><artifactId>shop</artifactId><version>1</version></parent>\
+         <artifactId>core</artifactId>",
+    );
+    let files: [(&str, &[u8]); 5] = [
+        ("pom.xml", shop.as_bytes()),
+        ("core/pom.xml", core.as_bytes()),
+        ("settings.gradle", b"rootProject.name = 'demo'\ninclude 'app'\n"),
+        ("build.gradle", b""),
+        ("app/build.gradle", b"plugins { id 'java' }\n"),
+    ];
+    let mut rig = installed(cx, &files);
+    let root = rig.project();
+    let told = |rig: &mut Rig| -> serde_json::Value {
+        let ws = rig.ws.clone();
+        rig.until("the nodes", |cx| answer(&ws, cx).is_some_and(|a| a.starts_with('{')));
+        let answer = answer(&rig.ws, &rig.cx).unwrap();
+        run(rig, "node", Some("-"));
+        expect(rig, "-");
+        serde_json::from_str(&answer).unwrap()
+    };
+
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Maven, cx)));
+    let maven = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
+    rig.until("the POMs", |cx| maven.read_with(cx, |p, _| p.model().is_some_and(|m| m.projects.len() == 2)));
+    rig.cx.update(|_, cx| maven.update(cx, |p, cx| p.expand_all(cx)));
+    click(&mut rig, "plugin-tool-test.window-ui-node");
+    assert_eq!(told(&mut rig), serde_json::json!({ "nodes": [] }), "nothing is selected");
+    press(&mut rig, "maven-row-core", MouseButton::Right);
+    click(&mut rig, "maven-menu-1000");
+    let node = serde_json::json!({
+        "tool": "maven", "kind": "project", "name": "core", "projectPath": null,
+        "projectDir": root.join("core"), "projectFile": root.join("core/pom.xml"),
+    });
+    assert_eq!(told(&mut rig), serde_json::json!({ "nodes": [node] }));
+    // The toolbar is about the selected row, which has no entry of its own.
+    let phase = maven.read_with(&rig.cx, |p, cx| p.rows(cx)).into_iter().find(|r| r.label == "install").unwrap();
+    let phase = maven.read_with(&rig.cx, |p, cx| p.build_node(&phase.key, cx)).unwrap();
+    assert_eq!((phase.kind, phase.name.as_str(), &phase.project_dir), ("phase", "install", &root));
+
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Gradle, cx)));
+    let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
+    rig.until("the builds", |cx| gradle.read_with(cx, |p, cx| p.rows(cx).iter().any(|r| r.label == "demo")));
+    rig.cx.update(|_, cx| gradle.update(cx, |p, cx| p.expand_all(cx)));
+    press(&mut rig, "gradle-row-demo", MouseButton::Right);
+    assert!(rig.cx.debug_bounds("gradle-menu-1000").is_none(), "its condition names another project");
+    rig.cx.simulate_keystrokes("escape");
+    press(&mut rig, "gradle-row-app", MouseButton::Right);
+    click(&mut rig, "gradle-menu-1000");
+    let node = &told(&mut rig)["nodes"][0];
+    assert_eq!((&node["kind"], &node["projectPath"]), (&"project".into(), &":app".into()));
+    assert_eq!(node["projectFile"], serde_json::json!(root.join("app/build.gradle")));
+}

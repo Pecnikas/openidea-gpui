@@ -209,6 +209,24 @@ command = "paths"
 submenu = "Files"
 
 [[contributes.commands]]
+id = "node"
+title = "Tell Node"
+
+[[contributes.menus]]
+menu = "maven.context"
+command = "node"
+when = "buildNodeKind == 'project' || buildNodeKind == 'lifecycle'"
+
+[[contributes.menus]]
+menu = "maven.toolbar"
+command = "node"
+
+[[contributes.menus]]
+menu = "gradle.context"
+command = "node"
+when = "buildNodeKind == 'project' && buildProjectPath == ':app'"
+
+[[contributes.commands]]
 id = "save-passwords"
 title = "Save Passwords"
 
