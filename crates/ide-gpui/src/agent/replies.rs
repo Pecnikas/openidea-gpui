@@ -88,7 +88,7 @@ pub struct Operations {
 }
 
 pub fn operations(task: &AgentTask, reply: &ReplyTurn, prompt: &AgentEntry, turn_count: u32) -> Operations {
-    let idle = task.status != AgentStatus::Archived && !busy(task);
+    let idle = task.status != AgentStatus::Archived && !in_turn(task);
     let latest = reply.turn + 1 == turn_count;
     let caps = &task.capabilities;
     let plain = match prompt {
@@ -104,6 +104,11 @@ pub fn operations(task: &AgentTask, reply: &ReplyTurn, prompt: &AgentEntry, turn
             && task.status != AgentStatus::Archived
             && if idle { caps.rollback || latest } else { caps.rollback && !latest },
     }
+}
+
+/// Whether the task's own turn runs or waits; not when only a subagent left at work waits for an answer.
+fn in_turn(task: &AgentTask) -> bool {
+    busy(task) && !task.turn_ended
 }
 
 /// An action on a message of the conversation.
@@ -182,7 +187,7 @@ impl AgentPanel {
                 if !text.trim().is_empty() {
                     out.push(MessageAction::Copy);
                 }
-                if !steered && !archived && !busy(task) && task.capabilities.rollback {
+                if !steered && !archived && !in_turn(task) && task.capabilities.rollback {
                     out.push(MessageAction::RollBack);
                 }
                 (out, false)
@@ -449,6 +454,21 @@ mod tests {
         assert_eq!(quote_text("a\n\nb\n"), "> a\n>\n> b\n\n");
         assert_eq!(with_quote("  ", "x"), "> x\n\n");
         assert_eq!(with_quote("hello \n", "x"), "hello\n\n> x\n\n");
+    }
+
+    #[test]
+    fn an_ended_turn_is_open_while_a_subagent_waits() {
+        let mut task: AgentTask = serde_json::from_value(json!({
+            "id": "t", "title": "t", "provider": "p", "model": null, "status": "needsInput", "isolation": "local",
+            "cwd": "/work/shop", "branch": null, "base": null, "baseCommit": null, "error": null,
+            "createdMs": 1., "updatedMs": 1., "config": [], "commands": [], "usage": null, "queue": []
+        }))
+        .unwrap();
+        task.capabilities.rollback = true;
+        let reply = ReplyTurn { turn: 0, prompt: 0, steered: false };
+        assert!(!operations(&task, &reply, &user("one", false), 1).regenerate);
+        task.turn_ended = true;
+        assert!(operations(&task, &reply, &user("one", false), 1).regenerate);
     }
 
     #[test]

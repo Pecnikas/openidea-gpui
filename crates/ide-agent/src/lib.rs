@@ -902,7 +902,22 @@ struct BusyGuard(Arc<Task>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        self.0.state.lock().busy = false;
+        let status = {
+            let mut s = self.0.state.lock();
+            s.busy = false;
+            let status = s.task.status;
+            if status == AgentStatus::Running {
+                // A request answered during rollback or checkout can leave the task marked running.
+                s.change_status(AgentStatus::Ready, None);
+            }
+            status
+        };
+        if status == AgentStatus::Running {
+            self.0.persist();
+        }
+        if matches!(status, AgentStatus::Running | AgentStatus::NeedsInput) {
+            self.0.emit_task();
+        }
     }
 }
 
@@ -1111,6 +1126,7 @@ impl TaskState {
 
     fn snapshot(&self) -> AgentTask {
         let mut task = self.task.clone();
+        task.turn_ended = task.status == AgentStatus::NeedsInput && !self.busy;
         if let Some(pending) = &self.pending_model
             && let Some(model) = task.config.iter_mut().find(|o| o.id == pending.model.id)
         {
@@ -1934,6 +1950,7 @@ impl AgentManager {
         let now = now_ms();
         let id = uuid::Uuid::new_v4().simple().to_string();
         let task = AgentTask {
+            turn_ended: false,
             comparison: None,
             expired_checkpoints: None,
             project_root: Some(IpcPath(root)),
@@ -2038,6 +2055,7 @@ impl AgentManager {
         // The host names the fork's session id for claude; codex and Copilot assign their own.
         let target = (provider == "claude").then(|| uuid::Uuid::new_v4().to_string());
         let task = AgentTask {
+            turn_ended: false,
             comparison: None,
             expired_checkpoints: None,
             project_root: Some(IpcPath(root)),
@@ -2236,6 +2254,7 @@ impl AgentManager {
         };
         let before = snapshot.before;
         let task = AgentTask {
+            turn_ended: false,
             comparison,
             expired_checkpoints: None,
             project_root,
@@ -2737,6 +2756,7 @@ impl AgentManager {
             }
             let now = now_ms();
             let mut task = AgentTask {
+                turn_ended: false,
                 comparison: None,
                 expired_checkpoints: s.task.expired_checkpoints.as_deref().cloned().map(|mut expired| {
                     expired.turns = expired.turns.min(keep);
@@ -2917,8 +2937,21 @@ impl AgentManager {
                 // A request can arrive while the driver waits for the interrupted turns.
                 task.cancel_dropped_requests(&mut s, cut);
             }
+            let open: Vec<_> = {
+                let pending = task.permissions.lock();
+                s.history.conversation.main.entries[cut..]
+                    .iter()
+                    .filter(|entry| {
+                        matches!(entry, AgentEntry::Permission { id, chosen: None, .. } if pending.contains_key(id))
+                    })
+                    .cloned()
+                    .collect()
+            };
             s.history.conversation.truncate(cut);
-            let dirty = if stopped_work { s.settle_stopped_work() } else { Vec::new() };
+            let mut dirty = if stopped_work { s.settle_stopped_work() } else { Vec::new() };
+            for card in open {
+                dirty.push((None, s.history.conversation.main.push(card)));
+            }
             s.task.updated_ms = now_ms();
             Self::finish_rewind(&mut s, turns as usize, restamped);
             (first, task.turn_dir(), s.history.turns.clone(), dirty)
@@ -8078,7 +8111,7 @@ impl Task {
                 .and_then(|reply| options.iter().find(|option| &option.id == reply))
                 .map_or_else(|| "Cancelled".to_owned(), |option| option.name.clone()),
         };
-        self.settle(entry, name, epoch);
+        self.settle(id, name, epoch);
         // An agent that answers by index reads the answers beside the outcome, keyed by
         // question index, with its Submit option chosen; anything less cancels the request.
         if by_index {
@@ -8178,23 +8211,28 @@ impl Task {
         if self.shared.shut_down_since(epoch) {
             return Ok(response);
         }
-        self.settle(entry, chosen, epoch);
+        self.settle(id, chosen, epoch);
         Ok(response)
     }
 
-    /// Records the answer to the request at `entry`; the turn runs on once nothing else waits.
+    /// Records the answer to the request; the turn runs on once nothing else waits.
     /// Saved before it returns, which is before the agent is told: a restart after that keeps the answer.
-    fn settle(self: &Arc<Self>, entry: usize, chosen: String, epoch: u64) {
+    fn settle(self: &Arc<Self>, request: u32, chosen: String, epoch: u64) {
         let mut file = self.file.lock();
         if self.shared.shut_down_since(epoch) {
             return;
         }
-        let resumed = {
+        let (entry, resumed) = {
             let mut s = self.state.lock();
-            if let Some(AgentEntry::Permission { chosen: answer, .. }) =
-                s.history.conversation.main.entries.get_mut(entry)
-            {
-                *answer = Some(chosen);
+            let mut entry = None;
+            for (i, card) in s.history.conversation.main.entries.iter_mut().enumerate().rev() {
+                if let AgentEntry::Permission { id, chosen: answer, .. } = card
+                    && *id == request
+                {
+                    *answer = Some(chosen);
+                    entry = Some(i);
+                    break;
+                }
             }
             let resumed = s.task.status == AgentStatus::NeedsInput && self.permissions.lock().is_empty();
             if resumed {
@@ -8202,12 +8240,14 @@ impl Task {
                 let status = if s.busy { AgentStatus::Running } else { AgentStatus::Ready };
                 s.change_status(status, None);
             }
-            resumed
+            (entry, resumed)
         };
         self.saves_asked.fetch_add(1, Ordering::AcqRel);
         self.save_locked(&mut file);
         drop(file);
-        self.mark_dirty([(None, entry)]);
+        if let Some(entry) = entry {
+            self.mark_dirty([(None, entry)]);
+        }
         if resumed {
             self.emit_task();
         }
