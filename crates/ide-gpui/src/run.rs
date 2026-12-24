@@ -1078,11 +1078,13 @@ impl Run {
         let synced = self.backend.call(cx, |host, w| async move { ops::build::android_modules(&host, &w).await });
         let more = cx.background_spawn(async move {
             let synced = synced.await.unwrap_or_default();
-            root.map(|r| {
-                let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                ([crate::android::run_configs(&r, &synced), unity::run_configs(&r)].concat(), hidden)
-            })
-            .unwrap_or_default()
+            let (more, hidden) = root
+                .map(|r| {
+                    let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
+                    ([crate::android::run_configs(&r, &synced), unity::run_configs(&r)].concat(), hidden)
+                })
+                .unwrap_or_default();
+            (more, hidden, synced)
         });
         let asked = self.key.clone();
         cx.spawn(async move |this, cx| {
@@ -1094,7 +1096,8 @@ impl Run {
                 }
                 match result {
                     Ok(mut configs) => {
-                        let (more, hidden) = more;
+                        let (more, hidden, synced) = more;
+                        this.set_android(more.iter().any(|c| c.kind == "android"), &synced, cx);
                         configs.retain(xcode::visible);
                         add_detected(&mut configs, more, &hidden);
                         let keep = this.selected.clone().filter(|id| configs.iter().any(|c| &c.id == id));
@@ -2097,7 +2100,10 @@ impl Run {
         if let Some(chosen) = self.chosen_device(&config).filter(|_| own && job.device.is_none()) {
             return self.launch_on_device(config, job, chosen, cx);
         }
-        let config = self.for_device(config, cx);
+        let mut config = self.for_device(config, cx);
+        if let Some(device) = job.device.as_ref().filter(|_| config.kind == "android") {
+            devices::on_device(&mut config, device, false);
+        }
         if config.kind != "android" || config.env.contains_key("ANDROID_SERIAL") {
             return self.launch_on(config, job, cx);
         }
@@ -4122,7 +4128,7 @@ impl Render for RunBar {
                 .tooltip(theme::tooltip("Flutter Device"))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Devices, cx)))
         });
-        let plugin_device = self.plugin_device(cx).map(|name| {
+        let plugin_device = self.plugin_device(cx).map(|(name, tip, muted)| {
             div()
                 .id("run-devices")
                 .debug_selector(|| "run-devices".into())
@@ -4136,9 +4142,9 @@ impl Render for RunBar {
                 .cursor_pointer()
                 .when(self.menu == Some(Menu::PluginDevices), |d| d.bg(p.toolbar_hover))
                 .hover(|d| d.bg(p.toolbar_hover))
-                .child(div().truncate().child(name))
+                .child(div().truncate().when(muted, |d| d.text_color(p.fg_muted)).child(name))
                 .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
-                .tooltip(theme::tooltip("Run Device"))
+                .tooltip(theme::tooltip(tip))
                 .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::PluginDevices, cx)))
         });
         let chooser = div()
