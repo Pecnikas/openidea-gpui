@@ -857,12 +857,11 @@ mod local_tests {
     #[cfg(unix)]
     #[test]
     fn push_tags_the_image_first_and_pull_names_the_platform() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let log = tmp.path().join("calls");
         let fake = tmp.path().join("docker");
         std::fs::write(&fake, format!("#!/bin/sh\necho \"$@\" >> '{}'\n", log.display())).unwrap();
-        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&fake);
         // SAFETY: this test runs in its own process under nextest.
         unsafe { std::env::set_var("OPENIDEA_DOCKER", &fake) };
         let ep = DockerEndpoint::default();

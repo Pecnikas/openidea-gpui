@@ -5860,6 +5860,7 @@ dependencies = [
  "blake3",
  "dunce",
  "encoding_rs",
+ "ide-ai",
  "ide-core",
  "ide-jsonrpc",
  "ide-mcp",
@@ -5881,6 +5882,21 @@ dependencies = [
  "toml 0.9.12+spec-1.1.0",
  "toml_edit 0.25.17+spec-1.1.0",
  "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "ide-ai"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-http",
+ "parking_lot 0.12.5",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "specta",
+ "tokio",
  "uuid",
 ]
 
@@ -5920,12 +5936,14 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "rayon",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "simd_cesu8",
  "specta",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "zip",
 ]
@@ -6136,9 +6154,12 @@ dependencies = [
  "blake3",
  "dirs 6.0.0",
  "dunce",
+ "fancy-regex",
+ "flate2",
  "futures",
  "gpui-kit",
  "ide-agent",
+ "ide-ai",
  "ide-analysis",
  "ide-android",
  "ide-build",
@@ -6168,6 +6189,7 @@ dependencies = [
  "ide-sdk",
  "ide-search",
  "ide-ssh",
+ "ide-syntax",
  "ide-terminal",
  "ide-text",
  "ide-tools",
@@ -6186,6 +6208,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
+ "roxmltree 0.21.2",
  "rquickjs",
  "rust-embed",
  "semver",
@@ -6199,7 +6222,10 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tree-sitter",
+ "unicode-segmentation",
  "unicode-width",
+ "uuid",
+ "zip",
 ]
 
 [[package]]
@@ -6242,7 +6268,9 @@ dependencies = [
  "hyper",
  "hyper-util",
  "ide-agent",
+ "ide-ai",
  "ide-analysis",
+ "ide-android",
  "ide-build",
  "ide-command",
  "ide-core",
@@ -6424,6 +6452,7 @@ dependencies = [
  "ide-text",
  "memchr",
  "parking_lot 0.12.5",
+ "regex",
  "regex-lite",
  "serde",
  "serde_json",
@@ -6730,6 +6759,7 @@ dependencies = [
 name = "ide-ssh"
 version = "0.1.56"
 dependencies = [
+ "base64 0.22.1",
  "dirs 6.0.0",
  "flate2",
  "ide-core",

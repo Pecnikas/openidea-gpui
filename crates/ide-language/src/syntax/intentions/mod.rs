@@ -4,14 +4,19 @@
 //! A finder reads an [`Ask`] and pushes what it offers. `ide-gpui` shows and applies whatever is found, so adding
 //! an action takes a finder, a line here and its title in `data/ru.json`.
 
-use super::{LanguageId, Syntax, parse};
+use super::{LanguageId, PythonIntention, Syntax, parse};
+use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
+mod elements;
 mod json;
+mod jsx;
 mod markdown;
 mod numbers;
+mod properties;
 mod python;
+pub mod tables;
 mod tags;
 
 /// Longer texts get no context actions: they are looked for after each move of the caret.
@@ -20,13 +25,77 @@ const MAX_TEXT: usize = 1_000_000;
 /// One context action: what it is called and the edits it makes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Intention {
-    /// In English, with `{name}` for each of `values`.
-    pub title: &'static str,
+    /// In English, with `{name}` for each of `values`. One with text of the code in it instead quotes that text
+    /// (`Flip '<' to '>'`), and the translations have `'{0}'`, `'{1}'` in its place.
+    pub title: Cow<'static, str>,
     pub values: Vec<(&'static str, String)>,
     /// In order, not overlapping, as byte ranges of the text asked about.
     pub edits: Vec<(Range<usize>, String)>,
     /// The selection afterwards, in the edited text.
     pub select: Range<usize>,
+    /// A second selection, typed over together with the first.
+    pub also: Option<Range<usize>>,
+    /// Text for the clipboard, from an action that edits nothing.
+    pub copy: Option<String>,
+}
+
+impl From<PythonIntention> for Intention {
+    fn from(found: PythonIntention) -> Self {
+        let PythonIntention { title, edits, select, also } = found;
+        Self { title: title.into(), values: Vec::new(), edits, select, also, copy: None }
+    }
+}
+
+/// How the project writes its code.
+#[derive(Clone, Debug, Default)]
+pub struct IntentionStyle {
+    /// The text of one indent level.
+    pub unit: String,
+    /// The project's PHP version (`8.1`), when it is set.
+    pub php_level: Option<String>,
+}
+
+/// What an action or a smart key does to a text: the edits and where the caret is afterwards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// Replacements in the old text, in order and disjoint.
+    pub edits: Vec<(Range<usize>, String)>,
+    /// The caret in the new text.
+    pub caret: usize,
+}
+
+impl Change {
+    /// The same edits with the caret kept on its text: before an insertion at `caret`, at the start of a replaced
+    /// range it was in.
+    pub fn around(self, caret: usize) -> Self {
+        let mut at = caret;
+        for (range, insert) in self.edits.iter().take_while(|(r, _)| r.start < caret) {
+            at = if range.end <= caret { at + insert.len() - range.len() } else { at - (caret - range.start) };
+        }
+        Self { caret: at, ..self }
+    }
+
+    pub fn applied(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for (range, insert) in self.edits.iter().rev() {
+            out.replace_range(range.clone(), insert);
+        }
+        out
+    }
+
+    /// The new text with `|` at the caret.
+    pub fn marked(&self, text: &str) -> String {
+        let mut out = self.applied(text);
+        out.insert(self.caret, '|');
+        out
+    }
+}
+
+impl From<(&'static str, Change)> for Intention {
+    fn from((title, change): (&'static str, Change)) -> Self {
+        let select = change.caret..change.caret;
+        Self { title: title.into(), values: Vec::new(), edits: change.edits, select, also: None, copy: None }
+    }
 }
 
 /// The text and selection context actions are asked for.
@@ -34,9 +103,7 @@ pub(crate) struct Ask<'a> {
     pub lang: &'a str,
     pub text: &'a str,
     pub selection: Range<usize>,
-    /// The text of one indent level.
-    #[allow(dead_code, reason = "for the languages whose actions write new lines")]
-    pub unit: &'a str,
+    pub style: &'a IntentionStyle,
     /// `None` for a language without a bundled grammar.
     pub tree: Option<&'a Tree>,
 }
@@ -67,7 +134,7 @@ impl<'a> Ask<'a> {
     /// An action whose selection stays where it is, moved by the edits in front of it.
     pub fn offer(&self, title: &'static str, edits: Vec<(Range<usize>, String)>) -> Intention {
         let select = moved(self.selection.start, &edits)..moved(self.selection.end, &edits);
-        Intention { title, values: Vec::new(), edits, select }
+        Intention { title: title.into(), values: Vec::new(), edits, select, also: None, copy: None }
     }
 }
 
@@ -95,11 +162,14 @@ type Finder = fn(&Ask, &mut Vec<Intention>);
 fn finders(lang: &str) -> &'static [Finder] {
     match lang {
         "java" => &[numbers::find],
-        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find, tags::find],
+        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find, tags::find, jsx::find],
         "json" | "jsonc" => &[json::find],
-        "markdown" => &[markdown::find],
+        "markdown" => &[markdown::find, tables::find],
+        "mdx" => &[tables::find],
+        "properties" => &[properties::find],
         "python" => &[python::find],
-        "html" | "xml" | "axaml" | "uxml" | "vue" | "svelte" | "astro" => &[tags::find],
+        "php" | "go" | "ruby" => &[super::rewrites::find],
+        "html" | "xml" | "axaml" | "uxml" | "vue" | "svelte" | "astro" => &[tags::find, elements::find],
         _ => &[],
     }
 }
@@ -110,8 +180,14 @@ impl Syntax {
         !finders(lang.as_str()).is_empty()
     }
 
-    /// The context actions at `selection` (byte offsets) of `text`; `unit` is the text of one indent level.
-    pub fn intentions(&self, lang: &LanguageId, text: &str, selection: Range<usize>, unit: &str) -> Vec<Intention> {
+    /// The context actions at `selection` (byte offsets) of `text`.
+    pub fn intentions(
+        &self,
+        lang: &LanguageId,
+        text: &str,
+        selection: Range<usize>,
+        style: &IntentionStyle,
+    ) -> Vec<Intention> {
         let finders = finders(lang.as_str());
         let mut found = Vec::new();
         if finders.is_empty() || text.len() > MAX_TEXT || text.get(selection.clone()).is_none() {
@@ -122,7 +198,7 @@ impl Syntax {
         let grammar_of = if lang.as_str() == "astro" { &html } else { lang };
         let grammar = self.grammar(grammar_of).or_else(|| self.web_grammar(grammar_of));
         let tree = grammar.and_then(|g| parse(&g.language, text, None));
-        let ask = Ask { lang: lang.as_str(), text, selection, unit, tree: tree.as_ref() };
+        let ask = Ask { lang: lang.as_str(), text, selection, style, tree: tree.as_ref() };
         for find in finders {
             find(&ask, &mut found);
         }
@@ -147,7 +223,10 @@ pub(crate) mod testing {
     pub fn found(lang: &str, text: &str) -> (String, Vec<Intention>) {
         thread_local!(static SYNTAX: Syntax = Syntax::new());
         let (text, selection) = marked(text);
-        let found = SYNTAX.with(|s| s.intentions(&LanguageId::new(lang), &text, selection, "  "));
+        let found = {
+            let style = IntentionStyle { unit: "  ".into(), php_level: None };
+            SYNTAX.with(|s| s.intentions(&LanguageId::new(lang), &text, selection, &style))
+        };
         (text, found)
     }
 
@@ -156,7 +235,7 @@ pub(crate) mod testing {
         let fill = |i: &Intention| {
             i.values
                 .iter()
-                .fold(i.title.to_owned(), |title, (name, value)| title.replace(&format!("{{{name}}}"), value))
+                .fold(i.title.to_string(), |title, (name, value)| title.replace(&format!("{{{name}}}"), value))
         };
         found(lang, text).1.iter().map(fill).collect()
     }
