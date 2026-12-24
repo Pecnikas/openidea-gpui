@@ -320,7 +320,7 @@ fn fixes(text: &str, at: Range<usize>, on: impl Fn(&str) -> bool) -> Vec<(Fix, C
                 Fix::Remove => edits[0].0,
                 Fix::MoveToTop => p.range.len(),
             };
-            Some((fix, Carried { stamp: stamp(text), edits, select: (caret, caret) }))
+            Some((fix, Carried { stamp: stamp(text), edits, select: (caret, caret), also: None }))
         })
         .collect()
 }

@@ -799,7 +799,7 @@ mod adopt_old_dir_tests {
         std::fs::write(old.join("a"), "x").unwrap();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
         let got = adopt_old_dir(&old, new.clone());
-        ide_core::script::make_executable(&base);
+        std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o755)).unwrap();
         assert_eq!(got, old);
         assert_eq!(std::fs::read_to_string(old.join("a")).unwrap(), "x");
         assert!(!new.exists());

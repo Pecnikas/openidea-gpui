@@ -192,7 +192,7 @@ impl CodeActionProvider for Fix {
                 }
                 let gone = removal(&text, from, to);
                 let edits = vec![(gone.start, gone.end, String::new())];
-                let carried = Carried { stamp: stamp(&text), edits, select: (gone.start, gone.start) };
+                let carried = Carried { stamp: stamp(&text), edits, select: (gone.start, gone.start), also: None };
                 Some(lsp_types::CodeAction {
                     title: crate::locale::text("Remove duplicate dependency").to_string(),
                     kind: Some(lsp_types::CodeActionKind::QUICKFIX),

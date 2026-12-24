@@ -18,6 +18,7 @@ pub mod environment;
 mod formatter;
 pub mod github_auth;
 pub mod gitlab;
+mod go_signature;
 mod java_runtime;
 mod kotlin_bridge;
 pub mod mcp;

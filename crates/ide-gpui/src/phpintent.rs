@@ -41,7 +41,7 @@ impl CodeActionProvider for Intentions {
             let Some(edits) = host.syntax().php_replace_quotes(&text, range.start) else { return Ok(Vec::new()) };
             let edits: Vec<_> = edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect();
             let caret = moved(range.start, &edits);
-            let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret) };
+            let carried = Carried { stamp: stamp(&text), edits, select: (caret, caret), also: None };
             Ok(vec![lsp_types::CodeAction {
                 title,
                 kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),

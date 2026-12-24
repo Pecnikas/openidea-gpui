@@ -378,6 +378,35 @@ pub async fn nav_python_library_module(
     .await
 }
 
+/// The dotted name the project imports the Python file `path` by; None for a file outside the
+/// project, or one with a folder on its path that can't be imported from.
+#[command(trust = always)]
+pub async fn nav_python_module(host: &Host, window: &str, path: IpcPath) -> IdeResult<Option<String>> {
+    let project = host.project(window)?;
+    blocking(move || Ok(importable_python_module(&project.root, &project.roots(), &PathBuf::from(path)))).await
+}
+
+const PYTHON_KEYWORDS: [&str; 35] = [
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+    "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
+    "not", "or", "pass", "raise", "return", "try", "while", "with", "yield",
+];
+
+fn importable_python_module(root: &Path, roots: &ide_workspace::ProjectRoots, path: &Path) -> Option<String> {
+    let (module, base) = super::refactor::python_module(root, roots, path, false)?;
+    let mut parts: Vec<&str> = module.split('.').filter(|part| *part != "__init__").collect();
+    // A root that is itself a package (`tests/__init__.py`) is imported by its own name too.
+    let mut base = Path::new(&base);
+    while root.join(base).join("__init__.py").is_file()
+        && let Some(name) = base.file_name()
+    {
+        parts.insert(0, name.to_str()?);
+        base = base.parent()?;
+    }
+    let valid = |part: &&str| !PYTHON_KEYWORDS.contains(part) && !part.contains(['-', ' ', '.']);
+    (!parts.is_empty() && parts.iter().all(valid)).then(|| parts.join("."))
+}
+
 /// For the subclasses of the Python class at `pos` in `path`, a file outside the project (an
 /// installed package, the standard library): the classes of that file, and the classes of the
 /// installed packages that have the same name or write it as a base. [`nav_inheritance`] knows
@@ -740,6 +769,20 @@ pub async fn nav_pydantic_check(host: &Host, window: &str, doc: DocId) -> IdeRes
     .await
 }
 
+/// The types of a C# document nothing outside themselves uses, as far as at most `limit` searches tell: those in
+/// `known` are not searched for again. Cancel with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn nav_csharp_unused_types(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    known: Vec<String>,
+    limit: u32,
+) -> IdeResult<Vec<crate::ops::csharp_unused::CsharpTypeUse>> {
+    super::csharp_unused::check(host, window, request, doc, known, limit).await
+}
+
 static PYTHON_LIBRARIES: std::sync::LazyLock<PythonLibraries> = std::sync::LazyLock::new(Default::default);
 
 /// Imports that bind `name` from the packages installed in the interpreter of the Python document
@@ -877,6 +920,7 @@ ide_command::domain!(
     nav_document_file,
     nav_index_definitions,
     nav_inheritance,
+    nav_csharp_unused_types,
     nav_pydantic_check,
     nav_pydantic_fields,
     nav_pytest_fixture_rename,
@@ -886,6 +930,7 @@ ide_command::domain!(
     nav_python_file_classes,
     nav_python_library_classes,
     nav_python_library_imports,
+    nav_python_module,
     nav_python_library_module,
     nav_python_stubs,
     nav_resolve_module,
@@ -926,5 +971,36 @@ mod real_project_path_tests {
         assert_eq!(real(&root.join("node_modules/ext/a.scss")), None, "resolves outside the project");
         assert_eq!(real(&root.join("node_modules/@scope/core/missing.scss")), None);
         assert_eq!(real(&outside.join("a.scss")), None, "outside the project");
+    }
+}
+
+#[cfg(test)]
+mod python_module_tests {
+    use super::*;
+    use ide_workspace::{ProjectRoots, RootKind, SourceFolder};
+
+    #[test]
+    fn modules_are_named_as_an_import_statement_needs() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for package in ["src/shop", "tests"] {
+            std::fs::create_dir_all(root.join(package)).unwrap();
+            std::fs::write(root.join(package).join("__init__.py"), "").unwrap();
+        }
+        let folder = |path: &str, kind| SourceFolder { path: path.into(), kind, detected_from: None };
+        let roots = ProjectRoots::compute(
+            vec![folder("src", RootKind::Source), folder("tests", RootKind::Test)],
+            &Default::default(),
+        );
+        let name = |p: &str| importable_python_module(root, &roots, &root.join(p));
+        assert_eq!(name("src/shop/pricing.py").as_deref(), Some("shop.pricing"));
+        assert_eq!(name("src/shop/__init__.py").as_deref(), Some("shop"));
+        assert_eq!(name("src/app.py").as_deref(), Some("app"));
+        assert_eq!(name("tests/helpers.py").as_deref(), Some("tests.helpers"), "the root is a package");
+        assert_eq!(name("tests/__init__.py").as_deref(), Some("tests"));
+        assert_eq!(name("src/__init__.py").as_deref(), None);
+        assert_eq!(name("lambda/handler.py"), None, "a keyword");
+        assert_eq!(name("venv/lib/python3.15/site-packages/requests/api.py"), None);
+        assert_eq!(importable_python_module(root, &roots, Path::new("/usr/lib/python3/json/__init__.py")), None);
     }
 }

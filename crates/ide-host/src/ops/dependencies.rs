@@ -465,11 +465,10 @@ pub async fn python_requirements(
     let result = host
         .blocking(move || {
             let snap = project.documents.snapshot(doc)?;
-            let name = snap.path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
             if snap.large || snap.read_only {
                 return Ok(None);
             }
-            let dependencies = python::requirements(name, &snap.text);
+            let dependencies = python::requirements_of(&snap.path, Some(&project.root), &snap.text);
             if dependencies.is_empty() {
                 return Ok(None);
             }

@@ -2821,6 +2821,23 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.set_selections_after(now);
     }
 
+    /// OpenIDEA: writes `open` and `close` around every collapsed cursor as one undo step. With a single cursor the pair
+    /// is one the editor closed by itself: `close` typed steps over it and Backspace removes both.
+    pub fn insert_pair(&mut self, open: &str, close: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut carets: Vec<usize> = self.selections.iter().map(|sel| sel.start).collect();
+        carets.sort_unstable();
+        let edits: Vec<_> = carets.iter().map(|at| (*at..*at, format!("{open}{close}"))).collect();
+        let grown = open.len() + close.len();
+        let after: Vec<_> = carets.iter().enumerate().map(|(i, at)| at + i * grown + open.len()).collect();
+        self.edit_atomic(&edits, &after.iter().map(|at| (*at..*at, false)).collect::<Vec<_>>(), window, cx);
+        if let [at] = after[..]
+            && self.is_editable()
+        {
+            self.mode.track_auto_closed_pair(at - open.len()..at, at..at + close.len());
+            self.undo_manager.record_auto_closed_pairs_after(self.mode.auto_closed_pairs().clone());
+        }
+    }
+
     /// OpenIDEA: while paused, edits are not recorded in the undo history (rename in place).
     pub fn set_history_paused(&mut self, paused: bool) {
         self.undo_manager.set_ignoring(paused);

@@ -11,6 +11,7 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
     let (language, base, split): (&'static str, &'static str, Split) = match language {
         crate::helm::LANGUAGE => return Some(crate::helm::highlighter_factory()),
         "twig" => ("twig", "html", twig),
+        "gohtml" => ("gohtml", "html", crate::helm::split),
         "blade" => ("blade", "html", blade),
         "t4" => ("t4", "text", t4),
         "hlsl" => ("hlsl", "text", hlsl),
@@ -846,6 +847,20 @@ mod tests {
 
     fn has(tokens: &[(String, &'static str)], text: &str, name: &str) {
         assert!(tokens.iter().any(|(t, n)| t == text && *n == name), "{text} is not {name}: {tokens:?}");
+    }
+
+    #[test]
+    fn go_html_actions_leave_the_markup_around_them() {
+        let text = "<p class=\"a\">{{/* note */}}{{ if .Name }}{{ .Name }}{{ end }}</p>";
+        let tokens = named(crate::helm::split, text);
+        assert!(tokens.contains(&("{{/* note */}}".to_owned(), "comment")), "{tokens:?}");
+        assert!(
+            tokens.contains(&("if".to_owned(), "keyword")) && tokens.contains(&(".Name".to_owned(), "variable")),
+            "{tokens:?}"
+        );
+        let (masked, ..) = crate::helm::split(text);
+        assert_eq!(masked.trim_end_matches("</p>").trim_end(), "<p class=\"a\">");
+        assert!(factory("gohtml").is_some());
     }
 
     #[test]
