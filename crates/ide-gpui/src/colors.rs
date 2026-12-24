@@ -17,7 +17,7 @@ pub struct Color {
 }
 
 pub fn supported(language: &str) -> bool {
-    matches!(language, "css" | "scss" | "less" | "html" | "vue" | "svelte" | "astro")
+    matches!(language, "css" | "scss" | "less" | "html" | "gohtml" | "vue" | "svelte" | "astro")
 }
 
 /// The style sheets inside `text`: all of it, or its `<style>` blocks.

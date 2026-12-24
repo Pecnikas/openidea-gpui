@@ -938,6 +938,7 @@ impl Workspace {
                 }
                 TreeEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                 TreeEvent::InstallDependencies(path) => crate::installdeps::start(this, Some(path.clone()), cx),
+                TreeEvent::AddDotnetProject(place) => this.add_dotnet_project(place.clone(), window, cx),
                 TreeEvent::Dotnet(command, path) => {
                     crate::dotnetcmds::run(this, *command, Some(path.clone()), window, cx)
                 }
@@ -2103,6 +2104,65 @@ impl Workspace {
         .detach();
         self.new_project = Some(dialog);
         cx.notify();
+    }
+
+    /// Add New Project of a .NET solution or a solution folder: the .NET form beside the solution; what it makes is
+    /// added to the solution.
+    pub fn add_dotnet_project(
+        &mut self,
+        place: crate::tree::solution::Place,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.backend.host.require_trust(&self.backend.window).is_err() {
+            return self.notify(Level::Warning, crate::locale::text("Trust this project to run .NET commands"), cx);
+        }
+        let status =
+            self.backend.call(cx, |host, w| async move { ide_host::ops::sdk::sdk_dotnet_status(&host, &w).await });
+        let dir = place.solution.parent().unwrap_or(Path::new("")).to_path_buf();
+        cx.spawn_in(window, async move |this, cx| {
+            // The SDK `global.json` selects, so the form offers its templates.
+            let pinned = status.await.ok().filter(|s| s.global_json.as_ref().is_some_and(|g| g.version.is_some()));
+            let sdk = pinned.and_then(|s| s.effective).unwrap_or_default();
+            this.update_in(cx, |this, window, cx| {
+                let backend = this.backend.clone();
+                let dialog =
+                    cx.new(|cx| crate::newproject::NewProjectDialog::for_solution(backend, &dir, &sdk, window, cx));
+                cx.subscribe_in(
+                    &dialog,
+                    window,
+                    move |this, _, event: &crate::newproject::NewProjectEvent, window, cx| {
+                        this.new_project = None;
+                        window.focus(&this.focus, cx);
+                        if let crate::newproject::NewProjectEvent::Created(dir) = event {
+                            this.add_created(place.clone(), dir.clone(), cx);
+                        }
+                        cx.notify();
+                    },
+                )
+                .detach();
+                this.new_project = Some(dialog);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn add_created(&mut self, place: crate::tree::solution::Place, dir: PathBuf, cx: &mut Context<Self>) {
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::run::run_dotnet_add_created(&host, &w, place.solution, place.folder, dir).await
+        });
+        cx.spawn(async move |this, cx| {
+            let Err(e) = task.await else { return };
+            this.update(cx, |this, cx| {
+                let text =
+                    crate::locale::message("Could not add the project to the solution: {error}", "error", &e.message);
+                this.notify(Level::Error, text, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn new_project_dialog(&self) -> Option<&Entity<crate::newproject::NewProjectDialog>> {
@@ -4392,6 +4452,14 @@ impl Workspace {
             }
             BackendEvent::Ide(IdeEvent::UnityPipeline { state }) => {
                 self.unity.update(cx, |u, cx| u.set_pipeline(*state, cx));
+            }
+            BackendEvent::Ide(IdeEvent::UnityTests { run }) => {
+                let runs = self.run_bar.read(cx).run().clone();
+                runs.update(cx, |r, cx| r.unity_tests(run, cx));
+            }
+            BackendEvent::Ide(IdeEvent::UnityConsole { entries }) => {
+                let runs = self.run_bar.read(cx).run().clone();
+                runs.update(cx, |r, cx| r.unity_console(entries, cx));
             }
             BackendEvent::Ide(IdeEvent::McpRequest { id, request }) => {
                 self.mcp_request(*id, request.clone(), window, cx)

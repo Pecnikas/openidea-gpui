@@ -225,6 +225,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("tab", crate::lsp::ChooseLookupItemReplace, ed),
         KeyBinding::new("f1", QuickDocumentation, ed),
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
+        KeyBinding::new("shift-f1", crate::lsp::ExternalDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
@@ -746,6 +747,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
+        a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<crate::tokeninfo::InspectSemanticToken>("View", "view.inspectSemanticToken", "Inspect Semantic Token"),
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),
@@ -828,6 +830,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<PasteFromHistory>("Code", "code.pasteFromHistory", "Paste from History\u{2026}"),
         a::<crate::jsonstructs::PasteJsonAsStructs>("Code", "rust.pasteJsonAsStructs", "Paste JSON as Structs"),
         a::<crate::gojson::JsonToGoStruct>("Code", "go.jsonToStruct", "JSON to Go Struct\u{2026}"),
+        a::<crate::goplayground::OpenInGoPlayground>("Code", "go.openInPlayground", "Open in Go Playground\u{2026}"),
         a::<AddNextOccurrence>("Code", "code.addCaretNextOccurrence", "Add Selection for Next Occurrence"),
         a::<SelectAllOccurrences>("Code", "code.selectAllOccurrences", "Select All Occurrences"),
         a::<UnselectOccurrence>("Code", "code.unselectOccurrence", "Unselect Occurrence"),
