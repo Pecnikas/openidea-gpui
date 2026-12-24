@@ -9,6 +9,7 @@ pub mod bdd;
 pub mod build;
 pub mod bytes;
 pub mod coverage;
+pub mod csharp_unused;
 pub mod db;
 pub mod debug;
 pub mod dependencies;

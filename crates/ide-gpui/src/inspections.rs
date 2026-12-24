@@ -64,6 +64,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Warning),
     ),
     builtin(
+        "builtin:csharp-unused-types",
+        crate::csharpunused::PRODUCER,
+        "Type is never used",
+        "C#",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
         "builtin:http-json-body",
         crate::httpjson::PRODUCER,
         "Invalid JSON request body",
@@ -103,10 +110,16 @@ pub fn profile_of(settings: &Settings) -> Profile {
 
 /// `items` of `producer` under `profile`: disabled inspections dropped, severity overrides applied
 /// (a code's own override wins over its producer's, which wins over a built-in check's level).
+/// Whether `profile` shows what `producer` reports: a check whose problems nobody sees need not run.
+pub fn is_on(profile: &Profile, producer: &str) -> bool {
+    let base = producer_id(producer);
+    profile.get(&base).and_then(|o| o.enabled).unwrap_or_else(|| enabled_by_default(&base))
+}
+
 pub fn apply(profile: &Profile, producer: &str, items: &[Diagnostic]) -> Vec<Diagnostic> {
     let base = producer_id(producer);
     let own = profile.get(&base);
-    if !own.and_then(|o| o.enabled).unwrap_or_else(|| enabled_by_default(&base)) {
+    if !is_on(profile, producer) {
         return Vec::new();
     }
     let fallback = by_producer(producer).and_then(|b| b.level);

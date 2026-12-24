@@ -31,6 +31,7 @@ pub mod cppcode;
 pub mod cppgen;
 pub mod cpptests;
 pub mod cron;
+pub mod csharpunused;
 pub mod cssactions;
 pub mod ctxmenu;
 pub mod ctxpop;

@@ -335,3 +335,33 @@ fn python_documentation_has_the_import_and_the_web_page(cx: &mut TestAppContext)
     rig.until("the page", |cx| cx.opened_url().is_some());
     assert_eq!(rig.cx.opened_url().unwrap(), "https://docs.python.org/3/library/functions.html#print");
 }
+
+#[gpui_kit::test]
+fn csharp_types_nothing_uses_are_greyed_out(cx: &mut TestAppContext) {
+    let text = "class Used {} //refs Main.cs:0:8\nclass Lonely {}\nclass Named {}\n";
+    let config = b"{ \"type\": \"Named\" }\n";
+    let (mut rig, log) = rig_fake_with(cx, &[("Types.cs", text.as_bytes()), ("app.json", config)], |root| {
+        let fake = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/common/fake_ls.py");
+        let log = root.parent().unwrap().join("fake_ls.log");
+        let server = format!(
+            "[languageServers.roslyn-language-server]\ncommand = \"python3\"\nargs = [{}]\nenv = {{ FAKE_LS_LOG = {} }}\n",
+            toml_str(fake.to_string_lossy()),
+            toml_str(log.to_string_lossy()),
+        );
+        std::fs::create_dir_all(root.join(".openidea")).unwrap();
+        std::fs::write(root.join(".openidea/settings.toml"), server).unwrap();
+    });
+    std::fs::write(log.with_extension("log.refs_empty"), "").unwrap();
+    open(&mut rig, "Types.cs", 0);
+    let path = rig.project().join("Types.cs");
+    let ws = rig.ws.clone();
+    let unused = move |cx: &gpui_kit::App| {
+        let items = ws.read(cx).intel().read(cx).diagnostics_for(&path);
+        let unused = items.iter().filter(|d| d.unnecessary);
+        unused.map(|d| (d.message.clone(), d.range.start.line)).collect::<Vec<_>>()
+    };
+    let u = unused.clone();
+    rig.until_clocked("the unused type", |cx| !cx.update(|_, cx| u(cx)).is_empty());
+    let found = rig.cx.update(|_, cx| unused(cx));
+    assert_eq!(found, [("Class 'Lonely' is never used".to_owned(), 1)]);
+}

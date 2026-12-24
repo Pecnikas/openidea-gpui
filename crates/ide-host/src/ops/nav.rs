@@ -651,6 +651,20 @@ pub async fn nav_pydantic_check(host: &Host, window: &str, doc: DocId) -> IdeRes
     .await
 }
 
+/// The types of a C# document nothing outside themselves uses, as far as at most `limit` searches tell: those in
+/// `known` are not searched for again. Cancel with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn nav_csharp_unused_types(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    known: Vec<String>,
+    limit: u32,
+) -> IdeResult<Vec<crate::ops::csharp_unused::CsharpTypeUse>> {
+    super::csharp_unused::check(host, window, request, doc, known, limit).await
+}
+
 static PYTHON_LIBRARIES: std::sync::LazyLock<PythonLibraries> = std::sync::LazyLock::new(Default::default);
 
 /// Imports that bind `name` from the packages installed in the interpreter of the Python document
@@ -788,6 +802,7 @@ ide_command::domain!(
     nav_document_file,
     nav_index_definitions,
     nav_inheritance,
+    nav_csharp_unused_types,
     nav_pydantic_check,
     nav_pydantic_fields,
     nav_pytest_fixture_rename,

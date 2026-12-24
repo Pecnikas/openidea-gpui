@@ -1835,6 +1835,11 @@ impl Intel {
         this
     }
 
+    /// Whether the inspection of `producer` is on.
+    pub fn reports_from(&self, producer: &str) -> bool {
+        crate::inspections::is_on(&self.profile, producer)
+    }
+
     fn read_profile(&self) -> crate::inspections::Profile {
         let Some(backend) = &self.backend else { return Default::default() };
         let settings = match backend.host.project(&backend.window) {

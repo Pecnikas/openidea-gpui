@@ -247,6 +247,7 @@ pub struct DocView {
     pub updates: crate::depupdates::Updates,
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
+    pub csharp_unused: crate::csharpunused::Check,
     pub httpjson: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
@@ -530,6 +531,9 @@ impl DocView {
         if provider.is_some() && crate::pydantic::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pydantic::PRODUCER, intel.clone(), cx);
         }
+        if provider.is_some() && crate::csharpunused::applies(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::csharpunused::PRODUCER, intel.clone(), cx);
+        }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
@@ -686,6 +690,7 @@ impl DocView {
             provider,
             updates: Default::default(),
             pydantic: Default::default(),
+            csharp_unused: Default::default(),
             httpjson: None,
             snippet: None,
             list_open: false,
@@ -768,6 +773,7 @@ impl DocView {
         decor::open(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
+        crate::csharpunused::schedule(&mut this, cx);
         crate::httpjson::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
@@ -3404,6 +3410,7 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::csharpunused::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")
