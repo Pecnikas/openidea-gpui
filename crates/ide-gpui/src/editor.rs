@@ -247,6 +247,7 @@ pub struct DocView {
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
+    pub editorconfig: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -502,6 +503,15 @@ impl DocView {
         if provider.is_some() && crate::pydantic::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pydantic::PRODUCER, intel.clone(), cx);
         }
+        if crate::editorconfig::applies(&info.path) {
+            for producer in crate::editorconfig::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+            if provider.is_some() && !info.read_only {
+                let fixes = crate::editorconfig::Fixes { backend: backend.clone() };
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+            }
+        }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
@@ -654,6 +664,7 @@ impl DocView {
             updates: Default::default(),
             pydantic: Default::default(),
             httpjson: None,
+            editorconfig: None,
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -736,6 +747,7 @@ impl DocView {
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::httpjson::schedule(&mut this, true, cx);
+        crate::editorconfig::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         this
@@ -2510,6 +2522,7 @@ impl DocView {
         crate::depupdates::schedule(self, false, cx);
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
+        crate::editorconfig::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;

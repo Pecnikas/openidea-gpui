@@ -50,6 +50,7 @@ pub mod dotnetcmds;
 pub mod dotnetdiag;
 pub mod dotnettests;
 pub mod editor;
+pub mod editorconfig;
 pub mod editpreview;
 pub mod endpoints;
 pub mod entities;
