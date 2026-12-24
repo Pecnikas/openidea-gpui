@@ -815,6 +815,10 @@ impl Tree {
             {
                 this.load_sdks(cx);
             }
+            // The build model, which names the jars, is read in a trusted project only.
+            if matches!(event, BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. })) {
+                this.load_libs(cx);
+            }
             if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
                 this.sticky = sticky_setting(cx);
                 cx.notify();

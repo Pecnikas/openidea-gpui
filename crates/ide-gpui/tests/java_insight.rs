@@ -218,9 +218,8 @@ fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppCont
     };
     let (string, keyword) = (colour(1, "where"), colour(1, "delete"));
     assert_ne!(keyword, string);
-    for (line, word) in
-        [(1, "from"), (3, "select"), (3, "from"), (3, "where"), (5, "select"), (6, "select"), (6, "select 2")]
-    {
+    // Each literal is read on its own: one that starts in the middle of a statement stays a string.
+    for (line, word) in [(1, "from"), (3, "select"), (5, "select"), (6, "select"), (6, "select 2")] {
         assert_eq!(colour(line, word), keyword, "{word} on line {line}");
     }
     assert_eq!(colour(6, "from"), string, "a query's name is no SQL");

@@ -58,12 +58,14 @@ fn a_dependency_jar_opens_in_place_and_its_entries_are_read_only(cx: &mut TestAp
     jar(&files.join("lib-1.0.jar"), "notes.txt", "from the jar");
     let build = b"dependencies { implementation 'org.demo:lib:1.0' }\n";
     let mut rig = rig_with(cx, &[("build.gradle", build)]);
-    rig.trust();
     let gradle_home = Some(gradle.path().to_path_buf());
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
     wait_for(&mut rig, "build.gradle");
     open_libraries(&mut rig);
+    rig.cx.run_until_parked();
+    assert!(!names(&rig).iter().any(|n| n == "lib-1.0.jar"), "the build is not read before the project is trusted");
+    rig.trust();
     click(&mut rig, "lib-1.0.jar");
     wait_for(&mut rig, "notes.txt");
     let at = names(&rig).iter().position(|n| n == "notes.txt").unwrap() + 1;

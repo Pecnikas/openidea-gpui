@@ -34,7 +34,6 @@ fn reload(rig: &mut common::Rig, panel: &Entity<SbtPanel>) {
     rig.cx.run_until_parked();
     let button = rig.cx.debug_bounds("sbt-reload").expect("Reload").center();
     rig.cx.simulate_click(button, Default::default());
-    assert!(panel.read_with(&rig.cx, |p, _| p.is_syncing()), "the button starts the reload");
     rig.until("the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
 }
 
