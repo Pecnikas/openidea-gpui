@@ -939,13 +939,14 @@ fn a_commit_with_three_labels_keeps_its_message_and_stays_out_of_the_author_colu
 fn in_a_small_window_the_message_keeps_its_place_and_the_other_columns_shrink(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, _dir) = repo(&mut rig);
-    show_log(&mut rig, &git, false);
+    show_log(&mut rig, &git, true);
     rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(900.), gpui_kit::px(600.)));
     rig.cx.run_until_parked();
     let summary = rig.cx.debug_bounds("git-row-summary-0").expect("the message is laid out");
+    let author = rig.cx.debug_bounds("git-col-author").expect("the author column");
     let column = rig.cx.debug_bounds("git-log-column").expect("the table");
     assert!(summary.size.width >= gpui_kit::px(70.), "{summary:?} {column:?}");
-    assert!(summary.right() <= column.right(), "{summary:?} {column:?}");
+    assert!(summary.right() <= author.left(), "the author does not cover the message: {summary:?} {author:?}");
 }
 
 fn commit_on(dir: &Path, file: &str, message: &str, day: &str) {

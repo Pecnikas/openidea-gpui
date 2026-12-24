@@ -135,18 +135,16 @@ fn a_view_opened_in_a_full_strip_is_scrolled_to(cx: &mut TestAppContext) {
     }
     rig.open(&all[0]);
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    let visible = |rig: &mut Rig| {
-        for _ in 0..3 {
-            rig.cx.update(|window, _| window.refresh());
-            rig.cx.run_until_parked();
-        }
-        editors.read_with(&rig.cx, |e, _| e.active_tab_visible())
-    };
-    assert!(visible(&mut rig));
     rig.cx.update(|_, cx| {
         editors.update(cx, |e, cx| e.open_extra("view", "View", "info", |cx| cx.new(|_| gpui_kit::Empty).into(), cx));
     });
-    assert!(visible(&mut rig), "the new tab is the shown one, at the end of the strip");
+    for _ in 0..3 {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    }
+    let tab = rig.cx.debug_bounds("extra-tab-view").expect("the new tab");
+    let more = rig.cx.debug_bounds("tabs-more-0").expect("the strip overflows");
+    assert!(tab.right() <= more.left() + gpui_kit::px(1.), "{tab:?} ends before the overflow button {more:?}");
 }
 
 fn order(rig: &Rig) -> Vec<String> {
