@@ -91,6 +91,8 @@ Maven 和 Gradle 使用设置里配置的 wrapper 或本地安装（见下文）
 
 在 `pom.xml` 中，**Duplicate dependencies** 会标出同一个 `<dependencies>` 块里重复声明的依赖（`groupId`、`artifactId`、`type` 和 `classifier` 都相同，属性、父 POM 与 profile 会先解析），“显示上下文操作”中的 **Remove duplicate dependency** 会删除光标处的声明。
 
+在 `pom.xml` 的 `<dependencies>` 中，输入 `<` 会提供完整的 `<dependency>`，在其中则提供尚未填写的元素。`groupId`、`artifactId` 和 `version` 会从项目的 `<dependencyManagement>`、本地仓库和 Maven Central 补全。未填写 `groupId` 时也能补全 `artifactId`：选中后会自动填入 groupId；如果版本没有由 `<dependencyManagement>` 管理，还会填入版本。
+
 ### Gradle 设置
 
 **设置 › 构建、执行、部署 › Gradle**：

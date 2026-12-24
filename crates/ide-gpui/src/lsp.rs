@@ -210,6 +210,8 @@ struct Extra {
     start: usize,
     snippet: Snippet,
     edits: Vec<ide_core::TextEdit>,
+    /// Those behind the item: how far their start and end are from its own end.
+    behind: Vec<(Range<usize>, String)>,
     /// The resolve of the item answered: `edits` are final.
     resolved: bool,
 }
@@ -217,6 +219,8 @@ struct Extra {
 /// What an accepted completion brings along besides its text.
 pub struct Taken {
     pub edits: Vec<ide_core::TextEdit>,
+    /// Edits behind the item, by their distance from its end.
+    pub behind: Vec<(Range<usize>, String)>,
     pub snippet: Snippet,
     /// The listed item, accepted before its resolve answered: its edits may still come
     /// ([`Provider::resolve_accepted`]).
@@ -234,12 +238,14 @@ impl Extras {
             .iter()
             .position(|e| e.start == start && e.snippet.text == text && index.is_none_or(|n| e.index == n))?;
         let e = all.swap_remove(i);
-        Some(Taken { edits: e.edits, snippet: e.snippet, unresolved: (!e.resolved).then_some(e.index) })
+        let unresolved = (!e.resolved).then_some(e.index);
+        Some(Taken { edits: e.edits, behind: e.behind, snippet: e.snippet, unresolved })
     }
 
     /// A snippet about to replace text at `start` that no completion item carries (Tab on an abbreviation).
     pub fn expect(&self, start: usize, snippet: Snippet) {
-        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits: Vec::new(), resolved: true });
+        let (edits, behind) = (Vec::new(), Vec::new());
+        self.0.borrow_mut().push(Extra { index: usize::MAX, start, snippet, edits, behind, resolved: true });
     }
 
     /// The edits a resolve brought for item number `index` of the list (a late import).
@@ -323,6 +329,8 @@ pub struct Provider {
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
     pub cargo_manifest: Cell<bool>,
+    /// The document is a `pom.xml` that can be edited: `<` opens the completion list.
+    pub pom: Cell<bool>,
     /// The document is Rust source that can be edited: Generate and Alt+Enter offer derives.
     pub rust: Cell<bool>,
     /// A Python document: pytest fixtures are asked for besides the server.
@@ -473,6 +481,7 @@ impl Provider {
             only: Cell::new(None),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
+            pom: Cell::new(false),
             rust: Cell::new(false),
             python,
             cpp: RefCell::default(),
@@ -1002,13 +1011,28 @@ fn utf16_pos(text: &str, at: u32) -> Pos {
 }
 
 /// Repository suggestions for the coordinate part at the caret, in the order the host ranked them.
-fn coordinate_items(text: &str, found: ide_build::maven::completion::PomCompletion) -> ide_lsp::types::CompletionList {
+fn coordinate_items(
+    text: &str,
+    pom: bool,
+    found: ide_build::maven::completion::PomCompletion,
+) -> ide_lsp::types::CompletionList {
     use ide_build::maven::completion::PomCompletionKind as K;
     let range = ide_core::Range::new(utf16_pos(text, found.from), utf16_pos(text, found.to));
     let kind = match found.kind {
         K::GroupId => ide_lsp::types::CompletionKind::Module,
         K::ArtifactId => ide_lsp::types::CompletionKind::Unit,
         K::Version => ide_lsp::types::CompletionKind::Value,
+    };
+    let at = found.kind == K::ArtifactId;
+    let at = at.then(|| crate::manifest::bytes(text, found.from)).filter(|_| pom);
+    let siblings = |o: &ide_build::maven::completion::PomCompletionOption| {
+        let edits = at.map(|at| crate::pomcomplete::siblings(text, at, o)).unwrap_or_default();
+        let pos = |byte: usize| utf16_pos(text, crate::manifest::units(text, byte));
+        let edit = |(r, new_text): (Range<usize>, String)| ide_core::TextEdit {
+            range: ide_core::Range::new(pos(r.start), pos(r.end)),
+            new_text,
+        };
+        edits.into_iter().map(edit).collect::<Vec<_>>()
     };
     let items = found
         .options
@@ -1017,7 +1041,12 @@ fn coordinate_items(text: &str, found: ide_build::maven::completion::PomCompleti
         .map(|(n, o)| CompletionItem {
             label: o.label.clone(),
             label_detail: None,
-            label_description: o.detail.clone(),
+            // Of an artifact found without its group: the group, then the version.
+            label_description: match (&o.detail, &o.version) {
+                (Some(d), Some(v)) if pom && Some(d) == o.group_id.as_ref() => Some(format!("{d} {v}")),
+                _ => o.detail.clone(),
+            },
+            additional_edits: siblings(&o),
             detail: o.detail,
             kind: Some(kind),
             documentation: None,
@@ -1029,7 +1058,6 @@ fn coordinate_items(text: &str, found: ide_build::maven::completion::PomCompleti
             is_snippet: false,
             replace_range: Some(range),
             replace_range_tab: None,
-            additional_edits: Vec::new(),
             commit_characters: Vec::new(),
             command: None,
             data: None,
@@ -1056,15 +1084,20 @@ impl CompletionProvider for Provider {
             .and_then(|t| t.chars().last().map(String::from))
             .filter(|t| !t.chars().all(|c| c.is_alphanumeric() || c == '_'));
         let only_templates = self.templates_only.get();
-        // In a Gradle script or version catalog, a `group:artifact:version` string completes from the repositories.
+        // In a Gradle script or version catalog, a `group:artifact:version` string completes from the repositories, as
+        // does a coordinate element of a POM.
         let coordinates = self
             .view
             .upgrade()
             // Insert Live Template asks from inside the editor's own update, which a read of the view would panic in.
             .filter(|_| !only_templates)
             .and_then(|v| v.read(cx).path.file_name().map(|n| n.to_string_lossy().into_owned()))
-            .filter(|n| ide_workspace::dependencies::gradle::is_gradle_file(n))
+            .filter(|n| self.pom.get() || ide_workspace::dependencies::gradle::is_gradle_file(n))
             .map(|_| text.to_string());
+        let elements = self.view.upgrade().filter(|_| !only_templates && self.pom.get()).and_then(|v| {
+            let unit = v.read(cx).indent.unit();
+            crate::pomcomplete::elements(&text.to_string(), offset, &unit)
+        });
         let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
         // A package.json completes the versions of a dependency's requirement from the npm registry.
         let package_json = self
@@ -1085,13 +1118,15 @@ impl CompletionProvider for Provider {
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
         // The aliases of a Gradle version catalog in `libs.findLibrary("…")`.
-        let aliases = self.view.upgrade().filter(|_| !only_templates && line_before(&text, offset).contains("find")).and_then(
-            |v| {
-                let v = v.read(cx);
-                let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
-                crate::cataloglookup::complete(&v.path, &root, &text.to_string(), offset)
-            },
-        );
+        let aliases =
+            self.view.upgrade().filter(|_| !only_templates && line_before(&text, offset).contains("find")).and_then(
+                |v| {
+                    let v = v.read(cx);
+                    let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
+                    crate::cataloglookup::complete(&v.path, &root, &text.to_string(), offset)
+                },
+            );
+        let pom = self.pom.get();
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
@@ -1101,7 +1136,7 @@ impl CompletionProvider for Provider {
                     if let Ok(Some(found)) = found
                         && !found.options.is_empty()
                     {
-                        return Ok((coordinate_items(&whole, found), false));
+                        return Ok((coordinate_items(&whole, pom, found), false));
                     }
                 }
                 if let Some(whole) = package_json {
@@ -1150,7 +1185,9 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() && aliases.is_none() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && aliases.is_none() && elements.is_none() => {
+                    return Err(e);
+                }
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1178,6 +1215,23 @@ impl CompletionProvider for Provider {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
+            if let Some((range, found)) = &elements {
+                let typed = text.slice(range.start + 1..offset).to_string();
+                let replaced = ide_core::Range { start: pos_at(&text, range.start), end: pos_at(&text, range.end) };
+                // An XML server's own row for the element would insert less.
+                all.retain(|(_, _, i)| !found.iter().any(|e| i.label.trim_matches(['<', '>', '/']) == e.name));
+                all.extend(found.iter().enumerate().map(|(n, e)| {
+                    let item = CompletionItem {
+                        insert_text: e.snippet.clone(),
+                        is_snippet: true,
+                        sort_text: Some(format!("{n:02}")),
+                        kind: Some(ide_lsp::types::CompletionKind::Property),
+                        replace_range: Some(replaced),
+                        ..named_item(e.name, "", &text, offset)
+                    };
+                    (60, typed.clone(), item)
+                }));
+            }
             if let Some((range, found)) = &aliases {
                 let typed = text.slice(range.start..offset).to_string();
                 let replaced = ide_core::Range { start: pos_at(&text, range.start), end: pos_at(&text, range.end) };
@@ -1193,7 +1247,14 @@ impl CompletionProvider for Provider {
                 .enumerate()
                 .map(|(index, i)| {
                     let (range, snippet) = insertion(i, &text, offset, parens);
-                    Extra { index, start: range.start, snippet, edits: i.additional_edits.clone(), resolved: false }
+                    let edits = i.additional_edits.clone();
+                    let behind = edits
+                        .iter()
+                        .map(|e| (offset_of(&text, e.range.start)..offset_of(&text, e.range.end), e))
+                        .filter(|(r, _)| r.start >= range.end && r.end > range.start)
+                        .map(|(r, e)| (r.start - range.end..r.end - range.end, e.new_text.clone()))
+                        .collect();
+                    Extra { index, start: range.start, snippet, edits, behind, resolved: false }
                 })
                 .collect();
             let items = list
@@ -1254,6 +1315,9 @@ impl CompletionProvider for Provider {
 
     fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
         let mut chars = new_text.chars();
+        if self.pom.get() && matches!(new_text, "<" | "-") {
+            return true;
+        }
         matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
     }
 }
@@ -1422,8 +1486,7 @@ impl Provider {
         // project's folder (or the script's own) is the build.
         let root = root.or_else(|| path.parent().map(Path::to_path_buf)).unwrap_or_default();
         if line.contains("find")
-            && let Some((catalog, entry, range)) =
-                crate::cataloglookup::entry(&path, &root, &text.to_string(), offset)
+            && let Some((catalog, entry, range)) = crate::cataloglookup::entry(&path, &root, &text.to_string(), offset)
         {
             let origin =
                 lsp_types::Range::new(text.offset_to_position(range.start), text.offset_to_position(range.end));

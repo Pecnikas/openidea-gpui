@@ -140,10 +140,7 @@ fn a_string_is_broken_on_its_line_breaks_from_the_context_actions(cx: &mut TestA
     let mut rig = rig_java(cx, &[("A.java", java)]);
     let view = open_at(&mut rig, "A.java", "\"usa");
     context_action(&mut rig, &view, "Break string on '\\n'");
-    assert_eq!(
-        text_of(&rig, &view),
-        "class A {\n    String a = \"usage:\\n\" +\n            \"  run\\n\";\n}\n"
-    );
+    assert_eq!(text_of(&rig, &view), "class A {\n    String a = \"usage:\\n\" +\n            \"  run\\n\";\n}\n");
     rig.cx.dispatch_action(gpui_kit::component::input::Undo);
     assert_eq!(text_of(&rig, &view).as_bytes(), java, "one step");
 }
@@ -221,7 +218,9 @@ fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppCont
     };
     let (string, keyword) = (colour(1, "where"), colour(1, "delete"));
     assert_ne!(keyword, string);
-    for (line, word) in [(1, "from"), (3, "select"), (3, "from"), (3, "where"), (5, "select"), (6, "select"), (6, "select 2")] {
+    for (line, word) in
+        [(1, "from"), (3, "select"), (3, "from"), (3, "where"), (5, "select"), (6, "select"), (6, "select 2")]
+    {
         assert_eq!(colour(line, word), keyword, "{word} on line {line}");
     }
     assert_eq!(colour(6, "from"), string, "a query's name is no SQL");
@@ -230,8 +229,7 @@ fn the_queries_jpa_and_spring_data_name_are_coloured_as_sql(cx: &mut TestAppCont
 #[gpui_kit::test]
 fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     let toml = "[versions]\nktor = \"2.3.4\"\n\n[libraries]\nktor-client = { module = \"io.ktor:client\", version.ref = \"ktor\" }\n";
-    let script =
-        "dependencies {\n  implementation(libs.ktor.client)\n  add(\"api\", libs.findLibrary(\"ktor.client\").get())\n}\n";
+    let script = "dependencies {\n  implementation(libs.ktor.client)\n  add(\"api\", libs.findLibrary(\"ktor.client\").get())\n}\n";
     let mut rig = rig_java(
         cx,
         &[("gradle/libs.versions.toml", toml.as_bytes()), ("build.gradle", script.as_bytes()), ("A.java", b"")],
@@ -276,7 +274,7 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
     let messages = |cx: &gpui_kit::VisualTestContext| {
         view.read_with(cx, |v, cx| {
             let intel = v.intel.read(cx);
-            intel.diagnostics(&v.path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+            intel.diagnostics_for(&v.path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
         })
     };
     rig.until("the warnings", |cx| {
@@ -290,4 +288,48 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
         cx.executor().advance_clock(Duration::from_millis(400));
         messages(cx).is_empty()
     });
+}
+
+#[gpui_kit::test]
+fn a_dependency_is_typed_with_completion_and_an_artifact_brings_its_group_and_version(cx: &mut TestAppContext) {
+    let pom =
+        |dependencies: &str| format!("<project>\n  <dependencies>\n{dependencies}  </dependencies>\n</project>\n");
+    let text = pom("    \n");
+    let (mut rig, _) = common::rig_fake_with(cx, &[("pom.xml", text.as_bytes())], |project| {
+        let base = project.parent().unwrap();
+        let repo = base.join("repository");
+        let jar = repo.join("org/demo/demo-artifact/1.4/demo-artifact-1.4.jar");
+        std::fs::create_dir_all(jar.parent().unwrap()).unwrap();
+        std::fs::write(jar, b"").unwrap();
+        let settings = format!("[languages.java.maven]\nlocalRepository = {:?}\n", repo.display().to_string());
+        std::fs::write(base.join("config/settings.toml"), settings).unwrap();
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = open_at(&mut rig, "pom.xml", "<dependencies>\n    ");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let offered = |rig: &mut Rig, label: &'static str| {
+        rig.until(label, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(50));
+            state.read_with(cx, |s, _| {
+                let menu = s.completion_menu_state();
+                menu.open && menu.items.first().is_some_and(|i| i.label == label)
+            })
+        });
+        rig.cx.simulate_keystrokes("enter");
+        rig.cx.run_until_parked();
+    };
+    rig.cx.simulate_input("<");
+    offered(&mut rig, "dependency");
+    let element = "    <dependency>\n      <groupId></groupId>\n      <artifactId></artifactId>\n    </dependency>\n";
+    assert_eq!(text_of(&rig, &view), pom(element));
+    let caret = state.read_with(&rig.cx, |s, _| s.cursor());
+    assert!(text_of(&rig, &view)[..caret].ends_with("<groupId>"), "at the first field");
+
+    rig.cx.simulate_keystrokes("tab");
+    rig.cx.simulate_input("demo-a");
+    offered(&mut rig, "demo-artifact");
+    let element = "    <dependency>\n      <groupId>org.demo</groupId>\n      <artifactId>demo-artifact</artifactId>\n      <version>1.4</version>\n    </dependency>\n";
+    assert_eq!(text_of(&rig, &view), pom(element));
+    let caret = state.read_with(&rig.cx, |s, _| s.cursor());
+    assert!(text_of(&rig, &view)[..caret].ends_with("<artifactId>demo-artifact"), "behind what was chosen");
 }

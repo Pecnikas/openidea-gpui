@@ -494,6 +494,9 @@ impl DocView {
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
         }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::pomcomplete::is_pom(&info.path)) {
+            provider.pom.set(!info.read_only);
+        }
         if let Some(provider) = &provider {
             provider.rust.set(language == "rust" && !info.read_only);
         }
@@ -2586,7 +2589,9 @@ impl DocView {
                     self.start_snippet(&taken.snippet, edit.start_byte, cx);
                 }
                 if !taken.edits.is_empty() {
-                    self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                    let end = edit.new_end_byte;
+                    let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
+                    self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -3287,7 +3292,7 @@ impl DocView {
                     return;
                 }
                 let inside = this.call_inside;
-                this.add_edits(edits, before, &text, window, cx);
+                this.add_edits(edits, before, Vec::new(), &text, window, cx);
                 this.call_inside = inside;
             })
             .ok();
@@ -3299,20 +3304,24 @@ impl DocView {
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,
         before: usize,
+        behind: Vec<(std::ops::Range<usize>, String)>,
         after: &gpui_kit::component::input::Rope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.col)));
-        let replaces = edits
+        let mut replaces: Vec<Replace> =
+            behind.into_iter().map(|(r, text)| Replace { start: r.start, end: r.end, text }).collect();
+        replaces.sort_by_key(|r| std::cmp::Reverse(r.start));
+        let ahead = edits
             .into_iter()
             .map(|e| Replace {
                 start: lsp::offset_of(after, e.range.start),
                 end: lsp::offset_of(after, e.range.end),
                 text: e.new_text,
             })
-            .filter(|r| r.end <= before)
-            .collect();
+            .filter(|r| r.end <= before);
+        replaces.extend(ahead);
         self.show(replaces, window, cx);
     }
 

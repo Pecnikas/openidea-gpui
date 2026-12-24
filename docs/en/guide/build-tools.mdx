@@ -91,6 +91,8 @@ Convention plugins look entries up by name instead: `libs.findLibrary("spring-co
 
 In a `pom.xml`, **Duplicate dependencies** marks a dependency declared more than once in one `<dependencies>` block (the same `groupId`, `artifactId`, `type` and `classifier`, with properties, parents and profiles resolved), and **Remove duplicate dependency** in Show Context Actions deletes the declaration at the caret.
 
+In the `<dependencies>` of a `pom.xml`, typing `<` offers a whole `<dependency>`, and inside one the elements it does not have yet. `groupId`, `artifactId` and `version` complete from the project's `<dependencyManagement>`, the local repository and Maven Central. `artifactId` also completes before the `groupId` is written: choosing one fills in the group and, unless `<dependencyManagement>` sets it, the version.
+
 ### Gradle settings
 
 **Settings › Build, Execution, Deployment › Gradle**:
