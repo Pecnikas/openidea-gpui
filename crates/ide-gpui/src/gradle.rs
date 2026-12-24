@@ -658,7 +658,7 @@ impl GradlePanel {
         let idle = !self.is_syncing();
         let stale = self.models.iter().filter(|m| idle && m.stale && m.synced_at.is_some());
         let files = stale.flat_map(|m| build_scripts(m).map(|f| (root.join(f), Some(m.dir.clone())))).collect();
-        self.load_changes.update(cx, |c, cx| c.set(BuildTool::Gradle, files, cx));
+        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Gradle, files, cx));
     }
 
     fn set_model(&mut self, model: BuildModel, cx: &mut Context<Self>) {

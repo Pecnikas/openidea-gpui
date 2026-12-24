@@ -1378,7 +1378,6 @@ mod tests {
     /// It writes `payload` to `-o`'s file (printing the HTTP code, as `download`'s `--write-out`) or stdout.
     #[cfg(unix)]
     fn curl_8_14(dir: &Path, fail: &str) -> Http {
-        use std::os::unix::fs::PermissionsExt;
         let curl = dir.join("curl");
         let script = format!(
             "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'curl 8.14.1 (test) libcurl/8.14.1'; exit 0; }}\n\
@@ -1388,7 +1387,7 @@ mod tests {
              if [ -n \"$out\" ]; then printf payload > \"$out\"; printf 200; else printf payload; fi\n"
         );
         std::fs::write(&curl, script).unwrap();
-        std::fs::set_permissions(&curl, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&curl);
         Http::new(dir.as_os_str()).unwrap()
     }
 

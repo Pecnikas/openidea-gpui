@@ -2782,3 +2782,26 @@ fn conflicts_of_java_imports_resolve_to_both_sides_when_asked(cx: &mut TestAppCo
     rig.until("the file again", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
     assert!(dialog.read_with(&rig.cx, |d, _| d.resolves_imports()));
 }
+
+#[gpui_kit::test]
+fn a_resolved_file_leaves_the_conflicts_before_the_repository_is_read_again(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = conflicted_repo(&mut rig);
+    // The conflicts at every notice of the model once the operation is over.
+    let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = seen.clone();
+    let _watch = rig.cx.update(|_, cx| {
+        cx.observe(&git, move |git, cx| {
+            let g = git.read(cx);
+            if g.busy.is_none() {
+                log.borrow_mut().push(ide_gpui::git::ConflictsDialog::conflicted(g).len());
+            }
+        })
+    });
+    let a = dir.join("a.txt");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.accept_side(vec![a.clone()], ide_vcs::ConflictSide::Theirs, cx)));
+    rig.until("the operation", |_| !seen.borrow().is_empty());
+    assert_eq!(seen.borrow()[0], 0, "gone with the operation, not with the refresh after it");
+    wait(&mut rig, &git, "the refresh", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    assert!(std::fs::read_to_string(&a).unwrap().contains("from side"));
+}

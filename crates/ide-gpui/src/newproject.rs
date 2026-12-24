@@ -17,7 +17,7 @@ use ide_core::RequestId;
 use ide_host::ops::{self, Channel};
 use ide_scaffold::{CreateRequest, Field, FieldKind, GeneratorInfo, Requirement, ScaffoldEvent, Values};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod options;
 mod xcode;
@@ -88,7 +88,12 @@ pub struct NewProjectDialog {
     pub error: Option<String>,
     focus: FocusHandle,
     _requirements: Option<Task<()>>,
+    /// The project joins an open .NET solution: one generator, without a solution, SDK pin or repository of its own.
+    joins: bool,
 }
+
+/// The fields of the .NET generator [`NewProjectDialog::for_solution`] fills itself.
+const SOLUTION_FIELDS: [&str; 3] = ["solution", "solution-name", "sdk"];
 
 impl NewProjectDialog {
     pub fn new(backend: Backend, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -135,9 +140,26 @@ impl NewProjectDialog {
             error: None,
             focus: cx.focus_handle(),
             _requirements: None,
+            joins: false,
         };
         this.select(0, window, cx);
         this.name.update(cx, |n, cx| n.focus(window, cx));
+        this
+    }
+
+    /// Add New Project of a solution in `dir`: the .NET generator with the templates of `sdk` (empty for any).
+    pub fn for_solution(backend: Backend, dir: &Path, sdk: &str, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let mut this = Self::new(backend, window, cx);
+        this.joins = true;
+        this.select_id("dotnet", window, cx);
+        this.git = false;
+        this.values.insert("solution".into(), "existing".into());
+        if !sdk.is_empty() {
+            this.values.insert("sdk".into(), sdk.to_owned());
+        }
+        this.set_location(&dir.display().to_string(), window, cx);
+        this.load_options(false, window, cx);
+        this.check_requirements(cx);
         this
     }
 
@@ -466,6 +488,7 @@ impl Render for NewProjectDialog {
         let fields: Vec<AnyElement> = all_fields
             .iter()
             .filter(|f| visible(f, &all_fields, &values))
+            .filter(|f| !(self.joins && SOLUTION_FIELDS.contains(&f.id.as_str())))
             .filter_map(|f| self.field_row(f, cx))
             .collect();
         let row = |label: &str, control: AnyElement| {
@@ -532,7 +555,7 @@ impl Render for NewProjectDialog {
                     Input::new(&self.name).small().into_any_element(),
                 ))
                 .child(row("Location:", Input::new(&self.location).small().into_any_element()))
-                .when(g.git, |d| {
+                .when(g.git && !self.joins, |d| {
                     d.child(row(
                         "",
                         Checkbox::new("np-git")
@@ -577,17 +600,19 @@ impl Render for NewProjectDialog {
             .flex_row()
             .gap_3()
             .h(px(440.))
-            .child(
-                div()
-                    .id("np-generators")
-                    .w(px(200.))
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .border_r_1()
-                    .border_color(p.border)
-                    .pr_1()
-                    .children(list),
-            )
+            .when(!self.joins, |d| {
+                d.child(
+                    div()
+                        .id("np-generators")
+                        .w(px(200.))
+                        .flex_none()
+                        .overflow_y_scroll()
+                        .border_r_1()
+                        .border_color(p.border)
+                        .pr_1()
+                        .children(list),
+                )
+            })
             .child(div().id("np-options").flex_1().min_w_0().overflow_y_scroll().child(right));
         let cancel = Button::new("np-cancel")
             .debug_selector(|| "np-cancel".into())
@@ -606,7 +631,7 @@ impl Render for NewProjectDialog {
         let me = cx.weak_entity();
         dialog::modal(
             "new-project",
-            "New Project",
+            if self.joins { "Add New Project" } else { "New Project" },
             px(820.),
             &self.focus,
             body,

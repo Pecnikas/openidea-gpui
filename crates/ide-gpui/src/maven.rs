@@ -11,6 +11,7 @@ use crate::workspace::{ToolId, Workspace};
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_build::maven;
 use ide_build::pom_edit::ArtifactKey;
 use ide_build::{BuildModel, BuildTool, MavenDependency, MavenModel, MavenPlugin, MavenProfile, MavenProject};
 use ide_core::{IdeEvent, RequestId};
@@ -166,6 +167,16 @@ fn project_key(p: &MavenProject) -> String {
     format!("{}|{}", p.project_root.as_deref().unwrap_or_default(), p.pom)
 }
 
+/// `pom-dev.xml` for a project that is not in a `pom.xml`.
+fn alternate_pom(p: &MavenProject) -> Option<&str> {
+    p.pom_args().map(|[_, file]| file)
+}
+
+/// The project's name, after its file when that is an alternate POM.
+fn project_label(p: &MavenProject) -> String {
+    alternate_pom(p).map_or_else(|| p.display_name.clone(), |file| format!("{file} ({})", p.display_name))
+}
+
 struct Tree<'a> {
     model: &'a MavenModel,
     configs: &'a [RunConfig],
@@ -219,7 +230,7 @@ impl Tree<'_> {
         let p = &model.projects[i];
         let key = project_key(p);
         let icon = if above.is_empty() { "maven-project" } else { "maven-module" };
-        if !self.push(&key, depth, Node::Project(i), &p.display_name, icon, true) {
+        if !self.push(&key, depth, Node::Project(i), &project_label(p), icon, true) {
             return;
         }
         let depth = depth + 1;
@@ -295,12 +306,17 @@ impl Tree<'_> {
     }
 }
 
-/// The Maven configurations that run in the project's folder.
+/// The Maven configurations that run in the project's folder. The goals of a POM belong to it; a configuration with
+/// just a folder uses the default POM.
 fn run_configs<'a>(project: &MavenProject, configs: &'a [RunConfig], root: &Path) -> Vec<&'a RunConfig> {
     let dir = root.join(&project.dir);
     let cwd = |c: &RunConfig| c.cwd.as_ref().map_or(root.to_path_buf(), |p| root.join(&p.0));
     let same = |a: &Path, b: &Path| a.components().eq(b.components());
-    configs.iter().filter(|c| c.kind == "maven" && same(&cwd(c), &dir)).collect()
+    let own = |c: &RunConfig| match c.id.strip_prefix("maven:goal:") {
+        Some(goal) => goal.strip_prefix(&project.pom).is_some_and(|rest| rest.starts_with(':')),
+        None => alternate_pom(project).is_none(),
+    };
+    configs.iter().filter(|c| c.kind == "maven" && same(&cwd(c), &dir) && own(c)).collect()
 }
 
 /// The rows on screen.
@@ -359,11 +375,16 @@ pub fn goal_config(
         ["test", "verify", "integration-test", "install", "deploy", "surefire:test", "failsafe:integration-test"];
     let own: Vec<MavenProfile> = profiles.iter().filter(|p| p.project_root == project.project_root).cloned().collect();
     let args = goals.iter().map(|g| resolved_goal(g, project)).collect();
-    let args = with_options(args, &own, options);
+    let mut args = with_options(args, &own, options);
+    if let Some(pom) = project.pom_args()
+        && !args.iter().any(|a| a == "-f" || a == "--file" || a.starts_with("-f=") || a.starts_with("--file="))
+    {
+        args.extend(pom.map(str::to_owned));
+    }
     let names: Vec<&str> = goals.iter().filter(|g| !g.starts_with('-')).map(String::as_str).collect();
     RunConfig {
         id: format!("maven:goal:{}:{}", project.pom, goals.join(" ")),
-        name: format!("{} [{}]", project.display_name, names.join(",")),
+        name: format!("{} [{}]", project_label(project), names.join(",")),
         kind: "maven".into(),
         command: if project.command.is_empty() { "mvn".into() } else { project.command.clone() },
         is_test: !args.iter().any(|a| a == "-DskipTests") && names.iter().any(|g| TESTS.contains(g)),
@@ -380,7 +401,7 @@ pub fn goal_config(
 
 /// Whether a change of `path` can change the Maven model.
 fn is_build_file(path: &Path) -> bool {
-    path.file_name().is_some_and(|n| n == "pom.xml")
+    path.file_name().and_then(|n| n.to_str()).is_some_and(maven::pom_name_ok)
         || path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == ".mvn"))
 }
 
@@ -562,11 +583,12 @@ impl MavenPanel {
         self.publish_stale(cx);
     }
 
-    /// The POM that Add as Maven Project on `path`, a `pom.xml` or a folder with one, adds: one the model lacks.
+    /// The POM that Add as Maven Project on `path`, a `pom.xml`, a `pom-*.xml` or a folder with a `pom.xml`, adds: one the
+    /// model lacks.
     pub fn addable(&self, path: &Path) -> Option<PathBuf> {
         let (root, model) = (self.root.as_ref()?, self.model.as_ref()?);
         let pom = if path.is_dir() { path.join("pom.xml") } else { path.to_path_buf() };
-        if pom.file_name()? != "pom.xml" || !pom.is_file() {
+        if !maven::pom_name_ok(pom.file_name()?.to_str()?) || !pom.is_file() {
             return None;
         }
         let real = dunce::canonicalize(&pom).ok()?;
@@ -636,7 +658,7 @@ impl MavenPanel {
         let Some(root) = &self.root else { return };
         let stale = self.model.as_ref().filter(|m| m.stale && m.synced_at.is_some() && !self.is_syncing());
         let poms = stale.into_iter().flat_map(|m| &m.projects).map(|p| (root.join(&p.pom), None)).collect();
-        self.load_changes.update(cx, |c, cx| c.set(BuildTool::Maven, poms, cx));
+        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Maven, poms, cx));
     }
 
     /// Reload All Maven Projects: Maven reads the effective POMs and the dependencies again.
@@ -1351,6 +1373,35 @@ mod tests {
         assert_eq!(full.args, ["install", "-o", "-DskipTests", "-Pprod,!Dev"]);
         assert!(!full.is_test);
         assert_eq!(run(&["install", "-Pqa", "--offline"], &all).args, ["install", "-Pqa", "--offline", "-DskipTests"]);
+    }
+
+    #[test]
+    fn an_alternate_pom_is_named_and_passed_to_maven() {
+        let mut m = model();
+        let mut alternate = project("pom-dev.xml", "shop", &[]);
+        alternate.dir = String::new();
+        m.projects.push(alternate);
+        let (root, options) = (Path::new("/p"), Options::default());
+        let run = |i: usize, goals: &[&str]| {
+            let goals: Vec<String> = goals.iter().map(|g| g.to_string()).collect();
+            goal_config(root, &m.projects[i], &goals, &[], &options)
+        };
+        let config = run(2, &["test"]);
+        assert_eq!(config.args, ["test", "-f", "pom-dev.xml"]);
+        assert_eq!(config.name, "pom-dev.xml (shop) [test]");
+        assert!(config.is_test);
+        assert_eq!(run(2, &["test", "--file=other.xml"]).args, ["test", "--file=other.xml"]);
+        assert_eq!(run(0, &["test"]).args, ["test"]);
+        let saved = RunConfig { id: "user:1".into(), ..run(0, &["verify"]) };
+        let configs = [config, run(0, &["test"]), saved];
+        let own = |i: usize| -> Vec<&str> {
+            run_configs(&m.projects[i], &configs, root).into_iter().map(|c| c.id.as_str()).collect()
+        };
+        assert_eq!(own(2), ["maven:goal:pom-dev.xml:test"]);
+        assert_eq!(own(0), ["maven:goal:pom.xml:test", "user:1"]);
+        let shown = rows(&m, &[], root, &HashSet::new(), &options);
+        assert!(shown.iter().any(|r| r.label == "pom-dev.xml (shop)"));
+        assert!(is_build_file(Path::new("/p/pom-dev.xml")) && !is_build_file(Path::new("/p/build.xml")));
     }
 
     #[test]

@@ -1761,6 +1761,11 @@ impl LogPanel {
                         cx,
                     ))
                     .child(div().truncate().child(name))
+                    // A local branch says which branch it tracks.
+                    .when(!b.remote, |d| match b.upstream.clone() {
+                        Some(upstream) => d.tooltip(theme::tooltip_raw(upstream)),
+                        None => d.tooltip(theme::tooltip("No tracking branch")),
+                    })
                     .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| this.click_branch(full.clone(), e, cx)))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -2075,7 +2080,7 @@ impl LogPanel {
                         me.update(cx, |t, cx| t.run_picked_branches(id, window, cx)).ok();
                     })
                 };
-                let rows = self.picked_branch_rows();
+                let rows = self.picked_branch_rows(cx);
                 Some(ctxpop::menu("git-branches-menu", *at, &rows, pick, close, cx).into_any_element())
             }
             Menu::BranchesView(at) | Menu::Containing(at) => {
