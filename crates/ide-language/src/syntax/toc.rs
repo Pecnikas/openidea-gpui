@@ -2,8 +2,10 @@
 //! between two `<!-- TOC -->` comments, as IDEA writes it. A list between such comments is brought up to date.
 
 use super::{LanguageId, Syntax, parse};
+use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::sync::LazyLock;
 use tree_sitter::Node;
 
 const MARKER: &str = "<!-- TOC -->";
@@ -133,6 +135,58 @@ fn anchor(slugs: &mut HashMap<String, usize>, shown: &str) -> String {
     id
 }
 
+/// The anchor of tools that drop underscores and emoji and join words with one dash: `a-b` for `A & B`.
+fn plain_anchor(source: &str) -> String {
+    let kept = |c: &char| c.is_alphanumeric() || c.is_whitespace() || *c == '-';
+    let text: String = source.to_lowercase().chars().filter(kept).collect();
+    text.split_whitespace().collect::<Vec<_>>().join("-")
+}
+
+/// How many lines the YAML front matter of `text` takes.
+fn front_matter(text: &str) -> usize {
+    let mut lines = text.lines().map(str::trim_end);
+    if lines.next() != Some("---") {
+        return 0;
+    }
+    lines.position(|l| l == "---").map_or(0, |at| at + 2)
+}
+
+/// The mark of a code fence at the start of `source`, on its own or as the start of a list item.
+fn fence(source: &str) -> Option<&str> {
+    static FENCE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$").unwrap());
+    let found = FENCE.captures(source)?;
+    let mark = found.get(1)?.as_str();
+    (!mark.starts_with('`') || !found[2].contains('`')).then_some(mark)
+}
+
+/// MDX as Markdown with the same lines: Markdown under a JSX tag, indented or not, is still Markdown, while Markdown
+/// alone takes it for part of the tag's HTML block or for a code block. The front matter stays as it is.
+fn without_jsx(text: &str) -> String {
+    let front = front_matter(text);
+    let mut open: Option<(String, usize)> = None;
+    let line = |(n, line): (usize, &str)| {
+        if n < front {
+            return line.to_owned();
+        }
+        let source = line.trim_start();
+        let indent = line.len() - source.len();
+        if let Some((mark, outer)) = &open {
+            let inside = line.get(indent.min(*outer)..).unwrap_or(source).to_owned();
+            let end = source.trim_end();
+            if end.starts_with(mark.as_str()) && end.trim_start_matches(&mark[..1]).is_empty() {
+                open = None;
+            }
+            return inside;
+        }
+        open = fence(source).map(|mark| (mark.to_owned(), indent));
+        let tag = source.strip_prefix('<').map(|s| s.strip_prefix('/').unwrap_or(s));
+        let jsx = tag.is_some_and(|s| s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '>'));
+        if jsx { String::new() } else { source.to_owned() }
+    };
+    text.split('\n').enumerate().map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// The top-level blocks of a document: a heading's section is not a block of its own.
 fn blocks<'t>(node: Node<'t>, out: &mut Vec<Node<'t>>) {
     let mut cursor = node.walk();
@@ -175,6 +229,33 @@ fn is_item(line: &str) -> bool {
 type Edits = Vec<(Range<usize>, String)>;
 
 impl Syntax {
+    /// The line of the heading a link's `#anchor` names in a Markdown `text`: the one with that anchor on GitHub, else
+    /// one with that [`plain_anchor`].
+    pub fn markdown_anchor_line(&self, text: &str, anchor_of_link: &str, mdx: bool) -> Option<usize> {
+        let want = anchor_of_link.strip_prefix("user-content-").unwrap_or(anchor_of_link).to_lowercase();
+        if want.is_empty() || text.len() > MAX_TEXT {
+            return None;
+        }
+        let mut plain = if mdx { without_jsx(text) } else { text.to_owned() };
+        // The grammar reads the `---` under a heading only when its line ends.
+        plain.push('\n');
+        let tree = parse(&self.grammar(&LanguageId::new("markdown"))?.language, &plain, None)?;
+        let mut all = Vec::new();
+        blocks(tree.root_node(), &mut all);
+        let (mut slugs, mut similar) = (HashMap::new(), None);
+        for node in all.iter().filter(|n| matches!(n.kind(), "atx_heading" | "setext_heading")) {
+            let Some((_, source)) = heading(&plain, node) else { continue };
+            let row = node.start_position().row;
+            if anchor(&mut slugs, &inline(&source).0) == want {
+                return Some(row);
+            }
+            if similar.is_none() && plain_anchor(&source) == want {
+                similar = Some(row);
+            }
+        }
+        similar
+    }
+
     /// The edits that bring the tables of contents of a Markdown `text` up to date, or insert one at `caret` when it
     /// has none; and whether it had one. `None` when it has no heading to list.
     pub fn markdown_toc(&self, text: &str, caret: usize) -> Option<(Edits, bool)> {
@@ -309,6 +390,64 @@ mod tests {
             Some("# A\ntext more\n<!-- TOC -->\n* [A](#a)\n<!-- TOC -->\n")
         );
         assert_eq!(toc("text\n"), None);
+    }
+
+    fn line_of(lines: &[&str], anchor: &str, mdx: bool) -> Option<usize> {
+        Syntax::new().markdown_anchor_line(&lines.join("\n"), anchor, mdx)
+    }
+
+    #[test]
+    fn a_link_finds_the_heading_by_its_anchor() {
+        for (heading, anchor) in [
+            ("## Getting Started!", "getting-started"),
+            ("## Getting Started!", "Getting-Started"),
+            ("# foo_bar", "foo_bar"),
+            ("# A & B", "a--b"),
+            ("# [Setup](https://example.com) guide", "setup-guide"),
+            ("## `run()` **now** ##", "run-now"),
+            ("  ## Indented", "indented"),
+            ("# План работ", "план-работ"),
+            // Anchors written without doubled or outer dashes.
+            ("# A & B", "a-b"),
+            ("# 🚀 Quick start", "quick-start"),
+            ("# ⚙️ Config", "config"),
+            ("# foo_bar", "foobar"),
+        ] {
+            assert_eq!(line_of(&["intro", "", heading], anchor, false), Some(2), "{heading} by {anchor}");
+        }
+        let same = ["# Same", "", "a", "", "## Same", "b", "", "## Same"];
+        assert_eq!(line_of(&same, "same", false), Some(0));
+        assert_eq!(line_of(&same, "same-1", false), Some(4));
+        assert_eq!(line_of(&same, "same-2", false), Some(7));
+        assert_eq!(line_of(&same, "same-3", false), None);
+        assert_eq!(line_of(&["Title", "=====", "", "Part two", "---"], "part-two", false), Some(3));
+        assert_eq!(line_of(&["# A & B", "", "# A B"], "a-b", false), Some(2));
+        let front = ["---", "# install", "title: x", "---", "```sh", "# install", "```", "", "## Install"];
+        assert_eq!(line_of(&front, "install", false), Some(8));
+        assert_eq!(line_of(&["```sh", "# install", "```"], "install", false), None);
+        assert_eq!(Syntax::new().markdown_anchor_line("# One\r\n\r\ntext\r\n\r\n# Two\r\n", "two", false), Some(4));
+    }
+
+    #[test]
+    fn a_link_finds_a_heading_under_a_jsx_tag() {
+        let tab = ["<Tab title=\"x\">", "## Install", "", "text", "</Tab>", "", "## Install"];
+        assert_eq!(line_of(&tab, "install", true), Some(1));
+        assert_eq!(line_of(&tab, "install-1", true), Some(6));
+        // In plain Markdown the first one is HTML.
+        assert_eq!(line_of(&tab, "install", false), Some(6));
+        let cases: &[(&[&str], &str, Option<usize>)] = &[
+            (&["<Tab>", "```sh", "# install", "```", "  ## Install", "</Tab>"], "install", Some(4)),
+            (&["<CodeGroup>", "```bash", "npm i", "", "# or", "```", "</CodeGroup>", "", "## Next"], "next", Some(8)),
+            (&["<CodeGroup>", "```bash", "npm i", "", "# or", "```", "</CodeGroup>", "", "## Next"], "or", None),
+            (&["<Tabs>", "", "    <Tab", "      id=\"one\"", "    >", "    ## Deep", "    </Tab>"], "deep", Some(5)),
+            (&["````md", "```", "# a", "````", "# A"], "a", Some(4)),
+            (&["---", "# install", "about: >", "  Long", "---", "", "## Install"], "install", Some(6)),
+            (&["1. ```bash", "   # install", "   ```", "2. Done", "", "## Install"], "install", Some(5)),
+            (&["```npm i```", "", "<Tab>", "## Install", "</Tab>"], "install", Some(3)),
+        ];
+        for (lines, anchor, expected) in cases {
+            assert_eq!(line_of(lines, anchor, true), *expected, "{anchor} in {lines:?}");
+        }
     }
 
     #[test]

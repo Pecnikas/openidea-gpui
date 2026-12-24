@@ -2394,6 +2394,7 @@
   "Bundle Identifier:": "Идентификатор пакета (Bundle ID):",
   "C standard:": "Стандарт C:",
   "C++ standard:": "Стандарт C++:",
+  "Cannot find file '{file}'": "Не удалось найти файл «{file}»",
   "Cannot decompile {name}": "Не удалось декомпилировать {name}",
   "Cannot list the members of {name}": "Не удалось получить члены {name}",
   "Cannot open the assembly": "Не удалось открыть сборку",

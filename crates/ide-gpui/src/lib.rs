@@ -56,6 +56,7 @@ pub mod dialog;
 pub mod difftab;
 pub mod dircompare;
 pub mod doccomment;
+pub mod doclinks;
 pub mod docsync;
 pub mod dotnetcmds;
 pub mod dotnetdiag;

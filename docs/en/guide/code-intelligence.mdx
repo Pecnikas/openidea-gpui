@@ -68,6 +68,7 @@ Language servers that support LSP inline completion show a grey suggestion at th
 - In Rails, **Go to Declaration** also follows method symbols in callbacks (`before_action :load_user`) and in `if:` / `unless:` conditions (`validates :name, if: :admin?`) to their `def`, and controller actions in `config/routes.rb` (`to: "users#index"`, `resources :users`) to the controller.
 - In Cucumber projects, **Go to Declaration** on a `.feature` step opens its step definitions in JavaScript, TypeScript, Java, Kotlin, or Python (behave and pytest-bdd), and on a definition's pattern lists the steps it matches. Feature files in every Gherkin language work. A step no definition matches is marked **Undefined step**; `⌥⏎` / `Alt+Enter` creates its definition in the project's step file.
 - In GitHub workflows and `action.yml` files, **Go to Declaration** on a `uses:` value opens the action or reusable workflow in the repository (`./.github/actions/setup`), or the page of that version on GitHub (`actions/checkout@v4`).
+- Where the language server has no declaration, **Go to Declaration** follows links: a web address in the text, a quoted file path, and a Markdown link such as `[Setup](guide.md#setup)`, which opens at the heading, line (`#L12`) or HTML `id` its fragment names.
 
 Going to files, classes and symbols by name is covered in [Search and navigation](/en/guide/search).
 
