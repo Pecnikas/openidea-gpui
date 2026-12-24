@@ -816,7 +816,11 @@ fn text_typed_during_a_run_is_sent_when_it_ends(cx: &mut TestAppContext) {
     view.update(&mut rig.cx, |v, _| v.python = Some(script.display().to_string()));
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.run(vec!["sum".into()], window, cx)));
     rig.cx.run_until_parked();
-    assert!(view.read_with(&rig.cx, |v, _| v.running), "the run is under way");
+    assert!(
+        view.read_with(&rig.cx, |v, _| v.running),
+        "the run is under way; it said {:?}",
+        view.read_with(&rig.cx, |v, _| v.error.clone())
+    );
     set_text(&view, "sum", "x = 9", &mut rig);
     // The clock stands still: only the send at the end of the run can deliver the text.
     let v = view.clone();
