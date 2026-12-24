@@ -63,6 +63,8 @@ pub enum DocEvent {
     },
     /// Stage the change at these lines (first, count) of the file.
     StageHunk(PathBuf, u32, u32),
+    /// Commit only this change.
+    CommitHunk(Box<crate::git::ShownHunk>),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
     /// Run with Coverage.
@@ -122,6 +124,14 @@ impl Library {
 }
 
 /// The last refactoring that changed this file, while the text is still what it left.
+/// How breakpoints and bookmarks follow edits that come from the host.
+enum Replaced {
+    /// Another view of the document moved them already.
+    Moved,
+    /// A reload or refactoring of this text.
+    Text(String),
+}
+
 /// What a second view tells its owner about edits the host has not taken.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Unsent {
@@ -232,6 +242,7 @@ pub struct DocView {
     pub intro: Option<crate::javadlg::IntroduceCard>,
     pub chooser: Option<crate::memberchooser::Chooser>,
     pub(crate) cpp: crate::cppcode::State,
+    pub(crate) fields: Option<crate::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -246,13 +257,24 @@ pub struct DocView {
     pub updates: crate::depupdates::Updates,
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
+    pub csharp_unused: crate::csharpunused::Check,
     pub httpjson: Option<Task<()>>,
+    pub workflow_needs: Option<Task<()>>,
+    pub editorconfig: Option<Task<()>>,
+    pub pomdup: crate::pomdup::Check,
+    pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
-    snippet: Option<Session>,
+    pub(crate) snippet: Option<Session>,
+    /// The `{{ end }}`s added to a Go template that are still as they were written.
+    pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
+    /// The one of the edit whose change event has not come yet.
+    pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
     mirrored: usize,
+    /// The next edits come from the host, not from typing here.
+    replaced: Option<Replaced>,
     hints: Hints,
     /// The newer-version check of a `Cargo.toml`.
     manifest: Option<crate::manifest::Check>,
@@ -304,6 +326,10 @@ pub struct DocView {
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
     pub(crate) surround: Option<crate::tplui::Surround>,
+    /// What a smart key just typed, until the next key.
+    pub(crate) added: Option<crate::smartkeys::Added>,
+    /// What Find Next steps through after Find Usages in File.
+    pub(crate) usages: Option<crate::fileusages::Usages>,
     focus_pending: bool,
     /// First row to scroll to once the editor has been laid out (a restored session).
     pending_top: Option<usize>,
@@ -451,6 +477,8 @@ impl DocView {
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
+                crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
                 }
@@ -485,12 +513,30 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
         }
         if provider.is_some() && crate::javaintent::applies(&info.path) {
-            let copy = crate::javaintent::CopyString { backend: backend.clone() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
+            let strings = crate::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(strings)));
+        }
+        if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
+            let intentions = crate::cssintent::Intentions { language: language.to_string() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
+        if let Some(provider) = provider.clone().filter(|_| !info.read_only && crate::schemafix::applies(&language)) {
+            let fixes = crate::schemafix::Fixes {
+                provider,
+                intel: intel.clone(),
+                path: info.path.to_path_buf(),
+                language: language.to_string(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
+        if provider.is_some() && crate::services::image::PullIntention::applies(&info.path) {
+            let pull = crate::services::image::PullIntention { path: info.path.to_path_buf() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
             let intentions = crate::intentions::Intentions {
@@ -503,20 +549,59 @@ impl DocView {
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
+            if !info.read_only {
+                let toggle = crate::cargofeatures::Toggle { view: cx.weak_entity() };
+                let specification = crate::intentions::Intentions {
+                    backend: backend.clone(),
+                    language: crate::langactions::CARGO.to_owned(),
+                    provider: provider.clone(),
+                    view: cx.weak_entity(),
+                };
+                state.update(cx, |state, _| {
+                    let providers = &mut state.lsp_mut().code_action_providers;
+                    providers.push(Rc::new(toggle));
+                    providers.push(Rc::new(specification));
+                });
+            }
+        }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::pomcomplete::is_pom(&info.path)) {
+            provider.pom.set(!info.read_only);
         }
         if let Some(provider) = &provider {
             provider.rust.set(language == "rust" && !info.read_only);
         }
         let manifest = (provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path)).then(|| {
-            let (path, intel) = (info.path.to_path_buf(), intel.clone());
-            cx.on_release(move |_, cx| crate::manifest::forget(path, &intel, cx)).detach();
+            crate::pydantic::track(info.path.to_path_buf(), crate::manifest::PRODUCER, intel.clone(), cx);
             crate::manifest::Check::default()
         });
         if provider.is_some() && crate::pydantic::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pydantic::PRODUCER, intel.clone(), cx);
         }
+        if provider.is_some() && crate::csharpunused::applies(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::csharpunused::PRODUCER, intel.clone(), cx);
+        }
+        if crate::editorconfig::applies(&info.path) {
+            for producer in crate::editorconfig::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+            if provider.is_some() && !info.read_only {
+                let fixes = crate::editorconfig::Fixes { backend: backend.clone() };
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+            }
+        }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
+        }
+        if crate::workflowneeds::applies(&info.path) {
+            for producer in [crate::workflowneeds::UNDEFINED, crate::workflowneeds::CYCLIC] {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
+        if crate::pomdup::is_xml(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
+        }
+        if crate::cucumber::is_feature(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
         }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
@@ -560,6 +645,9 @@ impl DocView {
                 if matches!(event, IntelEvent::Ready) {
                     this.ask_again(window, cx);
                 }
+                if matches!(event, IntelEvent::Cucumber) {
+                    crate::cucumber::schedule(this, false, cx);
+                }
             }),
             cx.subscribe_in(&state, window, |this, _, event: &InputEditsEvent, window, cx| {
                 this.on_edits(event, window, cx)
@@ -574,8 +662,14 @@ impl DocView {
                 {
                     this.format_typed(ch, window, cx);
                 }
+                if let InputEvent::Typed(text) = event {
+                    crate::smartkeys::typed(this, text.as_str(), window, cx);
+                }
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
+                }
+                if matches!(event, InputEvent::Typed(text) if text.as_str() == "#") {
+                    this.hash_typed(window, cx);
                 }
                 if let (InputEvent::CompletionAccepted(data), Some(p)) = (event, &this.provider) {
                     let calls = p.accepted(data.as_ref().and_then(|d| d.as_u64()).map(|n| n as usize), cx);
@@ -617,6 +711,7 @@ impl DocView {
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
+            fields: None,
             blame,
             plugin_marks,
             marker_tip: None,
@@ -667,10 +762,18 @@ impl DocView {
             provider,
             updates: Default::default(),
             pydantic: Default::default(),
+            csharp_unused: Default::default(),
             httpjson: None,
+            workflow_needs: None,
+            editorconfig: None,
+            pomdup: Default::default(),
+            cucumber: Default::default(),
             snippet: None,
+            added_ends: Vec::new(),
+            pending_end: None,
             list_open: false,
             mirrored: 0,
+            replaced: None,
             hints,
             manifest,
             diags: Vec::new(),
@@ -705,6 +808,8 @@ impl DocView {
             jumped: false,
             menu: None,
             surround: None,
+            added: None,
+            usages: None,
             focus_pending: true,
             pending_top: None,
             reveal_pending: false,
@@ -749,9 +854,16 @@ impl DocView {
         decor::open(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
+        crate::csharpunused::schedule(&mut this, cx);
         crate::httpjson::schedule(&mut this, true, cx);
+        crate::workflowneeds::schedule(&mut this, true, cx);
+        crate::editorconfig::schedule(&mut this, true, cx);
+        crate::pomdup::schedule(&mut this, true, cx);
+        crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
+        // The file may have its lost lines again since it was last open.
+        this.move_marks(None, cx);
         this
     }
 
@@ -822,6 +934,11 @@ impl DocView {
     /// The quick documentation window: whether it is pinned, and its text.
     pub fn quick_doc(&self) -> Option<(bool, String)> {
         self.quick.text()
+    }
+
+    /// The import statement Quick Documentation offers to copy.
+    pub fn quick_doc_import(&self) -> Option<&str> {
+        self.quick.extra().0
     }
 
     pub fn quick_doc_coloured(&self) -> usize {
@@ -1092,6 +1209,17 @@ impl DocView {
 
     pub(crate) fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+    }
+
+    /// The Python name at the caret, for what is looked up about it.
+    pub(crate) fn asked_python(&self, cx: &App) -> crate::pydoc::Asked {
+        let state = self.state.read(cx);
+        crate::pydoc::Asked {
+            doc: self.doc,
+            path: self.path.clone(),
+            text: state.text().clone(),
+            caret: state.cursor(),
+        }
     }
 
     pub(crate) fn has_provider(&self) -> bool {
@@ -2516,6 +2644,25 @@ impl DocView {
         cx.notify();
     }
 
+    /// Breakpoints and bookmarks after an edit: a text the host put here moves them line by line.
+    fn move_marks(&mut self, replaced: Option<Replaced>, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        match replaced {
+            Some(Replaced::Moved) => {}
+            Some(Replaced::Text(old)) => {
+                let new = self.text(cx);
+                self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+            }
+            None => {
+                if self.breakpoints.read(cx).has_lost(&path, self.state.read(cx).text().len()) {
+                    let text = self.text(cx);
+                    self.breakpoints.update(cx, |b, cx| b.text_is(&path, &text, cx));
+                }
+            }
+        }
+    }
+
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mirrored == 0 {
             crate::recorder::edits(self, event, window, cx);
@@ -2524,11 +2671,16 @@ impl DocView {
         crate::depupdates::schedule(self, false, cx);
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
+        crate::workflowneeds::schedule(self, false, cx);
+        crate::editorconfig::schedule(self, false, cx);
+        crate::pomdup::schedule(self, false, cx);
+        crate::cucumber::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
         let breakpoints = self.breakpoints.clone();
         let bookmarks = self.bookmarks.clone();
+        let replaced = self.replaced.take();
         let mut inside = None;
         let mut dedent = None;
         self.block = None;
@@ -2563,10 +2715,13 @@ impl DocView {
             crate::rename::edited(self, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
-            breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
-            bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+            if replaced.is_none() {
+                breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+                bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+            }
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
                 let parts = match self.touched.get_mut(source) {
@@ -2591,7 +2746,9 @@ impl DocView {
                     self.start_snippet(&taken.snippet, edit.start_byte, cx);
                 }
                 if !taken.edits.is_empty() {
-                    self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                    let end = edit.new_end_byte;
+                    let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
+                    self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -2635,6 +2792,8 @@ impl DocView {
             }
             last = Some(after);
         }
+        self.move_marks(replaced, cx);
+        self.added_ends.extend(self.pending_end.take());
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -2818,6 +2977,33 @@ impl DocView {
             .ok();
         });
         self.typed = Some(TypedFormat { text, caret, saves, _task: task });
+    }
+
+    /// `#` typed in a Ruby string that interpolates starts `#{}` (Smart Keys › Ruby). The braces are a step of their
+    /// own, so one undo leaves the bare `#`.
+    fn hash_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.snippet.is_some() || self.rename_active() || self.language != "ruby" {
+            return;
+        }
+        let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.ruby_interpolation_on_hash;
+        let on = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => project.settings.read_effective(read),
+            Err(_) => self.backend.host.global_settings.read_effective(read),
+        };
+        if !on {
+            return;
+        }
+        let (text, carets) = {
+            let s = self.state.read(cx);
+            let sels = crate::actions::selections(s);
+            if sels.iter().any(|s| s.anchor != s.head) {
+                return;
+            }
+            (s.text().to_string(), sels.iter().map(|s| s.head).collect::<Vec<_>>())
+        };
+        if self.backend.host.syntax().ruby_starts_interpolation(&text, &carets) {
+            self.state.update(cx, |s, cx| s.insert_pair("{", "}", window, cx));
+        }
     }
 
     fn apply_typed(&mut self, edits: Vec<ide_core::TextEdit>, window: &mut Window, cx: &mut Context<Self>) {
@@ -3320,7 +3506,7 @@ impl DocView {
                     return;
                 }
                 let inside = this.call_inside;
-                this.add_edits(edits, before, &text, window, cx);
+                this.add_edits(edits, before, Vec::new(), &text, window, cx);
                 this.call_inside = inside;
             })
             .ok();
@@ -3332,26 +3518,33 @@ impl DocView {
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,
         before: usize,
+        behind: Vec<(std::ops::Range<usize>, String)>,
         after: &gpui_kit::component::input::Rope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.col)));
-        let replaces = edits
+        let mut replaces: Vec<Replace> =
+            behind.into_iter().map(|(r, text)| Replace { start: r.start, end: r.end, text }).collect();
+        replaces.sort_by_key(|r| std::cmp::Reverse(r.start));
+        let ahead = edits
             .into_iter()
             .map(|e| Replace {
                 start: lsp::offset_of(after, e.range.start),
                 end: lsp::offset_of(after, e.range.end),
                 text: e.new_text,
             })
-            .filter(|r| r.end <= before)
-            .collect();
+            .filter(|r| r.end <= before);
+        replaces.extend(ahead);
         self.show(replaces, window, cx);
     }
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::csharpunused::on_event(self, event, cx);
+        crate::pomdup::on_event(self, event, cx);
+        crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")
@@ -3550,7 +3743,7 @@ impl DocView {
                 if quiet && !replaces.is_empty() {
                     // The editor cannot map its steps through a foreign edit, so they would undo at the wrong place.
                     self.state.update(cx, |s, _| s.set_history_paused(true));
-                    self.show(replaces, window, cx);
+                    self.show_from(replaces, true, window, cx);
                     self.state.update(cx, |s, _| {
                         s.set_history_paused(false);
                         s.clear_history();
@@ -3707,9 +3900,15 @@ impl DocView {
 
     /// Puts what the backend changed into the editor, keeping the selection where it was.
     fn show(&mut self, replaces: Vec<Replace>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_from(replaces, false, window, cx);
+    }
+
+    /// [`Self::show`]; `sibling` when another view of the document made the change.
+    fn show_from(&mut self, replaces: Vec<Replace>, sibling: bool, window: &mut Window, cx: &mut Context<Self>) {
         if replaces.is_empty() {
             return;
         }
+        let before = self.state.read(cx).text().clone();
         let inside = self.call_inside.take();
         let locked = self.read_only;
         self.state.update(cx, |state, cx| {
@@ -3737,6 +3936,11 @@ impl DocView {
                 state.set_readonly(true, cx);
             }
         });
+        // The host's own changes reach every view: the one that owns the document moves the marks.
+        if *self.state.read(cx).text() != before {
+            let moved = sibling || self.owner.as_ref().is_some_and(|o| o.upgrade().is_some());
+            self.replaced = Some(if moved { Replaced::Moved } else { Replaced::Text(before.to_string()) });
+        }
         self.settle_echoes(window, cx);
     }
 
@@ -4080,6 +4284,7 @@ impl Render for DocView {
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
             .when(self.language == "rust", |d| d.key_context("RustEditor"))
+            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -4093,6 +4298,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
+                crate::fileusages::find(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
@@ -4248,6 +4456,9 @@ impl Render for DocView {
                     });
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ExternalDocumentation, _, cx| {
+                crate::pydoc::open_external(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
                 if this.quick.pin_open() {
                     cx.notify();
@@ -4267,7 +4478,10 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
-                } else if crate::doccomment::enter(this, w, cx) {
+                } else if crate::smartkeys::enter(this, w, cx)
+                    || crate::doccomment::enter(this, w, cx)
+                    || crate::goblocks::enter(this, w, cx)
+                {
                     cx.stop_propagation();
                 }
             }))
@@ -4317,7 +4531,10 @@ impl Render for DocView {
                 }
                 if std::mem::take(&mut this.plain_tab) {
                     this.rename_key(true, w, cx);
-                } else if this.snippet_step(true, cx) || this.expand_template(w, cx) {
+                } else if this.snippet_step(true, cx)
+                    || this.expand_template(w, cx)
+                    || crate::smartkeys::table_tab(this, true, cx)
+                {
                     cx.stop_propagation();
                 } else {
                     this.rename_key(true, w, cx);
@@ -4327,7 +4544,7 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if this.snippet_step(false, cx) {
+                if this.snippet_step(false, cx) || crate::smartkeys::table_tab(this, false, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -4424,7 +4641,7 @@ impl Render for DocView {
                                 .children(self.java_card_view(cx))
                                 .children(self.move_card_view(cx))
                                 .children(self.chooser_view(cx))
-                                .children(crate::cppcode::chooser_view(self, cx))
+                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
@@ -4778,6 +4995,8 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub enum AreaEvent {
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
+    /// A CSV or TSV file too large to edit: it opens as a read-only table.
+    LargeTable(PathBuf),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -4791,6 +5010,7 @@ pub enum AreaEvent {
     Changed,
     Diff(PathBuf),
     StageHunk(PathBuf, u32, u32),
+    CommitHunk(Box<crate::git::ShownHunk>),
     /// Find Usages of this file.
     FileUsages(PathBuf),
     Run(Box<ide_run::RunConfig>),
@@ -5460,7 +5680,7 @@ impl EditorArea {
         }
     }
 
-    fn mark(&self, view: &Entity<DocView>, cx: &App) -> (Option<ide_vcs::ChangeKind>, bool) {
+    pub(crate) fn mark(&self, view: &Entity<DocView>, cx: &App) -> (Option<ide_vcs::ChangeKind>, bool) {
         let path = &view.read(cx).path;
         let errors = self.services.intel.read(cx).has_errors(path);
         (self.status.get(path).copied(), errors)
@@ -6166,6 +6386,13 @@ impl EditorArea {
             cx.emit(AreaEvent::Assembly(path));
             return;
         }
+        if (activate || restore) && crate::csvpreview::opens(&path) {
+            if restore {
+                self.restored_one(&path, None, cx);
+            }
+            cx.emit(AreaEvent::LargeTable(path));
+            return;
+        }
         if activate {
             self.wanted = Some((path.clone(), mode));
         }
@@ -6349,6 +6576,7 @@ impl EditorArea {
                 let _ = from;
             }
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
+            DocEvent::CommitHunk(shown) => cx.emit(AreaEvent::CommitHunk(shown.clone())),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
@@ -7635,7 +7863,7 @@ impl EditorArea {
         }
         if let Some(diff) = self.groups[gi].diff.clone() {
             let front = self.groups[gi].diff_front;
-            let name = format!("{} (diff)", diff.read(cx).title());
+            let name = diff.read(cx).tab_name();
             tabs.push(
                 div()
                     .id(("diff-tab", id))

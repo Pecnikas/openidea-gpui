@@ -58,6 +58,11 @@ pub enum MarkKind {
     Plugin(Arc<crate::plugins::markers::PluginMark>),
     /// A colour of the line, with the declaration of the variable that gives it.
     Color(Hsla, Option<(PathBuf, Pos)>),
+    /// The checkbox of a Cargo feature, `package/feature`.
+    Feature {
+        name: String,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +87,7 @@ pub struct Marks {
     recursive: RefCell<Vec<Mark>>,
     colors: RefCell<Vec<Mark>>,
     plugins: RefCell<Vec<Mark>>,
+    features: RefCell<Vec<Mark>>,
     /// Where the stub markers' counterpart was looked for: a change there refreshes them.
     stub_candidates: RefCell<Vec<PathBuf>>,
     /// The answer of `most_per_row`; cleared whenever a list changes.
@@ -144,6 +150,7 @@ impl Marks {
         Self::in_rows(&self.recursive, &rows, &mut f);
         Self::in_rows(&self.colors, &rows, &mut f);
         Self::in_rows(&self.plugins, &rows, &mut f);
+        Self::in_rows(&self.features, &rows, &mut f);
     }
 
     /// The most icons any row holds.
@@ -160,6 +167,7 @@ impl Marks {
                 &self.recursive,
                 &self.colors,
                 &self.plugins,
+                &self.features,
             ] {
                 for m in list.borrow().iter() {
                     *rows.entry(m.row as usize).or_default() += 1;
@@ -202,6 +210,19 @@ impl Marks {
         marks.iter().filter_map(of).collect()
     }
 
+    pub fn set_features(&self, marks: Vec<Mark>) {
+        self.most.take();
+        *self.features.borrow_mut() = marks;
+    }
+
+    /// The Cargo feature on `row` and whether it is on.
+    pub fn feature_at(&self, row: u32) -> Option<(String, bool)> {
+        self.features.borrow().iter().find(|m| m.row == row).and_then(|m| match &m.kind {
+            MarkKind::Feature { name, on } => Some((name.clone(), *on)),
+            _ => None,
+        })
+    }
+
     fn shift(&self, e: RowEdit) {
         self.most.take();
         for list in [
@@ -214,6 +235,7 @@ impl Marks {
             &self.recursive,
             &self.colors,
             &self.plugins,
+            &self.features,
         ] {
             list.borrow_mut().retain_mut(|m| {
                 let (row, kept) = outline::map_row(m.row, e);
@@ -468,6 +490,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
     crate::cppcode::open(view, cx);
+    crate::cargofeatures::refresh(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
@@ -509,6 +532,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             crate::lens::reconfigured(view, cx);
             endpoints_later(view, Duration::ZERO, cx);
             colors_later(view, Duration::ZERO, cx);
+            crate::cargofeatures::refresh(view, cx);
             cx.notify();
         }
         _ => {}
@@ -534,7 +558,9 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::edited(view, cx);
+    view.fields = None;
     crate::cppcode::edited(view, cx);
+    crate::cargofeatures::refresh(view, cx);
 }
 
 fn rel_of(view: &DocView) -> String {
@@ -600,7 +626,8 @@ fn show_targets(marks: &Marks, path: &std::path::Path, rel: &str, run: Option<&c
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
     let rel = view.rel_path().to_string_lossy().into_owned();
     if !targets::is_native(&view.path) && !targets::is_gleam(&view.path) {
-        let buffer = (rel.ends_with(".py") || rel.ends_with(".kt")).then(|| view.state.read(cx).text().to_string());
+        let buffer =
+            [".py", ".kt", ".rb"].iter().any(|e| rel.ends_with(e)).then(|| view.state.read(cx).text().to_string());
         return targets::config_in(target, &view.path, &rel, buffer.as_deref());
     }
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
@@ -609,7 +636,10 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     }
     let text = view.state.read(cx).text();
     let row = row as usize;
-    let line = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string();
+    /// Lines a wrapped test declaration may take.
+    const DECLARATION: usize = 8;
+    let last = (row + DECLARATION).min(text.lines_len().saturating_sub(1));
+    let line = text.slice(text.line_start_offset(row)..text.line_end_offset(last)).to_string();
     targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs()).or_else(|| {
         (target.kind == targets::Kind::Main).then(|| targets::single_file_config(&view.path, &rel)).flatten()
     })
@@ -624,9 +654,19 @@ pub fn native_kotlin(view: &DocView, target: &Target, cx: &App) -> Option<crate:
 /// The last result of each test icon; a Python test's results are those of its own file.
 fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let marks = &view.decor.marks;
+    let ruby = view.path.extension().is_some_and(|e| e == "rb");
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
+    // A parameterized, typed or template C++ test takes the results of the tests it registers.
+    let registered: std::collections::HashMap<u32, (regex::Regex, usize)> = if targets::is_native(&view.path) {
+        crate::cpptests::declarations(&view.state.read(cx).text().to_string())
+            .iter()
+            .filter_map(|t| Some((t.line, (crate::cpptests::instances(t)?, t.path.len()))))
+            .collect()
+    } else {
+        Default::default()
+    };
     let states = marks
         .run
         .borrow()
@@ -635,7 +675,15 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
-                    _ => run.test_state_in(&t.path, python, cx),
+                    _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
+                        run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
+                    }
+                    _ => match registered.get(&t.row) {
+                        Some((tests, depth)) => {
+                            run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
+                        }
+                        None => run.test_state_in(&t.path, python, cx),
+                    },
                 };
                 Some((m.row, state?))
             }
@@ -1568,6 +1616,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
                 _ => view.intel.clone().update(cx, |i, cx| i.pick("Related targets", places, cx)),
             }
         }
+        MarkKind::Feature { name, .. } => crate::cargofeatures::toggle(view, name, cx),
         MarkKind::Color(_, None) => {}
         MarkKind::Color(_, Some((path, at))) => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
         MarkKind::Stub { path, at, .. } => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),

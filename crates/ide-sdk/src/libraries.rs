@@ -32,6 +32,12 @@ pub struct LibraryGroup {
     /// `python` | `jdk` | `nodeModules` | `nodeCore` | `rust` | `cargo` | `go` | `goModules` | `maven` | `gradle` | `classpath` | `zig` | `zigPackages`.
     pub kind: String,
     pub roots: Vec<LibraryRoot>,
+    /// Grey text after the name (a JDK's full version, `17.0.9+9`).
+    #[specta(optional)]
+    pub detail: Option<String>,
+    /// Untranslated grey text after `detail` (a JDK's home).
+    #[specta(optional)]
+    pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -180,6 +186,29 @@ pub fn project_libraries_stream(
                 .collect(),
         )
     })
+}
+
+/// The groups that are no dependency graph: the interpreters and SDKs with their own libraries, Gems, Zig
+/// packages, `.classpath` entries and Project Structure libraries. Runs the toolchains: call it off the UI thread.
+pub fn sdk_groups(root: &Path, settings: &Settings, cancel: &CancellationToken) -> Vec<LibraryGroup> {
+    let roots = library_project_roots(root, cancel);
+    let settings = module_settings(root, settings);
+    let detectors = [jdk_groups, python_groups, ruby_groups, go_groups, zig_groups];
+    let mut groups: Vec<LibraryGroup> = std::thread::scope(|s| {
+        let detect = |d: fn(&Path, &Path, &Settings, &CancellationToken) -> Vec<LibraryGroup>| {
+            let (roots, settings) = (&roots, &settings);
+            s.spawn(move || {
+                let open = roots.iter().take_while(|_| !cancel.is_cancelled());
+                open.flat_map(|dir| d(dir, root, settings, cancel)).collect::<Vec<_>>()
+            })
+        };
+        let handles: Vec<_> = detectors.into_iter().map(|d| detect(d as _)).collect();
+        handles.into_iter().flat_map(|h| h.join().unwrap_or_default()).collect()
+    });
+    groups.extend(classpath_groups(&roots));
+    groups.extend(project_structure_groups(root, &settings));
+    groups.retain(|g| g.kind != "goModules");
+    merge_groups(groups)
 }
 
 fn library_project_roots(root: &Path, cancel: &CancellationToken) -> Vec<PathBuf> {
@@ -383,7 +412,7 @@ fn manifests(root: &Path, names: &[&str]) -> Option<Vec<PathBuf>> {
 }
 
 fn group(name: impl Into<String>, kind: &str, roots: Vec<LibraryRoot>) -> Option<LibraryGroup> {
-    (!roots.is_empty()).then(|| LibraryGroup { name: name.into(), kind: kind.into(), roots })
+    (!roots.is_empty()).then(|| LibraryGroup { name: name.into(), kind: kind.into(), roots, detail: None, note: None })
 }
 
 /// A configured toolchain `bin` dir's `name`, else `name` on the search path.
@@ -594,7 +623,7 @@ fn project_structure_groups(root: &Path, s: &Settings) -> Vec<LibraryGroup> {
         }
         if !roots.is_empty() {
             let name = if lib.name.trim().is_empty() { roots[0].name.clone() } else { lib.name.trim().to_owned() };
-            out.push(LibraryGroup { name, kind: "library".into(), roots });
+            out.push(LibraryGroup { name, kind: "library".into(), roots, detail: None, note: None });
         }
     }
     out
@@ -628,7 +657,7 @@ fn classpath_groups(roots: &[PathBuf]) -> Vec<LibraryGroup> {
                 .file_name()
                 .map(|n| format!(".classpath ({})", n.to_string_lossy()))
                 .unwrap_or_else(|| ".classpath".into());
-            out.push(LibraryGroup { name, kind: "classpath".into(), roots: entries });
+            out.push(LibraryGroup { name, kind: "classpath".into(), roots: entries, detail: None, note: None });
         }
     }
     out
@@ -701,12 +730,80 @@ fn idea_java_project(root: &Path) -> bool {
 }
 
 pub(crate) fn jdk_library(jdk: &crate::java::Jdk) -> Option<LibraryGroup> {
-    let name = jdk_name(&jdk.home).unwrap_or_else(|| format!("JDK {}", jdk.major));
-    let mut roots = named_roots(vec![(name.clone(), jdk.home.clone())]);
-    if let Some(src) = ["lib/src.zip", "src.zip"].iter().map(|r| jdk.home.join(r)).find(|p| p.is_file()) {
-        roots.push(LibraryRoot { name: "src.zip".into(), path: ide_vfs::archive_root(&src).into() });
-    }
-    group(name, "jdk", roots)
+    // IDEA lists an SDK by its name (`< temurin-21 >`) and puts its modules/packages
+    // directly below it, with no JDK-home or src.zip container row in between.
+    let release = std::fs::read_to_string(jdk.home.join("release")).unwrap_or_default();
+    let name =
+        jdk_suggested_name(&release).or_else(|| jdk_name(&jdk.home)).unwrap_or_else(|| format!("JDK {}", jdk.major));
+    let src = ["lib/src.zip", "src.zip"].iter().map(|r| jdk.home.join(r)).find(|p| p.is_file());
+    let roots = match src {
+        Some(src) => {
+            let mut modules: Vec<LibraryRoot> = ide_vfs::read_dir(&ide_vfs::archive_root(&src), &[])
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|e| e.kind == ide_vfs::EntryKind::Dir)
+                .map(|e| LibraryRoot { name: e.name.clone(), path: ide_vfs::archive_entry_path(&src, &e.name).into() })
+                .collect();
+            modules.sort_by(|a, b| a.name.cmp(&b.name));
+            if modules.is_empty() {
+                // An unreadable/empty src.zip still leaves the JDK home browsable.
+                named_roots(vec![(name.clone(), jdk.home.clone())])
+            } else {
+                modules
+            }
+        }
+        None => named_roots(vec![(name.clone(), jdk.home.clone())]),
+    };
+    let version = release_value(&release, "JAVA_RUNTIME_VERSION")
+        .or_else(|| release_value(&release, "JAVA_VERSION"))
+        .unwrap_or_else(|| jdk.major.to_string());
+    group(name, "jdk", roots).map(|g| LibraryGroup {
+        detail: Some(version),
+        note: Some(jdk.home.display().to_string()),
+        ..g
+    })
+}
+
+fn release_value(release: &str, key: &str) -> Option<String> {
+    let line = release.lines().find_map(|l| l.trim().strip_prefix(key)?.strip_prefix('='))?;
+    Some(line.trim().trim_matches('"').to_owned()).filter(|v| !v.is_empty())
+}
+
+/// IDEA's name for a detected JDK, from its `release` file: the vendor's short name and the
+/// feature version (`temurin-17`, `corretto-21`, `corretto-1.8`); `None` for an unknown vendor.
+pub(crate) fn jdk_suggested_name(release: &str) -> Option<String> {
+    let implementor = release_value(release, "IMPLEMENTOR").unwrap_or_default();
+    let implementor_version = release_value(release, "IMPLEMENTOR_VERSION").unwrap_or_default();
+    let vendor = match implementor.as_str() {
+        "Eclipse Adoptium" => "temurin",
+        "Amazon.com Inc." => "corretto",
+        "Azul Systems, Inc." => "azul",
+        "BellSoft" => "liberica",
+        "Microsoft" => "ms",
+        "SAP SE" => "sap",
+        "JetBrains s.r.o." => "jbr",
+        "Alibaba" => "dragonwell",
+        "Tencent" => "kona",
+        "GraalVM Community" => "graalvm-ce",
+        "AdoptOpenJDK" if release_value(release, "JVM_VARIANT").is_some_and(|v| v.eq_ignore_ascii_case("openj9")) => {
+            "adopt-openj9"
+        }
+        "AdoptOpenJDK" => "adopt",
+        "International Business Machines Corporation" | "IBM Corporation" if implementor_version.contains("Semeru") => {
+            "semeru"
+        }
+        "International Business Machines Corporation" | "IBM Corporation" => "ibm",
+        "Oracle Corporation" if release.contains("GRAALVM_VERSION") => "graalvm",
+        "Oracle Corporation" if release_value(release, "BUILD_TYPE").as_deref() == Some("commercial") => "oracle",
+        "Oracle Corporation" => "openjdk",
+        _ => return None,
+    };
+    let version = release_value(release, "JAVA_VERSION")?;
+    let feature = match version.strip_prefix("1.") {
+        Some(rest) => format!("1.{}", rest.split(['.', '_']).next()?),
+        None => version.split(['.', '+', '-']).next()?.to_owned(),
+    };
+    (!feature.is_empty()).then(|| format!("{vendor}-{feature}"))
 }
 
 /// `temurin-21` for `…/temurin-21.jdk/Contents/Home` (macOS bundles) or `…/temurin-21`.

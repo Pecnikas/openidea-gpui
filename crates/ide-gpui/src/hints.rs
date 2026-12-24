@@ -564,8 +564,27 @@ impl Fixes {
     }
 }
 
+/// The red bulb is for fixes that repair an error: the listed fix carries the problems it is judged by.
+fn repairs_error(action: &lsp_types::CodeAction) -> bool {
+    let fix = action.kind.as_ref().is_some_and(|k| k.as_str() == "quickfix" || k.as_str().starts_with("quickfix."));
+    let error = |d: &lsp_types::Diagnostic| d.severity == Some(lsp_types::DiagnosticSeverity::ERROR);
+    fix && action.diagnostics.iter().flatten().any(error)
+}
+
+/// What [`repairs_error`] reads for a fix of problems with these severities; one that names none goes by whether
+/// its line has an error.
+fn judged_by(severities: impl Iterator<Item = ide_core::Severity>, line_error: bool) -> Vec<lsp_types::Diagnostic> {
+    use lsp_types::DiagnosticSeverity;
+    let mut found: Vec<bool> = severities.map(|s| s == ide_core::Severity::Error).collect();
+    if found.is_empty() {
+        found.push(line_error);
+    }
+    let of = |error| if error { DiagnosticSeverity::ERROR } else { DiagnosticSeverity::WARNING };
+    found.into_iter().map(|e| lsp_types::Diagnostic { severity: Some(of(e)), ..Default::default() }).collect()
+}
+
 fn action_icon(action: &lsp_types::CodeAction, cx: &App) -> gpui::AnyElement {
-    let fix = action.kind.as_ref().is_some_and(|k| k.as_str().starts_with("quickfix"));
+    let fix = repairs_error(action);
     crate::icons::icon(if fix { "bulb-fix" } else { "bulb" }, crate::theme::metrics::ICON, cx)
 }
 
@@ -582,6 +601,11 @@ impl CodeActionProvider for Fixes {
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().clone();
+        let row = text.offset_to_point(range.start).row;
+        let line = text.line_start_offset(row)..text.line_end_offset(row);
+        let line_error = state.read(cx).diagnostics().is_some_and(|all| {
+            all.range(line).any(|d| d.severity == gpui_kit::component::highlighter::DiagnosticSeverity::Error)
+        });
         let only = self.provider.only.take();
         self.provider.limited.set(only);
         let updates = match only {
@@ -602,6 +626,12 @@ impl CodeActionProvider for Fixes {
         // The IDE's own C / C++ rows come first: the generators of Generate, the fixes of its own problems.
         let cpp =
             self.provider.cpp.borrow_mut().rows(&text, range.clone(), only == Some(Only::Generate), only.is_none());
+        let php = self.provider.view().upgrade().filter(|_| only == Some(Only::Generate)).and_then(|v| {
+            let v = v.read(cx);
+            let syntax = (v.language == "php").then(|| v.backend.host.syntax())?;
+            Some(crate::phpgenerate::entries(&syntax.php_class(&text.to_string(), range.start)?))
+        });
+        let php = php.unwrap_or_default();
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
@@ -631,12 +661,15 @@ impl CodeActionProvider for Fixes {
                     title,
                     kind: Some(if fix { lsp_types::CodeActionKind::QUICKFIX } else { "source.generate".into() }),
                     is_preferred: Some(fix && i == 0),
+                    diagnostics: Some(judged_by(std::iter::empty(), line_error)),
                     ..Default::default()
                 })
                 .collect();
             let mut actions = match ask.await {
                 Ok(actions) => Self::order(actions),
-                Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() => Vec::new(),
+                Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() || !php.is_empty() => {
+                    Vec::new()
+                }
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
@@ -651,6 +684,7 @@ impl CodeActionProvider for Fixes {
                 title: crate::manifest::title(u),
                 kind: Some(lsp_types::CodeActionKind::QUICKFIX),
                 is_preferred: Some(true),
+                diagnostics: Some(judged_by(std::iter::empty(), line_error)),
                 ..Default::default()
             });
             let local: Vec<_> = local.collect();
@@ -668,10 +702,11 @@ impl CodeActionProvider for Fixes {
                 title: a.title.clone(),
                 kind: a.kind.clone().map(lsp_types::CodeActionKind::from),
                 is_preferred: Some(a.is_preferred),
+                diagnostics: Some(judged_by(a.diagnostics.iter().map(|d| d.severity), line_error)),
                 ..Default::default()
             });
             let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
-            Ok(first.into_iter().chain(cpp).chain(local).chain(listed).chain(derived).collect())
+            Ok(first.into_iter().chain(cpp).chain(php).chain(local).chain(listed).chain(derived).collect())
         })
     }
 
@@ -696,6 +731,13 @@ impl CodeActionProvider for Fixes {
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
                 view.update(cx, |v, cx| v.start_generate(what, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
+        if let Some(what) = crate::phpgenerate::entry(&action) {
+            let view = self.provider.view();
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| crate::phpgenerate::run(v, what, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }
@@ -1644,5 +1686,23 @@ mod tests {
         assert_eq!(at("f(a, *args)", "*args", 2), 1);
         assert_eq!(at("f(a, b)", "b", 2), 2, "one argument too many");
         assert_eq!(at("f(a, ...rest)", "...rest", 0), 0);
+    }
+
+    #[test]
+    fn only_the_fixes_of_an_error_get_the_red_bulb() {
+        use ide_core::Severity::*;
+        let red = |kind: &str, severities: &[ide_core::Severity], line_error| {
+            super::repairs_error(&lsp_types::CodeAction {
+                kind: Some(kind.to_owned().into()),
+                diagnostics: Some(super::judged_by(severities.iter().copied(), line_error)),
+                ..Default::default()
+            })
+        };
+        assert!(red("quickfix", &[Error], false));
+        assert!(red("quickfix.import", &[Warning, Error], false));
+        assert!(!red("quickfix", &[Warning], true), "another problem of the line is the error");
+        assert!(!red("quickfix", &[Hint], false));
+        assert!(red("quickfix", &[], true) && !red("quickfix", &[], false));
+        assert!(!red("refactor.extract", &[], true));
     }
 }

@@ -1303,11 +1303,10 @@ pub(crate) fn env_file_vars(root: &Path, config: &RunConfig) -> IdeResult<BTreeM
 fn launch_env(root: &Path, config: &RunConfig) -> IdeResult<LaunchEnv> {
     let extras = &config.extras;
     let mut vars = env_file_vars(root, config)?;
-    if crate::is_python_kind(&config.kind)
-        && !config.env.contains_key("PYTHONUNBUFFERED")
-        && !vars.contains_key("PYTHONUNBUFFERED")
-    {
-        vars.insert("PYTHONUNBUFFERED".into(), "1".into());
+    if crate::is_python_kind(&config.kind) {
+        for (key, value) in crate::PYTHON_ENV {
+            vars.entry(key.into()).or_insert_with(|| value.into());
+        }
     }
     vars.extend(config.env.iter().map(|(k, v)| (crate::envfile::path_key(k).to_owned(), v.clone())));
     let mut env = LaunchEnv { clear: !extras.include_system_env, vars };
@@ -1332,6 +1331,11 @@ pub(crate) fn inherited_env(root: &Path) -> BTreeMap<String, String> {
         ide_core::process::shell_env_in(root).filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
     );
     vars
+}
+
+/// The variables a run adds to the ones it inherits.
+pub(crate) fn configured_env(root: &Path, config: &RunConfig) -> IdeResult<BTreeMap<String, String>> {
+    Ok(launch_env(root, config)?.vars)
 }
 
 pub(crate) fn resolved_env(root: &Path, config: &RunConfig) -> IdeResult<BTreeMap<String, String>> {
