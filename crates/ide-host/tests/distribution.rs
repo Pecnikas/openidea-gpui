@@ -763,7 +763,7 @@ fn market_screenshots_are_read_from_the_bundle_the_index_lists() {
             t.replace("engines.openidea = \"^1.0\"", "engines.openidea = \"^1.26\"")
         )
     });
-    std::fs::copy(repo().join("src-tauri/icons/32x32.png"), src.join("a.png")).unwrap();
+    std::fs::copy(repo().join(".github/screenshot.png"), src.join("a.png")).unwrap();
     assert!(f.host.package_files_of(&src).unwrap().contains(&PathBuf::from("a.png")), "packed with the plugin");
     let pkg = ide_extension::Package::new(ide_extension::Manifest::load(&src).unwrap(), src.clone());
     let bundle = ide_host::plugins::write_screenshot_bundle(&pkg, &market).unwrap();
@@ -1284,7 +1284,10 @@ fn url_handler_hosts_require_install_consent_and_reprompt_when_update_adds_hosts
     let slack_cap = preview.capabilities.iter().find(|c| c.id == "url.handle:*.slack.com").unwrap();
     assert!(slack_cap.optional && !slack_cap.granted);
     f.host
-        .install_from_dir(&dir, &Consent { optional: vec!["url.handle:*.slack.com".into()], signer_change: false, package: None })
+        .install_from_dir(
+            &dir,
+            &Consent { optional: vec!["url.handle:*.slack.com".into()], signer_change: false, package: None },
+        )
         .unwrap();
     assert!(
         f.host
