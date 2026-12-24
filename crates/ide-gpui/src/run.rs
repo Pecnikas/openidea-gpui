@@ -2897,7 +2897,8 @@ fn before_launch_program(dir: &Path, kind: &str, windows: bool) -> String {
 /// command, not a goal.
 fn build_tool_args(kind: &str, line: &str) -> Vec<String> {
     let mut args = split_args(line);
-    let command = args.first().map(|a| a.to_lowercase()).unwrap_or_default();
+    // As typed: the split reads the backslash of `.\mvnw.cmd` as an escape.
+    let command = line.split_whitespace().next().unwrap_or_default().trim_matches('"').to_lowercase();
     let local = command.strip_prefix("./").or_else(|| command.strip_prefix(".\\")).unwrap_or(&command);
     let is_command = if kind == "maven" {
         matches!(local, "mvn" | "mvn.cmd" | "mvnw" | "mvnw.cmd")

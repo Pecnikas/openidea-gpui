@@ -11607,14 +11607,19 @@ async fn a_joining_server_reads_the_files_only_while_it_serves_the_other_languag
         |h: &Harness, server: &str, path: &Path| h.launcher.state(server).docs.lock().contains_key(&uri_of(path));
 
     // The other language has its preferred server: the template is not sent to the alternative,
-    // which never starts.
+    // which never starts, and the preferred one is not started for a template it doesn't read.
     let h = joining_harness(&[]);
     let (_, template) = h.open("page.tp", "x");
     h.wait_status("own", ServerStatus::Ready).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(h.statuses("alt").is_empty() && h.statuses("main").is_empty());
+    let code = h.root.join("a.cd");
+    std::fs::write(&code, "y").unwrap();
+    h.mgr.did_open(DocId::next(), &code, &LanguageId::new("code"), 1, "y");
     h.wait_status("main", ServerStatus::Ready).await;
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert!(h.statuses("alt").is_empty());
-    assert!(opened(&h, "own", &template) && !opened(&h, "main", &template));
+    assert!(opened(&h, "own", &template) && !opened(&h, "main", &template) && opened(&h, "main", &code));
     h.mgr.shutdown_all().await;
 
     // The preferred one is missing: the alternative serves the other language, so it reads
