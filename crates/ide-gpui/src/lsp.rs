@@ -1072,15 +1072,19 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).path.file_name().is_some_and(|n| n == "package.json"))
             .map(|_| text.to_string());
-        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys.
-        let compose = self
+        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys;
+        // `.editorconfig` has the properties the IDE knows.
+        let own_rows = self
             .view
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::compose::is_yaml(p))
+            .filter(|p| crate::compose::is_yaml(p) || crate::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
+                if crate::editorconfig::applies(&p) {
+                    return crate::editorconfig::complete(&whole, offset);
+                }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
         let ask = (!only_templates).then(|| {
@@ -1141,7 +1145,7 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && own_rows.is_none() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1165,7 +1169,7 @@ impl CompletionProvider for Provider {
                 (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
-            if let Some((range, found)) = &compose {
+            if let Some((range, found)) = &own_rows {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
