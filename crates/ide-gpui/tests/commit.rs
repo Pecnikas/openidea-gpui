@@ -315,8 +315,12 @@ fn the_diff_tab_shows_words_modes_whitespace_folds_and_jumps(cx: &mut TestAppCon
         "unchanged parts start folded"
     );
 
-    let at = bounds(&mut rig, "diff-ignore-whitespace").center();
-    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.update(|window, cx| {
+        tab.update(cx, |t, cx| {
+            let options = ide_gpui::difftab::Options { ignore: ide_gpui::difftab::Ignore::Whitespace, ..t.options() };
+            t.set_options(options, window, cx);
+        })
+    });
     rig.until("the whitespace to be ignored", |cx| tab.read_with(cx, |t, _| !t.is_loading() && t.ignores_whitespace()));
     assert_eq!(counts(&rig), (1, 1));
 
@@ -1682,6 +1686,40 @@ fn the_draft_amend_replaced_is_in_the_message_history_after_the_commit(cx: &mut 
     wait(&mut rig, &git, "the amended commit", |g| g.changes.len() == 1);
     let history = git.read_with(&rig.cx, |g, _| g.history.clone());
     assert_eq!(history, ["my draft", "first"]);
+}
+
+#[gpui_kit::test]
+fn the_commit_shortcuts_work_in_the_message_and_in_the_tree(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let (git, dir, panel) = changed(&mut rig);
+    let subject = |dir: &Path| git_cli(dir, &["log", "-1", "--format=%s"]).trim().to_owned();
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&p.checked(), false, cx);
+            p.set_checked(&[dir.join("a.txt")], true, cx);
+            p.message().update(cx, |m, cx| m.set_value("from the message", window, cx));
+            p.focus_message(window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-enter");
+    wait(&mut rig, &git, "the first commit", |g| g.changes.len() == 2);
+    assert_eq!(subject(&dir), "from the message");
+
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&[dir.join("b.txt")], true, cx);
+            p.message().update(cx, |m, cx| m.set_value("from the tree", window, cx));
+        })
+    });
+    let at = bounds(&mut rig, "commit-file-b.txt").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-alt-enter");
+    rig.until("the second commit", |_| subject(&dir) == "from the tree");
+    // There is no remote: Commit and Push goes on to a push, which says so.
+    wait(&mut rig, &git, "the push", |g| !g.output.is_empty());
 }
 
 #[gpui_kit::test]

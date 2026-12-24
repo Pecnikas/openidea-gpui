@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 const UNVERSIONED: &str = "unversioned";
 
-actions!(commit, [CommitAndPush, ToggleAmend, ShowHistory, ReformatMessage, CompleteMessage]);
+actions!(commit, [CommitChanges, CommitAndPush, ToggleAmend, ShowHistory, ReformatMessage, CompleteMessage]);
 
 /// Completions of the commit message shown at once.
 const COMPLETIONS: usize = 8;
@@ -2057,6 +2057,7 @@ impl Render for CommitPanel {
         let empty = self.git.read(cx).changes.is_empty();
         root.relative()
             .key_context("CommitPanel")
+            .on_action(cx.listener(|this, _: &CommitChanges, window, cx| this.commit(window, cx)))
             .on_action(cx.listener(|this, _: &CommitAndPush, window, cx| this.commit_and_push(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| this.set_amend(!this.amend, window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.toggle_history(cx)))
