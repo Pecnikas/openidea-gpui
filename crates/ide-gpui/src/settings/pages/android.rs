@@ -2,19 +2,25 @@
 //! which one that is now, and what it lacks.
 
 use super::cmake::{PageView, part, remember};
+use crate::android::preview;
 use crate::backend::BackendEvent;
-use crate::locale::{message, text};
+use crate::locale::{message, messages, text};
 use crate::settings::{Draft, Opt, PageSpec, Section, groups};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::android_env::AndroidSdkStatus;
 use ide_host::ops;
+use ide_host::ops::android_preview::AndroidPreviewStatus;
 
 const SDK: &str = "languages.android.sdk";
 
 pub(super) fn page() -> PageSpec {
+    let devices: Vec<_> =
+        preview::DEVICES.iter().enumerate().map(|(i, d)| (if i == 0 { "" } else { d.id }, d.name)).collect();
+    let themes: Vec<(&str, &str)> =
+        std::iter::once(("", "Theme of the application")).chain(preview::THEMES.iter().copied()).collect();
     PageSpec::new("languages.android", groups::LANGUAGES, "Android")
         .order(56)
         .keywords(&["android_home", "android_sdk_root", "adb", "platform-tools", "sdkmanager", "gradle"])
@@ -26,6 +32,14 @@ pub(super) fn page() -> PageSpec {
                     "Gradle, runs and new terminals of an Android project get this folder as ANDROID_HOME, with its platform-tools on PATH. Leave empty to use sdk.dir of local.properties, else ANDROID_HOME, else the default folder.",
                 ),
                 part("SDK in use", SdkView::render_status),
+            ],
+        ))
+        .section(Section::new(
+            "Layout and Compose preview",
+            vec![
+                Opt::select("languages.android.previewDevice", "Device", &devices),
+                Opt::select("languages.android.previewTheme", "Theme", &themes),
+                part("Preview engine", EngineView::render_status),
             ],
         ))
 }
@@ -164,6 +178,91 @@ impl SdkView {
     pub fn shown(&self, cx: &App) -> Option<(Option<String>, Option<String>, Vec<String>)> {
         let shown = lines(self.answer.as_ref()?, self.is_this_setting(cx));
         Some((shown.sdk, shown.source, shown.problems))
+    }
+}
+
+/// The engine and the JDK that draw layouts, and the pictures kept.
+pub struct EngineView {
+    draft: Entity<Draft>,
+    answer: Option<Result<AndroidPreviewStatus, String>>,
+}
+
+impl PageView for EngineView {
+    const KEY: &'static str = "android-preview-engine";
+
+    fn new(draft: Entity<Draft>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        remember(cx);
+        let mut this = Self { draft, answer: None };
+        this.ask(false, cx);
+        this
+    }
+}
+
+impl Render for EngineView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl EngineView {
+    /// Asks for the status, after removing the kept pictures with `clear`.
+    fn ask(&mut self, clear: bool, cx: &mut Context<Self>) {
+        let backend = self.draft.read(cx).backend().clone();
+        let task = backend.call(cx, move |host, w| async move {
+            if clear {
+                ops::android_preview::android_preview_clear_cache(&host, &w).await?;
+            }
+            ops::android_preview::android_preview_status(&host, &w, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let answer = task.await.map_err(|e| e.message);
+            let _ = this.update(cx, |this, cx| {
+                this.answer = Some(answer);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn render_status(&mut self, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let status = match &self.answer {
+            None => return div().text_color(muted).child(text("Detecting…")).into_any_element(),
+            Some(Err(e)) => return div().text_color(cx.theme().warning).child(e.clone()).into_any_element(),
+            Some(Ok(status)) => status,
+        };
+        let engine = if status.engine_installed {
+            message("Android's layoutlib {version} is installed.", "version", &status.engine_version)
+        } else {
+            text("Not installed: the preview of a layout offers to download it.").to_string()
+        };
+        let jdk = match (&status.jdk_home, &status.jdk_error) {
+            (Some(home), _) => message("Runs on the JDK in {path}", "path", &home.to_path_buf().display().to_string()),
+            (None, Some(e)) => e.clone(),
+            (None, None) => text("JDK 21 or newer is required").to_string(),
+        };
+        let size = format!("{:.1} MB", status.cache_bytes as f64 / (1024. * 1024.));
+        let kept =
+            messages("Pictures kept: {count}, {size}", &[("count", &status.cache_files.to_string()), ("size", &size)]);
+        div()
+            .debug_selector(|| "android-preview-engine".into())
+            .flex()
+            .flex_col()
+            .items_start()
+            .gap_1()
+            .child(div().w_full().child(engine))
+            .child(div().w_full().text_color(muted).child(jdk))
+            .child(
+                div().flex().items_center().gap_2().child(div().text_color(muted).child(kept)).child(
+                    Button::new("android-preview-clear")
+                        .debug_selector(|| "android-preview-clear".into())
+                        .label(text("Clear"))
+                        .small()
+                        .disabled(status.cache_files == 0 || !status.trusted)
+                        .on_click(cx.listener(|this, _, _, cx| this.ask(true, cx))),
+                ),
+            )
+            .into_any_element()
     }
 }
 

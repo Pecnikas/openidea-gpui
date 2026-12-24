@@ -5841,6 +5841,31 @@ impl EditorArea {
         view
     }
 
+    /// As [`Self::open_extra`], in the group beside the active one, which keeps the keyboard; a lone group gets a
+    /// neighbour on its right.
+    pub fn open_extra_beside(
+        &mut self,
+        key: &str,
+        title: impl Into<SharedString>,
+        icon: &'static str,
+        make: impl FnOnce(&mut Context<Self>) -> AnyView,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((gi, i)) = self.find_extra(key) {
+            let g = &mut self.groups[gi];
+            (g.extra_front, g.diff_front) = (Some(i), false);
+            return self.changed(cx);
+        }
+        let target = self.beside();
+        let Some(gi) = self.at(target) else { return };
+        let view = make(cx);
+        let g = &mut self.groups[gi];
+        g.extras.push(ExtraTab { key: key.to_owned(), title: title.into(), icon, view, mark: None });
+        (g.extra_front, g.diff_front) = (Some(g.extras.len() - 1), false);
+        self.maximized = false;
+        self.changed(cx);
+    }
+
     fn find_extra(&self, key: &str) -> Option<(usize, usize)> {
         self.groups.iter().enumerate().find_map(|(gi, g)| g.extras.iter().position(|e| e.key == key).map(|i| (gi, i)))
     }
