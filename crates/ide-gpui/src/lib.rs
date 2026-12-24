@@ -239,5 +239,7 @@ pub mod vim;
 pub mod welcome;
 pub mod whatsnew;
 pub mod wintabs;
+pub mod workflowexpr;
+pub mod workflowneeds;
 pub mod workspace;
 pub mod xmljava;

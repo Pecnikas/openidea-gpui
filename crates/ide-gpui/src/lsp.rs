@@ -730,6 +730,23 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
     }
 }
 
+/// A row of the expressions of a GitHub workflow.
+fn expression_item(item: crate::workflowexpr::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    use crate::workflowexpr::Item;
+    use ide_lsp::types::CompletionKind;
+    let (name, kind, parameters) = match item {
+        Item::Context(name) => (name, CompletionKind::Variable, None),
+        Item::Property(name) => (name, CompletionKind::Property, None),
+        Item::Function(name, parameters) => (name.to_owned(), CompletionKind::Function, Some(parameters)),
+    };
+    CompletionItem {
+        kind: Some(kind),
+        label_detail: parameters.map(|p| format!("({p})")),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&name, "", text, range.end)
+    }
+}
+
 /// A plain name that replaces the word before the caret, with `description` (its file) beside it.
 fn named_item(name: &str, description: &str, text: &Rope, offset: usize) -> CompletionItem {
     let range = ide_core::Range { start: pos_at(text, word_start(text, offset)), end: pos_at(text, offset) };

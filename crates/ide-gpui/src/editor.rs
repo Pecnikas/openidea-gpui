@@ -247,6 +247,7 @@ pub struct DocView {
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
+    pub workflow_needs: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -518,6 +519,11 @@ impl DocView {
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
+        if crate::workflowneeds::applies(&info.path) {
+            for producer in [crate::workflowneeds::UNDEFINED, crate::workflowneeds::CYCLIC] {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -670,6 +676,7 @@ impl DocView {
             updates: Default::default(),
             pydantic: Default::default(),
             httpjson: None,
+            workflow_needs: None,
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -754,6 +761,7 @@ impl DocView {
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::httpjson::schedule(&mut this, true, cx);
+        crate::workflowneeds::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         this
@@ -2528,6 +2536,7 @@ impl DocView {
         crate::depupdates::schedule(self, false, cx);
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
+        crate::workflowneeds::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
