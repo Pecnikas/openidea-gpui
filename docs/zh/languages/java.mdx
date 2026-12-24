@@ -183,6 +183,10 @@ Java 调试使用 jdtls 内的 Microsoft java-debug，Kotlin 调试使用 Kotlin
 - **由 Kotlin 控制器生成 TypeScript 客户端**：光标位于 `@RestController` 的处理方法中时，**代码 › 生成 TypeScript 客户端…** 会预览一个通过你提供的 `Transport` 调用它的 `export async function`，以及它用到的 DTO 的 `export interface`（不会发送 HTTP 请求，也不会启动服务器）。类和方法的路径会拼接，路径变量经过 `encodeURIComponent`，`@RequestParam`、`@RequestHeader` 和 `@RequestBody` 成为参数。可空属性为 `T | null`，列表为 `T[]`，枚举为字符串联合。泛型、sealed 或 open 类、递归或有歧义的 DTO、名称冲突、返回 `Flow`/`Mono`，以及多个路径或方法，都会先列为问题，之后才能复制或插入；不会出现 `any`。DTO 按包和导入在项目的 Kotlin 文件（已打开的文件以编辑器中的文本为准）中查找。**插入** 会把代码追加到你指定的 `.ts` 文件（新建或已有）末尾，是一次可撤销的编辑，不会替换已有文本；文件里已有相同的 interface 时会复用，不同的则会阻止插入。
 - **Facet**：在 **项目结构**（`⌘;` / `Ctrl+Alt+Shift+S`）里记录模块使用的框架（Web、Spring、JPA）。添加 Web Facet 还会把其中的 `WEB-INF/lib/*.jar` 加入 jdtls 的类路径。
 
+### XML 中的 Java 名称
+
+在 XML 文件的类名上转到声明会打开该类；在包名的某一段上则会在项目工具窗口中选中对应的包。支持 Spring Bean 文件、`web.xml`、CDI `beans.xml`、Logback 和 Log4j 配置（包括 logger 名称）、`persistence.xml`、`orm.xml`、Hibernate 配置和 `*.hbm.xml` 映射、`faces-config.xml`、`struts.xml` 以及 TestNG 套件。文件按根元素识别。名称必须带包名：相对于映射文件 `package` 的类名不会解析。
+
 ### MyBatis
 
 MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件（[`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)）提供，不属于 IDE 本体。

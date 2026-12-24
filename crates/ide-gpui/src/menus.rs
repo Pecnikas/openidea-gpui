@@ -235,6 +235,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         crate::entities::supported(&v.language) && !v.read_only
     });
     on!(markup, EscapeEntities, |this, window, cx| this.forward_to_editor(&EscapeEntities, window, cx));
+    let xml = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "xml" && !v.read(cx).read_only);
+    on!(xml, crate::xmldtd::GenerateDtd, |this, window, cx| {
+        if let Some(view) = this.active_editor(cx) {
+            view.update(cx, |v, cx| v.generate_dtd(window, cx));
+        }
+    });
     macro_rules! tabs {
         ($($action:ident $at:expr),*) => {$(
             on!(true, crate::workspace::$action, |this, _, cx| this.editors().update(cx, |a, cx| a.go_to_tab($at, cx)));
@@ -1050,7 +1056,9 @@ fn tools_actions() -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
         MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+        MenuItem::action("HTTP Client: Show Cookies\u{2026}", crate::httpclient::ShowHttpCookies),
         MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
+        MenuItem::action("Generate DTD from XML File", crate::xmldtd::GenerateDtd),
         MenuItem::separator(),
         MenuItem::Submenu(Menu {
             name: "Deployment".into(),

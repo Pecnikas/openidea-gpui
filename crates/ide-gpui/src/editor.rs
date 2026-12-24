@@ -75,6 +75,8 @@ pub enum DocEvent {
     HttpRequest(u32),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    /// Generate Request in HTTP Client on this URL.
+    UrlRequest(String),
     /// Find Usages of the file itself: Show component usages.
     FileUsages,
     Saved,
@@ -532,6 +534,18 @@ impl DocView {
                 view: cx.weak_entity(),
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+        }
+        if provider.is_some() && !info.read_only && language == "http" {
+            let separate = crate::httpintent::Separate { indent: indent.unit() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(separate)));
+        }
+        if provider.is_some() && crate::httpintent::has_urls(&language) {
+            let request = crate::httpintent::UrlRequest {
+                backend: backend.clone(),
+                view: cx.weak_entity(),
+                language: language.clone(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(request)));
         }
         if provider.is_some() && crate::jsintent::applies(&language) {
             let intentions = crate::jsintent::Intentions { backend: backend.clone(), view: cx.weak_entity() };
@@ -3332,6 +3346,7 @@ impl DocView {
             language: &self.language,
             path: &path,
             in_code: true,
+            context: None,
             unit: &unit,
             go_return: None,
         };
@@ -3365,8 +3380,16 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site =
-            t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit, go_return: None };
+        let context = lsp::template_context(&self.language, &text, range.start);
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code,
+            context,
+            unit: &unit,
+            go_return: None,
+        };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3410,6 +3433,7 @@ impl DocView {
                 language: &language,
                 path: &path,
                 in_code: true,
+                context: None,
                 unit: &unit,
                 go_return: go_return.as_deref(),
             };
@@ -4434,6 +4458,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &RefactorMove, w, cx| {
                 if this.language == "python" {
                     this.start_python_move(w, cx)
+                } else if this.language == "http" {
+                    this.start_request_move(w, cx)
                 } else {
                     this.actions_only(Only::Move, w, cx)
                 }
@@ -5089,6 +5115,7 @@ pub enum AreaEvent {
     Coverage(Box<ide_run::RunConfig>),
     Profile(Box<ide_run::RunConfig>),
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
+    UrlRequest(String),
     /// Send request `index` of `text`, the buffer of the `.http` file `path`.
     Http {
         path: PathBuf,
@@ -6650,6 +6677,7 @@ impl EditorArea {
             DocEvent::CommitHunk(shown) => cx.emit(AreaEvent::CommitHunk(shown.clone())),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
+            DocEvent::UrlRequest(url) => cx.emit(AreaEvent::UrlRequest(url.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
             DocEvent::HttpRequest(row) => {
                 let text = view.read(cx).text(cx);

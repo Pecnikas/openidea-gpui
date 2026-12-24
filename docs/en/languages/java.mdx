@@ -185,6 +185,10 @@ See [Debugging](/en/guide/debugging).
 - **TypeScript client from a Kotlin controller**: with the caret in a `@RestController` handler, **Code › Generate TypeScript Client…** previews an `export async function` that calls it through a `Transport` you provide (no HTTP is sent and no server starts), with `export interface` types for the DTOs it uses. The class and method paths are joined, path variables go through `encodeURIComponent`, and `@RequestParam`, `@RequestHeader` and `@RequestBody` become parameters. Nullable properties become `T | null`, lists `T[]`, enums unions of strings. Generics, sealed or open classes, recursive or ambiguous DTOs, name collisions, `Flow`/`Mono` returns and several paths or methods are listed as problems before anything can be copied or inserted; nothing becomes `any`. DTOs are found by package and imports among the project's Kotlin files, the editor's text for open files. **Insert** appends to a `.ts` file you name (new or existing) as one undoable edit and never replaces existing text; an identical interface already there is reused, a different one blocks.
 - **Facets** in **Project Structure** (`⌘;` / `Ctrl+Alt+Shift+S`) record the frameworks a module uses (Web, Spring, JPA). A Web facet also adds its `WEB-INF/lib/*.jar` to the jdtls classpath.
 
+### Java names in XML
+
+Go to Declaration on a class name in an XML file opens the class, and on a segment of its package selects the package in the Project tool window. It works in Spring bean files, `web.xml`, CDI `beans.xml`, Logback and Log4j configurations (logger names included), `persistence.xml`, `orm.xml`, Hibernate configurations and `*.hbm.xml` mappings, `faces-config.xml`, `struts.xml` and TestNG suites. The file is recognized by its root element. Names must be written with their package: a class relative to the mapping's `package` is not resolved.
+
 ### MyBatis
 
 Navigation between MyBatis mapper interfaces and their XML statements is available from the MyBatis Navigator plugin ([`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)). It is not part of the IDE itself.

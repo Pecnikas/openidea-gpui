@@ -1,6 +1,6 @@
-//! The Endpoints tool window: the HTTP endpoints the project declares (Spring, JAX-RS, Flask, FastAPI, Laravel, Symfony,
-//! ASP.NET Core, Express, …) by module or by file, the request each one takes, and its callers. The same actions are
-//! offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
+//! The Endpoints tool window: the HTTP endpoints the project declares (Spring, Micronaut, JAX-RS, Flask, FastAPI, Django,
+//! Laravel, Symfony, ASP.NET Core, Express, Gin, …) by module or by file, the request each one takes, and its callers. The
+//! same actions are offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ctxpop::{self, Row as MenuRow};
@@ -827,6 +827,17 @@ impl Workspace {
     /// Adds the endpoint's request to the generated requests and opens them there.
     pub fn generate_request(&mut self, endpoint: Endpoint, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.endpoint_request(endpoint, cx);
+        self.add_request(task, window, cx);
+    }
+
+    /// Adds a GET request to `url` to the generated requests and opens it there.
+    pub fn generate_url_request(&mut self, url: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let dir = ide_host::ops::fs::fs_scratches_dir(&self.backend().host).map(|d| d.into_path_buf());
+        let block = format!("### GET {url}\nGET {url}\n");
+        self.add_request(Task::ready(dir.map(|dir| (dir, block))), window, cx);
+    }
+
+    fn add_request(&mut self, task: Task<IdeResult<(PathBuf, String)>>, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |this, cx| {
             let (dir, block) = match task.await {
                 Ok(found) => found,

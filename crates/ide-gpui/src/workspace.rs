@@ -1308,6 +1308,7 @@ impl Workspace {
                         this.http.pending = Some(source);
                     }
                     AreaEvent::Endpoint(endpoint) => this.url_actions((**endpoint).clone(), window, cx),
+                    AreaEvent::UrlRequest(url) => this.generate_url_request(url, window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::LargeTable(path) => this.large_table_pending = Some(path.clone()),
                     AreaEvent::Edited { path, base_version, version, changes } => {
@@ -6686,6 +6687,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::httpclient::ShowHttpHistory, window, cx| this.http_history(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::httpclient::ShowHttpCookies, window, cx| {
+                crate::httpcookies::open(this.backend().clone(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::httpclient::ConvertToCurl, _, cx| this.http_copy_curl(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::scratch::NewScratchFile, window, cx| this.new_scratch_file(window, cx)),
