@@ -311,6 +311,14 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
             if off {
                 return Ok(lsp_types::SemanticTokens::default());
             }
+            let custom = language
+                .as_ref()
+                .and_then(|l| crate::customtype::of(&provider.backend().effective().files, l.as_str()));
+            if let Some(custom) = custom {
+                let data =
+                    cx.background_spawn(async move { crate::customtype::tokens(&custom, &text.to_string()) }).await;
+                return Ok(lsp_types::SemanticTokens { result_id: None, data });
+            }
             let known = answer.borrow().as_ref().filter(|l| l.by_range() && l.text == text).and_then(|l| {
                 let tokens = l.answer.as_ref().ok()?.clone();
                 Some((tokens, l.asked.clone(), l.file.clone()))

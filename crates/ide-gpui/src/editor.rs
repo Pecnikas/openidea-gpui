@@ -3349,7 +3349,7 @@ impl DocView {
             });
             self.margin_column = Backend::hard_wrap_of(&settings, &self.language);
             crate::viewopts::reapply(&self.state, &self.path, self.provider.is_none(), &settings, window, cx);
-            if lsp::is_c_family(&self.path) {
+            if lsp::is_c_family(&self.path) || self.language.starts_with(crate::customtype::ID_PREFIX) {
                 self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
             }
             if let Some(provider) = self.provider.clone() {
@@ -3377,7 +3377,7 @@ impl DocView {
 
     /// The host detected another language for the document (File Types, Override File Type): the open
     /// view takes its highlighting, indentation and margin, and keeps its text, caret and selection.
-    fn change_language(&mut self, language: String, cx: &mut Context<Self>) {
+    fn change_language(&mut self, language: String, window: &mut Window, cx: &mut Context<Self>) {
         let settings = self.backend.effective();
         // A large file opened without highlighting stays without it.
         if !self.state.read(cx).language_name().is_empty() && self.highlighting != Highlighting::None {
@@ -3395,7 +3395,12 @@ impl DocView {
         });
         self.tab_size = indent.tab_size;
         self.margin_column = Backend::hard_wrap_of(&settings, &language);
+        let custom = |l: &str| l.starts_with(crate::customtype::ID_PREFIX);
+        let recolour = custom(&self.language) || custom(&language);
         self.language = language;
+        if recolour {
+            self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        }
         cx.notify();
     }
 
@@ -3544,7 +3549,7 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::DocLanguage { doc, language, .. })
                 if *doc == self.doc && language.0 != self.language =>
             {
-                self.change_language(language.0.clone(), cx);
+                self.change_language(language.0.clone(), window, cx);
             }
             BackendEvent::Ide(IdeEvent::DocEncoding { doc, encoding, line_ending, has_bom }) if *doc == self.doc => {
                 self.has_bom = *has_bom;
