@@ -321,6 +321,132 @@ mod python {
         }
     }
 
+    fn place(c: &ClassInheritance) -> (PathBuf, u32, u32) {
+        (c.path.to_path_buf(), c.line, c.col)
+    }
+
+    /// What each name of the file's `from` imports is bound to: the module and the name declared there. A base
+    /// written through a plain `import a.b` keeps its qualifier, which the inheritance graph does not store.
+    pub(super) fn import_bindings(text: &str) -> HashMap<String, (String, String)> {
+        let word = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_');
+        let code = |line: &str| line.split('#').next().unwrap_or_default().to_owned();
+        let mut out = HashMap::new();
+        let mut lines = text.lines();
+        while let Some(line) = lines.next() {
+            let line = code(line);
+            let Some((module, names)) = line.trim_start().strip_prefix("from ").and_then(|r| r.split_once(" import"))
+            else {
+                continue;
+            };
+            let mut names = names.trim().to_owned();
+            if let Some(first) = names.strip_prefix('(') {
+                names = first.to_owned();
+                while !names.contains(')') {
+                    let Some(next) = lines.next() else { break };
+                    names.push(' ');
+                    names.push_str(&code(next));
+                }
+                names.truncate(names.find(')').unwrap_or(names.len()));
+            }
+            for part in names.split(',') {
+                let mut words = part.split_whitespace();
+                let Some(declared) = words.next().filter(|n| word(n)) else { continue };
+                let local = match (words.next(), words.next()) {
+                    (Some("as"), Some(alias)) if word(alias) => alias,
+                    (None, _) => declared,
+                    _ => continue,
+                };
+                out.insert(local.to_owned(), (module.trim().to_owned(), declared.to_owned()));
+            }
+        }
+        out
+    }
+
+    /// The class `name` stands for in the file `from`: declared there, or imported from the project, an installed
+    /// package or the standard library, through at most `HOPS` files that only pass it on.
+    async fn declared(host: &Host, w: &str, name: &str, from: &Path) -> Option<ClassInheritance> {
+        const HOPS: usize = 6;
+        let (mut name, mut from) = (name.to_owned(), from.to_path_buf());
+        for _ in 0..=HOPS {
+            let here = nav::nav_python_file_classes(host, w, from.clone().into()).await.ok()?;
+            if let Some(found) = here.into_iter().find(|c| c.name == name) {
+                return Some(found);
+            }
+            let text = ide_host::ops::fs::fs_read_text(host, w, from.clone()).await.ok()?;
+            let (module, declared) = import_bindings(&text).remove(&name)?;
+            // `from . import X` names the package itself.
+            let own = module.chars().all(|c| c == '.');
+            let module = if own { format!("{module}__init__") } else { module };
+            let file = nav::nav_python_library_module(host, w, module, from.clone().into()).await.ok()??;
+            if *file == *from {
+                return None;
+            }
+            (name, from) = (declared, file.to_path_buf());
+        }
+        None
+    }
+
+    /// Every ancestor of `class`, following the bases the project does not declare into the installed packages and
+    /// the standard library.
+    async fn ancestors(
+        host: &Host,
+        w: &str,
+        classes: &[ClassInheritance],
+        class: &ClassInheritance,
+    ) -> Vec<ClassInheritance> {
+        const DEPTH: usize = 12;
+        let own: HashSet<&str> = classes.iter().map(|c| c.name.as_str()).collect();
+        let in_project: HashSet<&Path> = classes.iter().map(|c| &*c.path).collect();
+        let mut out = related(classes, class, HierarchyDirection::Incoming);
+        let mut seen: HashSet<_> = out.iter().chain([class]).map(place).collect();
+        let mut level: Vec<ClassInheritance> = [class.clone()].into_iter().chain(out.iter().cloned()).collect();
+        for _ in 0..DEPTH {
+            let mut next = Vec::new();
+            for c in &level {
+                for base in &c.bases {
+                    if in_project.contains(&*c.path) && own.contains(base.as_str()) {
+                        continue;
+                    }
+                    let Some(found) = declared(host, w, base, &c.path).await else { continue };
+                    if seen.insert(place(&found)) {
+                        next.push(found);
+                    }
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            out.extend(next.iter().cloned());
+            level = next;
+        }
+        out
+    }
+
+    /// The class at `at` of the library file `path` with its direct subclasses in the project and the installed
+    /// packages; none when no class is declared there.
+    async fn library_subtypes(
+        host: &Host,
+        w: &str,
+        classes: &[ClassInheritance],
+        path: &Path,
+        at: Pos,
+    ) -> IdeResult<Option<(ClassInheritance, Vec<ClassInheritance>)>> {
+        let found = nav::nav_python_library_classes(host, w, path.to_path_buf().into(), at, RequestId::next()).await?;
+        let Some(class) = found.iter().find(|c| &*c.path == path && c.line == at.line).cloned() else {
+            return Ok(None);
+        };
+        let mut seen: HashSet<_> = HashSet::from([place(&class)]);
+        let mut out = Vec::new();
+        for c in classes.iter().chain(&found).filter(|c| c.bases.contains(&class.name)) {
+            if seen.insert(place(c))
+                && declared(host, w, &class.name, &c.path).await.is_some_and(|base| place(&base) == place(&class))
+            {
+                out.push(c.clone());
+            }
+        }
+        Ok(Some((class, out)))
+    }
+
     /// The declarations a base name written in `class` stands for: the one in its own file, else every one.
     fn resolve<'a>(
         by_name: &HashMap<&str, Vec<&'a ClassInheritance>>,
@@ -339,23 +465,22 @@ mod python {
         classes: &[ClassInheritance],
         class: &ClassInheritance,
         direction: HierarchyDirection,
-    ) -> Vec<HierarchyItem> {
-        let key = |c: &ClassInheritance| (c.path.to_path_buf(), c.line, c.col);
+    ) -> Vec<ClassInheritance> {
         let mut by_name: HashMap<&str, Vec<&ClassInheritance>> = HashMap::new();
         for c in classes {
             by_name.entry(c.name.as_str()).or_default().push(c);
         }
         match direction {
             HierarchyDirection::Incoming => {
-                let mut seen = HashSet::from([key(class)]);
+                let mut seen = HashSet::from([place(class)]);
                 let (mut out, mut level) = (Vec::new(), vec![class]);
                 while !level.is_empty() {
                     let mut next = Vec::new();
                     for c in level {
                         for base in &c.bases {
                             for found in resolve(&by_name, c, base) {
-                                if seen.insert(key(found)) {
-                                    out.push(item(found));
+                                if seen.insert(place(found)) {
+                                    out.push(found.clone());
                                     next.push(found);
                                 }
                             }
@@ -367,13 +492,13 @@ mod python {
             }
             HierarchyDirection::Outgoing => classes
                 .iter()
-                .filter(|c| key(c) != key(class))
+                .filter(|c| place(c) != place(class))
                 .filter(|c| {
                     c.bases
                         .iter()
-                        .any(|b| *b == class.name && resolve(&by_name, c, b).iter().any(|r| key(r) == key(class)))
+                        .any(|b| *b == class.name && resolve(&by_name, c, b).iter().any(|r| place(r) == place(class)))
                 })
-                .map(item)
+                .cloned()
                 .collect(),
         }
     }
@@ -390,13 +515,35 @@ mod python {
         let Some(decl) = enclosing_class(&outline, at) else { return Ok((None, Vec::new())) };
         let at = decl.selection_range.start;
         let classes = nav::nav_inheritance(host, w).await?;
-        let class = classes.iter().find(|c| &*c.path == path && c.line == at.line && c.name == decl.name);
-        let Some(class) = class else { return Ok((None, Vec::new())) };
+        let own = classes.iter().find(|c| &*c.path == path && c.line == at.line && c.name == decl.name).cloned();
+        let (class, graph) = match (own, direction) {
+            (Some(class), HierarchyDirection::Outgoing) => {
+                let found = related(&classes, &class, direction);
+                (class, found)
+            }
+            (Some(class), HierarchyDirection::Incoming) => {
+                let found = ancestors(host, w, &classes, &class).await;
+                (class, found)
+            }
+            // A class of an installed package or the standard library, which the project's graph does not hold.
+            (None, HierarchyDirection::Outgoing) => match library_subtypes(host, w, &classes, path, at).await? {
+                Some(found) => found,
+                None => return Ok((None, Vec::new())),
+            },
+            (None, HierarchyDirection::Incoming) => {
+                let declared = nav::nav_python_file_classes(host, w, path.to_path_buf().into()).await?;
+                let Some(class) = declared.into_iter().find(|c| c.line == at.line) else {
+                    return Ok((None, Vec::new()));
+                };
+                let found = ancestors(host, w, &classes, &class).await;
+                (class, found)
+            }
+        };
         let mut items =
             lsp::lsp_type_hierarchy(host, w, ide_core::RequestId::next(), doc, at, direction).await.unwrap_or_default();
         let served: HashSet<_> = items.iter().map(key).collect();
-        items.extend(related(&classes, class, direction).into_iter().filter(|i| !served.contains(&key(i))));
-        Ok((Some(item(class)), items))
+        items.extend(graph.iter().map(item).filter(|i| !served.contains(&key(i))));
+        Ok((Some(item(&class)), items))
     }
 }
 
@@ -1054,7 +1201,7 @@ mod tests {
             class("b.py", 3, "Child", &["Base"]),
             class("c.py", 0, "Other", &["Base"]),
         ];
-        let names = |items: Vec<HierarchyItem>| {
+        let names = |items: Vec<ClassInheritance>| {
             items.into_iter().map(|i| format!("{}:{}", i.path.display(), i.name)).collect::<Vec<_>>()
         };
         let up = |c: &ClassInheritance| names(python::related(&classes, c, HierarchyDirection::Incoming));
@@ -1063,5 +1210,18 @@ mod tests {
         let down = |c: &ClassInheritance| names(python::related(&classes, c, HierarchyDirection::Outgoing));
         assert_eq!(down(&classes[0]), ["c.py:Other"]);
         assert_eq!(down(&classes[1]), ["b.py:Child", "c.py:Other"]);
+    }
+
+    #[test]
+    fn from_imports_bind_names_to_their_modules() {
+        let found = python::import_bindings(
+            "import os\nfrom a.b import X as Y, Z  # W\nfrom . import (\n    One,  # first\n    Two as Three,\n)\nfrom c import *\n",
+        );
+        let of = |name: &str| found.get(name).map(|(m, n)| (m.as_str(), n.as_str()));
+        assert_eq!(of("Y"), Some(("a.b", "X")));
+        assert_eq!(of("Z"), Some(("a.b", "Z")));
+        assert_eq!(of("One"), Some((".", "One")));
+        assert_eq!(of("Three"), Some((".", "Two")));
+        assert_eq!(found.len(), 4);
     }
 }
