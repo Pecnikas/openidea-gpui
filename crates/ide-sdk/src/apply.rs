@@ -2820,8 +2820,9 @@ pub fn apply_to_run_configs_in(configs: &mut [RunConfig], root: &Path, fallback:
                 let build_dir = c.cwd.as_ref().map(|p| root.join(p.as_ref())).unwrap_or_else(|| root.to_path_buf());
                 if matches!(c.command.as_str(), "gradle" | "gradle.bat") {
                     c.command = resolve_gradle_command(root, &build_dir, s, false).to_string_lossy().into_owned();
-                } else if !Path::new(&c.command).is_absolute()
-                    && Path::new(&c.command).file_stem().is_some_and(|name| name == "gradlew")
+                } else if Path::new(&c.command).file_stem().is_some_and(|name| name == "gradlew")
+                    && !(Path::new(&c.command).is_absolute()
+                        && Path::new(&c.command).with_file_name("gradle/wrapper/gradle-wrapper.jar").is_file())
                 {
                     // The wrapper script of a checkout without its jar: run the unpacked distribution.
                     let wrapper_dir = build_dir.join(Path::new(&c.command).parent().unwrap_or(Path::new("")));
