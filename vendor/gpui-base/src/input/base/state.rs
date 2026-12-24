@@ -518,6 +518,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
     pub(super) masked: bool,
+    // OpenIDEA: see `set_keys_only`.
+    pub(super) keys_only: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1041,6 +1043,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             readonly: false,
             text_align: TextAlign::Left,
             masked: false,
+            keys_only: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1566,6 +1569,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(crate) fn readonly(mut self, readonly: bool) -> Self {
         self.readonly = readonly;
         self
+    }
+
+    // OpenIDEA: the input method stays off while keys are commands.
+    /// Whether typed text is handled as keys by the app (modal editing), so the platform's input method stays off.
+    pub fn set_keys_only(&mut self, keys_only: bool) {
+        self.keys_only = keys_only;
     }
 
     pub fn set_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
@@ -4767,7 +4776,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
 impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
     fn accepts_text_input(&self, window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.focus_handle.is_focused(window)
+        self.focus_handle.is_focused(window) && !self.keys_only
     }
 
     fn text_for_range(

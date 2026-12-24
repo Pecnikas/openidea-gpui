@@ -245,3 +245,43 @@ fn a_mapping_runs_an_action_by_intellijs_id_and_the_list_copies_one(cx: &mut Tes
     let copied = rig.cx.update(|_, cx| cx.read_from_clipboard().and_then(|c| c.text()));
     assert_eq!(copied.as_deref(), Some("EditorTextStart"));
 }
+
+/// Commands are keys, so an input method must not compose them; text typed in Insert mode is composed.
+#[gpui_kit::test]
+fn only_insert_mode_takes_text_from_an_input_method(cx: &mut TestAppContext) {
+    use gpui_kit::EntityInputHandler as _;
+    let mut rig = open(cx);
+    let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+    let takes = |rig: &mut Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, cx| state.update(cx, |s, cx| s.accepts_text_input(window, cx)))
+    };
+    assert!(takes(&mut rig), "without Vim");
+    vim_on(&mut rig);
+    assert!(!takes(&mut rig), "in Normal mode");
+    press(&mut rig, "i");
+    assert!(takes(&mut rig), "in Insert mode");
+    press(&mut rig, "escape");
+    assert!(!takes(&mut rig), "back in Normal mode");
+    vim_on(&mut rig);
+    assert!(takes(&mut rig), "with Vim off again");
+}
+
+#[gpui_kit::test]
+fn the_block_caret_leaves_with_the_focus(cx: &mut TestAppContext) {
+    let mut rig = open(cx);
+    vim_on(&mut rig);
+    put_caret(&mut rig, 0);
+    rig.cx.update(|window, _| window.activate_window());
+    let block = |rig: &mut Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        view(rig).read_with(&rig.cx, |v, cx| ide_gpui::vim::block(v, cx))
+    };
+    assert_eq!(block(&mut rig).as_slice(), std::slice::from_ref(&(0..1)));
+    // The search field takes the focus.
+    let editor = view(&rig);
+    rig.cx.update(|window, cx| editor.update(cx, |v, cx| ide_gpui::find::open(v, false, window, cx)));
+    assert!(block(&mut rig).is_empty());
+}

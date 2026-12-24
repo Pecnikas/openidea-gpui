@@ -4029,7 +4029,7 @@ impl Render for DocView {
         decor::tick(self, cx);
         crate::rainbow::tick(self, cx);
         crate::plugins::decorations::tick(self, cx);
-        crate::vim::tick(self, cx);
+        crate::vim::tick(self, window, cx);
         lens::tick(self, cx);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
