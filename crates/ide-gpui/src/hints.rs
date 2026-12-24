@@ -716,6 +716,13 @@ impl CodeActionProvider for Fixes {
             window.defer(cx, move |_, cx| failed(None, cx));
             return Task::ready(Ok(()));
         };
+        if let Some(args) = crate::javamove::left_to_the_editor(wanted.command.as_ref()) {
+            // The kit calls this inside `state.update`: the pick list opens once that is over.
+            window.defer(cx, move |window, cx| {
+                view.update(cx, |v, cx| v.start_java_refactoring(args, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
         // A slot of its own: the list, asked again as the caret moves, must not cancel what was chosen from it.
         let (provider, slot) = (self.provider.clone(), Slot::default());
         if let Some(command) = crate::tsmove::needs_target(wanted.command.as_ref()) {
@@ -749,13 +756,6 @@ impl CodeActionProvider for Fixes {
                 let text = state.read(cx).text();
                 let (len, before) = (text.len(), naming.then(|| text.to_string()));
                 let ask = provider.ask(&slot, len, cx, move |host, w, _, doc| async move {
-                    ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
-                });
-                (ask, before)
-            });
-            if let Err(e) = ask.await {
-                let told = match e.downcast_ref::<ide_core::IdeError>() {
-                    Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => None,
                     let mut wanted = wanted;
                     if wanted.kind.as_deref().is_some_and(|k| k.starts_with("refactor")) && does_nothing(&wanted) {
                         wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
@@ -764,6 +764,13 @@ impl CodeActionProvider for Fixes {
                             return Err(ide_core::IdeError::invalid(crate::locale::text("nothing to change")));
                         }
                     }
+                    ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
+                });
+                (ask, before)
+            });
+            if let Err(e) = ask.await {
+                let told = match e.downcast_ref::<ide_core::IdeError>() {
+                    Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => None,
                     Some(e) => Some(e.message.clone()),
                     None => Some(e.to_string()),
                 };
@@ -789,6 +796,11 @@ impl CodeActionProvider for Fixes {
     }
 }
 
+/// The action has nothing to run, or not yet: a server may compute the edit once the action is chosen.
+fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
+    action.command.is_none() && action.edit.as_ref().is_none_or(|e| e.files.is_empty())
+}
+
 /// The signature popup that is open: the answer and the text it was asked on.
 struct Shown {
     help: SignatureHelp,
@@ -796,11 +808,6 @@ struct Shown {
 
 /// Per-tab state of the extras; ticked from the tab's render, which runs after every caret or text change.
 pub struct Hints {
-/// The action has nothing to run, or not yet: a server may compute the edit once the action is chosen.
-fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
-    action.command.is_none() && action.edit.as_ref().is_none_or(|e| e.files.is_empty())
-}
-
     seen: (usize, usize),
     bulb: Rc<Cell<Option<usize>>>,
     /// Where the bulb was painted last, for the click.
@@ -1398,6 +1405,9 @@ mod tests {
         assert!(Field.keeps(&action("Introduce property", "refactor")));
         assert!(!Field.keeps(&action("Extract to local variable", "refactor.extract.variable")));
         assert!(!Parameter.keeps(&action("Change signature", "refactor.rewrite")));
+        let make_static = action("Make Static", "refactor.inline");
+        assert!(!Inline.keeps(&make_static) && Refactor.keeps(&make_static));
+        assert!(Inline.keeps(&action("Inline Method", "refactor.inline")));
     }
 
     #[test]
@@ -1405,9 +1415,6 @@ mod tests {
         assert!(super::Only::Generate.keeps(&action("Fill Square", "refactor.rewrite.fillStruct")));
         assert!(!super::Only::Generate.keeps(&action("Invert if condition", "refactor.rewrite.invertIf")));
     }
-        let make_static = action("Make Static", "refactor.inline");
-        assert!(!Inline.keeps(&make_static) && Refactor.keeps(&make_static));
-        assert!(Inline.keeps(&action("Inline Method", "refactor.inline")));
 
     use super::*;
     use core::prelude::v1::test;
