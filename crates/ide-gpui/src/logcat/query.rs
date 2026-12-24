@@ -15,6 +15,7 @@
 //! package:mine         the application ids of the open project's Android modules
 //! message~:^Tile.*     a case-insensitive regular expression
 //! message:"two words"  quoted values, single or double
+//! "pid: 12 died"       a quoted colon is text, not a field
 //! ```
 //!
 //! A bare word matches the tag, the message, or `#pid`. `package:` is new here (Android Studio has it): logcat lines
@@ -113,9 +114,9 @@ fn level_named(name: &str) -> Option<LogcatLevel> {
     })
 }
 
-/// Splits one word into a term. Unknown `key:value` pairs stay plain text.
-pub fn term(raw: &str) -> Term {
-    if let Some(colon) = raw.find(':').filter(|&c| c > 0) {
+/// Splits one word at its `colon` into a term. Unknown `key:value` pairs stay plain text.
+fn term(raw: &str, colon: Option<usize>) -> Term {
+    if let Some(colon) = colon.filter(|&c| c > 0) {
         let key = raw[..colon].to_lowercase();
         let (key, regex) = match key.strip_suffix('~') {
             Some(k) => (k.to_owned(), true),
@@ -212,20 +213,22 @@ impl Parser<'_> {
                 Ok(node)
             }
             next => {
-                let word = self.word();
+                let (word, colon) = self.word();
                 if word.is_empty() {
                     return Err(format!("Unexpected \u{201c}{}\u{201d}", next.unwrap_or(' ')));
                 }
-                let term = term(&word);
+                let term = term(&word, colon);
                 self.uses_package |= term.field == Field::Package;
                 Ok(Node::Term(matcher(term)?))
             }
         }
     }
 
-    /// A run of characters up to whitespace or a separator, quotes removed.
-    fn word(&mut self) -> String {
+    /// A run of characters up to whitespace or a separator, quotes removed, and where its first colon is: `None` when
+    /// it has none or the first one was quoted.
+    fn word(&mut self) -> (String, Option<usize>) {
         let mut word = String::new();
+        let mut colon = None;
         while let Some(&c) = self.src.get(self.at) {
             if c.is_whitespace() || matches!(c, '|' | '&' | '(' | ')') {
                 break;
@@ -241,9 +244,12 @@ impl Parser<'_> {
                 }
                 continue;
             }
+            if c == ':' && !word.contains(':') {
+                colon = Some(word.len());
+            }
             word.push(c);
         }
-        word
+        (word, colon)
     }
 }
 
@@ -425,6 +431,23 @@ mod tests {
         assert_eq!(kept("message:\"two words\""), ["Tile failed: two words"]);
         assert_eq!(kept("message:'expire 3'"), ["uid=1000 expire 3 lines"]);
         assert_eq!(kept("tag:"), ["--------- beginning of main"], "an empty value matches an empty field");
+    }
+
+    #[test]
+    fn a_quoted_phrase_is_text_even_when_it_starts_like_a_field() {
+        let lines = [
+            line(LogcatLevel::Info, "Zygote", "pid: 12 died", 1),
+            line(LogcatLevel::Info, "Zygote", "battery level: 3 reached", 1),
+        ];
+        let kept = |query: &str| -> Vec<&str> {
+            let filter = compile(query);
+            assert_eq!(filter.error, None, "{query}");
+            lines.iter().filter(|l| filter.test(l, &Lookup::default())).map(|l| l.message.as_str()).collect()
+        };
+        assert_eq!(kept("\"pid: 12 died\""), ["pid: 12 died"]);
+        assert_eq!(kept("'level: 3 reached'"), ["battery level: 3 reached"]);
+        assert_eq!(kept("-\"level: 3\""), ["pid: 12 died"]);
+        assert_eq!(kept("message:\"pid: 12\""), ["pid: 12 died"]);
     }
 
     #[test]
