@@ -86,6 +86,7 @@ pub fn supports(config: &RunConfig) -> bool {
         "dotnet" => config.kind == "dotnet-test" || args.first().is_some_and(|a| a == "test"),
         "mvn" | "mvnw" | "gradle" | "gradlew" => jvm_tests(),
         "npm" | "pnpm" | "yarn" | "bun" | "bundle" | "rake" | "rails" => config.is_test,
+        "deno" => args.first().is_some_and(|a| matches!(a.as_str(), "test" | "run" | "task")),
         "node" | "npx" | "tsx" | "ts-node" | "ruby" | "rspec" | "jest" | "vitest" | "bunx" => true,
         "uv" | "poetry" => args.first().is_some_and(|a| a == "run"),
         program => {
@@ -1320,6 +1321,8 @@ mod tests {
         assert!(!supports(&config("cargo", &["build"])));
         assert!(supports(&config("go", &["test", "./..."])));
         assert!(supports(&config("go", &["run", "."])));
+        assert!(supports(&config("deno", &["task", "test"])));
+        assert!(!supports(&config("deno", &["fmt"])));
         assert!(!supports(&config("go", &["build", "."])));
         assert!(supports(&config("python3.12", &["main.py"])));
         assert!(supports(&config("mvnw.cmd", &["verify"])));
