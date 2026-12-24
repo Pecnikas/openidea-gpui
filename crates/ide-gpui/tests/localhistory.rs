@@ -70,6 +70,25 @@ fn the_editor_menu_opens_the_history_and_revert_writes_a_revision_back(cx: &mut 
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Revert", window, cx)));
     let on_disk = file.clone();
     rig.until("the revert", move |_| std::fs::read_to_string(&on_disk).is_ok_and(|t| t == "one\n"));
+
+    let tab = the_tab(&rig);
+    let chosen = |cx: &gpui_kit::VisualTestContext| {
+        tab.read_with(cx, |t, _| t.history.as_ref().map(|h| (h.entries.len(), h.entries[h.active].id.clone())).unwrap())
+    };
+    let executor = rig.cx.executor();
+    rig.until("the revert in the list", |cx| {
+        executor.advance_clock(std::time::Duration::from_millis(50));
+        chosen(cx).0 > n
+    });
+    let (len, reverted) = chosen(&rig.cx);
+    tab.read_with(&rig.cx, |t, _| {
+        let h = t.history.as_ref().unwrap();
+        assert_eq!(h.active, len - 1, "the revision reverted to stays selected");
+    });
+    rig.cx.simulate_keystrokes("up");
+    assert_ne!(chosen(&rig.cx).1, reverted, "the arrow keys move through the revisions");
+    rig.cx.simulate_keystrokes("end");
+    assert_eq!(chosen(&rig.cx).1, reverted);
 }
 
 fn save_as(rig: &mut Rig, name: &str, keys: &str, text: &str) {
