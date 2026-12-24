@@ -565,7 +565,7 @@ impl InspectionsView {
         let project_level = level_of(id) == "project";
         let actions = Button::new("inspection-profile-actions")
             .debug_selector(|| "inspection-profile-actions".into())
-            .child(crate::icons::icon("general/settings", px(16.), cx))
+            .child(crate::icons::icon("settings", metrics::ICON, cx))
             .tooltip(tr("Profile actions"))
             .small()
             .ghost()
