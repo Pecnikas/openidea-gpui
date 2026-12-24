@@ -299,8 +299,15 @@ fn field(
     cancel: bool,
 ) -> Div {
     let Some(input) = input else { return div() };
-    let post = me.clone();
+    let (post, submit) = (me.clone(), me.clone());
     div()
+        .capture_key_down(move |e: &KeyDownEvent, window, cx| {
+            let m = e.keystroke.modifiers;
+            if e.keystroke.key == "enter" && m.secondary(cx) && !m.shift && !m.alt {
+                cx.stop_propagation();
+                submit.update(cx, |t, cx| t.post_review(thread, window, cx)).ok();
+            }
+        })
         .flex()
         .flex_row()
         .items_center()
