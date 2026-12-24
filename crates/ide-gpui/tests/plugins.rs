@@ -478,3 +478,12 @@ fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
     click(&mut rig, "screenshot-previous");
     assert_eq!(shown(&rig.cx), Some((0, 2, "The first".into())));
 }
+
+#[test]
+fn a_long_marketplace_description_is_cut_to_its_start() {
+    use ide_gpui::plugins::brief;
+    assert_eq!(brief("Colours YAML keys.\nBy depth."), None);
+    assert_eq!(brief("# Atlas\n\nOne\nTwo\n\nThree\nFour").as_deref(), Some("# Atlas\nOne\nTwo\u{2026}"));
+    let long = brief(&"\u{914d}\u{7f6e} ".repeat(400)).expect("cut");
+    assert!(long.chars().count() <= 281 && long.ends_with('\u{2026}'), "{long}");
+}

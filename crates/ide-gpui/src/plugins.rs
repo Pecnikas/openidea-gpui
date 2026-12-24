@@ -637,6 +637,18 @@ pub enum PluginsEvent {
 
 impl EventEmitter<PluginsEvent> for PluginsPage {}
 
+/// The start of a description too long for a list, or nothing when it fits whole.
+pub fn brief(description: &str) -> Option<String> {
+    const LINES: usize = 3;
+    const CHARS: usize = 280;
+    let lines: Vec<&str> = description.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    if lines.len() <= LINES && description.chars().count() <= CHARS {
+        return None;
+    }
+    let start: String = lines[..lines.len().min(LINES)].join("\n").chars().take(CHARS).collect();
+    Some(format!("{}\u{2026}", start.trim_end()))
+}
+
 /// The Plugins page, in an editor tab.
 pub struct PluginsPage {
     backend: Backend,
@@ -650,6 +662,8 @@ pub struct PluginsPage {
     pub suggested: BTreeMap<String, String>,
     /// Changes and downloads in flight: the plugins they are about.
     pub busy: BTreeSet<String>,
+    /// The marketplace's plugins whose long description is shown whole.
+    expanded: BTreeSet<String>,
     focus: FocusHandle,
     scroll: ScrollHandle,
 }
@@ -665,6 +679,7 @@ impl PluginsPage {
             error: None,
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
+            expanded: BTreeSet::new(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         };
@@ -1030,6 +1045,23 @@ impl PluginsPage {
         let busy = self.busy.contains(&entry.id);
         let selector = format!("market-install-{}", entry.id);
         let id = entry.id.clone();
+        let brief = brief(&entry.description);
+        let expanded = self.expanded.contains(&entry.id);
+        let more = brief.is_some().then(|| {
+            let (id, selector) = (entry.id.clone(), format!("market-more-{}", entry.id));
+            Button::new(SharedString::from(selector.clone()))
+                .debug_selector(move || selector)
+                .small()
+                .ghost()
+                .label(crate::locale::text(if expanded { "Show less" } else { "Show more" }))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.expanded.remove(&id) {
+                        this.expanded.insert(id.clone());
+                    }
+                    cx.notify();
+                }))
+        });
+        let description = brief.filter(|_| !expanded).unwrap_or_else(|| entry.description.clone());
         let label = match &plugin.installed {
             Some(_) if plugin.is_update() => "Update",
             Some(_) => "Installed",
@@ -1064,12 +1096,8 @@ impl PluginsPage {
                                     .child(entry.version.clone()),
                             ),
                     )
-                    .child(
-                        div()
-                            .text_size(metrics::fs_small())
-                            .text_color(p.fg_secondary)
-                            .child(entry.description.clone()),
-                    )
+                    .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(description))
+                    .children(more.map(|button| div().flex().child(button)))
                     .children(self.suggested.get(&entry.id).map(|file| {
                         let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
@@ -1133,11 +1161,12 @@ impl Render for PluginsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let tab_button = |id: &'static str, label: &'static str, tab: PageTab, current: PageTab| {
-            Button::new(id).debug_selector(move || id.into()).small().label(label).when(tab == current, |b| b.primary())
+            Button::new(id).debug_selector(move || id.into()).small().ghost().label(label).selected(tab == current)
         };
         let header = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_1()
             .px_3()
