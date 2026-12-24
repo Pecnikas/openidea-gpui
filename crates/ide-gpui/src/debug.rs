@@ -4893,6 +4893,7 @@ impl Render for DebugPanel {
                         .id(("dbg-remove-inline", i))
                         .debug_selector(move || format!("dbg-remove-inline-{i}"))
                         .cursor_pointer()
+                        .tooltip(theme::tooltip("Remove Inline Watch"))
                         .child("\u{00d7}")
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();

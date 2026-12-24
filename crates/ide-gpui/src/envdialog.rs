@@ -489,7 +489,8 @@ mod tests {
         let text = |rows: &[(String, String)]| rows.iter().map(|(k, v)| env_line(k, v)).collect::<Vec<_>>().join("\n");
         assert_eq!(paste_rows(&[], &text(&rows)), rows);
         for row in &rows {
-            assert_eq!(paste_rows(&[], &text(std::slice::from_ref(row))), [row.clone()], "{}", text(&[row.clone()]));
+            let row = std::slice::from_ref(row);
+            assert_eq!(paste_rows(&[], &text(row)), row, "{}", text(row));
         }
         assert_eq!(text(&pairs(&[("A", "a b"), ("B", "a # b")])), "A=a b\nB='a # b'");
     }

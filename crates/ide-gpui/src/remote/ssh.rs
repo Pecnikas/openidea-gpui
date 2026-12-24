@@ -304,7 +304,7 @@ async fn ensure_server(session: &Session, data: &Path) -> IdeResult<String> {
     let installed = lines.find(|s| client::absolute(s)).map(String::from);
     let version = async |bin: String| {
         let version = session.exec(&format!("{} --version", quote(&bin)), None).await?;
-        Ok(version.success().then(|| version.stdout_str()).unwrap_or_default())
+        Ok(if version.success() { version.stdout_str() } else { String::new() })
     };
     let path = match choose_server(data, uname, installed, version).await? {
         Choice::Installed(bin) => return Ok(bin),

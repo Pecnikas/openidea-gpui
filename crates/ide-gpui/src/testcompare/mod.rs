@@ -40,22 +40,22 @@ pub fn printed(output: &[String]) -> Option<Comparison> {
     cpp::comparison(&lines).or_else(|| parse(&lines))
 }
 
-pub(self) type Pattern = LazyLock<Regex>;
+type Pattern = LazyLock<Regex>;
 
 /// A pattern of this module: all of them are constants.
-pub(self) const fn pattern(make: fn() -> Regex) -> Pattern {
+const fn pattern(make: fn() -> Regex) -> Pattern {
     LazyLock::new(make)
 }
 
-pub(self) fn re(text: &str) -> Regex {
+fn re(text: &str) -> Regex {
     Regex::new(text).unwrap()
 }
 
-pub(self) fn is(pattern: &Regex, text: &str) -> bool {
+fn is(pattern: &Regex, text: &str) -> bool {
     pattern.is_match(text).unwrap_or(false)
 }
 
-pub(self) fn captures<'t>(pattern: &Regex, text: &'t str) -> Option<Captures<'t>> {
+fn captures<'t>(pattern: &Regex, text: &'t str) -> Option<Captures<'t>> {
     pattern.captures(text).ok().flatten()
 }
 
@@ -177,7 +177,7 @@ fn parse(lines: &[&str]) -> Option<Comparison> {
     if let Some(m) = captures(&JUNIT, &text) {
         let rest = &text[m.get(0)?.end()..];
         let bracket = &m[2];
-        let actual = Some(rest).filter(|_| !bracket.is_empty()).and_then(|r| until_closing(r, '<', '>'));
+        let actual = if bracket.is_empty() { None } else { until_closing(rest, '<', '>') };
         let line = || unwrap(&format!("{bracket}{}", rest.lines().next().unwrap_or_default()));
         return Some(Comparison::new(unwrap(&m[1]), actual.map_or_else(line, str::to_owned)));
     }
