@@ -90,8 +90,13 @@ impl<'a> Lexer<'a> {
 
     /// `open` code `close` at `start`: the delimiters and the code between them. Returns where it ends.
     fn tag(&mut self, start: usize, open: usize, close: &str, code: &Code) -> usize {
-        let (body_end, closed) = self.close_code(start + open, close);
-        let end = if closed { body_end + close.len() } else { body_end };
+        let body_end = self.close_code(start + open, close).0;
+        self.tag_to(start, open, body_end, close.len(), code)
+    }
+
+    /// As [`Self::tag`] with the place of the closing delimiter known: the end of the text when there is none.
+    fn tag_to(&mut self, start: usize, open: usize, body_end: usize, close: usize, code: &Code) -> usize {
+        let end = (body_end + close).min(self.text.len());
         self.region(start..end);
         self.token(start..start + open, "punctuation.special");
         self.code(start + open..body_end, code);
@@ -577,104 +582,75 @@ fn twig(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
         let open = 2 + usize::from(matches!(text.as_bytes().get(start + 2), Some(b'-' | b'~')));
         at = match text.as_bytes().get(start + 1) {
             Some(b'#') => lexer.comment(start, 2, "#}"),
-            Some(b'{') => lexer.tag(start, open, "}}", &TWIG),
-            Some(b'%') => lexer.tag(start, open, "%}", &TWIG),
+            Some(b'{') => {
+                let body_end =
+                    twig_close(text, start + open, "}}").unwrap_or_else(|| lexer.close_code(start + open, "}}").0);
+                lexer.tag_to(start, open, body_end, 2, &TWIG)
+            }
+            Some(b'%') => {
+                let body_end =
+                    twig_close(text, start + open, "%}").unwrap_or_else(|| lexer.close_code(start + open, "%}").0);
+                let end = lexer.tag_to(start, open, body_end, 2, &TWIG);
+                // The text up to the closing tag is printed as it is written.
+                let raw = text[start + open..body_end].trim_matches(|c: char| c.is_whitespace() || "-~".contains(c));
+                if raw == "verbatim" { twig_verbatim_end(text, end) } else { end }
+            }
             _ => start + 1,
         };
     }
     lexer.finish()
 }
 
-/// Blade's directives; other `@words` (an e-mail address, Alpine's `@click`) are HTML.
-fn blade_directive(word: &str) -> bool {
-    const WORDS: &[&str] = &[
-        "append",
-        "auth",
-        "aware",
-        "break",
-        "can",
-        "canany",
-        "cannot",
-        "case",
-        "checked",
-        "choice",
-        "class",
-        "component",
-        "componentFirst",
-        "continue",
-        "csrf",
-        "dd",
-        "default",
-        "disabled",
-        "dump",
-        "each",
-        "else",
-        "elseauth",
-        "elsecan",
-        "elsecanany",
-        "elsecannot",
-        "elseenv",
-        "elseguest",
-        "elseif",
-        "empty",
-        "env",
-        "error",
-        "extends",
-        "extendsFirst",
-        "for",
-        "foreach",
-        "forelse",
-        "fragment",
-        "guest",
-        "hasSection",
-        "if",
-        "include",
-        "includeFirst",
-        "includeIf",
-        "includeUnless",
-        "includeWhen",
-        "inject",
-        "isset",
-        "js",
-        "json",
-        "lang",
-        "livewire",
-        "livewireScripts",
-        "livewireStyles",
-        "method",
-        "once",
-        "overwrite",
-        "parent",
-        "php",
-        "prepend",
-        "prependOnce",
-        "production",
-        "props",
-        "push",
-        "pushIf",
-        "pushOnce",
-        "readonly",
-        "required",
-        "section",
-        "sectionMissing",
-        "selected",
-        "session",
-        "show",
-        "slot",
-        "stack",
-        "stop",
-        "style",
-        "switch",
-        "unless",
-        "use",
-        "verbatim",
-        "vite",
-        "viteReactRefresh",
-        "while",
-        "yield",
-    ];
-    let known = |w: &str| WORDS.contains(&w);
-    known(word) || word.strip_prefix("end").is_some_and(|w| known(w) || w == "componentClass" || w == "PushOnce")
+/// Where the delimiter `close` of a Twig tag stands; not in a string, nor within brackets: `{{ {a: {b: 1}} }}`.
+fn twig_close(text: &str, from: usize, close: &str) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (mut i, mut depth) = (from, 0usize);
+    while i < bytes.len() {
+        match bytes[i] {
+            _ if depth == 0 && bytes[i..].starts_with(close.as_bytes()) => return Some(i),
+            b'"' | b'\'' => {
+                i = string_end(bytes, i);
+                continue;
+            }
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Where the `{% endverbatim %}` after `from` starts.
+fn twig_verbatim_end(text: &str, from: usize) -> usize {
+    text[from..]
+        .match_indices("{%")
+        .find(|(at, _)| {
+            let tag = text[from + at + 2..].trim_start_matches(['-', '~']).trim_start();
+            tag.strip_prefix("endverbatim").is_some_and(|rest| ident_len(rest.as_bytes()) == 0)
+        })
+        .map_or(text.len(), |(at, _)| from + at)
+}
+
+/// Laravel's own directives, in lower case: it finds them by PHP method name, so `@endIf` and `@endif` are the same.
+const BLADE_DIRECTIVES: &str = "append auth aware bool break can canany cannot case checked choice class component componentfirst continue csrf \
+    dd default disabled dump each else elseauth elsecan elsecanany elsecannot elseguest elseif elsepush \
+    elsepushif empty endauth endcan endcanany endcannot endcomponent endcomponentclass endcomponentfirst endcontext \
+    endempty endenv enderror endfor endforeach endforelse endfragment endguest endif endisset endlang endonce \
+    endprepend endprependonce endproduction endpush endpushif endpushonce endsection endsession endslot endswitch \
+    endunless endwhile env error extends extendsfirst fonts for foreach forelse fragment guest hassection hasstack \
+    if include includefirst includeif includeisolated includeunless includewhen inject isset js json lang method \
+    once overwrite parent php prepend prependonce production props push pushif pushonce readonly required section \
+    sectionmissing selected session show slot stack stop style switch unless unset use vite vitereactrefresh while \
+    yield";
+
+/// Whether `word` is one of Blade's directives; other `@words` (an e-mail address, Alpine's `@click`) are HTML.
+fn blade_directive(word: &str, arguments: bool) -> bool {
+    // Matched by their exact name: raw blocks and those Livewire registers.
+    const EXACT: &[&str] = &["endphp", "endverbatim", "livewire", "livewireScripts", "livewireStyles", "verbatim"];
+    let lower = word.to_ascii_lowercase();
+    // `@context` on its own is the JSON-LD key.
+    EXACT.contains(&word) || BLADE_DIRECTIVES.split(' ').any(|w| w == lower) || arguments && lower == "context"
 }
 
 fn blade(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
@@ -698,7 +674,8 @@ fn blade(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
             if close.is_empty() { start + 2 } else { lexer.close(start, close).0 }
         } else if bytes[start] == b'@' && !bytes[..start].last().is_some_and(|b| b.is_ascii_alphanumeric()) {
             let end = start + 1 + ident_len(&bytes[start + 1..]);
-            if blade_directive(&text[start + 1..end]) { directive(&mut lexer, start, end) } else { end }
+            let arguments = text[end..].trim_start_matches([' ', '\t']).starts_with('(');
+            if blade_directive(&text[start + 1..end], arguments) { directive(&mut lexer, start, end) } else { end }
         } else {
             start + 1
         };
@@ -904,6 +881,36 @@ mod tests {
         let (masked, ..) = twig(text);
         assert!(masked.starts_with("<p>                    "), "{masked:?}");
         assert!(masked.contains("</p>") && masked.contains('é') && !masked.contains("endif"));
+    }
+
+    #[test]
+    fn a_twig_tag_ends_after_its_brackets_and_verbatim_text_is_plain() {
+        let tokens = named(twig, "{{ include('a', {b: {c: 1}}) }}<b>{% set x = {y: {z: 2}} %} {{ last }}");
+        for (t, n) in [("c", "variable"), ("1", "number"), ("set", "keyword"), ("2", "number"), ("last", "variable")] {
+            has(&tokens, t, n);
+        }
+        let (masked, ..) = twig("{{ {b: {c: 1}} }}<b>x</b>");
+        assert_eq!(masked.trim_start(), "<b>x</b>");
+        let raw = "{% verbatim %}{{ raw }}{% endverbatim %} {{ after }}";
+        let tokens = named(twig, raw);
+        assert!(!tokens.iter().any(|(t, _)| t == "raw") && twig(raw).0.contains("{{ raw }}"), "{tokens:?}");
+        has(&tokens, "endverbatim", "keyword");
+        has(&tokens, "after", "variable");
+        // An open bracket does not take the rest of the file.
+        has(&named(twig, "{{ f( }}<b>{{ next }}"), "next", "variable");
+    }
+
+    #[test]
+    fn blade_directives_are_laravels_whatever_their_case() {
+        for name in
+            ["bool", "elsePushIf", "fonts", "hasStack", "includeIsolated", "unset", "endForeach", "IF", "context"]
+        {
+            let tokens = named(blade, &format!("<p>@{name}($a, 'b')</p>"));
+            has(&tokens, &format!("@{name}"), "keyword");
+            has(&tokens, "$a", "variable");
+        }
+        let text = "{\"@context\": \"https://schema.org\"} @string($a) @comments($a) @elseenv($a) @@bool($a) @Verbatim";
+        assert_eq!(named(blade, text), []);
     }
 
     #[test]

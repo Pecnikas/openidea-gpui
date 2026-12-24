@@ -77,6 +77,55 @@ pub const BUILTINS: &[Builtin] = &[
         "HTTP Client",
         Some(InspectionLevel::Error),
     ),
+    builtin(
+        "builtin:github-workflow-undefined-needs",
+        crate::workflowneeds::UNDEFINED,
+        "Undefined job dependency",
+        "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:github-workflow-cyclic-needs",
+        crate::workflowneeds::CYCLIC,
+        "Cyclic job dependency",
+        "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:editorconfig-invalid-value",
+        crate::editorconfig::INVALID_VALUE,
+        "Invalid property value",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:editorconfig-duplicate-property",
+        crate::editorconfig::DUPLICATE_PROPERTY,
+        "Duplicate property",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:editorconfig-misplaced-root",
+        crate::editorconfig::MISPLACED_ROOT,
+        "'root' inside a section",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:maven-duplicate-dependencies",
+        crate::pomdup::PRODUCER,
+        "Duplicate dependencies",
+        "Maven",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:cucumber-undefined-step",
+        crate::cucumber::PRODUCER,
+        "Undefined step",
+        "Gherkin",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

@@ -267,7 +267,11 @@ def handle(req):
     elif method == "textDocument/completion":
         pos = params["position"]
         before = lines_of(params["textDocument"]["uri"])[pos["line"]][: pos["character"]]
-        if before.endswith("s"):
+        while log and os.path.exists(log.name + ".hold_completion"):
+            time.sleep(0.02)
+        if before.endswith("findByTitleAnd"):
+            reply(req, {"isIncomplete": False, "items": [{"label": "findByTitleAndServer", "kind": 2}]})
+        elif before.endswith("s"):
             reply(req, {"isIncomplete": False, "items": [
                 {"label": "snip", "kind": 15, "insertTextFormat": 2, "sortText": "1",
                  "insertText": "${1:a}+${1:a}=${2:b} $0"}]})

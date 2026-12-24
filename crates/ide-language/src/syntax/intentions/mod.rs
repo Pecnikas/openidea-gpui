@@ -9,10 +9,14 @@ use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
+mod elements;
 mod json;
+mod jsx;
 mod markdown;
 mod numbers;
+mod properties;
 mod python;
+pub mod tables;
 mod tags;
 
 /// Longer texts get no context actions: they are looked for after each move of the caret.
@@ -31,12 +35,14 @@ pub struct Intention {
     pub select: Range<usize>,
     /// A second selection, typed over together with the first.
     pub also: Option<Range<usize>>,
+    /// Text for the clipboard, from an action that edits nothing.
+    pub copy: Option<String>,
 }
 
 impl From<PythonIntention> for Intention {
     fn from(found: PythonIntention) -> Self {
         let PythonIntention { title, edits, select, also } = found;
-        Self { title: title.into(), values: Vec::new(), edits, select, also }
+        Self { title: title.into(), values: Vec::new(), edits, select, also, copy: None }
     }
 }
 
@@ -47,6 +53,49 @@ pub struct IntentionStyle {
     pub unit: String,
     /// The project's PHP version (`8.1`), when it is set.
     pub php_level: Option<String>,
+}
+
+/// What an action or a smart key does to a text: the edits and where the caret is afterwards.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    /// Replacements in the old text, in order and disjoint.
+    pub edits: Vec<(Range<usize>, String)>,
+    /// The caret in the new text.
+    pub caret: usize,
+}
+
+impl Change {
+    /// The same edits with the caret kept on its text: before an insertion at `caret`, at the start of a replaced
+    /// range it was in.
+    pub fn around(self, caret: usize) -> Self {
+        let mut at = caret;
+        for (range, insert) in self.edits.iter().take_while(|(r, _)| r.start < caret) {
+            at = if range.end <= caret { at + insert.len() - range.len() } else { at - (caret - range.start) };
+        }
+        Self { caret: at, ..self }
+    }
+
+    pub fn applied(&self, text: &str) -> String {
+        let mut out = text.to_owned();
+        for (range, insert) in self.edits.iter().rev() {
+            out.replace_range(range.clone(), insert);
+        }
+        out
+    }
+
+    /// The new text with `|` at the caret.
+    pub fn marked(&self, text: &str) -> String {
+        let mut out = self.applied(text);
+        out.insert(self.caret, '|');
+        out
+    }
+}
+
+impl From<(&'static str, Change)> for Intention {
+    fn from((title, change): (&'static str, Change)) -> Self {
+        let select = change.caret..change.caret;
+        Self { title: title.into(), values: Vec::new(), edits: change.edits, select, also: None, copy: None }
+    }
 }
 
 /// The text and selection context actions are asked for.
@@ -85,7 +134,7 @@ impl<'a> Ask<'a> {
     /// An action whose selection stays where it is, moved by the edits in front of it.
     pub fn offer(&self, title: &'static str, edits: Vec<(Range<usize>, String)>) -> Intention {
         let select = moved(self.selection.start, &edits)..moved(self.selection.end, &edits);
-        Intention { title: title.into(), values: Vec::new(), edits, select, also: None }
+        Intention { title: title.into(), values: Vec::new(), edits, select, also: None, copy: None }
     }
 }
 
@@ -113,12 +162,14 @@ type Finder = fn(&Ask, &mut Vec<Intention>);
 fn finders(lang: &str) -> &'static [Finder] {
     match lang {
         "java" => &[numbers::find],
-        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find, tags::find],
+        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find, tags::find, jsx::find],
         "json" | "jsonc" => &[json::find],
-        "markdown" => &[markdown::find],
+        "markdown" => &[markdown::find, tables::find],
+        "mdx" => &[tables::find],
+        "properties" => &[properties::find],
         "python" => &[python::find],
         "php" | "go" | "ruby" => &[super::rewrites::find],
-        "html" | "xml" | "axaml" | "uxml" | "vue" | "svelte" | "astro" => &[tags::find],
+        "html" | "xml" | "axaml" | "uxml" | "vue" | "svelte" | "astro" => &[tags::find, elements::find],
         _ => &[],
     }
 }

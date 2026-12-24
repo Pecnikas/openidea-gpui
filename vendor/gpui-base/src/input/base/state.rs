@@ -2333,6 +2333,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         None
     }
 
+    /// Whether typing `text` at the lone caret only steps over the closer that follows it.
+    pub fn steps_over(&self, text: &str) -> bool {
+        self.selections.is_single() && self.active_selection().is_empty() && self.skip_over_target(text).is_some()
+    }
+
     pub(super) fn backspace(&mut self, _: &Backspace, window: &mut Window, cx: &mut Context<Self>) {
         // Nothing to delete at the start of the text. Propagate so an ancestor
         // (e.g. a command palette navigating back a level) can act on it.

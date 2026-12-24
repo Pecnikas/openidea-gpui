@@ -44,7 +44,6 @@ fn access_dot(node: Node<'_>) -> Option<usize> {
 
 /// The indent of a line whose first text is the `.` or `?.` at `dot`; `None` where it continues no expression.
 fn chain_indent(language: &str, text: &str, dot: usize, unit: &str) -> Option<String> {
-    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
     if text.len() > MAX {
         return None;
     }
@@ -55,7 +54,7 @@ fn chain_indent(language: &str, text: &str, dot: usize, unit: &str) -> Option<St
     let named = script[after..].starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '$' | '#' | '(' | '['));
     let code = if named { script.to_owned() } else { format!("{}x{}", &script[..after], &script[after..]) };
     let id = ide_core::LanguageId::new(lang);
-    SYNTAX
+    crate::literals::SYNTAX
         .with_parsed(&id, &code, &|| false, |p| {
             let token = p.tree.root_node().descendant_for_byte_range(dot, after)?;
             let access = std::iter::successors(Some(token), |n| n.parent())

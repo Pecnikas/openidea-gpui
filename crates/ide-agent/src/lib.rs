@@ -1315,6 +1315,8 @@ struct Task {
     streamed: Mutex<Streamed>,
     flush_scheduled: AtomicBool,
     stderr: Mutex<VecDeque<String>>,
+    /// Held while the task's state is sent to the views (reentrant: a sink may change the task).
+    emitting: parking_lot::ReentrantMutex<()>,
     /// Saves asked for (see `persist`); the file holds those up to `file.saved`.
     saves_asked: AtomicU64,
     save_scheduled: AtomicBool,
@@ -4715,6 +4717,7 @@ impl Task {
             streamed: Mutex::new(Streamed::default()),
             flush_scheduled: AtomicBool::new(false),
             stderr: Mutex::new(VecDeque::new()),
+            emitting: parking_lot::ReentrantMutex::new(()),
             saves_asked: AtomicU64::new(0),
             save_scheduled: AtomicBool::new(false),
             save_full: AtomicBool::new(false),
@@ -4832,6 +4835,8 @@ impl Task {
     }
 
     fn emit_task(&self) {
+        // Read and sent under one lock: a view keeps the last state it gets, so an older one must not overtake it.
+        let _order = self.emitting.lock();
         let task = self.state.lock().snapshot();
         self.shared.emit(AgentEvent::Task { task: Box::new(task) });
     }

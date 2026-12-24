@@ -111,6 +111,7 @@ fn convert(css: &str, kind: &str, at: usize) -> Vec<Intention> {
             edits: edit(to),
             select: 0..0,
             also: None,
+            copy: None,
         })
         .collect()
 }
@@ -322,6 +323,7 @@ fn shorthand(css: &str, kind: &str, at: usize) -> Option<Intention> {
         values: vec![("shorthand", name.clone())],
         edits: vec![(range, format!("{name}{}{value}{important}", run[0].colon))],
         select: 0..0,
+        copy: None,
     })
 }
 

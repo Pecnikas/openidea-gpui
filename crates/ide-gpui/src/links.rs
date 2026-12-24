@@ -27,6 +27,12 @@ pub enum Link {
         end: usize,
         target: FileTarget,
     },
+    /// A class a JVM logger printed (`loggerlinks`).
+    Class {
+        start: usize,
+        end: usize,
+        name: String,
+    },
     /// Text a plugin made clickable: runs its command.
     Plugin {
         start: usize,
@@ -39,9 +45,10 @@ pub enum Link {
 impl Link {
     pub fn range(&self) -> (usize, usize) {
         match self {
-            Link::Url { start, end, .. } | Link::File { start, end, .. } | Link::Plugin { start, end, .. } => {
-                (*start, *end)
-            }
+            Link::Url { start, end, .. }
+            | Link::File { start, end, .. }
+            | Link::Class { start, end, .. }
+            | Link::Plugin { start, end, .. } => (*start, *end),
         }
     }
 }
@@ -306,6 +313,10 @@ fn join(base: &str, path: &str, windows: bool) -> String {
     let (prefix, full) = match (rooted, prefix) {
         (false, _) => (base_prefix, format!("{base_rest}/{rest}")),
         (true, "") => (base_prefix, rest.to_owned()),
+        // Opening a share signs in to its server: output must not lead to one the project isn't on.
+        (true, share) if share.starts_with("//") && !share.eq_ignore_ascii_case(base_prefix) => {
+            ("", format!("{}/{rest}", &share[1..]))
+        }
         (true, prefix) => (prefix, rest.to_owned()),
     };
     let mut out: Vec<&str> = Vec::new();
@@ -350,9 +361,13 @@ fn is_drive(path: &str) -> bool {
 /// Of `paths`, the files named as `target` ends, the one whose folders `target` names too, else the first. Folders
 /// are compared with `/`, whichever separator the paths and the tool use.
 pub fn best_match(paths: Vec<PathBuf>, target: &str) -> Option<PathBuf> {
-    let suffix = target.replace('\\', "/");
-    let named = paths.iter().position(|p| p.to_string_lossy().replace('\\', "/").ends_with(&suffix));
-    paths.into_iter().nth(named.unwrap_or(0))
+    let target = target.replace('\\', "/");
+    let shared = |p: &PathBuf| {
+        let path = p.to_string_lossy().replace('\\', "/");
+        path.rsplit('/').zip(target.rsplit('/')).take_while(|(a, b)| a == b).count()
+    };
+    // The first of equals: `max_by_key` takes the last.
+    paths.into_iter().rev().max_by_key(shared)
 }
 
 #[cfg(test)]
@@ -364,6 +379,17 @@ mod tests {
             Some(Link::File { target, .. }) => target,
             other => panic!("{text}: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_path_of_another_machine_is_the_file_whose_folders_match_most() {
+        let paths =
+            ["/p/packages/a/src/x.test.ts", "/p/packages/b/src/x.test.ts", "/p/src/x.test.ts"].map(PathBuf::from);
+        let best = |target: &str| best_match(paths.to_vec(), target);
+        assert_eq!(best("/home/runner/app/packages/b/src/x.test.ts").as_ref(), Some(&paths[1]));
+        assert_eq!(best("C:\\agent\\packages\\b\\src\\x.test.ts").as_ref(), Some(&paths[1]));
+        assert_eq!(best("/elsewhere/x.test.ts").as_ref(), Some(&paths[0]), "nothing tells them apart");
+        assert_eq!(best_match(Vec::new(), "x.test.ts"), None);
     }
 
     #[test]
@@ -451,6 +477,13 @@ mod tests {
         assert_eq!(join(r"C:\proj", r"\x.rs", true), r"C:\x.rs");
         assert_eq!(join(r"C:\", "..", true), r"C:\");
         assert_eq!(join(r"\\host\share\p", r"..\..\a.rs", true), r"\\host\share\a.rs");
+        assert_eq!(join(r"\\host\share\p", r"\\HOST\share\a.rs", true), r"\\HOST\share\a.rs");
+    }
+
+    #[test]
+    fn output_does_not_lead_to_a_share_the_project_is_not_on() {
+        assert_eq!(join(r"C:\proj", r"\\evil\share\a.rs", true), r"\evil\share\a.rs");
+        assert_eq!(join(r"\\host\share\p", "//host/other/a.rs", true), r"\host\other\a.rs");
     }
 
     #[test]

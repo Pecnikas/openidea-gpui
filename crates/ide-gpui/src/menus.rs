@@ -106,6 +106,9 @@ actions!(
         SvnMergeFrom,
         SvnRelocate,
         SvnCleanup,
+        SvnIncoming,
+        SvnWorkingCopies,
+        SvnBrowse,
         GitCommitAndPush,
         GitGenerateCommitMessage,
         GitBranches,
@@ -157,6 +160,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             ReformatChangedText,
             RenameSymbol,
             FindReferences,
+            crate::fileusages::FindUsagesInFile,
             GoToDefinition,
             crate::lsp::GotoSourceDefinition,
             crate::lsp::GotoProjectConfig,
@@ -339,6 +343,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.project().is_some(), crate::evcxr::RestartRustConsole, |this, _, cx| crate::evcxr::restart(this, cx));
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
         crate::evcxr::execute_selection(this, cx)
+    });
+    on!(project == Some(true), crate::android::SelectBuildVariant, |this, window, cx| {
+        crate::android::select_variant(this, window, cx)
+    });
+    on!(project == Some(true), crate::javadoc::GenerateJavadoc, |this, window, cx| {
+        crate::javadoc::open(this, window, cx)
+    });
+    on!(project == Some(true), crate::jshell::ShowJshellConsole, |this, window, cx| {
+        crate::jshell::open(this, window, cx)
     });
     on!(true, crate::lspconsole::ViewLspConsole, |this, window, cx| this.open_tool(ToolId::LspConsole, window, cx));
     on!(true, crate::lspconsole::ToggleTrace, |this, _, cx| {
@@ -565,6 +578,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project.is_some(), crate::debug::OpenHeapSnapshot, |this, _, cx| {
         this.debugger().update(cx, |d, cx| d.open_heap_snapshot(cx))
     });
+    on!(project.is_some(), crate::run::ImportTests, |this, window, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.pick_test_report(window, cx))
+    });
     on!(project.is_some(), crate::coverage::ImportCoverageReport, |this, window, cx| {
         this.show_tool(ToolId::Coverage, cx);
         this.coverage().update(cx, |c, cx| c.pick_import(window, cx))
@@ -575,6 +591,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(covered, crate::coverage::ShowCoveringTests, |this, _, cx| crate::coverage::show_covering_tests(this, cx));
     let shown = ws.coverage().read(cx);
+    on!(shown.active().is_some(), crate::coverage::GenerateCoverageReport, |this, _, cx| {
+        let ws = cx.entity().downgrade();
+        this.coverage().update(cx, |c, cx| c.pick_report(ws, cx))
+    });
     on!(shown.active().is_some() && shown.visible(), crate::coverage::HideCoverage, |this, _, cx| {
         this.coverage().update(cx, |c, cx| c.set_visible(false, cx))
     });
@@ -795,6 +815,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnMergeFrom, SVN_MERGE);
     svn!(SvnRelocate, SVN_RELOCATE);
     svn!(SvnCleanup, SVN_CLEANUP);
+    let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
+    on!(copies, SvnIncoming, |this, window, cx| {
+        crate::git::svnview::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
+    });
+    on!(copies, SvnWorkingCopies, |this, window, cx| {
+        crate::git::svnview::open_working_copies(this.git(cx), window, cx);
+    });
+    on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
     on!(true, LocalHistoryShow, |this, _, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
             this.open_local_history(path, cx);
@@ -1028,6 +1056,9 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
         MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
         MenuItem::separator(),
+        MenuItem::action("Generate Javadoc\u{2026}", crate::javadoc::GenerateJavadoc),
+        MenuItem::action("JShell Console", crate::jshell::ShowJshellConsole),
+        MenuItem::separator(),
         MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
         MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
         MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
@@ -1086,6 +1117,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
+        MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
         #[cfg(target_os = "macos")]
         MenuItem::Submenu(Menu {
             name: "Xcode".into(),
@@ -1167,7 +1199,9 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Edit Configuration\u{2026}", EditConfiguration),
         MenuItem::action("Delete Configuration\u{2026}", DeleteConfiguration),
         MenuItem::separator(),
+        MenuItem::action("Import Tests from File\u{2026}", crate::run::ImportTests),
         MenuItem::action("Import Coverage Report\u{2026}", crate::coverage::ImportCoverageReport),
+        MenuItem::action("Generate Coverage Report\u{2026}", crate::coverage::GenerateCoverageReport),
         MenuItem::action("Show Coverage", crate::coverage::ShowCoverage),
         MenuItem::action("Show Covering Tests", crate::coverage::ShowCoveringTests),
         MenuItem::action("Hide Coverage", crate::coverage::HideCoverage),
@@ -1299,6 +1333,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Actions for URL\u{2026}", crate::endpoints::UrlActions),
                 MenuItem::action("Find References", FindReferences),
+                MenuItem::action("Find Usages in File", crate::fileusages::FindUsagesInFile),
                 MenuItem::action("Test", crate::gototest::GotoTest),
                 MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
@@ -1443,6 +1478,10 @@ pub fn menus() -> Vec<Menu> {
                         MenuItem::action("Merge From\u{2026}", SvnMergeFrom),
                         MenuItem::action("Relocate\u{2026}", SvnRelocate),
                         MenuItem::action("Cleanup", SvnCleanup),
+                        MenuItem::separator(),
+                        MenuItem::action("Incoming Changes", SvnIncoming),
+                        MenuItem::action("Working Copies", SvnWorkingCopies),
+                        MenuItem::action("Browse Repository\u{2026}", SvnBrowse),
                     ],
                     disabled: false,
                 }),

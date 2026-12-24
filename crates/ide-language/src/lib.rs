@@ -26,10 +26,10 @@ pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
 pub use syntax::CsharpType;
 pub use syntax::moved;
 pub use syntax::{
-    ActualStub, DeclShape, JavaRecursion, JavaString, JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinDecl,
-    KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes, KotlinVariable, NewParam,
-    kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass, kotlin_fill_arguments,
-    kotlin_introduce_parameter, kotlin_introduce_property, kotlin_literal_type,
+    ActualStub, DeclShape, JavaRecursion, JavaString, JavaStringEdits, JavaToKotlin, KotlinArg, KotlinCall,
+    KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes,
+    KotlinVariable, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass,
+    kotlin_fill_arguments, kotlin_introduce_parameter, kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
@@ -38,20 +38,21 @@ pub use syntax::{
     VariableRole, VariableRoles, VueComponentImport, VueRefAccess, VueRefElement, WebReference, WebReferenceKind,
     merge_impl_traits, merge_kinds, merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
+pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{
     DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
-pub use syntax::{
-    FieldOrder, FieldOrderUse, GoFunction, Intention, IntentionStyle, MethodBody, PhpAlignment, PhpClass, PhpGenerator,
-    PhpProperty, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
-    PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression, StructLayout,
-    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
-};
+pub use syntax::{FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, StructLayout};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
+};
+pub use syntax::{
+    MethodBody, PhpAlignment, PropertyKey, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind,
+    PytestImport, PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
+    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
 };
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
