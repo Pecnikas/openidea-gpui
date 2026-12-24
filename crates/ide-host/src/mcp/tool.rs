@@ -145,7 +145,8 @@ impl Call {
         }
         let (tool, root) = (&self.tool, self.root().display());
         Err(IdeError::unavailable(format!(
-            "{tool} needs the project open in a window: {root} is served in the background."
+            "{tool} needs the project open in a window: {root} is served in the background. \
+             Ask the user to open it in OpenIDEA."
         )))
     }
     pub fn host(&self) -> Arc<Host> {
