@@ -228,7 +228,7 @@ pub fn config(tool: &ExternalTool, macros: &Macros) -> Result<RunConfig, String>
     let dir = macros.expand(tool.working_directory.trim())?;
     let cwd = match (dir.is_empty(), &macros.project) {
         (true, project) => project.clone(),
-        (false, Some(project)) => Some(project.join(dir)),
+        (false, Some(project)) => Some(ide_core::host_path::join(project, dir)),
         (false, None) => Some(PathBuf::from(dir)),
     };
     Ok(RunConfig {

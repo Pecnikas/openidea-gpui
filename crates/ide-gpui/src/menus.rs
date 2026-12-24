@@ -1246,6 +1246,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("New Project\u{2026}", crate::newproject::NewProject),
                 MenuItem::action("New Python Project\u{2026}", crate::newpyproject::NewPythonProject),
                 MenuItem::action("New Cargo Crate\u{2026}", crate::newcrate::NewCargoCrate),
+                MenuItem::action("New Resource Bundle\u{2026}", crate::resbundle::NewResourceBundle),
                 MenuItem::action("New Window", NewWindow),
                 MenuItem::action("New Scratch File\u{2026}", crate::scratch::NewScratchFile),
                 MenuItem::action("Open Folder\u{2026}", OpenFolder),
