@@ -55,6 +55,7 @@ pub enum Sort {
     Modified,
 }
 
+mod flatten;
 mod nesting;
 pub mod panes;
 
@@ -113,6 +114,7 @@ pub mod cmd {
     pub const SVN_MERGE: usize = 73;
     pub const BOOKMARK: usize = 40;
     pub const COMPACT: usize = 41;
+    pub const FLATTEN: usize = 86;
     pub const PREVIEW_TAB: usize = 42;
     pub const GO_GENERATE_FILE: usize = 43;
     pub const GO_GENERATE_PACKAGE: usize = 44;
@@ -179,6 +181,7 @@ struct Options {
     show_root_paths: bool,
     file_details: bool,
     compact: bool,
+    flatten_packages: bool,
     nesting: bool,
     nesting_rules: nesting::Rules,
     /// The plugin and the id of the pane shown instead of the built-in one.
@@ -200,6 +203,7 @@ impl Default for Options {
             show_root_paths: true,
             file_details: false,
             compact: true,
+            flatten_packages: false,
             nesting: false,
             nesting_rules: vec![(".js".into(), ".js.map".into()), (".css".into(), ".css.map".into())],
             pane: None,
@@ -708,6 +712,7 @@ pub struct Tree {
     show_root_paths: bool,
     file_details: bool,
     compact: bool,
+    flatten: bool,
     nesting: bool,
     nested_parents: HashSet<PathBuf>,
     folded_files: HashSet<PathBuf>,
@@ -794,7 +799,7 @@ impl Tree {
                     .filter(|d| this.root.as_ref().is_some_and(|r| d.starts_with(r)))
                     .cloned()
                     .collect();
-                this.load_all(shown, window, cx);
+                this.load_all(shown, cx);
             }
             if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
                 this.sticky = sticky_setting(cx);
@@ -857,6 +862,7 @@ impl Tree {
             show_root_paths: o.show_root_paths,
             file_details: o.file_details,
             compact: o.compact,
+            flatten: o.flatten_packages,
             nesting: o.nesting,
             nesting_rules: o.nesting_rules,
             panes: panes::Panes::new(o.pane),
@@ -1067,18 +1073,18 @@ impl Tree {
         self.rows.iter().filter(|r| r.depth > 0).map(|r| r.name.clone()).collect()
     }
 
-    fn load(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_all(vec![dir], window, cx);
+    fn load(&mut self, dir: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
+        self.load_all(vec![dir], cx);
     }
 
     /// Reads every folder shown again: the changes made while the connection was down were not reported.
-    pub fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.load_all(self.children.keys().cloned().collect(), window, cx);
+    pub fn reload(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.load_all(self.children.keys().cloned().collect(), cx);
         self.load_extras(cx);
     }
 
     /// Reads the folders together and rebuilds the rows once.
-    fn load_all(&mut self, dirs: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn load_all(&mut self, dirs: Vec<PathBuf>, cx: &mut Context<Self>) {
         let tasks: Vec<_> = dirs
             .iter()
             .map(|dir| {
@@ -1086,15 +1092,15 @@ impl Tree {
                 self.backend.call(cx, move |host, w| async move { ops::fs::fs_read_dir(&host, &w, dir).await })
             })
             .collect();
-        cx.spawn_in(window, async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let results = futures::future::join_all(tasks).await;
-            this.update_in(cx, |this, window, cx| {
+            this.update(cx, |this, cx| {
                 for (dir, result) in dirs.into_iter().zip(results) {
                     match result {
                         Ok(entries) => {
                             this.children.insert(dir.clone(), entries);
                             this.mark_unity(&dir, cx);
-                            this.prefetch(&dir, window, cx);
+                            this.prefetch(&dir, cx);
                         }
                         Err(e) => {
                             let message = format!("Cannot read {}: {}", dir.display(), e.message);
@@ -1215,6 +1221,7 @@ impl Tree {
             if let Ok(found) = task.await {
                 this.update(cx, |this, cx| {
                     this.roots = found.roots;
+                    this.read_flat_packages(cx);
                     this.rebuild();
                     cx.notify();
                 })
@@ -1306,7 +1313,11 @@ impl Tree {
 
     /// A compacted chain needs the folders it runs into: below an open folder every folder is read, then only the
     /// single folder a chain continues with.
-    fn prefetch(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    fn prefetch(&mut self, dir: &Path, cx: &mut Context<Self>) {
+        let packages = self.unread_packages(dir);
+        if !packages.is_empty() {
+            self.load_all(packages, cx);
+        }
         if !self.compact {
             return;
         }
@@ -1321,7 +1332,7 @@ impl Tree {
                 .collect()
         };
         if !next.is_empty() {
-            self.load_all(next, window, cx);
+            self.load_all(next, cx);
         }
     }
 
@@ -1464,30 +1475,37 @@ impl Tree {
     /// A row for each entry of `dir` that is shown, in order, without what is below them.
     fn entry_rows(&self, dir: &Path, depth: usize) -> Vec<Row> {
         let mut rows = Vec::new();
-        let mut entries: Vec<&FileEntry> = self.shown(dir).collect();
+        // The packages of a flattened source root have a qualified name.
+        let mut entries: Vec<(&FileEntry, Option<String>)> =
+            self.shown(dir).filter(|e| !self.listed_flat(dir, e)).map(|e| (e, None)).collect();
+        entries.extend(self.flat_packages(dir).into_iter().map(|(name, e)| (e, Some(name))));
         let is_dir = |e: &FileEntry| e.kind == EntryKind::Dir || e.target_kind == Some(EntryKind::Dir);
         let extension = |e: &FileEntry| e.name.rsplit_once('.').map(|(_, x)| x.to_lowercase()).unwrap_or_default();
-        entries.sort_by(|a, b| {
+        entries.sort_by(|(a, a_name), (b, b_name)| {
+            let by_name =
+                || ide_vfs::natural_cmp(a_name.as_ref().unwrap_or(&a.name), b_name.as_ref().unwrap_or(&b.name));
             let first = if self.folders_first { is_dir(b).cmp(&is_dir(a)) } else { std::cmp::Ordering::Equal };
             first.then_with(|| match self.sort {
-                Sort::Name => ide_vfs::natural_cmp(&a.name, &b.name),
-                Sort::Type => extension(a).cmp(&extension(b)).then_with(|| ide_vfs::natural_cmp(&a.name, &b.name)),
+                Sort::Name => by_name(),
+                Sort::Type => extension(a).cmp(&extension(b)).then_with(by_name),
                 Sort::Modified => b.mtime_ms.total_cmp(&a.mtime_ms),
             })
         });
         let order = if self.nesting && !self.panes.is_active() {
-            let names = entries.iter().map(|e| (!is_dir(e)).then_some(e.name.as_str())).collect::<Vec<_>>();
+            let names = entries.iter().map(|(e, _)| (!is_dir(e)).then_some(e.name.as_str())).collect::<Vec<_>>();
             nesting::order(&names, &self.nesting_rules)
         } else {
             (0..entries.len()).map(|i| (i, 0)).collect()
         };
         for (index, indent) in order {
-            let entry = entries[index];
+            let (entry, package) = &entries[index];
+            let entry = *entry;
             let depth = depth + indent;
             let is_dir = is_dir(entry);
             let mut end = entry;
             let mut names = vec![entry.name.clone()];
             while self.compact
+                && package.is_none()
                 && is_dir
                 && entry.kind == EntryKind::Dir
                 && !ends_chain(&self.relative(&end.path))
@@ -1497,7 +1515,11 @@ impl Tree {
                 names.push(next.name.clone());
             }
             let path = end.path.to_path_buf();
-            let name = if names.len() > 1 { chain_label(&names, &self.relative(dir)) } else { entry.name.clone() };
+            let name = match package {
+                Some(package) => package.clone(),
+                None if names.len() > 1 => chain_label(&names, &self.relative(dir)),
+                None => entry.name.clone(),
+            };
             rows.push(Row {
                 path: path.clone(),
                 name,
@@ -1635,7 +1657,7 @@ impl Tree {
                     self.load_libs(cx);
                 }
             } else if self.children.contains_key(&path) {
-                self.prefetch(&path, window, cx);
+                self.prefetch(&path, cx);
             } else {
                 self.load(path, window, cx);
             }
@@ -3096,6 +3118,7 @@ impl Tree {
             MenuRow::item(SHOW_EXCLUDED, "Show Excluded Files").hint(mark(self.show_excluded)),
             MenuRow::item(SHOW_ROOT_PATHS, "Show Root Paths").hint(mark(self.show_root_paths)),
             MenuRow::item(FILE_DETAILS, "File Details").hint(mark(self.file_details)),
+            MenuRow::item(FLATTEN, "Flatten Packages").hint(mark(self.flatten)),
             MenuRow::item(COMPACT, "Compact Middle Packages").hint(mark(self.compact)),
             MenuRow::item(FILE_NESTING, "File Nesting").hint(mark(self.nesting)),
             MenuRow::item(NESTING_RULES, "File Nesting Rules…"),
@@ -3465,6 +3488,7 @@ impl Tree {
             SHOW_ROOT_PATHS => self.show_root_paths = !self.show_root_paths,
             FILE_DETAILS => self.file_details = !self.file_details,
             COMPACT => self.compact = !self.compact,
+            FLATTEN => self.flatten = !self.flatten,
             UNITY_META => self.unity_meta_warnings = !self.unity_meta_warnings,
             FILE_NESTING => {
                 self.nesting = !self.nesting;
@@ -3505,12 +3529,15 @@ impl Tree {
         if command == COMPACT {
             let loaded: Vec<PathBuf> = self.children.keys().cloned().collect();
             for dir in loaded {
-                self.prefetch(&dir, window, cx);
+                self.prefetch(&dir, cx);
             }
+        }
+        if command == FLATTEN {
+            self.read_flat_packages(cx);
         }
         if (AUTOSCROLL..=SORT_MODIFIED).contains(&command)
             || (SHOW_HIDDEN..=FILE_DETAILS).contains(&command)
-            || matches!(command, COMPACT | PREVIEW_TAB | FILE_NESTING | UNITY_META)
+            || matches!(command, COMPACT | FLATTEN | PREVIEW_TAB | FILE_NESTING | UNITY_META)
         {
             self.save_options();
         }
@@ -3531,6 +3558,7 @@ impl Tree {
             show_root_paths: self.show_root_paths,
             file_details: self.file_details,
             compact: self.compact,
+            flatten_packages: self.flatten,
             nesting: self.nesting,
             nesting_rules: self.nesting_rules.clone(),
             pane: self.panes.chosen.clone(),

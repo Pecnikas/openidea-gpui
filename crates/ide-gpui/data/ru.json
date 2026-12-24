@@ -614,6 +614,7 @@
   "Fix ESLint Problems": "Исправить проблемы ESLint",
   "Fix live-templates.json before importing templates.": "Исправьте live-templates.json перед импортом шаблонов.",
   "Fixup": "Fixup",
+  "Flatten Packages": "Показывать пакеты плоским списком",
   "Flutter": "Flutter",
   "Flutter Attach": "Подключить Flutter",
   "Flutter Doctor": "Flutter Doctor",
