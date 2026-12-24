@@ -188,6 +188,8 @@ pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
 pub fn with_go_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Generate\u{2026}")).map_or(v.len(), |i| i + 1);
     v.insert(at, Entry::Item("JSON to Go Struct\u{2026}".into(), Box::new(crate::gojson::JsonToGoStruct), read_only));
+    let playground = Box::new(crate::goplayground::OpenInGoPlayground);
+    v.extend([Entry::Sep, Entry::Item("Open in Go Playground\u{2026}".into(), playground, false)]);
     v
 }
 

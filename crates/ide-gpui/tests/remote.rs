@@ -187,7 +187,7 @@ fn connect(cx: &mut TestAppContext, dir: tempfile::TempDir, host: &str, password
 
 /// The connect dialog of an app started afresh.
 fn connect_dialog(cx: &mut TestAppContext, dir: &tempfile::TempDir, open: impl FnOnce(&mut App)) -> VisualTestContext {
-    ide_gpui::signals::restore_defaults();
+    ide_core::process::restore_interrupts();
     cx.executor().allow_parking();
     cx.update(|cx| {
         gpui_kit::init(cx);

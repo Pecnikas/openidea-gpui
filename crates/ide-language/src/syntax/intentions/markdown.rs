@@ -294,7 +294,14 @@ mod tests {
         thread_local!(static SYNTAX: Syntax = Syntax::new());
         let at = marked.find('¦').expect("a caret");
         let mut text = marked.replacen('¦', "", 1);
-        let found = SYNTAX.with(|s| s.intentions(&LanguageId::new("markdown"), &text, at..at, "  "));
+        let found = SYNTAX.with(|s| {
+            s.intentions(
+                &LanguageId::new("markdown"),
+                &text,
+                at..at,
+                &crate::IntentionStyle { unit: "  ".into(), php_level: None },
+            )
+        });
         let action = found.into_iter().find(|i| i.title == title)?;
         for (range, insert) in action.edits.iter().rev() {
             text.replace_range(range.clone(), insert);

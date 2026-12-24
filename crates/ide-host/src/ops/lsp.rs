@@ -1,4 +1,4 @@
-use super::blocking;
+use super::{Channel, blocking};
 mod nearest;
 
 use crate::Host;
@@ -85,6 +85,11 @@ async fn prepare_actions(
     .await
 }
 
+/// How long the language server may take before the plugins' items are shown without its own.
+const EARLY_COMPLETION: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// `on_early` receives the plugins' items when the language server is slower than they are; the
+/// answer that follows holds them again, merged with the server's.
 #[command(trust = trusted)]
 pub async fn lsp_completion(
     host: &Host,
@@ -93,8 +98,13 @@ pub async fn lsp_completion(
     doc: DocId,
     pos: Pos,
     trigger: Option<String>,
+    on_early: Channel<CompletionList>,
 ) -> IdeResult<CompletionList> {
-    let mut list = completion_answer(host, window, request, doc, pos, trigger).await?;
+    let early = |mut items: Vec<CompletionItem>| {
+        nearest::annotate(host, window, doc, pos.line, &mut items);
+        let _ = on_early.send(CompletionList { is_incomplete: true, items });
+    };
+    let mut list = completion_answer(host, window, request, doc, pos, trigger, early).await?;
     // The relevance order ranks the list client-side; it needs where each candidate is declared,
     // which only the index knows. One lookup for the whole list, not one per candidate.
     nearest::annotate(host, window, doc, pos.line, &mut list.items);
@@ -108,6 +118,7 @@ async fn completion_answer(
     doc: DocId,
     pos: Pos,
     trigger: Option<String>,
+    early: impl Fn(Vec<CompletionItem>) + Send + Sync,
 ) -> IdeResult<CompletionList> {
     let project = host.project(window)?;
     // Typing on in a word whose list only some plugins marked incomplete: ask those plugins
@@ -148,16 +159,37 @@ async fn completion_answer(
 
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
-    let result = lsp.completion(target, pos, trigger.clone(), cancel.clone()).await;
     // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
     let jobs = super::yaml::completion(host, window, doc, pos).await;
+    // Ask the language server and plugin providers (`[[contributes.providers]]`) concurrently. A cold language
+    // server takes seconds; what the plugins already know doesn't wait for it.
+    let (result, answer) = if let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) {
+        let mut server = std::pin::pin!(lsp.completion(target, pos, trigger.clone(), cancel.clone()));
+        let mut plugin = std::pin::pin!(async {
+            let ask = move || plugins.provide_completion_for_editor(&d, pos, trigger.as_deref(), None);
+            plugin_call(ask).await.unwrap_or_default()
+        });
+        let (result, answer) = tokio::select! {
+            result = &mut server => (result, plugin.await),
+            answer = &mut plugin => match tokio::time::timeout(EARLY_COMPLETION, &mut server).await {
+                Ok(result) => (result, answer),
+                Err(_) => {
+                    if !answer.items.is_empty() && !cancel.is_cancelled() {
+                        let items = answer.items.iter().cloned();
+                        let items = items.map(|(plugin, item, data)| plugin_completion(plugin, item, data));
+                        early(jobs.iter().cloned().chain(items).collect());
+                    }
+                    (server.await, answer)
+                }
+            },
+        };
+        (result, Some(answer))
+    } else {
+        (lsp.completion(target, pos, trigger, cancel.clone()).await, None)
+    };
     host.end_request(request);
     let result = with_local_items(result, jobs, &cancel);
-    // Plugin providers (`[[contributes.providers]]`) add theirs.
-    let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) else { return result };
-    let answer = plugin_call(move || plugins.provide_completion_for_editor(&d, pos, trigger.as_deref(), None))
-        .await
-        .unwrap_or_default();
+    let Some(answer) = answer else { return result };
     if answer.items.is_empty() && answer.incomplete.is_empty() {
         return if answer.covered {
             Ok(result.unwrap_or(CompletionList { is_incomplete: true, items: Vec::new() }))
@@ -1912,12 +1944,15 @@ pub async fn lsp_signature_info(
 ) -> IdeResult<MethodSignature> {
     // The signature of the method at `pos`, for Change Signature.
     let project = host.project(window)?;
-    let python = project.documents.language(doc)?.as_str() == "python";
+    let language = project.documents.language(doc)?;
     let cancel = host.begin_request(request);
-    let result = if python {
-        crate::python_signature::signature_info(host, window, doc, pos, cancel).await
-    } else {
-        project.lsp.change_signature_info(doc, pos, cancel).await
+    let result = match language.as_str() {
+        "python" => crate::python_signature::signature_info(host, window, doc, pos, cancel).await,
+        crate::go_signature::LANGUAGE => tokio::select! {
+            _ = cancel.cancelled() => Err(ide_core::IdeError::cancelled()),
+            info = crate::go_signature::signature_info(host, window, doc, pos) => info,
+        },
+        _ => project.lsp.change_signature_info(doc, pos, cancel).await,
     };
     host.end_request(request);
     result
@@ -1939,12 +1974,14 @@ pub async fn lsp_change_signature(
     let project = host.project(window)?;
     let documents = project.documents.clone();
     let version = blocking(move || documents.version(doc)).await?;
-    let python = project.documents.language(doc)?.as_str() == "python";
+    let language = project.documents.language(doc)?;
     let cancel = host.begin_request(request);
-    let result = if python {
-        crate::python_signature::change_signature(host, window, doc, pos, signature, cancel).await
-    } else {
-        project.lsp.change_signature(doc, pos, signature, delegate, confirmation, cancel).await
+    let result = match language.as_str() {
+        "python" => crate::python_signature::change_signature(host, window, doc, pos, signature, cancel).await,
+        crate::go_signature::LANGUAGE => {
+            crate::go_signature::change_signature(host, window, doc, pos, signature, cancel).await
+        }
+        _ => project.lsp.change_signature(doc, pos, signature, delegate, confirmation, cancel).await,
     };
     host.end_request(request);
     let mut changed = result?;

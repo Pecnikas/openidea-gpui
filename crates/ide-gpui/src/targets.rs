@@ -2623,6 +2623,11 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "cs" => {
                 let class = target.path.first()?;
+                let root = file.ancestors().nth(Path::new(rel).components().count());
+                if let Some(config) = root.and_then(|r| crate::run::unity::test_config(r, file, &target.path)) {
+                    let (id, name) = (format!("gutter:{rel}:{}", target.name), format!("Test {}", target.name));
+                    return Some(RunConfig { id, name, ..config });
+                }
                 let filter = match target.kind {
                     Kind::Test => format!("FullyQualifiedName={class}.{}", target.path[1]),
                     _ => format!("FullyQualifiedName~{class}"),
@@ -2779,12 +2784,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_version_probe_uses_the_project_node_before_path() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().unwrap();
         let node = dir.path().join("node");
         std::fs::write(&node, "#!/bin/sh\ntest \"$1\" = --version && echo v22.17.1\n").unwrap();
-        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ide_core::script::make_executable(&node);
         let version = ask_node_version(dir.path(), Some(&node)).unwrap().unwrap();
         assert_eq!(version, "v22.17.1");
         assert_eq!(node_type_stripping(&version), Some(TsRuntime::NodeFlag));
@@ -2914,15 +2917,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_script_built_before_the_node_version_was_known_is_rebuilt_once_it_is() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         let file = dir.path().join("src/a.ts");
         std::fs::write(&file, "").unwrap();
         let node = dir.path().join("node");
         std::fs::write(&node, "#!/bin/sh\ntest \"$1\" = --version && echo v22.17.1\n").unwrap();
-        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ide_core::script::make_executable(&node);
         let early = config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
         assert!(awaits_node_version(&early));
         // The warm-up answers after the configuration was built, before it starts.

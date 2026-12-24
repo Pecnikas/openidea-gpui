@@ -170,14 +170,13 @@ exit 2
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_missing_coverage_tool_is_installed_from_its_balloon_and_the_run_goes_on(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt as _;
     let mut rig = rig_with(cx, &[("main.py", b"print(1)\nprint(2)\n")]);
     rig.trust();
     let bin = rig.project().join("fakebin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python3");
     std::fs::write(&python, FAKE_PYTHON).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&python);
     let config = ide_run::RunConfig {
         id: "main".into(),
         name: "main".into(),

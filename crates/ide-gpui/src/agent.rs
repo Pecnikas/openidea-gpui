@@ -11,6 +11,7 @@ pub mod changes;
 mod compose;
 pub mod composer;
 mod dropin;
+pub mod export;
 mod external;
 mod font;
 pub mod mcp;
@@ -22,6 +23,7 @@ pub mod outline;
 mod pictures;
 pub mod plugins;
 pub mod preview;
+pub mod providers;
 pub mod recovery;
 mod remember;
 pub mod replies;
@@ -32,6 +34,7 @@ pub mod strip;
 pub mod tab;
 mod tasklist;
 pub mod timeline;
+pub mod timing;
 pub mod typed;
 pub mod view;
 
@@ -76,11 +79,13 @@ actions!(
         CompletionDown,
         CompletionAccept,
         CompletionCancel,
+        AcceptSuggestion,
         RecallPrevious,
         RecallNext,
         CycleEffort,
         FocusComposer,
-        AgentSettings
+        AgentSettings,
+        ExportConversation
     ]
 );
 
@@ -158,7 +163,7 @@ pub fn grow(shown: &mut String, have: Option<usize>, from: u32, text: &str) -> O
 /// can't take it.
 pub fn append(entries: &mut [AgentEntry], index: u32, from: u32, text: &str, have: Option<usize>) -> Option<usize> {
     match entries.get_mut(index as usize) {
-        Some(AgentEntry::Agent { text: shown } | AgentEntry::Thought { text: shown, .. }) => {
+        Some(AgentEntry::Agent { text: shown, .. } | AgentEntry::Thought { text: shown, .. }) => {
             grow(shown, have, from, text)
         }
         Some(AgentEntry::Tool { output, .. }) => {
@@ -269,6 +274,8 @@ pub struct AgentPanel {
     pub expanded: HashSet<(String, usize)>,
     /// The UTF-16 length of the streaming message or tool output at (task, entry), as last appended to.
     utf16_len: HashMap<(String, u32), usize>,
+    /// When the last update of each task's conversation came.
+    pub news: HashMap<String, f64>,
     /// Tasks whose conversation is being read, with the events that arrived meanwhile (replayed on top of it).
     loading: HashMap<String, Vec<AgentEvent>>,
     /// How many times the provider list was asked for: an answer to an earlier ask is stale.
@@ -313,6 +320,8 @@ pub struct AgentPanel {
     /// Messages sent from this composer, oldest first, and the one Up / Down recalled.
     pub sent: Vec<String>,
     recall: Option<usize>,
+    /// The suggested message the composer shows in place of its hint.
+    pub suggested: Option<String>,
     /// The `!` command running in each task.
     pub shell: HashMap<String, ide_core::RequestId>,
     /// Answers in progress on open question and form cards, by task and entry.
@@ -368,6 +377,7 @@ pub struct AgentPanel {
     /// Agent Settings, while open in place of the task list: its tab, and the pages read so far.
     pub settings: Option<mcp::SettingsTab>,
     pub agents: Option<agents::AgentsPage>,
+    pub model_providers: Option<providers::ProvidersPage>,
     _agents_search: Option<Subscription>,
     /// Agent Settings › Skills, while it is open.
     pub skills_page: Option<skills::SkillsPage>,
@@ -451,9 +461,7 @@ impl AgentPanel {
                 cx.notify();
             }
         });
-        let composer = cx.new(|cx| {
-            TextareaState::new(window, cx).auto_grow(2, 10).placeholder("Ask the agent, or describe a task\u{2026}")
-        });
+        let composer = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 10).placeholder(compose::HINT));
         let composer_changed = cx.subscribe(&composer, |this: &mut Self, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.composer_changed(cx);
@@ -471,6 +479,9 @@ impl AgentPanel {
             cx.subscribe(&backend.events.clone(), |this: &mut Self, _, event: &BackendEvent, cx| {
                 if let BackendEvent::Ide(ide_core::event::IdeEvent::AutomationsChanged) = event {
                     this.load_automations(cx);
+                }
+                if let BackendEvent::Ide(ide_core::event::IdeEvent::TerminalExited { .. }) = event {
+                    this.terminal_exited(cx);
                 }
                 if let BackendEvent::Ide(ide_core::event::IdeEvent::SettingsChanged { .. }) = event {
                     this.load_display(cx);
@@ -508,6 +519,7 @@ impl AgentPanel {
             expanded: HashSet::new(),
             files_seen: HashMap::new(),
             utf16_len: HashMap::new(),
+            news: HashMap::new(),
             loading: HashMap::new(),
             providers_asked: 0,
             links,
@@ -534,6 +546,7 @@ impl AgentPanel {
             branches: None,
             sent: Vec::new(),
             recall: None,
+            suggested: None,
             shell: HashMap::new(),
             drafts: HashMap::new(),
             message_menu: None,
@@ -567,6 +580,7 @@ impl AgentPanel {
             permission_shown: None,
             settings: None,
             agents: None,
+            model_providers: None,
             _agents_search: None,
             skills_page: None,
             _skills_search: None,
@@ -702,6 +716,7 @@ impl AgentPanel {
         self.entries.clear();
         self.loading.clear();
         self.utf16_len.clear();
+        self.news.clear();
         self.drafts.clear();
         self.expanded.clear();
         self.previews.clear();
@@ -748,6 +763,7 @@ impl AgentPanel {
         }
         self.providers = providers;
         self.restore_new_task(cx);
+        self.load_accounts(cx);
         cx.notify();
     }
 
@@ -760,6 +776,9 @@ impl AgentPanel {
             _ => None,
         };
         let shown_changed = of_task.is_some() && of_task == self.selected;
+        if let Some(task) = of_task.clone() {
+            self.news.insert(task, now_ms());
+        }
         if let Some(buffer) = of_task.and_then(|task| self.loading.get_mut(&task)) {
             buffer.push(event);
             return;
@@ -803,6 +822,7 @@ impl AgentPanel {
                 self.entries.remove(&id);
                 self.loading.remove(&id);
                 self.utf16_len.retain(|(t, _), _| *t != id);
+                self.news.remove(&id);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
                 }
@@ -1079,7 +1099,7 @@ impl AgentPanel {
     /// Reply `index` of the shown task as the conversation draws it: Markdown with its file references made links.
     pub fn reply_markdown(&mut self, index: usize) -> Option<String> {
         let entry = self.selected.as_ref().and_then(|id| self.entries.get(id)?.get(index).cloned())?;
-        let (AgentEntry::Agent { text } | AgentEntry::Message { text, .. }) = entry else { return None };
+        let (AgentEntry::Agent { text, .. } | AgentEntry::Message { text, .. }) = entry else { return None };
         Some(self.linked(&text))
     }
 
@@ -1770,6 +1790,7 @@ impl AgentPanel {
             .border_l_2()
             .border_color(if current { p.accent } else { transparent_black() })
             .when(matched, |d| d.bg(p.feedback_info))
+            .children(self.time_divider(&task, index, cx))
             .child(view)
             .children(self.message_toolbar(index, cx))
             .on_mouse_down(
@@ -1831,7 +1852,7 @@ impl AgentPanel {
                 )
                 .children(turn_summary.map(|s| self.turn_summary(index, s, cx)))
                 .into_any_element(),
-            AgentEntry::Agent { text } | AgentEntry::Message { text, .. } => {
+            AgentEntry::Agent { text, .. } | AgentEntry::Message { text, .. } => {
                 let markdown = self.linked(text);
                 let links = self.links.clone();
                 base.text_color(p.fg)
@@ -1878,11 +1899,16 @@ impl AgentPanel {
                 )
                 .into_any_element()
             }
-            AgentEntry::Tool { compaction: Some(c), status, output, started_ms, ended_ms, .. } => {
-                let took = started_ms.map(|s| ended_ms.unwrap_or(now) - s);
-                base.child(self.compaction_row(index, (*status, c), took, output.as_deref(), expanded, cx))
-                    .into_any_element()
-            }
+            AgentEntry::Tool { compaction: Some(c), status, output, started_ms, ended_ms, .. } => base
+                .child(self.compaction_row(
+                    index,
+                    (*status, c),
+                    (*started_ms, *ended_ms),
+                    output.as_deref(),
+                    expanded,
+                    cx,
+                ))
+                .into_any_element(),
             AgentEntry::Tool { title, kind, status, output, diffs, started_ms, ended_ms, command, .. } => {
                 let (mark, color) = match status {
                     AgentToolStatus::Pending => ("\u{25cb}", p.fg_muted),
@@ -1891,6 +1917,7 @@ impl AgentPanel {
                     AgentToolStatus::Failed => ("\u{2715}", p.danger),
                 };
                 let took = started_ms.map(|s| timeline::elapsed(ended_ms.unwrap_or(now) - s));
+                let times = timing::step_times(*started_ms, *ended_ms);
                 let expanded = expanded != self.display.expand_tool_output;
                 let output = output.as_deref().filter(|o| !o.trim().is_empty()).map(|o| {
                     let cut = o.char_indices().nth(MAX_TOOL_OUTPUT).map_or(o.len(), |(i, _)| i);
@@ -1931,7 +1958,11 @@ impl AgentPanel {
                                 })
                                 .child(crate::icons::icon(timeline::tool_icon(kind), px(14.), cx))
                                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(title.clone()))
-                                .children(took.map(|t| small(t, p.fg_muted)))
+                                .children(took.map(|t| {
+                                    small(t, p.fg_muted)
+                                        .id(("agent-tool-time", index))
+                                        .when_some(times, |d, times| d.tooltip(theme::tooltip(times)))
+                                }))
                                 .child(div().text_color(color).child(mark)),
                         )
                         .children(command.clone().filter(|c| !title.contains(c.as_str())).map(|c| {
@@ -2206,6 +2237,7 @@ impl Render for AgentPanel {
         self.prepare_drafts(window, cx);
         self.focus_pending(window, cx);
         self.tick(cx);
+        self.show_suggestion(window, cx);
         let p = *theme::palette(cx);
         let selected = self.selected.as_deref().and_then(|id| self.task(id)).cloned();
         let provider_name = self
@@ -2442,7 +2474,11 @@ impl Render for AgentPanel {
         let completing = completion.is_some();
         let queue = self.queue_rows(cx);
         let settings = self.settings_row(cx);
-        let context = if self.recalling(cx) { "AgentComposer recalling" } else { "AgentComposer" };
+        let context = match (self.recalling(cx), self.suggestion(cx).is_some()) {
+            (_, true) => "AgentComposer recalling suggesting",
+            (true, _) => "AgentComposer recalling",
+            _ => "AgentComposer",
+        };
         let shell = self.selected.as_ref().is_some_and(|t| self.shell.contains_key(t));
         let statusline = self.statusline_row(cx);
         let open_file = self.open_file_chip(cx);
@@ -2455,6 +2491,7 @@ impl Render for AgentPanel {
             .on_action(cx.listener(|this, _: &CompletionDown, _, cx| this.move_completion(true, cx)))
             .on_action(cx.listener(|this, _: &CompletionAccept, window, cx| this.accept_completion(None, window, cx)))
             .on_action(cx.listener(|this, _: &CompletionCancel, _, cx| this.cancel_completion(cx)))
+            .on_action(cx.listener(|this, _: &AcceptSuggestion, window, cx| this.accept_suggestion(window, cx)))
             .on_action(cx.listener(|this, _: &RecallPrevious, window, cx| this.recall(true, window, cx)))
             .on_action(cx.listener(|this, _: &RecallNext, window, cx| this.recall(false, window, cx)))
             .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))
@@ -2655,10 +2692,10 @@ mod tests {
         assert_eq!(grown("Hé 👋", 2, " 👋 there").as_deref(), Some("Hé 👋 there"), "a copy read mid-stream");
         assert_eq!(grown("Hé 👋 there", 2, " 👋").as_deref(), Some("Hé 👋 there"), "already holds it");
         assert_eq!(grown("H", 2, "x"), None, "a gap: read again");
-        let mut entries = vec![AgentEntry::Agent { text: "Hel".into() }];
+        let mut entries = vec![AgentEntry::Agent { text: "Hel".into(), sent_ms: None }];
         assert_eq!(append(&mut entries, 0, 3, "lo", None), Some(5));
         assert_eq!(append(&mut entries, 0, 5, "👋", Some(5)), Some(7), "a known length is trusted");
-        assert_eq!(entries[0], AgentEntry::Agent { text: "Hello👋".into() });
+        assert_eq!(entries[0], AgentEntry::Agent { text: "Hello👋".into(), sent_ms: None });
         assert_eq!(append(&mut entries, 1, 0, "x", None), None);
     }
 }

@@ -1321,12 +1321,11 @@ fn before_launch_steps_run_in_order_in_their_own_tabs_and_a_failing_one_stops_th
 #[cfg(unix)] // runs the sh `mvnw`
 #[gpui_kit::test]
 fn a_maven_step_runs_the_wrapper_of_its_project_and_the_build_step_waits_for_the_build(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt;
     let mut rig = rig(cx);
     rig.trust();
     let wrapper = rig.project().join("mvnw");
     std::fs::write(&wrapper, "#!/bin/sh\necho \"$@\" > mvn.out\n").unwrap();
-    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&wrapper);
     let mut main = sh("main", "true");
     main.extras.before_launch =
         vec![ide_run::BeforeLaunchTask { kind: "maven".into(), target: "-q verify".into(), project_dir: None }];

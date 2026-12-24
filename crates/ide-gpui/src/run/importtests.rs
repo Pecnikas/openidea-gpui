@@ -128,6 +128,7 @@ impl Run {
             sanitizers: (san_feed, san_panel, san_sub),
             show_sanitizers: false,
             console: Console::default(),
+            unity: None,
         });
         self.active = self.tabs.len() - 1;
         self.trace_at = None;

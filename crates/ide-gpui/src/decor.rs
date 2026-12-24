@@ -58,6 +58,11 @@ pub enum MarkKind {
     Plugin(Arc<crate::plugins::markers::PluginMark>),
     /// A colour of the line, with the declaration of the variable that gives it.
     Color(Hsla, Option<(PathBuf, Pos)>),
+    /// The checkbox of a Cargo feature, `package/feature`.
+    Feature {
+        name: String,
+        on: bool,
+    },
 }
 
 #[derive(Clone, Debug)]
@@ -82,6 +87,7 @@ pub struct Marks {
     recursive: RefCell<Vec<Mark>>,
     colors: RefCell<Vec<Mark>>,
     plugins: RefCell<Vec<Mark>>,
+    features: RefCell<Vec<Mark>>,
     /// Where the stub markers' counterpart was looked for: a change there refreshes them.
     stub_candidates: RefCell<Vec<PathBuf>>,
     /// The answer of `most_per_row`; cleared whenever a list changes.
@@ -144,6 +150,7 @@ impl Marks {
         Self::in_rows(&self.recursive, &rows, &mut f);
         Self::in_rows(&self.colors, &rows, &mut f);
         Self::in_rows(&self.plugins, &rows, &mut f);
+        Self::in_rows(&self.features, &rows, &mut f);
     }
 
     /// The most icons any row holds.
@@ -160,6 +167,7 @@ impl Marks {
                 &self.recursive,
                 &self.colors,
                 &self.plugins,
+                &self.features,
             ] {
                 for m in list.borrow().iter() {
                     *rows.entry(m.row as usize).or_default() += 1;
@@ -202,6 +210,19 @@ impl Marks {
         marks.iter().filter_map(of).collect()
     }
 
+    pub fn set_features(&self, marks: Vec<Mark>) {
+        self.most.take();
+        *self.features.borrow_mut() = marks;
+    }
+
+    /// The Cargo feature on `row` and whether it is on.
+    pub fn feature_at(&self, row: u32) -> Option<(String, bool)> {
+        self.features.borrow().iter().find(|m| m.row == row).and_then(|m| match &m.kind {
+            MarkKind::Feature { name, on } => Some((name.clone(), *on)),
+            _ => None,
+        })
+    }
+
     fn shift(&self, e: RowEdit) {
         self.most.take();
         for list in [
@@ -214,6 +235,7 @@ impl Marks {
             &self.recursive,
             &self.colors,
             &self.plugins,
+            &self.features,
         ] {
             list.borrow_mut().retain_mut(|m| {
                 let (row, kept) = outline::map_row(m.row, e);
@@ -468,6 +490,7 @@ pub fn open(view: &mut DocView, cx: &mut Context<DocView>) {
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::open(view, cx);
     crate::cppcode::open(view, cx);
+    crate::cargofeatures::refresh(view, cx);
 }
 
 pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
@@ -509,6 +532,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             crate::lens::reconfigured(view, cx);
             endpoints_later(view, Duration::ZERO, cx);
             colors_later(view, Duration::ZERO, cx);
+            crate::cargofeatures::refresh(view, cx);
             cx.notify();
         }
         _ => {}
@@ -534,7 +558,9 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::edited(view, cx);
+    view.fields = None;
     crate::cppcode::edited(view, cx);
+    crate::cargofeatures::refresh(view, cx);
 }
 
 fn rel_of(view: &DocView) -> String {
@@ -1595,6 +1621,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
                 _ => view.intel.clone().update(cx, |i, cx| i.pick("Related targets", places, cx)),
             }
         }
+        MarkKind::Feature { name, .. } => crate::cargofeatures::toggle(view, name, cx),
         MarkKind::Color(_, None) => {}
         MarkKind::Color(_, Some((path, at))) => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),
         MarkKind::Stub { path, at, .. } => view.intel.clone().update(cx, |i, cx| i.open(path, Some(at), cx)),

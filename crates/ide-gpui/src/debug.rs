@@ -13,6 +13,7 @@ use crate::dbgdata::{self, Frame, Saved};
 use crate::exprfield::{ExprEvent, ExprField};
 use crate::goroutines;
 use crate::icons;
+use crate::javadebug::Module;
 use crate::launch;
 use crate::links::Link;
 use crate::lsp::Intel;
@@ -36,6 +37,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod coroutines;
 mod dotnettests;
@@ -333,8 +335,8 @@ struct Session {
     stop_tests: Option<dotnettests::StopTests>,
     /// The folder a Rust Single File session compiled into: removed with the session.
     rundir: Option<crate::runtypes::RunDir>,
-    /// The Java module whose jdtls built the program: HotSwap compiles it again.
-    module: Option<String>,
+    /// The Java module the program was built from: HotSwap compiles it again.
+    module: Option<Module>,
     /// Answers that arrive for a stop or frame the user has moved on from are dropped.
     epoch: u64,
     /// Stops so far; the goroutines' wait reasons are those of stop `waits.0`.
@@ -440,8 +442,8 @@ pub struct Missing {
 }
 
 enum Started {
-    /// The session, the Java module jdtls built, and CodeLLDB when a Rust program fell back to lldb-dap without it.
-    Session(DebugSessionId, Option<String>, Option<Box<ide_tools::ToolInfo>>),
+    /// The session, the Java module it debugs, and CodeLLDB when a Rust program fell back to lldb-dap without it.
+    Session(DebugSessionId, Option<Module>, Option<Box<ide_tools::ToolInfo>>),
     Missing(Box<ide_tools::ToolInfo>),
 }
 
@@ -1706,6 +1708,24 @@ impl Debugger {
 
     // --- control ----------------------------------------------------------------------------
 
+    /// Lets the program go on with `call` once the debugger has every change of the breakpoints: one that was just
+    /// removed must not stop it again.
+    fn go_on<Fut>(
+        &self,
+        call: impl FnOnce(Arc<ide_host::Host>, Arc<str>) -> Fut + Send + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        Fut: Future<Output = IdeResult<()>> + Send + 'static,
+    {
+        let (sent, all_sent) = futures::channel::oneshot::channel();
+        self.breakpoints.update(cx, |b, cx| b.when_flushed(move |_, _| _ = sent.send(()), cx));
+        cx.spawn(async move |this, cx| {
+            all_sent.await.ok();
+            this.update(cx, |this, cx| this.report(this.backend.call_trusted(cx, call), cx)).ok();
+        })
+        .detach();
+    }
+
     fn report(&self, task: Task<IdeResult<()>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
@@ -1750,19 +1770,13 @@ impl Debugger {
 
     pub fn step(&mut self, kind: StepKind, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped().filter(|_| self.can_move()) {
-            let task = self
-                .backend
-                .call_trusted(cx, move |host, _| async move { ops::debug::debug_step(&host, id, thread, kind).await });
-            self.report(task, cx);
+            self.go_on(move |host, _| async move { ops::debug::debug_step(&host, id, thread, kind).await }, cx);
         }
     }
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped().filter(|_| self.can_move()) {
-            let task = self
-                .backend
-                .call_trusted(cx, move |host, _| async move { ops::debug::debug_resume(&host, id, thread).await });
-            self.report(task, cx);
+            self.go_on(move |host, _| async move { ops::debug::debug_resume(&host, id, thread).await }, cx);
         }
     }
 
@@ -1876,10 +1890,10 @@ impl Debugger {
         else {
             return;
         };
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_run_to(&host, id, thread, path, line, force).await
-        });
-        self.report(task, cx);
+        self.go_on(
+            move |host, _| async move { ops::debug::debug_run_to(&host, id, thread, path, line, force).await },
+            cx,
+        );
     }
 
     /// What the active session can do in place of what the host says, for tests of sessions without an adapter.
@@ -1949,10 +1963,7 @@ impl Debugger {
     }
 
     fn step_in_target(&mut self, id: DebugSessionId, thread: i64, target: i64, cx: &mut Context<Self>) {
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_step_in_target(&host, id, thread, target).await
-        });
-        self.report(task, cx);
+        self.go_on(move |host, _| async move { ops::debug::debug_step_in_target(&host, id, thread, target).await }, cx);
     }
 
     /// Watches the variable at `path` of the tree: the adapter says how it can be watched (`dataBreakpointInfo` in the
@@ -2214,10 +2225,10 @@ impl Debugger {
     /// Step Over / Into Instruction.
     pub fn step_instruction(&mut self, kind: StepKind, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped() {
-            let task = self.backend.call_trusted(cx, move |host, _| async move {
-                ops::debug::debug_step_instruction(&host, id, thread, kind).await
-            });
-            self.report(task, cx);
+            self.go_on(
+                move |host, _| async move { ops::debug::debug_step_instruction(&host, id, thread, kind).await },
+                cx,
+            );
         }
     }
 
@@ -2422,7 +2433,7 @@ impl Debugger {
 
     /// HotSwap (`reloadChangedClasses`): compiles the modules of the sessions that can reload classes, then reloads them.
     pub fn reload_changed_classes(&mut self, cx: &mut Context<Self>) {
-        let sessions: Vec<(DebugSessionId, String)> = self
+        let sessions: Vec<(DebugSessionId, Module)> = self
             .sessions
             .iter()
             .filter(|s| ops::debug::debug_capabilities(&self.backend.host, s.id).is_ok_and(|c| c.hot_code_replace))
@@ -2438,12 +2449,32 @@ impl Debugger {
         let configs: std::collections::HashMap<DebugSessionId, String> =
             self.sessions.iter().filter_map(|s| Some((s.id, s.config.as_ref()?.id.clone()))).collect();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut built = std::collections::BTreeSet::new();
+            // One build per module: the way its launch built it, or the jdtls workspace java-debug follows.
+            let mut built = std::collections::BTreeMap::new();
             for (_, module) in &sessions {
-                if !built.insert(module.clone()) {
+                if built.contains_key(module) {
                     continue;
                 }
-                match ops::java::java_build_workspace(&host, &w, PathBuf::from(module), None).await? {
+                let (status, outputs) = if module.own_build {
+                    let info = ops::java::java_resolve_launch(
+                        &host,
+                        &w,
+                        PathBuf::from(&module.dir),
+                        module.test,
+                        ide_run::BuildPolicy::Make,
+                        ide_core::RequestId::next(),
+                        false,
+                        ops::Channel::new(|_: ide_build::compile::BuildEvent| {}),
+                    )
+                    .await?;
+                    let files = (!info.written_classes.is_empty()).then_some(info.written_classes);
+                    (info.build.unwrap_or(JavaBuildStatus::Failed), (Some(info.output_dirs), files))
+                } else {
+                    let dir = PathBuf::from(&module.dir);
+                    (ops::java::java_build_workspace(&host, &w, dir, None).await?, (None, None))
+                };
+                built.insert(module.clone(), outputs);
+                match status {
                     JavaBuildStatus::Succeeded => {}
                     JavaBuildStatus::Cancelled => {
                         return Ok((Level::Info, "Hot Swap cancelled".to_owned(), Vec::new()));
@@ -2459,8 +2490,9 @@ impl Debugger {
             }
             let (mut changed, mut errors) = (std::collections::BTreeSet::new(), Vec::new());
             let mut events = Vec::new();
-            for (id, _) in sessions {
-                let result = ops::debug::debug_redefine_classes(&host, id).await;
+            for (id, module) in sessions {
+                let (dirs, files) = built.get(&module).cloned().unwrap_or_default();
+                let result = ops::debug::debug_redefine_classes(&host, id, dirs, files).await;
                 events.extend(redefined(id, configs.get(&id), &result));
                 match result {
                     Ok(r) => {
@@ -3119,7 +3151,11 @@ impl Debugger {
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
-            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module), None))
+            Ok(Started::Session(
+                ops::debug::debug_start(&host, &w, launch).await?,
+                Some(Module { dir: module, ..Default::default() }),
+                None,
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -3589,6 +3625,10 @@ impl LineDecorationProvider for Gutter {
                 return put(&mut out, m.row as usize, icon, color);
             }
             let (icon, color) = match m.kind {
+                crate::decor::MarkKind::Feature { on: true, .. } => {
+                    (crate::icons::GUTTER_CHECKBOX_ON, theme::palette(cx).fg_icon)
+                }
+                crate::decor::MarkKind::Feature { .. } => (crate::icons::GUTTER_CHECKBOX, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Color(color, _) => (crate::icons::GUTTER_COLOR, color),
                 crate::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
                 crate::decor::MarkKind::Implemented(_) => {
