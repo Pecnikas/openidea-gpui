@@ -323,6 +323,24 @@ mod tests {
     }
 
     #[test]
+    fn the_runs_of_line_formats_cover_the_text() {
+        let formats: [(Split, &str); 4] = [
+            (crate::linehl::go_mod, "module a.b/c\n\nrequire (\n\ta.b/d v1.2.3 // indirect\n)\n"),
+            (crate::linehl::textproto, "# c\npet {\n  name: \"é\" kind: DOG\n}\n"),
+            (crate::linehl::asciidoc, "= Title\n\n* a *b* `c` é\n\n----\nx\n----\n"),
+            (crate::linehl::gherkin, "@a\nFeature: b\n  Scenario: c\n    Given \"d\" is <e>\n      | f | g |\n"),
+        ];
+        for (split, text) in formats {
+            let (masked, actions, tokens) = split(text);
+            assert_eq!(masked.len(), text.len());
+            assert!(tokens.iter().any(|(_, name)| !name.is_empty()));
+            let runs = overlay(vec![(0..text.len(), "")], &actions, &tokens, &(0..text.len()));
+            assert_eq!((runs[0].0.start, runs.last().unwrap().0.end), (0, text.len()));
+            assert!(runs.windows(2).all(|w| w[0].0.end == w[1].0.start), "{text:?}: {runs:?}");
+        }
+    }
+
+    #[test]
     fn typing_outside_the_delimiters_keeps_the_yaml_tree() {
         let before = "a: {{ .Values.x }}\nb: 1\n";
         let typed = "a: {{ .Values.x }}\nb: 12\n";

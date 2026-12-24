@@ -33,7 +33,9 @@ fn lines(text: &str, mut line: impl FnMut(&str, usize, &mut Out)) -> Parts {
         start += whole.len();
     }
     let masked = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
-    (masked, std::iter::once(0..text.len()).collect(), out.tokens)
+    // The text between the tokens keeps the style of plain text.
+    let regions = out.tokens.iter().map(|(range, _)| range.clone()).collect();
+    (masked, regions, out.tokens)
 }
 
 fn is_word(c: char) -> bool {
@@ -609,7 +611,7 @@ mod tests {
     fn styles(split: fn(&str) -> Parts, text: &str) -> Vec<String> {
         let (masked, regions, tokens) = split(text);
         assert_eq!(masked.len(), text.len());
-        assert_eq!(regions, std::slice::from_ref(&(0..text.len())));
+        assert!(regions.iter().eq(tokens.iter().map(|(range, _)| range)), "the rest is plain text");
         let mut last = 0;
         for (range, _) in &tokens {
             assert!(range.start >= last, "in order: {tokens:?}");
