@@ -6,6 +6,7 @@
 pub mod agent_secrets;
 pub mod android_env;
 pub mod automations;
+mod build_problems;
 pub mod catalogue;
 pub mod coalesce;
 pub mod daemon;
