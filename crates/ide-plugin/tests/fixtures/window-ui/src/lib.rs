@@ -174,6 +174,13 @@ impl Plugin for WindowUi {
                 }
                 show("saved".into())
             }
+            "open-link" => {
+                let url = arg.unwrap_or_default();
+                if url.ends_with("/other") {
+                    return Ok(Some("unhandled".into()));
+                }
+                show(format!("link {url}"))
+            }
             "commits" => {
                 let subjects: Vec<_> = call.git_action_commits().into_iter().map(|c| c.subject).collect();
                 show(subjects.join("+"))

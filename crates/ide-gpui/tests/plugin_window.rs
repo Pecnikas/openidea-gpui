@@ -2001,3 +2001,31 @@ fn a_declared_status_item_shows_only_while_its_condition_holds(cx: &mut TestAppC
         assert_eq!(shown, wanted, "{file}");
     }
 }
+
+#[gpui_kit::test]
+fn a_clicked_link_opens_in_the_plugin_that_takes_it_and_else_in_the_browser(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[]);
+    let ws = rig.ws.downgrade();
+    let open = |rig: &mut Rig, url: &str| {
+        rig.cx.update(|_, cx| ide_gpui::plugins::links::open(url, Some(&ws), cx));
+    };
+    open(&mut rig, "https://team.chat.example/room/1");
+    expect(&mut rig, "link https://team.chat.example/room/1");
+    assert_eq!(rig.cx.opened_url(), None);
+
+    open(&mut rig, "https://chat.example/room/1");
+    assert_eq!(rig.cx.opened_url().as_deref(), Some("https://chat.example/room/1"), "not one of its hosts");
+    let declined = "https://team.chat.example/other";
+    open(&mut rig, declined);
+    rig.until("the browser", |cx| cx.opened_url().as_deref() == Some(declined));
+
+    // Without the permission every link goes to the browser.
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_capability(PLUGIN, "url.handle:*.chat.example", false).unwrap();
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_plugins(cx)));
+    rig.cx.run_until_parked();
+    let url = "https://team.chat.example/room/2";
+    open(&mut rig, url);
+    rig.until("the browser", |cx| cx.opened_url().as_deref() == Some(url));
+}

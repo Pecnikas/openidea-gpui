@@ -204,6 +204,14 @@ name = "connection"
 label = "Connection passwords"
 
 [[contributes.commands]]
+id = "open-link"
+title = "Open a Link"
+
+[[contributes.urlHandlers]]
+hosts = ["*.chat.example"]
+command = "open-link"
+
+[[contributes.commands]]
 id = "look"
 title = "Look"
 

@@ -2939,7 +2939,7 @@ fn open_link_with(
     cx: &mut App,
 ) {
     let target = match link {
-        Link::Url { url, .. } => return cx.open_url(&url),
+        Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();

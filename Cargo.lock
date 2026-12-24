@@ -6200,6 +6200,7 @@ dependencies = [
  "tree-sitter",
  "unicode-segmentation",
  "unicode-width",
+ "url",
 ]
 
 [[package]]

@@ -34,6 +34,8 @@ struct Scope {
     names: BTreeMap<String, String>,
     /// The capabilities each running plugin declares.
     capabilities: BTreeMap<String, Vec<String>>,
+    /// The hosts each plugin may open links of.
+    links: BTreeMap<String, Vec<String>>,
     titles: BTreeMap<(String, String), (String, Option<String>)>,
 }
 
@@ -65,6 +67,15 @@ pub fn set(window: &Arc<str>, snapshot: &PluginsSnapshot, cx: &mut App) {
             .iter()
             .filter(running)
             .map(|p| (p.id.clone(), p.capabilities.iter().map(|c| c.id.clone()).collect()))
+            .collect(),
+        links: snapshot
+            .plugins
+            .iter()
+            .filter(running)
+            .map(|p| {
+                let granted = p.capabilities.iter().filter(|c| c.granted);
+                (p.id.clone(), granted.filter_map(|c| c.id.strip_prefix("url.handle:")).map(str::to_owned).collect())
+            })
             .collect(),
         titles,
     };
@@ -185,6 +196,12 @@ pub fn declares(point: &str, window: &Arc<str>, cx: &App) -> bool {
 /// Whether `plugin` runs in the project of `window`.
 pub fn runs(plugin: &str, window: &Arc<str>, cx: &App) -> bool {
     scope(window, cx).is_some_and(|s| s.capabilities.contains_key(plugin))
+}
+
+/// Whether the user lets `plugin` open links of `host`.
+pub fn opens_host(plugin: &str, host: &str, window: &Arc<str>, cx: &App) -> bool {
+    let hosts = scope(window, cx).and_then(|s| s.links.get(plugin));
+    hosts.is_some_and(|hosts| hosts.iter().any(|h| ide_extension::host_matches(h, host)))
 }
 
 pub fn plugin_name(plugin: &str, cx: &App) -> String {

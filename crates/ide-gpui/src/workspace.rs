@@ -584,6 +584,7 @@ impl Workspace {
         crate::theme::attach(window, cx);
         crate::gfx::set_drawables(window);
         crate::plugins::report_ui(&backend, cx);
+        crate::plugins::links::install(cx);
         cx.observe_global::<theme::Palette>(|this, cx| crate::plugins::report_ui(&this.backend, cx)).detach();
         let intel = cx.new(|cx| Intel::new(&backend, cx));
         let breakpoints = cx.new(|_| Breakpoints::new(backend.clone()));
@@ -3636,6 +3637,10 @@ impl Workspace {
                 let pos = line
                     .map(|l| ide_core::Pos { line: l.saturating_sub(1), col: column.unwrap_or(1).saturating_sub(1) });
                 self.open_file(path.clone(), pos, window, cx);
+            }
+            E::OpenUrl(url) => {
+                let (url, me) = (url.clone(), cx.weak_entity());
+                cx.defer(move |cx| crate::plugins::links::open(&url, Some(&me), cx))
             }
             E::Attention { task, title, reason, shown } => {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
