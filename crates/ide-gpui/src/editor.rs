@@ -4462,6 +4462,8 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
+                } else if this.state.read(cx).code_action_menu_state().open {
+                    // Enter takes the action selected in the list: the kit's own handler does that.
                 } else if crate::smartkeys::enter(this, w, cx)
                     || crate::doccomment::enter(this, w, cx)
                     || crate::goblocks::enter(this, w, cx)
