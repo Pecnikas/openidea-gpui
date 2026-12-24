@@ -75,6 +75,8 @@ specta-typescript.workspace = true
 bytes = "1"
 flate2.workspace = true
 http-body-util = "0.1"
+# The type and size of plugin screenshots.
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
 tokio = { workspace = true, features = ["io-std", "net", "signal"] }

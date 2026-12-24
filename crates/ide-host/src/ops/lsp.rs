@@ -447,42 +447,62 @@ pub async fn lsp_inline_completion(
 ) -> IdeResult<Vec<InlineCompletionItem>> {
     let lsp = host.project(window)?.lsp.clone();
     let cancel = host.begin_request(request);
+    // Plugins are asked alongside the servers; cancelled (cooperatively) when the
+    // editor cancels the request, or when they are late and the servers have some.
+    let plugins = plugin_providers(host, window, doc, ProviderKind::InlineCompletion).map(|(plugins, d)| {
+        let token = cancel.child_token();
+        let asked = token.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            let offered = plugins.offers_inline_completion(&d.language);
+            (offered, plugins.provide_inline_completion(&d, pos, &asked))
+        });
+        (answer, token)
+    });
     let result = lsp.inline_completion(doc, pos, automatic, cancel.clone()).await;
-    // Plugins: cancelled (cooperatively) when the editor cancels the request.
-    let plugin = match plugin_providers(host, window, doc, ProviderKind::InlineCompletion) {
-        Some((plugins, d)) if !matches!(&result, Ok(items) if !items.is_empty()) => {
-            let cancel = cancel.clone();
-            plugin_call(move || {
-                let offered = plugins.offers_inline_completion(&d.language);
-                (offered, plugins.provide_inline_completion(&d, pos, &cancel).map(|(_, s)| s))
-            })
-            .await
+    let plugin = match plugins {
+        Some((answer, token)) if matches!(&result, Ok(items) if !items.is_empty()) => {
+            let late = tokio::time::timeout(INLINE_PLUGIN_GRACE, answer).await;
+            if late.is_err() {
+                token.cancel();
+            }
+            late.ok().and_then(Result::ok)
         }
-        _ => None,
+        Some((answer, _)) => answer.await.ok(),
+        None => None,
     };
     host.end_request(request);
     inline_items(result, plugin)
 }
 
-/// The plugin's suggestion, else the servers'. When a plugin offers ghost text
-/// for the document, "no server supports inline completion" is not returned:
-/// the editor would stop asking while typing for 30 s, and a plugin that had
-/// nothing this time (cancelled by the next keystroke) may have some next time.
+/// How long plugins' ghost text may take after the servers answered with some.
+const INLINE_PLUGIN_GRACE: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The servers' variants, then the plugins' (in provider order) without the
+/// ones already listed. When a plugin offers ghost text for the document, "no
+/// server supports inline completion" is not returned: the editor would stop
+/// asking while typing for 30 s, and a plugin that had nothing this time
+/// (cancelled by the next keystroke) may have some next time.
 fn inline_items(
     servers: IdeResult<Vec<InlineCompletionItem>>,
-    plugin: Option<(bool, Option<ide_plugin::InlineSuggestion>)>,
+    plugin: Option<(bool, Vec<(String, ide_plugin::InlineSuggestion)>)>,
 ) -> IdeResult<Vec<InlineCompletionItem>> {
-    match plugin {
-        Some((_, Some(s))) => Ok(vec![InlineCompletionItem {
-            insert_text: s.insert_text,
-            range: s.replace,
-            filter_text: None,
-            command: None,
-            server: PLUGIN_SERVER,
-        }]),
-        Some((true, None)) => provider_server(servers),
-        _ => servers,
+    let Some((offered, suggestions)) = plugin else { return servers };
+    if suggestions.is_empty() {
+        return if offered { provider_server(servers) } else { servers };
     }
+    let mut items = servers.unwrap_or_default();
+    for (_, s) in suggestions {
+        if !items.iter().any(|i| i.insert_text == s.insert_text && i.range == s.replace) {
+            items.push(InlineCompletionItem {
+                insert_text: s.insert_text,
+                range: s.replace,
+                filter_text: None,
+                command: None,
+                server: PLUGIN_SERVER,
+            });
+        }
+    }
+    Ok(items)
 }
 
 #[command(trust = trusted)]
@@ -893,6 +913,25 @@ pub async fn plugin_line_markers(host: &Host, window: &str, doc: DocId) -> IdeRe
     Ok(crate::plugins::LineMarkers { markers, late })
 }
 
+/// Optional plugin label and tooltip. The editor shows the normal title while this runs.
+#[command(trust = trusted)]
+pub async fn plugin_editor_tab_title(
+    host: &Host,
+    window: &str,
+    path: std::path::PathBuf,
+) -> IdeResult<Option<ide_plugin::EditorTabPresentation>> {
+    let project = host.project(window)?;
+    let Some(plugins) = crate::plugins::editor_plugin_host() else { return Ok(None) };
+    let root = project.root.clone();
+    let invocation = ide_plugin::Invocation {
+        workspace_root: Some(root.clone()),
+        client: Some(window.to_owned()),
+        ..Default::default()
+    };
+    let cancel = ide_core::CancellationToken::new();
+    Ok(plugin_call(move || plugins.provide_editor_tab_title(&root, &path, invocation, &cancel)).await.flatten())
+}
+
 /// The languages whose plugin line markers a save of `path` can change: those a plugin declares for
 /// `line-markers` along with the file's language (`"*"` for every language). Does not load plugin
 /// code. By path, not document: closing a tab saves it and then closes its document.
@@ -1087,7 +1126,7 @@ pub async fn lsp_implementations(
     if let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Implementation) {
         let count = positions.len();
         let found = plugin_call(move || {
-            positions.into_iter().map(|pos| plugins.language_implementation(&d, pos)).collect::<Vec<_>>()
+            positions.into_iter().map(|pos| plugins.language_implementation_markers(&d, pos)).collect::<Vec<_>>()
         })
         .await
         .unwrap_or_default();
@@ -3318,12 +3357,37 @@ mod tests {
         use super::*;
         let none = || Err(ide_core::IdeError::unavailable("No server supports inline completion"));
         // Nothing this time (cancelled by the next keystroke): an empty answer, not "unavailable".
-        assert!(inline_items(none(), Some((true, None))).unwrap().is_empty());
+        assert!(inline_items(none(), Some((true, Vec::new()))).unwrap().is_empty());
         // No plugin for this language: the servers' answer as it is.
-        assert!(inline_items(none(), Some((false, None))).is_err());
+        assert!(inline_items(none(), Some((false, Vec::new()))).is_err());
         assert!(inline_items(none(), None).is_err());
-        let s = ide_plugin::InlineSuggestion { insert_text: "a + b".into(), replace: None };
-        assert_eq!(inline_items(none(), Some((true, Some(s)))).unwrap()[0].insert_text, "a + b");
+        let s = |plugin: &str, text: &str| {
+            (plugin.to_owned(), ide_plugin::InlineSuggestion { insert_text: text.into(), replace: None })
+        };
+        let texts = |items: IdeResult<Vec<InlineCompletionItem>>| {
+            items.unwrap().into_iter().map(|i| (i.insert_text, i.server == PLUGIN_SERVER)).collect::<Vec<_>>()
+        };
+        assert_eq!(texts(inline_items(none(), Some((true, vec![s("p", "a + b")])))), [("a + b".into(), true)]);
+
+        let server = |text: &str| InlineCompletionItem {
+            insert_text: text.into(),
+            range: None,
+            filter_text: None,
+            command: None,
+            server: ServerId(1),
+        };
+        let servers = || Ok(vec![server("x"), server("y")]);
+        // The servers' variants first, then each plugin's, without repeats.
+        assert_eq!(
+            texts(inline_items(servers(), Some((true, vec![s("p", "y"), s("p", "z"), s("q", "z"), s("q", "w")])))),
+            [("x".into(), false), ("y".into(), false), ("z".into(), true), ("w".into(), true)]
+        );
+        // Plugins with nothing (or late): the servers' variants unchanged.
+        assert_eq!(
+            texts(inline_items(servers(), Some((true, Vec::new())))),
+            [("x".into(), false), ("y".into(), false)]
+        );
+        assert_eq!(texts(inline_items(servers(), None)), [("x".into(), false), ("y".into(), false)]);
     }
 
     #[test]
@@ -4294,6 +4358,7 @@ ide_command::domain!(
     plugin_gutter_actions,
     plugin_line_marker_languages,
     plugin_line_markers,
+    plugin_editor_tab_title,
     prepare_workspace_edit,
     redo_workspace_edit,
     undo_workspace_edit,

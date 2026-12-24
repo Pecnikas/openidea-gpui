@@ -235,7 +235,10 @@ impl DatabasePanel {
             if windows && matches!(i, 4 | 5) {
                 continue;
             }
-            body = body.child(div().mt_1().child(label)).child(Input::new(&form.fields[i]).small().disabled(form.busy));
+            let field = div().debug_selector(move || format!("db-field-{i}"));
+            body = body
+                .child(div().mt_1().child(label))
+                .child(field.child(Input::new(&form.fields[i]).small().disabled(form.busy)));
         }
         let tls = match form.draft.ssl {
             DbSslMode::VerifyFull => "Verify identity",
@@ -244,25 +247,31 @@ impl DatabasePanel {
             DbSslMode::Prefer => "Prefer",
             DbSslMode::VerifyCa => "Verify CA",
         };
-        body.child(div().mt_2().child(
-            Button::new("db-tls").small().label(format!("TLS · {tls}  ↻")).disabled(form.busy).on_click(cx.listener(
-                |this, _, _, cx| {
-                    if let Some(f) = this.form.as_mut() {
-                        f.draft.ssl = match f.draft.ssl {
-                            DbSslMode::VerifyFull => DbSslMode::VerifyCa,
-                            DbSslMode::VerifyCa => DbSslMode::Require,
-                            DbSslMode::Require => DbSslMode::Disable,
-                            _ => DbSslMode::VerifyFull,
-                        };
-                        f.status = None;
-                        cx.notify()
-                    }
-                },
-            )),
-        ))
+        body.child(
+            div().mt_2().child(
+                Button::new("db-tls")
+                    .debug_selector(|| "db-tls".into())
+                    .small()
+                    .label(format!("TLS · {tls}  ↻"))
+                    .disabled(form.busy)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(f) = this.form.as_mut() {
+                            f.draft.ssl = match f.draft.ssl {
+                                DbSslMode::VerifyFull => DbSslMode::VerifyCa,
+                                DbSslMode::VerifyCa => DbSslMode::Require,
+                                DbSslMode::Require => DbSslMode::Disable,
+                                _ => DbSslMode::VerifyFull,
+                            };
+                            f.status = None;
+                            cx.notify()
+                        }
+                    })),
+            ),
+        )
         .child(
             div().my_1().child(
                 Button::new("db-store")
+                    .debug_selector(|| "db-store".into())
                     .small()
                     .ghost()
                     .disabled(form.busy)
@@ -289,6 +298,7 @@ impl DatabasePanel {
                 )
                 .child(
                     Button::new("db-save")
+                        .debug_selector(|| "db-save".into())
                         .small()
                         .primary()
                         .disabled(form.busy)

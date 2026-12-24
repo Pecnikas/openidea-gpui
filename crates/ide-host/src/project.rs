@@ -156,6 +156,8 @@ pub struct Project {
     pub(crate) vcs_status_flight: Arc<VcsStatusFlight>,
     /// Coalesces overlapping `sdk_project_libraries` streams for this project.
     pub(crate) libraries_flight: Arc<LibrariesFlight>,
+    /// Keeps `ide_sdk::libraries` watcher-backed caches active while `watcher` is healthy.
+    pub(crate) _library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>>,
     /// A LightEdit window's loose files ([`Host::open_light`]): global settings only,
     /// nothing indexed, no language servers, repositories or project services.
     pub light: bool,
@@ -693,11 +695,13 @@ impl Host {
         let run_configs_flight: Arc<RunConfigsFlight> = Arc::default();
         let vcs_status_flight: Arc<VcsStatusFlight> = Arc::default();
         let libraries_flight: Arc<LibrariesFlight> = Arc::default();
+        let library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>> = Arc::default();
         let watcher = {
             let files_events_active = files_events_active.clone();
             let run_configs_flight = run_configs_flight.clone();
             let vcs_status_flight = vcs_status_flight.clone();
             let libraries_flight = libraries_flight.clone();
+            let library_watch = library_watch.clone();
             let window = window.to_owned();
             let kotlin_bridge = kotlin_bridge.clone();
             let phpstan = phpstan.clone();
@@ -732,7 +736,19 @@ impl Host {
                 sink.clone(),
                 Box::new(move |batch| {
                     let changed: Vec<PathBuf> = batch.created.iter().chain(&batch.modified).cloned().collect();
-                    if !changed.is_empty() || !batch.removed.is_empty() || !batch.vcs.is_empty() {
+                    ide_sdk::libraries::invalidate_watched_paths(
+                        &root,
+                        &batch.created,
+                        &batch.modified,
+                        &batch.removed,
+                        !batch.ignore_rules.is_empty() || !batch.excluded_dirs.is_empty(),
+                    );
+                    if !changed.is_empty()
+                        || !batch.removed.is_empty()
+                        || !batch.vcs.is_empty()
+                        || !batch.ignore_rules.is_empty()
+                        || !batch.excluded_dirs.is_empty()
+                    {
                         run_configs_flight.invalidate();
                         vcs_status_flight.invalidate();
                         libraries_flight.invalidate();
@@ -779,6 +795,18 @@ impl Host {
                         documents.redetect_languages();
                     }
                     record_external_changes(&history, &changed, &batch.removed);
+                    if trusted.load(Ordering::Acquire) {
+                        // An ignored folder that appears is reported as created too.
+                        let changed = changed.iter().filter(|p| !batch.ignored.contains(p)).cloned().collect();
+                        let excludes = |settings: &ide_core::settings::Settings| {
+                            let roots = with_external(&detected_roots.read(), &external_roots.read());
+                            let mut globs = exclude_globs(&root, settings, &roots, &member_excludes.read());
+                            globs.extend(internal_excludes.iter().cloned());
+                            globs
+                        };
+                        let (runtime, remote) = (&runtime, remote.clone());
+                        upload_external(runtime, remote, &settings, root.clone(), excludes, changed, sink.clone());
+                    }
                     if trusted.load(Ordering::Acquire) && !batch.removed.is_empty() {
                         delete_deployed(
                             &runtime,
@@ -985,6 +1013,8 @@ impl Host {
                             body: Some(msg),
                         });
                         notify_watch_exhausted.store(true, Ordering::Relaxed);
+                        *library_watch.lock() = None;
+                        libraries_flight.invalidate();
                     }
                 }),
             )?
@@ -1008,6 +1038,9 @@ impl Host {
                 body: Some(reason),
             });
             notify_watch_exhausted.store(true, Ordering::Relaxed);
+        }
+        if watcher.polling().is_none() && watcher.unwatched_reason().is_none() {
+            *library_watch.lock() = Some(ide_sdk::libraries::watch_library_root(&root));
         }
 
         // Scratch files live outside the project; watch them too so the
@@ -1160,6 +1193,7 @@ impl Host {
             run_configs_flight,
             vcs_status_flight,
             libraries_flight,
+            _library_watch: library_watch,
             files_events_active,
             light: false,
         });
@@ -1633,6 +1667,7 @@ impl Host {
             run_configs_flight: Arc::default(),
             vcs_status_flight: Arc::default(),
             libraries_flight: Arc::default(),
+            _library_watch: Arc::default(),
             files_events_active: Arc::new(AtomicBool::new(false)),
             light: true,
             root: dir,
@@ -2880,16 +2915,15 @@ fn nested_member_globs(root: &Path, members: &BTreeMap<PathBuf, Vec<String>>) ->
     out
 }
 
-/// The member roots of an explicit workspace container (empty for a plain
-/// project): how the editor and the language servers resolve a file's own
+/// The member roots of a workspace container, or the projects attached to `root`
+/// (empty for a plain project): how the editor and the language servers resolve a file's own
 /// project in a project window group. Also the roots the plugin surface may
 /// reach into — see `plugins::api`.
 pub(crate) fn workspace_member_roots(root: &Path) -> Vec<PathBuf> {
     ide_workspace::workspace::Workspace::load(root)
         .ok()
         .flatten()
-        .filter(|w| w.is_container(root))
-        .map(|w| w.projects)
+        .map(|w| w.projects.into_iter().filter(|p| p != root).collect())
         .unwrap_or_default()
 }
 
@@ -3919,6 +3953,7 @@ impl DocumentObserver for DeployObserver {
         if !self.trusted.load(Ordering::Acquire) {
             return;
         }
+        self.remote.note_saved(path);
         let (remote, settings, root, sink, path) =
             (self.remote.clone(), self.settings.clone(), self.root.clone(), self.sink.clone(), path.to_path_buf());
         self.runtime.spawn(async move {
@@ -3927,6 +3962,43 @@ impl DocumentObserver for DeployObserver {
             }
         });
     }
+}
+
+/// Automatic upload set to Always: files other programs changed below the project.
+fn upload_external(
+    runtime: &tokio::runtime::Handle,
+    remote: Arc<ide_remote::RemoteService>,
+    settings: &SettingsStore,
+    root: PathBuf,
+    excludes: impl FnOnce(&ide_core::settings::Settings) -> Vec<String>,
+    mut changed: Vec<PathBuf>,
+    sink: SharedSink,
+) {
+    let settings = settings.effective();
+    if changed.is_empty() || !ide_remote::RemoteService::uploads_external(&settings) {
+        return;
+    }
+    let excludes = excludes(&settings);
+    runtime.spawn(async move {
+        let expanded = tokio::task::spawn_blocking(move || {
+            // A folder moved into the project can arrive without events for its files.
+            let dirs: Vec<PathBuf> = changed.extract_if(.., |path| path.is_dir()).collect();
+            if !dirs.is_empty() {
+                let files = Mutex::new(Vec::new());
+                for dir in &dirs {
+                    ide_vfs::walk_files_below(&root, dir, &excludes, |path| files.lock().push(path.to_path_buf()));
+                }
+                changed.append(&mut files.into_inner());
+            }
+            (root, changed)
+        })
+        .await;
+        let Ok((root, changed)) = expanded else { return };
+        if let Some(result) = remote.on_external(&settings, &root, &changed).await {
+            let first = changed.first().cloned().unwrap_or_default();
+            notify_transfer(&sink, "Upload", &first, result);
+        }
+    });
 }
 
 fn delete_deployed(

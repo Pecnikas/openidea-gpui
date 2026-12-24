@@ -2006,7 +2006,8 @@ mod tests {
         // `log stream` prints its header and an earlier copy of the app (pid 40); once the app
         // was launched, its start (pid 42), the end of the earlier copy (the install closed it)
         // and `$EXIT_LINE`. The crashed app's report (and one of another pid) show up in the
-        // reports folder.
+        // reports folder; it is newer than the launch, which file times that advance in steps of some
+        // milliseconds do not show at once.
         stub(
             "xcrun",
             "case \"$2\" in\n\
@@ -2020,7 +2021,8 @@ mod tests {
              launch) touch \"$HOME/launched\"; echo 'Fatal error: Index out of range' >&2\n\
              [ -z \"$REPORT\" ] || {\n\
              printf '{}\\n{\\n  \"pid\" : 4200,\\n}' > \"$HOME/Library/Logs/DiagnosticReports/Other.ips\"\n\
-             printf '{}\\n{\\n  \"pid\" : 42,\\n}' > \"$HOME/Library/Logs/DiagnosticReports/$REPORT\"; }\n\
+             report=\"$HOME/Library/Logs/DiagnosticReports/$REPORT\"\n\
+             until [ \"$report\" -nt \"$HOME/launched\" ]; do printf '{}\\n{\\n  \"pid\" : 42,\\n}' > \"$report\"; done; }\n\
              exit \"$SIMCTL_STATUS\" ;;\n\
              esac\n",
         );

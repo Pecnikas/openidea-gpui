@@ -769,7 +769,16 @@ impl Workspace {
     }
 
     pub fn set_http_env(&mut self, env: Option<String>, cx: &mut Context<Self>) {
+        if self.http.env == env {
+            return;
+        }
         self.http.env = env.clone();
+        if let Some(plugins) = self.backend().plugins() {
+            plugins.set_http_environment(&self.backend().window, env.as_deref());
+        }
+        let path = self.http_file(cx).map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let change = ide_plugin::HttpEnvironmentChangedEvent { path, environment: env.clone() };
+        self.post_plugin_event(ide_plugin::WorkbenchEvent::HttpEnvironmentChanged(change), cx);
         if let Some(view) = self.editors().read(cx).extra(TAB_KEY)
             && let Ok(view) = view.downcast::<ResponseView>()
         {
