@@ -129,7 +129,9 @@ fn tab_accepts_the_suggested_next_message(cx: &mut TestAppContext) {
     // Typed text hides it, and Tab then leaves the text alone.
     a.type_keys("x");
     assert!(a.read(|p, cx| p.suggestion(cx).is_none()));
-    a.cx().simulate_keystrokes("backspace tab");
+    a.cx().simulate_keystrokes("backspace");
+    rig::refresh(a.cx());
+    a.cx().simulate_keystrokes("tab");
     assert_eq!(a.composer_text(), "echo the tests");
     a.turn_typed("the suggested turn");
     assert_eq!(a.replies().last().unwrap(), "You said: the tests");
@@ -264,7 +266,7 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
         p.selected
             .as_ref()
             .and_then(|id| p.entries.get(id))
-            .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::Agent { text } if text.contains("tick 10"))))
+            .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::Agent { text, .. } if text.contains("tick 10"))))
     });
     let scroller = a.read(|p, _| p.scroller().clone());
     rig::refresh(a.cx());
@@ -282,7 +284,7 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
         entries.map_or(0, |e| {
             e.iter()
                 .map(|e| match e {
-                    AgentEntry::Agent { text } => text.matches("tick").count(),
+                    AgentEntry::Agent { text, .. } => text.matches("tick").count(),
                     _ => 0,
                 })
                 .sum::<usize>()
@@ -1017,7 +1019,7 @@ fn questions_and_forms_are_answered_in_the_conversation(cx: &mut TestAppContext)
 }
 
 fn reply_index(a: &AgentRig, text: &str) -> usize {
-    a.entries().iter().position(|e| matches!(e, AgentEntry::Agent { text: t } if t.contains(text))).unwrap()
+    a.entries().iter().position(|e| matches!(e, AgentEntry::Agent { text: t, .. } if t.contains(text))).unwrap()
 }
 
 fn user_texts(a: &AgentRig) -> Vec<String> {
@@ -1123,6 +1125,29 @@ fn the_working_row_meters_limits_and_background_tasks_show_what_the_agent_does(c
     let first = seconds(&a).unwrap();
     a.wait("more seconds", |p| p.working_text().is_some_and(|t| t.ends_with("2s") || t.ends_with("3s")));
     assert!(seconds(&a).unwrap() > first);
+    // Quiet for a minute, it says when the last news came; the next one takes that away.
+    a.update(|p, _, _| {
+        let long_ago = p.news[&task] - 90_000.;
+        p.news.insert(task.clone(), long_ago);
+        for entry in p.entries.get_mut(&task).unwrap().iter_mut().rev() {
+            match entry {
+                AgentEntry::User { .. } => break,
+                AgentEntry::Agent { sent_ms, .. } => *sent_ms = Some(long_ago),
+                _ => {}
+            }
+        }
+    });
+    assert!(a.read(|p, _| p.working_text()).unwrap().ends_with("\u{b7} Updated 1m ago"));
+    // A step long after the one before it has the time between them.
+    let last = a.entries().len() - 1;
+    a.update(|p, _, cx| {
+        let entries = p.entries.get_mut(&task).unwrap();
+        let Some(AgentEntry::Agent { sent_ms, .. }) = entries.last_mut() else { panic!("{entries:?}") };
+        *sent_ms = sent_ms.map(|ms| ms + 3_600_000.);
+        cx.notify();
+    });
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), &format!("agent-time-{last}")));
     release();
     a.settled("the slow turn");
     assert_eq!(a.read(|p, _| p.working_text()), None);
@@ -1990,6 +2015,7 @@ fn a_claude_card_shows_the_account_its_sessions_use(cx: &mut TestAppContext) {
     a.cx().simulate_input("claude");
     rig::refresh(a.cx());
     click(a.cx(), "agent-agents-configure-claude");
+    click(a.cx(), "agent-agents-details-reset");
     click(a.cx(), "agent-agents-details-command");
     a.cx().simulate_input(&fake.display().to_string());
     click(a.cx(), "agent-agents-details-apply");
@@ -3164,7 +3190,7 @@ fn a_running_task_forks_up_to_a_finished_turn(cx: &mut TestAppContext) {
     a.send("stream 12");
     a.wait("the running turn", |p| {
         let entries = p.selected.as_ref().and_then(|id| p.entries.get(id));
-        entries.is_some_and(|e| matches!(e.last(), Some(AgentEntry::Agent { text }) if text.contains("tick")))
+        entries.is_some_and(|e| matches!(e.last(), Some(AgentEntry::Agent { text, .. }) if text.contains("tick")))
     });
     let running = a.entries().len() - 1;
     let offers = |a: &AgentRig, i: usize| {

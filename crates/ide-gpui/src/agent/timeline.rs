@@ -188,7 +188,9 @@ pub fn searchable(entry: &AgentEntry) -> Vec<&str> {
         AgentEntry::User { text, attachments, .. } => {
             std::iter::once(text.as_str()).chain(attachments.iter().map(String::as_str)).collect()
         }
-        AgentEntry::Agent { text } | AgentEntry::Message { text, .. } | AgentEntry::Thought { text, .. } => vec![text],
+        AgentEntry::Agent { text, .. } | AgentEntry::Message { text, .. } | AgentEntry::Thought { text, .. } => {
+            vec![text]
+        }
         AgentEntry::Tool { title, output, command, .. } => {
             [Some(title.as_str()), command.as_deref(), output.as_deref()].into_iter().flatten().collect()
         }
@@ -314,9 +316,9 @@ mod tests {
     #[test]
     fn finds_entries_ignoring_case() {
         let entries = vec![
-            AgentEntry::Agent { text: "Hello World".into() },
+            AgentEntry::Agent { text: "Hello World".into(), sent_ms: None },
             AgentEntry::Error { message: "nothing".into(), warning: false },
-            AgentEntry::Agent { text: "world peace".into() },
+            AgentEntry::Agent { text: "world peace".into(), sent_ms: None },
         ];
         assert_eq!(find_matches(&entries, "WORLD"), [0, 2]);
         assert!(find_matches(&entries, "  ").is_empty());

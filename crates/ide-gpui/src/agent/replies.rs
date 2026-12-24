@@ -43,7 +43,7 @@ pub fn reply_turns(entries: &[AgentEntry]) -> HashMap<usize, ReplyTurn> {
                     }
                 }
             }
-            AgentEntry::Agent { text } if !text.trim().is_empty() => {
+            AgentEntry::Agent { text, .. } if !text.trim().is_empty() => {
                 let Some(c) = current else { continue };
                 if let Some(at) = previous.take() {
                     out.remove(&at);
@@ -163,7 +163,7 @@ impl AgentPanel {
         let Some(entries) = self.entries.get(&task.id) else { return (Vec::new(), false) };
         let archived = task.status == AgentStatus::Archived;
         match entries.get(index) {
-            Some(AgentEntry::Agent { text }) if !text.trim().is_empty() => {
+            Some(AgentEntry::Agent { text, .. }) if !text.trim().is_empty() => {
                 let mut out = vec![MessageAction::Copy];
                 if !archived {
                     out.push(MessageAction::Quote);
@@ -203,7 +203,7 @@ impl AgentPanel {
         let Some(entries) = self.entries.get(&task).cloned() else { return };
         let Some(entry) = entries.get(index).cloned() else { return };
         let text = match &entry {
-            AgentEntry::Agent { text } | AgentEntry::User { text, .. } => text.clone(),
+            AgentEntry::Agent { text, .. } | AgentEntry::User { text, .. } => text.clone(),
             _ => return,
         };
         match action {
@@ -346,6 +346,11 @@ impl AgentPanel {
         }
         let p = *theme::palette(cx);
         let copied = self.copied == Some(index);
+        let time = self
+            .selected
+            .as_ref()
+            .and_then(|task| self.entries.get(task))
+            .and_then(|e| super::timing::message_time(e, index, super::now_ms(), &jiff::tz::TimeZone::system()));
         Some(
             div()
                 .absolute()
@@ -362,6 +367,16 @@ impl AgentPanel {
                 .invisible()
                 .group_hover("agent-row", |s| s.visible())
                 .when(copied, |d| d.visible())
+                .items_center()
+                .children(time.map(|time| {
+                    let selector = format!("agent-message-time-{index}");
+                    div()
+                        .debug_selector(move || selector)
+                        .px_1()
+                        .text_size(metrics::fs_small())
+                        .text_color(p.fg_muted)
+                        .child(time)
+                }))
                 .children(actions.into_iter().map(|action| {
                     let selector = format!("agent-{}-{index}", action.id());
                     let (icon, tip) = match action {
@@ -446,7 +461,7 @@ mod tests {
     }
 
     fn agent(text: &str) -> AgentEntry {
-        AgentEntry::Agent { text: text.into() }
+        AgentEntry::Agent { text: text.into(), sent_ms: None }
     }
 
     #[test]
