@@ -50,8 +50,8 @@ impl<'a> Reader<'a> {
         let rest = &self.text[self.at..];
         let len = if rest.starts_with("//") {
             rest.find('\n').unwrap_or(rest.len())
-        } else if rest.starts_with("/*") {
-            rest[2..].find("*/")? + 4
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            comment.find("*/")? + 4
         } else {
             return None;
         };

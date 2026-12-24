@@ -172,10 +172,12 @@ fn is_item(line: &str) -> bool {
     rest.is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))
 }
 
+type Edits = Vec<(Range<usize>, String)>;
+
 impl Syntax {
     /// The edits that bring the tables of contents of a Markdown `text` up to date, or insert one at `caret` when it
     /// has none; and whether it had one. `None` when it has no heading to list.
-    pub fn markdown_toc(&self, text: &str, caret: usize) -> Option<(Vec<(Range<usize>, String)>, bool)> {
+    pub fn markdown_toc(&self, text: &str, caret: usize) -> Option<(Edits, bool)> {
         let grammar = self.grammar(&LanguageId::new("markdown"))?;
         if text.len() > MAX_TEXT || !text.is_char_boundary(caret) {
             return None;
