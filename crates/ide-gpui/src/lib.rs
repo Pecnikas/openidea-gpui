@@ -29,6 +29,7 @@ pub mod coverage;
 pub mod cppcode;
 pub mod cppgen;
 pub mod cpptests;
+pub mod cron;
 pub mod cssactions;
 pub mod ctxmenu;
 pub mod ctxpop;

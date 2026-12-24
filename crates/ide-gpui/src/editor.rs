@@ -439,7 +439,8 @@ impl DocView {
             state.update(cx, |state, cx| state.set_readonly(true, cx));
         }
         let python = language == "python";
-        let hints = Hints::new();
+        let mut hints = Hints::new();
+        hints.cron = matches!(&*language, "java" | "kotlin");
         let provider = (!plain).then(|| {
             Provider::new(cx.weak_entity(), info.id, python, backend.clone(), intel.clone(), debugger.clone())
         });
