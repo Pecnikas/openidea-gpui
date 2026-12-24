@@ -37,7 +37,7 @@ fn a_layout_is_previewed_beside_its_file(cx: &mut TestAppContext) {
     rig.cx.dispatch_action(ShowAndroidPreview);
     assert_eq!(groups(&rig), 2);
     let ws = rig.ws.clone();
-    let shown = rig.ws.read_with(&rig.cx, |w, cx| preview::current(w, cx)).expect("the preview");
+    let shown = rig.ws.read_with(&rig.cx, preview::current).expect("the preview");
     let p = shown.clone();
     rig.until("the status", move |cx| p.read_with(cx, |p, _| p.stage() != Stage::Checking));
     rig.cx.update(|window, _| window.refresh());
