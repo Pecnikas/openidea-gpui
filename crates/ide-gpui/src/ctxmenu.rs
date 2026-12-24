@@ -323,6 +323,25 @@ pub fn shortcut(window: &Window, action: &dyn Action, focus: Option<&FocusHandle
     Some(binding.keystrokes().iter().map(|k| keystroke_label(k.inner())).collect::<Vec<_>>().join(" "))
 }
 
+/// The keys of `action` wherever it is bound, for a label drawn without a window.
+pub fn keys(action: &dyn Action, cx: &App) -> Option<String> {
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let mut bindings = keymap.bindings_for_action(action);
+    let first = bindings.next()?;
+    // Off macOS `cmd` is the Windows/Super key: another binding is the one people use.
+    let meta = |b: &KeyBinding| b.keystrokes().iter().any(|k| k.modifiers().platform);
+    let binding =
+        if cfg!(target_os = "macos") || !meta(first) { first } else { bindings.find(|b| !meta(b)).unwrap_or(first) };
+    Some(binding.keystrokes().iter().map(|k| keystroke_label(k.inner())).collect::<Vec<_>>().join(" "))
+}
+
+/// A button's tooltip: its name and the keys of `action`.
+pub fn tip(label: &str, action: &dyn Action, cx: &App) -> String {
+    let label = crate::locale::text(label);
+    keys(action, cx).map_or_else(|| label.to_string(), |keys| format!("{label} ({keys})"))
+}
+
 fn rows(entries: Vec<Entry>, window: &Window, focus: &FocusHandle, actions: &mut Vec<Box<dyn Action>>) -> Vec<Row> {
     entries
         .into_iter()

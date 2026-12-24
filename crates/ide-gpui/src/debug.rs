@@ -8,6 +8,7 @@
 use crate::backend::{Backend, BackendEvent};
 use crate::bpdialog::BreakpointsDialog;
 use crate::breakpoints::{Breakpoints, InlineWatch, Verified};
+use crate::ctxmenu::tip;
 use crate::ctxpop::{self, Row};
 use crate::dbgdata::{self, Frame, Saved};
 use crate::exprfield::{ExprEvent, ExprField};
@@ -4002,7 +4003,7 @@ impl DebugPanel {
         &self,
         id: &'static str,
         icon: &'static str,
-        tip: &'static str,
+        tip: impl Into<SharedString>,
         on: bool,
         pressed: bool,
         tint: Option<Hsla>,
@@ -4027,7 +4028,7 @@ impl DebugPanel {
                         .on_click(cx.listener(move |_, _, _, cx| debugger.update(cx, |d, cx| f(d, cx))))
                 })
                 .when(!on, |d| d.opacity(0.4))
-                .tooltip(theme::tooltip(tip.to_owned()))
+                .tooltip(theme::tooltip(tip))
                 .child(icons::icon_tinted(icon, px(16.), tint, cx)),
         )
     }
@@ -4537,9 +4538,16 @@ impl Render for DebugPanel {
             .py_0p5()
             .border_b_1()
             .border_color(theme.border)
-            .child(
-                self.tool("dbg-rerun", "rerun", "Rerun (\u{2318}R)", can_rerun, false, None, cx, |d, cx| d.rerun(cx)),
-            )
+            .child(self.tool(
+                "dbg-rerun",
+                "rerun",
+                tip("Rerun", &RerunDebug, cx),
+                can_rerun,
+                false,
+                None,
+                cx,
+                |d, cx| d.rerun(cx),
+            ))
             .when(self.debugger.read(cx).current().is_some_and(|s| s.flutter_ready), |d| {
                 d.child(self.tool("dbg-flutter-reload", "refresh", "Hot Reload", true, false, None, cx, |d, cx| {
                     d.flutter_restart(false, false, cx)
@@ -4555,28 +4563,56 @@ impl Render for DebugPanel {
                     |d, cx| d.flutter_restart(true, false, cx),
                 ))
             })
-            .child(
-                self.tool("dbg-stop", "stop", "Stop (\u{2318}F2)", can_stop, false, Some(p.danger), cx, |d, cx| {
-                    d.stop(cx)
-                }),
-            )
+            .child(self.tool(
+                "dbg-stop",
+                "stop",
+                tip("Stop", &StopDebug, cx),
+                can_stop,
+                false,
+                Some(p.danger),
+                cx,
+                |d, cx| d.stop(cx),
+            ))
             .child(sep())
-            .child(self.tool("dbg-resume", "resume", "Resume (F9)", movable, false, None, cx, |d, cx| d.resume(cx)))
+            .child(self.tool("dbg-resume", "resume", tip("Resume", &Resume, cx), movable, false, None, cx, |d, cx| {
+                d.resume(cx)
+            }))
             .child(self.tool("dbg-pause", "pause", "Pause", running, false, None, cx, |d, cx| d.pause(cx)))
-            .child(self.tool("dbg-over", "step-over", "Step Over (F8)", movable, false, None, cx, |d, cx| {
-                d.step(StepKind::Over, cx)
-            }))
-            .child(self.tool("dbg-into", "step-into", "Step Into (F7)", movable, false, None, cx, |d, cx| {
-                d.step(StepKind::Into, cx)
-            }))
-            .child(self.tool("dbg-out", "step-out", "Step Out (\u{21e7}F8)", movable, false, None, cx, |d, cx| {
-                d.step(StepKind::Out, cx)
-            }))
+            .child(self.tool(
+                "dbg-over",
+                "step-over",
+                tip("Step Over", &StepOver, cx),
+                movable,
+                false,
+                None,
+                cx,
+                |d, cx| d.step(StepKind::Over, cx),
+            ))
+            .child(self.tool(
+                "dbg-into",
+                "step-into",
+                tip("Step Into", &StepInto, cx),
+                movable,
+                false,
+                None,
+                cx,
+                |d, cx| d.step(StepKind::Into, cx),
+            ))
+            .child(self.tool(
+                "dbg-out",
+                "step-out",
+                tip("Step Out", &StepOut, cx),
+                movable,
+                false,
+                None,
+                cx,
+                |d, cx| d.step(StepKind::Out, cx),
+            ))
             .child(sep())
             .child(self.tool(
                 "dbg-view-bps",
                 "view-breakpoints",
-                "View Breakpoints (\u{21e7}\u{2318}F8)",
+                tip("View Breakpoints", &ViewBreakpoints, cx),
                 true,
                 self.tab == DebugTab::Breakpoints,
                 None,
@@ -4596,7 +4632,7 @@ impl Render for DebugPanel {
             .child(self.tool(
                 "dbg-to",
                 "run-to-cursor",
-                "Run to Cursor (\u{2325}F9)",
+                tip("Run to Cursor", &RunToCursor, cx),
                 stopped,
                 false,
                 None,
@@ -4606,7 +4642,7 @@ impl Render for DebugPanel {
             .child(self.tool(
                 "dbg-point",
                 "show-execution-point",
-                "Show Execution Point (\u{2325}F10)",
+                tip("Show Execution Point", &ShowExecutionPoint, cx),
                 stopped,
                 false,
                 None,

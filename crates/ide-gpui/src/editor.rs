@@ -7326,7 +7326,7 @@ impl EditorArea {
         let relative =
             self.root.as_ref().and_then(|r| view.read(cx).path.strip_prefix(r).ok()).map(|p| p.display().to_string());
         let mut rows = vec![
-            Row::item(CLOSE, "Close").hint("\u{2318}W"),
+            hinted(Row::item(CLOSE, "Close"), &crate::workspace::CloseTab, cx),
             Row::item(OTHERS, "Close Other Tabs").when(g.tabs.len() > 1),
             Row::item(ALL, "Close All Tabs"),
             Row::item(UNMODIFIED, "Close Unmodified Tabs"),
@@ -7372,7 +7372,7 @@ impl EditorArea {
                 .collect(),
             },
             Row::Sep,
-            Row::item(SPLIT_RIGHT, "Split Right").hint("\u{2318}\\"),
+            hinted(Row::item(SPLIT_RIGHT, "Split Right"), &crate::workspace::SplitRight, cx),
             Row::item(MOVE_RIGHT, "Split and Move Right"),
             Row::item(SPLIT_DOWN, "Split Down"),
             Row::item(MOVE_DOWN, "Split and Move Down"),
@@ -7410,7 +7410,8 @@ impl EditorArea {
         }
         rows.extend([
             Row::Sep,
-            Row::item(REOPEN, "Reopen Closed Tab").hint("\u{2325}\u{21E7}\u{2318}T").when(!self.closed.is_empty()),
+            hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::workspace::ReopenClosedTab, cx)
+                .when(!self.closed.is_empty()),
             Row::Sep,
             Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
             Row::Sep,
@@ -7596,7 +7597,7 @@ impl EditorArea {
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
         const RENAME: usize = 1;
-        let mut rows = vec![Row::item(cmd::CLOSE, "Close").hint("\u{2318}W")];
+        let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::workspace::CloseTab, cx)];
         if crate::agent::tab::tab_task(&key).is_some() {
             rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
         }
@@ -8225,6 +8226,14 @@ const EMPTY_HINTS: [(&str, Option<HintAction>); 6] = [
 ];
 
 #[cfg(not(target_os = "macos"))]
+/// The row with the keys of its action.
+fn hinted(row: Row, action: &dyn Action, cx: &App) -> Row {
+    match crate::ctxmenu::keys(action, cx) {
+        Some(keys) => row.hint(&keys),
+        None => row,
+    }
+}
+
 const HINT_FALLBACKS: [Option<&str>; 5] = [Some("Double Shift"), None, None, None, None];
 #[cfg(target_os = "macos")]
 const HINT_FALLBACKS: [Option<&str>; 5] = [Some("Double \u{21E7}"), None, None, None, Some("\u{2325}Home")];
