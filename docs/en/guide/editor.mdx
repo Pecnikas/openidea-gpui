@@ -71,6 +71,10 @@ The editor follows IntelliJ IDEA's behaviour and default keymap. Shortcuts below
 
 **Duplicate Entire Lines** copies every line touched by a caret or selection below itself, even when only part of a line is selected, and keeps the selection on the copy. It has no default shortcut; run it from **Find Action** or assign one in **Settings › Keymap**.
 
+In a Markdown file, **Bold** (`⌘B` / `Ctrl+B`), **Italic** (`⌘I` / `Ctrl+I`), **Strikethrough** (`⇧⌘S` / `Ctrl+Shift+S`) and **Code Span** (`⇧⌘C` / `Ctrl+Shift+C`) put the markers around the selected text, or remove them when all of it already has the style. Each selected line and table cell gets its own markers. Without a selection they insert an empty pair of markers to type into. With the caret on a link the shortcuts keep their usual meaning.
+
+`Tab` moves the caret to the next cell of a Markdown table and `⇧Tab` / `Shift+Tab` to the previous one.
+
 **Fill Paragraph** re-wraps the paragraph at the caret to the hard wrap column (**Settings › Editor › Code Style**): a run of line comments, the `*` lines of a documentation comment up to the next blank line or `@` tag, or the lines between blank lines of a plain text file. In code it does nothing. It has no default shortcut.
 
 **Convert Indents to Spaces** and **Convert Indents to Tabs** rewrite the leading whitespace of the selected lines (the whole file without a selection) using the editor's tab size; when converting to tabs, indentation that does not reach the next tab stop stays as spaces. They have no default shortcut; run them from **Find Action** or assign one in **Settings › Keymap**.
@@ -81,8 +85,10 @@ Brackets and quotes are paired as you type, and typing a quote or bracket over a
 
 - In Java, JavaScript and TypeScript, an integer is converted between decimal, hexadecimal, binary and octal.
 - In JSON, the properties of an object are sorted.
-- In Markdown, **Fix list item numbering** and **Reformat table**. **Code › Generate…** adds or updates a **Table of Contents**.
-- In HTML, XML, JSX and component files, attributes are put on separate lines or on one line, and **Collapse empty tag** turns `<a></a>` into `<a/>` where that is valid.
+- In Markdown, **Fix list item numbering** and **Reformat table**. In a table cell, columns are inserted, moved, removed and aligned, and **Remove row** deletes the row. **Code › Generate…** adds or updates a **Table of Contents**.
+- In HTML, XML, JSX and component files, attributes are put on separate lines or on one line, and **Collapse empty tag** turns `<a></a>` into `<a/>` where that is valid; **Expand tag** does the reverse.
+- In HTML, XML, Vue and Svelte, **Split current tag** closes the element at the caret and opens another one with the same attributes, except the id. In XML, **Convert text to CDATA** and **Convert CDATA to text** change the text of an element, and an attribute and a child tag replace each other.
+- In a `.properties` file, the key or the value of the entry at the caret is copied as the application reads it.
 - In CSS, Sass and Less, a color is converted between hex, `rgb()` and `hsl()`, and **Replace with shorthand** combines a full set such as the four `padding-…` properties.
 - In Python, **Invert if statement** negates the condition and swaps the branches.
 
@@ -191,6 +197,7 @@ Double-click a tab, or the empty part of the tab strip, to maximize the editor: 
 **Scroll Up** and **Scroll Down** move the view by one line and leave the caret where it is, even when it scrolls out of sight; **Scroll Left** and **Scroll Right** do the same sideways, by one column. **Scroll Up and Move if Necessary** and **Scroll Down and Move if Necessary** also move the view by one line, but bring a caret the view doesn't show to its first or last line. **Move Up and Scroll** and **Move Down and Scroll** move the caret one line and the view with it, so the caret stays in the same place on screen; their **with Selection** variants select as they go. **Scroll to Top** and **Scroll to Bottom** show the start and the end of the file; the caret stays where it is too. They have no default shortcut: run them from Find Action or assign one in **Settings › Keymap**.
 
 - **View › Active Editor › Soft-Wrap** wraps long lines in the current editor. To wrap some file types by default, use **Settings › Editor › General**, section **Soft Wraps**.
+- To keep some lines in view above and below the caret as it moves, set **Vertical scroll offset** in **Settings › Editor › General**, section **Caret**. **When moving by words** in the same section sets whether word moves stop at word starts, word ends or both.
 - **View › Reset Font Size** undoes font zoom in the active editor or focused surface (**View › Reset Font Size in All Editors** resets every open editor). **Increase Font Size in All Editors** and **Decrease Font Size in All Editors** resize every open editor together, starting from the active one, and have no default shortcut. Changing the font size with `⌘` / `Ctrl` + mouse wheel (scoped to **Active editor** by default, or **All editors**) can be turned on in **Settings › Editor › General**, section **Mouse Control**.
 - **View › Appearance › Enter Distraction Free Mode** hides tool windows, tabs, the status bar and the gutter and centres the text. Run the same command again to leave.
 - **View › Appearance › Enter Zen Mode** turns on Distraction Free Mode and full screen together; **Exit Zen Mode** turns both off.

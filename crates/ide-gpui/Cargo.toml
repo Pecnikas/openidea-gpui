@@ -50,6 +50,7 @@ ide-run.workspace = true
 ide-terminal.workspace = true
 ide-lsp.workspace = true
 ide-search.workspace = true
+ide-syntax.workspace = true
 ide-text.workspace = true
 fancy-regex = "0.16"
 regex.workspace = true
@@ -81,6 +82,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 tree-sitter.workspace = true
+unicode-segmentation.workspace = true
 unicode-width = "0.2"
 
 [features]

@@ -257,8 +257,9 @@ pub struct DocView {
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
+    pub workflow_needs: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
-    snippet: Option<Session>,
+    pub(crate) snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -316,6 +317,10 @@ pub struct DocView {
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
     pub(crate) surround: Option<crate::tplui::Surround>,
+    /// What a smart key just typed, until the next key.
+    pub(crate) added: Option<crate::smartkeys::Added>,
+    /// What Find Next steps through after Find Usages in File.
+    pub(crate) usages: Option<crate::fileusages::Usages>,
     focus_pending: bool,
     /// First row to scroll to once the editor has been laid out (a restored session).
     pending_top: Option<usize>,
@@ -530,6 +535,11 @@ impl DocView {
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
+        if crate::workflowneeds::applies(&info.path) {
+            for producer in [crate::workflowneeds::UNDEFINED, crate::workflowneeds::CYCLIC] {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -585,6 +595,9 @@ impl DocView {
                     }
                 {
                     this.format_typed(ch, window, cx);
+                }
+                if let InputEvent::Typed(text) = event {
+                    crate::smartkeys::typed(this, text.as_str(), window, cx);
                 }
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
@@ -680,6 +693,7 @@ impl DocView {
             updates: Default::default(),
             pydantic: Default::default(),
             httpjson: None,
+            workflow_needs: None,
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -718,6 +732,8 @@ impl DocView {
             jumped: false,
             menu: None,
             surround: None,
+            added: None,
+            usages: None,
             focus_pending: true,
             pending_top: None,
             reveal_pending: false,
@@ -763,6 +779,7 @@ impl DocView {
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::httpjson::schedule(&mut this, true, cx);
+        crate::workflowneeds::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -2570,6 +2587,7 @@ impl DocView {
         crate::depupdates::schedule(self, false, cx);
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
+        crate::workflowneeds::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -4113,6 +4131,7 @@ impl Render for DocView {
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
             .when(self.language == "rust", |d| d.key_context("RustEditor"))
+            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -4126,6 +4145,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
+                crate::fileusages::find(this, cx);
+            }))
             .on_action(cx.listener(|this, _: &NextProblem, window, cx| decor::goto_problem(this, true, window, cx)))
             .on_action(cx.listener(|this, _: &PrevProblem, window, cx| decor::goto_problem(this, false, window, cx)))
             .on_action(cx.listener(|this, _: &GotoSuperMethod, window, cx| this.super_method(window, cx)))
@@ -4300,7 +4322,7 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
-                } else if crate::doccomment::enter(this, w, cx) {
+                } else if crate::smartkeys::enter(this, w, cx) || crate::doccomment::enter(this, w, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -4350,7 +4372,10 @@ impl Render for DocView {
                 }
                 if std::mem::take(&mut this.plain_tab) {
                     this.rename_key(true, w, cx);
-                } else if this.snippet_step(true, cx) || this.expand_template(w, cx) {
+                } else if this.snippet_step(true, cx)
+                    || this.expand_template(w, cx)
+                    || crate::smartkeys::table_tab(this, true, cx)
+                {
                     cx.stop_propagation();
                 } else {
                     this.rename_key(true, w, cx);
@@ -4360,7 +4385,7 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if this.snippet_step(false, cx) {
+                if this.snippet_step(false, cx) || crate::smartkeys::table_tab(this, false, cx) {
                     cx.stop_propagation();
                 }
             }))

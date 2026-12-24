@@ -6,6 +6,7 @@ pub mod actions;
 pub mod engine;
 pub mod objects;
 pub mod rc;
+mod rcscript;
 pub mod text;
 
 use crate::backend::Backend;
@@ -338,6 +339,11 @@ fn run_window_command(key: char, count: usize, ws: &Entity<Workspace>, window: &
         }
     };
     window.dispatch_action(action, cx);
+}
+
+/// Whether Vim handles the keys.
+pub fn is_on(cx: &App) -> bool {
+    cx.try_global::<State>().is_some_and(|s| s.on)
 }
 
 /// Where the block caret of Normal mode goes in `state`: over the character at the caret; nowhere in other modes,

@@ -4,12 +4,16 @@
 //! Every function takes any number of selections (the active one first); the vendored kit exposes them all.
 
 use crate::editor::DocView;
+use crate::mdstyle::Style;
 use crate::prompt::Level;
 use crate::quick::Item;
 use crate::workspace::Workspace;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
-use gpui_kit::base::input::{AddCursorAbove, AddCursorBelow, MoveHome, SelectToStartOfLine};
+use gpui_kit::base::input::{
+    AddCursorAbove, AddCursorBelow, MoveEnd, MoveHome, MoveToNextWord, MoveToPreviousWord, SelectToNextWordEnd,
+    SelectToPreviousWordStart, SelectToStartOfLine,
+};
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
 use std::ops::Range;
@@ -284,6 +288,11 @@ fn statement(lines: &[Range<usize>], t: &str, i: usize) -> Range<usize> {
         }
     }
     lines[i].start..lines[j].end
+}
+
+/// Move Statement in a file of `language`: by its own rules where it has some.
+fn move_statement_in(language: &str, t: &str, sels: &[Sel], up: bool) -> Option<Out> {
+    crate::smartkeys::move_statement(language, t, sels, up).unwrap_or_else(|| move_statement(t, sels, up))
 }
 
 /// cmd-shift-Up/Down: swaps the statement at the caret with the statement before or after it.
@@ -860,8 +869,11 @@ fn paste_text(
         (matches!(k.reformat_on_paste.as_str(), "indentBlock" | "indentEachLine"), k.line_paste_mode.clone())
     });
     let literal = crate::strclip::paste(&view.language, &doc, &sels, text, &view.indent.unit());
-    let planned = literal.or_else(|| plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force));
-    let Some(out) = planned else { return false };
+    let smart = if force { None } else { crate::smartkeys::paste(view, &doc, &sels, text) };
+    let whole = crate::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
+    let block = whole.as_deref().filter(|_| reformat && !linewise).unwrap_or(text);
+    let planned = || plan_paste(&doc, &sels, block, linewise, &mode, reformat, &view.indent, force);
+    let Some(out) = literal.or(smart).or_else(planned) else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -1108,6 +1120,19 @@ fn home(view: &mut DocView, select: bool, window: &mut Window, cx: &mut Context<
     };
     state.update(cx, |s, cx| set_selections(s, &list, cx));
     true
+}
+
+/// Where nothing can have the style, its shortcut goes on to what it is elsewhere (Ctrl+B on a link).
+fn style(view: &mut DocView, style: Style, window: &mut Window, cx: &mut Context<DocView>) {
+    if !crate::mdstyle::apply(view, style, window, cx) {
+        cx.propagate();
+    }
+}
+
+fn by_word(view: &mut DocView, forward: bool, select: bool, window: &mut Window, cx: &mut Context<DocView>) {
+    if view.focused(window, cx) && crate::caretmove::by_word(view, forward, select, cx) {
+        cx.stop_propagation();
+    }
 }
 
 /// Move Caret to Text Start / End: one caret there, or (`select`) every selection extended to it from its anchor.
@@ -1527,6 +1552,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if !this.focused(w, cx) || this.read_only {
             return;
         }
+        if crate::smartkeys::backspace(this, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let width = this.indent.width();
         let before = this.state.read(cx).text().len();
         edit(this, w, cx, |t, s, _| unindent_back(t, s, width));
@@ -1570,6 +1599,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             let s = state.read(cx);
             (s.text().to_string(), selections(s))
         };
+        if let Some(out) = crate::smartkeys::start_new_line(this, &text, &sels) {
+            state.update(cx, |s, cx| apply(s, out, w, cx));
+            return;
+        }
         let indents: std::collections::HashMap<usize, String> = sels
             .iter()
             .map(|s| line_end(&text, s.head))
@@ -1593,6 +1626,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &CopyAbsolutePathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(true, cx)));
     }))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleBold, w, cx| style(this, Style::Bold, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleItalic, w, cx| style(this, Style::Italic, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleStrikethrough, w, cx| style(this, Style::Strike, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleCodeSpan, w, cx| style(this, Style::Code, w, cx)))
     .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
     .on_action(cx.listener(|this, _: &TextStart, _, cx| text_boundary(this, false, false, cx)))
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))
@@ -1615,9 +1652,13 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &DeleteLine, w, cx| edit(this, w, cx, |t, s, _| delete_lines(t, s))))
     .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, true))))
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
-    .on_action(cx.listener(|this, _: &MoveStatementUp, w, cx| edit(this, w, cx, |t, s, _| move_statement(t, s, true))))
     .on_action(
-        cx.listener(|this, _: &MoveStatementDown, w, cx| edit(this, w, cx, |t, s, _| move_statement(t, s, false))),
+        cx.listener(|this, _: &MoveStatementUp, w, cx| edit(this, w, cx, |t, s, l| move_statement_in(l, t, s, true))),
+    )
+    .on_action(
+        cx.listener(|this, _: &MoveStatementDown, w, cx| {
+            edit(this, w, cx, |t, s, l| move_statement_in(l, t, s, false))
+        }),
     )
     .on_action(cx.listener(|this, _: &CommentLine, w, cx| {
         let path = this.path.clone();
@@ -1670,6 +1711,15 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             cx.stop_propagation();
         }
     }))
+    .capture_action(cx.listener(|this, _: &MoveEnd, w, cx| {
+        if this.focused(w, cx) && crate::caretmove::end(this, w, cx) {
+            cx.stop_propagation();
+        }
+    }))
+    .capture_action(cx.listener(|this, _: &MoveToNextWord, w, cx| by_word(this, true, false, w, cx)))
+    .capture_action(cx.listener(|this, _: &MoveToPreviousWord, w, cx| by_word(this, false, false, w, cx)))
+    .capture_action(cx.listener(|this, _: &SelectToNextWordEnd, w, cx| by_word(this, true, true, w, cx)))
+    .capture_action(cx.listener(|this, _: &SelectToPreviousWordStart, w, cx| by_word(this, false, true, w, cx)))
     .capture_action(cx.listener(|this, _: &SelectToStartOfLine, w, cx| {
         if home(this, true, w, cx) {
             cx.stop_propagation();

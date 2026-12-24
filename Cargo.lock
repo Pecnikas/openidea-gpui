@@ -6170,6 +6170,7 @@ dependencies = [
  "ide-sdk",
  "ide-search",
  "ide-ssh",
+ "ide-syntax",
  "ide-terminal",
  "ide-text",
  "ide-tools",

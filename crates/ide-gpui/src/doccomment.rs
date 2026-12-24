@@ -225,7 +225,17 @@ pub(crate) fn stubs_on(view: &DocView) -> bool {
     }
 }
 
-/// Enter in a C# `///` line: the next line stays documentation and takes what is after the caret, as a split
+/// Whether the `///` line around `caret` is a comment of a Java file and not a line of a text block.
+fn in_java_comment(text: &str, caret: usize) -> bool {
+    let start = line_start(text, caret);
+    let at = start + text[start..].len() - text[start..].trim_start_matches([' ', '\t']).len();
+    let comment = |root: tree_sitter::Node<'_>| {
+        root.descendant_for_byte_range(at, at + 3).filter(|n| n.kind() == "line_comment").map(|_| ())
+    };
+    crate::smartkeys::parsed("java", text, comment).is_some()
+}
+
+/// Enter in a C# or Java `///` line: the next line stays documentation and takes what is after the caret, as a split
 /// `<summary></summary>` needs.
 pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
     let (start, end) = (line_start(text, caret), line_end(text, caret));
@@ -245,10 +255,10 @@ pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
 /// asterisks of a block comment; in YAML and JavaScript, the indent the editor's rules do not know. False when neither
 /// applies and Enter breaks the line as usual.
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
-    let csharp = view.language == "csharp";
+    let (csharp, java) = (view.language == "csharp", view.language == "java");
     let yaml = view.language == "yaml";
     let script = crate::jschain::has_scripts(&view.language);
-    if view.read_only || !(csharp || yaml || script || crate::lsp::is_c_family(&view.path)) {
+    if view.read_only || !(csharp || java || yaml || script || crate::lsp::is_c_family(&view.path)) {
         return false;
     }
     let (text, caret) = {
@@ -262,6 +272,8 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     let path = view.path.clone();
     let edit = if csharp {
         in_xml_doc(&text, caret)
+    } else if java {
+        in_xml_doc(&text, caret).filter(|_| in_java_comment(&text, caret))
     } else if yaml {
         crate::yamlenter::enter(&text, caret, &view.indent.unit())
     } else if script {
@@ -326,6 +338,9 @@ mod tests {
             assert_eq!(split(no), None, "{no}");
         }
         assert!(opens_xml_doc("a\n\t///\nint A;", 6));
+        let java = "class A {\n  /// text\n  String s = \"\"\"\n    /// text\n    \"\"\";\n}";
+        assert!(in_java_comment(java, java.find("text").unwrap()));
+        assert!(!in_java_comment(java, java.rfind("text").unwrap()), "a line of a text block");
         for (text, at) in [("////", 4), ("x ///", 5), ("///a", 3), ("//", 2)] {
             assert!(!opens_xml_doc(text, at), "{text}");
         }

@@ -314,6 +314,8 @@ pub struct Provider {
     /// Formatting as the user types `;` or `}`: its own slot, so a newer keystroke is the only thing that replaces it.
     pub typing: Slot,
     definitions: Rc<RefCell<Vec<Location>>>,
+    /// `definitions` were found by their name, not by the server.
+    by_name: Rc<Cell<bool>>,
     listed: Rc<RefCell<Listed>>,
     shown: Cell<bool>,
     resolving: Slot,
@@ -471,6 +473,7 @@ impl Provider {
             action: Slot::default(),
             typing: Slot::default(),
             definitions: Rc::default(),
+            by_name: Rc::default(),
             listed: Rc::default(),
             shown: Cell::new(false),
             resolving: Slot::default(),
@@ -515,10 +518,16 @@ impl Provider {
                     (label, l.path.to_path_buf(), l.range.start)
                 })
                 .collect();
+            const BY_NAME: &str = "Matched by name only";
+            let by_name = me.by_name.get();
             me.intel.update(cx, |intel, cx| match (items.len() > 1, at) {
-                (true, _) => intel.pick("Definitions", items, cx),
+                (true, _) => intel.pick(if by_name { BY_NAME } else { "Definitions" }, items, cx),
                 (false, at) => intel.open(target, at, cx),
             });
+            if by_name && several.len() == 1 {
+                let text = crate::locale::text(BY_NAME).to_string();
+                me.view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx)).ok();
+            }
             true
         }));
     }
@@ -734,6 +743,23 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
         kind: Some(ide_lsp::types::CompletionKind::Reference),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&item.label, item.detail, text, range.end)
+    }
+}
+
+/// A row of the expressions of a GitHub workflow.
+fn expression_item(item: crate::workflowexpr::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    use crate::workflowexpr::Item;
+    use ide_lsp::types::CompletionKind;
+    let (name, kind, parameters) = match item {
+        Item::Context(name) => (name, CompletionKind::Variable, None),
+        Item::Property(name) => (name, CompletionKind::Property, None),
+        Item::Function(name, parameters) => (name.to_owned(), CompletionKind::Function, Some(parameters)),
+    };
+    CompletionItem {
+        kind: Some(kind),
+        label_detail: parameters.map(|p| format!("({p})")),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&name, "", text, range.end)
     }
 }
 
@@ -1091,8 +1117,45 @@ impl CompletionProvider for Provider {
                 }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        let makefile = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).language == "makefile")
+            .map(|v| (v.read(cx).path.clone(), text.clone()));
+        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        let expression = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .and_then(|v| crate::workflowexpr::file(&v.read(cx).path))
+            .map(|file| (file, text.clone()));
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
+                if let Some((path, rope)) = makefile {
+                    let whole = rope.to_string();
+                    let found =
+                        tokio::task::spawn_blocking(move || crate::makefile::names::completion(&path, &whole, offset));
+                    let items = found.await.ok().flatten().map(|(range, kind, names)| {
+                        let detail = if kind == crate::makefile::names::Kind::Target { "target" } else { "variable" };
+                        let item = |label: String| crate::compose::Item { insert: label.clone(), label, detail };
+                        names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
+                    });
+                    let items = items.unwrap_or_default();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((file, rope)) = expression {
+                    let whole = rope.to_string();
+                    let found = tokio::task::spawn_blocking(move || {
+                        crate::workflowexpr::complete(&whole, offset, file, explicit)
+                    });
+                    if let Ok(Some(found)) = found.await {
+                        let range = found.range;
+                        let item = |i| expression_item(i, &rope, range.clone());
+                        let items = found.items.into_iter().map(item).collect();
+                        return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                    }
+                }
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
@@ -1442,6 +1505,7 @@ impl Provider {
         }
         let (decl, origin) = crate::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1531,6 +1595,7 @@ impl Provider {
         let (catalog, entry, origin) = self.catalog_entry(text, offset, cx)?;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
         let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: catalog.path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1557,6 +1622,7 @@ impl Provider {
         };
         let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
         let word = text
             .word_range(offset)
@@ -1632,6 +1698,7 @@ impl DefinitionProvider for Provider {
                         text.offset_to_position(origin.start),
                         text.offset_to_position(origin.end),
                     );
+                    provider.by_name.set(false);
                     *provider.definitions.borrow_mut() = vec![location];
                     return Ok(vec![lsp_types::LocationLink {
                         origin_selection_range: Some(origin),
@@ -1669,8 +1736,30 @@ impl Provider {
         let segment = java.as_ref().map(|s| s.range.clone());
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
+        let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
+        let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
+        let strings = self
+            .view
+            .upgrade()
+            .is_some_and(|v| ide_language::Syntax::PROPERTY_KEY_LANGUAGES.contains(&v.read(cx).language.as_str()));
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let by_name = named.clone();
         let plugins = self.backend.plugins();
-        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
+            if let Some((path, text)) = makefile {
+                let found =
+                    tokio::task::spawn_blocking(move || crate::makefile::names::definitions(&path, &text, offset));
+                let location = |(path, text, at): (PathBuf, String, usize)| {
+                    let at = pos_at(&Rope::from(text.as_str()), at);
+                    Location { path: path.into(), range: ide_core::Range { start: at, end: at }, uri: None }
+                };
+                return Ok(found
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(_, all)| all.into_iter().map(location).collect())
+                    .unwrap_or_default());
+            }
             // What a plugin's index says of its own files goes before a server that reads them as plain text.
             if let Some(plugins) = plugins
                 && let Ok(Some(found)) =
@@ -1695,9 +1784,18 @@ impl Provider {
                     return Ok(own);
                 }
             }
+            // A string no type connects to the property it names (`['key']` for `{ key: 1 }`).
+            if strings
+                && !found.as_ref().is_ok_and(|f| !f.is_empty())
+                && let Ok(Some(keys)) = ide_host::ops::nav::nav_string_keys(&host, &w, doc, pos, id).await
+                && !keys.targets.is_empty()
+            {
+                named.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(keys.targets.into_iter().map(|t| t.location).collect());
+            }
             found
         });
-        let cell = self.definitions.clone();
+        let (cell, by_name_cell) = (self.definitions.clone(), self.by_name.clone());
         let view = self.view.clone();
         let c_family = self.is_c_family(cx);
         cx.spawn(async move |cx| {
@@ -1737,6 +1835,7 @@ impl Provider {
                 })
                 .collect();
             *cell.borrow_mut() = found;
+            by_name_cell.set(by_name.load(std::sync::atomic::Ordering::Relaxed));
             Ok(links)
         })
     }

@@ -70,6 +70,20 @@ pub const BUILTINS: &[Builtin] = &[
         "HTTP Client",
         Some(InspectionLevel::Error),
     ),
+    builtin(
+        "builtin:github-workflow-undefined-needs",
+        crate::workflowneeds::UNDEFINED,
+        "Undefined job dependency",
+        "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:github-workflow-cyclic-needs",
+        crate::workflowneeds::CYCLIC,
+        "Cyclic job dependency",
+        "GitHub Actions",
+        Some(InspectionLevel::Error),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {
