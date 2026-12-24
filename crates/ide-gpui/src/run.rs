@@ -51,6 +51,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 actions!(run, [ClearConsole, ImportTests]);
 
@@ -3042,6 +3043,9 @@ pub(crate) fn open_link(
 }
 
 /// [`open_link`]; without `focus` the keyboard focus stays where it is.
+/// How long a clicked link waits for a scan of the project to find its file; later than that it would surprise.
+const LINK_WAIT: Duration = Duration::from_secs(10);
+
 fn open_link_with(
     link: Link,
     focus: bool,
@@ -3071,11 +3075,22 @@ fn open_link_with(
         return show(workspace.clone(), window, direct, pos, focus, cx);
     }
     let Some(name) = Path::new(&target.path).file_name().map(|n| n.to_string_lossy().into_owned()) else { return };
-    let found = backend.call(cx, move |host, w| async move { ops::nav::find_files_named(&host, &w, name).await });
+    let found = backend.call(cx, move |host, w| async move {
+        let asked = Instant::now();
+        loop {
+            // A scan of the project may not have reached the file yet.
+            let scanning = ops::nav::index_status(&host, &w)?.indexing && asked.elapsed() < LINK_WAIT;
+            let paths = ops::nav::find_files_named(&host, &w, name.clone()).await?;
+            let path = links::best_match(paths.into_iter().map(|p| p.0).collect(), &target.path);
+            if path.is_some() || !scanning {
+                return Ok(path);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    });
     let workspace = workspace.clone();
     cx.spawn(async move |cx| {
-        let Ok(paths) = found.await else { return };
-        if let Some(path) = links::best_match(paths.into_iter().map(|p| p.0).collect(), &target.path) {
+        if let Ok(Some(path)) = found.await {
             cx.update(|cx| show(workspace, window, path, pos, focus, cx));
         }
     })

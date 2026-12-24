@@ -356,6 +356,58 @@ fn a_logged_class_links_to_its_source_and_asks_when_several_match(cx: &mut TestA
     assert!(view.read_with(&rig.cx, |v, cx| v.link_shown_at(absent, cx).is_none()), "a class of a library is no link");
 }
 
+/// The first scan of a project may still run when a test is double-clicked.
+#[gpui_kit::test]
+fn a_test_opens_its_source_once_the_scan_has_found_it(cx: &mut TestAppContext) {
+    let report = br#"<testsuite name="cart"><testcase name="sums" file="/ci/work/src/cart.test.js" line="2">
+        <failure message="expected 3"/></testcase></testsuite>"#;
+    let mut rig = common::rig_with(cx, &[("report.xml", report), ("src/cart.test.js", b"one\ntwo\n")]);
+    rig.trust();
+    let run = run(&rig);
+    let path = rig.project().join("report.xml");
+    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    show_run(&mut rig);
+    wait_text(&mut rig, &run, 0, "expected 3");
+
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap().index.clone();
+    let settle = || assert!(index.wait_idle(std::time::Duration::from_secs(20)));
+    let pause = |on: bool| {
+        let tasks = (0..ide_core::TaskId::next().0).map(ide_core::TaskId);
+        tasks.rev().any(|id| index.scan_pause(id, Some(on)).is_some())
+    };
+    // A scan of so few files can end before it is paused: ask for another one.
+    let paused = (0..200).any(|_| {
+        settle();
+        index.set_scope(Vec::new(), vec!["**/cart.test.js".into()]);
+        settle();
+        assert!(index.files_named("cart.test.js").is_empty());
+        index.set_scope(Vec::new(), Vec::new());
+        while index.status().indexing {
+            if pause(true) {
+                return true;
+            }
+        }
+        false
+    });
+    assert!(paused, "a scan to pause");
+    assert!(index.files_named("cart.test.js").is_empty());
+
+    let row = rig.cx.debug_bounds("test-row-sums").expect("the failed test").center();
+    rig.cx.simulate_event(gpui_kit::MouseDownEvent { position: row, click_count: 2, ..Default::default() });
+    rig.cx.simulate_event(gpui_kit::MouseUpEvent { position: row, click_count: 2, ..Default::default() });
+    // Long enough for a lookup that does not wait to have found nothing.
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    rig.cx.run_until_parked();
+    pause(false);
+    let ws = rig.ws.clone();
+    rig.until("the source", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.editors().read(cx).active().is_some_and(|v| v.read(cx).path.ends_with("src/cart.test.js"))
+        })
+    });
+}
+
 #[gpui_kit::test]
 fn an_imported_report_shows_its_tests_in_a_tab_that_cannot_run(cx: &mut TestAppContext) {
     let report = br#"<testsuite name="cart">
