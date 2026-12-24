@@ -18,6 +18,7 @@ pub mod recent;
 pub mod roots;
 pub mod settings;
 pub mod settings_sync;
+mod style_imports;
 pub mod system;
 pub mod text_refs;
 pub mod unity;
