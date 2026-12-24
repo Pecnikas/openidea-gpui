@@ -1,6 +1,7 @@
 //! Rails by its conventions (web: `features/rails`): Navigate › Related Symbol between a controller (and the
 //! action at the caret), its views, helper and model, a model's migrations; and Go to Declaration on the method
-//! symbols of callbacks (`before_action :load_user`) and on the controller actions of `config/routes.rb`.
+//! symbols of callbacks (`before_action :load_user`) and of the conditions of any call (`validates :name, if: :admin?`),
+//! and on the controller actions of `config/routes.rb`.
 
 use regex::Regex;
 use std::borrow::Cow;
@@ -286,6 +287,13 @@ static CALLBACK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*(?:(?:prepend|append|skip)_)?(?:before|after|around)_[a-z_]+\b|^\s*(?:helper_method|validate|rescue_from|after_commit|after_rollback)\b").unwrap()
 });
 static SYMBOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|[^\w:]):([A-Za-z_]\w*[!?]?)").unwrap());
+/// `if: :a`, `:unless => :a`, `if: [:a, :b]`; the call may have started on a line above.
+static CONDITION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(^|[^\w:.@$])(?:(?:if|unless):|:(?:if|unless)\s*=>)\s*(?::[A-Za-z_]\w*[!?]?|\[\s*:[A-Za-z_]\w*[!?]?(?:\s*,\s*:[A-Za-z_]\w*[!?]?)*)",
+    )
+    .unwrap()
+});
 static ACTION_STRING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"(["'])((?:[a-z0-9_]+/)*[a-z0-9_]+)#([a-z_]\w*[!?]?)["']"#).unwrap());
 static RESOURCES: LazyLock<Regex> =
@@ -323,7 +331,7 @@ fn namespace_at(text: &str, line_start: usize) -> String {
 }
 
 /// The Rails reference at byte `offset`: in `config/routes*.rb` (`routes`) a controller action, inside its
-/// `namespace` blocks, else a callback's method symbol.
+/// `namespace` blocks, else the method symbol of a callback or of an `if:` or `unless:`.
 pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference> {
     let offset = offset.min(text.len());
     let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
@@ -364,13 +372,14 @@ pub fn reference_at(text: &str, offset: usize, routes: bool) -> Option<Reference
         }
         return None;
     }
-    if !CALLBACK.is_match(line) {
-        return None;
-    }
+    let callback = CALLBACK.is_match(line);
+    let in_condition = |at: usize| {
+        CONDITION.captures_iter(line).any(|m| m.get(1).unwrap().end() < at && at < m.get(0).unwrap().end())
+    };
     for m in SYMBOL.captures_iter(line) {
         let (whole, lead) = (m.get(0)?, m.get(1)?);
         let at = whole.start() + lead.len();
-        if col >= at && col < whole.end() {
+        if col >= at && col < whole.end() && (callback || in_condition(at)) {
             return Some(Reference::Method { name: m[2].to_owned(), from: start + at + 1, to: start + whole.end() });
         }
     }
@@ -696,6 +705,33 @@ end
         assert_eq!(name(at("  validate :email_|format", false)).as_deref(), Some("email_format"));
         assert_eq!(at("  has_many :po|sts", false), None);
         assert_eq!(at("  before_action Foo::Ba|r", false), None);
+    }
+
+    #[test]
+    fn reads_method_symbols_in_the_conditions_of_any_call() {
+        for (text, want) in [
+            ("  validates :name, presence: true, if: :ad|min?", Some("admin?")),
+            ("  validates_length_of :name, unless: :dr|aft?, maximum: 5", Some("draft?")),
+            ("  validates :name, :if => :ad|min?", Some("admin?")),
+            ("  validates :name, if: [:admin?, :act|ive?]", Some("active?")),
+            ("  validates :name, presence: { if: :ad|min? }", Some("admin?")),
+            ("  validates :name,\n            presence: true,\n            if: :ad|min?", Some("admin?")),
+            ("  before_action :load_user,\n                unless: :gu|est?", Some("guest?")),
+            ("  validates :na|me, if: :admin?", None),
+            ("  validates :name, if: :admin?, on: :cre|ate", None),
+            ("  validates :name, if: :admin?, :o|n => :create", None),
+            ("  validates :name, :i|f => :admin?", None),
+            ("  validates :name, only_if: :ad|min?", None),
+            ("  validates :name, if: -> { role == :ad|min }", None),
+            ("  return :ad|min if admin?", None),
+            ("  validates :name, if: Foo::Ba|r", None),
+        ] {
+            assert_eq!(name(at(text, false)).as_deref(), want, "{text}");
+        }
+        assert_eq!(
+            at("  validates :name, presence: true, if: :ad|min?", false),
+            Some(Reference::Method { name: "admin?".into(), from: 40, to: 46 })
+        );
     }
 
     #[test]
