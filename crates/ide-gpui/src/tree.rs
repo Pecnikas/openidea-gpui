@@ -4,7 +4,7 @@ use crate::backend::{Backend, BackendEvent};
 use crate::ctxpop::{self, Row as MenuRow};
 use crate::editor::{AreaEvent, EditorArea};
 use crate::icons;
-use crate::plugins::ui::MenuEntry;
+use crate::plugins::ui::{MenuEntry, RunCommand};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -2833,7 +2833,7 @@ impl Tree {
         let task = self.backend.call(cx, move |host, w| async move {
             let project = host.project(&w)?;
             let detected = project.roots().detected;
-            let before = project.settings.effective().project_structure.clone();
+            let before = project.settings.own().project_structure;
             let after =
                 rels.iter().fold(before.clone(), |ps, rel| ide_workspace::roots::mark(&ps, rel, role, &detected));
             for (key, old, new) in [
@@ -3121,6 +3121,21 @@ impl Tree {
         });
         let groups: Vec<_> = groups.collect();
         if groups.is_empty() { groups } else { [vec![MenuRow::Sep], groups].concat() }
+    }
+
+    /// `run`, given by a shortcut, about the selection when its plugin offers it for files here.
+    pub(crate) fn about_selection(&self, run: RunCommand, window: &Window, cx: &App) -> RunCommand {
+        let bare = run.arg.is_none() && run.paths.is_empty() && run.git.is_none();
+        if !bare || !self.focus.is_focused(window) {
+            return run;
+        }
+        let entries = self.plugin_entries(cx).0;
+        let paths = self.selection();
+        match entries.iter().find(|e| e.plugin == run.plugin && e.command == run.command) {
+            Some(e) if e.project_view => e.action(Some(self.pane_context().to_string()), &paths),
+            Some(e) if !paths.is_empty() => e.action(Some(crate::plugins::ui::path_arg(&paths[0], None)), &paths),
+            _ => run,
+        }
     }
 
     /// What plugins add to the menu of the selection.
