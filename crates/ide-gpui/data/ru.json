@@ -335,6 +335,7 @@
   "Copy or cut the whole line when nothing is selected": "Копировать или вырезать всю строку без выделения",
   "Copy Path": "Копировать путь",
   "Copy Reference": "Копировать ссылку",
+  "Choose Lookup Item Replace": "Выбрать элемент списка с заменой",
   "Copy to clipboard on selection": "Копировать при выделении",
   "Copy {what}": "Копировать: {what}",
   "Could not check the worktree for changes. Its folder will be kept.": "Не удалось проверить изменения в рабочем дереве. Его каталог будет сохранён.",

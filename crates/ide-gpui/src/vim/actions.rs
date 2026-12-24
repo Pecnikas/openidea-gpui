@@ -34,6 +34,7 @@ const IDEA: &[(&str, &str)] = &[
     ("CopyPaths", "edit::CopyReference"),
     ("Debug", "run.debug"),
     ("DebugClass", "run.debugContext"),
+    ("EditorChooseLookupItemReplace", "editor.chooseLookupItemReplace"),
     ("EditorDecreaseFontSize", "editor.decreaseFontSize"),
     ("EditorDeleteLine", "code.deleteLine"),
     ("EditorDeleteToLineEnd", "input::DeleteToEndOfLine"),

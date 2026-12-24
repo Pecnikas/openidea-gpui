@@ -3209,7 +3209,7 @@ impl DocView {
         });
     }
 
-    /// Tab with the completion list open accepts the selected item and replaces the rest of the word behind the caret.
+    /// Choose Lookup Item Replace (Tab): with the completion list open, accepts the selected item and replaces the rest of the word behind the caret.
     fn accept_on_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = self.state.read(cx);
         let menu = state.completion_menu_state();
@@ -4196,6 +4196,12 @@ impl Render for DocView {
                     }),
                 )
             })
+            .on_action(cx.listener(|this, _: &crate::lsp::ChooseLookupItemReplace, w, cx| {
+                // Without an open list the key goes on to its next binding.
+                if !this.accept_on_tab(w, cx) {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ParameterInfo, _, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let state = this.state.clone();
@@ -4280,7 +4286,7 @@ impl Render for DocView {
                 }
                 if std::mem::take(&mut this.plain_tab) {
                     this.rename_key(true, w, cx);
-                } else if this.accept_on_tab(w, cx) || this.snippet_step(true, cx) || this.expand_template(w, cx) {
+                } else if this.snippet_step(true, cx) || this.expand_template(w, cx) {
                     cx.stop_propagation();
                 } else {
                     this.rename_key(true, w, cx);

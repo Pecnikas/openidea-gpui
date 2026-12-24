@@ -37,6 +37,7 @@ actions!(
         GotoProjectConfig,
         OpenTsServerLog,
         RestartTypeScriptService,
+        ChooseLookupItemReplace,
         ParameterInfo,
         QuickDocumentation,
         NavBack,

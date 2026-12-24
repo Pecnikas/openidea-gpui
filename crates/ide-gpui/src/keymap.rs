@@ -210,6 +210,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-b", GotoTypeDeclaration, ws),
         // code.parameterInfo, code.quickDocumentation, code.showIntentions
         KeyBinding::new("cmd-p", ParameterInfo, ed),
+        // editor.chooseLookupItemReplace; without an open list Tab goes on to the editor
+        KeyBinding::new("tab", crate::lsp::ChooseLookupItemReplace, ed),
         KeyBinding::new("f1", QuickDocumentation, ed),
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
@@ -712,6 +714,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::structural::DataFlowFrom>("Code", "analysis.dataFlowFrom", "Data Flow from Here\u{2026}"),
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
+        a::<crate::lsp::ChooseLookupItemReplace>(
+            "Code",
+            "editor.chooseLookupItemReplace",
+            "Choose Lookup Item Replace",
+        ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
