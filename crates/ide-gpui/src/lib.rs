@@ -37,6 +37,7 @@ pub mod csharptargets;
 pub mod csharpunused;
 pub mod cssactions;
 pub mod cssintent;
+pub mod csvpreview;
 pub mod ctxmenu;
 pub mod ctxpop;
 pub mod cucumber;
