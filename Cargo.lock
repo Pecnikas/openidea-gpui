@@ -1648,6 +1648,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "cookie"
+version = "0.18.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6d1051564d50bd034562c2205b1757823903e6bdf5f9cc4b0bb1d3d757889010"
+dependencies = [
+ "time",
+ "version_check",
+]
+
+[[package]]
 name = "core-foundation"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6313,6 +6323,7 @@ name = "ide-http"
 version = "0.1.56"
 dependencies = [
  "base64 0.22.1",
+ "cookie",
  "dunce",
  "encoding_rs",
  "hmac 0.13.0",
@@ -6324,6 +6335,7 @@ dependencies = [
  "objc2-cf-network",
  "objc2-core-foundation",
  "parking_lot 0.12.5",
+ "psl",
  "reqwest",
  "rquickjs",
  "rustls",
@@ -6335,6 +6347,7 @@ dependencies = [
  "specta",
  "tempfile",
  "tokio",
+ "tracing",
  "uuid",
 ]
 
@@ -9670,6 +9683,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "psl"
+version = "2.1.282"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0bf7811e8f288c4e51712d00e1955e7eae0088155411f0c546bef88d11d00485"
+dependencies = [
+ "psl-types",
+]
+
+[[package]]
+name = "psl-types"
+version = "2.0.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "33cb294fe86a74cbcf50d4445b37da762029549ebeea341421c7c70370f86cac"
+
+[[package]]
 name = "pulley-interpreter"
 version = "51.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -12191,6 +12219,7 @@ dependencies = [
  "powerfmt",
  "serde_core",
  "time-core",
+ "time-macros",
 ]
 
 [[package]]
@@ -12198,6 +12227,16 @@ name = "time-core"
 version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9e1c906769ad99c88eaa54e728060edef082f8e358ff32030cb7c7d315e81109"
+
+[[package]]
+name = "time-macros"
+version = "0.2.32"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e689342a48d2ea927c87ea50cabf8594854bf940e9310208848d680d668ed85"
+dependencies = [
+ "num-conv",
+ "time-core",
+]
 
 [[package]]
 name = "tiny-keccak"

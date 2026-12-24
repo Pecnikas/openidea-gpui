@@ -113,6 +113,8 @@ pub struct Project {
     pub db: Arc<ide_db::DbManager>,
     /// HTTP Client responses (IDEA's `.idea/httpRequests`), in the app data dir.
     pub http_history: Arc<ide_http::History>,
+    /// HTTP Client cookies kept between requests, in the app data dir: they hold session credentials.
+    pub http_cookies: Arc<ide_http::CookieJar>,
     /// `client.global` of the HTTP Client's scripts, for as long as the project is open.
     pub http_globals: Arc<Mutex<std::collections::HashMap<String, String>>>,
     /// Coding agent tasks (Agents tool window).
@@ -1115,6 +1117,7 @@ impl Host {
             completion_session: Mutex::default(),
             db,
             http_history,
+            http_cookies: self.http_cookie_jar(&project_key),
             http_globals: Arc::default(),
             agents,
             statuslines: Mutex::default(),
@@ -1258,6 +1261,10 @@ impl Host {
         let http_history = Arc::new(ide_http::History::new(self.data_dir.join("http-history").join(project_key)));
         let agents = self.automations.take_or_build_project_agents(self, root, project_key, settings, sink);
         (db, http_history, agents)
+    }
+
+    fn http_cookie_jar(&self, project_key: &str) -> Arc<ide_http::CookieJar> {
+        Arc::new(ide_http::CookieJar::new(self.data_dir.join("http-cookies").join(format!("{project_key}.json"))))
     }
 
     pub(crate) fn create_agent_manager(
@@ -1569,6 +1576,7 @@ impl Host {
             completion_session: Mutex::default(),
             db,
             http_history,
+            http_cookies: self.http_cookie_jar(&project_key),
             http_globals: Arc::default(),
             agents,
             statuslines: Mutex::default(),
