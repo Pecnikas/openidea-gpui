@@ -271,9 +271,39 @@ impl Render for ResponseView {
         let truncated = self.pane == Pane::Body
             && self.exchange.as_ref().and_then(|e| e.response.as_ref()).is_some_and(|r| r.truncated);
         let copy = if self.pane == Pane::Body { "Copy Response Body" } else { "Copy Response Headers" };
+        let view = div()
+            .ml_auto()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .children(page.map(|page| {
+                tool("http-open-page", "toolwindow-remote-host", "Open in Browser", cx)
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ResponseEvent::OpenInBrowser(page.clone()))))
+            }))
+            .child(tool("http-copy", "copy", copy, cx).disabled(copied.is_none()).on_click(cx.listener(
+                move |_, _, _, cx| {
+                    if let Some(text) = &copied {
+                        cx.emit(ResponseEvent::Copy(text.clone(), truncated));
+                    }
+                },
+            )))
+            .children([Pane::Body, Pane::Headers].map(|pane| {
+                let label = if pane == Pane::Body { "Body" } else { "Headers" };
+                Button::new(label)
+                    .small()
+                    .when(self.pane == pane, |b| b.primary())
+                    .when(self.pane != pane, |b| b.ghost())
+                    .label(label)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.pane = pane;
+                        cx.notify();
+                    }))
+            }));
         let toolbar = div()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_3()
@@ -304,30 +334,7 @@ impl Render for ResponseView {
                     .label(crate::locale::text("Cookies"))
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::ShowCookies))),
             )
-            .child(div().flex_1())
-            .children(page.map(|page| {
-                tool("http-open-page", "toolwindow-remote-host", "Open in Browser", cx)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ResponseEvent::OpenInBrowser(page.clone()))))
-            }))
-            .child(tool("http-copy", "copy", copy, cx).disabled(copied.is_none()).on_click(cx.listener(
-                move |_, _, _, cx| {
-                    if let Some(text) = &copied {
-                        cx.emit(ResponseEvent::Copy(text.clone(), truncated));
-                    }
-                },
-            )))
-            .children([Pane::Body, Pane::Headers].map(|pane| {
-                let label = if pane == Pane::Body { "Body" } else { "Headers" };
-                Button::new(label)
-                    .small()
-                    .when(self.pane == pane, |b| b.primary())
-                    .when(self.pane != pane, |b| b.ghost())
-                    .label(label)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.pane = pane;
-                        cx.notify();
-                    }))
-            }));
+            .child(view);
         let shown = self.exchange.as_ref().map(|e| e.entry.id.clone());
         let steps: Vec<AnyElement> =
             self.steps

@@ -429,3 +429,27 @@ fn requests_move_to_a_new_file_after_what_breaks_is_confirmed(cx: &mut TestAppCo
     let wanted = "@host = http://a.test\n\n### login\nGET {{host}}/login\n";
     rig.until("the new file", |_| std::fs::read_to_string(&moved).is_ok_and(|t| t == wanted));
 }
+
+#[gpui_kit::test]
+fn the_response_tools_and_the_move_card_fit_a_small_window(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.http", b"GET http://a.test\n")]);
+    rig.trust();
+    let port = serve_page();
+    let path = rig.project().join("r.http");
+    send(&mut rig, path, format!("GET http://127.0.0.1:{port}/\n"), 0);
+    let window = gpui_kit::size(gpui_kit::px(720.), gpui_kit::px(600.));
+    rig.cx.simulate_resize(window);
+    settle(&mut rig.cx);
+    for tool in ["http-rerun", "http-cookies", "http-open-page", "http-copy"] {
+        let at = rig.cx.debug_bounds(tool).unwrap();
+        assert!(at.right() < window.width, "{tool}: {at:?}");
+    }
+    open_at(&mut rig, "a.http", 0);
+    rig.cx.dispatch_action(ide_gpui::lsp::RefactorMove);
+    rig.until("the card", |cx| {
+        settle(cx);
+        cx.debug_bounds("move-cancel").is_some()
+    });
+    let at = rig.cx.debug_bounds("move-cancel").unwrap();
+    assert!(at.right() < window.width, "{at:?}");
+}
