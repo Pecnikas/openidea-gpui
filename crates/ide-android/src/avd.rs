@@ -290,13 +290,12 @@ mod tests {
     #[cfg(unix)]
     mod fake {
         use super::super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         /// A scripted adb / emulator that prints `body` (a shell script) and logs its arguments.
         pub fn tool(dir: &Path, name: &str, body: &str) -> PathBuf {
             let path = dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\necho \"$@\" >> '{}.args'\n{body}", path.display())).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let script = format!("#!/bin/sh\necho \"$@\" >> '{}.args'\n{body}", path.display());
+            ide_core::script::write_executable_script(&path, script);
             path
         }
 

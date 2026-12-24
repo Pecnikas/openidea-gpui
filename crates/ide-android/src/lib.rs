@@ -749,13 +749,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn device_operations_use_the_given_sdks_tools() {
-        use std::os::unix::fs::PermissionsExt;
         let sdk = tempfile::tempdir().unwrap();
         let tool = |rel: &str, body: &str| {
             let path = sdk.path().join(rel);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(&path, format!("#!/bin/sh\n{body}")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::write_executable_script(&path, format!("#!/bin/sh\n{body}"));
         };
         // Found nowhere else: an SDK that exists only in settings.
         tool(
