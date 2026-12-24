@@ -36,6 +36,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod coroutines;
 mod dotnettests;
@@ -1602,6 +1603,24 @@ impl Debugger {
 
     // --- control ----------------------------------------------------------------------------
 
+    /// Lets the program go on with `call` once the debugger has every change of the breakpoints: one that was just
+    /// removed must not stop it again.
+    fn go_on<Fut>(
+        &self,
+        call: impl FnOnce(Arc<ide_host::Host>, Arc<str>) -> Fut + Send + 'static,
+        cx: &mut Context<Self>,
+    ) where
+        Fut: Future<Output = IdeResult<()>> + Send + 'static,
+    {
+        let (sent, all_sent) = futures::channel::oneshot::channel();
+        self.breakpoints.update(cx, |b, cx| b.when_flushed(move |_, _| _ = sent.send(()), cx));
+        cx.spawn(async move |this, cx| {
+            all_sent.await.ok();
+            this.update(cx, |this, cx| this.report(this.backend.call_trusted(cx, call), cx)).ok();
+        })
+        .detach();
+    }
+
     fn report(&self, task: Task<IdeResult<()>>, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             if let Err(e) = task.await {
@@ -1641,19 +1660,13 @@ impl Debugger {
 
     pub fn step(&mut self, kind: StepKind, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped() {
-            let task = self
-                .backend
-                .call_trusted(cx, move |host, _| async move { ops::debug::debug_step(&host, id, thread, kind).await });
-            self.report(task, cx);
+            self.go_on(move |host, _| async move { ops::debug::debug_step(&host, id, thread, kind).await }, cx);
         }
     }
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped() {
-            let task = self
-                .backend
-                .call_trusted(cx, move |host, _| async move { ops::debug::debug_resume(&host, id, thread).await });
-            self.report(task, cx);
+            self.go_on(move |host, _| async move { ops::debug::debug_resume(&host, id, thread).await }, cx);
         }
     }
 
@@ -1763,10 +1776,10 @@ impl Debugger {
 
     fn run_to(&mut self, force: bool, cx: &mut Context<Self>) {
         let (Some((id, thread)), Some((path, line))) = (self.stopped(), self.cursor_line(cx)) else { return };
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_run_to(&host, id, thread, path, line, force).await
-        });
-        self.report(task, cx);
+        self.go_on(
+            move |host, _| async move { ops::debug::debug_run_to(&host, id, thread, path, line, force).await },
+            cx,
+        );
     }
 
     /// What the active session can do in place of what the host says, for tests of sessions without an adapter.
@@ -1836,10 +1849,7 @@ impl Debugger {
     }
 
     fn step_in_target(&mut self, id: DebugSessionId, thread: i64, target: i64, cx: &mut Context<Self>) {
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_step_in_target(&host, id, thread, target).await
-        });
-        self.report(task, cx);
+        self.go_on(move |host, _| async move { ops::debug::debug_step_in_target(&host, id, thread, target).await }, cx);
     }
 
     /// Watches the variable at `path` of the tree: the adapter says how it can be watched (`dataBreakpointInfo` in the
@@ -2101,10 +2111,10 @@ impl Debugger {
     /// Step Over / Into Instruction.
     pub fn step_instruction(&mut self, kind: StepKind, cx: &mut Context<Self>) {
         if let Some((id, thread)) = self.stopped() {
-            let task = self.backend.call_trusted(cx, move |host, _| async move {
-                ops::debug::debug_step_instruction(&host, id, thread, kind).await
-            });
-            self.report(task, cx);
+            self.go_on(
+                move |host, _| async move { ops::debug::debug_step_instruction(&host, id, thread, kind).await },
+                cx,
+            );
         }
     }
 
