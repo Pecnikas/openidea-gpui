@@ -212,12 +212,15 @@ pub fn command_title(plugin: &str, command: &str, cx: &App) -> Option<String> {
 }
 
 /// Remembers what the focused editor of `backend`'s window is, for the `when` clauses of every menu there.
-pub fn set_window_facts(backend: &Backend, facts: Facts, cx: &mut App) {
+/// Returns whether anything changed.
+pub fn set_window_facts(backend: &Backend, facts: Facts, cx: &mut App) -> bool {
     let all = cx.default_global::<Declared>();
-    if all.windows.get(&backend.window) != Some(&facts) {
+    let changed = all.windows.get(&backend.window) != Some(&facts);
+    if changed {
         all.windows.insert(backend.window.clone(), facts);
         sync_tools_menu(backend, false, cx);
     }
+    changed
 }
 
 /// The window's context keys: its editor, its project and those the plugins set (`plugin.<id>.<key>`).

@@ -1944,3 +1944,23 @@ fn a_plugin_hears_which_files_changed_their_problems(cx: &mut TestAppContext) {
     }
     assert_eq!(told.lines().next(), Some(&*format!("paths:false:{},{}", a.display(), b.display())), "{told}");
 }
+
+#[gpui_kit::test]
+fn a_declared_status_item_shows_only_while_its_condition_holds(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[("a.rs", b"\n"), ("b.txt", b"\n")]);
+    let ws = rig.ws.clone();
+    for (file, wanted) in [("a.rs", true), ("b.txt", false), ("a.rs", true)] {
+        let path = rig.project().join(file);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+        });
+        // The frame after the one that drew the editor tells the menus and the status bar.
+        for _ in 0..3 {
+            refresh(&mut rig);
+        }
+        assert!(rig.cx.debug_bounds("status-plugin-test.window-ui-answer").is_some());
+        let shown = rig.cx.debug_bounds("status-plugin-test.window-ui-rust-only").is_some();
+        assert_eq!(shown, wanted, "{file}");
+    }
+}

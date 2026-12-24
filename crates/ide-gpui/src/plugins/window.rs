@@ -173,7 +173,9 @@ impl Workspace {
         if let Some(project) = &self.project {
             facts.insert(super::when::PROJECT_ROOT.into(), project.root.to_string_lossy().into_owned().into());
         }
-        ui::set_window_facts(&self.backend, facts, cx);
+        if ui::set_window_facts(&self.backend, facts, cx) {
+            self.status_bar.update(cx, |_, cx| cx.notify());
+        }
     }
 
     pub(crate) fn on_plugin_event(&mut self, event: &PluginEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -250,6 +252,7 @@ impl Workspace {
             PluginEvent::PromptWaiting { .. } => window.activate_window(),
             PluginEvent::ContextChanged { .. } => {
                 ui::sync_tools_menu(&self.backend, false, cx);
+                self.status_bar.update(cx, |_, cx| cx.notify());
                 cx.notify()
             }
             PluginEvent::RunConfigurationsChanged { root, .. } => {

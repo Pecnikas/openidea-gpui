@@ -25,6 +25,12 @@ web = "web/index.html"
 command = "sh"
 
 [[contributes.statusBar]]
+id = "rust-only"
+text = "Rust only"
+command = "drain"
+when = "resourceExtname == '.rs'"
+
+[[contributes.statusBar]]
 id = "answer"
 text = "no answer"
 command = "drain"
