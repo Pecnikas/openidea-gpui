@@ -361,9 +361,13 @@ fn is_drive(path: &str) -> bool {
 /// Of `paths`, the files named as `target` ends, the one whose folders `target` names too, else the first. Folders
 /// are compared with `/`, whichever separator the paths and the tool use.
 pub fn best_match(paths: Vec<PathBuf>, target: &str) -> Option<PathBuf> {
-    let suffix = target.replace('\\', "/");
-    let named = paths.iter().position(|p| p.to_string_lossy().replace('\\', "/").ends_with(&suffix));
-    paths.into_iter().nth(named.unwrap_or(0))
+    let target = target.replace('\\', "/");
+    let shared = |p: &PathBuf| {
+        let path = p.to_string_lossy().replace('\\', "/");
+        path.rsplit('/').zip(target.rsplit('/')).take_while(|(a, b)| a == b).count()
+    };
+    // The first of equals: `max_by_key` takes the last.
+    paths.into_iter().rev().max_by_key(shared)
 }
 
 #[cfg(test)]
@@ -375,6 +379,17 @@ mod tests {
             Some(Link::File { target, .. }) => target,
             other => panic!("{text}: {other:?}"),
         }
+    }
+
+    #[test]
+    fn a_path_of_another_machine_is_the_file_whose_folders_match_most() {
+        let paths =
+            ["/p/packages/a/src/x.test.ts", "/p/packages/b/src/x.test.ts", "/p/src/x.test.ts"].map(PathBuf::from);
+        let best = |target: &str| best_match(paths.to_vec(), target);
+        assert_eq!(best("/home/runner/app/packages/b/src/x.test.ts").as_ref(), Some(&paths[1]));
+        assert_eq!(best("C:\\agent\\packages\\b\\src\\x.test.ts").as_ref(), Some(&paths[1]));
+        assert_eq!(best("/elsewhere/x.test.ts").as_ref(), Some(&paths[0]), "nothing tells them apart");
+        assert_eq!(best_match(Vec::new(), "x.test.ts"), None);
     }
 
     #[test]

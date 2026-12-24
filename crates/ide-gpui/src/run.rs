@@ -9,6 +9,7 @@ mod chooser;
 pub(crate) mod devices;
 mod flutter;
 mod imports;
+mod importtests;
 mod target;
 pub(crate) mod xcode;
 mod xcode_debug;
@@ -50,7 +51,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-actions!(run, [ClearConsole]);
+actions!(run, [ClearConsole, ImportTests]);
 
 /// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
 static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -579,7 +580,8 @@ impl Run {
 
     /// Starts the active tab's configuration again under the debugger.
     pub fn debug_active(&mut self, cx: &mut Context<Self>) {
-        let Some(config) = self.tabs.get(self.active).map(|t| t.config.clone()) else { return };
+        let ran = self.tabs.get(self.active).filter(|_| self.active_ran());
+        let Some(config) = ran.map(|t| t.config.clone()) else { return };
         if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
             // A Rust Single File launch compiles into a folder of its own: the debug session compiles afresh.
             if config.kind == "rustc" {
@@ -762,7 +764,10 @@ impl Run {
     ) -> Option<testtree::Status> {
         let mut state = None;
         for tab in &self.tabs {
-            let Some((_, panel, _)) = &tab.tests else { continue };
+            // Results of another run, maybe of another version of the code, are no state of the tests here.
+            let Some((_, panel, _)) = tab.tests.as_ref().filter(|_| !testtree::imported(&tab.config)) else {
+                continue;
+            };
             match lookup(&tab.config, panel.read(cx)) {
                 Some(testtree::Status::Failed) => return Some(testtree::Status::Failed),
                 Some(s) => state = Some(s),
@@ -3283,6 +3288,7 @@ impl Render for Run {
         });
         let running = active.is_some_and(|t| t.exit.is_none());
         let has = active.is_some();
+        let ran = self.active_ran();
         let at_end = active.is_some_and(|t| t.view.read(cx).following());
         let rerun = active.map(|t| (t.config.clone(), t.cargo_rerun.clone()));
         let empty = self.message.clone().unwrap_or_else(|| "Pick a configuration and press Run.".into());
@@ -3299,8 +3305,8 @@ impl Render for Run {
             .overflow_hidden()
             .border_r_1()
             .border_color(theme.border)
-            .child(self.tool("run-rerun", "rerun", "Rerun", false, has && !running, None, cx).when(
-                has && !running,
+            .child(self.tool("run-rerun", "rerun", "Rerun", false, ran && !running, None, cx).when(
+                ran && !running,
                 |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some((config, cargo_rerun)) = rerun.clone() {
@@ -3318,8 +3324,8 @@ impl Render for Run {
                 )
             })
             .child(
-                self.tool("run-debug", "debug", "Debug", false, has, None, cx)
-                    .when(has, |d| d.on_click(cx.listener(|this, _, _, cx| this.debug_active(cx)))),
+                self.tool("run-debug", "debug", "Debug", false, ran, None, cx)
+                    .when(ran, |d| d.on_click(cx.listener(|this, _, _, cx| this.debug_active(cx)))),
             )
             .when(running && active.is_some_and(|t| t.flutter.is_some()), |d| {
                 d.child(

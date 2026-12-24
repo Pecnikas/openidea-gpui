@@ -357,6 +357,65 @@ fn a_logged_class_links_to_its_source_and_asks_when_several_match(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn an_imported_report_shows_its_tests_in_a_tab_that_cannot_run(cx: &mut TestAppContext) {
+    let report = br#"<testsuite name="cart">
+        <testcase name="adds" file="/ci/work/src/cart.test.js" line="1"/>
+        <testcase name="sums" file="/ci/work/src/cart.test.js" line="2"><failure message="expected 3"/></testcase>
+        <system-out>of the suite</system-out></testsuite>"#;
+    let files: &[(&str, &[u8])] =
+        &[("report.xml", report), ("other.xml", b"<project/>"), ("src/cart.test.js", b"one\ntwo\nthree\n")];
+    let mut rig = common::rig_with(cx, files);
+    rig.trust();
+    let run = run(&rig);
+    let import = |rig: &mut common::Rig, file: &str| {
+        let path = rig.project().join(file);
+        run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    };
+    import(&mut rig, "report.xml");
+    let r = run.clone();
+    rig.until("the tab", |cx| r.read_with(cx, |r, _| r.tab_count() == 1));
+    show_run(&mut rig);
+    wait_text(&mut rig, &run, 0, "expected 3");
+    assert!(run.read_with(&rig.cx, |r, cx| r.view(0).unwrap().read(cx).text().contains("of the suite")));
+    assert_eq!(
+        run.read_with(&rig.cx, |r, _| (r.tab_name(0).map(str::to_owned), r.exit_code(0))),
+        (Some("report.xml".to_owned()), Some(Some(1)))
+    );
+    let panel = run.read_with(&rig.cx, |r, _| r.tests(0).unwrap().clone());
+    assert_eq!(panel.read_with(&rig.cx, |p, _| (p.counts().passed, p.counts().failed)), (1, 1));
+    let state = run.read_with(&rig.cx, |r, cx| r.test_state_of(|p| p.ends_with(&["sums".to_owned()]), cx));
+    assert_eq!(state, None, "no gutter state");
+
+    // Rerun and Debug do nothing: there is nothing to run.
+    for tool in ["run-rerun", "run-debug", "tests-rerun-failed"] {
+        let at = rig.cx.debug_bounds(tool).unwrap_or_else(|| panic!("no {tool}")).center();
+        rig.cx.simulate_click(at, Modifiers::default());
+        rig.cx.run_until_parked();
+    }
+    assert!(rig.cx.debug_bounds("run-automatic").is_none());
+    assert_eq!(run.read_with(&rig.cx, |r, _| (r.tab_count(), r.exit_code(0))), (1, Some(Some(1))));
+
+    // The path is of another machine.
+    let row = rig.cx.debug_bounds("test-row-sums").expect("the failed test").center();
+    rig.cx.simulate_event(gpui_kit::MouseDownEvent { position: row, click_count: 2, ..Default::default() });
+    rig.cx.simulate_event(gpui_kit::MouseUpEvent { position: row, click_count: 2, ..Default::default() });
+    let ws = rig.ws.clone();
+    rig.until("the source", |cx| {
+        ws.read_with(cx, |w, cx| {
+            let active = w.editors().read(cx).active();
+            active.is_some_and(|v| v.read(cx).path.ends_with("src/cart.test.js"))
+        })
+    });
+
+    import(&mut rig, "other.xml");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the refusal", |cx| {
+        overlay.read_with(cx, |o, _| o.notice().is_some_and(|n| n.1.contains("not a JUnit XML report")))
+    });
+    assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_count()), 1);
+}
+
+#[gpui_kit::test]
 fn a_failed_assertion_opens_its_values_side_by_side(cx: &mut TestAppContext) {
     let report = br#"<testsuite name="cart"><testcase name="sums" classname="Cart">
         <failure message="expected: &lt;3&gt; but was: &lt;4&gt;"/></testcase>

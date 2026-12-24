@@ -313,7 +313,8 @@ impl Results {
             if n.children.is_empty() {
                 (sp || n.own != Some(Status::Passed)) && (si || n.own != Some(Status::Skipped))
             } else {
-                n.children.iter().any(|&c| keep(r, c, sp, si))
+                // A suite whose set-up or tear-down failed shows even when all its tests are hidden.
+                n.own == Some(Status::Failed) || n.children.iter().any(|&c| keep(r, c, sp, si))
             }
         }
         fn walk(
@@ -2530,6 +2531,14 @@ pub const MAX_LINE: usize = crate::swifttest::MAX_RECORD;
 
 pub type Feed = Arc<Mutex<Shared>>;
 
+/// The kind of the configuration an imported report shows in place of a run's.
+pub(crate) const IMPORTED: &str = "imported-tests";
+
+/// Whether the results come from a file: nothing ran, so nothing can be rerun.
+pub(crate) fn imported(config: &RunConfig) -> bool {
+    config.kind == IMPORTED
+}
+
 impl Shared {
     pub fn new(config: &RunConfig) -> (Feed, futures::channel::mpsc::UnboundedReceiver<()>) {
         Self::in_dir(config, config.cwd.as_deref())
@@ -3012,6 +3021,7 @@ impl Render for TestPanel {
             let rows = r.rows(self.show_passed, self.show_ignored, &self.collapsed);
             (r.counts(), r.total_ms(), rows, !r.failed_paths().is_empty(), !r.snapshot_failures.is_empty(), !r.finished)
         };
+        let failed_any = failed_any && !imported(&self.config);
         let outcome = if counts.failed > 0 {
             Some(Status::Failed)
         } else if counts.passed > 0 {

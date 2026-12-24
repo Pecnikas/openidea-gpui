@@ -219,6 +219,7 @@ pub mod terraform;
 mod testcompare;
 pub mod testcreate;
 pub mod testexport;
+mod testimport;
 pub mod testtree;
 pub mod theme;
 pub mod titlebar;

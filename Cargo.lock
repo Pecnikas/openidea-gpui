@@ -6188,6 +6188,7 @@ dependencies = [
  "quick-xml 0.42.0",
  "raw-window-handle",
  "regex",
+ "roxmltree 0.21.2",
  "rust-embed",
  "semver",
  "serde",
