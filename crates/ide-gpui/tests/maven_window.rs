@@ -233,6 +233,15 @@ fn a_separate_pom_is_added_from_the_tree_and_unlinked_again(cx: &mut TestAppCont
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_linked(&app, true, cx)));
     count(&mut rig, 2);
     assert_eq!(settings(&rig), (vec![], vec![]));
+
+    // An alternate POM next to the pom.xml of the same folder.
+    let dev = root.join("pom-dev.xml");
+    std::fs::write(&dev, tool).unwrap();
+    assert_eq!(addable(&rig, &dev), Some(dev.clone()));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_linked(&dev, true, cx)));
+    count(&mut rig, 3);
+    let shown = panel.read_with(&rig.cx, |p, cx| p.visible_rows(cx));
+    assert!(shown.iter().any(|r| r == "pom-dev.xml (tool)"), "{shown:#?}");
 }
 
 #[gpui_kit::test]
