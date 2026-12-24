@@ -883,7 +883,12 @@ fn paste_text(
         let k = &s.editor.smart_keys;
         (matches!(k.reformat_on_paste.as_str(), "indentBlock" | "indentEachLine"), k.line_paste_mode.clone())
     });
-    let Some(out) = plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force) else { return false };
+    let list = match sels.as_slice() {
+        [one] if one.empty() && view.language == "yaml" => yamlpaste::list_paste(&doc, text, one.head),
+        _ => None,
+    };
+    let planned = list.or_else(|| plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force));
+    let Some(out) = planned else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -1332,6 +1337,7 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
 mod join;
 mod quotes;
 mod rust_imports;
+mod yamlpaste;
 
 pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
     let script = crate::editor::is_script_language(&view.language);
