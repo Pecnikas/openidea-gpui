@@ -153,6 +153,14 @@ pub(crate) mod completion_list_bindings {
     });
 }
 
+/// The optional deferred hover export, bound independently of the base world.
+pub(crate) mod hover_append_bindings {
+    wasmtime::component::bindgen!({
+        world: "hover-append-exports",
+        path: "../../wit",
+    });
+}
+
 /// The optional `completion-resolve-provider` export (API 1.21), bound on its own when present.
 pub(crate) mod completion_resolve_bindings {
     wasmtime::component::bindgen!({
@@ -1291,6 +1299,29 @@ impl workspace::HostProject for StoreData {
 }
 
 impl editor::Host for StoreData {
+    fn refresh_line_markers(&mut self, project: Resource<ProjectRes>, path: Option<String>) -> Fallible<()> {
+        if let Err(e) = self.host.require_api("editor.refresh-line-markers", 24) {
+            return Ok(Err(to_wit(e)));
+        }
+        let root = &self.table.get(&project)?.root;
+        // This signal needs no read grant. Don't probe the filesystem, even for missing files.
+        let path = match path {
+            Some(path) => {
+                let relative = Path::new(&path);
+                if path.is_empty()
+                    || path.len() > 4096
+                    || path.contains('\0')
+                    || !relative.components().all(|c| matches!(c, std::path::Component::Normal(_)))
+                {
+                    return Ok(Err(wit::Error::Invalid("expected a project-relative file path".into())));
+                }
+                Some(root.join(relative.components().collect::<PathBuf>()))
+            }
+            None => None,
+        };
+        Ok(self.host.refresh_line_markers(root, path.as_deref()).map_err(to_wit))
+    }
+
     fn document_at(&mut self, project: Resource<ProjectRes>, path: String) -> Fallible<editor::Document> {
         if let Err(error) = self.require(Capability::ProjectRead).and_then(|_| self.require(Capability::EditorRead)) {
             return Ok(Err(error));
@@ -2023,6 +2054,11 @@ impl events::Host for StoreData {
         }
         if matches!(kind, EventKind::RunStarted | EventKind::RunOutput | EventKind::ProjectTreeExpanded)
             && let Err(e) = self.host.require_api(kind.name(), 21)
+        {
+            return Ok(Err(to_wit(e)));
+        }
+        if matches!(kind, EventKind::AgentLimitsChanged | EventKind::DiffReviewAction)
+            && let Err(e) = self.host.require_api(kind.name(), 24)
         {
             return Ok(Err(to_wit(e)));
         }
@@ -2845,18 +2881,78 @@ impl views::Host for StoreData {
             )
             .map_err(to_wit))
     }
+    fn open_review_diff(
+        &mut self,
+        diff: views::FileDiff,
+        key: String,
+        path: String,
+        review: views::DiffReview,
+    ) -> Fallible<()> {
+        if let Err(e) = self.require_presentation_window() {
+            return Ok(Err(e));
+        }
+        Ok(self
+            .host
+            .require_api("views.open-review-diff", 24)
+            .and_then(|()| self.open_diff_review(diff.into(), key, path, review.into()))
+            .map_err(to_wit))
+    }
+
+    fn reply_diff_review(&mut self, request_id: String, reply: Result<views::DiffReview, String>) -> Fallible<()> {
+        if let Err(e) = self.require_window() {
+            return Ok(Err(e));
+        }
+        Ok(self
+            .host
+            .require_api("views.reply-diff-review", 24)
+            .and_then(|()| {
+                self.host.reply_diff_review(
+                    self.invocation.client.as_deref().unwrap(),
+                    &request_id,
+                    reply.map(Into::into),
+                )
+            })
+            .map_err(to_wit))
+    }
+
     fn open_diff(&mut self, diff: views::ContentDiff, file_name: Option<String>) -> Fallible<()> {
         if let Err(e) = self.require_presentation_window() {
             return Ok(Err(e));
         }
         let diff = crate::FileDiff::from(crate::ContentDiff::from(diff));
-        Ok(self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff, file_name).map_err(to_wit))
+        Ok(self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff, file_name, None).map_err(to_wit))
     }
     fn open_file_diff(&mut self, diff: views::FileDiff, file_name: Option<String>) -> Fallible<()> {
         if let Err(e) = self.require_presentation_window() {
             return Ok(Err(e));
         }
-        Ok(self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff.into(), file_name).map_err(to_wit))
+        Ok(self
+            .host
+            .open_diff(self.invocation.client.as_deref().unwrap(), diff.into(), file_name, None)
+            .map_err(to_wit))
+    }
+    fn open_file_diff_at(
+        &mut self,
+        diff: views::FileDiff,
+        file_name: Option<String>,
+        line: u32,
+        side: views::ReviewSide,
+    ) -> Fallible<()> {
+        if let Err(e) = self.require_presentation_window() {
+            return Ok(Err(e));
+        }
+        let side = match side {
+            views::ReviewSide::Left => crate::ReviewSide::Left,
+            views::ReviewSide::Right => crate::ReviewSide::Right,
+        };
+        let at = crate::DiffPosition { line, side };
+        Ok(self
+            .host
+            .require_api("views.open-file-diff-at", 24)
+            .and_then(|()| {
+                self.host.open_diff(self.invocation.client.as_deref().unwrap(), diff.into(), file_name, Some(at))
+            })
+            .map_err(to_wit))
     }
     fn open_revision_comparison(&mut self, comparison: views::RevisionComparison) -> Fallible<()> {
         self.request_revision_comparison(comparison)
@@ -3329,6 +3425,35 @@ impl From<bindings::openidea::plugin::views::ContentAction> for crate::ContentAc
     }
 }
 
+impl From<views::DiffReview> for crate::DiffReview {
+    fn from(v: views::DiffReview) -> Self {
+        Self {
+            can_comment: v.can_comment,
+            threads: v
+                .threads
+                .into_iter()
+                .map(|t| crate::ReviewThread {
+                    id: t.id,
+                    start: t.start,
+                    end: t.end,
+                    side: match t.side {
+                        views::ReviewSide::Left => crate::ReviewSide::Left,
+                        views::ReviewSide::Right => crate::ReviewSide::Right,
+                    },
+                    resolved: t.resolved,
+                    can_reply: t.can_reply,
+                    can_resolve: t.can_resolve,
+                    comments: t
+                        .comments
+                        .into_iter()
+                        .map(|c| crate::ReviewComment { author: c.author, body: c.body, date: c.date })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+}
+
 impl From<bindings::openidea::plugin::views::ContentTab> for crate::ContentTab {
     fn from(v: bindings::openidea::plugin::views::ContentTab) -> Self {
         Self {
@@ -3568,6 +3693,26 @@ impl bindings::openidea::plugin::run::Host for StoreData {
                 config_id,
                 &self.cancel.token(),
                 self.remaining(),
+            )
+            .map_err(to_wit))
+    }
+
+    fn refresh_configurations(&mut self, project: Option<Resource<ProjectRes>>) -> Fallible<()> {
+        if self.in_run_configurations {
+            return Ok(Err(wit::Error::Invalid(
+                "run.refresh-configurations cannot be called while listing run configurations".into(),
+            )));
+        }
+        let explicit_root = match project {
+            Some(res) => Some(self.table.get(&res)?.root.clone()),
+            None => None,
+        };
+        Ok(self
+            .host
+            .refresh_run_configurations(
+                self.invocation.client.as_deref(),
+                explicit_root.as_deref(),
+                self.invocation.workspace_root.as_deref(),
             )
             .map_err(to_wit))
     }
@@ -4519,6 +4664,57 @@ impl bindings::openidea::plugin::language_servers::Host for StoreData {
     }
 }
 
+impl bindings::openidea::plugin::project_structure::Host for StoreData {
+    fn set(
+        &mut self,
+        project: Resource<ProjectRes>,
+        structure: bindings::openidea::plugin::project_structure::Structure,
+    ) -> Fallible<()> {
+        if let Err(e) = self.require(Capability::ProjectStructure) {
+            return Ok(Err(e));
+        }
+        let root = self.table.get(&project)?.root.clone();
+        let structure = crate::StructureContribution {
+            source_roots: structure.source_roots,
+            test_roots: structure.test_roots,
+            resource_roots: structure.resource_roots,
+            test_resource_roots: structure.test_resource_roots,
+            excluded: structure.excluded,
+            libraries: structure
+                .libraries
+                .into_iter()
+                .map(|l| crate::StructureLibrary {
+                    name: l.name,
+                    classes: l.classes,
+                    sources: l.sources,
+                    javadocs: l.javadocs,
+                    scope: l.scope,
+                })
+                .collect(),
+            modules: structure
+                .modules
+                .into_iter()
+                .map(|m| crate::StructureModule {
+                    path: m.path,
+                    jdk: m.jdk,
+                    language_level: m.language_level,
+                    dependencies: m
+                        .dependencies
+                        .into_iter()
+                        .map(|d| crate::StructureDependency {
+                            kind: d.kind,
+                            target: d.target,
+                            scope: d.scope,
+                            exported: d.exported,
+                        })
+                        .collect(),
+                })
+                .collect(),
+        };
+        Ok(self.host.set_project_structure(&root, structure).map_err(to_wit))
+    }
+}
+
 impl bindings::openidea::plugin::extensions::Host for StoreData {
     fn contributions(&mut self, point: String) -> Fallible<Vec<bindings::openidea::plugin::extensions::Contribution>> {
         Ok(self
@@ -4562,6 +4758,31 @@ impl bindings::openidea::plugin::agents::Host for StoreData {
         let client = self.invocation.client.clone().unwrap_or_default();
         let fork = task.fork.as_ref().map(|f| (f.session_id.as_str(), Path::new(&f.cwd)));
         Ok(self.host.start_agent_task(&client, &task.provider, &task.prompt, fork).map_err(to_wit))
+    }
+    fn usage_limits(&mut self, provider: String) -> Fallible<Vec<bindings::openidea::plugin::agents::UsageLimit>> {
+        if let Err(e) = self.host.require_api("agents.usage-limits", 24) {
+            return Ok(Err(to_wit(e)));
+        }
+        if let Err(e) = self.require(Capability::AgentsLimits) {
+            return Ok(Err(e));
+        }
+        if provider.trim().is_empty() {
+            return Ok(Err(wit::Error::Invalid("provider must not be empty".into())));
+        }
+        Ok(self
+            .host
+            .agent_usage_limits(self.invocation.client.as_deref(), provider.trim())
+            .map(|limits| {
+                limits
+                    .into_iter()
+                    .map(|limit| bindings::openidea::plugin::agents::UsageLimit {
+                        window: limit.window,
+                        used_percent: limit.used_percent,
+                        resets_ms: limit.resets_ms,
+                    })
+                    .collect()
+            })
+            .map_err(to_wit))
     }
 }
 

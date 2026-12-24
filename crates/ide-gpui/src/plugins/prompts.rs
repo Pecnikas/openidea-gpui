@@ -6,11 +6,11 @@ use crate::chooser::{Item, Picked};
 use crate::prompt::{Choice, Level, Prompt as Question};
 use crate::workspace::Workspace;
 use gpui_kit::*;
-use ide_host::plugins::PluginHost;
+use ide_host::plugins::{InstallPreview, PluginHost};
 use ide_plugin::{NotificationLevel, Prompt};
 use std::cell::Cell;
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
 
@@ -46,6 +46,8 @@ impl Drop for Reply {
 #[derive(Default)]
 pub struct Prompts {
     queue: VecDeque<(String, Prompt)>,
+    /// Packages to ask about installing, after the question on screen.
+    installs: VecDeque<(PathBuf, InstallPreview)>,
     asking: Option<(String, Weak<()>)>,
 }
 
@@ -71,6 +73,18 @@ impl Workspace {
         self.next_plugin_prompt(window, cx);
     }
 
+    /// Asks whether the package at `path` may be installed, once no other question is on screen.
+    pub(crate) fn ask_install(
+        &mut self,
+        path: PathBuf,
+        preview: InstallPreview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.plugin_prompts.installs.push_back((path, preview));
+        self.next_plugin_prompt(window, cx);
+    }
+
     /// The call behind `id` gave up.
     pub(crate) fn close_plugin_prompt(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_prompts.queue.retain(|(queued, _)| queued != id);
@@ -83,12 +97,12 @@ impl Workspace {
 
     /// Asks the next question when nothing else is on screen; called whenever a question may have gone.
     pub(crate) fn next_plugin_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.plugin_prompts.queue.is_empty()
-            || self.plugin_prompts.asking().is_some()
-            || self.overlay.read(cx).is_open()
-            || self.chooser.read(cx).is_open()
+        if self.plugin_prompts.asking().is_some() || self.overlay.read(cx).is_open() || self.chooser.read(cx).is_open()
         {
             return;
+        }
+        if let Some((path, preview)) = self.plugin_prompts.installs.pop_front() {
+            return self.confirm_install(path, preview, window, cx);
         }
         let Some(host) = self.backend.plugins() else { return };
         let Some((id, prompt)) = self.plugin_prompts.queue.pop_front() else { return };
