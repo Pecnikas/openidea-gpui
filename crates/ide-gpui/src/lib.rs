@@ -241,4 +241,5 @@ pub mod welcome;
 pub mod whatsnew;
 pub mod wintabs;
 pub mod workspace;
+pub mod xmldtd;
 pub mod xmljava;
