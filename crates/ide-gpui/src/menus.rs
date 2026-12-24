@@ -947,6 +947,7 @@ fn tools() -> Vec<MenuItem> {
             .checked(crate::rainbow::look().guides),
         MenuItem::action("Method Separators", crate::rainbow::ToggleMethodSeparators)
             .checked(crate::rainbow::look().separators),
+        MenuItem::action("External Documentation", crate::lsp::ExternalDocumentation),
         MenuItem::action("Show Macro Expansion", crate::lsp::ShowMacroExpansion),
         MenuItem::action("Inspect Semantic Token", crate::tokeninfo::InspectSemanticToken),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),

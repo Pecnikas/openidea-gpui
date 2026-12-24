@@ -816,6 +816,11 @@ impl DocView {
         self.quick.text()
     }
 
+    /// The import statement Quick Documentation offers to copy.
+    pub fn quick_doc_import(&self) -> Option<&str> {
+        self.quick.extra().0
+    }
+
     pub fn quick_doc_coloured(&self) -> usize {
         self.quick.coloured()
     }
@@ -1084,6 +1089,17 @@ impl DocView {
 
     pub(crate) fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+    }
+
+    /// The Python name at the caret, for what is looked up about it.
+    pub(crate) fn asked_python(&self, cx: &App) -> crate::pydoc::Asked {
+        let state = self.state.read(cx);
+        crate::pydoc::Asked {
+            doc: self.doc,
+            path: self.path.clone(),
+            text: state.text().clone(),
+            caret: state.cursor(),
+        }
     }
 
     pub(crate) fn has_provider(&self) -> bool {
@@ -4199,6 +4215,9 @@ impl Render for DocView {
                         crate::quickdoc::QuickDoc::open_macro_expansion(view, &provider, &state, cx)
                     });
                 }
+            }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ExternalDocumentation, _, cx| {
+                crate::pydoc::open_external(this, cx);
             }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
                 if this.quick.pin_open() {

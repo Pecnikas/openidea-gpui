@@ -2001,6 +2001,9 @@ pub struct PythonSettings {
     /// Show matplotlib figures of Python runs in the Plots tool window (the IDE sets `MPLBACKEND`
     /// unless the run sets it); off: matplotlib's own window.
     pub show_plots_in_tool_window: bool,
+    /// Where External Documentation opens the names of a module or package, by its dotted name: an address with
+    /// `{qname}`, `{module}` and `{name}`. They come before the pages the IDE knows itself.
+    pub external_docs: BTreeMap<String, String>,
 }
 
 impl Default for PythonSettings {
@@ -2016,6 +2019,7 @@ impl Default for PythonSettings {
             test_runner: "auto".into(),
             profiler: "auto".into(),
             show_plots_in_tool_window: true,
+            external_docs: BTreeMap::new(),
         }
     }
 }

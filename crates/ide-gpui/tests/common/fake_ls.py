@@ -315,7 +315,9 @@ def handle(req):
     elif method == "textDocument/hover":
         line = lines_of(params["textDocument"]["uri"])[params["position"]["line"]]
         m = re.match(r"fn (\w+)", line)
-        if line.startswith("data class "):
+        if line.startswith("total("):
+            value = "```python\ndef total(x)\n```\n\nAdds up.\n\n:param x: the :class:`int`"
+        elif line.startswith("data class "):
             value = "```kotlin\n" + line.rstrip() + "\n```\n\n```kotlin\n" + line.rstrip() + "\n```"
         else:
             value = "```rust\nfn " + m.group(1) + "()\n```\n\ndocs of " + m.group(1) if m else "hover text"
