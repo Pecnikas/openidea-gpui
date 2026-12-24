@@ -4438,7 +4438,7 @@ impl Render for DocView {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorSignature, w, cx| {
-                if matches!(this.language.as_str(), "java" | "kotlin" | "python") {
+                if matches!(this.language.as_str(), "java" | "kotlin" | "python" | "go") {
                     this.start_signature(w, cx)
                 } else {
                     this.actions_only(Only::Signature, w, cx)
