@@ -73,6 +73,7 @@ pub mod git;
 pub mod github;
 pub mod gitlab;
 pub mod goadd;
+pub mod goblocks;
 pub mod godebugtarget;
 pub mod gojson;
 pub mod golang;

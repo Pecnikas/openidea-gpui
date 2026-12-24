@@ -1737,6 +1737,10 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if m.control || m.alt || m.platform || this.read_only {
             return;
         }
+        if ch == Some('}') && crate::goblocks::brace(this, w, cx) {
+            cx.stop_propagation();
+            return;
+        }
         let Some(ch) = ch.filter(|c| matches!(c, '(' | '[' | '{' | '"' | '\'' | '`')) else { return };
         let state = this.state.clone();
         let sels = selections(state.read(cx));

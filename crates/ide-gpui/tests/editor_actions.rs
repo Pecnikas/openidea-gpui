@@ -139,6 +139,15 @@ fn typed(rig: &mut Rig, name: &str, range: std::ops::Range<usize>, keys: &str) -
 }
 
 #[gpui_kit::test]
+fn a_go_template_block_gets_its_end_while_typing(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.tmpl", b"\t"), ("b.tmpl", b""), ("c.txt", b"")]);
+    assert_eq!(typed(&mut rig, "a.tmpl", 1..1, "{{ range .A }}\nx"), "\t{{ range .A }}\n\tx|\n\t{{ end }}");
+    // The end typed by hand takes the place of the added one.
+    assert_eq!(typed(&mut rig, "b.tmpl", 0..0, "{{ if .A }}x{{ end }}"), "{{ if .A }}x{{ end }}|");
+    assert_eq!(typed(&mut rig, "c.txt", 0..0, "{{ if .A }}"), "{{ if .A }}|");
+}
+
+#[gpui_kit::test]
 fn a_quote_typed_over_a_quote_changes_the_string(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.ts", b"let a = 'it';\n")]);
     assert_eq!(typed(&mut rig, "a.ts", 8..9, "\""), "let a = \"|it\";\n");

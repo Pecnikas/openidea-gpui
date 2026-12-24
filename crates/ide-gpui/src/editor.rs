@@ -250,6 +250,10 @@ pub struct DocView {
     pub editorconfig: Option<Task<()>>,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
+    /// The `{{ end }}`s added to a Go template that are still as they were written.
+    pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
+    /// The one of the edit whose change event has not come yet.
+    pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -666,6 +670,8 @@ impl DocView {
             httpjson: None,
             editorconfig: None,
             snippet: None,
+            added_ends: Vec::new(),
+            pending_end: None,
             list_open: false,
             mirrored: 0,
             hints,
@@ -2562,6 +2568,7 @@ impl DocView {
             crate::rename::edited(self, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
             breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
@@ -2632,6 +2639,7 @@ impl DocView {
             }
             last = Some(after);
         }
+        self.added_ends.extend(self.pending_end.take());
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -4226,7 +4234,7 @@ impl Render for DocView {
                     if this.state.update(cx, |s, cx| s.route_overlay_action(Box::new(action.clone()), w, cx)) {
                         cx.stop_propagation();
                     }
-                } else if crate::doccomment::enter(this, w, cx) {
+                } else if crate::doccomment::enter(this, w, cx) || crate::goblocks::enter(this, w, cx) {
                     cx.stop_propagation();
                 }
             }))
