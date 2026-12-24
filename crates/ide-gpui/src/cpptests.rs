@@ -317,6 +317,7 @@ impl LineParser for Catch2Parser {
                     *verdict = Status::Failed;
                 }
                 let message = attrs.get("message").map(String::as_str).unwrap_or_default();
+                let comparison = failed.then(|| crate::testcompare::catch2(message)).flatten();
                 let mut events: Vec<Event> = message
                     .lines()
                     .filter(|l| !l.trim().is_empty() && !l.chars().all(|c| c == '.'))
@@ -327,6 +328,7 @@ impl LineParser for Catch2Parser {
                 if let Some(at) = places.last() {
                     events.push(location(&path, at));
                 }
+                events.extend(comparison.map(|comparison| Event::Comparison { path, comparison }));
                 events
             }
             "testStdOut" | "testStdErr" => attrs
@@ -366,6 +368,8 @@ pub struct DoctestParser {
     failed: HashSet<String>,
     finished: HashSet<String>,
     block: Option<DoctestBlock>,
+    /// Inside `values: CHECK( … )`, where an empty line belongs to a value.
+    in_values: bool,
 }
 
 impl DoctestParser {
@@ -383,6 +387,7 @@ impl LineParser for DoctestParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
         if DOCTEST_RULE.is_match(line) {
             self.block = Some(DoctestBlock::default());
+            self.in_values = false;
             return Vec::new();
         }
         if line.starts_with("[doctest]") {
@@ -419,7 +424,11 @@ impl LineParser for DoctestParser {
             }
             return Vec::new();
         };
-        if line.trim().is_empty() {
+        self.in_values |= line.starts_with("  values: ");
+        if line.ends_with(" )") {
+            self.in_values = false;
+        }
+        if line.trim().is_empty() && !self.in_values {
             return Vec::new();
         }
         let path = self.paths[&name].clone();

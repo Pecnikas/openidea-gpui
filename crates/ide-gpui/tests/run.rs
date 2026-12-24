@@ -357,6 +357,37 @@ fn a_logged_class_links_to_its_source_and_asks_when_several_match(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_failed_assertion_opens_its_values_side_by_side(cx: &mut TestAppContext) {
+    let report = br#"<testsuite name="cart"><testcase name="sums" classname="Cart">
+        <failure message="expected: &lt;3&gt; but was: &lt;4&gt;"/></testcase>
+        <testcase name="throws" classname="Cart"><failure message="boom"/></testcase></testsuite>"#;
+    let mut rig = common::rig_with(cx, &[("report.xml", report)]);
+    rig.trust();
+    let run = run(&rig);
+    let path = rig.project().join("report.xml");
+    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    let r = run.clone();
+    rig.until("the tab", |cx| r.read_with(cx, |r, _| r.tab_count() == 1));
+    show_run(&mut rig);
+    wait_text(&mut rig, &run, 0, "boom");
+
+    right_click(&mut rig, "test-row-throws");
+    assert!(rig.cx.debug_bounds("tests-row-menu-4").is_some());
+    assert!(rig.cx.debug_bounds("tests-row-menu-5").is_none(), "nothing was compared");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+
+    right_click(&mut rig, "test-row-sums");
+    click(&mut rig, "tests-row-menu-5");
+    rig.cx.run_until_parked();
+    let tab = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab());
+    let (tab, front) = tab.expect("the diff");
+    assert!(front);
+    let sides = tab.read_with(&rig.cx, |t, _| t.sides().cloned());
+    assert_eq!(sides, Some(("3".to_owned(), "4".to_owned())));
+}
+
+#[gpui_kit::test]
 fn the_toolbar_clears_finds_wraps_and_the_tabs_reorder(cx: &mut TestAppContext) {
     let mut rig = common::rig(cx);
     rig.trust();

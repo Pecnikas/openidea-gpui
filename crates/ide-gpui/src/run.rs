@@ -2158,6 +2158,9 @@ impl Run {
                     let runs = testtree::rerun_failed_runs(&rerun_of, tests, &panel.read(cx).kotest());
                     this.launch_tests(*how, runs, cx);
                 }
+                TestEvt::ShowDiff { name, comparison } => {
+                    show_values(&this.workspace, this.window.get(), name, comparison.clone(), cx)
+                }
                 TestEvt::UpdateSnapshots => match panel.read(cx).snapshot_runs(&rerun_of) {
                     Ok(runs) => this.start_in_turn(runs, 1, true, cx),
                     Err(why) => this.tell(why, cx),
@@ -2959,6 +2962,24 @@ pub(crate) fn show(
                 })
             })
             .ok();
+    });
+}
+
+/// Opens the values of a failed assertion in the diff viewer.
+fn show_values(
+    workspace: &WeakEntity<Workspace>,
+    window: Option<AnyWindowHandle>,
+    test: &str,
+    values: crate::testcompare::Comparison,
+    cx: &mut App,
+) {
+    let (workspace, path) = (workspace.clone(), PathBuf::from(format!("{test}.txt")));
+    cx.defer(move |cx| {
+        let (Some(window), Some(workspace)) = (window, workspace.upgrade()) else { return };
+        let shown = window.update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| w.compare_test_values(path, values, window, cx));
+        });
+        shown.ok();
     });
 }
 

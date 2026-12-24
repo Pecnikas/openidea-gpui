@@ -90,6 +90,8 @@ impl LineParser for PhpParser {
                 let mut text = get("message").unwrap_or_default().to_owned();
                 if let (Some(expected), Some(actual)) = (get("expected"), get("actual")) {
                     text.push_str(&format!("\nExpected: {expected}\nActual: {actual}"));
+                    let comparison = crate::testcompare::Comparison::new(expected, actual);
+                    events.push(Event::Comparison { path: test.path.clone(), comparison });
                 }
                 text.push('\n');
                 text.push_str(details);

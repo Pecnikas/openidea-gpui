@@ -10,6 +10,7 @@ use crate::icons;
 use crate::jsrecords;
 use crate::links::FileTarget;
 use crate::targets::JsTestRunner;
+use crate::testcompare::{self, Comparison};
 use crate::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -35,11 +36,33 @@ pub enum Status {
 
 #[derive(Clone, Debug)]
 pub enum Event {
-    Result { path: Vec<String>, status: Status, ms: Option<f64> },
-    SnapshotFailure { path: Vec<String> },
-    Location { path: Vec<String>, target: FileTarget },
-    Output { path: Vec<String>, line: String },
-    Summary { passed: u32, failed: u32, skipped: u32, ms: Option<f64> },
+    Result {
+        path: Vec<String>,
+        status: Status,
+        ms: Option<f64>,
+    },
+    SnapshotFailure {
+        path: Vec<String>,
+    },
+    Location {
+        path: Vec<String>,
+        target: FileTarget,
+    },
+    Output {
+        path: Vec<String>,
+        line: String,
+    },
+    /// The values a failed assertion compared, as the runner reported them.
+    Comparison {
+        path: Vec<String>,
+        comparison: Comparison,
+    },
+    Summary {
+        passed: u32,
+        failed: u32,
+        skipped: u32,
+        ms: Option<f64>,
+    },
 }
 
 #[derive(Default)]
@@ -51,6 +74,7 @@ pub struct Node {
     pub ms: Option<f64>,
     pub location: Option<FileTarget>,
     pub output: Vec<String>,
+    pub comparison: Option<Comparison>,
 }
 
 #[derive(Default)]
@@ -138,6 +162,11 @@ impl Results {
                     if out.len() < MAX_OUTPUT_LINES {
                         out.push(line);
                     }
+                }
+                // A test may go on after a failure: the first one's values are kept.
+                Event::Comparison { path, comparison } => {
+                    let n = self.node(&path);
+                    self.nodes[n].comparison.get_or_insert(comparison);
                 }
                 Event::Summary { passed, failed, skipped, ms } => self.summary = Some((passed, failed, skipped, ms)),
             }
@@ -2678,6 +2707,11 @@ pub enum TestEvt {
     },
     /// Launches the run's configuration narrowed to the tests at these paths.
     Launch(Launch, Vec<Vec<String>>),
+    /// Opens a failed assertion's values side by side; the name is the test's path.
+    ShowDiff {
+        name: String,
+        comparison: Comparison,
+    },
     RerunFailed,
     UpdateSnapshots,
     Selected,
@@ -2880,6 +2914,7 @@ impl TestPanel {
     fn row_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         use crate::ctxpop::Row;
         const JUMP: usize = 4;
+        const DIFF: usize = 5;
         const LAUNCHES: [Launch; 4] = [Launch::Run, Launch::Debug, Launch::Coverage, Launch::Profile];
         let (i, at) = self.row_menu?;
         let (name, running) = {
@@ -2898,7 +2933,11 @@ impl TestPanel {
         if crate::profiler::supports(&self.config) {
             rows.push(Row::item(3, format!("Profile '{name}'")).when(single));
         }
-        rows.extend([Row::Sep, Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some())]);
+        rows.push(Row::Sep);
+        if self.comparison_of(i).is_some() {
+            rows.push(Row::item(DIFF, "Show Diff"));
+        }
+        rows.extend([Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some())]);
         let (pick, close) = (cx.entity(), cx.entity());
         let menu = crate::ctxpop::menu(
             "tests-row-menu",
@@ -2912,6 +2951,7 @@ impl TestPanel {
                         cx.notify();
                         match LAUNCHES.get(id) {
                             Some(how) => cx.emit(TestEvt::Launch(*how, tests.clone())),
+                            None if id == DIFF => p.show_diff(i, cx),
                             None => p.jump(i, true, cx),
                         }
                     })
@@ -2926,6 +2966,19 @@ impl TestPanel {
             cx,
         );
         Some(menu.into_any_element())
+    }
+
+    /// The values of the failed assertion at the row `i`, and the test's path.
+    fn comparison_of(&self, i: usize) -> Option<(String, Comparison)> {
+        let r = &self.feed.lock().unwrap().results;
+        let node = r.get(i).filter(|n| n.own == Some(Status::Failed))?;
+        Some((node.path.join("/"), testcompare::of(node)?))
+    }
+
+    pub fn show_diff(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some((name, comparison)) = self.comparison_of(i) {
+            cx.emit(TestEvt::ShowDiff { name, comparison });
+        }
     }
 
     fn source_of(&self, i: usize) -> Option<FileTarget> {

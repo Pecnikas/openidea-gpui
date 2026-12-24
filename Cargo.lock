@@ -6136,6 +6136,7 @@ dependencies = [
  "blake3",
  "dirs 6.0.0",
  "dunce",
+ "fancy-regex",
  "flate2",
  "futures",
  "gpui-kit",
