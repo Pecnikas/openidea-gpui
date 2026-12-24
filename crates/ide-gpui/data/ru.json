@@ -3295,7 +3295,6 @@
   "{n} usages": "использований: {n}",
   "Export to HTML": "Экспорт в HTML",
   "File '{name}'": "Файл «{name}»",
-  "Selected text": "Выделенный текст",
   "Output directory": "Папка для экспорта",
   "Open exported file in browser": "Открыть файл в браузере после экспорта",
   "File '{name}' already exists.": "Файл «{name}» уже существует.",
