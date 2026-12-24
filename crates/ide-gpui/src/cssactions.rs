@@ -239,7 +239,8 @@ fn block_items(css: &str, code: &[u8], at: usize) -> Option<Vec<(Range<usize>, b
         }
     }
     let mut items = Vec::new();
-    let mut from = open.map_or(0, |i| i + 1);
+    let start = open.map_or(0, |i| i + 1);
+    let mut from = start;
     let (mut parens, mut braces, mut nested) = (0usize, 0usize, false);
     let mut push = |from: usize, to: usize, plain: bool| {
         let part = &code[from..to];
@@ -249,7 +250,7 @@ fn block_items(css: &str, code: &[u8], at: usize) -> Option<Vec<(Range<usize>, b
             items.push((from + first..from + last + 1, plain));
         }
     };
-    for i in from..code.len() {
+    for i in start..code.len() {
         match code[i] {
             b'{' => (braces, nested) = (braces + 1, true),
             b'}' if braces == 0 => {

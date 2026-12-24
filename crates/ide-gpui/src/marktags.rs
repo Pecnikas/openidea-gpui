@@ -115,11 +115,11 @@ fn tag_end(text: &str, mut at: usize, xml: bool, svelte: bool) -> (usize, bool) 
     let mut quote = None;
     let mut braces = 0usize;
     while at < bytes.len() {
-        if bytes[at] != b'<' || quote.is_none() || bytes.get(at + 1) == Some(&b'?') {
-            if let Some(end) = text.is_char_boundary(at).then(|| skipped(text, at, xml, svelte)).flatten() {
-                at = end;
-                continue;
-            }
+        if (bytes[at] != b'<' || quote.is_none() || bytes.get(at + 1) == Some(&b'?'))
+            && let Some(end) = text.is_char_boundary(at).then(|| skipped(text, at, xml, svelte)).flatten()
+        {
+            at = end;
+            continue;
         }
         match (bytes[at], quote) {
             (b, Some(q)) if b == q => quote = None,
