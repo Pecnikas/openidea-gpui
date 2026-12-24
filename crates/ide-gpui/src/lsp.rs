@@ -335,6 +335,8 @@ pub struct Provider {
     pub only: Cell<Option<crate::hints::Only>>,
     /// What the list being filled was limited to, for the providers asked after the first one.
     pub limited: Cell<Option<crate::hints::Only>>,
+    /// Why the server refused what the limited list was for (a disabled action's reason).
+    pub refusal: std::cell::RefCell<Option<String>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
@@ -503,6 +505,7 @@ impl Provider {
             templates_only: Cell::new(false),
             only: Cell::new(None),
             limited: Cell::new(None),
+            refusal: Default::default(),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
             pom: Cell::new(false),
@@ -1996,7 +1999,10 @@ impl Provider {
                         .downcast_ref::<ide_core::IdeError>()
                         .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Unavailable);
                     if unavailable {
-                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, e.to_string(), cx)).ok();
+                        view.update(cx, |v, cx| {
+                            v.say(crate::prompt::Level::Error, crate::hints::failure(e.as_ref()).message, cx)
+                        })
+                        .ok();
                     }
                     return Err(e);
                 }

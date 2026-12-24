@@ -545,8 +545,23 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::keystroke_label;
+    use super::{Entry, entries, keystroke_label};
     use gpui_kit::Keystroke;
+
+    /// A refactoring that is only in the menu could not be searched for or given a shortcut.
+    #[test]
+    fn every_refactoring_of_the_menu_is_an_action_with_the_same_name() {
+        let actions = crate::keymap::keymap_actions();
+        let menu = entries(false, false, false).into_iter().find_map(|e| match e {
+            Entry::Sub(label, items) if label.as_ref() == "Refactor" => Some(items),
+            _ => None,
+        });
+        for item in menu.unwrap() {
+            let Entry::Item(label, action, _) = item else { continue };
+            let known = actions.iter().find(|a| a.action.name() == action.name());
+            assert_eq!(known.map(|a| a.label), Some(label.as_ref()));
+        }
+    }
 
     #[cfg(not(target_os = "macos"))]
     #[test]

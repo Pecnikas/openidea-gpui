@@ -271,6 +271,23 @@ pub async fn block_revisions<E, F: Future<Output = Result<String, E>>>(
 }
 
 impl Hist {
+    /// The list read again: the revisions selected stay selected, whatever was recorded since.
+    fn renew(&mut self, entries: Vec<HistoryEntry>) {
+        let old = std::mem::replace(&mut self.entries, entries);
+        let row = |i: usize| {
+            let was = old.get(i)?;
+            // The id is the content's: a revert records the same one again.
+            self.entries.iter().position(|e| {
+                (&e.id, &e.path.0, e.timestamp_ms, &e.label) == (&was.id, &was.path.0, was.timestamp_ms, &was.label)
+            })
+        };
+        let last = self.entries.len().saturating_sub(1);
+        let active = row(self.active);
+        self.extra = self.extra.iter().filter_map(|i| row(*i)).filter(|i| Some(*i) != active).collect();
+        self.anchor = row(self.anchor).or(active).unwrap_or(0);
+        self.active = active.unwrap_or(self.active.min(last));
+    }
+
     fn is_label(e: &HistoryEntry) -> bool {
         e.kind == HistoryKind::Label
     }
@@ -398,6 +415,7 @@ pub struct DiffTab {
     pub jumps: usize,
     error: Option<String>,
     focus: FocusHandle,
+    revisions: ScrollHandle,
     task: Option<Task<()>>,
     /// The side-by-side editors of a file of the working tree, once they are mounted.
     panes: Option<Panes>,
@@ -584,6 +602,7 @@ impl DiffTab {
             jumps: 0,
             error: None,
             focus: cx.focus_handle(),
+            revisions: ScrollHandle::new(),
             task: None,
             panes: None,
             opening: false,
@@ -967,9 +986,8 @@ impl DiffTab {
                 match result {
                     Ok(found) => {
                         let hist = this.history.get_or_insert_default();
-                        hist.entries = found.entries;
+                        hist.renew(found.entries);
                         hist.deleted = found.deleted.into_iter().map(|p| p.0).collect();
-                        hist.active = hist.active.min(hist.entries.len().saturating_sub(1));
                         hist.loaded = true;
                         this.error = None;
                         this.show_revision(cx);
@@ -1004,7 +1022,7 @@ impl DiffTab {
                     Ok(found) => {
                         let hist = this.history.get_or_insert_default();
                         let (entries, blocks) = found.into_iter().unzip();
-                        hist.entries = entries;
+                        hist.renew(entries);
                         if let Some(selection) = &mut hist.selection {
                             selection.blocks = blocks;
                         }
@@ -1113,6 +1131,28 @@ impl DiffTab {
         self.show_revision(cx);
     }
 
+    /// The arrow keys move through the revisions, with shift selecting them.
+    fn history_key(&mut self, event: &KeyDownEvent, window: &Window, cx: &mut Context<Self>) {
+        let Some(hist) = self.history.as_ref().filter(|h| !h.entries.is_empty()) else { return };
+        let Modifiers { control, alt, platform, .. } = event.keystroke.modifiers;
+        if !self.focus.is_focused(window) || control || alt || platform {
+            return;
+        }
+        let last = hist.entries.len() - 1;
+        let row = match event.keystroke.key.as_str() {
+            "up" => hist.active.saturating_sub(1),
+            "down" => (hist.active + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        if row != hist.active {
+            self.revisions.scroll_to_item(row);
+            self.click_revision(row, event.keystroke.modifiers, cx);
+        }
+    }
+
     pub fn select_revision(&mut self, row: usize, cx: &mut Context<Self>) {
         self.click_revision(row, Modifiers::default(), cx);
     }
@@ -1154,6 +1194,7 @@ impl DiffTab {
             .w(px(240.))
             .h_full()
             .overflow_y_scroll()
+            .track_scroll(&self.revisions)
             .border_r_1()
             .border_color(p.border)
             .text_size(metrics::fs_small())
@@ -1476,24 +1517,22 @@ impl Render for DiffTab {
         let annotations = self.review_annotations(window, cx);
         let on_add = self.on_add_comment(cx);
         let me = cx.entity().downgrade();
-        let message = self
-            .error
-            .clone()
-            .or_else(|| {
-                (self.history.is_none() && !self.loading && !self.changed && self.sides.is_some())
-                    .then(|| "No differences".to_owned())
-            })
-            .filter(|_| panes.is_none());
+        let same = (!self.loading && !self.changed && self.sides.is_some()).then(|| "No differences".to_owned());
+        let message =
+            self.error.clone().or_else(|| same.clone().filter(|_| self.history.is_none())).filter(|_| panes.is_none());
         let banner = self.error.clone().filter(|_| panes.is_some());
         let history = self.history.is_some();
         let revertible = self.history.as_ref().is_some_and(|h| h.selection.is_none());
-        let note = self.history.as_ref().and_then(|h| h.note.clone());
+        let note = self.history.as_ref().and_then(|h| h.note.clone().or(same));
         let revert_label = if self.reverts_a_deleted_file() { "Restore" } else { "Revert" };
         let images = self.images.clone();
         let text = images.is_none();
         div()
             .key_context("DiffTab")
             .track_focus(&self.focus)
+            .when(history, |d| {
+                d.on_key_down(cx.listener(|this, event, window, cx| this.history_key(event, window, cx)))
+            })
             .on_action(cx.listener(|this, _: &NextChange, _, cx| this.next_change(cx)))
             .on_action(cx.listener(|this, _: &PreviousChange, _, cx| this.previous_change(cx)))
             .on_action(cx.listener(|this, _: &crate::workspace::Save, _, cx| match this.doc().cloned() {

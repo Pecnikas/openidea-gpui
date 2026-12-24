@@ -20,8 +20,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub use archive::{
-    ARCHIVE_EXTENSIONS, archive_entry_path, archive_file_names, archive_root, is_archive_file, is_archive_path,
-    read_archive_dir, read_archive_entry, split_archive_path,
+    ARCHIVE_EXTENSIONS, archive_entry_path, archive_file_names, archive_root, file_manager_path, is_archive_file,
+    is_archive_path, read_archive_dir, read_archive_entry, split_archive_path,
 };
 pub use bytes::{
     ByteRange, FileProbe, MAX_IMAGE_SIZE, MAX_RANGE_LEN, base64, content_path_allowed, image_mime, on_local_drive,
@@ -375,10 +375,18 @@ pub fn copy(from: &Path, to: &Path) -> IdeResult<()> {
 /// boundary for the outer repository's rules. Symlinks to files are visited, symlinked
 /// directories are not followed.
 pub fn walk_files(root: &Path, excludes: &[String], visit: impl Fn(&Path) + Send + Sync) {
+    walk_files_below(root, root, excludes, visit);
+}
+
+/// [`walk_files`] for the folder `dir` of the project `root`; nothing when `dir` is excluded.
+pub fn walk_files_below(root: &Path, dir: &Path, excludes: &[String], visit: impl Fn(&Path) + Send + Sync) {
     let excludes = Arc::new(ExcludeMatcher::new(excludes));
+    if dir.strip_prefix(root).is_ok_and(|rel| !rel.as_os_str().is_empty() && excludes.is_excluded(rel)) {
+        return;
+    }
     let base = root.to_path_buf();
-    let mut builder = ignore::WalkBuilder::new(root);
-    builder.hidden(false).require_git(ide_core::ignored::inside_git_repo(root)).follow_links(false);
+    let mut builder = ignore::WalkBuilder::new(dir);
+    builder.hidden(false).require_git(ide_core::ignored::inside_git_repo(dir)).follow_links(false);
     builder.filter_entry(move |entry| {
         if entry.depth() > 0 && entry.file_name() == ".git" {
             return false;

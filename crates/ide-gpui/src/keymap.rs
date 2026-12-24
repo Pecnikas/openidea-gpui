@@ -5,8 +5,8 @@
 
 use crate::actions::*;
 use crate::debug::{
-    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, ShowExecutionPoint,
-    StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
+    AttachToProcess, EvaluateDialog, MoveWatchDown, MoveWatchUp, RerunDebug, Resume, RunToCursor, SetNextStatement,
+    ShowExecutionPoint, StartDebug, StepInto, StepOut, StepOver, StopDebug, ToggleBreakpoint, ViewBreakpoints,
 };
 use crate::fileusages::FindUsagesInFile;
 use crate::find::{FindInFile, ReplaceInFile};
@@ -169,6 +169,19 @@ pub fn bind(cx: &mut App) {
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("alt-insert", crate::db::AddRow, Some("DbGrid")),
+        KeyBinding::new("cmd-n", crate::db::AddRow, Some("DbGrid")),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-d", crate::db::DuplicateRows, Some("DbGrid")),
+        KeyBinding::new("cmd-d", crate::db::DuplicateRows, Some("DbGrid")),
+        KeyBinding::new("ctrl-enter", crate::db::SubmitChanges, Some("DbTable")),
+        KeyBinding::new("cmd-enter", crate::db::SubmitChanges, Some("DbTable")),
+        KeyBinding::new("ctrl-alt-shift-c", CopyReference, Some("DbGrid")),
+        KeyBinding::new("cmd-alt-shift-c", CopyReference, Some("DbGrid")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-y", crate::db::DeleteRows, Some("DbGrid")),
         #[cfg(not(target_os = "macos"))]
@@ -777,6 +790,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "notebook.runCellAndSelectBelow",
             "Run Cell and Select Below",
         ),
+        a::<crate::notebook::RunAboveCells>("Code", "notebook.runAboveCells", "Run Above Cells"),
+        a::<crate::notebook::RunCellAndBelow>("Code", "notebook.runCellAndBelow", "Run Cell and Below"),
+        a::<crate::notebook::SplitCell>("Code", "notebook.splitCell", "Split Cell"),
+        a::<crate::notebook::MergeCellAbove>("Code", "notebook.mergeCellAbove", "Merge Cell Above"),
+        a::<crate::notebook::MergeCellBelow>("Code", "notebook.mergeCellBelow", "Merge Cell Below"),
         a::<GenerateCode>("Code", "code.generate", "Generate\u{2026}"),
         a::<crate::kmpactuals::GenerateMissingActuals>(
             "Code",
@@ -852,6 +870,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RefactorSignature>("Refactor", "refactor.changeSignature", "Change Signature\u{2026}"),
         a::<crate::lsp::RefactorInterface>("Refactor", "refactor.extractInterface", "Extract Interface\u{2026}"),
         a::<crate::lsp::RefactorSuperclass>("Refactor", "refactor.extractSuperclass", "Extract Superclass\u{2026}"),
+        a::<crate::lsp::RefactorTypeAlias>("Refactor", "refactor.extractTypeAlias", "Extract Type Alias\u{2026}"),
+        a::<crate::lsp::RefactorPullUp>("Refactor", "refactor.pullMembersUp", "Pull Members Up\u{2026}"),
+        a::<crate::lsp::RefactorPushDown>("Refactor", "refactor.pushMembersDown", "Push Members Down\u{2026}"),
         a::<RefactorSafeDelete>("Refactor", "refactor.safeDelete", "Safe Delete\u{2026}"),
         a::<crate::kotlin_replace::ReplaceDeprecatedUsages>(
             "Refactor",
@@ -947,11 +968,13 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<StepOut>("Debugger", "debug.stepOut", "Step Out"),
         a::<Resume>("Debugger", "debug.resume", "Resume Program"),
         a::<RunToCursor>("Debugger", "debug.runToCursor", "Run to Cursor"),
+        a::<SetNextStatement>("Debugger", "debug.setNextStatement", "Set Next Statement"),
         a::<ViewBreakpoints>("Debugger", "debug.viewBreakpoints", "View Breakpoints\u{2026}"),
         a::<ShowExecutionPoint>("Debugger", "debug.showExecutionPoint", "Show Execution Point"),
         a::<EvaluateDialog>("Debugger", "debug.evaluate", "Evaluate Expression\u{2026}"),
         a::<crate::debug::AddInlineWatch>("Debugger", "debug.addInlineWatch", "Add Inline Watch"),
         a::<crate::debug::MarkObject>("Debugger", "debug.markObject", "Mark Object"),
+        a::<crate::debug::PinToTop>("Debugger", "debug.pinToTop", "Pin to Top"),
         a::<MoveWatchUp>("Debugger", "debug.moveWatchUp", "Move Watch Up"),
         a::<MoveWatchDown>("Debugger", "debug.moveWatchDown", "Move Watch Down"),
         a::<GitCommit>("Version Control", "vcs.commit", "Commit\u{2026}"),
@@ -971,7 +994,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Export Conversation as Markdown\u{2026}",
         ),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
+        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Stop Query"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
+        a::<crate::db::AddRow>("Tools", "db.addRow", "Add Row"),
+        a::<crate::db::DuplicateRows>("Tools", "db.duplicateRows", "Duplicate Row"),
+        a::<crate::db::SubmitChanges>("Tools", "db.submitChanges", "Submit"),
         a::<crate::db::DeleteRows>("Tools", "db.deleteRows", "Delete Rows"),
         a::<crate::db::GoToRelatedRows>("Tools", "db.goToRelatedRows", "Go to Related Rows"),
         a::<crate::db::EditFilterCriteria>("Tools", "db.editFilterCriteria", "Edit Filter Criteria"),
