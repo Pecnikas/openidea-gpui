@@ -43,6 +43,9 @@ const fn k(label: &'static str, body: &'static str) -> Kind {
     Kind { label, body, extension: None }
 }
 
+/// The Rust module that is a folder with a `mod.rs`.
+pub const RUST_MOD_FOLDER: &str = "Module (mod.rs)";
+
 pub const TEMPLATES: &[Template] = &[
     Template {
         name: "Kotlin Class/File",
@@ -87,6 +90,7 @@ pub const TEMPLATES: &[Template] = &[
         needs: Needs::Cargo,
         kinds: &[
             k("Module", "$END$\n"),
+            k(RUST_MOD_FOLDER, "$END$\n"),
             k("Struct", "pub struct $NAME$ {\n    $END$\n}\n"),
             k(
                 "Test module",
@@ -460,6 +464,10 @@ pub fn plan(t: &Template, kind: &Kind, input: &str) -> Option<(Vec<String>, Stri
     let name = styled(&last, t.style);
     if name.is_empty() || name.contains(['<', '>', ':', '"', '|', '?', '*']) {
         return None;
+    }
+    if kind.label == RUST_MOD_FOLDER {
+        parts.push(name.clone());
+        return Some((parts, name, "mod.rs".into()));
     }
     let file = format!("{name}.{extension}");
     Some((parts, name, file))

@@ -188,6 +188,7 @@ pub mod rubies;
 pub mod run;
 pub mod runany;
 pub mod runtypes;
+pub mod rustmodule;
 pub mod sanitizers;
 pub mod sbttest;
 pub mod scratch;

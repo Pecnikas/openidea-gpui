@@ -332,6 +332,13 @@ pub enum TreeEvent {
         path: PathBuf,
         delete_derived_data: bool,
     },
+    /// New › Rust File › Module where several files can declare it: the user picks one.
+    ChooseRustParent {
+        module: crate::rustmodule::Module,
+        body: String,
+        parents: Vec<PathBuf>,
+        dir: PathBuf,
+    },
     /// New › Cargo Crate: in the workspace at `workspace`, from the clicked `folder`.
     NewCrate {
         workspace: PathBuf,
@@ -2216,6 +2223,19 @@ impl Tree {
         };
         let text = nf::render_with(body, &includes, project.as_deref().unwrap_or(""), &name, &file, &package);
         let path = target_dir.join(&file);
+        if t.needs == nf::Needs::Cargo && matches!(k.label, "Module" | nf::RUST_MOD_FOLDER) {
+            let own_folder = k.label == nf::RUST_MOD_FOLDER;
+            let around = if own_folder { target_dir.parent().unwrap_or(&dir) } else { &target_dir };
+            let module = crate::rustmodule::Module::new(around.to_path_buf(), name.clone(), own_folder);
+            match module.parents(self.root.as_deref().unwrap_or(&dir)) {
+                Err(message) => return self.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx)),
+                Ok(parents) if parents.is_empty() => {}
+                Ok(mut parents) if parents.len() == 1 => {
+                    return self.create_rust_module(module, text, parents.remove(0), dir, window, cx);
+                }
+                Ok(parents) => return cx.emit(TreeEvent::ChooseRustParent { module, body: text, parents, dir }),
+            }
+        }
         let guard =
             t.needs == nf::Needs::Cpp && nf::uses_include_guards(&target_dir, self.root.as_deref().unwrap_or(&dir));
         let files = nf::with_companion(k, &name, &file, text, guard);
@@ -2246,6 +2266,26 @@ impl Tree {
             this.open_chain(&dir);
             this.load(dir, window, cx);
             cx.emit(TreeEvent::Created(created));
+            cx.emit(TreeEvent::Open(path));
+        });
+    }
+
+    /// Makes the module and declares it in `parent`; the tree shows it from `dir`.
+    pub fn create_rust_module(
+        &mut self,
+        module: crate::rustmodule::Module,
+        body: String,
+        parent: PathBuf,
+        dir: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let path = module.path.clone();
+        let task = self.backend.call(cx, move |host, w| async move { module.create(&host, &w, body, parent).await });
+        self.after(task, dir.clone(), window, cx, move |this, window, cx| {
+            this.open_chain(&dir);
+            this.load(dir, window, cx);
+            cx.emit(TreeEvent::Created(vec![path.clone()]));
             cx.emit(TreeEvent::Open(path));
         });
     }

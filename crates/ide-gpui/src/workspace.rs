@@ -919,6 +919,22 @@ impl Workspace {
                     let config = this.listed(config, cx);
                     this.when_node_known(config, ToolId::Debug, cx, Self::debug_config)
                 }
+                TreeEvent::ChooseRustParent { module, body, parents, dir } => {
+                    let label = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let items = parents.iter().filter_map(label).map(crate::chooser::Item::new).collect();
+                    let (tree, module, body) = (this.tree.clone(), module.clone(), body.clone());
+                    let (parents, dir) = (parents.clone(), dir.clone());
+                    let pick = move |picked, window: &mut Window, cx: &mut App| {
+                        let crate::chooser::Picked::Item(i) = picked else { return };
+                        let (module, body, parent) = (module.clone(), body.clone(), parents[i].clone());
+                        let dir = dir.clone();
+                        tree.update(cx, |t, cx| t.create_rust_module(module, body, parent, dir, window, cx));
+                    };
+                    let title = crate::locale::text("Choose Parent Module");
+                    this.chooser().clone().update(cx, |c, cx| {
+                        c.show(title, crate::locale::text("Module"), items, false, pick, window, cx)
+                    });
+                }
                 TreeEvent::NewCrate { workspace, folder } => {
                     this.new_cargo_crate(workspace.clone(), folder.clone(), window, cx)
                 }
