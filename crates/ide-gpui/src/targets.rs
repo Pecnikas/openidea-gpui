@@ -404,12 +404,59 @@ fn js_call(t: &str) -> Option<(bool, String)> {
     let mut chars = rest[1..].chars();
     loop {
         match chars.next()? {
-            '\\' => name.push(chars.next()?),
+            '\\' => name.push(js_escape(&mut chars)?),
             c if c == quote => break,
             c => name.push(c),
         }
     }
     Some((suite, name))
+}
+
+/// The character that the escape after a `\` in a JavaScript string stands for. Half of a surrogate pair is U+FFFD, as
+/// the runners print it.
+fn js_escape(chars: &mut std::str::Chars) -> Option<char> {
+    fn unit(chars: &mut std::str::Chars, digits: usize) -> Option<u32> {
+        let hex = chars.as_str().get(..digits)?;
+        let value = hex.chars().all(|c| c.is_ascii_hexdigit()).then(|| u32::from_str_radix(hex, 16).ok())??;
+        chars.nth(digits - 1);
+        Some(value)
+    }
+    const LOST: char = char::REPLACEMENT_CHARACTER;
+    Some(match chars.next()? {
+        '0' => '\0',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'v' => '\u{b}',
+        'x' => unit(chars, 2).and_then(char::from_u32).unwrap_or('x'),
+        'u' => {
+            let rest = chars.as_str();
+            let braced = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+            if let Some((hex, after)) = braced {
+                let code = u32::from_str_radix(hex, 16).ok().filter(|c| *c <= 0x10_ffff);
+                let Some(code) = code else { return Some('u') };
+                *chars = after.chars();
+                return Some(char::from_u32(code).unwrap_or(LOST));
+            }
+            let Some(high) = unit(chars, 4) else { return Some('u') };
+            let mut pair = chars.clone();
+            let low = (0xd800..0xdc00)
+                .contains(&high)
+                .then(|| (pair.next() == Some('\\') && pair.next() == Some('u')).then(|| unit(&mut pair, 4)))
+                .flatten()
+                .flatten();
+            match low.filter(|low| (0xdc00..0xe000).contains(low)) {
+                Some(low) => {
+                    *chars = pair;
+                    char::from_u32(0x1_0000 + ((high - 0xd800) << 10) + (low - 0xdc00)).unwrap_or(LOST)
+                }
+                None => char::from_u32(high).unwrap_or(LOST),
+            }
+        }
+        c => c,
+    })
 }
 
 fn js(text: &str) -> Vec<Target> {
@@ -1927,6 +1974,15 @@ pub fn js_name_pattern(target: &Target) -> String {
         LazyLock::new(|| regex::Regex::new(r"%[sdifjo#p]|\\\$\\\{[^}]*\\\}|\\\$\w+").unwrap());
     let pattern = crate::testtree::escape_regex(&target.path.join(" "));
     let pattern = PLACEHOLDER.replace_all(&pattern, ".*");
+    // A NUL can't be passed in an argument, nor a line break to npm's `.cmd` script on Windows.
+    let pattern = pattern.chars().fold(String::new(), |mut out, c| {
+        if c.is_control() {
+            out.push_str(&format!("\\x{:02x}", c as u32))
+        } else {
+            out.push(c)
+        }
+        out
+    });
     if target.kind == Kind::Suite { format!("^{pattern}") } else { format!("^{pattern}$") }
 }
 
@@ -4161,5 +4217,16 @@ end
         assert_eq!(script_runner("cross-env CI=1 jest --ci"), Some(JsTestRunner::Jest));
         assert_eq!(script_runner("echo jest"), None);
         assert_eq!(script_runner("vitest run > out"), Some(JsTestRunner::Vitest));
+    }
+
+    #[test]
+    fn escapes_in_a_javascript_test_title_are_read() {
+        let title = |literal: &str| js_call(&format!("it({literal}, () => {{}})")).map(|c| c.1);
+        assert_eq!(title(r#""a\tb\n""#).as_deref(), Some("a\tb\n"));
+        assert_eq!(title(r"'it\'s \u00e9 \xe9 \u{1F600} \ud83d\ude00'").as_deref(), Some("it's é é 😀 😀"));
+        assert_eq!(title(r"'half \ud83d'").as_deref(), Some("half \u{fffd}"));
+        assert_eq!(title(r"'\d \q'").as_deref(), Some("d q"));
+        let target = Target { row: 0, kind: Kind::Test, name: String::new(), path: vec!["a\tb".into()] };
+        assert_eq!(js_name_pattern(&target), r"^a\x09b$");
     }
 }
