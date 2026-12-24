@@ -82,7 +82,7 @@ pub fn supports(config: &RunConfig) -> bool {
         "cargo" => {
             args.iter().find(|a| !a.starts_with('+')).is_some_and(|s| matches!(s.as_str(), "test" | "run" | "nextest"))
         }
-        "go" => args.first().is_some_and(|a| a == "test"),
+        "go" => args.first().is_some_and(|a| a == "test") || ide_coverage::is_go_program(config),
         "dotnet" => config.kind == "dotnet-test" || args.first().is_some_and(|a| a == "test"),
         "mvn" | "mvnw" | "gradle" | "gradlew" => jvm_tests(),
         "npm" | "pnpm" | "yarn" | "bun" | "bundle" | "rake" | "rails" => config.is_test,
@@ -1295,6 +1295,8 @@ mod tests {
         assert!(supports(&config("cargo", &["+nightly", "test"])));
         assert!(!supports(&config("cargo", &["build"])));
         assert!(supports(&config("go", &["test", "./..."])));
+        assert!(supports(&config("go", &["run", "."])));
+        assert!(!supports(&config("go", &["build", "."])));
         assert!(supports(&config("python3.12", &["main.py"])));
         assert!(supports(&config("mvnw.cmd", &["verify"])));
         assert!(!supports(&config("make", &["all"])));
