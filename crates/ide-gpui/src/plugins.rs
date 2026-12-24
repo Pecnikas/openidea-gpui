@@ -37,8 +37,8 @@ use ide_plugin::Limits;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 actions!(plugins, [ShowPlugins, RunPluginCommand, InstallPluginFromDisk, ImportIntellijTheme]);
 
@@ -93,26 +93,37 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
             host.startup_finished();
             host.warm_component_cache();
             drop(host);
-            let mut market_due = std::time::Instant::now() + Duration::from_secs(60);
-            for n in 1u32.. {
-                std::thread::sleep(EVENT_FLUSH);
-                let Some(host) = loader.upgrade() else { return };
-                host.flush_events();
-                if n % TICKS_PER_SUPERVISION == 0 {
-                    host.tick();
-                }
-                if std::time::Instant::now() >= market_due {
-                    market_due = std::time::Instant::now() + MARKET_REFRESH;
-                    if host.market_url().is_some()
-                        && let Err(e) = host.refresh_market()
-                    {
-                        tracing::info!("plugin marketplace: {e}");
-                    }
-                }
-            }
+            pump(&loader, EVENT_FLUSH);
         })
         .map_err(|e| IdeError::internal(e.to_string()))?;
     Ok(plugins)
+}
+
+/// Delivers the plugins' events while their host lives, at the latest `flush` after they were posted, watches over
+/// the plugins and reads the marketplace again now and then.
+fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
+    let Some(wake) = plugins.upgrade().map(|host| host.event_wake()) else { return };
+    let supervision = flush * TICKS_PER_SUPERVISION;
+    let mut tick_due = Instant::now() + supervision;
+    let mut market_due = Instant::now() + Duration::from_secs(60);
+    loop {
+        // An event that can't wait for the flush wakes it.
+        wake.wait(flush.min(tick_due.saturating_duration_since(Instant::now())));
+        let Some(host) = plugins.upgrade() else { return };
+        host.flush_events();
+        if Instant::now() >= tick_due {
+            tick_due = Instant::now() + supervision;
+            host.tick();
+        }
+        if Instant::now() >= market_due {
+            market_due = Instant::now() + MARKET_REFRESH;
+            if host.market_url().is_some()
+                && let Err(e) = host.refresh_market()
+            {
+                tracing::info!("plugin marketplace: {e}");
+            }
+        }
+    }
 }
 
 /// A command a live plugin contributes, as Find Action lists it.
@@ -1100,6 +1111,33 @@ impl Render for PluginsPage {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    /// A plugin that switches the input method hears of a Vim mode at once, not with the next batch.
+    #[test]
+    fn a_vim_mode_reaches_a_plugin_before_the_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = |_: Option<&str>, _: PluginEvent| {};
+        let host = Arc::new(PluginHost::new(dir.path().join("plugins"), Arc::new(sink), Limits::default()).unwrap());
+        host.load_all();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/api14");
+        host.install_from_dir(&fixture, &Consent::all()).unwrap();
+        let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
+        received();
+        let weak = Arc::downgrade(&host);
+        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60)));
+        let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
+        host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !received().contains("input-mode-changed") {
+            assert!(Instant::now() < end, "the mode waited for the flush");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let wake = host.event_wake();
+        host.shutdown();
+        drop(host);
+        wake.notify();
+        pump.join().unwrap();
+    }
 
     #[test]
     fn an_install_grants_only_low_risk_or_granted_optional_capabilities() {

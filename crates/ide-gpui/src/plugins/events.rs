@@ -101,7 +101,8 @@ impl Workspace {
             return;
         }
         let early = matches!(event, WorkbenchEvent::CaretMoved(_));
-        let now = matches!(event, WorkbenchEvent::ProjectTreeExpanded(_));
+        // A plugin that switches the input method has to hear of a Vim mode before the next key.
+        let now = matches!(event, WorkbenchEvent::ProjectTreeExpanded(_) | WorkbenchEvent::InputModeChanged(_));
         self.plugin_events.push(event);
         if now {
             return self.flush_plugin_events(cx);
