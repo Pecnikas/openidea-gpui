@@ -702,6 +702,43 @@ fn compact_layout(project: &std::path::Path) {
 }
 
 #[gpui_kit::test]
+fn flatten_packages_lists_each_package_of_a_source_root_by_its_qualified_name(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |project| {
+        std::fs::write(project.join("pom.xml"), "<project/>").unwrap();
+        let java = project.join("src/main/java");
+        for dir in ["com/acme/orders/api", "com/acme/META-INF"] {
+            std::fs::create_dir_all(java.join(dir)).unwrap();
+        }
+        for file in ["Main.java", "com/acme/App.java", "com/acme/META-INF/x.txt", "com/acme/orders/api/Api.java"] {
+            std::fs::write(java.join(file), "").unwrap();
+        }
+    });
+    let has = |r: &Rig, names: &[&str]| names.iter().all(|n| r.visible().iter().any(|v| v == n));
+    rig.until("the source root", |r| r.visible().contains(&"src/main/java".to_owned()));
+    let row = rig.visible().iter().position(|n| n == "src/main/java").unwrap();
+    rig.click(Box::leak(format!("tree-row-{row}").into_boxed_str()));
+    run_command(&mut rig, 86);
+    rig.until("the packages", |r| has(r, &["com.acme", "com.acme.orders.api", "Main.java"]));
+    assert!(!has(&rig, &["com.acme.orders"]), "a package that only holds packages is left out");
+
+    let row = rig.visible().iter().position(|n| n == "com.acme").unwrap();
+    rig.click(Box::leak(format!("tree-row-{row}").into_boxed_str()));
+    rig.until("the content of the package", |r| has(r, &["App.java", "META-INF"]));
+    assert!(!has(&rig, &["orders"]), "its packages have rows of their own");
+
+    run_command(&mut rig, 41);
+    rig.until("the middle packages", |r| has(r, &["com", "com.acme.orders"]));
+    let api = rig.project.join("src/main/java/com/acme/orders/api");
+    let orders = api.parent().unwrap().to_path_buf();
+    rig.tree().read_with(&rig.cx, |t, _| {
+        assert_eq!(t.visible_depth(&api), t.visible_depth(&orders));
+        assert!(t.reads_empty(&orders), "nothing to open below it");
+    });
+    run_command(&mut rig, 86);
+    rig.until("the folders again", |r| has(r, &["orders"]) && !has(r, &["com.acme"]));
+}
+
+#[gpui_kit::test]
 fn single_child_folders_show_as_one_row_that_opens_and_closes_as_one(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, compact_layout);
     rig.until("the chain", |r| r.visible().contains(&"pkg/a/b".to_owned()));
@@ -1269,4 +1306,18 @@ fn sticky_folders_stay_over_the_scrolled_list_and_scroll_back_on_a_click(cx: &mu
 fn scroll_top(rig: &mut Rig) {
     rig.focus_tree();
     rig.cx.simulate_keystrokes("home");
+}
+
+#[gpui_kit::test]
+fn an_empty_folder_loses_its_arrow_once_it_is_read_and_gets_it_back_with_a_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |project| std::fs::create_dir(project.join("empty")).unwrap());
+    let empty = rig.project.join("empty");
+    rig.until("the folder", |r| r.visible().contains(&"empty".to_owned()));
+    let row = rig.visible().iter().position(|n| n == "empty").unwrap();
+    rig.click(Box::leak(format!("tree-row-{row}").into_boxed_str()));
+    let (tree, dir) = (rig.tree(), empty.clone());
+    rig.until("the folder to be read", |r| tree.read_with(&r.cx, |t, _| t.reads_empty(&dir)));
+    std::fs::write(empty.join("new.txt"), "x").unwrap();
+    let tree = rig.tree();
+    rig.until("the arrow", |r| tree.read_with(&r.cx, |t, _| !t.reads_empty(&empty)));
 }

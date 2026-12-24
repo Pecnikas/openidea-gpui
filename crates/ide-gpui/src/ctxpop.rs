@@ -602,6 +602,25 @@ fn listen(active: Active, cx: &mut App) {
     }
 }
 
+/// The enabled row of the open levels that shows the shortcut `key`, from the innermost level outward: it runs in place of
+/// the app's binding, which would act on what has the focus.
+fn own_row(list: &[Row], trail: &[usize], key: &Keystroke) -> Option<usize> {
+    let pressed = crate::ctxmenu::keystroke_label(key);
+    (0..=trail.len().saturating_sub(1)).rev().find_map(|depth| {
+        level(list, &trail[..trail.len().min(depth + 1)]).iter().find_map(|row| match row {
+            Row::Item { id, hint: Some(hint), enabled: true, .. } if *hint == pressed => Some(*id),
+            _ => None,
+        })
+    })
+}
+
+fn run_row(id: usize, picks: std::rc::Rc<Vec<(usize, Pick)>>, window: &mut Window, cx: &mut App) {
+    cx.stop_propagation();
+    if let Some((_, run)) = picks.iter().find(|(i, _)| *i == id) {
+        run(&ClickEvent::default(), window, cx);
+    }
+}
+
 fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
     let Some(keys) = cx.try_global::<Keys>() else { return };
     let Some(active) = keys.active.as_ref() else { return };
@@ -623,6 +642,9 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
             *query = query.chars().take(1).collect();
         }
     } else if key.modifiers.platform || key.modifiers.control || key.modifiers.alt {
+        if let Some(id) = own_row(&active.rows, &trail, key) {
+            return run_row(id, active.picks.clone(), window, cx);
+        }
         // The web's menu holds the focus: shortcuts of the app still run (the menu closes), edits of the text do not.
         let close = active.close.clone();
         if matches!(key.key.as_str(), "x" | "v" | "z" | "y" | "backspace" | "delete") {
@@ -631,6 +653,12 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         return close(window, cx);
     }
     let typed = key.key_char.as_deref().or(Some(key.key.as_str())).filter(|c| c.chars().count() == 1);
+    if typed.is_none()
+        && !erase
+        && let Some(id) = own_row(&active.rows, &trail, key)
+    {
+        return run_row(id, active.picks.clone(), window, cx);
+    }
     if trail.is_empty() {
         let lit = active.rows.iter().position(|r| matches!(r, Row::Item { active: true, .. }));
         trail.extend(lit);
