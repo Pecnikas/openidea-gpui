@@ -41,6 +41,14 @@ pub fn option_for_key<'a>(options: &'a [AgentPermissionOption], key: &str) -> Op
     }
 }
 
+/// An option's name for its button, and what it allows for the session, which the tooltip shows: the list can be long.
+pub fn split_name(option: &AgentPermissionOption) -> (&str, Option<&str>) {
+    match option.name.split_once(": ") {
+        Some((name @ "Allow for this session", allows)) => (name, Some(allows)),
+        _ => (&option.name, None),
+    }
+}
+
 /// Which list of Command Rules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RuleList {
@@ -135,17 +143,22 @@ impl AgentPanel {
             let (task, option) = (task.clone(), o.id.clone());
             let always = o.kind.ends_with("_always");
             let number = if i < 9 { format!("{} ", i + 1) } else { String::new() };
-            let label = if always && !o.name.to_lowercase().contains("always") {
-                format!("{number}{} (always)", o.name)
+            let (name, allows) = split_name(o);
+            let label = if always && !name.to_lowercase().contains("always") {
+                format!("{number}{name} (always)")
             } else {
-                format!("{number}{}", o.name)
+                format!("{number}{name}")
+            };
+            let tooltip = match allows {
+                Some(allows) => crate::locale::message("Also allows later in this session: {allows}", "allows", allows),
+                None => crate::locale::text("Also answers later requests like this one").to_string(),
             };
             Button::new(SharedString::from(selector.clone()))
                 .debug_selector(move || selector)
                 .small()
                 .label(label)
                 .when(o.kind.starts_with("allow") && !always, |b| b.primary())
-                .when(always, |b| b.tooltip("Also answers later requests like this one"))
+                .when(always, |b| b.tooltip(tooltip))
                 .on_click(cx.listener(move |this, _, _, cx| this.respond(&task, id, Some(option.clone()), cx)))
         });
         Some(
@@ -478,6 +491,16 @@ impl AgentPanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_session_answer_keeps_its_button_short() {
+        let option =
+            |name: &str| AgentPermissionOption { id: "a".into(), name: name.into(), kind: "allow_always".into() };
+        let long = option("Allow for this session: Bash(git log: *), access to /srv");
+        assert_eq!(split_name(&long), ("Allow for this session", Some("Bash(git log: *), access to /srv")));
+        let other = option("Yes, and allow: everything");
+        assert_eq!(split_name(&other), ("Yes, and allow: everything", None));
+    }
 
     #[test]
     fn keys_pick_the_usual_answers() {
