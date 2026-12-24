@@ -2668,6 +2668,8 @@
   "Gradle uses the sdk.dir of local.properties instead: {path}": "Gradle вместо него использует sdk.dir из local.properties: {path}",
   "The Android SDK lacks {packages}. Install with:": "В Android SDK не хватает: {packages}. Установите командой:",
   "The Android SDK lacks {packages}.": "В Android SDK не хватает: {packages}.",
+  "JDK classes open from Java {version}": "Классы JDK открываются из Java {version}",
+  "The Java language server uses another JDK than this library. Choose the project JDK in Project Structure.": "Языковой сервер Java использует другой JDK, не тот, что у этой библиотеки. Выберите JDK проекта в структуре проекта.",
   "SDK in use": "Используемый SDK",
   "SDK version": "Версия SDK",
   "SDK version:": "Версия SDK:",

@@ -1224,7 +1224,9 @@ impl Workspace {
                 }
             }),
             cx.subscribe_in(&intel, window, |this, _, event: &IntelEvent, window, cx| match event {
-                IntelEvent::Open(path, _) if this.backend.is_dir(path) => this.open_folder(path.clone(), window, cx),
+                IntelEvent::Open(path, _) if this.backend.is_dir(path) || crate::librarypath::is_archive_dir(path) => {
+                    this.open_folder(path.clone(), window, cx)
+                }
                 IntelEvent::Open(path, pos) => this.open_file(path.clone(), *pos, window, cx),
                 IntelEvent::Reveal(path, pos) => {
                     this.editors.update(cx, |area, cx| area.reveal_source(path.clone(), *pos, window, cx))
@@ -3575,6 +3577,9 @@ impl Workspace {
         if root.as_ref().is_some_and(|r| dir.starts_with(r)) {
             self.show_tool(ToolId::Project, cx);
             self.tree.update(cx, |t, cx| t.open_folder(&dir, window, cx));
+        } else if self.tree.read(cx).in_library(&dir) || ide_vfs::is_archive_path(&dir) {
+            self.show_tool(ToolId::Project, cx);
+            self.tree.update(cx, |t, cx| t.select_opened(&dir, window, cx));
         } else if self.backend.is_file(&dir.join("go.mod")) {
             self.open_file(dir.join("go.mod"), None, window, cx);
         } else {

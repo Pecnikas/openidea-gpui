@@ -142,7 +142,8 @@ def handle(req):
                 {"scheme": "file", "pattern": {"glob": "**/rename-retry.fk", "matches": "file"}}
             ]}}},
             # gopls' protocol for commands that ask before they run; the host uses it for a server named gopls.
-            "experimental": {"interactiveResolveProvider": {"kinds": ["command"]}},
+            "experimental": {"interactiveResolveProvider": {"kinds": ["command"]},
+                             "java-analyzer/classFile": "FAKE_LS_CLASS" in os.environ},
             "executeCommandProvider": {"commands": ["fake.apply", "fake.form"] + (["typescript.tsserverRequest"] if os.environ.get("FAKE_LS_TSSERVER") else [])},
         }})
     elif method == "textDocument/documentColor":
@@ -155,6 +156,8 @@ def handle(req):
             main = params["files"][0]["oldUri"].rsplit("/", 1)[0] + "/main.fk"
             reply(req, {"changes": {main: [{"newText": "price", "range": {
                 "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 16}}}]}})
+    elif method == "java-analyzer/classFile":
+        reply(req, {"uri": "file://" + os.environ["FAKE_LS_CLASS"]})
     elif method == "java-analyzer/projectClasspath":
         reply(req, {"classPaths": [os.environ["FAKE_LS_CLASSPATH"]], "modulePaths": []})
     elif method == "textDocument/didOpen":

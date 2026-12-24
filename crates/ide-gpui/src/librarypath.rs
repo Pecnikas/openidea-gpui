@@ -2,7 +2,7 @@
 //! `jdt://` and `jar:` documents or as files of their own cache, the tree lists the entries of archives.
 
 use crate::detekt::percent_decode as decode;
-use ide_lsp::LibrarySourceOrigin;
+use ide_lsp::types::LibrarySourceOrigin;
 use std::path::{Path, PathBuf};
 
 /// `/C:/x` (a drive path inside a URI) as `C:/x`.
@@ -101,15 +101,34 @@ pub fn origin_paths(origin: &LibrarySourceOrigin) -> Vec<String> {
     }
 }
 
-/// Whether `path` is on disk or in its archive. Reads the archive.
+/// The kind of the archive entry `path`. Reads the archive.
+fn archive_kind(path: &Path) -> Option<ide_vfs::EntryKind> {
+    let (archive, entry) = ide_vfs::split_archive_path(path)?;
+    let (dir, name) = entry.rsplit_once('/').unwrap_or(("", &entry));
+    ide_vfs::read_archive_dir(&archive, dir).ok()?.into_iter().find(|e| e.name == name).map(|e| e.kind)
+}
+
+/// Whether `path` is on disk or in its archive.
 pub fn exists(path: &Path) -> bool {
-    match ide_vfs::split_archive_path(path) {
-        Some((archive, entry)) => {
-            let (dir, name) = entry.rsplit_once('/').unwrap_or(("", &entry));
-            ide_vfs::read_archive_dir(&archive, dir).is_ok_and(|e| e.iter().any(|e| e.name == name))
-        }
-        None => path.exists(),
-    }
+    if ide_vfs::is_archive_path(path) { archive_kind(path).is_some() } else { path.exists() }
+}
+
+/// Whether `path` is a folder inside an archive.
+pub fn is_archive_dir(path: &Path) -> bool {
+    archive_kind(path) == Some(ide_vfs::EntryKind::Dir)
+}
+
+/// A class or a library's Java source, which opens as the Java server's document of it: the file itself is no
+/// file a server knows, so nothing in it can be navigated.
+pub fn opens_through_server(path: &Path) -> bool {
+    let uri = ide_core::is_virtual_uri(&path.to_string_lossy());
+    let is = |ext: &str| path.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext));
+    !uri && (is("class") || is_library_source(path))
+}
+
+/// A Java source in a library archive (`src.zip`, a sources jar).
+pub fn is_library_source(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "java") && ide_vfs::is_archive_path(path)
 }
 
 #[cfg(test)]
