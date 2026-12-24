@@ -2174,6 +2174,10 @@ impl Provider {
 }
 
 impl Provider {
+    pub(crate) fn open_place(&self, (path, at): crate::godoc::Place, cx: &mut App) {
+        self.intel.update(cx, |intel, cx| intel.open(path, Some(at), cx));
+    }
+
     /// The document link, address or path at `offset`, for a place without a definition.
     fn link_at(&self, text: &Rope, offset: usize, cx: &mut App) -> Task<Option<lsp_types::LocationLink>> {
         let Some(view) = self.view.upgrade() else { return Task::ready(None) };

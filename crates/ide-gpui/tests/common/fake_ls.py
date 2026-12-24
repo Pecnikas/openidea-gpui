@@ -127,6 +127,8 @@ def handle(req):
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "definitionProvider": True,
             "referencesProvider": True,
+            # Only for a project that asks: other tests count on a server without it.
+            "workspaceSymbolProvider": os.path.exists("store.fk"),
             "documentSymbolProvider": True,
             "implementationProvider": True,
             "typeHierarchyProvider": True,
@@ -327,13 +329,22 @@ def handle(req):
     elif method == "textDocument/hover":
         line = lines_of(params["textDocument"]["uri"])[params["position"]["line"]]
         m = re.match(r"fn (\w+)", line)
-        if line.startswith("total("):
+        if line.startswith("Print"):
+            value = ("```go\nfunc shop.Print(n store.Note) error\n```\n\nPrints it.\n\n"
+                     "[`shop.Print` on pkg.go.dev](https://pkg.go.dev/example.com/store#Note)")
+        elif line.startswith("total("):
             value = "```python\ndef total(x)\n```\n\nAdds up.\n\n:param x: the :class:`int`"
         elif line.startswith("data class "):
             value = "```kotlin\n" + line.rstrip() + "\n```\n\n```kotlin\n" + line.rstrip() + "\n```"
         else:
             value = "```rust\nfn " + m.group(1) + "()\n```\n\ndocs of " + m.group(1) if m else "hover text"
         reply(req, {"contents": {"kind": "markdown", "value": value}})
+    elif method == "workspace/symbol":
+        # As gopls: a name qualified as the query is.
+        at = {"start": {"line": 1, "character": 3}, "end": {"line": 1, "character": 7}}
+        loc = {"uri": "file://" + os.path.join(os.getcwd(), "store.fk"), "range": at}
+        found = [{"name": "store.Note", "kind": 23, "containerName": "example.com/store", "location": loc}]
+        reply(req, found if params["query"] == "store.Note" else [])
     elif method in ("textDocument/definition", "textDocument/references"):
         uri = params["textDocument"]["uri"]
         loc = {"uri": uri, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}}
