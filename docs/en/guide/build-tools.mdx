@@ -89,6 +89,8 @@ In build scripts, **Navigate › Declaration or Usages** on a version catalog al
 
 Convention plugins look entries up by name instead: `libs.findLibrary("spring-core")`, `findVersion`, `findBundle` and `findPlugin`. Navigation, hover and completion of the alias work there too, in Gradle scripts and in the Kotlin, Java and Groovy sources of a plugin. The sources use the catalogs of the build the plugin is applied to: the one that includes theirs.
 
+In a `pom.xml`, **Duplicate dependencies** marks a dependency declared more than once in one `<dependencies>` block (the same `groupId`, `artifactId`, `type` and `classifier`, with properties, parents and profiles resolved), and **Remove duplicate dependency** in Show Context Actions deletes the declaration at the caret.
+
 ### Gradle settings
 
 **Settings › Build, Execution, Deployment › Gradle**:

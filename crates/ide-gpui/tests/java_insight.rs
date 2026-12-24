@@ -255,3 +255,39 @@ fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     let off = hover(&mut rig, script.find("implementation").unwrap() + 1);
     assert!(!off.contains("io.ktor"), "{off}");
 }
+
+#[gpui_kit::test]
+fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx: &mut TestAppContext) {
+    let dependency = |group: &str, version: &str| {
+        format!(
+            "    <dependency>\n      <groupId>{group}</groupId>\n      <artifactId>lombok</artifactId>\n      <version>{version}</version>\n    </dependency>\n"
+        )
+    };
+    let (first, second) = (dependency("org.projectlombok", "1"), dependency("${lombok.group}", "2"));
+    let pom = |dependencies: &str| {
+        format!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <artifactId>a</artifactId>\n  <properties>\n    <lombok.group>org.projectlombok</lombok.group>\n  </properties>\n  <dependencies>\n{dependencies}  </dependencies>\n</project>\n"
+        )
+    };
+    let text = pom(&format!("{first}{second}"));
+    let mut rig = rig_java(cx, &[("pom.xml", text.as_bytes()), ("A.java", b"")]);
+    let view = open_at(&mut rig, "pom.xml", "<version>2");
+    let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+    let messages = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, cx| {
+            let intel = v.intel.read(cx);
+            intel.diagnostics(&v.path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        })
+    };
+    rig.until("the warnings", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        messages(cx).len() == 2
+    });
+    assert_eq!(messages(&rig.cx)[1], "Duplicate dependency 'org.projectlombok:lombok' (also declared on line 7)");
+    context_action(&mut rig, &view, "Remove duplicate dependency");
+    assert_eq!(text_of(&rig, &view), pom(&first));
+    rig.until("no warnings", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(400));
+        messages(cx).is_empty()
+    });
+}

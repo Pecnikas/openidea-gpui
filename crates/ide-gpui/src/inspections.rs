@@ -70,6 +70,13 @@ pub const BUILTINS: &[Builtin] = &[
         "HTTP Client",
         Some(InspectionLevel::Error),
     ),
+    builtin(
+        "builtin:maven-duplicate-dependencies",
+        crate::pomdup::PRODUCER,
+        "Duplicate dependencies",
+        "Maven",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

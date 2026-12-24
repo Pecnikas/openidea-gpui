@@ -158,6 +158,7 @@ pub mod phpintent;
 pub mod phptests;
 pub mod plots;
 pub mod plugins;
+pub mod pomdup;
 pub mod problems;
 pub mod profiler;
 pub mod prompt;

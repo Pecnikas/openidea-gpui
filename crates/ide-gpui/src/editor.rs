@@ -247,6 +247,7 @@ pub struct DocView {
     /// The check of the names a pydantic `field_validator` lists.
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
+    pub pomdup: crate::pomdup::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -448,6 +449,7 @@ impl DocView {
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
+                crate::pomdup::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
                 }
@@ -505,6 +507,9 @@ impl DocView {
         }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
+        }
+        if crate::pomdup::is_xml(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
         }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
@@ -655,6 +660,7 @@ impl DocView {
             updates: Default::default(),
             pydantic: Default::default(),
             httpjson: None,
+            pomdup: Default::default(),
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -737,6 +743,7 @@ impl DocView {
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::httpjson::schedule(&mut this, true, cx);
+        crate::pomdup::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         this
@@ -2511,6 +2518,7 @@ impl DocView {
         crate::depupdates::schedule(self, false, cx);
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
+        crate::pomdup::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3311,6 +3319,7 @@ impl DocView {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::pomdup::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")
