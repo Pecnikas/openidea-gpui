@@ -2848,6 +2848,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.clear();
     }
 
+    /// OpenIDEA: the last two undo steps are undone and redone together.
+    pub fn join_history_steps(&mut self) {
+        self.undo_manager.join_last_transactions();
+    }
+
     /// OpenIDEA: moves the top undo step to the redo stack (or back) without replaying it, for a change that was
     /// undone or redone elsewhere (a refactoring over several files).
     pub fn skip_history_step(&mut self, redo: bool) {

@@ -938,6 +938,25 @@ impl Workspace {
                     let config = this.listed(config, cx);
                     this.when_node_known(config, ToolId::Debug, cx, Self::debug_config)
                 }
+                TreeEvent::NewResourceBundle(folder) => {
+                    crate::resbundle::open(this, folder.clone(), window, cx);
+                }
+                TreeEvent::ChooseRustParent { module, body, parents, dir } => {
+                    let label = |p: &PathBuf| p.file_name().map(|n| n.to_string_lossy().into_owned());
+                    let items = parents.iter().filter_map(label).map(crate::chooser::Item::new).collect();
+                    let (tree, module, body) = (this.tree.clone(), module.clone(), body.clone());
+                    let (parents, dir) = (parents.clone(), dir.clone());
+                    let pick = move |picked, window: &mut Window, cx: &mut App| {
+                        let crate::chooser::Picked::Item(i) = picked else { return };
+                        let (module, body, parent) = (module.clone(), body.clone(), parents[i].clone());
+                        let dir = dir.clone();
+                        tree.update(cx, |t, cx| t.create_rust_module(module, body, parent, dir, window, cx));
+                    };
+                    let title = crate::locale::text("Choose Parent Module");
+                    this.chooser().clone().update(cx, |c, cx| {
+                        c.show(title, crate::locale::text("Module"), items, false, pick, window, cx)
+                    });
+                }
                 TreeEvent::NewCrate { workspace, folder } => {
                     this.new_cargo_crate(workspace.clone(), folder.clone(), window, cx)
                 }
@@ -5169,6 +5188,16 @@ impl Workspace {
         });
     }
 
+    /// Shows files just made in one folder: the tree lists them, the first one opens and Git may add them.
+    pub fn show_created(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(first) = files.first().cloned() else { return };
+        if let Some(folder) = first.parent() {
+            self.tree.update(cx, |t, cx| t.show_new(folder, window, cx));
+        }
+        self.git_created(files, true, window, cx);
+        self.open_file(first, None, window, cx);
+    }
+
     /// The New Cargo Crate dialog while it is open.
     pub fn new_crate_dialog(&self) -> Option<&Entity<crate::newcrate::NewCrateDialog>> {
         self.new_crate.as_ref()
@@ -6527,6 +6556,9 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &ReplaceInFiles, window, cx| this.find_in_files(true, window, cx)))
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| this.browse(window, cx)))
             .on_action(cx.listener(|this, _: &OpenInNewWindow, window, cx| this.browse_new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::resbundle::NewResourceBundle, _, cx| {
+                this.tree.update(cx, |t, cx| t.new_bundle(cx))
+            }))
             .on_action(cx.listener(|this, _: &crate::newcrate::NewCargoCrate, _, cx| {
                 this.tree.update(cx, |t, cx| t.new_crate(cx))
             }))

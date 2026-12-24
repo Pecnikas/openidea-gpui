@@ -531,6 +531,10 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
+        if provider.is_some() && crate::jsintent::applies(&language) {
+            let intentions = crate::jsintent::Intentions { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
@@ -2765,6 +2769,11 @@ impl DocView {
                     let end = edit.new_end_byte;
                     let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
                     self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
+                    self.state.update(cx, |s, _| {
+                        if s.text() != after {
+                            s.join_history_steps();
+                        }
+                    });
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -3260,12 +3269,15 @@ impl DocView {
         while to > from && text[..to].ends_with(char::is_whitespace) {
             to -= text[..to].chars().next_back().map_or(1, char::len_utf8);
         }
-        let selection = text[from..to].to_owned();
         let last_end = line_end(to);
         let lines = !selected || (from == first + indent.len() && text[to..last_end].trim().is_empty());
+        if lines && self.language == "ruby" {
+            to = Some(t::heredocs_end(&text, last_end)).filter(|end| *end > last_end).unwrap_or(to);
+        }
+        let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let entries = t::surround_entries(&user, &self.language, lines, inline, templates_only);
+        let entries = t::surround_entries(&user, &self.language, lines, inline, !indent.is_empty(), templates_only);
         if entries.is_empty() {
             return;
         }
@@ -3302,7 +3314,14 @@ impl DocView {
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code: true, unit: &unit };
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code: true,
+            unit: &unit,
+            go_return: None,
+        };
         let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
         provider.extras.expect(pop.range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
@@ -3333,7 +3352,8 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit };
+        let site =
+            t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit, go_return: None };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3348,7 +3368,12 @@ impl DocView {
         let task = provider.ask(&provider.action, len, cx, move |host, w, _, doc| async move {
             ide_host::ops::doc::doc_selection_ranges(&host, &w, doc, offset).await
         });
-        let done = move |this: &mut Self, ranges: Vec<ide_core::Range>, window: &mut Window, cx: &mut Context<Self>| {
+        let go_return = lsp::go_return(&self.backend, &self.language, &text, range.start, cx);
+        let done = move |this: &mut Self,
+                         ranges: Vec<ide_core::Range>,
+                         go_return: Option<String>,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
             // A tab switch invalidates the key even if focus has yet to move or has already returned.
             if this.away != away || !this.focused(window, cx) {
                 return;
@@ -3367,7 +3392,14 @@ impl DocView {
                 .collect();
             let path = this.path.to_string_lossy().into_owned();
             let user = t::User::load(&this.backend.dirs.config);
-            let site = t::Site { before: &before, language: &language, path: &path, in_code: true, unit: &unit };
+            let site = t::Site {
+                before: &before,
+                language: &language,
+                path: &path,
+                in_code: true,
+                unit: &unit,
+                go_return: go_return.as_deref(),
+            };
             let mut rows = t::tab_postfix(&site, &user, &spans);
             match rows.len() {
                 0 => this.plain_tab(window, cx),
@@ -3403,7 +3435,8 @@ impl DocView {
         cx.spawn_in(window, async move |this, cx| {
             // Restricted mode refuses the host call: the innermost expression still expands.
             let ranges = task.await.unwrap_or_default();
-            this.update_in(cx, |this, window, cx| done(this, ranges, window, cx)).ok();
+            let go_return = go_return.await;
+            this.update_in(cx, |this, window, cx| done(this, ranges, go_return, window, cx)).ok();
         })
         .detach();
         true
