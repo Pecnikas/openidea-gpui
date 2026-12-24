@@ -1267,7 +1267,7 @@ fn the_run_widget_offers_rerun_while_active_kill_while_stopping_and_resume_while
     let mut rig = rig(cx);
     rig.trust();
     let run = run(&rig);
-    let config = sh("Stubborn", "trap '' INT TERM; while :; do sleep 1; done");
+    let config = sh("Stubborn", "trap '' INT TERM; echo deaf; while :; do sleep 1; done");
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.save(config.clone(), cx)));
     let r = run.clone();
     rig.until("the saved configuration", |cx| {
@@ -1283,8 +1283,11 @@ fn the_run_widget_offers_rerun_while_active_kill_while_stopping_and_resume_while
         cx.debug_bounds("run-rerun").is_some() && cx.debug_bounds("run-start").is_none()
     });
     assert!(rig.cx.debug_bounds("run-resume").is_none());
+    // Before its trap the script would end at the first stop.
     let r = run.clone();
-    rig.until("the process", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some()));
+    rig.until("the script to ignore signals", |cx| {
+        r.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().lines().any(|l| l.trim_end() == "deaf")))
+    });
     click(&mut rig, "run-stop-bar");
     assert!(run.read_with(&rig.cx, |r, _| r.is_stopping(&id)), "the first stop waits for the shutdown");
     click(&mut rig, "run-stop-bar");
