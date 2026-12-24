@@ -84,6 +84,27 @@ pub const BUILTINS: &[Builtin] = &[
         "GitHub Actions",
         Some(InspectionLevel::Error),
     ),
+    builtin(
+        "builtin:editorconfig-invalid-value",
+        crate::editorconfig::INVALID_VALUE,
+        "Invalid property value",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:editorconfig-duplicate-property",
+        crate::editorconfig::DUPLICATE_PROPERTY,
+        "Duplicate property",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:editorconfig-misplaced-root",
+        crate::editorconfig::MISPLACED_ROOT,
+        "'root' inside a section",
+        "EditorConfig",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

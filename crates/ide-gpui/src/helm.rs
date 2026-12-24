@@ -195,7 +195,7 @@ fn split(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
 }
 
 /// The end of the action opened at `start`: after its `}}`, or the end of the text.
-fn action_end(text: &str, start: usize) -> usize {
+pub(crate) fn action_end(text: &str, start: usize) -> usize {
     let bytes = text.as_bytes();
     let body = start + 2 + usize::from(bytes.get(start + 2) == Some(&b'-'));
     let rest = text[body..].trim_start();

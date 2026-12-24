@@ -3455,5 +3455,19 @@
   "Vertical scroll offset": "Вертикальный отступ прокрутки",
   "When moving by words": "При перемещении по словам",
   "YAML: Auto expand key sequences upon paste": "YAML: разворачивать последовательности ключей при вставке",
-  "{count} usages in file": "Использований в файле: {count}"
+  "{count} usages in file": "Использований в файле: {count}",
+  "Add missing property {names}": "Добавить отсутствующее свойство {names}",
+  "Add missing properties {names}": "Добавить отсутствующие свойства {names}",
+  "Introduce ruleset": "Создать набор правил",
+  "'{name}' has no effect inside a section": "«{name}» внутри секции не действует",
+  "'{name}' is set again on line {line}, which overrides this value": "«{name}» снова задано в строке {line}, и это значение не действует",
+  "The comment is read as part of the value of '{name}'. Put it on its own line": "Комментарий читается как часть значения «{name}». Поместите его на отдельную строку",
+  "Invalid value '{value}' for '{name}'": "Недопустимое значение «{value}» для «{name}»",
+  "Remove property": "Удалить свойство",
+  "Move to the top of the file": "Переместить в начало файла",
+  "Invalid property value": "Недопустимое значение свойства",
+  "Duplicate property": "Повторяющееся свойство",
+  "'root' inside a section": "«root» внутри секции",
+  "Methods by Defining Type": "Методы по определяющему типу",
+  "new *": "новое *"
 }

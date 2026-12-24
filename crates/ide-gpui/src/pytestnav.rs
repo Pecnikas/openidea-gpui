@@ -15,7 +15,6 @@ struct Method {
 }
 
 fn methods(text: &str) -> Vec<Method> {
-    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
     fn defs<'t>(block: Node<'t>, kind: &str) -> Vec<(Node<'t>, Node<'t>)> {
         let mut cursor = block.walk();
         block
@@ -50,7 +49,7 @@ fn methods(text: &str) -> Vec<Method> {
         out
     };
     let python = ide_core::LanguageId::new("python");
-    SYNTAX.with_parsed(&python, text, &|| false, |p| collect(p.tree.root_node())).unwrap_or_default()
+    crate::literals::SYNTAX.with_parsed(&python, text, &|| false, |p| collect(p.tree.root_node())).unwrap_or_default()
 }
 
 /// The names to look for on the other side, best first, and the classes that may hold them.
