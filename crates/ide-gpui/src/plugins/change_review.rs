@@ -21,7 +21,7 @@ use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult};
 use ide_plugin::review::{ReviewFile, ReviewModel, ReviewReply, ReviewRequest, ReviewStatus, ReviewTarget};
-use ide_plugin::{DiffReview, DiffReviewAction, FileDiff, ReviewSide, ViewEvent, ViewTreeItem};
+use ide_plugin::{DiffPosition, DiffReview, DiffReviewAction, FileDiff, ReviewSide, ViewEvent, ViewTreeItem};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -70,13 +70,15 @@ fn threads(review: &DiffReview, path: &str, ids: &mut Vec<String>) -> Vec<Review
 const DISCUSSION: &str = "plugin-review:";
 
 impl Workspace {
-    /// Opens a plugin's diff with the discussions on its lines, or shows the tab `session` has already.
+    /// Opens a plugin's diff with the discussions on its lines, or shows the tab `session` has already; scrolled to
+    /// `at`.
     pub(super) fn plugin_discussion(
         &mut self,
         session: &str,
         diff: &FileDiff,
         path: &str,
         review: &DiffReview,
+        at: Option<DiffPosition>,
         cx: &mut Context<Self>,
     ) -> Entity<DiffTab> {
         let key = format!("{DISCUSSION}{session}");
@@ -105,6 +107,9 @@ impl Workspace {
             cx.observe_release(&tab, move |this, _, cx| this.close_discussion(session, cx)).detach();
         }
         tab.update(cx, |t, cx| t.set_can_comment(review.can_comment, cx));
+        if let Some(at) = at {
+            tab.update(cx, |t, cx| t.show_line(side(at.side), at.line as usize + 1, cx));
+        }
         tab
     }
 
@@ -538,8 +543,8 @@ impl ChangeReview {
             (Ok(ReviewReply::Discussion { session, .. }), _) if !current => {
                 return release(&self.backend, session, cx);
             }
-            (Ok(ReviewReply::Discussion { session, diff, path, review }), Some(ws)) => {
-                let tab = ws.update(cx, |w, cx| w.plugin_discussion(&session, &diff, &path, &review, cx));
+            (Ok(ReviewReply::Discussion { session, diff, path, review, at }), Some(ws)) => {
+                let tab = ws.update(cx, |w, cx| w.plugin_discussion(&session, &diff, &path, &review, at, cx));
                 let key = format!("{DISCUSSION}{session}");
                 if preview {
                     let old = self.preview_tab.replace((key.clone(), tab.downgrade()));

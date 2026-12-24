@@ -117,7 +117,8 @@ impl Tree<'_> {
         }
         let dir = plain(&self.root.join(&build.dir));
         let here = |c: &&RunConfig| {
-            c.kind == "sbt" && plain(&self.root.join(c.cwd.as_ref().map_or(Path::new(""), |d| &d.0))) == dir
+            c.kind == "sbt"
+                && plain(&ide_core::host_path::join(&self.root, c.cwd.as_ref().map_or(Path::new(""), |d| &d.0))) == dir
         };
         let runs: Vec<&RunConfig> = self.configs.iter().filter(here).collect();
         let folder = format!("{key}:runs");
