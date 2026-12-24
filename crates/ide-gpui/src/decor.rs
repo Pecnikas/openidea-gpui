@@ -1151,7 +1151,7 @@ fn server_colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<Doc
 /// Finds the colours of a style sheet; `var()` usages resolve through the project's custom properties.
 fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     server_colors_later(view, delay, cx);
-    if !crate::colors::supported(&view.language) {
+    if !crate::colors::supported(&view.language) && !crate::colors::android(&view.language) {
         return;
     }
     let language = view.language.clone();
@@ -1162,7 +1162,11 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
         move |v, cx| (v.state.read(cx).text().clone(), language),
         |host, w, doc, (text, language)| async move {
             let mut places = std::collections::HashMap::new();
-            for v in ide_host::ops::nav::web_css_variables(&host, &w, doc).await.unwrap_or_default() {
+            let variables = match crate::colors::android(&language) {
+                true => Vec::new(),
+                false => ide_host::ops::nav::web_css_variables(&host, &w, doc).await.unwrap_or_default(),
+            };
+            for v in variables {
                 let place = (v.location.path.to_path_buf(), v.location.range.start);
                 places.entry(v.name).or_insert((v.value.unwrap_or_default(), place));
             }
