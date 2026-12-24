@@ -48,6 +48,7 @@ actions!(
         GotoRelated,
         SwitchHeaderSource,
         ShowMacroExpansion,
+        ExpressionTypeInfo,
         NextProblem,
         PrevProblem,
         ApplyQuickFix,

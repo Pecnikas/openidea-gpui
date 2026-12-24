@@ -70,6 +70,7 @@ const IDEA: &[(&str, &str)] = &[
     ("EscapeEntities", "code.escapeEntities"),
     ("EvaluateExpression", "debug.evaluate"),
     ("ExpandAllRegions", "edit::UnfoldAll"),
+    ("ExpressionTypeInfo", "code.expressionTypeInfo"),
     ("ExtractInterface", "refactor.extractInterface"),
     ("ExtractMethod", "refactor.extractMethod"),
     ("FileStructurePopup", "navigate.fileStructure"),

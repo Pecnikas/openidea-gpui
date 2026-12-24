@@ -264,6 +264,7 @@ pub mod tree;
 pub mod trust;
 pub mod tsclient;
 pub mod tsmove;
+pub mod typeinfo;
 pub mod unittests;
 pub mod unity;
 pub mod unitymodel;

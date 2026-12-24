@@ -4367,6 +4367,14 @@ impl Render for DocView {
                     });
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ExpressionTypeInfo, window, cx| {
+                if let Some(provider) = this.provider.clone() {
+                    let (state, view) = (this.state.clone(), cx.entity());
+                    this.quick.close();
+                    this.key_hover = true;
+                    window.defer(cx, move |_, cx| crate::quickdoc::QuickDoc::open_type(view, &provider, &state, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &QuickDocumentation, window, cx| {
                 if this.quick.pin_open() {
                     cx.notify();

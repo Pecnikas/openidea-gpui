@@ -229,6 +229,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("tab", crate::lsp::ChooseLookupItemReplace, ed),
         KeyBinding::new("f1", QuickDocumentation, ed),
         KeyBinding::new("ctrl-j", QuickDocumentation, ed),
+        KeyBinding::new("ctrl-shift-p", crate::lsp::ExpressionTypeInfo, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
@@ -758,6 +759,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
+        a::<crate::lsp::ExpressionTypeInfo>("View", "code.expressionTypeInfo", "Expression Type Info"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<crate::tokeninfo::InspectSemanticToken>("View", "view.inspectSemanticToken", "Inspect Semantic Token"),
         a::<ToggleCodeActions>("Code", "code.showIntentions", "Show Context Actions"),

@@ -109,3 +109,11 @@ fn the_signature_below_a_diagnostic_is_wrapped_too(cx: &mut TestAppContext) {
     assert!(text.starts_with("cannot find value"), "{text:?}");
     assert!(text.contains(&format!("---\n{wrapped}\n{declaration}")), "{text:?}");
 }
+
+#[gpui_kit::test]
+fn expression_type_info_shows_the_signature_without_the_documentation(cx: &mut TestAppContext) {
+    let (mut rig, view) = open_source(cx, b"let value = 1;\nfn helper() {}\n", 19);
+    rig.cx.simulate_keystrokes("ctrl-shift-p");
+    shown(&mut rig, &view);
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.quick_doc()), Some((false, "fn helper()".to_owned())));
+}
