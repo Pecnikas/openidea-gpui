@@ -1821,11 +1821,12 @@ impl Run {
             kind @ ("maven" | "gradle") => {
                 let dir = task.project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| root.join(d));
                 let dir = dir.unwrap_or(root.clone());
-                if target.trim().is_empty() {
+                let args = build_tool_args(kind, &target);
+                if args.is_empty() {
                     Err("The build tool project is unavailable or the command line is empty".to_owned())
                 } else {
                     let program = before_launch_program(&dir, kind, cfg!(windows));
-                    Ok(step_config(&config, &label, &program, split_args(&target), Some(dir.into())))
+                    Ok(step_config(&config, &label, &program, args, Some(dir.into())))
                 }
             }
             kind => Err(format!("Unknown before launch task '{kind}'")),
@@ -2831,6 +2832,24 @@ fn before_launch_program(dir: &Path, kind: &str, windows: bool) -> String {
     } else {
         kind.replace("maven", "mvn")
     }
+}
+
+/// The arguments of a typed Maven or Gradle line: a leading `mvn`, `mvnw`, `mvnd` (the Maven Daemon) or `gradlew` is the
+/// command, not a goal.
+fn build_tool_args(kind: &str, line: &str) -> Vec<String> {
+    let mut args = split_args(line);
+    let command = args.first().map(|a| a.to_lowercase()).unwrap_or_default();
+    let local = command.strip_prefix("./").or_else(|| command.strip_prefix(".\\")).unwrap_or(&command);
+    let is_command = if kind == "maven" {
+        matches!(local, "mvn" | "mvn.cmd" | "mvnw" | "mvnw.cmd")
+            || matches!(command.as_str(), "mvnd" | "mvnd.cmd" | "mvnd.exe" | "mvnd.sh")
+    } else {
+        matches!(local, "gradle" | "gradle.bat" | "gradlew" | "gradlew.bat")
+    };
+    if is_command {
+        args.remove(0);
+    }
+    args
 }
 
 /// The process of a before launch step, named as the step.
@@ -5509,6 +5528,20 @@ mod tests {
         assert_eq!(before_launch_program(dir.path(), "maven", false), "mvn");
         assert_eq!(before_launch_program(dir.path(), "gradle", false), "./gradlew");
         assert_eq!(before_launch_program(dir.path(), "gradle", true), "gradle");
+    }
+
+    #[test]
+    fn a_before_launch_line_may_start_with_the_build_tools_command() {
+        for command in ["mvn", "./mvnw", ".\\mvnw.cmd", "mvnd", "mvnd.cmd", "mvnd.exe", "MVND.CMD"] {
+            assert_eq!(build_tool_args("maven", &format!("{command} -q verify")), ["-q", "verify"], "{command}");
+        }
+        assert_eq!(build_tool_args("maven", "mvnd"), Vec::<String>::new());
+        // Only as the command, and only by that name.
+        assert_eq!(build_tool_args("maven", "verify mvnd"), ["verify", "mvnd"]);
+        assert_eq!(build_tool_args("maven", "mvnd:goal verify"), ["mvnd:goal", "verify"]);
+        assert_eq!(build_tool_args("maven", "./mvnd verify"), ["./mvnd", "verify"]);
+        assert_eq!(build_tool_args("gradle", "./gradlew :app:build"), [":app:build"]);
+        assert_eq!(build_tool_args("gradle", "mvn build"), ["mvn", "build"]);
     }
 
     #[test]
