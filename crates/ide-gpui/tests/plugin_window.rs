@@ -1697,7 +1697,9 @@ command = "confirm"
 fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"one")], "api14");
     let ws = rig.ws.clone();
-    let mut say = |text: String, wanted: String| {
+    let shown_by = ws.clone();
+    let say = |rig: &mut Rig, text: String, wanted: String| {
+        let ws = &shown_by;
         let run =
             RunCommand { plugin: "api14".into(), command: "output".into(), arg: Some(text), ..RunCommand::default() };
         rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
@@ -1710,8 +1712,8 @@ fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContex
         });
     };
     let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
-    say(long.clone(), long.clone());
-    say("the end".into(), long + "the end");
+    say(&mut rig, long.clone(), long.clone());
+    say(&mut rig, "the end".into(), long.clone() + "the end");
     refresh(&mut rig);
     let end = ws.read_with(&rig.cx, |w, cx| {
         let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test")).unwrap();
@@ -1721,4 +1723,18 @@ fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContex
         editor.visible_row_range().unwrap().end
     });
     assert!(end >= 200, "the end is on screen, not row {end}");
+
+    // Text selected further up stays selected and in view while more is written.
+    let editor = ws.read_with(&rig.cx, |w, cx| {
+        let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test")).unwrap();
+        w.plugin_content(&key, cx).unwrap().read(cx).editor().clone()
+    });
+    editor.update(&mut rig.cx, |e, cx| e.set_selections(&[(7..13, false)], cx));
+    refresh(&mut rig);
+    say(&mut rig, "\nmore".into(), long + "the end\nmore");
+    refresh(&mut rig);
+    editor.read_with(&rig.cx, |e, _| {
+        assert_eq!(e.selections(), [(7..13, false)]);
+        assert!(e.visible_row_range().unwrap().contains(&1), "{:?}", e.visible_row_range());
+    });
 }
