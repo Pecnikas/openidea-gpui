@@ -124,6 +124,7 @@ pub mod lane;
 pub mod launch;
 pub mod lens;
 pub mod links;
+pub mod literals;
 pub mod loadchanges;
 pub mod locale;
 pub mod logcat;

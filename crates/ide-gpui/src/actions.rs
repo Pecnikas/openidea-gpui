@@ -534,7 +534,8 @@ fn blank_prefix(s: &str) -> usize {
 
 /// ctrl-shift-J: joins every line a selection spans (a caret: the next line) with the next one; the leading blanks of the
 /// next line go and one space stays, except beside an opening bracket or before a closing one, `.`, `,`, `;`.
-pub fn join_lines(t: &str, sels: &[Sel]) -> Option<Out> {
+pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
+    let mut joiner = join::Joiner::new(language, t);
     let mut eols = std::collections::BTreeSet::new();
     for s in sels {
         let l = lines_of(t, &s.range());
@@ -549,6 +550,10 @@ pub fn join_lines(t: &str, sels: &[Sel]) -> Option<Out> {
     }
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
     for eol in eols {
+        if let Some(seam) = joiner.string_seam(eol) {
+            edits.push((seam, String::new()));
+            continue;
+        }
         let cur = &t[line_start(t, eol)..eol];
         let kept = cur.trim_end_matches([' ', '\t']);
         let next = &t[eol + 1..line_end(t, eol + 1)];
@@ -558,11 +563,15 @@ pub fn join_lines(t: &str, sels: &[Sel]) -> Option<Out> {
             || rest.is_empty()
             || kept.ends_with(['(', '[', '{'])
             || rest.starts_with([')', ']', '}', '.', ',', ';']);
-        let start = eol - (cur.len() - kept.len());
+        let (start, separator) = match joiner.continuation(eol) {
+            Some((end, separator)) => (end, separator),
+            None => (eol - (cur.len() - kept.len()), None),
+        };
+        let separator = separator.unwrap_or(if tight { "" } else { " " });
         if edits.last().is_some_and(|(r, _)| r.end > start) {
             continue;
         }
-        edits.push((start..eol + 1 + lead, if tight { "" } else { " " }.to_owned()));
+        edits.push((start..eol + 1 + lead, separator.to_owned()));
     }
     if edits.is_empty() {
         return None;
@@ -1280,6 +1289,7 @@ fn column_step(view: &mut DocView, d_line: isize, d_col: isize, cx: &mut Context
     state.update(cx, |s, cx| set_selections(s, &list, cx));
 }
 
+mod join;
 mod rust_imports;
 
 pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
@@ -1524,7 +1534,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             crate::importpaste::note(this, ranges, cx);
         }
     }))
-    .on_action(cx.listener(|this, _: &JoinLines, w, cx| edit(this, w, cx, |t, s, _| join_lines(t, s))))
+    .on_action(cx.listener(|this, _: &JoinLines, w, cx| edit(this, w, cx, join_lines)))
     .on_action(cx.listener(|this, _: &ToggleCase, w, cx| edit(this, w, cx, |t, s, _| toggle_case(t, s))))
     .on_action(cx.listener(|this, _: &StartNewLine, w, cx| {
         if this.state.read(cx).is_context_menu_open(cx) {
@@ -1983,13 +1993,13 @@ mod tests {
     #[test]
     fn join_lines_strips_the_next_indent_and_keeps_one_space() {
         let t = "a  \n    b\nc";
-        let o = join_lines(t, &[caret(1)]).unwrap();
+        let o = join_lines(t, &[caret(1)], "").unwrap();
         assert_eq!(run(t, &o), "a b\nc");
         assert_eq!(o.sels, [caret(1)]);
-        let o = join_lines(t, &[Sel { anchor: 0, head: 11 }]).unwrap();
+        let o = join_lines(t, &[Sel { anchor: 0, head: 11 }], "").unwrap();
         assert_eq!(run(t, &o), "a b c");
-        assert_eq!(run("f(\n  x\n)", &join_lines("f(\n  x\n)", &[Sel { anchor: 0, head: 8 }]).unwrap()), "f(x)");
-        assert!(join_lines("last", &[caret(2)]).is_none());
+        assert_eq!(run("f(\n  x\n)", &join_lines("f(\n  x\n)", &[Sel { anchor: 0, head: 8 }], "").unwrap()), "f(x)");
+        assert!(join_lines("last", &[caret(2)], "").is_none());
     }
 
     #[test]
@@ -2060,7 +2070,7 @@ mod tests {
     #[test]
     fn join_keeps_a_selection_end_that_was_inside_the_removed_indent() {
         let t = "a\n    b";
-        let o = join_lines(t, &[Sel { anchor: 0, head: 4 }]).unwrap();
+        let o = join_lines(t, &[Sel { anchor: 0, head: 4 }], "").unwrap();
         assert_eq!(run(t, &o), "a b");
         assert_eq!(o.sels, [Sel { anchor: 0, head: 1 }]);
     }
