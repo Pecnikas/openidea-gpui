@@ -5148,6 +5148,16 @@ struct Group {
 }
 
 impl Group {
+    /// The place of the shown tab in the strip: the documents, the diff, then the views of their own.
+    fn front_slot(&self) -> usize {
+        let diff = self.tabs.len();
+        match self.extra_front {
+            Some(i) => diff + usize::from(self.diff.is_some()) + i,
+            None if self.diff_front => diff,
+            None => self.active,
+        }
+    }
+
     fn new(id: usize) -> Self {
         Self {
             id,
@@ -5325,6 +5335,8 @@ pub struct EditorArea {
     /// Opens and closes of documents run in the order they were asked: a reopen must see the close before it.
     docs: Serial<DocOp>,
     reveal: bool,
+    /// The group and the place in its strip that `reveal` was last set for.
+    revealed: (usize, usize),
     close_when_clean: Vec<Entity<DocView>>,
     when_clean: Option<Then>,
     /// Recovered text waiting for its tab to open.
@@ -5433,6 +5445,7 @@ impl EditorArea {
             services,
             status: std::collections::HashMap::new(),
             reveal: true,
+            revealed: (0, 0),
             close_when_clean: Vec::new(),
             when_clean: None,
             recovered: HashMap::new(),
@@ -5615,7 +5628,7 @@ impl EditorArea {
     pub fn active_tab_visible(&self) -> bool {
         let g = self.cur();
         let (strip, shift) = (g.scroll.bounds(), g.scroll.offset().x);
-        let tab = g.scroll.bounds_for_item(g.active);
+        let tab = g.scroll.bounds_for_item(g.front_slot());
         tab.is_some_and(|tab| tab.left() + shift >= strip.left() && tab.right() + shift <= strip.right() + px(1.))
     }
 
@@ -5777,6 +5790,10 @@ impl EditorArea {
     fn changed(&mut self, cx: &mut Context<Self>) {
         if self.visited.0 != self.focus {
             self.visited = (self.focus, Some(self.visited.0));
+        }
+        let front = (self.focus, self.cur().front_slot());
+        if self.revealed != front {
+            (self.revealed, self.reveal) = (front, true);
         }
         // What is shown or open changed: a model's file may be one of them.
         for view in self.shown() {
@@ -7909,7 +7926,7 @@ impl EditorArea {
                 self.reveal = false;
             } else {
                 let g = &self.groups[gi];
-                g.scroll.scroll_to_item(g.active);
+                g.scroll.scroll_to_item(g.front_slot());
             }
         }
         let views = self.groups[gi].tabs.clone();
