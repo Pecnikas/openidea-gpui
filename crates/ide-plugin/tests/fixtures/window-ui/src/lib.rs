@@ -5,7 +5,7 @@ use openidea_plugin::views::{
 };
 use openidea_plugin::{
     ConsoleLinkRule, ConsoleRule, ContentAction, ContentDiff, ContentTab, ContentTabAction, ContentTabReply, Error,
-    Event, EventKind, Invocation, PickItem, Plugin, RevisionComparison, RunConfigDraft, StatusItem, host,
+    Event, EventKind, Invocation, PickItem, PickPage, Plugin, RevisionComparison, RunConfigDraft, StatusItem, host,
     register_plugin,
 };
 
@@ -33,6 +33,19 @@ impl Plugin for WindowUi {
         match id {
             "about" | "secret" => show(format!("{id}: {}", arg.unwrap_or("nothing"))),
             "pick" => show(host::pick("Choose a letter", &items())?.unwrap_or_else(|| "none".into())),
+            "pick-search" => {
+                let mut failed = false;
+                let keys = host::pick_search("Reviewers", &items()[..1], true, |text, cursor| {
+                    if text == "fail" && !failed {
+                        failed = true;
+                        return Err(Error::Failed("Try again".into()));
+                    }
+                    let key = cursor.map_or_else(|| text.to_owned(), str::to_owned);
+                    let next = cursor.is_none().then(|| format!("{text}-2"));
+                    Ok(PickPage { items: vec![PickItem::new(&key, &format!("User {key}"))], next })
+                })?;
+                show(keys.map_or_else(|| "none".into(), |k| k.join("+")))
+            }
             "pick-many" => {
                 show(host::pick_many("Choose letters", &items())?.map_or_else(|| "none".into(), |k| k.join("+")))
             }

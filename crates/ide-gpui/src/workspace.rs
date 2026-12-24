@@ -5822,7 +5822,7 @@ impl Workspace {
                     let target = match picked {
                         crate::chooser::Picked::Item(i) => targets[i].clone(),
                         crate::chooser::Picked::Text(line) => crate::runany::Target::Line(line),
-                        crate::chooser::Picked::Many(_) => return,
+                        crate::chooser::Picked::Many(_) | crate::chooser::Picked::Keys(_) => return,
                     };
                     me.update(cx, |this, cx| match target {
                         crate::runany::Target::Project(path) => this.open_project(path, None, window, cx),

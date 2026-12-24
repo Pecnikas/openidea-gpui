@@ -3207,5 +3207,8 @@
   "{name} (not available)": "{name} (недоступен)",
   "Merge…": "Слить…",
   "{name} resolves the conflicts of this file.": "Конфликты этого файла разрешает {name}.",
-  "Resolve Conflicts opens files in this editor. Plugins that provide a merge editor are listed once enabled; the built-in editor opens while the chosen plugin is unavailable.": "В этом редакторе открываются файлы с конфликтами. Плагины со своим редактором слияния появляются в списке после включения; пока выбранный плагин недоступен, открывается встроенный редактор."
+  "Resolve Conflicts opens files in this editor. Plugins that provide a merge editor are listed once enabled; the built-in editor opens while the chosen plugin is unavailable.": "В этом редакторе открываются файлы с конфликтами. Плагины со своим редактором слияния появляются в списке после включения; пока выбранный плагин недоступен, открывается встроенный редактор.",
+  "Load more": "Загрузить ещё",
+  "Searching…": "Поиск…",
+  "{count} selected": "Выбрано: {count}"
 }

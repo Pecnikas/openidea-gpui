@@ -110,6 +110,38 @@ fn a_plugin_asks_with_lists_and_hears_the_choice(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_plugin_adds_to_its_list_page_by_page_as_the_user_types(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[]);
+    run(&mut rig, "pick-search", None);
+    let list = wait_for_list(&mut rig, "Reviewers");
+    let labels = |cx: &gpui_kit::VisualTestContext| list.read_with(cx, |c, _| c.labels());
+    assert_eq!(labels(&rig.cx), ["Alpha"]);
+    rig.cx.simulate_keystrokes("tab");
+
+    // Rows the plugin finds show even when the text is not in them; Down on the last one loads the next page.
+    rig.cx.simulate_input("bo");
+    rig.until("the first page", |cx| labels(cx) == ["User bo"]);
+    rig.cx.simulate_keystrokes("down");
+    rig.until("the second page", |cx| labels(cx) == ["User bo", "User bo-2"]);
+    rig.cx.simulate_keystrokes("down tab");
+
+    rig.cx.update(|window, cx| list.update(cx, |c, cx| c.set_query("fail", window, cx)));
+    rig.until("the failure", |cx| list.read_with(cx, |c, _| c.error() == Some("Try again")));
+    refresh(&mut rig);
+    click(&mut rig, "chooser-more");
+    rig.until("the retry", |cx| labels(cx) == ["User fail"]);
+
+    // What was ticked before a search stays ticked.
+    rig.cx.simulate_keystrokes("enter");
+    expect(&mut rig, "a+bo-2");
+
+    run(&mut rig, "pick-search", None);
+    wait_for_list(&mut rig, "Reviewers");
+    rig.cx.simulate_keystrokes("escape");
+    expect(&mut rig, "none");
+}
+
+#[gpui_kit::test]
 fn questions_of_one_command_come_one_after_the_other(cx: &mut TestAppContext) {
     let mut rig = installed(cx, &[]);
     run(&mut rig, "ask-twice", None);

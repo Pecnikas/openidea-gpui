@@ -178,6 +178,10 @@ id = "badge"
 title = "Badge View"
 
 [[contributes.commands]]
+id = "pick-search"
+title = "Pick by Searching"
+
+[[contributes.commands]]
 id = "look"
 title = "Look"
 
