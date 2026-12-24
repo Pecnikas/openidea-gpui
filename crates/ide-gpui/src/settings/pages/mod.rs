@@ -13,6 +13,7 @@ mod editor;
 pub mod files;
 mod go;
 mod import;
+mod inspections;
 mod java;
 pub mod php;
 pub mod postfix;
