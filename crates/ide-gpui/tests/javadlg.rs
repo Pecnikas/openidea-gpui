@@ -834,16 +834,14 @@ fn a_failed_apply_gives_the_card_back_to_the_user(cx: &mut TestAppContext) {
     assert!(view.read_with(&rig.cx, |v, _| v.sig.is_none()), "escape closes the card");
 }
 
-fn told(rig: &mut Rig) -> String {
+/// Waits for the notification `text`; one about a missing language server may come before or after it.
+fn told(rig: &mut Rig, text: &str) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let executor = rig.cx.executor();
-    let mut said = String::new();
-    rig.until("the reason", |cx| {
+    rig.until(text, |cx| {
         executor.advance_clock(std::time::Duration::from_millis(50));
-        said = overlay.read_with(cx, |o, _| o.notice().map(|(_, text)| text.to_string()).unwrap_or_default());
-        !said.is_empty()
+        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text == text))
     });
-    said
 }
 
 /// What the host answers is told in its own words, without the kind of the error.
@@ -854,7 +852,7 @@ fn a_refused_refactoring_tells_only_the_reason(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..3, cx)));
     rig.cx.dispatch_action(ide_gpui::lsp::RefactorParameter);
-    assert_eq!(told(&mut rig), "Select an expression inside a function");
+    told(&mut rig, "Select an expression inside a function");
 }
 
 #[gpui_kit::test]
@@ -863,7 +861,7 @@ fn a_refactoring_the_server_does_not_offer_says_so(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
     rig.cx.dispatch_action(ide_gpui::lsp::RefactorTypeAlias);
-    assert_eq!(told(&mut rig), "Cannot perform refactoring. The language server does not offer it here");
+    told(&mut rig, "Cannot perform refactoring. The language server does not offer it here");
 }
 
 /// With gopls the card opens; without it the message is about gopls, not that nothing is offered.
@@ -876,11 +874,13 @@ fn change_signature_asks_for_the_go_function(cx: &mut TestAppContext) {
     rig.cx.dispatch_action(ide_gpui::lsp::RefactorSignature);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let executor = rig.cx.executor();
-    let mut said = String::new();
+    let says = |cx: &gpui_kit::VisualTestContext, what: &str| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text.contains(what)))
+    };
+    let not_offered = "The language server does not offer it here";
     rig.until("the card or its error", |cx| {
         executor.advance_clock(std::time::Duration::from_millis(50));
-        said = overlay.read_with(cx, |o, _| o.notice().map(|(_, text)| text.to_string()).unwrap_or_default());
-        !said.is_empty() || view.read_with(cx, |v, _| v.sig.is_some())
+        view.read_with(cx, |v, _| v.sig.is_some()) || says(cx, "requires gopls 0.17") || says(cx, not_offered)
     });
-    assert!(said.is_empty() || said.contains("gopls"), "{said}");
+    assert!(!says(&rig.cx, not_offered));
 }

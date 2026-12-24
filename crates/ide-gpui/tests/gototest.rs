@@ -158,11 +158,10 @@ fn create_test_writes_nothing_through_a_test_root_that_leads_out_of_the_project(
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     open(&mut rig, "src/main/kotlin/shop/Foo.kt");
 
-    let before = overlay.read_with(&rig.cx, |o, _| o.log().len());
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::gototest::run(w, true, window, cx)));
-    rig.until("the refusal", |cx| overlay.read_with(cx, |o, _| o.log().len() > before));
-    let text = overlay.read_with(&rig.cx, |o, _| o.log().last().unwrap().text.clone());
-    assert!(text.starts_with("Cannot create the test"), "{text}");
+    rig.until("the refusal", |cx| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text.starts_with("Cannot create the test")))
+    });
     assert!(!outside.join("shop").exists(), "nothing is written outside the project");
 }
 
@@ -268,7 +267,7 @@ fn create_test_writes_the_chosen_file_and_unittest_class(cx: &mut TestAppContext
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     create(&mut rig, "Plain");
     rig.until("the refusal", |cx| {
-        overlay.read_with(cx, |o, _| o.log().last().is_some_and(|n| n.text.contains("Plain already exists")))
+        overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text.contains("Plain already exists")))
     });
     assert_eq!(std::fs::read_to_string(&test).unwrap(), "class Plain:\n    pass\n");
 }
