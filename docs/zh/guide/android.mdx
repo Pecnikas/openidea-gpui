@@ -15,8 +15,8 @@ Logcat 调用的是 Android SDK platform-tools 里的 `adb`，OpenIDEA 不自带
 4. `PATH` 中的 `adb`，再找几个常见安装路径，例如 `/opt/homebrew/bin/adb`、`C:\platform-tools\adb.exe`。
 
 <Note>
-  在 macOS 上，从程序坞启动的应用读不到 shell 配置文件里导出的环境变量。如果依赖 `ANDROID_HOME`，请把 SDK
-  装在默认位置，或者从终端启动 OpenIDEA。
+  在 macOS 上，从程序坞启动的应用读不到 shell 配置文件里导出的环境变量。如果依赖
+  `ANDROID_HOME`，请把 SDK 装在默认位置，或者从终端启动 OpenIDEA。
 </Note>
 
 ## 打开 Logcat
@@ -46,20 +46,23 @@ Logcat 调用的是 Android SDK platform-tools 里的 `adb`，OpenIDEA 不自带
 
 过滤框的写法和 Android Studio 的 Logcat 一致：
 
-| 表达式                                       | 匹配                                  |
-| -------------------------------------------- | ------------------------------------- |
-| `tag:glide`                                  | 标签包含 `glide`                      |
-| `message:boom`（或 `msg:`）                  | 消息包含 `boom`                       |
-| `pid:4242`                                   | 进程 ID 或线程 ID 为 4242             |
-| `level:error`、`level:e`                     | 该级别或更严重的级别（名称或首字母）  |
-| `level:warn,error`、`level:error,`           | 只匹配列出的级别                      |
-| `-tag:chatty`                                | 排除匹配的行（也可以用 `!`）          |
-| `a b`                                        | 同时满足（也可以用 `&`）              |
-| `a\|b`                                       | 满足其一                              |
-| `(a\|b) -c`                                  | 分组                                  |
-| `message~:^Tile.*`                           | 不区分大小写的正则表达式              |
-| `message:"two words"`                        | 带引号的值                            |
-| `glide`                                      | 不带字段的词会匹配标签、消息或 `#pid` |
+| 表达式                             | 匹配                                  |
+| ---------------------------------- | ------------------------------------- |
+| `tag:glide`                        | 标签包含 `glide`                      |
+| `message:boom`（或 `msg:`）        | 消息包含 `boom`                       |
+| `pid:4242`                         | 进程 ID 或线程 ID 为 4242             |
+| `level:error`、`level:e`           | 该级别或更严重的级别（名称或首字母）  |
+| `level:warn,error`、`level:error,` | 只匹配列出的级别                      |
+| `is:crash`                         | 应用崩溃的行（Java 或原生）           |
+| `is:stacktrace`                    | Java 堆栈跟踪的行，不限级别           |
+| `-tag:chatty`                      | 排除匹配的行（也可以用 `!`）          |
+| `a b`                              | 同时满足（也可以用 `&`）              |
+| `tag:a tag:b`                      | 满足其一：同一字段重复且不带运算符    |
+| `a\|b`                             | 满足其一                              |
+| `(a\|b) -c`                        | 分组                                  |
+| `message~:^Tile.*`                 | 不区分大小写的正则表达式              |
+| `message:"two words"`              | 带引号的值                            |
+| `glide`                            | 不带字段的词会匹配标签、消息或 `#pid` |
 
 文本匹配不区分大小写。按 `Enter` 把当前过滤条件存入历史，在过滤框里按 `↑` / `↓` 可以翻看之前的条件。历史最多保留 20 条。
 

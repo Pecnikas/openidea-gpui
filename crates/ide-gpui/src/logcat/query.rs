@@ -8,8 +8,11 @@
 //! pid:4242             the process (or thread) id is 4242
 //! level:error          the level is error or above; a list is exact (`level:warn,error`, names or letters), as is
 //!                      one level with a comma (`level:error,`)
+//! is:crash             lines of an app crash, Java or native
+//! is:stacktrace        lines of a Java stack trace, whatever their level
 //! -tag:chatty          "not": drops matching lines
 //! a b                  both, implicitly and-ed (`&` works too)
+//! tag:a tag:b          either: repeating a field without an operator or-s its terms
 //! a|b                  either, or-ed
 //! (a|b) -c             grouping
 //! package:com.example  the line's process belongs to that package (`com.example.app:remote` too)
@@ -25,6 +28,7 @@
 use ide_android::{LogcatLevel, LogcatLine};
 use regex::{Regex, RegexBuilder};
 use std::collections::HashMap;
+use std::sync::LazyLock;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Field {
@@ -34,6 +38,7 @@ pub enum Field {
     Message,
     Pid,
     Level,
+    Is,
     Package,
     Text,
 }
@@ -77,8 +82,39 @@ enum Matcher {
     Levels(Vec<LogcatLevel>),
     /// This level and the more severe ones.
     Least(LogcatLevel),
+    Kind(LineKind),
     Package(Test),
     Mine,
+}
+
+/// What `is:` selects. Every line of a crash or a trace is a log line of its own, so each is judged alone.
+#[derive(Clone, Copy, Debug)]
+enum LineKind {
+    Crash,
+    StackTrace,
+}
+
+/// A frame, `Caused by: …`, `... 12 more`, or the exception a trace starts with (`java.io.IOException: closed`).
+static STACK_TRACE_LINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"^\s*(?:at [^\s()]+\.[^\s()]+\(|(?:Caused by|Suppressed): |\.{3} \d+ more$|(?:[\w$]+\.)+[\w$]*(?:Exception|Error)(?::|$))",
+    )
+    .expect("a valid pattern")
+});
+
+impl LineKind {
+    fn test(self, line: &LogcatLine) -> bool {
+        match self {
+            // The runtime logs an uncaught exception as AndroidRuntime; a native crash is logged by libc and debuggerd
+            // (DEBUG).
+            LineKind::Crash => match line.tag.as_str() {
+                "AndroidRuntime" => matches!(line.level, LogcatLevel::Error | LogcatLevel::Fatal),
+                "libc" | "DEBUG" => line.level == LogcatLevel::Fatal,
+                _ => false,
+            },
+            LineKind::StackTrace => STACK_TRACE_LINE.is_match(&line.message),
+        }
+    }
 }
 
 /// A compiled filter. Every line passes when the query is empty or invalid.
@@ -99,6 +135,7 @@ fn field_of(key: &str) -> Option<Field> {
         "message" | "msg" => Field::Message,
         "pid" => Field::Pid,
         "level" => Field::Level,
+        "is" => Field::Is,
         "package" => Field::Package,
         _ => return None,
     })
@@ -176,11 +213,35 @@ impl Parser<'_> {
 
     fn and(&mut self) -> Result<Option<Node>, String> {
         let mut nodes = Vec::new();
+        // Where each field stands since the last `&`: a repeated field matches any of its values.
+        let mut fields: Vec<(Field, usize)> = Vec::new();
         loop {
             match self.peek() {
                 None | Some('|') | Some(')') => break,
-                Some('&') => self.at += 1,
-                Some(_) => nodes.push(self.unary()?),
+                Some('&') => {
+                    self.at += 1;
+                    fields.clear();
+                }
+                Some('-' | '!' | '(') => nodes.push(self.unary()?),
+                Some(_) => {
+                    let (field, matcher) = self.single()?;
+                    let node = Node::Term(matcher);
+                    match fields.iter().find(|(f, _)| *f == field) {
+                        Some(&(_, at)) => match &mut nodes[at] {
+                            Node::Or(same) => same.push(node),
+                            same => {
+                                let first = std::mem::replace(same, Node::Or(Vec::new()));
+                                *same = Node::Or(vec![first, node]);
+                            }
+                        },
+                        None => {
+                            if field != Field::Text {
+                                fields.push((field, nodes.len()));
+                            }
+                            nodes.push(node);
+                        }
+                    }
+                }
             }
         }
         Ok(match nodes.len() {
@@ -215,16 +276,20 @@ impl Parser<'_> {
                 self.at += 1;
                 Ok(node)
             }
-            next => {
-                let (word, colon) = self.word();
-                if word.is_empty() {
-                    return Err(format!("Unexpected \u{201c}{}\u{201d}", next.unwrap_or(' ')));
-                }
-                let term = term(&word, colon);
-                self.uses_package |= term.field == Field::Package;
-                Ok(Node::Term(matcher(term)?))
-            }
+            _ => Ok(Node::Term(self.single()?.1)),
         }
+    }
+
+    /// One term, with the field it is about.
+    fn single(&mut self) -> Result<(Field, Matcher), String> {
+        let next = self.peek();
+        let (word, colon) = self.word();
+        if word.is_empty() {
+            return Err(format!("Unexpected \u{201c}{}\u{201d}", next.unwrap_or(' ')));
+        }
+        let term = term(&word, colon);
+        self.uses_package |= term.field == Field::Package;
+        Ok((term.field, matcher(term)?))
     }
 
     /// A run of characters up to whitespace or a separator, quotes removed, and where its first colon is: `None` when
@@ -269,6 +334,11 @@ fn matcher(term: Term) -> Result<Matcher, String> {
                 _ => Matcher::Levels(levels),
             })
         }
+        Field::Is => match term.value.to_lowercase().as_str() {
+            "crash" => Ok(Matcher::Kind(LineKind::Crash)),
+            "stacktrace" => Ok(Matcher::Kind(LineKind::StackTrace)),
+            _ => Err(format!("Unknown value \u{201c}{}\u{201d} for is:", term.value)),
+        },
         Field::Pid => Ok(Matcher::Pid(term.value.trim().parse().ok())),
         Field::Package if !term.regex && term.value.eq_ignore_ascii_case("mine") => Ok(Matcher::Mine),
         Field::Package => Ok(Matcher::Package(if term.regex {
@@ -322,6 +392,7 @@ impl Matcher {
             Matcher::Mine => package_of(line.pid, lookup).is_some_and(|p| lookup.mine.iter().any(|m| m == p)),
             Matcher::Levels(levels) => levels.contains(&line.level),
             Matcher::Least(least) => line.level >= *least && line.level != LogcatLevel::Unknown,
+            Matcher::Kind(kind) => kind.test(line),
             Matcher::Pid(pid) => pid.is_some_and(|pid| line.pid == pid || line.tid == pid),
             Matcher::Text { field, test, hash } => match field {
                 Field::Tag => test.hit(&line.tag),
@@ -439,6 +510,47 @@ mod tests {
     }
 
     #[test]
+    fn a_field_repeated_without_an_operator_matches_any_of_its_values() {
+        let (warn, error) = ("uid=1000 expire 3 lines", "Tile failed: two words");
+        assert_eq!(kept("tag:glide tag:flutter"), ["loaded image", error]);
+        assert_eq!(kept("tag:glide level:warn, tag~:^flu level:info, tag:chatty"), ["loaded image", warn]);
+        assert_eq!(kept("message:tile msg:image tag:flutter"), [error]);
+        assert_eq!(kept("tag:glide tag:flutter tag:chatty"), ["loaded image", warn, error]);
+        // Operators, negations, parentheses and bare words keep their meaning.
+        assert_eq!(kept("tag:glide & tag:flutter"), Vec::<String>::new());
+        assert_eq!(kept("tag:flutter & tag:glide tag:flutter"), [error]);
+        assert_eq!(kept("-tag:glide -tag:flutter level:i"), [warn]);
+        assert_eq!(kept("tag:glide (tag:flutter)"), Vec::<String>::new());
+        assert_eq!(kept("tile glide"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn crash_and_stack_trace_lines_are_selected_by_is() {
+        let lines = [
+            line(LogcatLevel::Error, "AndroidRuntime", "FATAL EXCEPTION: main", 1),
+            line(LogcatLevel::Error, "AndroidRuntime", "java.lang.IllegalStateException: boom", 1),
+            line(LogcatLevel::Error, "AndroidRuntime", "\tat com.example.Main.onCreate(Main.kt:12)", 1),
+            line(LogcatLevel::Debug, "AndroidRuntime", "Shutting down VM", 1),
+            line(LogcatLevel::Fatal, "libc", "Fatal signal 11 (SIGSEGV)", 1),
+            line(LogcatLevel::Warn, "libc", "Access denied finding property", 1),
+            line(LogcatLevel::Fatal, "DEBUG", "backtrace:", 1),
+            line(LogcatLevel::Warn, "Http", "Caused by: java.io.IOException: closed", 1),
+            line(LogcatLevel::Warn, "Http", "... 12 more", 1),
+            line(LogcatLevel::Info, "Http", "look at the sky (blue)", 1),
+        ];
+        let kept = |query: &str| -> Vec<usize> {
+            let filter = compile(query);
+            assert_eq!(filter.error, None, "{query}");
+            (0..lines.len()).filter(|&i| filter.test(&lines[i], &Lookup::default())).collect()
+        };
+        assert_eq!(kept("is:crash"), [0, 1, 2, 4, 6]);
+        assert_eq!(kept("is:StackTrace"), [1, 2, 7, 8]);
+        assert_eq!(kept("is:crash is:stacktrace"), [0, 1, 2, 4, 6, 7, 8]);
+        assert_eq!(kept("is:crash & is:stacktrace"), [1, 2]);
+        assert_eq!(kept("-is:crash tag:libc"), [5]);
+    }
+
+    #[test]
     fn deep_nesting_is_an_error_not_a_stack_overflow() {
         let filter = compile(&format!("{}a{}", "(".repeat(5000), ")".repeat(5000)));
         assert!(filter.error.is_some());
@@ -478,6 +590,7 @@ mod tests {
             ("()", "Empty parentheses"),
             ("tag:a )", "Unexpected \u{201c})\u{201d}"),
             ("level:loud", "Unknown level \u{201c}loud\u{201d}"),
+            ("is:fine", "Unknown value \u{201c}fine\u{201d} for is:"),
         ] {
             let filter = compile(query);
             assert_eq!(filter.error.as_deref(), Some(error), "{query}");
