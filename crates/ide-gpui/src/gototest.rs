@@ -3,6 +3,7 @@
 //! file's own `#[cfg(test)]` module) and the project's source and test roots. One match opens; several, or none, show a
 //! chooser whose last row creates a test from a template.
 
+use crate::headersource::{HEADERS, SOURCES};
 use crate::prompt::Level;
 use crate::quick::{Item, ItemRun};
 use crate::testcreate;
@@ -16,8 +17,12 @@ use std::path::{Path, PathBuf};
 actions!(navigate, [GotoTest, CreateTest]);
 
 const JVM: &[&str] = &["java", "kt", "kts", "scala", "groovy", "cs", "fs", "vb", "swift", "dart", "php"];
-const C: &[&str] = &["c", "cc", "cpp", "cxx", "h", "hpp", "m", "mm"];
 const JS: &[&str] = &["js", "jsx", "ts", "tsx", "cjs", "cts", "mjs", "mts"];
+const JS_OTHER: [&str; 6] = ["ts", "tsx", "js", "jsx", "mts", "mjs"];
+
+fn is_c(ext: &str) -> bool {
+    HEADERS.contains(&ext) || SOURCES.contains(&ext)
+}
 
 /// `stem` and the extension with its dot (`.kt`), split at the last dot.
 pub fn split_name(name: &str) -> (&str, &str) {
@@ -55,8 +60,41 @@ pub fn is_test_name(name: &str) -> bool {
             upper_after_test(stem)
                 || ((stem.ends_with("Test") || stem.ends_with("Tests")) && stem != "Test" && stem != "Tests")
         }
-        _ if C.contains(&e) => stem.starts_with("test_") || stem.ends_with("_test") || stem.ends_with("_unittest"),
+        _ if is_c(e) => stem.starts_with("test_") || stem.ends_with("_test") || stem.ends_with("_unittest"),
         _ => false,
+    }
+}
+
+fn c_test_names(stem: &str, ext: &str) -> Vec<String> {
+    vec![format!("{stem}_test{ext}"), format!("test_{stem}{ext}"), format!("{stem}_unittest{ext}")]
+}
+
+/// `names` with each of `exts` other than their own extension.
+fn with_exts(names: &[String], exts: &[&str]) -> Vec<String> {
+    let all = exts.iter().flat_map(|ext| names.iter().map(move |n| format!("{}.{ext}", split_name(n).0)));
+    all.filter(|n| !names.contains(n)).collect()
+}
+
+/// Names to try, group by group, when no file has one of [`test_names_for`]: tests with another extension.
+pub fn fallback_test_names(name: &str) -> Vec<Vec<String>> {
+    let (stem, ext) = split_name(name);
+    match ext.trim_start_matches('.') {
+        e if JS.contains(&e) => vec![with_exts(&test_names_for(name), &JS_OTHER)],
+        e if HEADERS.contains(&e) => vec![c_test_names(stem, ext)],
+        e if SOURCES.contains(&e) => vec![with_exts(&test_names_for(name), SOURCES)],
+        _ => Vec::new(),
+    }
+}
+
+/// Names to try, group by group, when no file has one of [`subject_names_for`]: subjects with another extension.
+pub fn fallback_subject_names(name: &str) -> Vec<Vec<String>> {
+    let names = subject_names_for(name);
+    match ext_of(name) {
+        _ if names.is_empty() => Vec::new(),
+        e if JS.contains(&e) => vec![with_exts(&names[..1], &["cts", "cjs"])],
+        // The source file rather than its header, which is the subject of header-only code.
+        e if is_c(e) => vec![with_exts(&names, SOURCES), with_exts(&names, HEADERS)],
+        _ => Vec::new(),
     }
 }
 
@@ -77,9 +115,13 @@ pub fn test_names_for(name: &str) -> Vec<String> {
             format!("{stem}IT{ext}"),
             format!("{stem}Spec{ext}"),
         ],
-        _ if C.contains(&e) => {
-            vec![format!("{stem}_test{ext}"), format!("test_{stem}{ext}"), format!("{stem}_unittest{ext}")]
+        // A header's tests are source files; `.cpp` first, for a new one.
+        _ if HEADERS.contains(&e) => {
+            let mut names = with_exts(&c_test_names(stem, ext), &["cpp"]);
+            names.extend(with_exts(&c_test_names(stem, ".cpp"), SOURCES));
+            names
         }
+        _ if is_c(e) => c_test_names(stem, ext),
         _ => vec![format!("{stem}_test{ext}"), format!("test_{stem}{ext}")],
     }
 }
@@ -97,12 +139,12 @@ pub fn subject_names_for(name: &str) -> Vec<String> {
     };
     if JS.contains(&e) && matches!(inner, ".test" | ".spec") {
         push(format!("{base}{ext}"));
-        for x in [".ts", ".tsx", ".js", ".jsx", ".mts", ".mjs"] {
-            push(format!("{base}{x}"));
+        for x in JS_OTHER {
+            push(format!("{base}.{x}"));
         }
         return out;
     }
-    if matches!(e, "go" | "py" | "rb" | "rs") || C.contains(&e) {
+    if matches!(e, "go" | "py" | "rb" | "rs") || is_c(e) {
         for suffix in ["_test", "_tests", "_spec", "_unittest"] {
             if let Some(s) = stem.strip_suffix(suffix).filter(|s| !s.is_empty()) {
                 push(format!("{s}{ext}"));
@@ -114,7 +156,9 @@ pub fn subject_names_for(name: &str) -> Vec<String> {
         if e == "rs" {
             push(format!("{stem}{ext}"));
         }
-        return out;
+        if !is_c(e) {
+            return out;
+        }
     }
     for suffix in ["Tests", "Test", "IT", "Spec"] {
         if let Some(s) = stem.strip_suffix(suffix).filter(|s| !s.is_empty()) {
@@ -376,18 +420,38 @@ pub fn choices(
     (false, out)
 }
 
-/// The names to look for in the project for `path`: its tests' names, or its subjects' names when it is a test.
-pub fn names_to_find(root: &Path, roots: &[SourceFolder], path: &Path) -> Vec<String> {
+/// The names to look for in the project for `path`: its tests' names, or its subjects' names when it is a test; the
+/// further groups are for when no file has a name of the first ([`nearest_group`]).
+pub fn names_to_find(root: &Path, roots: &[SourceFolder], path: &Path) -> Vec<Vec<String>> {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     if is_test_side(root, path, roots) {
         let mut names = subject_names_for(&name);
         if names.is_empty() {
-            names.push(name);
+            names.push(name.clone());
         }
-        names
+        std::iter::once(names).chain(fallback_subject_names(&name)).collect()
     } else {
-        test_names_for(&name)
+        std::iter::once(test_names_for(&name)).chain(fallback_test_names(&name)).collect()
     }
+}
+
+/// The files on the other side of the first group with one in the folder of `path` or its mirrored package, else of
+/// the first group that has any.
+pub fn nearest_group(
+    root: &Path,
+    roots: &[SourceFolder],
+    path: &Path,
+    mut groups: Vec<Vec<PathBuf>>,
+) -> Option<Vec<PathBuf>> {
+    let test = is_test_side(root, path, roots);
+    for group in &mut groups {
+        group.retain(|p| p != path && is_test_side(root, p, roots) != test);
+    }
+    let package = |p: &Path| below_root(root, roots, p).map(|r| Path::new(&r).parent().map(Path::to_path_buf));
+    let own = package(path);
+    let near = |p: &PathBuf| p.parent() == path.parent() || own.is_some() && package(p) == own;
+    let at = groups.iter().position(|g| g.iter().any(near)).or_else(|| groups.iter().position(|g| !g.is_empty()))?;
+    Some(groups.swap_remove(at))
 }
 
 /// Navigate › Test (Go to Test / Go to Test Subject), or Create Test with `create`, for the active editor's file.
@@ -402,18 +466,23 @@ pub fn run(ws: &mut Workspace, create: bool, window: &mut Window, cx: &mut Conte
         let (root, path) = (root.clone(), path.clone());
         move |host, w| async move {
             let roots = ops::project::project_roots(&host, &w).map(|r| r.roots).unwrap_or_default();
-            let mut found: Vec<PathBuf> = Vec::new();
+            let mut groups: Vec<Vec<PathBuf>> = Vec::new();
             // The conventional places first: the index can lag behind a file made a moment ago.
             let dirs = [path.parent().map(Path::to_path_buf), Some(test_directory_for(&root, &path, &roots))];
-            for name in names_to_find(&root, &roots, &path) {
-                let near = dirs.iter().flatten().map(|d| d.join(&name)).filter(|p| p.is_file());
-                let indexed = ops::nav::find_files_named(&host, &w, name.clone()).await.unwrap_or_default();
-                for p in near.chain(indexed.into_iter().map(|p| p.0)) {
-                    if !found.contains(&p) {
-                        found.push(p);
+            for names in names_to_find(&root, &roots, &path) {
+                let mut found: Vec<PathBuf> = Vec::new();
+                for name in names {
+                    let near = dirs.iter().flatten().map(|d| d.join(&name)).filter(|p| p.is_file());
+                    let indexed = ops::nav::find_files_named(&host, &w, name.clone()).await.unwrap_or_default();
+                    for p in near.chain(indexed.into_iter().map(|p| p.0)) {
+                        if !found.contains(&p) {
+                            found.push(p);
+                        }
                     }
                 }
+                groups.push(found);
             }
+            let found = nearest_group(&root, &roots, &path, groups).unwrap_or_default();
             Ok((roots, found))
         }
     });
@@ -677,7 +746,56 @@ mod tests {
         assert_eq!(list.len(), 3, "both tests and Create New Test: {list:?}");
         // And back.
         let back = names_to_find(root, &roots, &root.join("app/src/test/kotlin/shop/OrderServiceTest.kt"));
-        assert_eq!(back, ["OrderService.kt"]);
+        assert_eq!(back, [["OrderService.kt"]]);
+    }
+
+    /// Where Go to Test leads from `from` among `files` below `/p`.
+    fn goes(files: &[&str], roots: &[SourceFolder], from: &str) -> Vec<String> {
+        let root = Path::new("/p");
+        let path = root.join(from);
+        let named =
+            |name: &String| files.iter().map(|f| root.join(f)).filter(|p| p.ends_with(name)).collect::<Vec<_>>();
+        let groups = names_to_find(root, roots, &path).iter().map(|g| g.iter().flat_map(named).collect()).collect();
+        let found = nearest_group(root, roots, &path, groups).unwrap_or_default();
+        let (_, list) = choices(root, roots, &path, "", found);
+        let open = |c| if let Choice::Open(p, _) = c { rel(root, &p) } else { None };
+        list.into_iter().filter_map(open).collect()
+    }
+
+    #[test]
+    fn a_test_may_have_another_extension() {
+        for (subject, test) in [
+            ("include/foo.h", "test/foo_test.cc"),
+            ("include/foo.hpp", "test/test_foo.cpp"),
+            ("include/foo.hxx", "test/foo_test.hxx"),
+            ("base/foo.h", "base/foo_unittest.cc"),
+            ("src/foo.c", "test/foo_test.cc"),
+            ("src/Button.tsx", "src/Button.test.ts"),
+            ("src/load.cjs", "src/load.test.mjs"),
+        ] {
+            assert_eq!(goes(&[subject, test], &[], subject), [test]);
+            assert_eq!(goes(&[subject, test], &[], test), [subject]);
+        }
+        let both = ["src/foo.h", "src/foo.cc", "src/foo_test.cc"];
+        assert_eq!(goes(&both, &[], "src/foo.h"), ["src/foo_test.cc"]);
+        assert_eq!(goes(&both, &[], "src/foo_test.cc"), ["src/foo.cc"]);
+        assert_eq!(new_test_name("foo.h"), "foo_test.cpp");
+        assert_eq!(new_test_name("foo.cc"), "foo_test.cc");
+    }
+
+    #[test]
+    fn the_usual_extension_and_the_same_folder_come_first() {
+        assert_eq!(
+            goes(&["src/foo.ts", "src/foo.test.ts", "dist/foo.test.js"], &[], "src/foo.ts"),
+            ["src/foo.test.ts"]
+        );
+        let namesakes =
+            ["liba/utils.h", "liba/utils_test.cc", "libb/utils.cc", "a/B.tsx", "a/B.test.ts", "b/B.test.tsx"];
+        assert_eq!(goes(&namesakes, &[], "liba/utils_test.cc"), ["liba/utils.h"]);
+        assert_eq!(goes(&namesakes, &[], "a/B.tsx"), ["a/B.test.ts"]);
+        let roots = [source("src", RootKind::Source), source("tests", RootKind::Test)];
+        let mirrored = ["src/x/foo.c", "tests/x/foo_test.cc", "other/foo_test.c"];
+        assert_eq!(goes(&mirrored, &roots, "src/x/foo.c"), ["tests/x/foo_test.cc"]);
     }
 
     #[test]
