@@ -423,3 +423,46 @@ fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mu
         })
     });
 }
+
+#[gpui_kit::test]
+fn the_screenshots_of_a_plugin_open_one_at_a_time(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut manifest = String::from(
+        "id = \"acme.shots\"\nname = \"Shots\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.26\"\n",
+    );
+    for n in ["first", "second"] {
+        image::RgbImage::new(8, 4).save(dir.path().join(format!("{n}.png"))).unwrap();
+        manifest += &format!("\n[[screenshots]]\npath = \"{n}.png\"\nalt = \"The {n}\"\n");
+    }
+    manifest += "\n[contributes.settings]\ntitle = \"Shots\"\nschema = \"settings.json\"\n";
+    std::fs::write(dir.path().join("plugin.toml"), manifest).unwrap();
+    std::fs::write(dir.path().join("settings.json"), r#"{"properties":{"path":{"type":"string","default":""}}}"#)
+        .unwrap();
+    host.install_from_dir(dir.path(), &ide_host::plugins::Consent::all()).unwrap();
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.until("the row", |cx| {
+        page.read_with(cx, |p, _| p.snapshot.as_ref().is_some_and(|s| s.plugins.iter().any(|p| p.screenshots == 2)))
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("plugin-screenshots-acme.shots").is_some());
+
+    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let view = rig.cx.update(|window, cx| {
+        let source = plugins::screenshots::Source::Installed;
+        plugins::screenshots::open(&backend, "acme.shots", "Shots", source, window, cx).unwrap()
+    });
+    let shown = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.shown().map(|(at, of, alt)| (at, of, alt.to_owned())))
+    };
+    rig.until("the pictures", |cx| shown(cx).is_some());
+    assert_eq!(shown(&rig.cx), Some((0, 2, "The first".into())));
+    rig.cx.simulate_keystrokes("right right");
+    assert_eq!(shown(&rig.cx), Some((1, 2, "The second".into())), "it stops at the last");
+    click(&mut rig, "screenshot-previous");
+    assert_eq!(shown(&rig.cx), Some((0, 2, "The first".into())));
+}

@@ -323,6 +323,29 @@ pub struct PluginIcon {
     pub dark: Option<String>,
 }
 
+/// A plugin version's screenshots: a zip the IDE reads when the listing is opened, so the
+/// index stays small and nothing is requested from the author's site.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenshotBundle {
+    /// Relative to the index, or an absolute URL.
+    pub download: String,
+    /// SHA-256 of the file, hex.
+    pub sha256: String,
+    pub images: Vec<IndexScreenshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct IndexScreenshot {
+    /// Its name in the bundle.
+    pub file: String,
+    pub alt: String,
+    /// Localized `alt` keyed by BCP 47 language tag.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alt_locales: BTreeMap<String, String>,
+}
+
 /// A published plugin version.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -368,6 +391,9 @@ pub struct IndexEntry {
     /// Downloads of the plugin's packages, as counted by whoever serves them.
     #[serde(default)]
     pub downloads: Option<u64>,
+    /// The manifest's `[[screenshots]]`, in a file of their own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screenshots: Option<ScreenshotBundle>,
     /// Picked by the marketplace's maintainers.
     #[serde(default)]
     pub featured: bool,
@@ -746,6 +772,7 @@ mod tests {
             notes: None,
             notes_locales: BTreeMap::new(),
             downloads: None,
+            screenshots: None,
             featured: false,
             suggest: Vec::new(),
         }

@@ -14,6 +14,7 @@ pub mod merge;
 pub mod navigation;
 pub mod prompts;
 pub mod requests;
+pub mod screenshots;
 pub mod settings;
 pub mod status;
 pub mod tabtitles;
@@ -871,6 +872,9 @@ impl PluginsPage {
                                 crate::settings::open(this.backend.clone(), Some(&page), window, cx)
                             }))
                     }))
+                    .children((plugin.screenshots > 0).then(|| {
+                        self.screenshots_button(&plugin.id, &plugin.name, screenshots::Source::Installed, cx)
+                    }))
                     .child(
                         Button::new(SharedString::from(toggle_id.clone()))
                             .debug_selector(move || toggle_id)
@@ -918,6 +922,18 @@ impl PluginsPage {
                     }),
             )
             .into_any_element()
+    }
+
+    fn screenshots_button(&self, id: &str, name: &str, source: screenshots::Source, cx: &mut Context<Self>) -> Button {
+        let selector = format!("plugin-screenshots-{id}");
+        let (id, name) = (id.to_owned(), name.to_owned());
+        Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .small()
+            .label(crate::locale::text("Screenshots"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                screenshots::open(&this.backend, &id, &name, source, window, cx);
+            }))
     }
 
     fn offered(&self, plugin: &MarketPlugin, cx: &mut Context<Self>) -> AnyElement {
@@ -971,6 +987,9 @@ impl PluginsPage {
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
                     })),
             )
+            .children(entry.screenshots.as_ref().filter(|s| !s.images.is_empty()).map(|_| {
+                self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)
+            }))
             .child(
                 Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
