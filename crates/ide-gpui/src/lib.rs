@@ -15,6 +15,7 @@ pub mod bundler;
 pub mod bytecode;
 pub mod carets;
 pub mod cargo;
+pub mod cargofeatures;
 pub mod catalog;
 pub mod chooser;
 pub mod clone;
