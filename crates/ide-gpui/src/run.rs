@@ -736,6 +736,11 @@ impl Run {
         })
     }
 
+    /// The last result of the tests `covers` accepts, over every test run.
+    pub fn test_state_of(&self, covers: impl Fn(&[String]) -> bool, cx: &App) -> Option<testtree::Status> {
+        self.result_state(cx, |_, panel| panel.state_where(&covers))
+    }
+
     pub fn swift_test_state(
         &self,
         module: &str,

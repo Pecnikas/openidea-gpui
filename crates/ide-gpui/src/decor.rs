@@ -605,6 +605,21 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
+    // A parameterized, typed or template C++ test takes the results of the tests it registers.
+    let registered: std::collections::HashMap<u32, (regex::Regex, usize)> = if targets::is_native(&view.path) {
+        crate::cpptests::declarations(&view.state.read(cx).text().to_string())
+            .iter()
+            .filter_map(|t| Some((t.line, (crate::cpptests::instances(t)?, t.path.len()))))
+            .collect()
+    } else {
+        Default::default()
+    };
+    // Rails' `test "…"` has another name with the minitest-spec-rails gem, and an interpolated one several.
+    let ruby = view.path.extension().is_some_and(|e| e == "rb").then(|| view.state.read(cx).text().to_string());
+    let rails = |t: &Target| {
+        let (class, text) = (t.path.first()?, ruby.as_deref()?);
+        regex::Regex::new(&crate::railstests::pattern_at(text, t.row, class)?).ok()
+    };
     let states = marks
         .run
         .borrow()
@@ -613,7 +628,15 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
-                    _ => run.test_state_in(&t.path, python, cx),
+                    _ => match registered.get(&t.row) {
+                        Some((tests, depth)) => {
+                            run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
+                        }
+                        None => match rails(t) {
+                            Some(names) => run.test_state_of(|p| crate::railstests::is_result(p, &names), cx),
+                            None => run.test_state_in(&t.path, python, cx),
+                        },
+                    },
                 };
                 Some((m.row, state?))
             }
