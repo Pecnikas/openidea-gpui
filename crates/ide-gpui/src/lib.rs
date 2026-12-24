@@ -155,6 +155,7 @@ pub mod lane;
 pub mod langactions;
 pub mod launch;
 pub mod lens;
+pub mod linehl;
 pub mod links;
 pub mod literals;
 pub mod loadchanges;

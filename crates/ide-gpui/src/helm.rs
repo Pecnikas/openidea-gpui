@@ -132,8 +132,12 @@ impl InputHighlighter for LayeredHighlighter {
         overlay(self.tree.styles(range, resolver), &self.actions, &tokens, range)
     }
 
-    fn fold_ranges(&self, _text: &Rope) -> Vec<FoldRange> {
-        Vec::new()
+    fn fold_ranges(&self, text: &Rope) -> Vec<FoldRange> {
+        match self.language {
+            "textproto" => crate::linehl::textproto_folds(&text.to_string(), &self.tokens),
+            "gherkin" => crate::linehl::gherkin_folds(&text.to_string()),
+            _ => Vec::new(),
+        }
     }
 }
 
