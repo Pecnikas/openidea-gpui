@@ -2715,6 +2715,66 @@ fn value(name: &str, value: &str, type_name: &str) -> ide_gpui::debug::Node {
     }
 }
 
+static GOTO_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn goto_adapter(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    match command {
+        "stackTrace" => serde_json::json!({"totalFrames": 1, "stackFrames": [
+            {"id": 12, "name": "main", "line": 1, "column": 1, "source": {"path": GOTO_FILE.get()}}]}),
+        "initialize" => {
+            serde_json::json!({"supportsConfigurationDoneRequest": true, "supportsGotoTargetsRequest": true})
+        }
+        "gotoTargets" => serde_json::json!({"targets": [{"id": 7, "label": "here", "line": args["line"]}]}),
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn set_next_statement_moves_the_program_to_the_caret_only_in_the_file_it_stands_in(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let here = write_project(&rig);
+    let other = here.with_file_name("other.rs");
+    std::fs::write(
+        &other,
+        "fn other() {}
+",
+    )
+    .unwrap();
+    GOTO_FILE.set(here.clone()).unwrap();
+    let dbg = debugger(&mut rig);
+    let asked = common::dap::scripted(&mut rig, goto_adapter);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    let goto = |asked: &std::sync::mpsc::Receiver<(String, serde_json::Value)>| {
+        asked.try_iter().filter(|(c, _)| c.starts_with("goto")).collect::<Vec<_>>()
+    };
+    goto(&asked);
+
+    let ws = rig.ws.clone();
+    let show = |rig: &mut Rig, file: &Path| {
+        let (to, file) = (file.to_path_buf(), file.to_path_buf());
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(to, None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file))
+        });
+    };
+    show(&mut rig, &here);
+    show(&mut rig, &other);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.set_next_statement(cx)));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert_eq!(goto(&asked), [], "the caret is in another file");
+
+    show(&mut rig, &here);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.goto(ide_core::Pos::new(2, 0), window, cx)));
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.set_next_statement(cx)));
+    rig.settle(std::time::Duration::from_millis(300));
+    let sent = goto(&asked);
+    assert_eq!(sent.len(), 2, "{sent:?}");
+    assert_eq!((&sent[0].0, &sent[0].1["line"]), (&"gotoTargets".to_owned(), &serde_json::json!(3)));
+    assert_eq!(sent[1].1, serde_json::json!({"threadId": 1, "targetId": 7}));
+}
+
 #[gpui_kit::test]
 fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(cx: &mut TestAppContext) {
     let mut rig = rig(cx);

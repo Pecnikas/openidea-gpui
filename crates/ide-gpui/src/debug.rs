@@ -89,6 +89,7 @@ actions!(
         PauseDebug,
         StopDebug,
         RunToCursor,
+        SetNextStatement,
         RerunDebug,
         ViewBreakpoints,
         ShowExecutionPoint,
@@ -509,6 +510,7 @@ const REMOVE_WATCH: usize = 28;
 const DOTNET_COUNTERS: usize = 29;
 const DOTNET_HEAP: usize = 30;
 const MARK_OBJECT: usize = 31;
+const SET_NEXT: usize = 32;
 const TARGET: usize = 100;
 
 /// How many of the first scopes hold the frame's own variables, opened at a stop and shown at the line ends: the
@@ -534,6 +536,7 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
             Row::Sep,
             on(RUN_TO, "Run to Cursor"),
             on(FORCE_RUN_TO, "Force Run to Cursor"),
+            on(SET_NEXT, "Set Next Statement").when(paused && caps.goto_targets),
             Row::Sep,
             on(EXEC_POINT, "Show Execution Point"),
             Row::Sep,
@@ -1769,6 +1772,32 @@ impl Debugger {
         self.report(task, cx);
     }
 
+    /// Set Next Statement: the program continues from the caret's line, without running the code in between.
+    pub fn set_next_statement(&mut self, cx: &mut Context<Self>) {
+        let (Some((id, thread)), Some((path, line))) = (self.stopped(), self.cursor_line(cx)) else { return };
+        if !self.caps().goto_targets {
+            let text = crate::locale::text("The debugger of this program cannot set the next statement.");
+            return self.tell(Level::Info, text.to_string(), cx);
+        }
+        // The adapter moves the thread's top frame and doesn't compare its file with the caret's. A thread that didn't
+        // report the stop may be blocked in native code: it would take the jump later.
+        let here = self.current().is_some_and(|s| {
+            let reported = s.stopped.as_ref().is_some_and(|(t, ..)| *t == thread);
+            let top = s.frames.first().and_then(|f| f.path.as_ref());
+            reported && s.frame == 0 && top.is_some_and(|p| p.0 == path)
+        });
+        if !here {
+            let text = crate::locale::text(
+                "Select the thread that stopped and its top frame, and put the caret in the function shown there.",
+            );
+            return self.tell(Level::Info, text.to_string(), cx);
+        }
+        let task = self.backend.call_trusted(cx, move |host, _| async move {
+            ops::debug::debug_set_next_statement(&host, id, thread, path, line).await
+        });
+        self.report(task, cx);
+    }
+
     /// What the active session can do in place of what the host says, for tests of sessions without an adapter.
     #[doc(hidden)]
     pub fn set_test_caps(&mut self, caps: DebugCapabilities) {
@@ -2173,6 +2202,7 @@ impl Debugger {
             SMART_INTO => self.smart_step_into(cx),
             RUN_TO => self.run_to(false, cx),
             FORCE_RUN_TO => self.run_to(true, cx),
+            SET_NEXT => self.set_next_statement(cx),
             EXEC_POINT => self.show_execution_point(cx),
             RESET_FRAME => self.reset_frame(cx),
             THREAD_DUMP => self.thread_dump(cx),
@@ -3236,6 +3266,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(live && !stopped, PauseDebug, |d, cx| d.pause(cx));
     on!(can_stop, StopDebug, |d, cx| d.stop(cx));
     on!(stopped && editor, RunToCursor, |d, cx| d.run_to_cursor(cx));
+    on!(stopped && editor, SetNextStatement, |d, cx| d.set_next_statement(cx));
     on!(live, ReloadChangedClasses, |d, cx| d.reload_changed_classes(cx));
     on!(rerunnable, RerunDebug, |d, cx| d.rerun(cx));
     root = root.on_action(cx.listener({
@@ -5139,7 +5170,7 @@ mod tests {
     #[test]
     fn more_menu_disables_what_the_adapter_or_the_state_cannot_do() {
         let none = DebugCapabilities::default();
-        let all = DebugCapabilities { restart_frame: true, jvm_memory: true, ..Default::default() };
+        let all = DebugCapabilities { restart_frame: true, jvm_memory: true, goto_targets: true, ..Default::default() };
         let get = |rows: &[Row], l: &str| enabled(rows).into_iter().find(|(n, _)| n == l).map(|(_, e)| e);
         let running = menu_rows(&DbgMenu::More, false, false, &all);
         assert_eq!(get(&running, "Force Step Over"), Some(false));
@@ -5147,6 +5178,8 @@ mod tests {
         let paused = menu_rows(&DbgMenu::More, true, false, &none);
         assert_eq!(get(&paused, "Smart Step Into"), Some(true));
         assert_eq!(get(&paused, "Reset Frame"), Some(false));
+        assert_eq!(get(&paused, "Set Next Statement"), Some(false));
+        assert_eq!(get(&menu_rows(&DbgMenu::More, true, false, &all), "Set Next Statement"), Some(true));
         assert_eq!(get(&paused, "Dump Threads"), Some(false));
         let frame = menu_rows(&DbgMenu::Frame(0), true, true, &all);
         assert_eq!(enabled(&frame), [("Jump to Source".to_owned(), true), ("Reset Frame".to_owned(), true)]);
