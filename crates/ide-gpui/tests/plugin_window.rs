@@ -532,17 +532,17 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     let mut rig = installed(cx, &[("a.txt", b"one\n")]);
     let dir = rig.project();
     let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
-    let commit = |text: &str| {
+    let commit = |text: &str, subject: &str| {
         std::fs::write(dir.join("a.txt"), text).unwrap();
         common::git_cli(&dir, &["add", "a.txt"]);
         let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
-        common::git_cli(&dir, &[&who[..], &["commit", "-m", "change"]].concat());
+        common::git_cli(&dir, &[&who[..], &["commit", "-m", subject]].concat());
         common::git_cli(&dir, &["rev-parse", "HEAD"]).trim().to_owned()
     };
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.init_repository(cx)));
     let g = git.clone();
     rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::git::RepoState::Repo));
-    let (old, new) = (commit("one\n"), commit("two\n"));
+    let (old, new) = (commit("one\n", "first"), commit("two\n", "second"));
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
     let g = git.clone();
     rig.until("the branch", |cx| {
@@ -558,6 +558,28 @@ fn a_plugin_adds_to_the_branches_popup_and_compares_revisions(cx: &mut TestAppCo
     press(&mut rig, &format!("git-branch-row-{name}"), MouseButton::Right);
     click(&mut rig, "git-popup-branch-menu-100");
     expect(&mut rig, &format!("1 refs/heads/{name}"));
+
+    // The menu of commits: the clicked one alone, or all picked ones with the newest first.
+    rig.cx.update(|_, cx| {
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        git.update(cx, |g, cx| g.load_log(true, cx));
+    });
+    let g = git.clone();
+    rig.until("the log", |cx| g.read_with(cx, |g, _| g.log.len() == 2));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.log_panel());
+    let labels = panel.read_with(&rig.cx, |p, cx| p.commit_menu_labels(&old, cx));
+    assert_eq!(labels.last().map(String::as_str), Some("Tell Commits"), "{labels:?}");
+    let tell = |rig: &mut Rig| {
+        rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.run_commit(old.clone(), 1_000_000, window, cx)));
+    };
+    tell(&mut rig);
+    expect(&mut rig, "first");
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| p.pick(old.clone(), false, false, cx));
+        panel.update(cx, |p, cx| p.pick(new.clone(), false, true, cx));
+    });
+    tell(&mut rig);
+    expect(&mut rig, "second+first");
 
     run(&mut rig, "compare", Some(&format!("{}|{old}|{new}", dir.display())));
     expect(&mut rig, "compared");

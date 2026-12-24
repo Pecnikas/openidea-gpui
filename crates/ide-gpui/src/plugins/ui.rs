@@ -22,7 +22,7 @@ pub struct RunCommand {
     pub command: String,
     pub arg: Option<String>,
     pub paths: Vec<PathBuf>,
-    /// The repositories and the branch a Git menu is about.
+    /// The repositories and the branch or the commits a Git menu is about.
     pub git: Option<ide_plugin::GitActionContext>,
 }
 
@@ -386,9 +386,12 @@ pub fn tools_menu() -> Vec<MenuItem> {
     })
 }
 
-/// The plugins' entries of the branches popup, or of the menu of a branch.
-pub fn git_menu(branch: bool, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
-    let slot = if branch { "git.branch.context" } else { "git.branches.popup" };
+pub const GIT_BRANCHES: &str = "git.branches.popup";
+pub const GIT_BRANCH: &str = "git.branch.context";
+pub const GIT_LOG: &str = "git.log.context";
+
+/// The plugins' entries of a Git menu: the branches popup, a branch's or that of commits.
+pub fn git_menu(slot: &str, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
     let about = Facts::from([("vcsKind".into(), json!("git")), ("vcsAnyGit".into(), json!(true))]);
     menu(slot, &facts(backend, cx), &[about], &backend.window, cx)
 }

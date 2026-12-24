@@ -168,6 +168,10 @@ impl Plugin for WindowUi {
                     show(format!("{} {}", v["configId"], v["running"]).replace('"', ""))
                 }
             }
+            "commits" => {
+                let subjects: Vec<_> = call.git_action_commits().into_iter().map(|c| c.subject).collect();
+                show(subjects.join("+"))
+            }
             "git" => {
                 let git = invocation.git_action_context().ok_or(Error::NotFound("the Git context".into()))?;
                 show(format!("{} {}", git.repositories.len(), git.branch.map_or("none".into(), |b| b.full_ref)))

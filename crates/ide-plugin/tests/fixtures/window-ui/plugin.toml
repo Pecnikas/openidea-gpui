@@ -182,6 +182,14 @@ id = "pick-search"
 title = "Pick by Searching"
 
 [[contributes.commands]]
+id = "commits"
+title = "Tell Commits"
+
+[[contributes.menus]]
+menu = "git.log.context"
+command = "commits"
+
+[[contributes.commands]]
 id = "look"
 title = "Look"
 

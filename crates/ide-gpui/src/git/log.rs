@@ -9,6 +9,7 @@ use super::{Git, GitEvent, LogFilter, RepoState, date, day_range, range_label};
 use crate::ctxpop::{self, Row};
 use crate::difftab::ChainFile;
 use crate::icons;
+use crate::plugins::ui;
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::ActiveTheme as _;
@@ -263,6 +264,8 @@ pub struct LogPanel {
 const TAG_DELETE: usize = 200;
 const TAG_PUSH: usize = 1000;
 const TAG_REMOTES: usize = 32;
+/// Rows from here on are the plugins'.
+const PLUGIN: usize = 1_000_000;
 
 fn tag_push(tag: usize, remote: usize) -> usize {
     TAG_PUSH + tag * TAG_REMOTES + remote
@@ -570,6 +573,11 @@ impl LogPanel {
             Row::item(7, "Go to Child Commit"),
         ];
         rows.extend(tag_rows);
+        let entries = ui::git_menu(ui::GIT_LOG, &git.backend, cx);
+        if !entries.is_empty() {
+            rows.push(Row::Sep);
+            rows.extend(ui::rows(&entries, PLUGIN));
+        }
         rows
     }
 
@@ -643,6 +651,13 @@ impl LogPanel {
                 let browser = cx.new(|cx| RevisionBrowser::new(&git, id.clone(), window, cx));
                 self.browser = Some(browser.clone());
                 window.open_dialog(cx, move |dialog, _, _| dialog.title(title.clone()).child(browser.clone()));
+            }
+            n if n >= PLUGIN => {
+                let ids = self.selection_of(&id);
+                let git = git.read(cx);
+                if let Some(entry) = ui::git_menu(ui::GIT_LOG, &git.backend, cx).get(n - PLUGIN) {
+                    self.git.clone().update(cx, |g, cx| g.run_plugin_commits(entry, &ids, window, cx));
+                }
             }
             n if n >= TAG_PUSH => {
                 let (tag, remote) = ((n - TAG_PUSH) / TAG_REMOTES, (n - TAG_PUSH) % TAG_REMOTES);

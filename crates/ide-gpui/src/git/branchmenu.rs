@@ -8,7 +8,7 @@ use gpui_kit::*;
 use ide_core::RequestId;
 use ide_host::ops::Channel;
 use ide_host::ops::vcs::commands as vcs;
-use ide_plugin::{GitActionBranch, GitActionContext};
+use ide_plugin::{GitActionBranch, GitActionCommit, GitActionContext};
 use ide_vcs::{Branch, BranchUpdateStatus};
 
 pub const CHECKOUT: usize = 0;
@@ -73,7 +73,7 @@ impl Git {
     pub(super) fn branch_rows(&self, b: &Branch, cx: &App) -> Vec<Row> {
         let current = self.info.as_ref().and_then(|i| i.head.clone());
         let mut rows = rows(b, current.as_deref(), self.is_favorite(b));
-        let entries = ui::git_menu(true, &self.backend, cx);
+        let entries = ui::git_menu(ui::GIT_BRANCH, &self.backend, cx);
         if !entries.is_empty() {
             rows.push(Row::Sep);
             rows.extend(ui::rows(&entries, PLUGIN));
@@ -97,7 +97,22 @@ impl Git {
             remote: b.remote,
         });
         let repositories = repositories.iter().map(|r| r.to_string_lossy().into_owned()).collect();
-        let git = Some(GitActionContext { repositories, branch });
+        let git = Some(GitActionContext { repositories, branch, commits: Vec::new() });
+        window.dispatch_action(Box::new(ui::RunCommand { git, ..entry.action(None, &[]) }), cx);
+    }
+
+    /// Runs a plugin's entry of the menu of commits; `ids` are of the shown log.
+    pub(super) fn run_plugin_commits(&self, entry: &ui::MenuEntry, ids: &[String], window: &mut Window, cx: &mut App) {
+        let Some(repository) = self.key.as_ref().map(|k| k.to_string_lossy().into_owned()) else { return };
+        let picked = self.log.iter().filter(|c| ids.contains(&c.id));
+        let commits = picked
+            .map(|c| GitActionCommit {
+                repository: repository.clone(),
+                hash: c.id.to_lowercase(),
+                subject: c.summary.clone(),
+            })
+            .collect();
+        let git = Some(GitActionContext { repositories: vec![repository], branch: None, commits });
         window.dispatch_action(Box::new(ui::RunCommand { git, ..entry.action(None, &[]) }), cx);
     }
 
@@ -312,7 +327,7 @@ impl Git {
 
     pub fn branch_action(&mut self, b: Branch, id: usize, window: &mut Window, cx: &mut Context<Self>) {
         if id >= PLUGIN {
-            if let Some(entry) = ui::git_menu(true, &self.backend, cx).get(id - PLUGIN) {
+            if let Some(entry) = ui::git_menu(ui::GIT_BRANCH, &self.backend, cx).get(id - PLUGIN) {
                 self.run_plugin_entry(entry, Some(&b), window, cx);
             }
             return;
