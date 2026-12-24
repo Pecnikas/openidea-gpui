@@ -811,7 +811,8 @@ impl TodoPanel {
         let mut rows = vec![ctxpop::Row::item(MENU_JUMP, "Jump to Source").hint("F4")];
         if menu.copy {
             rows.push(ctxpop::Row::Sep);
-            rows.push(ctxpop::Row::item(MENU_COPY, "Copy").hint("\u{2318}C"));
+            let copy = if cfg!(target_os = "macos") { "\u{2318}C" } else { "Ctrl+C" };
+            rows.push(ctxpop::Row::item(MENU_COPY, "Copy").hint(copy));
             rows.push(ctxpop::Row::item(MENU_COPY_LOCATION, "Copy Location"));
         }
         let (pick, close) = (cx.entity(), cx.entity());

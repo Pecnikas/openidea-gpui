@@ -3237,7 +3237,7 @@ impl Render for TestPanel {
                 button(
                     "tests-expand",
                     "expand-all",
-                    crate::ctxmenu::keys("Expand All (\u{2318}=)", "Expand All (Ctrl+=)"),
+                    &crate::ctxmenu::tip("Expand All", &ExpandAll, cx),
                     false,
                     true,
                     cx,
@@ -3248,7 +3248,7 @@ impl Render for TestPanel {
                 button(
                     "tests-collapse",
                     "collapse-all",
-                    crate::ctxmenu::keys("Collapse All (\u{2318}-)", "Collapse All (Ctrl+-)"),
+                    &crate::ctxmenu::tip("Collapse All", &CollapseAll, cx),
                     false,
                     true,
                     cx,

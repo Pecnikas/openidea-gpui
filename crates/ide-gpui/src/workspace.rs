@@ -358,20 +358,21 @@ impl ToolId {
     pub const PINNED: [ToolId; 6] =
         [ToolId::Project, ToolId::Commit, ToolId::Structure, ToolId::Terminal, ToolId::Problems, ToolId::Git];
 
-    pub fn shortcut(self) -> Option<&'static str> {
-        use crate::ctxmenu::keys;
+    /// The action that shows the tool window, for the keys in its tooltip.
+    pub fn action(self) -> Option<Box<dyn Action>> {
+        use crate::menus::*;
         match self {
-            ToolId::Project => Some(keys("\u{2318}1", "Alt+1")),
-            ToolId::Bookmarks => Some(keys("\u{2318}2", "Alt+2")),
-            ToolId::Search => Some(keys("\u{2318}3", "Alt+3")),
-            ToolId::Run => Some(keys("\u{2318}4", "Alt+4")),
-            ToolId::Debug => Some(keys("\u{2318}5", "Alt+5")),
-            ToolId::Problems => Some(keys("\u{2318}6", "Alt+6")),
-            ToolId::Structure => Some(keys("\u{2318}7", "Alt+7")),
-            ToolId::Services => Some(keys("\u{2318}8", "Alt+8")),
-            ToolId::Git => Some(keys("\u{2318}9", "Alt+9")),
-            ToolId::Commit => Some(keys("\u{2318}0", "Alt+0")),
-            ToolId::Terminal => Some(keys("\u{2325}F12", "Alt+F12")),
+            ToolId::Project => Some(Box::new(ViewProject)),
+            ToolId::Bookmarks => Some(Box::new(ViewBookmarks)),
+            ToolId::Search => Some(Box::new(ViewFind)),
+            ToolId::Run => Some(Box::new(ViewRun)),
+            ToolId::Debug => Some(Box::new(ViewDebug)),
+            ToolId::Problems => Some(Box::new(ViewProblems)),
+            ToolId::Structure => Some(Box::new(ViewStructure)),
+            ToolId::Services => Some(Box::new(crate::services::ViewServices)),
+            ToolId::Git => Some(Box::new(ViewGit)),
+            ToolId::Commit => Some(Box::new(ViewCommit)),
+            ToolId::Terminal => Some(Box::new(ViewTerminal)),
             ToolId::Build
             | ToolId::Hierarchy
             | ToolId::Todo
@@ -6199,8 +6200,8 @@ impl Workspace {
     fn stripe_button(&self, tool: ToolId, cx: &mut Context<Self>) -> Stateful<Div> {
         let active = [self.left, self.left_low, self.right, self.bottom].contains(&Some(tool));
         let p = *theme::palette(cx);
-        let tip = match tool.shortcut() {
-            Some(keys) => format!("{} ({keys})", tool.title()),
+        let tip = match tool.action() {
+            Some(action) => crate::ctxmenu::tip(&tool.title(), action.as_ref(), cx),
             None => tool.title().to_string(),
         };
         div()

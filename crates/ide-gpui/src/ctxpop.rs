@@ -7,24 +7,32 @@ use gpui_kit::*;
 
 #[derive(Clone)]
 pub enum Row {
-    Item { id: usize, label: String, hint: Option<String>, enabled: bool, active: bool, raw: bool },
+    Item { id: usize, label: String, hint: Option<String>, enabled: bool, active: bool, raw: bool, key: Option<String> },
     Sub { label: String, rows: Vec<Row> },
     Sep,
 }
 
 impl Row {
     pub fn item(id: usize, label: impl Into<String>) -> Self {
-        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: false }
+        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: false, key: None }
     }
 
     /// A row that is data (a branch, a file, a device): shown as it is, never translated.
     pub fn data(id: usize, label: impl Into<String>) -> Self {
-        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: true }
+        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: true, key: None }
     }
 
     pub fn hint(mut self, text: &str) -> Self {
         if let Row::Item { hint, .. } = &mut self {
             *hint = Some(text.to_owned());
+        }
+        self
+    }
+
+    /// The selector of the row in tests, in place of its number in the menu.
+    pub fn key(mut self, name: impl Into<String>) -> Self {
+        if let Row::Item { key, .. } = &mut self {
+            *key = Some(name.into());
         }
         self
     }
@@ -98,6 +106,12 @@ struct RightDrag;
 
 impl Global for RightDrag {}
 
+/// The left button went down outside the menu on screen: its release closes the menu. The release of a press that opened
+/// the menu does not.
+struct LeftPress;
+
+impl Global for LeftPress {}
+
 /// How far the held right button moves before it counts as a drag.
 const RIGHT_DRAG: f32 = 4.;
 
@@ -112,6 +126,9 @@ fn end_right_drag(cx: &mut App) -> bool {
 /// The menu is gone (a pick, a close, or its owner stopped painting it): no row is highlighted, no submenu is open.
 fn release(cx: &mut App) {
     end_right_drag(cx);
+    if cx.has_global::<LeftPress>() {
+        cx.remove_global::<LeftPress>();
+    }
     cx.set_global(OpenSub::default());
     if cx.has_global::<Keys>() {
         let keys = cx.global_mut::<Keys>();
@@ -332,8 +349,8 @@ fn rows(
     });
     let rows = list.iter().enumerate().filter(|(_, row)| kept(row, query)).map(|(n, row)| match row {
         Row::Sep => div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(p.border).into_any_element(),
-        Row::Item { id, hint, enabled, active, .. } => {
-            let key = format!("{prefix}-{id}");
+        Row::Item { id, hint, enabled, active, key, .. } => {
+            let key = key.clone().unwrap_or_else(|| format!("{prefix}-{id}"));
             let check = format!("{key}-check");
             let base = div()
                 .id(SharedString::from(key.clone()))
@@ -476,14 +493,16 @@ pub fn menu(
     let opening = scroll.clone();
     let body = frame(rows(prefix, prefix, "", &[], list, &pick, cx), cx)
         .id(SharedString::from(format!("{prefix}-scroll")))
+        .debug_selector({
+            let key = prefix.to_owned();
+            move || key
+        })
         .track_scroll(&scroll)
         .when(list.iter().filter(|r| !matches!(r, Row::Sep)).count() > LONG_MENU, |d| {
             d.max_h(px(LONG_MENU as f32 * 28. + 8.)).overflow_y_scroll()
         })
         .on_mouse_down_out(move |event, window, cx| {
-            if event.button != MouseButton::Left {
-                on_press(window, cx)
-            }
+            if event.button == MouseButton::Left { cx.set_global(LeftPress) } else { on_press(window, cx) }
         })
         .on_mouse_up(MouseButton::Right, |_, _, cx| {
             end_right_drag(cx);
@@ -498,6 +517,9 @@ pub fn menu(
             })
         })
         .on_mouse_up_out(MouseButton::Left, move |_, window, cx| {
+            if !cx.has_global::<LeftPress>() {
+                return;
+            }
             // A click on a submenu row keeps the menu: its own handler, which runs after this one, says so.
             let close = close.clone();
             window.defer(cx, move |window, cx| {
