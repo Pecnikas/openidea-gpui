@@ -1080,8 +1080,45 @@ impl CompletionProvider for Provider {
                 let whole = text.to_string();
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        let makefile = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).language == "makefile")
+            .map(|v| (v.read(cx).path.clone(), text.clone()));
+        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        let expression = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .and_then(|v| crate::workflowexpr::file(&v.read(cx).path))
+            .map(|file| (file, text.clone()));
         let ask = (!only_templates).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
+                if let Some((path, rope)) = makefile {
+                    let whole = rope.to_string();
+                    let found =
+                        tokio::task::spawn_blocking(move || crate::makefile::names::completion(&path, &whole, offset));
+                    let items = found.await.ok().flatten().map(|(range, kind, names)| {
+                        let detail = if kind == crate::makefile::names::Kind::Target { "target" } else { "variable" };
+                        let item = |label: String| crate::compose::Item { insert: label.clone(), label, detail };
+                        names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
+                    });
+                    let items = items.unwrap_or_default();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((file, rope)) = expression {
+                    let whole = rope.to_string();
+                    let found = tokio::task::spawn_blocking(move || {
+                        crate::workflowexpr::complete(&whole, offset, file, explicit)
+                    });
+                    if let Ok(Some(found)) = found.await {
+                        let range = found.range;
+                        let item = |i| expression_item(i, &rope, range.clone());
+                        let items = found.items.into_iter().map(item).collect();
+                        return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                    }
+                }
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
@@ -1569,7 +1606,29 @@ impl Provider {
         let segment = java.as_ref().map(|s| s.range.clone());
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
-        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+        let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
+        let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
+        let strings = self
+            .view
+            .upgrade()
+            .is_some_and(|v| ide_language::Syntax::PROPERTY_KEY_LANGUAGES.contains(&v.read(cx).language.as_str()));
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let by_name = named.clone();
+        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
+            if let Some((path, text)) = makefile {
+                let found =
+                    tokio::task::spawn_blocking(move || crate::makefile::names::definitions(&path, &text, offset));
+                let location = |(path, text, at): (PathBuf, String, usize)| {
+                    let at = pos_at(&Rope::from(text.as_str()), at);
+                    Location { path: path.into(), range: ide_core::Range { start: at, end: at }, uri: None }
+                };
+                return Ok(found
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(_, all)| all.into_iter().map(location).collect())
+                    .unwrap_or_default());
+            }
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
             }
