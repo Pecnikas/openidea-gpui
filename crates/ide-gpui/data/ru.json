@@ -1841,7 +1841,6 @@
   "The cURL command is in the clipboard": "Команда cURL скопирована в буфер обмена",
   "Convert to cURL and Copy": "Преобразовать в cURL и скопировать",
   "Copy / Paste Special": "Специальное копирование и вставка",
-  "Invalid JSON request body": "Некорректное тело запроса в формате JSON",
   "'{name}' has no effect inside a section": "«{name}» внутри секции не действует",
   "'{name}' is set again on line {line}, which overrides this value": "«{name}» снова задано в строке {line}, и это значение не действует",
   "The comment is read as part of the value of '{name}'. Put it on its own line": "Комментарий читается как часть значения «{name}». Поместите его на отдельную строку",
@@ -1851,6 +1850,9 @@
   "Invalid property value": "Недопустимое значение свойства",
   "Duplicate property": "Повторяющееся свойство",
   "'root' inside a section": "«root» внутри секции",
+  "Methods by Defining Type": "Методы по определяющему типу",
+  "new *": "новое *",
+  "Invalid JSON request body": "Некорректное тело запроса в формате JSON",
   "Endpoints": "Эндпоинты",
   "Module": "Модуль",
   "Framework": "Фреймворк",
@@ -1952,7 +1954,6 @@
   "All files are fully covered": "Все файлы полностью покрыты",
   "All modified files are fully covered": "Все изменённые файлы полностью покрыты",
   "All threads merged": "Все потоки вместе",
-  "Methods by Defining Type": "Методы по определяющему типу",
   "C++: on catch": "C++: при перехвате",
   "C++: on throw": "C++: при возникновении",
   "Cannot install package {name}": "Не удалось установить пакет {name}",
@@ -3178,4 +3179,3 @@
   "1 usage": "1 использование",
   "{n} usages": "использований: {n}"
 }
-  "new *": "новое *",
