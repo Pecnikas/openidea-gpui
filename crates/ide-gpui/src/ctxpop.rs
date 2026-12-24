@@ -563,6 +563,8 @@ pub fn menu(
             .absolute()
             .size_0(),
         );
+    // The pointer is over the menu from the start, so what opened it neither stays lit nor shows its tooltip.
+    let at = at - point(px(2.), px(2.));
     deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(body)).with_priority(2)
 }
 
