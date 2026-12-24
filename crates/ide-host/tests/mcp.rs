@@ -621,7 +621,15 @@ async fn project_path_of_an_attached_project_reads_and_searches_it() {
         assert_eq!(field(&text["items"], "filePath"), [format!("{main}/src/lib.rs")], "{text}");
         let files = at("search_file", json!({"q": "*.rs"})).await;
         assert_eq!(field(&files["items"], "filePath"), ["src/lib.rs"], "{files}");
-        let symbols = at("search_symbol", json!({"q": "marker"})).await;
+        // The watcher's events of the new folders index them again meanwhile.
+        let mut symbols = at("search_symbol", json!({"q": "marker"})).await;
+        for _ in 0..200 {
+            if !field(&symbols["items"], "name").is_empty() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            symbols = at("search_symbol", json!({"q": "marker"})).await;
+        }
         assert_eq!(field(&symbols["items"], "name"), ["marker_attached"], "{symbols}");
         assert_eq!(field(&symbols["items"], "filePath"), ["src/lib.rs"], "{symbols}");
 
