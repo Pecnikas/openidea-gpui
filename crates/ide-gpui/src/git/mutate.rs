@@ -503,10 +503,23 @@ impl Git {
         if self.busy.is_some() {
             return;
         }
+        let resolved = paths.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             vcs::vcs_accept_conflict_side(&host, &w, paths, side).await
         });
-        self.exec("Resolving\u{2026}", task, cx, |_, (), _| {});
+        self.exec("Resolving\u{2026}", task, cx, move |this, (), _| this.mark_resolved(&resolved));
+    }
+
+    /// Takes `paths` out of the conflicted files at once; the refresh behind it reads the whole repository, which can
+    /// take a while, and corrects their kind.
+    fn mark_resolved(&mut self, paths: &[PathBuf]) {
+        let conflicted = Some(ide_vcs::ChangeKind::Conflicted);
+        for c in self.changes.iter_mut().filter(|c| paths.contains(&c.path.0)) {
+            if c.staged == conflicted || c.unstaged == conflicted {
+                (c.staged, c.unstaged) = (Some(ide_vcs::ChangeKind::Modified), None);
+            }
+        }
+        self.revision += 1;
     }
 
     /// Writes the merged text of `path` through the host's document, so its encoding, BOM and line endings stay and
@@ -515,7 +528,7 @@ impl Git {
         if self.busy.is_some() {
             return;
         }
-        let events = self.backend.clone();
+        let (events, resolved) = (self.backend.clone(), path.clone());
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let info = doc::doc_open(&host, &w, path.clone()).await?;
             let written = write_document(&host, &w, &info, text, &events).await;
@@ -523,7 +536,7 @@ impl Git {
             written?;
             vcs::vcs_mark_resolved(&host, &w, vec![path]).await
         });
-        self.exec("Applying the merge\u{2026}", task, cx, |_, (), _| {});
+        self.exec("Applying the merge\u{2026}", task, cx, move |this, (), _| this.mark_resolved(&[resolved]));
     }
 }
 
