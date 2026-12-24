@@ -488,9 +488,30 @@ impl DocView {
             let copy = crate::javaintent::CopyString { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
         }
+        if provider.is_some() && crate::intentions::applies(&language) {
+            let intentions = crate::intentions::Intentions {
+                backend: backend.clone(),
+                language: ide_core::LanguageId::new(language.clone()),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
+        if provider.is_some() && !info.read_only && crate::manifest::is_manifest(&info.path) {
+            let toggle = crate::cargofeatures::Toggle { view: cx.weak_entity() };
+            let specification = crate::intentions::Intentions {
+                backend: backend.clone(),
+                language: ide_core::LanguageId::new(crate::intentions::CARGO),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| {
+                let providers = &mut state.lsp_mut().code_action_providers;
+                providers.push(Rc::new(toggle));
+                providers.push(Rc::new(specification));
+            });
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
@@ -567,6 +588,9 @@ impl DocView {
                 }
                 if matches!(event, InputEvent::Typed(text) if text.as_str() == "/") {
                     this.document_typed(window, cx);
+                }
+                if matches!(event, InputEvent::Typed(text) if text.as_str() == "#") {
+                    this.hash_typed(window, cx);
                 }
                 if let (InputEvent::CompletionAccepted(data), Some(p)) = (event, &this.provider) {
                     let calls = p.accepted(data.as_ref().and_then(|d| d.as_u64()).map(|n| n as usize), cx);
@@ -2824,6 +2848,33 @@ impl DocView {
             .ok();
         });
         self.typed = Some(TypedFormat { text, caret, saves, _task: task });
+    }
+
+    /// `#` typed in a Ruby string that interpolates starts `#{}` (Smart Keys › Ruby). The braces are a step of their
+    /// own, so one undo leaves the bare `#`.
+    fn hash_typed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.read_only || self.snippet.is_some() || self.rename_active() || self.language != "ruby" {
+            return;
+        }
+        let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.ruby_interpolation_on_hash;
+        let on = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => project.settings.read_effective(read),
+            Err(_) => self.backend.host.global_settings.read_effective(read),
+        };
+        if !on {
+            return;
+        }
+        let (text, carets) = {
+            let s = self.state.read(cx);
+            let sels = crate::actions::selections(s);
+            if sels.iter().any(|s| s.anchor != s.head) {
+                return;
+            }
+            (s.text().to_string(), sels.iter().map(|s| s.head).collect::<Vec<_>>())
+        };
+        if self.backend.host.syntax().ruby_starts_interpolation(&text, &carets) {
+            self.state.update(cx, |s, cx| s.insert_pair("{", "}", window, cx));
+        }
     }
 
     fn apply_typed(&mut self, edits: Vec<ide_core::TextEdit>, window: &mut Window, cx: &mut Context<Self>) {

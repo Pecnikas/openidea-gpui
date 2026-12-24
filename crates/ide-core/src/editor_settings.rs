@@ -307,6 +307,8 @@ pub struct SmartKeysSettings {
     pub tab_out_of_pair: bool,
     /// A `;` typed before the closing `)` of a statement goes to the end of the statement.
     pub semicolon_at_statement_end: bool,
+    /// Ruby: `#` typed in a string that interpolates starts `#{}`.
+    pub ruby_interpolation_on_hash: bool,
     /// Simultaneous `<tag></tag>` editing: renaming a tag renames its matching tag.
     pub simultaneous_tag_editing: bool,
     /// Reformat on paste: `none` | `indentBlock` | `indentEachLine`.
@@ -359,6 +361,7 @@ impl Default for SmartKeysSettings {
             surround_selection: true,
             tab_out_of_pair: true,
             semicolon_at_statement_end: true,
+            ruby_interpolation_on_hash: false,
             simultaneous_tag_editing: true,
             reformat_on_paste: "indentEachLine".into(),
             copy_line_when_no_selection: true,

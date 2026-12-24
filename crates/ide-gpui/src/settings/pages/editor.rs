@@ -138,6 +138,10 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         "Copy or cut the whole line when nothing is selected",
                     ),
                     Opt::toggle("editor.smartKeys.selectCopiedLine", "Select the line copied without a selection"),
+                    Opt::toggle(
+                        "editor.smartKeys.rubyInterpolationOnHash",
+                        "Start Ruby interpolation in strings on '#'",
+                    ),
                 ],
             )),
         PageSpec::new("editor.completion", groups::EDITOR, "Code Completion")
