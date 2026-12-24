@@ -106,6 +106,9 @@ actions!(
         SvnMergeFrom,
         SvnRelocate,
         SvnCleanup,
+        SvnIncoming,
+        SvnWorkingCopies,
+        SvnBrowse,
         GitCommitAndPush,
         GitGenerateCommitMessage,
         GitBranches,
@@ -772,6 +775,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnMergeFrom, SVN_MERGE);
     svn!(SvnRelocate, SVN_RELOCATE);
     svn!(SvnCleanup, SVN_CLEANUP);
+    let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
+    on!(copies, SvnIncoming, |this, window, cx| {
+        crate::git::svnview::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
+    });
+    on!(copies, SvnWorkingCopies, |this, window, cx| {
+        crate::git::svnview::open_working_copies(this.git(cx), window, cx);
+    });
+    on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
     on!(true, LocalHistoryShow, |this, _, cx| {
         if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
             this.open_local_history(path, cx);
@@ -1371,6 +1382,10 @@ pub fn menus() -> Vec<Menu> {
                         MenuItem::action("Merge From\u{2026}", SvnMergeFrom),
                         MenuItem::action("Relocate\u{2026}", SvnRelocate),
                         MenuItem::action("Cleanup", SvnCleanup),
+                        MenuItem::separator(),
+                        MenuItem::action("Incoming Changes", SvnIncoming),
+                        MenuItem::action("Working Copies", SvnWorkingCopies),
+                        MenuItem::action("Browse Repository\u{2026}", SvnBrowse),
                     ],
                     disabled: false,
                 }),

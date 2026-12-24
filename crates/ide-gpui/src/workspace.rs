@@ -3003,6 +3003,26 @@ impl Workspace {
         });
     }
 
+    /// VCS › Subversion › Browse Repository: at the repository of the first working copy, if there is one.
+    pub fn browse_subversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let Some(root) = git.read(cx).svn_roots().into_iter().next() else {
+            crate::git::svnview::open_browser(git, weak, None, window, cx);
+            return;
+        };
+        let info = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::svn::svn_repository_info(&host, &w, Some(root)).await
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let url = info.await.ok().map(|i| i.root_url);
+            cx.update(|window, cx| {
+                crate::git::svnview::open_browser(git, weak, url, window, cx);
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Compare with Branch or Revision of the files and folders `paths`.
     pub fn compare_with_revision(
         &mut self,
