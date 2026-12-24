@@ -2186,6 +2186,7 @@
   "Copy Coordinates": "Копировать координаты",
   "Copy Output": "Копировать вывод",
   "Break string on '\\n'": "Разбить строку по '\\n'",
+  "Replace with regular string literal": "Заменить обычным строковым литералом",
   "Copy string concatenation text to the clipboard": "Скопировать текст конкатенации строк в буфер обмена",
   "Copy string literal text to the clipboard": "Скопировать текст строкового литерала в буфер обмена",
   "Current File": "Текущий файл",

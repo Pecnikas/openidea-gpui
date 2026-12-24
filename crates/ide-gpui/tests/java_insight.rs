@@ -149,6 +149,21 @@ fn a_string_is_broken_on_its_line_breaks_from_the_context_actions(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_text_block_becomes_a_string_from_the_context_actions(cx: &mut TestAppContext) {
+    let java = b"class A {\n\tString a = \"\"\"\n\t\tusage:\n\t\t  \"run\"\n\t\t\"\"\";\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", java)]);
+    let view = open_at(&mut rig, "A.java", "usage");
+    context_action(&mut rig, &view, "Replace with regular string literal");
+    assert_eq!(
+        text_of(&rig, &view),
+        "class A {\n\tString a = \"usage:\\n\" +\n\t\t\t\"  \\\"run\\\"\\n\";\n}\n",
+        "with the file's own indentation"
+    );
+    rig.cx.dispatch_action(gpui_kit::component::input::Undo);
+    assert_eq!(text_of(&rig, &view).as_bytes(), java, "one step");
+}
+
+#[gpui_kit::test]
 fn the_text_of_a_concatenation_is_copied_from_the_context_actions(cx: &mut TestAppContext) {
     let java = b"class A {\n  String a = \"select \" + n + \" rows\";\n}\n";
     let mut rig = rig_java(cx, &[("A.java", java)]);
