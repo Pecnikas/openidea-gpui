@@ -63,7 +63,7 @@ pub fn supports(config: &RunConfig) -> bool {
     if config.kind == "xcode-test" {
         return true;
     }
-    if ide_coverage::is_php_test(config) {
+    if ide_coverage::is_php_test(config) || ide_coverage::is_java_application(config) {
         return true;
     }
     let args = &config.args;
@@ -1198,6 +1198,9 @@ pub fn missing_text(tool: &str, message: &str, install: Option<&ide_coverage::In
 
 /// Run with Coverage on `config`: the host's plan runs in the Run tool window; once it ends, its report becomes a suite.
 pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
+    if ide_coverage::is_java_application(&config) {
+        return run_java(ws, config, cx);
+    }
     let backend = ws.backend().clone();
     let prepare = config.clone();
     let plan = backend
@@ -1239,6 +1242,27 @@ pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
         .ok();
     })
     .detach();
+}
+
+/// [`run`] for a Java application, whose plan needs the resolved classpath. It usually runs until it is stopped: the
+/// agent writes its data then too.
+fn run_java(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
+    let (panel, weak, name) = (ws.coverage(), cx.entity().downgrade(), config.name.clone());
+    ws.show_tool(ToolId::Run, cx);
+    let run = ws.run_bar().read(cx).run().clone();
+    cx.defer(move |cx| {
+        run.update(cx, |r, cx| {
+            r.start_covered(
+                config,
+                move |report, cx| {
+                    if let Some(report) = report {
+                        panel.update(cx, |p, cx| p.collect(name, report, weak, cx));
+                    }
+                },
+                cx,
+            )
+        })
+    });
 }
 
 /// Run with Coverage on the selected configuration.

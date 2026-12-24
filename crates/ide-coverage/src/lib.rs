@@ -15,6 +15,7 @@
 //! | Go (`go test`) | `-coverprofile` | Go cover profile |
 //! | Go programs (`go run`, Go Build) | `-cover` (then `go tool covdata textfmt`) | Go cover profile |
 //! | Maven / Gradle tests | JaCoCo (plugin goals / an init script) | JaCoCo XML |
+//! | Java applications (a main class) | the JaCoCo agent, then JaCoCo's CLI | JaCoCo XML |
 //! | Xcode tests (`xcodebuild test`) | `-enableCodeCoverage YES` | the result bundle, read with `xccov` |
 //! | Swift packages (`swift test`) | `--enable-code-coverage` | SwiftPM's llvm-cov JSON export |
 //! | .NET (`dotnet test`) | coverlet.collector, or Microsoft.Testing.Extensions.CodeCoverage | Cobertura XML |
@@ -27,6 +28,7 @@ mod dotnet;
 mod goprofile;
 mod import;
 mod jacoco;
+mod java_app;
 mod lcov;
 mod llvmcov;
 mod plan;
@@ -38,6 +40,7 @@ mod xccov;
 pub use coveragepy::is_data_file;
 pub use goprofile::{PackageCoverage, packages as go_packages};
 pub use import::{import, import_data};
+pub use java_app::{JacocoJars, is_java_application, prepare_java};
 pub use plan::{is_go_program, is_php_test, prepare};
 pub use pytest::{CoveringTest, TestLines};
 pub use report::write_report;
@@ -115,6 +118,9 @@ pub enum CoverageReportSpec {
         profile: IpcPath,
         modules: BTreeMap<String, IpcPath>,
     },
+    /// Execution data `exec` of the JaCoCo agent, reported for the class folders `classes` by
+    /// JaCoCo's command line tool `cli`; `sources` are the source roots files are looked up in.
+    JacocoExec { java: String, cli: IpcPath, exec: IpcPath, classes: Vec<IpcPath>, sources: Vec<IpcPath> },
     /// SimpleCov's `.resultset.json`; relative paths resolve against `base`.
     SimpleCov { path: IpcPath, base: IpcPath },
     /// Every JaCoCo XML report (Maven `target/site/jacoco`, Gradle `build/reports/jacoco`) under `dir`.
@@ -316,6 +322,9 @@ pub fn collect(spec: &CoverageReportSpec) -> IdeResult<CoverageSuite> {
                     .map_err(|e| IdeError::invalid(format!("{}: {}", report.display(), e.message)))?;
             }
             Ok(acc.finish("JaCoCo"))
+        }
+        CoverageReportSpec::JacocoExec { java, cli, exec, classes, sources } => {
+            java_app::collect(java, cli, exec, classes, sources)
         }
         CoverageReportSpec::Cobertura { runner, dir, base, hint } => {
             let reports = dotnet::reports(dir);

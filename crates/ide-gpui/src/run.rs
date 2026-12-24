@@ -208,6 +208,8 @@ enum OutputWatch {
 
 type AfterSteps = Box<dyn FnOnce(&mut Run, RunConfig, &mut Context<Run>)>;
 
+type CoverageReport = Rc<std::cell::RefCell<Option<ide_coverage::CoverageReportSpec>>>;
+
 /// What a start carries along: the configurations already launching (a cycle is refused) and who waits for the exit.
 #[derive(Default)]
 struct Job {
@@ -236,6 +238,8 @@ struct Job {
     rundir: Option<runtypes::RunDir>,
     /// The plugin's device this launch runs on, once it is ready.
     device: Option<devices::Chosen>,
+    /// Run with Coverage of a JVM application: gets the report its agent writes, planned on the resolved launch.
+    coverage: Option<CoverageReport>,
 }
 
 impl Job {
@@ -1510,6 +1514,23 @@ impl Run {
         self.start_job(config, Job { done: Some(done), ..Job::default() }, cx);
     }
 
+    /// Starts the JVM application `config` with the coverage agent and calls `then` once it ends, also by Stop, with
+    /// where its report will be (none: it never started).
+    pub fn start_covered(
+        &mut self,
+        config: RunConfig,
+        then: impl FnOnce(Option<ide_coverage::CoverageReportSpec>, &mut Context<Run>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let report = CoverageReport::default();
+        let planned = report.clone();
+        let done: Done = Box::new(move |run, _, cx| {
+            let ran = run.last_exit.take().is_some();
+            then(planned.borrow_mut().take().filter(|_| ran), cx)
+        });
+        self.start_job(config, Job { done: Some(done), coverage: Some(report), ..Job::default() }, cx);
+    }
+
     /// Starts `configs` one after the other, until one is stopped.
     pub fn start_each(&mut self, mut configs: std::collections::VecDeque<RunConfig>, cx: &mut Context<Self>) {
         let Some(config) = configs.pop_front() else { return };
@@ -1931,13 +1952,32 @@ impl Run {
             return self.ready(config, job, cx);
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
+        let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            crate::javarun::resolve(&host, &w, &root, config, false).await.map(|r| r.map(|r| r.config))
+            let config = match crate::javarun::resolve(&host, &w, &root, config, false).await? {
+                Ok(resolved) => resolved.config,
+                Err(why) => return Ok(Err(why)),
+            };
+            if !covered {
+                return Ok(Ok((config, None)));
+            }
+            use ide_coverage::CoveragePrepared;
+            Ok(match ops::coverage::coverage_prepare(&host, &w, config).await {
+                Ok(CoveragePrepared::Ready { launch, report, .. }) => Ok((*launch, Some(report))),
+                Ok(CoveragePrepared::Unsupported { reason }) => Err(reason),
+                Ok(CoveragePrepared::MissingTool { message, .. }) => Err(message),
+                Err(e) => Err(e.message),
+            })
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(Ok(config)) => this.ready(config, job, cx),
+                Ok(Ok((config, report))) => {
+                    if let Some(slot) = &job.coverage {
+                        *slot.borrow_mut() = report;
+                    }
+                    this.ready(config, job, cx)
+                }
                 Ok(Err(why)) => {
                     this.tell(why.clone(), cx);
                     job.fail(this, why, cx);
