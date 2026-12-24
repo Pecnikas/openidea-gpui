@@ -287,3 +287,20 @@ fn a_needed_job_that_does_not_exist_is_reported(cx: &mut TestAppContext) {
     open.set("on: push\njobs:\n  a:\n    needs: a|\n    runs-on: x\n");
     open.rig.until_clocked("the cycle", move |cx| reported(cx) == ["Cyclic job dependency: a → a"]);
 }
+
+#[gpui_kit::test]
+fn the_caret_keeps_the_vertical_scroll_offset(cx: &mut TestAppContext) {
+    let mut open = Open::new(cx, "a.txt", &format!("|{}", "line\n".repeat(300)));
+    let state = open.state.clone();
+    let top = |open: &mut Open| {
+        open.rig.cx.run_until_parked();
+        state.read_with(&open.rig.cx, |s, _| s.range_to_bounds(&(s.cursor()..s.cursor())).unwrap().top())
+    };
+    let down = ["down"; 100].join(" ");
+    open.keys(&down);
+    let near_the_end = top(&mut open);
+    open.setting("editor.general.verticalScrollOffset", 10.into());
+    open.keys("down down");
+    let kept = top(&mut open);
+    assert!(near_the_end - kept > gpui_kit::px(80.), "{near_the_end:?} {kept:?}");
+}
