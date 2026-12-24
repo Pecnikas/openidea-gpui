@@ -248,6 +248,7 @@ pub struct DocView {
     pub pydantic: crate::pydantic::Check,
     pub httpjson: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
+    pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     snippet: Option<Session>,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
@@ -450,6 +451,7 @@ impl DocView {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
                 crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
                 }
@@ -514,6 +516,9 @@ impl DocView {
         if crate::pomdup::is_xml(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
         }
+        if crate::cucumber::is_feature(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
+        }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -555,6 +560,9 @@ impl DocView {
                 }
                 if matches!(event, IntelEvent::Ready) {
                     this.ask_again(window, cx);
+                }
+                if matches!(event, IntelEvent::Cucumber) {
+                    crate::cucumber::schedule(this, false, cx);
                 }
             }),
             cx.subscribe_in(&state, window, |this, _, event: &InputEditsEvent, window, cx| {
@@ -664,6 +672,7 @@ impl DocView {
             pydantic: Default::default(),
             httpjson: None,
             pomdup: Default::default(),
+            cucumber: Default::default(),
             snippet: None,
             list_open: false,
             mirrored: 0,
@@ -747,6 +756,7 @@ impl DocView {
         crate::pydantic::schedule(&mut this, true, cx);
         crate::httpjson::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
+        crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         this
@@ -2522,6 +2532,7 @@ impl DocView {
         crate::pydantic::schedule(self, false, cx);
         crate::httpjson::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
+        crate::cucumber::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3329,6 +3340,7 @@ impl DocView {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
+        crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")

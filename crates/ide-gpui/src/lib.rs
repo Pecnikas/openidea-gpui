@@ -31,6 +31,7 @@ pub mod cppgen;
 pub mod cpptests;
 pub mod ctxmenu;
 pub mod ctxpop;
+pub mod cucumber;
 pub mod daemons;
 pub mod db;
 pub mod dbgdata;

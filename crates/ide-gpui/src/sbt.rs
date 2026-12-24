@@ -736,6 +736,7 @@ impl Render for SbtPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
 
     fn project(id: &str, root: bool) -> SbtProject {
         SbtProject { id: id.into(), dir: if root { "" } else { id }.into(), root, dependencies: Vec::new() }

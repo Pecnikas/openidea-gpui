@@ -77,6 +77,13 @@ pub const BUILTINS: &[Builtin] = &[
         "Maven",
         Some(InspectionLevel::Warning),
     ),
+    builtin(
+        "builtin:cucumber-undefined-step",
+        crate::cucumber::PRODUCER,
+        "Undefined step",
+        "Gherkin",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

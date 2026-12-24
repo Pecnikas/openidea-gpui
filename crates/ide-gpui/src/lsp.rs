@@ -1600,17 +1600,25 @@ impl DefinitionProvider for Provider {
             return Task::ready(Ok(vec![link]));
         }
         if let Some(view) = self.view.upgrade()
-            && view.read(cx).path.extension().is_some_and(|e| e == "rb")
+            && let path = view.read(cx).path.clone()
+            && let cucumber = crate::cucumber::may_navigate(&path, text)
+            && (cucumber || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
-            let (path, version) = (view.read(cx).path.clone(), view.read(cx).sync_version());
+            let version = view.read(cx).sync_version();
+            let index = view.read(cx).intel.read(cx).cucumber.clone();
             let (view, text) = (self.view.clone(), text.clone());
-            let lookup = cx.background_executor().spawn(async move {
-                let found = Self::rails_definition(&path, &text, offset);
-                (path, text, found)
+            let (file, source) = (path.clone(), text.clone());
+            let lookup = self.backend.call(cx, move |host, w| async move {
+                Ok(if cucumber {
+                    crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
+                } else {
+                    let look = tokio::task::spawn_blocking(move || Self::rails_definition(&file, &source, offset));
+                    look.await.ok().flatten()
+                })
             });
             return cx.spawn(async move |cx| {
-                let (path, text, found) = lookup.await;
+                let found = lookup.await.ok().flatten();
                 let current = view.read_with(cx, |v, _| {
                     (v.path == path && v.sync_version() == version).then(|| v.provider()).flatten()
                 });
@@ -1734,6 +1742,8 @@ impl Provider {
 }
 
 pub enum IntelEvent {
+    /// The project\'s Cucumber steps or step definitions changed.
+    Cucumber,
     Open(PathBuf, Option<Pos>),
     /// Autoscroll to Source: shows the place and leaves the keyboard where it is.
     Reveal(PathBuf, Pos),
@@ -1795,6 +1805,8 @@ pub struct Intel {
     warnings: Vec<String>,
     /// The inspection profile in effect (Settings › Editor › Inspections).
     profile: crate::inspections::Profile,
+    /// The Cucumber steps and step definitions of the project.
+    pub cucumber: crate::cucumber::Index,
     backend: Option<Backend>,
 }
 
@@ -1818,6 +1830,10 @@ impl Intel {
         let mut this = Self { backend: Some(backend.clone()), ..Self::default() };
         this.profile = this.read_profile();
         this
+    }
+
+    pub fn backend(&self) -> Option<Backend> {
+        self.backend.clone()
     }
 
     fn read_profile(&self) -> crate::inspections::Profile {
@@ -1847,6 +1863,7 @@ impl Intel {
 
     fn on_backend(&mut self, event: &BackendEvent, cx: &mut Context<Self>) {
         let BackendEvent::Ide(event) = event else { return };
+        crate::cucumber::files_changed(self, event, cx);
         match event {
             IdeEvent::Diagnostics { path, source, items } => {
                 if is_gradle_script(path) {
