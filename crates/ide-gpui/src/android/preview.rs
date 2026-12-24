@@ -221,7 +221,6 @@ impl Look {
 /// A download of the engine or of the JDK it runs on.
 struct Download {
     request: RequestId,
-    jdk: bool,
     message: String,
     fraction: Option<f64>,
 }
@@ -275,7 +274,7 @@ impl Preview {
             cx.subscribe(&events, |this: &mut Self, _, event, cx| match event {
                 BackendEvent::Ide(IdeEvent::ProjectTrustChanged { .. }) => this.check(cx),
                 BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
-                    if created.iter().chain(modified).chain(removed).any(|p| this.follows(&p.to_path_buf())) =>
+                    if created.iter().chain(modified).chain(removed).any(|p| this.follows(p)) =>
                 {
                     this.file_changed(cx)
                 }
@@ -524,7 +523,7 @@ impl Preview {
         }
         let request = RequestId::next();
         self.error = None;
-        self.download = Some(Download { request, jdk, message: text("Preparing the download").into(), fraction: None });
+        self.download = Some(Download { request, message: text("Preparing the download").into(), fraction: None });
         cx.notify();
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<ide_tools::InstallEvent>();
         cx.spawn(async move |this, cx| {
@@ -536,7 +535,7 @@ impl Preview {
                         ide_tools::InstallEvent::Line { text } => d.message = text,
                         ide_tools::InstallEvent::Progress { fraction, message } => {
                             d.message = message;
-                            d.fraction = fraction.map(Into::into).or(d.fraction);
+                            d.fraction = fraction.or(d.fraction);
                         }
                     }
                     cx.notify();
