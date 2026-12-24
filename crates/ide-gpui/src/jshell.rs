@@ -166,8 +166,7 @@ async fn prepare(
     let mut application = config(module, "java".to_owned(), args, None);
     application.kind = "application".into();
     application.extras.module = Some(module.dir.clone());
-    let resolved =
-        crate::javarun::resolve(host, window, root, application, false).await?.map_err(IdeError::unavailable)?;
+    let resolved = crate::javarun::resolve(host, window, root, application).await?.map_err(IdeError::unavailable)?;
     let info = resolved.info;
     if let Some(hint) = jdk_hint(&info.hints) {
         return Err(IdeError::unavailable(hint.clone()));

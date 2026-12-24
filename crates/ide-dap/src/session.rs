@@ -139,6 +139,8 @@ pub(crate) struct Session {
     /// Process on a run): that run's thread dumps go through this session.
     pub run: Option<RunId>,
     pub stream_tracer: parking_lot::Mutex<Option<Arc<dyn ide_jvm_inspect::StreamTracer>>>,
+    pub(crate) class_redefiner: parking_lot::Mutex<Option<Arc<dyn ide_jvm_inspect::ClassRedefiner>>>,
+    pub(crate) hot_swap: Arc<tokio::sync::Mutex<crate::hot_swap::HotSwap>>,
     /// Given at start: the class breakpoints must be armed before `configurationDone`.
     pub(crate) exception_classes: Option<Arc<dyn ide_jvm_inspect::ExceptionClassBreakpoints>>,
     /// A notebook kernel's session: the prefix of its notebook's cell URIs (`…/a.ipynb#`).
@@ -400,6 +402,8 @@ impl Session {
             jvm_memory: tokio::sync::Mutex::default(),
             run: None,
             stream_tracer: parking_lot::Mutex::new(None),
+            class_redefiner: parking_lot::Mutex::new(None),
+            hot_swap: Arc::default(),
             exception_classes: None,
             notebook_cells: None,
             exception_turn: tokio::sync::Mutex::default(),

@@ -162,14 +162,7 @@ pub struct Resolved {
 }
 
 /// Builds the module and resolves the classpath: the configuration to start, or the reason it cannot start.
-/// `debug` asks the host for the debug build of the module (`prepareJavaLaunch`).
-pub async fn resolve(
-    host: &Host,
-    window: &str,
-    root: &Path,
-    config: RunConfig,
-    debug: bool,
-) -> IdeResult<Result<Resolved, String>> {
+pub async fn resolve(host: &Host, window: &str, root: &Path, config: RunConfig) -> IdeResult<Result<Resolved, String>> {
     let (main, test) = main_class(&config.args);
     let Some(main) = main.map(str::to_owned) else {
         return Ok(Err(format!(
@@ -190,7 +183,6 @@ pub async fn resolve(
         window,
         PathBuf::from(&module),
         test == Some(true),
-        debug,
         policy,
         RequestId::next(),
         // As Spring Boot's own run does, a launch of its main class sees the `provided` dependencies.

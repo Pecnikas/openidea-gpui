@@ -13,6 +13,7 @@ use crate::dbgdata::{self, Frame, Saved};
 use crate::exprfield::{ExprEvent, ExprField};
 use crate::goroutines;
 use crate::icons;
+use crate::javadebug::Module;
 use crate::launch;
 use crate::links::Link;
 use crate::lsp::Intel;
@@ -284,8 +285,8 @@ struct Session {
     stop_tests: Option<dotnettests::StopTests>,
     /// The folder a Rust Single File session compiled into: removed with the session.
     rundir: Option<crate::runtypes::RunDir>,
-    /// The Java module whose jdtls built the program: HotSwap compiles it again.
-    module: Option<String>,
+    /// The Java module the program was built from: HotSwap compiles it again.
+    module: Option<Module>,
     /// Answers that arrive for a stop or frame the user has moved on from are dropped.
     epoch: u64,
     /// Stops so far; the goroutines' wait reasons are those of stop `waits.0`.
@@ -390,8 +391,8 @@ pub struct Missing {
 }
 
 enum Started {
-    /// The session, the Java module jdtls built, and CodeLLDB when a Rust program fell back to lldb-dap without it.
-    Session(DebugSessionId, Option<String>, Option<Box<ide_tools::ToolInfo>>),
+    /// The session, the Java module it debugs, and CodeLLDB when a Rust program fell back to lldb-dap without it.
+    Session(DebugSessionId, Option<Module>, Option<Box<ide_tools::ToolInfo>>),
     Missing(Box<ide_tools::ToolInfo>),
 }
 
@@ -2297,7 +2298,7 @@ impl Debugger {
 
     /// HotSwap (`reloadChangedClasses`): compiles the modules of the sessions that can reload classes, then reloads them.
     pub fn reload_changed_classes(&mut self, cx: &mut Context<Self>) {
-        let sessions: Vec<(DebugSessionId, String)> = self
+        let sessions: Vec<(DebugSessionId, Module)> = self
             .sessions
             .iter()
             .filter(|s| ops::debug::debug_capabilities(&self.backend.host, s.id).is_ok_and(|c| c.hot_code_replace))
@@ -2313,12 +2314,32 @@ impl Debugger {
         let configs: std::collections::HashMap<DebugSessionId, String> =
             self.sessions.iter().filter_map(|s| Some((s.id, s.config.as_ref()?.id.clone()))).collect();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut built = std::collections::BTreeSet::new();
+            // One build per module: the way its launch built it, or the jdtls workspace java-debug follows.
+            let mut built = std::collections::BTreeMap::new();
             for (_, module) in &sessions {
-                if !built.insert(module.clone()) {
+                if built.contains_key(module) {
                     continue;
                 }
-                match ops::java::java_build_workspace(&host, &w, PathBuf::from(module), None).await? {
+                let (status, outputs) = if module.own_build {
+                    let info = ops::java::java_resolve_launch(
+                        &host,
+                        &w,
+                        PathBuf::from(&module.dir),
+                        module.test,
+                        ide_run::BuildPolicy::Make,
+                        ide_core::RequestId::next(),
+                        false,
+                        ops::Channel::new(|_: ide_build::compile::BuildEvent| {}),
+                    )
+                    .await?;
+                    let files = (!info.written_classes.is_empty()).then_some(info.written_classes);
+                    (info.build.unwrap_or(JavaBuildStatus::Failed), (Some(info.output_dirs), files))
+                } else {
+                    let dir = PathBuf::from(&module.dir);
+                    (ops::java::java_build_workspace(&host, &w, dir, None).await?, (None, None))
+                };
+                built.insert(module.clone(), outputs);
+                match status {
                     JavaBuildStatus::Succeeded => {}
                     JavaBuildStatus::Cancelled => {
                         return Ok((Level::Info, "Hot Swap cancelled".to_owned(), Vec::new()));
@@ -2334,8 +2355,9 @@ impl Debugger {
             }
             let (mut changed, mut errors) = (std::collections::BTreeSet::new(), Vec::new());
             let mut events = Vec::new();
-            for (id, _) in sessions {
-                let result = ops::debug::debug_redefine_classes(&host, id).await;
+            for (id, module) in sessions {
+                let (dirs, files) = built.get(&module).cloned().unwrap_or_default();
+                let result = ops::debug::debug_redefine_classes(&host, id, dirs, files).await;
                 events.extend(redefined(id, configs.get(&id), &result));
                 match result {
                     Ok(r) => {
@@ -2994,7 +3016,11 @@ impl Debugger {
                 &crate::backend::effective_settings(&host, &w).debugger,
             );
             ops::debug::debug_replace_breakpoints(&host, &w, files).await?;
-            Ok(Started::Session(ops::debug::debug_start(&host, &w, launch).await?, Some(module), None))
+            Ok(Started::Session(
+                ops::debug::debug_start(&host, &w, launch).await?,
+                Some(Module { dir: module, ..Default::default() }),
+                None,
+            ))
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

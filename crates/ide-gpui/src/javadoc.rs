@@ -415,7 +415,6 @@ async fn prepare(
         window,
         PathBuf::from(&module.dir),
         options.tests,
-        false,
         BuildPolicy::MakeAndContinueOnErrors,
         RequestId::next(),
         true,
