@@ -366,6 +366,42 @@ fn csharp_types_nothing_uses_are_greyed_out(cx: &mut TestAppContext) {
     assert_eq!(found, [("Class 'Lonely' is never used".to_owned(), 1)]);
 }
 
+/// Alt+Enter on a string asks for its language and writes the comment; then the same menu takes it away.
+#[gpui_kit::test]
+fn a_language_is_injected_from_the_list_and_removed(cx: &mut TestAppContext) {
+    let source = "class A {\n  String q = \"sel|ect 1\";\n}\n";
+    let plain = source.replacen('|', "", 1);
+    let (mut rig, state) = editor(cx, "A.java", source);
+    choose(&mut rig, &state, "Inject language…");
+    rig.cx.simulate_input("yaml");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig, &state), format!("class A {{\n  // language=YAML\n{}", &plain[10..]));
+    let caret = state.read_with(&rig.cx, |s, _| s.cursor());
+    assert!(text(&rig, &state)[..caret].ends_with("\"sel"), "the caret stays in the string");
+    rig.cx.simulate_keystrokes(UNDO);
+    assert_eq!(text(&rig, &state), plain, "one undo step");
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-shift-z" } else { "ctrl-y" });
+
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(caret..caret, cx);
+        s.focus(window, cx);
+    });
+    choose(&mut rig, &state, "Uninject language");
+    assert_eq!(text(&rig, &state), plain);
+}
+
+/// The id after `language=` completes from the known languages.
+#[gpui_kit::test]
+fn the_language_of_a_comment_completes(cx: &mut TestAppContext) {
+    let (mut rig, state) = editor(cx, "a.py", "# language=|\nq = \"\"\n");
+    rig.cx.simulate_input("ya");
+    let s = state.clone();
+    rig.until("the languages", |cx| s.read_with(cx, |s, _| s.completion_menu_state().open));
+    rig.cx.simulate_keystrokes("enter");
+    assert_eq!(text(&rig, &state), "# language=YAML\nq = \"\"\n");
+}
+
 /// Create Link's shortcut in a Markdown file; where no link can go it stays Toggle Case.
 #[gpui_kit::test]
 fn create_link_uses_the_url_in_the_clipboard(cx: &mut TestAppContext) {

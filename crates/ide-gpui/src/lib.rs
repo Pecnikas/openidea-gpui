@@ -144,6 +144,7 @@ pub mod kotlinnative;
 pub mod ktlint;
 pub mod lane;
 pub mod langactions;
+pub mod langcomments;
 pub mod launch;
 pub mod lens;
 pub mod links;

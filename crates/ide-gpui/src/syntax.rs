@@ -2,7 +2,9 @@
 //! conflict dialog).
 
 use crate::theme;
-use gpui_kit::component::highlighter::{GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter};
+use gpui_kit::component::highlighter::{
+    GrammarConfig, HighlightTheme, InjectionFinder, LanguageRegistry, SyntaxHighlighter, set_injection_finder,
+};
 use gpui_kit::component::input::Rope;
 use gpui_kit::{App, HighlightStyle};
 use std::ops::Range;
@@ -28,6 +30,14 @@ pub fn register_grammars() {
             php.highlights = format!("{PHP_ROLES}\n{}", php.highlights).into();
             registry.register("php", &php);
         }
+        // The strings after `language=` comments.
+        set_injection_finder(InjectionFinder {
+            applies: ide_language::takes_language_comments,
+            find: |language, root, text| {
+                let found = ide_language::comment_injections(language, root, text).into_iter();
+                found.map(|(name, ranges)| (name.into(), ranges)).collect()
+            },
+        });
     });
 }
 
@@ -321,6 +331,60 @@ mod tests {
             let style = styles[row].iter().find(|(r, _)| *r == (at..at + word.len())).map(|(_, s)| *s);
             assert_eq!(style.and_then(|s| s.color), theme.style("keyword").and_then(|s| s.color), "{text}");
         }
+    }
+
+    #[test]
+    fn the_string_after_a_language_comment_is_coloured_as_that_language() {
+        let sql = "SELECT id FROM t";
+        for (lang, before, after) in [
+            ("java", "class A {\n  // language=SQL\n  String q = \"", "\";\n}"),
+            ("kotlin", "// language=SQL\nval q = \"", "\"\n"),
+            ("typescript", "// language=SQL\nconst q = `", "`;"),
+            ("tsx", "const q = run(/* language=SQL */ '", "');"),
+            ("python", "# language=SQL\nq = \"", "\"\n"),
+            ("go", "package a\n\n// language=SQL\nvar q = `", "`\n"),
+            ("rust", "// language=SQL\nconst A: &str = \"", "\";\n"),
+            ("c", "// language=SQL\nchar *q = \"", "\";\n"),
+            ("cpp", "// language=SQL\nauto q = R\"(", ")\";\n"),
+            ("php", "<?php\n// language=SQL\n$q = '", "';\n"),
+            // The comment wins over the language the label names.
+            ("php", "<?php\n// language=SQL\n$q = <<<HTML\n", "\nHTML;\n"),
+            ("yaml", "# language=SQL\nq: |\n  ", "\n"),
+        ] {
+            let text = format!("{before}{sql}{after}");
+            assert_eq!(name_of(lang, &text, "SELECT").as_deref(), Some("keyword"), "{text}");
+            let plain = text.replacen("language=SQL", "language:SQL", 1);
+            assert_ne!(name_of(lang, &plain, "SELECT").as_deref(), Some("keyword"), "{plain}");
+        }
+    }
+
+    #[test]
+    fn an_injected_language_follows_the_edits() {
+        register_grammars();
+        let before = "# language=SQL\nq = \"SELECT 1\"\n";
+        let after = before.replace("=SQL", "=XQL");
+        let mut highlighter = SyntaxHighlighter::new("python");
+        let keyword = |h: &SyntaxHighlighter| {
+            let at = before.find("SELECT").unwrap();
+            let styles = h.styles(&(at..at + 6), &Names);
+            styles.iter().any(|(_, s)| s.font_weight == Some(gpui_kit::FontWeight(100.)))
+        };
+        highlighter.update(None, &Rope::from_str(before), None);
+        assert!(keyword(&highlighter));
+        let at = before.find("SQL").unwrap();
+        let point = |c| tree_sitter::Point::new(0, c);
+        let edit = tree_sitter::InputEdit {
+            start_byte: at,
+            old_end_byte: at + 1,
+            new_end_byte: at + 1,
+            start_position: point(at),
+            old_end_position: point(at + 1),
+            new_end_position: point(at + 1),
+        };
+        highlighter.update(Some(edit), &Rope::from_str(&after), None);
+        assert!(!keyword(&highlighter));
+        highlighter.update(Some(edit), &Rope::from_str(before), None);
+        assert!(keyword(&highlighter));
     }
 
     #[test]

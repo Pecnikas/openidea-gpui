@@ -3674,5 +3674,9 @@
   "Create Link": "Создать ссылку",
   "Export Markdown File to HTML": "Экспортировать файл Markdown в HTML",
   "Images not found: {images}": "Не найдены изображения: {images}",
-  "Cannot export to HTML: {e}": "Не удалось экспортировать в HTML: {e}"
+  "Cannot export to HTML: {e}": "Не удалось экспортировать в HTML: {e}",
+  "Language": "Язык",
+  "Inject language": "Внедрить язык",
+  "Uninject language": "Отменить внедрение языка",
+  "Inject Language": "Внедрить язык"
 }

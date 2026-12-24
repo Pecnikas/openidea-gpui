@@ -792,7 +792,7 @@ fn expression_item(item: crate::workflowexpr::Item, text: &Rope, range: Range<us
     }
 }
 
-fn line_before(text: &Rope, offset: usize) -> String {
+pub(crate) fn line_before(text: &Rope, offset: usize) -> String {
     text.slice(text.line_start_offset(text.offset_to_point(offset).row)..offset).to_string()
 }
 
@@ -1174,6 +1174,14 @@ impl CompletionProvider for Provider {
                 }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        // The id of a `language=` comment.
+        let ids = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let v = v.read(cx);
+            crate::langcomments::complete(&v.backend.host, &v.language, &text, offset)
+        });
+        // A server has nothing to say there.
+        let in_id = ids.is_some();
+        let own_rows = ids.or(own_rows);
         let makefile = self
             .view
             .upgrade()
@@ -1209,7 +1217,7 @@ impl CompletionProvider for Provider {
                 },
             );
         let pom = self.pom.get();
-        let ask = (!only_templates && arrived.is_none()).then(|| {
+        let ask = (!only_templates && !in_id && arrived.is_none()).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some((path, rope)) = makefile {
                     let whole = rope.to_string();
