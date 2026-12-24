@@ -20,9 +20,11 @@ mod kotlin_replace;
 mod kotlin_ts;
 pub(crate) mod lines;
 mod literals;
+pub mod markup;
 mod outline;
 mod php_align;
 mod php_quotes;
+mod property_keys;
 mod python_exports;
 mod python_facts;
 mod python_fixtures;
@@ -53,9 +55,9 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
-pub use intentions::{Intention, moved};
+pub use intentions::{Change, Intention, moved, tables as markdown_table};
 pub use java_recursion::JavaRecursion;
-pub use java_strings::JavaString;
+pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
@@ -75,6 +77,7 @@ pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
 pub use php_align::PhpAlignment;
+pub use property_keys::PropertyKey;
 pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
 pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,

@@ -101,6 +101,55 @@ fn an_imported_report_fills_the_window_and_stripes_the_editor(cx: &mut TestAppCo
     assert_eq!(stripes(&rig, &view), []);
 }
 
+#[gpui_kit::test]
+fn the_tree_follows_the_editor_and_opens_files_with_one_click(cx: &mut TestAppContext) {
+    use ide_coverage::{CoverageSuite, FileCoverage};
+    let mut rig = rig_with(cx, &[("a/one.py", b"x = 1\n"), ("a/deep/two.py", b"y = 2\n"), ("b/three.py", b"z = 3\n")]);
+    rig.trust();
+    let root = rig.project().to_path_buf();
+    let file = |rel: &str| FileCoverage {
+        path: root.join(rel).into(),
+        lines: vec![],
+        lines_total: 1,
+        lines_covered: 1,
+        branches_total: 0,
+        branches_covered: 0,
+    };
+    let files = ["a/one.py", "a/deep/two.py", "b/three.py"].map(file).to_vec();
+    let suite = CoverageSuite { runner: "coverage.py".into(), has_branches: false, files, tests: vec![] };
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
+    panel.update(&mut rig.cx, |p, cx| p.add_suite("run".into(), suite, cx));
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    let active = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).path.clone()));
+    let selected = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.selected().map(std::path::Path::to_path_buf));
+
+    // Off by default: opening a file leaves the tree alone, selecting one opens nothing.
+    let two = root.join("a/deep/two.py");
+    editors.update_in(&mut rig.cx, |e, window, cx| e.open(two.clone(), None, window, cx));
+    wait_for(&mut rig, "the first editor", |r| active(r).as_ref() == Some(&two));
+    assert_eq!(selected(&rig), None);
+
+    // Always Select Opened File takes the active file at once, opening its folder.
+    panel.update(&mut rig.cx, |p, cx| p.toggle_select_opened(cx));
+    assert_eq!(selected(&rig).as_ref(), Some(&two));
+    assert!(panel.read_with(&rig.cx, |p, _| p.visible_rows().iter().any(|r| r.path == two)));
+    let three = root.join("b/three.py");
+    editors.update_in(&mut rig.cx, |e, window, cx| e.open(three.clone(), None, window, cx));
+    wait_for(&mut rig, "the selection of the opened file", |r| selected(r).as_ref() == Some(&three));
+
+    // Navigate with Single Click: moving the selection opens the file and keeps the focus in the tree.
+    panel.update(&mut rig.cx, |p, cx| p.toggle_single_click(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Coverage, cx)));
+    panel.update_in(&mut rig.cx, |p, window, cx| {
+        p.select(root.join("a/deep"), cx);
+        window.focus(p.focus_handle(), cx)
+    });
+    rig.cx.simulate_keystrokes("down");
+    wait_for(&mut rig, "the editor of the selected file", |r| active(r).as_ref() == Some(&two));
+    assert_eq!(selected(&rig).as_ref(), Some(&two));
+    assert!(panel.update_in(&mut rig.cx, |p, window, _| p.focus_handle().is_focused(window)));
+}
+
 /// A stand-in `python3` without coverage.py until `-m pip install coverage` ran; `-m coverage lcov` then writes a
 /// report that covers line 1 of `main.py`.
 #[cfg(unix)]
@@ -121,14 +170,13 @@ exit 2
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_missing_coverage_tool_is_installed_from_its_balloon_and_the_run_goes_on(cx: &mut TestAppContext) {
-    use std::os::unix::fs::PermissionsExt as _;
     let mut rig = rig_with(cx, &[("main.py", b"print(1)\nprint(2)\n")]);
     rig.trust();
     let bin = rig.project().join("fakebin");
     std::fs::create_dir_all(&bin).unwrap();
     let python = bin.join("python3");
     std::fs::write(&python, FAKE_PYTHON).unwrap();
-    std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&python);
     let config = ide_run::RunConfig {
         id: "main".into(),
         name: "main".into(),

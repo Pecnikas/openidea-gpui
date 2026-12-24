@@ -620,3 +620,68 @@ end
         assert_eq!(selects(src, "HostTest::images#lists  all (x)", &tests), tests[..3]);
     }
 }
+
+#[cfg(test)]
+mod rails_tests {
+    use super::*;
+
+    fn pattern(literal: &str) -> String {
+        match rails_test(&format!("  test {literal} do")) {
+            Some(Declared::Named(name)) => rails_pattern("TopTest", &name.source).trim_matches('/').to_owned(),
+            _ => panic!("{literal} has no name"),
+        }
+    }
+
+    fn matches(literal: &str, name: &str) -> bool {
+        Regex::new(&pattern(literal)).unwrap().is_match(name)
+    }
+
+    #[test]
+    fn a_test_has_the_name_rails_or_the_spec_gem_gives_it() {
+        assert_eq!(
+            pattern(r#""returns 404 (not found)""#),
+            r"^TopTest#test_(?:returns_404_\x28not_found\x29|0\d{3}_returns\x20404\x20\x28not\x20found\x29)$"
+        );
+        assert_eq!(
+            pattern(r#""says \"hi\" \\ bye""#),
+            r"^TopTest#test_(?:says_\x22hi\x22_\x5c_bye|0\d{3}_says\x20\x22hi\x22\x20\x5c\x20bye)$"
+        );
+        assert_eq!(pattern(r"'it\'s'"), r"^TopTest#test_(?:it\x27s|0\d{3}_it\x27s)$");
+        assert_eq!(pattern(r#"'a \"b'"#), r"^TopTest#test_(?:a_\x5c\x22b|0\d{3}_a\x20\x5c\x22b)$");
+        assert_eq!(pattern(r#""<=>""#), r"^TopTest#test_(?:\x3c\x3d\x3e|0\d{3}_\x3c\x3d\x3e)$");
+        assert!(matches(r#""page""#, "TopTest#test_0003_page"));
+        assert!(!matches(r#""page""#, "TopTest#test_2024_page"));
+        assert!(matches("\"party 🎉\"", "TopTest#test_party_🎉"));
+        assert!(!matches("\"party 🎉\"", "TopTest#test_party_🚀"));
+    }
+
+    #[test]
+    fn an_interpolated_value_matches_whatever_it_is_at_run_time() {
+        let adds = r##""adds #{n} items""##;
+        assert_eq!(pattern(adds), r"^TopTest#test_(?:adds_(?:[\s\S]*_)?items|0\d{3}_adds\x20[\s\S]*\x20items)$");
+        for name in ["test_adds_3_items", "test_0002_adds 3 items", "test_adds_items"] {
+            assert!(matches(adds, &format!("TopTest#{name}")), "{name}");
+        }
+        for name in ["TopTest#test_drops_3_items", "OtherTest#test_adds_3_items", "TopTest#test_adds_subitems"] {
+            assert!(!matches(adds, name), "{name}");
+        }
+        assert!(matches(r##""#{a} #{b}#{c} adds""##, "TopTest#test_1_23_adds"));
+        assert!(matches(r##""in #{h["a"]}: ok""##, "TopTest#test_in_b:_ok"));
+        // Only double quotes interpolate.
+        assert!(!matches("'adds #{n} items'", "TopTest#test_adds_3_items"));
+        assert!(matches("'adds #{n} items'", "TopTest#test_adds_#{n}_items"));
+        // Several values in a row are one wildcard.
+        assert_eq!(pattern(r##""#{a} #{b} #{c} #{d}#{e} ok""##), r"^TopTest#test_(?:[\s\S]*_ok|0\d{3}_[\s\S]*\x20ok)$");
+    }
+
+    #[test]
+    fn a_name_only_known_at_run_time_and_other_code() {
+        for name in [r##""#{name}""##, r##""#{a} #{b}""##, r##""adds #{list.map { |x| x }}""##] {
+            assert!(matches!(rails_test(&format!("  test {name} do")), Some(Declared::Unnamed)), "{name}");
+        }
+        for line in ["  test = \"x\"", "  tests \"x\" do", "  test name do", "  test \"open", "  # test \"x\" do"] {
+            assert!(rails_test(line).is_none(), "{line}");
+        }
+        assert!(matches(r##""item #1""##, "TopTest#test_item_#1"));
+    }
+}

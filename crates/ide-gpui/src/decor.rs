@@ -600,7 +600,8 @@ fn show_targets(marks: &Marks, path: &std::path::Path, rel: &str, run: Option<&c
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
     let rel = view.rel_path().to_string_lossy().into_owned();
     if !targets::is_native(&view.path) && !targets::is_gleam(&view.path) {
-        let buffer = (rel.ends_with(".py") || rel.ends_with(".kt")).then(|| view.state.read(cx).text().to_string());
+        let buffer =
+            [".py", ".kt", ".rb"].iter().any(|e| rel.ends_with(e)).then(|| view.state.read(cx).text().to_string());
         return targets::config_in(target, &view.path, &rel, buffer.as_deref());
     }
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
@@ -609,10 +610,11 @@ pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Opt
     }
     let text = view.state.read(cx).text();
     let row = row as usize;
-    // A test's declaration may be wrapped.
-    let last = (row + 40).min(text.lines_len().saturating_sub(1));
-    let source = text.slice(text.line_start_offset(row)..text.line_end_offset(last)).to_string();
-    targets::native_config(target, &view.path, &rel, &source, run.read(cx).configs()).or_else(|| {
+    /// Lines a wrapped test declaration may take.
+    const DECLARATION: usize = 8;
+    let last = (row + DECLARATION).min(text.lines_len().saturating_sub(1));
+    let line = text.slice(text.line_start_offset(row)..text.line_end_offset(last)).to_string();
+    targets::native_config(target, &view.path, &rel, &line, run.read(cx).configs()).or_else(|| {
         (target.kind == targets::Kind::Main).then(|| targets::single_file_config(&view.path, &rel)).flatten()
     })
 }
@@ -630,6 +632,15 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
+    // A parameterized, typed or template C++ test takes the results of the tests it registers.
+    let registered: std::collections::HashMap<u32, (regex::Regex, usize)> = if targets::is_native(&view.path) {
+        crate::cpptests::declarations(&view.state.read(cx).text().to_string())
+            .iter()
+            .filter_map(|t| Some((t.line, (crate::cpptests::instances(t)?, t.path.len()))))
+            .collect()
+    } else {
+        Default::default()
+    };
     let states = marks
         .run
         .borrow()
@@ -641,7 +652,12 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
                     _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
                         run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
                     }
-                    _ => run.test_state_in(&t.path, python, cx),
+                    _ => match registered.get(&t.row) {
+                        Some((tests, depth)) => {
+                            run.test_state_of(|p| crate::cpptests::is_instance(p, tests, *depth), cx)
+                        }
+                        None => run.test_state_in(&t.path, python, cx),
+                    },
                 };
                 Some((m.row, state?))
             }

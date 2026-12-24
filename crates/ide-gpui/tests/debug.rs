@@ -984,6 +984,34 @@ fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn child_processes_are_picked_from_the_tab_of_their_launch(cx: &mut TestAppContext) {
+    use ide_core::DebugSessionId as Id;
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    for (id, name, parent) in [(7, "main", None), (8, "worker", Some(Id(7))), (9, "grandchild", Some(Id(8)))] {
+        let started = E::Started { name: name.into(), adapter: "js-debug".into(), parent };
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(Id(id), &started, cx)));
+    }
+    show_debug(&mut rig);
+    at(&mut rig, "dbg-session-7");
+    for child in ["dbg-session-8", "dbg-session-9"] {
+        assert!(rig.cx.debug_bounds(child).is_none(), "{child} is no tab");
+    }
+    let processes = at(&mut rig, "dbg-processes").center();
+    rig.cx.simulate_click(processes, Modifiers::default());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.run_until_parked();
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.active()), Some(Id(9)));
+    at(&mut rig, "dbg-session-7");
+    let main = at(&mut rig, "dbg-session-7").center();
+    rig.cx.simulate_click(main, Modifiers::default());
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.active()), Some(Id(7)));
+}
+
+#[gpui_kit::test]
 fn a_late_output_of_an_ended_session_does_not_bring_it_back(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
     let mut rig = rig(cx);
@@ -2173,7 +2201,7 @@ fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
     };
     std::fs::write(&script, body).unwrap();
     #[cfg(unix)]
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let mut config = config(&["run", "--target-dir", "target"]);
     config.extras.before_launch.push(ide_run::BeforeLaunchTask {
         kind: "command".into(),
@@ -2646,6 +2674,88 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
 }
 
+/// The program must not stop again at a watchpoint removed just before Resume, however slowly the adapter answers.
+#[gpui_kit::test]
+fn resume_waits_until_the_adapter_has_the_removed_watchpoint(cx: &mut TestAppContext) {
+    fn slow(command: &str, args: &serde_json::Value) -> serde_json::Value {
+        match command {
+            "initialize" => serde_json::json!({"supportsConfigurationDoneRequest": true,
+                "supportsDataBreakpoints": true, "supportsFunctionBreakpoints": true}),
+            "setFunctionBreakpoints" => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                serde_json::json!({"breakpoints": [{"verified": true}]})
+            }
+            "setDataBreakpoints" => serde_json::json!({"breakpoints":
+                args["breakpoints"].as_array().unwrap().iter().map(|_| serde_json::json!({"verified": true}))
+                    .collect::<Vec<_>>()}),
+            _ => order_frame(command, args),
+        }
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    let bps = breakpoints(&mut rig);
+    let asked = common::dap::scripted(&mut rig, slow);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    bps.update(&mut rig.cx, |b, cx| {
+        b.add_function("main", cx);
+        b.add_watchpoint("x/4".into(), "x".into(), "write", None, cx);
+    });
+    rig.until("the watchpoint", |cx| bps.read_with(cx, |b, _| b.watchpoints()[0].state.as_ref().is_some_and(|s| s.ok)));
+    asked.try_iter().for_each(drop);
+
+    bps.update(&mut rig.cx, |b, cx| b.remove_watchpoint(0, cx));
+    dbg.update(&mut rig.cx, |d, cx| d.resume(cx));
+    let mut told = Vec::new();
+    rig.until("the program to go on", |_| {
+        told.extend(asked.try_iter());
+        told.iter().any(|(command, _)| command == "continue")
+    });
+    let removed = told.iter().position(|(command, args)| {
+        command == "setDataBreakpoints" && args["breakpoints"].as_array().unwrap().is_empty()
+    });
+    let resumed = told.iter().position(|(command, _)| command == "continue");
+    assert!(removed.is_some() && removed < resumed, "{told:?}");
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
+#[gpui_kit::test]
+fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let files: &[(&str, &[u8])] =
+        &[("src/com/acme/OrderService.java", b"package com.acme;\n\nclass OrderService {}\n")];
+    let mut rig = common::rig_with(cx, files);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    common::dap::scripted(&mut rig, order_frame);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    dbg.update(&mut rig.cx, |d, cx| d.show_tab(ide_gpui::debug::DebugTab::Console, cx));
+    show_debug(&mut rig);
+    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
+    let output = E::Output { category: "stdout".into(), output: "INFO c.a.OrderService - saved\n".into() };
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(session, &output, cx)));
+    rig.until("the log", |cx| dbg.read_with(cx, |d, _| d.console_text().contains("OrderService")));
+    rig.cx.run_until_parked();
+    let row = dbg.read_with(&rig.cx, |d, _| d.console_text().lines().position(|l| l.contains("OrderService"))).unwrap();
+    let link = leak(format!("dbg-link-{row}-1"));
+    assert!(rig.cx.debug_bounds(link).is_none(), "nothing before the pointer is there");
+    let line = at(&mut rig, leak(format!("dbg-line-{row}"))).center();
+    rig.cx.simulate_mouse_move(line, None, Modifiers::default());
+    rig.until("the link", |cx| cx.debug_bounds(link).is_some());
+    let link = at(&mut rig, link).center();
+    rig.cx.simulate_click(link, Modifiers::default());
+    let ws = rig.ws.clone();
+    rig.until("the class", |cx| {
+        ws.read_with(cx, |w, cx| {
+            let active = w.editors().read(cx).active();
+            active.is_some_and(|v| v.read(cx).path.ends_with("src/com/acme/OrderService.java"))
+        })
+    });
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
 #[gpui_kit::test]
 fn clear_all_in_console_empties_the_debug_console(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
@@ -2875,4 +2985,100 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
     rig.cx.simulate_keystrokes("f3");
     rig.cx.run_until_parked();
     assert_eq!(marks(&rig), [None, None, None, None]);
+}
+
+static INLINE_SOURCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+fn inline_frame(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    match command {
+        "stackTrace" => {
+            let source = json!({"name": "main.rs", "path": INLINE_SOURCE.get().unwrap()});
+            json!({"stackFrames": [{"id": 12, "name": "main", "line": 3, "column": 1, "source": source}], "totalFrames": 1})
+        }
+        "evaluate" => {
+            json!({"result": format!("<{}>", args["expression"].as_str().unwrap()), "variablesReference": 0})
+        }
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = write_project(&rig);
+    INLINE_SOURCE.set(file.clone()).unwrap();
+    open(&mut rig, &file);
+    let dbg = debugger(&mut rig);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let hints = |cx: &gpui_kit::VisualTestContext| {
+        let state = view.read_with(cx, |v, _| v.state.clone());
+        state.read_with(cx, |s, _| {
+            let line = |at: usize| s.text().to_string()[..at].matches('\n').count();
+            s.inlay_hints().iter().map(|h| (line(h.offset), h.label.to_string())).collect::<Vec<_>>()
+        })
+    };
+    let asked = common::dap::scripted(&mut rig, inline_frame);
+    rig.until("the variables", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    show_debug(&mut rig);
+
+    // The word at the caret, on the caret's line.
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let at = ide_core::Pos::new(4, 9);
+            v.select_range(ide_core::Range { start: at, end: at }, cx);
+            v.state.update(cx, |s, cx| s.focus(window, cx));
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::debug::AddInlineWatch);
+    rig.until("its value", |cx| hints(cx).iter().any(|(l, t)| *l == 4 && t.ends_with("total: <total>")));
+
+    // A value of Variables goes to the execution line; the other watch is not evaluated again.
+    while asked.try_recv().is_ok() {}
+    dbg.update(&mut rig.cx, |d, cx| {
+        let path = row(d, "order").unwrap().path;
+        d.open_menu(point(px(300.), px(300.)), ide_gpui::debug::DbgMenu::Variable(path), cx);
+    });
+    rig.cx.run_until_parked();
+    let add = at(&mut rig, "dbg-menu-32").center();
+    rig.cx.simulate_click(add, Modifiers::default());
+    rig.until("the second value", |cx| {
+        hints(cx).iter().any(|(l, t)| *l == 2 && t.ends_with("this.order: <this.order>"))
+    });
+    let evaluated: Vec<_> = asked.try_iter().filter(|(c, _)| c == "evaluate").collect();
+    assert_eq!(evaluated.len(), 1, "{evaluated:?}");
+
+    // They follow an edit above them and are kept for the project.
+    rig.cx.update(|window, cx| {
+        view.update(cx, |v, cx| {
+            let start = ide_core::Pos::new(0, 0);
+            v.select_range(ide_core::Range { start, end: start }, cx);
+            v.state.update(cx, |s, cx| s.insert("// one\n", window, cx));
+        })
+    });
+    rig.cx.run_until_parked();
+    let rows = |rig: &Rig| {
+        let rows = dbg.read_with(&rig.cx, |d, cx| d.inline_rows(cx));
+        rows.into_iter().map(|(w, v)| (w.line, w.expression, v)).collect::<Vec<_>>()
+    };
+    let total = |line| (line, "total".to_owned(), "<total>".to_owned());
+    assert_eq!(rows(&rig), [total(5), (3, "this.order".into(), "<this.order>".into())]);
+    let saved = std::fs::read_to_string(
+        rig.ws.read_with(&rig.cx, |w, _| w.backend().clone()).project_store().join("inline-watches.json"),
+    )
+    .unwrap();
+    assert!(saved.contains("this.order"), "{saved}");
+
+    // The cross of a row removes its watch, also from the editor.
+    let remove = at(&mut rig, "dbg-remove-inline-1").center();
+    rig.cx.simulate_click(remove, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(rows(&rig), [total(5)]);
+    assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("this.order")));
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+    assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("total: <")));
 }

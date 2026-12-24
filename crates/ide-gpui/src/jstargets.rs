@@ -140,6 +140,53 @@ fn after_type_arguments(text: &str, open: usize) -> Option<usize> {
     }
 }
 
+/// The character that the escape after a `\` in a JavaScript string stands for. Half of a surrogate pair is U+FFFD, as
+/// the runners print it.
+fn escaped(chars: &mut std::str::Chars) -> Option<char> {
+    fn unit(chars: &mut std::str::Chars, digits: usize) -> Option<u32> {
+        let hex = chars.as_str().get(..digits)?;
+        let value = hex.chars().all(|c| c.is_ascii_hexdigit()).then(|| u32::from_str_radix(hex, 16).ok())??;
+        chars.nth(digits - 1);
+        Some(value)
+    }
+    const LOST: char = char::REPLACEMENT_CHARACTER;
+    Some(match chars.next()? {
+        '0' => '\0',
+        'b' => '\u{8}',
+        'f' => '\u{c}',
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'v' => '\u{b}',
+        'x' => unit(chars, 2).and_then(char::from_u32).unwrap_or('x'),
+        'u' => {
+            let rest = chars.as_str();
+            let braced = rest.strip_prefix('{').and_then(|r| r.split_once('}'));
+            if let Some((hex, after)) = braced {
+                let code = u32::from_str_radix(hex, 16).ok().filter(|c| *c <= 0x10_ffff);
+                let Some(code) = code else { return Some('u') };
+                *chars = after.chars();
+                return Some(char::from_u32(code).unwrap_or(LOST));
+            }
+            let Some(high) = unit(chars, 4) else { return Some('u') };
+            let mut pair = chars.clone();
+            let low = (0xd800..0xdc00)
+                .contains(&high)
+                .then(|| (pair.next() == Some('\\') && pair.next() == Some('u')).then(|| unit(&mut pair, 4)))
+                .flatten()
+                .flatten();
+            match low.filter(|low| (0xdc00..0xe000).contains(low)) {
+                Some(low) => {
+                    *chars = pair;
+                    char::from_u32(0x1_0000 + ((high - 0xd800) << 10) + (low - 0xdc00)).unwrap_or(LOST)
+                }
+                None => char::from_u32(high).unwrap_or(LOST),
+            }
+        }
+        c => c,
+    })
+}
+
 /// The string literal at `start`, on one line: its text without escapes and the offset after it.
 fn title_literal(text: &str, start: usize) -> Option<(String, usize)> {
     at(text, start).filter(|c| matches!(c, '\'' | '"' | '`'))?;
@@ -147,7 +194,7 @@ fn title_literal(text: &str, start: usize) -> Option<(String, usize)> {
     let mut name = String::new();
     let mut chars = text[start + 1..end - 1].chars();
     while let Some(c) = chars.next() {
-        name.extend(if c == '\\' { chars.next() } else { Some(c) });
+        name.push(if c == '\\' { escaped(&mut chars)? } else { c });
     }
     Some((name, end))
 }
@@ -316,5 +363,16 @@ mod tests {
         assert_eq!(pick("it.each([1, 2\nit('next', () => {});"), [(1, Kind::Test, "next".into())]);
         let nested = format!("it.each({}", "`${".repeat(50_000));
         assert_eq!(pick(&nested), [], "deep nesting ends the scan of the call");
+    }
+
+    #[test]
+    fn escapes_in_a_title_are_read() {
+        let title = |literal: &str| pick(&format!("it({literal}, () => {{}})")).into_iter().next().map(|t| t.2);
+        assert_eq!(title(r#""a\tb\n""#).as_deref(), Some("a\tb\n"));
+        assert_eq!(title(r"'it\'s \u00e9 \xe9 \u{1F600} \ud83d\ude00'").as_deref(), Some("it's é é 😀 😀"));
+        assert_eq!(title(r"'half \ud83d'").as_deref(), Some("half \u{fffd}"));
+        assert_eq!(title(r"'\d \q'").as_deref(), Some("d q"));
+        let target = Target { row: 0, kind: Kind::Test, name: String::new(), path: vec!["a\tb".into()] };
+        assert_eq!(crate::targets::js_name_pattern(&target, " "), r"^a\x09b$");
     }
 }

@@ -25,6 +25,8 @@ pub enum Kind {
     Script,
     /// A Makefile rule; `name` holds its goals, separated by spaces when the rule has several.
     Make,
+    /// The first block of a Terraform or OpenTofu file; `name` is the command to run in its folder.
+    Terraform,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -895,87 +897,6 @@ pub fn kotest_filter(names: &[String]) -> String {
     names.fold(format!("{}( -- *)?", escape(last)), |inner, n| format!("{}( -- {inner})?", escape(n)))
 }
 
-/// xUnit, NUnit and MSTest methods with their class, named as the runtime names it (`Name.Space.Outer+Inner`).
-fn csharp(text: &str) -> Vec<Target> {
-    macro_rules! re {
-        ($name:ident, $re:expr) => {
-            static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
-        };
-    }
-    re!(MASKED, r#"/\*[\s\S]*?\*/|//[^\n]*|@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"#);
-    // `new[] { 1, 2 }` in an attribute: its brackets and braces are not the attribute's or a block's.
-    re!(ARRAY, r"\bnew\b[^;{}()\[\]]*\[[^;{}\[\]]*\]\s*\{[^{}]*\}");
-    // The last group of a method is the start of its body, which is read again as a block.
-    re!(
-        TOKEN,
-        r"\bnamespace\s+([\w.]+)\s*([;{])|\b(?:class|record|struct)\s+(\w+)[^;{}]*\{|\[([^\]]*)\]|\b(\w+)(?:\s*<[\w\s,]*>)?\s*\([^;{}]*\)\s*(?:where\s+\w+\s*:[^;{}=]*)?(\{|=>)|[{};]"
-    );
-    re!(
-        ATTRIBUTE,
-        r"(?:^|[.,\s])(?:Fact|Theory|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|UnityTest)(?:Attribute)?\b"
-    );
-    let blank = |m: &regex::Captures| -> String {
-        m[0].chars().map(|c| if matches!(c, '\r' | '\n') { c } else { ' ' }).collect()
-    };
-    let code = MASKED.replace_all(text, blank);
-    let code = ARRAY.replace_all(&code, blank);
-    // Open namespaces and classes: (name, depth of the body, row, whether it is a class).
-    let mut scopes: Vec<(String, i32, u32, bool)> = Vec::new();
-    let (mut out, mut file_namespace) = (Vec::<Target>::new(), String::new());
-    let (mut depth, mut row, mut counted, mut test, mut from) = (0, 0u32, 0, false, 0);
-    while let Some(m) = TOKEN.captures_at(&code, from) {
-        let whole = m.get(0).unwrap();
-        from = m.get(6).map_or(whole.end(), |body| body.start());
-        row += code[counted..whole.start()].matches('\n').count() as u32;
-        counted = whole.start();
-        if let Some(name) = m.get(1) {
-            if &m[2] == ";" {
-                file_namespace = name.as_str().to_owned();
-            } else {
-                depth += 1;
-                scopes.push((name.as_str().to_owned(), depth, row, false));
-            }
-        } else if let Some(name) = m.get(3) {
-            depth += 1;
-            scopes.push((name.as_str().to_owned(), depth, row, true));
-            test = false;
-        } else if let Some(attributes) = m.get(4) {
-            test |= ATTRIBUTE.is_match(attributes.as_str());
-        } else if let Some(method) = m.get(5) {
-            if let Some(owner) = scopes.iter().rfind(|s| s.3).filter(|_| test) {
-                let names = |class: bool, separator: &str| {
-                    scopes.iter().filter(|s| s.3 == class).map(|s| s.0.as_str()).collect::<Vec<_>>().join(separator)
-                };
-                let parts = [file_namespace.clone(), names(false, "."), names(true, "+")];
-                let class = parts.into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(".");
-                if !out.iter().any(|t| t.kind == Kind::Suite && t.path[0] == class) {
-                    out.push(Target {
-                        row: owner.2,
-                        kind: Kind::Suite,
-                        name: owner.0.clone(),
-                        path: vec![class.clone()],
-                    });
-                }
-                let name = method.as_str().to_owned();
-                out.push(Target { row, kind: Kind::Test, name: name.clone(), path: vec![class, name] });
-            }
-            test = false;
-        } else {
-            match whole.as_str() {
-                "{" => depth += 1,
-                "}" => {
-                    depth -= 1;
-                    scopes.retain(|s| s.1 <= depth);
-                    test = false;
-                }
-                _ => test = false,
-            }
-        }
-    }
-    out.sort_by_key(|t| t.row);
-    out
-}
-
 fn cpp(text: &str) -> Vec<Target> {
     let mut out: Vec<Target> = text
         .lines()
@@ -1035,20 +956,14 @@ pub fn native_owner<'a>(kind: Kind, file: &Path, configs: &'a [RunConfig]) -> Op
 }
 
 /// The configuration that runs a C / C++ target (web: `cppTestProduction`): the CMake target, for a test with its
-/// framework's filter for the declaration `source` starts with.
-pub fn native_config(
-    target: &Target,
-    file: &Path,
-    rel: &str,
-    source: &str,
-    configs: &[RunConfig],
-) -> Option<RunConfig> {
+/// framework's filter for the declaration that `line` starts with (its arguments may be wrapped into the next lines).
+pub fn native_config(target: &Target, file: &Path, rel: &str, line: &str, configs: &[RunConfig]) -> Option<RunConfig> {
     let owner = native_owner(target.kind, file, configs)?;
     if target.kind != Kind::Test {
         return Some(owner.clone());
     }
     let framework = crate::cpptests::CppFramework::from_runner(owner.extras.test_runner.as_deref()?)?;
-    let test = crate::cpptests::declarations(source).into_iter().next().filter(|d| d.line == 0)?;
+    let test = crate::cpptests::declarations(line).into_iter().next().filter(|t| t.line == 0)?;
     let mut config = owner.clone();
     config.id = format!("context:target:{}:{rel}:{}", owner.id, test.path.join("/"));
     config.name = target.name.clone();
@@ -1238,6 +1153,7 @@ pub fn has_language(path: &Path) -> bool {
         || is_native(path)
         || is_gleam(path)
         || crate::compose::is_yaml(path)
+        || crate::terraform::is_terraform(&name)
     {
         return true;
     }
@@ -1360,6 +1276,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
     if crate::compose::is_yaml(Path::new(rel)) {
         return compose(rel, text);
     }
+    if crate::terraform::is_terraform(rel) {
+        return crate::terraform::targets(text);
+    }
     match Path::new(rel).extension().and_then(|e| e.to_str()) {
         Some("rs") => rust(text, rel, false),
         Some("go") => go(text, rel),
@@ -1398,7 +1317,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             std::iter::once(main).chain(jvm(text, true).into_iter().filter(|t| t.kind != Kind::Main)).collect()
         }
         Some("kt") => jvm(text, true),
-        Some("cs") => csharp(text),
+        Some("cs") => crate::csharptargets::targets(text),
         Some("http" | "rest") => http(text),
         Some("gleam") => gleam(text, rel),
         Some("swift") => crate::swift::targets(text, rel),
@@ -1426,7 +1345,7 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::Http | Kind::Script | Kind::Make => format!("Run '{}'", t.name),
+        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Terraform => format!("Run '{}'", t.name),
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
@@ -1831,6 +1750,15 @@ pub fn js_name_pattern(target: &Target, separator: &str) -> String {
     let names = target.path.iter().map(|name| crate::testtree::escape_regex(name));
     let names = names.map(|name| PLACEHOLDER.replace_all(&name, ".*").into_owned());
     let pattern = names.collect::<Vec<_>>().join(separator);
+    // A NUL can't be passed in an argument, nor a line break to npm's `.cmd` script on Windows.
+    let pattern = pattern.chars().fold(String::new(), |mut out, c| {
+        if c.is_control() {
+            out.push_str(&format!("\\x{:02x}", c as u32))
+        } else {
+            out.push(c)
+        }
+        out
+    });
     if target.kind == Kind::Suite { format!("^{pattern}") } else { format!("^{pattern}$") }
 }
 
@@ -1947,7 +1875,7 @@ fn npm_script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
 /// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make)
+    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make | Kind::Terraform)
 }
 
 /// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
@@ -2317,6 +2245,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Make {
         return crate::makefile::config(target.name.split(' ').next()?, file, rel);
     }
+    if target.kind == Kind::Terraform {
+        return crate::terraform::config(target, file, rel);
+    }
     if target.kind == Kind::Compose {
         return crate::compose::config(file, rel, Some(target.name.as_str()).filter(|n| !n.is_empty()));
     }
@@ -2351,7 +2282,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http | Kind::Compose | Kind::Script | Kind::Make => return None,
+                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Terraform => return None,
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {
@@ -2620,12 +2551,10 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_version_probe_uses_the_project_node_before_path() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().unwrap();
         let node = dir.path().join("node");
         std::fs::write(&node, "#!/bin/sh\ntest \"$1\" = --version && echo v22.17.1\n").unwrap();
-        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ide_core::script::make_executable(&node);
         let version = ask_node_version(dir.path(), Some(&node)).unwrap().unwrap();
         assert_eq!(version, "v22.17.1");
         assert_eq!(node_type_stripping(&version), Some(TsRuntime::NodeFlag));
@@ -2755,15 +2684,13 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_script_built_before_the_node_version_was_known_is_rebuilt_once_it_is() {
-        use std::os::unix::fs::PermissionsExt as _;
-
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("src")).unwrap();
         let file = dir.path().join("src/a.ts");
         std::fs::write(&file, "").unwrap();
         let node = dir.path().join("node");
         std::fs::write(&node, "#!/bin/sh\ntest \"$1\" = --version && echo v22.17.1\n").unwrap();
-        std::fs::set_permissions(&node, std::fs::Permissions::from_mode(0o700)).unwrap();
+        ide_core::script::make_executable(&node);
         let early = config(&script("src/a.ts").unwrap(), &file, "src/a.ts").unwrap();
         assert!(awaits_node_version(&early));
         // The warm-up answers after the configuration was built, before it starts.
