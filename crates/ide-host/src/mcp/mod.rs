@@ -12,6 +12,7 @@ pub(crate) mod run;
 mod vcs;
 pub use background::{BackgroundProjects, McpBackgroundHold, McpBackgroundProject};
 pub use requests::Requests;
+pub use run::phpunit_tests;
 mod files;
 mod http;
 mod language;

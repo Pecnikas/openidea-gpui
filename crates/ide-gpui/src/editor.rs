@@ -534,6 +534,10 @@ impl DocView {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
+        if provider.is_some() && crate::services::image::PullIntention::applies(&info.path) {
+            let pull = crate::services::image::PullIntention { path: info.path.to_path_buf() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(pull)));
+        }
         if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
             let intentions = crate::intentions::Intentions {
                 backend: backend.clone(),
@@ -4975,6 +4979,8 @@ type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 pub enum AreaEvent {
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
+    /// A CSV or TSV file too large to edit: it opens as a read-only table.
+    LargeTable(PathBuf),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -6344,6 +6350,13 @@ impl EditorArea {
                 self.restored_one(&path, None, cx);
             }
             cx.emit(AreaEvent::Assembly(path));
+            return;
+        }
+        if (activate || restore) && crate::csvpreview::opens(&path) {
+            if restore {
+                self.restored_one(&path, None, cx);
+            }
+            cx.emit(AreaEvent::LargeTable(path));
             return;
         }
         if activate {

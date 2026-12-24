@@ -204,8 +204,8 @@ async fn debug_and_run_see_the_same_values_from_dotenv_yaml_and_json() {
     debug.extend(config.env.clone());
     let mut run = ide_run::resolved_env(&root, &config).unwrap();
     // A run adds these for Python; they are not part of the files.
-    for (name, value) in [("PYTHONUNBUFFERED", "1"), ("PYCHARM_HOSTED", "1")] {
-        assert_eq!(run.remove(name).as_deref(), Some(value), "{name}");
+    for (name, value) in ide_run::PYTHON_ENV {
+        assert_eq!(run.remove(name).as_deref(), Some(value));
     }
     assert_eq!(debug, run);
     let get = |k: &str| debug.get(k).map(String::as_str);

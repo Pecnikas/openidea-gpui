@@ -537,7 +537,11 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
         (Vec::new(), Vec::new(), Vec::<String>::new(), Vec::new());
     let mut i = 0;
     while i < rest.len() {
-        let a = &rest[i];
+        // Go takes a flag with one dash or two.
+        let a = &match rest[i].strip_prefix("--") {
+            Some(name) if !name.is_empty() => format!("-{name}"),
+            _ => rest[i].clone(),
+        };
         i += 1;
         if a == "--" || (test && a == "-args") {
             program_args = rest[i..].to_vec();
@@ -1555,6 +1559,12 @@ mod tests {
         let f = launch_config(&file, "/p").unwrap();
         assert_eq!((&extra(&f)["mode"], &extra(&f)["__goTargets"]), (&json!("test"), &json!(["calc/calc_test.go"])));
         assert_eq!(f.args, ["-test.run", "^TestA$"]);
+
+        let dashes =
+            rc("go", "go", &["test", "--race", "--run", "^TestA$", "./calc", "--args", "--port"], Some("delve"));
+        let d = launch(&dashes);
+        assert_eq!((&extra(&d)["__goToolArgs"], &extra(&d)["__goTargets"]), (&json!(["-race"]), &json!(["./calc"])));
+        assert_eq!(d.args, ["-test.run", "^TestA$", "--port"]);
     }
 
     #[test]

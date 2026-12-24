@@ -307,6 +307,8 @@ pub struct Saved {
     pub console: Vec<String>,
     /// Exception filter choices, `adapter:filter` to enabled.
     pub exceptions: BTreeMap<String, bool>,
+    /// Fields pinned to the top of the objects of a type, by that type.
+    pub pinned_fields: BTreeMap<String, std::collections::BTreeSet<String>>,
 }
 
 impl Saved {
