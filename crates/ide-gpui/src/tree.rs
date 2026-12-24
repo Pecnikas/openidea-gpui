@@ -152,7 +152,7 @@ pub mod cmd {
     pub const NEW_PY_PACKAGE: usize = 101;
     pub const NEW_CRATE: usize = 102;
     pub const GO_PLAYGROUND: usize = 103;
-    pub const NEW_BUNDLE: usize = 104;
+    pub const NEW_BUNDLE: usize = 107;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
