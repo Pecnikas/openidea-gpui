@@ -11166,3 +11166,76 @@ async fn acp_client_approval_returns_when_model_stops_offering_native_bypass() {
     );
     mgr.shutdown();
 }
+
+/// Marking a task read updates listeners immediately without synchronously cloning or
+/// rewriting the task file, coalesces rapid ones, and still persists within `SAVE_DELAY`.
+#[tokio::test(flavor = "multi_thread")]
+async fn mark_read_defers_and_coalesces_persistence() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let _down = ShutDown(&mgr);
+    let task = idle_task(&mgr, "unread coalesce").await;
+    let handle = mgr.task(&task.id).unwrap();
+    let path = task_file(tmp.path(), &task.id);
+    handle.state.lock().task.unread = true;
+    handle.persist();
+    let before_saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(before_saved["task"]["unread"], json!(true));
+
+    let events = Arc::new(Mutex::new(Vec::<bool>::new()));
+    let seen = events.clone();
+    let id = task.id.clone();
+    mgr.subscribe_as(
+        "unread-watcher",
+        Arc::new(move |ev| {
+            if let AgentEvent::Task { task: t } = ev
+                && t.id == id
+            {
+                seen.lock().push(t.unread);
+            }
+        }),
+    );
+
+    let writes = saves(&path);
+    let copies = task_file_copies(&task.id);
+
+    mgr.mark_read(&task.id).unwrap();
+    handle.state.lock().task.unread = true;
+    mgr.mark_read(&task.id).unwrap();
+
+    assert_eq!(*events.lock(), vec![false, false]);
+    assert_eq!(saves(&path), writes, "mark_read must not write the task file synchronously");
+    assert_eq!(task_file_copies(&task.id), copies, "mark_read must not clone the task file synchronously");
+
+    let deadline = std::time::Instant::now() + SAVE_DELAY * 8;
+    loop {
+        if saves(&path) > writes {
+            break;
+        }
+        assert!(std::time::Instant::now() < deadline, "deferred unread save did not flush");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(saves(&path), writes + 1, "rapid reads should coalesce into one write");
+    let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(!saved["task"]["unread"].as_bool().unwrap_or(false));
+}
+
+/// An immediate shutdown right after `mark_read` still flushes the cleared unread flag to disk.
+#[tokio::test(flavor = "multi_thread")]
+async fn mark_read_flushes_on_immediate_shutdown() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let task = idle_task(&mgr, "unread shutdown").await;
+    let handle = mgr.task(&task.id).unwrap();
+    handle.state.lock().task.unread = true;
+    handle.persist();
+
+    mgr.mark_read(&task.id).unwrap();
+    mgr.shutdown();
+
+    let reopened = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let _down = ShutDown(&reopened);
+    let tasks = reopened.subscribe_as("", Arc::new(|_| {}));
+    let restored = tasks.iter().find(|t| t.id == task.id).unwrap();
+    assert!(!restored.unread);
+}

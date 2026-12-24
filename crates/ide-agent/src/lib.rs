@@ -3154,7 +3154,7 @@ impl AgentManager {
             std::mem::replace(&mut s.task.unread, false)
         };
         if changed {
-            task.persist();
+            task.persist_soon_for_epoch(self.shared.shutdown_epoch());
             task.emit_task();
         }
         Ok(())
