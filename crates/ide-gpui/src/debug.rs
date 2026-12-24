@@ -471,6 +471,8 @@ pub struct Debugger {
     attach_history: Vec<String>,
     /// The Goroutines tab's filter text and Show user code only.
     goroutine_filter: (String, bool),
+    /// The Thread Dump tab's filter text and Merge identical stack traces.
+    dump_filter: (String, bool),
     _events: Subscription,
 }
 
@@ -672,6 +674,7 @@ impl Debugger {
             shown_tab: DebugTab::Threads,
             attach_history: Vec::new(),
             goroutine_filter: (String::new(), false),
+            dump_filter: (String::new(), false),
             _events: events,
         }
     }
@@ -3674,6 +3677,7 @@ pub struct DebugPanel {
     /// The Memory tab's address field.
     memory_field: Entity<InputState>,
     goroutine_query: Entity<InputState>,
+    dump_query: Entity<InputState>,
     show_all: bool,
     threads_open: bool,
     editing: Option<(usize, Entity<InputState>)>,
@@ -3706,6 +3710,7 @@ impl DebugPanel {
         let memory_field =
             cx.new(|cx| InputState::new(window, cx).placeholder("Address or expression, such as 0x7ffd5a10 or bytes"));
         let goroutine_query = cx.new(|cx| InputState::new(window, cx).placeholder("Filter goroutines"));
+        let dump_query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Filter threads")));
         let memory_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter classes"));
         let snapshot_filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter snapshot classes"));
         let subscriptions = vec![
@@ -3717,6 +3722,12 @@ impl DebugPanel {
             cx.subscribe(&memory_filter, |_, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     cx.notify();
+                }
+            }),
+            cx.subscribe(&dump_query, |this, input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    let text = input.read(cx).value().to_string();
+                    this.debugger.update(cx, |d, cx| d.set_dump_filter(text, cx));
                 }
             }),
             cx.subscribe(&goroutine_query, |this, input, event: &InputEvent, cx| {
@@ -3765,6 +3776,7 @@ impl DebugPanel {
             console_eval,
             memory_field,
             goroutine_query,
+            dump_query,
             show_all: false,
             threads_open: false,
             editing: None,
