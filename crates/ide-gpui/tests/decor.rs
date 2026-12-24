@@ -318,6 +318,12 @@ fn the_run_menu_is_drawn_inside_the_window_above_the_panels_and_escape_closes_it
     assert!(view.read_with(&rig.cx, |v, _| v.decor.run_menu.is_some()));
     let menu = rig.cx.debug_bounds("run-menu").expect("the menu");
     assert!(menu.bottom() <= window.height && menu.top() >= px(0.), "{menu:?} inside {window:?}");
+    rig.cx.simulate_mouse_up(point(icons - px(6.), rb.center().y), MouseButton::Left, Modifiers::none());
+    rig.cx.run_until_parked();
+    let text = state.read_with(&rig.cx, |s, _| s.text().to_string());
+    rig.cx.simulate_keystrokes("enter down x backspace");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), text, "the keys go to the menu");
+    assert!(view.read_with(&rig.cx, |v, _| v.decor.run_menu.is_some()), "releasing the button keeps the menu");
     rig.cx.simulate_keystrokes("escape");
     assert!(view.read_with(&rig.cx, |v, _| v.decor.run_menu.is_none()), "Escape closes the menu");
 

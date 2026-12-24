@@ -1496,7 +1496,7 @@ impl Git {
 
     /// Local History > Put Label: a named point in the history of every file.
     pub fn put_label(&self, label: String, cx: &App) -> Task<IdeResult<()>> {
-        self.backend.call(cx, move |host, w| async move { ops::history::history_put_label(&host, &w, label) })
+        self.backend.call(cx, move |host, w| async move { ops::history::history_put_label(&host, &w, label).await })
     }
 
     /// The text of `path` before and after commit `id` (`old` is the earlier path of a rename).

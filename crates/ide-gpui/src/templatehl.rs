@@ -1,6 +1,7 @@
 //! Highlighting for languages without a grammar of their own: templates whose tags stand in HTML (Twig, Blade) or
-//! in plain text (T4), Unity's shaders and Unity's YAML assets. Like Helm templates, a language's constructs are
-//! blanked out before the text around them is parsed, and coloured on their own. The formats `linehl` reads line by line are registered here too.
+//! in plain text (T4), Unity's shaders and YAML assets, and HTTP request files. Like Helm templates, a language's constructs are
+//! blanked out before the text around them is parsed, and coloured on their own. The formats `linehl` reads line by line
+//! are registered here too.
 
 use crate::helm::{Split, Token, ident_len, layered_factory, string_end};
 use gpui_kit::component::input::InputHighlighterFactory;
@@ -22,6 +23,7 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "textproto" => ("textproto", "text", crate::linehl::textproto),
         "asciidoc" => ("asciidoc", "text", crate::linehl::asciidoc),
         "gherkin" => ("gherkin", "text", crate::linehl::gherkin),
+        "http" => ("http", "text", http),
         _ => return None,
     };
     Some(layered_factory(language, base, split))
@@ -35,6 +37,8 @@ struct Code {
     line_comments: &'static [&'static str],
     /// `#if` and `#include` lines.
     directives: bool,
+    /// `` `text` `` over several lines.
+    backticks: bool,
 }
 
 struct Lexer<'a> {
@@ -141,6 +145,7 @@ impl<'a> Lexer<'a> {
                         (i + 1, "")
                     }
                     b'"' | b'\'' => (string_end(bytes, i), "string"),
+                    b'`' if code.backticks => (string_end(bytes, i), "string"),
                     b'0'..=b'9' => {
                         let len = rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_'));
                         (i + len.count(), "number")
@@ -259,6 +264,7 @@ const PHP: Code = Code {
     constant: |w| ["true", "false", "null", "self", "parent"].iter().any(|k| k.eq_ignore_ascii_case(w)),
     line_comments: &["//", "#"],
     directives: false,
+    backticks: false,
 };
 
 fn twig_keyword(word: &str) -> bool {
@@ -316,6 +322,7 @@ const TWIG: Code = Code {
     constant: |w| matches!(w, "true" | "false" | "null" | "none" | "_self" | "_context" | "_charset" | "loop"),
     line_comments: &[],
     directives: false,
+    backticks: false,
 };
 
 const CSHARP: Code = Code {
@@ -399,6 +406,7 @@ const CSHARP: Code = Code {
     constant: |w| matches!(w, "true" | "false" | "null"),
     line_comments: &["//"],
     directives: false,
+    backticks: false,
 };
 
 const HLSL: Code = Code {
@@ -472,6 +480,7 @@ const HLSL: Code = Code {
     },
     line_comments: &["//"],
     directives: true,
+    backticks: false,
 };
 
 /// `float`, `float3`, `float4x4`, ... and the buffer, texture and sampler types.
@@ -576,6 +585,7 @@ const SHADERLAB: Code = Code {
     },
     line_comments: &["//"],
     directives: true,
+    backticks: false,
 };
 
 fn twig(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
@@ -828,6 +838,241 @@ fn unity_yaml(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
     lexer.finish()
 }
 
+const JAVASCRIPT: Code = Code {
+    keyword: |w| {
+        const WORDS: &[&str] = &[
+            "async",
+            "await",
+            "break",
+            "case",
+            "catch",
+            "class",
+            "const",
+            "continue",
+            "default",
+            "delete",
+            "do",
+            "else",
+            "extends",
+            "finally",
+            "for",
+            "function",
+            "if",
+            "in",
+            "instanceof",
+            "let",
+            "new",
+            "of",
+            "return",
+            "static",
+            "super",
+            "switch",
+            "this",
+            "throw",
+            "try",
+            "typeof",
+            "var",
+            "void",
+            "while",
+            "yield",
+        ];
+        WORDS.contains(&w)
+    },
+    ty: none,
+    constant: |w| matches!(w, "true" | "false" | "null" | "undefined" | "NaN" | "Infinity"),
+    line_comments: &["//"],
+    directives: false,
+    backticks: true,
+};
+
+/// Where the inline script that `line` opens starts (after `< {%` or `> {%`), and which of the two it is.
+pub(crate) fn script_open(line: &str) -> Option<(usize, char)> {
+    let rest = line.trim_start();
+    let kind = rest.chars().next().filter(|c| matches!(c, '<' | '>'))?;
+    let after = &rest[1..];
+    let code = after.trim_start().strip_prefix("{%")?;
+    after.starts_with(char::is_whitespace).then(|| (line.len() - code.len(), kind))
+}
+
+/// `METHOD` of a request line: a standard one, or an extension method before an address.
+pub(crate) fn request_method(line: &str) -> Option<&str> {
+    let (method, target) = line.split_once(char::is_whitespace)?;
+    let mut bytes = method.bytes();
+    let custom = bytes.next().is_some_and(|b| b.is_ascii_uppercase())
+        && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'));
+    let standard = ide_http::parse::METHODS.contains(&method) && !target.trim().is_empty();
+    (standard || custom && address(target.trim_start())).then_some(method)
+}
+
+/// Whether an address without a method starts here.
+pub(crate) fn address(text: &str) -> bool {
+    ["http://", "https://", "{{"].iter().any(|p| text.starts_with(p))
+        || text.starts_with('/') && !text.starts_with("//")
+}
+
+#[derive(PartialEq)]
+enum Part {
+    Preamble,
+    Headers,
+    Body,
+}
+
+impl Lexer<'_> {
+    /// `range` as `name`, its `{{variables}}` apart.
+    fn with_variables(&mut self, range: Range<usize>, name: &'static str) {
+        let mut at = range.start;
+        while let Some(open) = self.text[at..range.end].find("{{").map(|i| at + i) {
+            let end = self.text[open..range.end].find("}}").map_or(range.end, |i| open + i + 2);
+            self.token(at..open, name);
+            self.token(open..end, "variable.special");
+            at = end;
+        }
+        self.token(at..range.end, name);
+    }
+
+    /// The target of a request from `start`, a protocol version at its end apart.
+    fn request_target(&mut self, start: usize, end: usize) {
+        let target = self.text[start..end].trim_end();
+        let version = target.rfind(char::is_whitespace).filter(|i| target[i + 1..].starts_with("HTTP/"));
+        let url_end = version.map_or(end, |i| start + i);
+        self.with_variables(start..url_end, "link_uri");
+        self.token(url_end..end, "keyword");
+    }
+
+    /// A line of a JSON body; `{{variables}}` may stand anywhere in it.
+    fn json_line(&mut self, range: Range<usize>) {
+        let (text, bytes) = (self.text, &self.text.as_bytes()[..range.end]);
+        let mut i = range.start;
+        while i < range.end {
+            let rest = &text[i..range.end];
+            let (end, name) = match bytes[i] {
+                b'{' if rest.starts_with("{{") => {
+                    (rest.find("}}").map_or(range.end, |at| i + at + 2), "variable.special")
+                }
+                b'"' => {
+                    let end = string_end(bytes, i).min(range.end);
+                    let key = text[end..range.end].trim_start().starts_with(':');
+                    self.with_variables(i..end, if key { "property" } else { "string" });
+                    i = end;
+                    continue;
+                }
+                b'-' | b'0'..=b'9' => {
+                    let number = |b: &u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'+' | b'-');
+                    (i + bytes[i..].iter().take_while(|b| number(b)).count(), "number")
+                }
+                c if c.is_ascii_alphabetic() => (i + ident_len(&bytes[i..]), "constant.builtin"),
+                _ => (i + rest.chars().next().map_or(1, char::len_utf8), ""),
+            };
+            self.token(i..end, name);
+            i = end;
+        }
+    }
+}
+
+/// `.http` files: the requests, and the JavaScript of their scripts.
+pub(crate) fn http(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
+    let mut lexer = Lexer::new(text);
+    lexer.region(0..text.len());
+    let mut part = Part::Preamble;
+    let mut json: Option<bool> = None;
+    // The target so far ends in `?` or `&`: an indented line goes on with it.
+    let mut target_open = false;
+    let mut start = 0;
+    while start < text.len() {
+        let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
+        let line = &text[start..line_end];
+        let next = line_end + 1;
+        let trimmed = line.trim_start();
+        let at = line_end - trimmed.len();
+        let comment = trimmed.starts_with('#') || trimmed.starts_with("//");
+        if trimmed.starts_with("###") {
+            lexer.token(start..line_end, "title");
+            (part, json, target_open) = (Part::Preamble, None, false);
+        } else if let Some((open, _)) = script_open(line) {
+            let from = start + open;
+            // The first `%}` closes a script, even inside a string; a separator always does.
+            let separator = text[line_end..].match_indices('\n').map(|(i, _)| line_end + i + 1);
+            let limit = separator
+                .take_while(|i| *i < text.len())
+                .find(|i| text[*i..].trim_start_matches([' ', '\t']).starts_with("###"))
+                .unwrap_or(text.len());
+            let close = text[from..limit].find("%}").map(|i| from + i);
+            lexer.token(at..from, "punctuation.special");
+            lexer.code(from..close.unwrap_or(limit), &JAVASCRIPT);
+            let Some(close) = close else {
+                start = limit;
+                continue;
+            };
+            let end = text[close..].find('\n').map_or(text.len(), |i| close + i);
+            lexer.token(close..end, "punctuation.special");
+            start = end + 1;
+            continue;
+        } else if trimmed.trim_end().is_empty() {
+            if part == Part::Headers {
+                part = Part::Body;
+            }
+        } else if part == Part::Preamble {
+            let directive = ["import", "run"]
+                .iter()
+                .find(|d| line.strip_prefix(**d).is_some_and(|rest| rest.starts_with([' ', '\t'])));
+            if comment {
+                lexer.token(at..line_end, "comment");
+            } else if let (true, Some(eq)) = (trimmed.starts_with('@'), trimmed.find('=')) {
+                lexer.token(at..at + eq, "variable.special");
+                lexer.token(at + eq..at + eq + 1, "operator");
+                lexer.with_variables(at + eq + 1..line_end, "string");
+            } else if let Some(directive) = directive {
+                lexer.token(start..start + directive.len(), "keyword");
+                lexer.with_variables(start + directive.len()..line_end, "link_uri");
+            } else {
+                let method = request_method(trimmed).map_or(0, str::len);
+                if method > 0 || address(trimmed) {
+                    lexer.token(at..at + method, "keyword");
+                    lexer.request_target(at + method, line_end);
+                    target_open = trimmed.trim_end().ends_with(['?', '&']);
+                    part = Part::Headers;
+                }
+            }
+        } else if part == Part::Headers {
+            if at > start && (trimmed.starts_with(['?', '&', '/']) && !comment || target_open) {
+                lexer.request_target(at, line_end);
+                target_open = trimmed.trim_end().ends_with(['?', '&']);
+            } else if comment {
+                lexer.token(at..line_end, "comment");
+            } else if let Some(colon) = line.find(':').filter(|i| !line[..*i].contains(char::is_whitespace)) {
+                if line[..colon].eq_ignore_ascii_case("content-type") {
+                    let media = line[colon + 1..].split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+                    json = Some(media.ends_with("/json") || media.ends_with("+json"));
+                }
+                lexer.token(start..start + colon, "property");
+                lexer.with_variables(start + colon + 1..line_end, "string");
+            }
+        } else if ["<> ", ">> ", ">>! ", "> ", "< ", "<@"].iter().any(|m| trimmed.starts_with(m)) {
+            lexer.token(at..line_end, "punctuation.special");
+        } else if *json.get_or_insert_with(|| trimmed.starts_with(['[', '{']) && !trimmed.starts_with("{{")) {
+            lexer.json_line(start..line_end);
+        } else {
+            lexer.with_variables(start..line_end, "");
+        }
+        start = next;
+    }
+    let (masked, regions, tokens) = lexer.finish();
+    // The pieces cover the whole text.
+    let mut covered = Vec::with_capacity(tokens.len() * 2);
+    let mut at = 0;
+    for (range, name) in tokens {
+        if at < range.start {
+            covered.push((at..range.start, ""));
+        }
+        at = range.end;
+        covered.push((range, name));
+    }
+    if at < text.len() {
+        covered.push((at..text.len(), ""));
+    }
+    (masked, regions, covered)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,6 +1249,57 @@ mod tests {
             for split in [twig as Split, blade, t4, hlsl, shaderlab, unity_yaml] {
                 named(split, text);
             }
+        }
+    }
+
+    #[test]
+    fn http_requests_and_their_scripts() {
+        let text = "@host = x.y\n### Next {{n}}\n# @name a\n< {%\nconst p = `/x`; // done\n%}\n\
+            POST https://{{host}}/a HTTP/1.1\n    ?q=1&\n    r=2\nContent-Type: application/json\n// off\n\n\
+            {\"id\": \"{{id}}\", \"n\": -1.5, \"ok\": true}\n\
+            > {% client.test(\"%}\n> {% /* open\n### Last\nPROPFIND /b\n\ntext \"a\": 1\nrun #a\n###\nrun #a\n";
+        let tokens = named(http, text);
+        for (t, n) in [
+            ("@host", "variable.special"),
+            ("x.y", "string"),
+            ("### Next {{n}}", "title"),
+            ("# @name a", "comment"),
+            ("const", "keyword"),
+            ("`/x`", "string"),
+            ("// done", "comment"),
+            ("POST", "keyword"),
+            ("{{host}}", "variable.special"),
+            ("HTTP/1.1", "keyword"),
+            ("?q=1&", "link_uri"),
+            ("r=2", "link_uri"),
+            ("Content-Type", "property"),
+            ("application/json", "string"),
+            ("// off", "comment"),
+            ("\"id\"", "property"),
+            ("{{id}}", "variable.special"),
+            ("-1.5", "number"),
+            ("true", "constant.builtin"),
+            ("test", "function.method"),
+            ("/* open", "comment"),
+            ("### Last", "title"),
+            ("PROPFIND", "keyword"),
+            ("/b", "link_uri"),
+            ("run", "keyword"),
+            ("#a", "link_uri"),
+        ] {
+            has(&tokens, t, n);
+        }
+        // Neither JSON in a plain body nor `run` in it.
+        assert!(!tokens.iter().any(|(t, _)| t == "\"a\"" || t == "1"), "{tokens:?}");
+        assert_eq!(tokens.iter().filter(|(t, _)| t == "run").count(), 1);
+    }
+
+    #[test]
+    fn unfinished_http_files_are_read() {
+        for text in
+            ["", "\n", "< {%", "> {%\r\n", "{{", "GET", "GET {{", "GET /é\n\n{\"é", "###", "@a=", "<", "POST /\nA:"]
+        {
+            named(http, text);
         }
     }
 }

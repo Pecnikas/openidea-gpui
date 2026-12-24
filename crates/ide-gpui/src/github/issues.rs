@@ -5,7 +5,7 @@ use crate::ctxpop::{self, Row};
 use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{CancellationToken, IdeError, IdeResult};
@@ -14,6 +14,9 @@ use ide_host::{Host, ops};
 use serde_json::{Value, json};
 
 type Remote = (String, String);
+
+/// The states a list shows and their labels.
+const STATES: [(&str, &str); 3] = [("open", "Open"), ("closed", "Closed"), ("all", "All")];
 
 /// The filters by person: the name of the button and the qualifier of GitHub's search.
 const WHOSE: [(&str, &str); 2] = [("Your issues", "author:@me"), ("Assigned to you", "assignee:@me")];
@@ -955,10 +958,11 @@ impl Render for Issues {
                     .small()
                     .label(r.0.clone())
                     .disabled(self.sending || composing)
-                    .when(Some(r) == self.remote.as_ref(), |b| b.primary())
+                    .ghost()
+                    .selected(Some(r) == self.remote.as_ref())
                     .on_click(cx.listener(move |this, _, _, cx| this.reload(Some(remote.clone()), cx)))
             }))
-            .child(div().flex_1().truncate().child(repo.clone()))
+            .child(div().flex_1().truncate().pl_1().text_color(p.fg_muted).child(repo.clone()))
             .child(
                 Button::new("issues-refresh")
                     .small()
@@ -996,20 +1000,22 @@ impl Render for Issues {
                         .child("Filtering loaded issues · Enter searches all of them on GitHub"),
                 )
             })
-            .child(div().flex().gap_1().children(["open", "closed", "all"].into_iter().map(|state| {
+            .child(div().flex().gap_1().children(STATES.into_iter().map(|(state, name)| {
                 Button::new(state)
                     .debug_selector(move || format!("issues-state-{state}"))
                     .small()
-                    .when(self.state == state, |b| b.primary())
+                    .ghost()
+                    .selected(self.state == state)
                     .disabled(self.sending || composing)
-                    .label(state)
+                    .label(crate::locale::text(name))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_state(state, cx)))
             })))
             .child(div().flex().gap_1().children(WHOSE.into_iter().enumerate().map(|(i, (label, whose))| {
                 Button::new(("issues-whose", i))
                     .debug_selector(move || format!("issues-whose-{i}"))
                     .small()
-                    .when(self.whose == whose, |b| b.primary())
+                    .ghost()
+                    .selected(self.whose == whose)
                     .disabled(self.sending || composing)
                     .label(crate::locale::text(label))
                     .on_click(cx.listener(move |this, _, _, cx| this.show_whose(whose, cx)))
@@ -1025,7 +1031,8 @@ impl Render for Issues {
                     .debug_selector(move || format!("issues-filter-{i}"))
                     .small()
                     .max_w_full()
-                    .when(self.filters.text(chip).is_some(), |b| b.primary())
+                    .ghost()
+                    .selected(self.filters.text(chip).is_some())
                     .disabled(self.sending || composing || by_number)
                     .when(by_number, |b| b.tooltip("Filters are ignored for #number lookup"))
                     .label(label)
@@ -1055,10 +1062,11 @@ impl Render for Issues {
                                 .text_color(p.fg_muted)
                                 .child(div().flex_none().child(info(issue)))
                                 .when_some(issue["comments"].as_u64().filter(|c| *c > 0), |d, count| {
-                                    d.child(format!(
-                                        "\u{b7} {}",
-                                        crate::locale::message("{n} comments", "n", &count.to_string())
-                                    ))
+                                    let text = match count {
+                                        1 => crate::locale::text("1 comment").to_string(),
+                                        n => crate::locale::message("{n} comments", "n", &n.to_string()),
+                                    };
+                                    d.child(format!("\u{b7} {text}"))
                                 }),
                         )
                         .when(!names(issue, "labels", "name").is_empty(), |d| {
@@ -1191,7 +1199,11 @@ impl Render for Issues {
                     ),
             );
         } else if self.selected.is_none() && !busy {
-            detail = detail.child("Select an issue to read its description and comments");
+            detail = detail.child(
+                div()
+                    .text_color(p.fg_muted)
+                    .child(crate::locale::text("Select an issue to read its description and comments")),
+            );
         }
         detail = detail.children(self.comments.iter().map(|v| {
             div()

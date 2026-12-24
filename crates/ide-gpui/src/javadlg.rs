@@ -1511,6 +1511,7 @@ pub(crate) fn card_shell(id: &'static str, p: &theme::Palette) -> Stateful<Div> 
         .right_0()
         .mx_auto()
         .w(px(560.))
+        .max_w_full()
         .max_h(px(480.))
         .p_3()
         .flex()
