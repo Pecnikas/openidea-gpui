@@ -3168,6 +3168,7 @@
   "Restricted mode: running, debugging and building are off until you trust this project.": "Ограниченный режим: запуск, отладка и сборка выключены, пока вы не доверите проекту.",
   "External Libraries": "Внешние библиотеки",
   "Scratches and Consoles": "Черновики и консоли",
+  "Source file not found: {path}": "Исходный файл не найден: {path}",
   "no usages": "не используется",
   "1 usage": "1 использование",
   "{n} usages": "использований: {n}"

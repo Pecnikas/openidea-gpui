@@ -524,16 +524,19 @@ fn local_scopes(scopes: &[Node]) -> usize {
 /// The rows of the More menu (web `MORE_ITEMS`) and of the frame menu; what the adapter cannot do is disabled.
 pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapabilities) -> Vec<Row> {
     let on = |id, label| Row::item(id, label).when(paused);
+    // A core dump has no program to move.
+    let movable = paused && !caps.core_dump;
+    let step = |id, label| Row::item(id, label).when(movable);
     match menu {
         DbgMenu::More => vec![
-            on(FORCE_OVER, "Force Step Over"),
-            on(FORCE_INTO, "Force Step Into"),
-            on(SMART_INTO, "Smart Step Into"),
-            on(STEP_OVER_INSTRUCTION, "Step Over Instruction").when(paused && caps.instruction_stepping),
-            on(STEP_INTO_INSTRUCTION, "Step Into Instruction").when(paused && caps.instruction_stepping),
+            step(FORCE_OVER, "Force Step Over"),
+            step(FORCE_INTO, "Force Step Into"),
+            step(SMART_INTO, "Smart Step Into"),
+            on(STEP_OVER_INSTRUCTION, "Step Over Instruction").when(movable && caps.instruction_stepping),
+            on(STEP_INTO_INSTRUCTION, "Step Into Instruction").when(movable && caps.instruction_stepping),
             Row::Sep,
-            on(RUN_TO, "Run to Cursor"),
-            on(FORCE_RUN_TO, "Force Run to Cursor"),
+            step(RUN_TO, "Run to Cursor"),
+            step(FORCE_RUN_TO, "Force Run to Cursor"),
             Row::Sep,
             on(EXEC_POINT, "Show Execution Point"),
             Row::Sep,
@@ -802,6 +805,7 @@ impl Debugger {
             presentation_hint: None,
             instruction_pointer_reference: None,
             adapter_source: false,
+            missing_source: None,
         }];
         self.activate(Some(id));
         cx.notify();
@@ -1069,7 +1073,10 @@ impl Debugger {
         let epoch = s.epoch;
         self.selected_var = None;
         self.refresh_low_level(cx);
-        if let Some(path) = &frame.path {
+        if let Some(path) = frame.path.as_ref().filter(|_| frame.missing_source.as_deref() == Some("file")) {
+            let note = crate::locale::message("Source file not found: {path}", "path", &path.to_string_lossy());
+            self.session_mut(id).say(Kind::Info, &format!("{note}\n"));
+        } else if let Some(path) = &frame.path {
             let (path, at) = (path.to_path_buf(), Some(Pos::new(frame.line, 0)));
             self.intel.update(cx, |i, cx| match frame.adapter_source {
                 true => i.open_read_only(path, at, cx),
@@ -1639,8 +1646,13 @@ impl Debugger {
         Some((s.id, s.thread?))
     }
 
+    /// Whether the program is stopped and can go on: that of a core dump cannot.
+    pub fn can_move(&self) -> bool {
+        self.is_stopped() && !self.caps().core_dump
+    }
+
     pub fn step(&mut self, kind: StepKind, cx: &mut Context<Self>) {
-        if let Some((id, thread)) = self.stopped() {
+        if let Some((id, thread)) = self.stopped().filter(|_| self.can_move()) {
             let task = self
                 .backend
                 .call_trusted(cx, move |host, _| async move { ops::debug::debug_step(&host, id, thread, kind).await });
@@ -1649,7 +1661,7 @@ impl Debugger {
     }
 
     pub fn resume(&mut self, cx: &mut Context<Self>) {
-        if let Some((id, thread)) = self.stopped() {
+        if let Some((id, thread)) = self.stopped().filter(|_| self.can_move()) {
             let task = self
                 .backend
                 .call_trusted(cx, move |host, _| async move { ops::debug::debug_resume(&host, id, thread).await });
@@ -1762,7 +1774,11 @@ impl Debugger {
     }
 
     fn run_to(&mut self, force: bool, cx: &mut Context<Self>) {
-        let (Some((id, thread)), Some((path, line))) = (self.stopped(), self.cursor_line(cx)) else { return };
+        let (Some((id, thread)), Some((path, line))) =
+            (self.stopped().filter(|_| self.can_move()), self.cursor_line(cx))
+        else {
+            return;
+        };
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             ops::debug::debug_run_to(&host, id, thread, path, line, force).await
         });
@@ -3198,9 +3214,9 @@ impl Missing {
 /// reads the workspace.
 pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     let debugger = ws.debugger().clone();
-    let (stopped, live, rerunnable, can_stop) = {
+    let (stopped, movable, live, rerunnable, can_stop) = {
         let d = debugger.read(cx);
-        (d.is_stopped(), d.is_live(), d.can_rerun(), d.can_stop())
+        (d.is_stopped(), d.can_move(), d.is_live(), d.can_rerun(), d.can_stop())
     };
     let (can_run, ..) = ws.run_state(cx);
     let editor = ws.active_editor(cx).is_some();
@@ -3229,13 +3245,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         }));
     }
     on!(can_run, StartDebug, |d, cx| d.start(cx));
-    on!(stopped, StepOver, |d, cx| d.step(StepKind::Over, cx));
-    on!(stopped, StepInto, |d, cx| d.step(StepKind::Into, cx));
-    on!(stopped, StepOut, |d, cx| d.step(StepKind::Out, cx));
-    on!(stopped, Resume, |d, cx| d.resume(cx));
+    on!(movable, StepOver, |d, cx| d.step(StepKind::Over, cx));
+    on!(movable, StepInto, |d, cx| d.step(StepKind::Into, cx));
+    on!(movable, StepOut, |d, cx| d.step(StepKind::Out, cx));
+    on!(movable, Resume, |d, cx| d.resume(cx));
     on!(live && !stopped, PauseDebug, |d, cx| d.pause(cx));
     on!(can_stop, StopDebug, |d, cx| d.stop(cx));
-    on!(stopped && editor, RunToCursor, |d, cx| d.run_to_cursor(cx));
+    on!(movable && editor, RunToCursor, |d, cx| d.run_to_cursor(cx));
     on!(live, ReloadChangedClasses, |d, cx| d.reload_changed_classes(cx));
     on!(rerunnable, RerunDebug, |d, cx| d.rerun(cx));
     root = root.on_action(cx.listener({
@@ -4055,6 +4071,7 @@ impl Render for DebugPanel {
             let d = self.debugger.read(cx);
             (d.can_rerun(), d.can_stop())
         };
+        let movable = self.debugger.read(cx).can_move();
         let (frames, frame_index, threads, selected_thread, variables, watches, console, finished_name) = {
             let d = self.debugger.read(cx);
             let finished = d.finished().map(|f| format!("{} finished", f.name));
@@ -4279,15 +4296,15 @@ impl Render for DebugPanel {
                 }),
             )
             .child(sep())
-            .child(self.tool("dbg-resume", "resume", "Resume (F9)", stopped, false, None, cx, |d, cx| d.resume(cx)))
+            .child(self.tool("dbg-resume", "resume", "Resume (F9)", movable, false, None, cx, |d, cx| d.resume(cx)))
             .child(self.tool("dbg-pause", "pause", "Pause", running, false, None, cx, |d, cx| d.pause(cx)))
-            .child(self.tool("dbg-over", "step-over", "Step Over (F8)", stopped, false, None, cx, |d, cx| {
+            .child(self.tool("dbg-over", "step-over", "Step Over (F8)", movable, false, None, cx, |d, cx| {
                 d.step(StepKind::Over, cx)
             }))
-            .child(self.tool("dbg-into", "step-into", "Step Into (F7)", stopped, false, None, cx, |d, cx| {
+            .child(self.tool("dbg-into", "step-into", "Step Into (F7)", movable, false, None, cx, |d, cx| {
                 d.step(StepKind::Into, cx)
             }))
-            .child(self.tool("dbg-out", "step-out", "Step Out (\u{21e7}F8)", stopped, false, None, cx, |d, cx| {
+            .child(self.tool("dbg-out", "step-out", "Step Out (\u{21e7}F8)", movable, false, None, cx, |d, cx| {
                 d.step(StepKind::Out, cx)
             }))
             .child(sep())
@@ -4958,9 +4975,10 @@ pub fn thread_title(name: &str) -> &str {
 /// The frame a stop shows first: the top one with a source. When a Go program `crashed` (a panic, a fatal error, a core
 /// dump), past the runtime's frames too: it stopped inside them, below the code that failed.
 fn first_frame(frames: &[StackFrame], crashed: bool) -> usize {
+    let hidden = |f: &StackFrame| goroutines::is_runtime(&f.name) || f.presentation_hint.as_deref() == Some("subtle");
     frames
         .iter()
-        .position(|f| f.path.is_some() && !(crashed && goroutines::is_runtime(&f.name)))
+        .position(|f| f.path.is_some() && !(crashed && hidden(f)))
         .or_else(|| frames.iter().position(|f| f.path.is_some()))
         .unwrap_or(0)
 }
@@ -5058,6 +5076,7 @@ mod tests {
             presentation_hint: None,
             instruction_pointer_reference: None,
             adapter_source: false,
+            missing_source: None,
         };
         let frames = [frame("internal/poll.(*FD).Read"), frame("os.(*File).Read"), frame("main.main")];
         assert_eq!(super::first_frame(&frames, false), 0, "a step into the standard library shows where it is");
@@ -5148,6 +5167,12 @@ mod tests {
         assert_eq!(get(&paused, "Smart Step Into"), Some(true));
         assert_eq!(get(&paused, "Reset Frame"), Some(false));
         assert_eq!(get(&paused, "Dump Threads"), Some(false));
+        let core = DebugCapabilities { core_dump: true, instruction_stepping: true, ..Default::default() };
+        let core = menu_rows(&DbgMenu::More, true, false, &core);
+        for row in ["Force Step Over", "Smart Step Into", "Step Over Instruction", "Run to Cursor"] {
+            assert_eq!(get(&core, row), Some(false), "{row}: a core dump has no program to move");
+        }
+        assert_eq!(get(&core, "Evaluate Expression\u{2026}"), Some(true));
         let frame = menu_rows(&DbgMenu::Frame(0), true, true, &all);
         assert_eq!(enabled(&frame), [("Jump to Source".to_owned(), true), ("Reset Frame".to_owned(), true)]);
     }
