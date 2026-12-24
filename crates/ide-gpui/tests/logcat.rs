@@ -76,8 +76,10 @@ fn alive(pid: u32) -> bool {
 /// The pid of the fake's `logcat` for `serial`, once it runs.
 fn stream_pid(rig: &mut Rig, serial: &str) -> u32 {
     let file = fake().join(format!("logcat-{serial}.pid"));
-    rig.until("the logcat process", |_| file.exists());
-    std::fs::read_to_string(&file).unwrap().trim().parse().unwrap()
+    // The file exists before the fake has written the number.
+    let pid = || -> Option<u32> { std::fs::read_to_string(&file).ok()?.trim().parse().ok() };
+    rig.until("the logcat process", |_| pid().is_some());
+    pid().unwrap()
 }
 
 fn gone(pid: u32) {

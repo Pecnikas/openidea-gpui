@@ -74,6 +74,9 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Autosave stays off after Keep My Version until you save the file yourself.
 - A notebook cell no longer fails now and then with "Connection reset by peer" while the kernel starts.
 - Accepting a side of a conflict records only the resolved files. A commit across repositories that stops midway says what was committed.
+- Fields, buttons and dialogs have their proper colours in the light themes. Tooltips and menus show the shortcuts of your platform.
+- Git Log keeps commit messages readable in a small window. The debugger's toolbar and Logcat's buttons stay in reach there too.
+- Coverage and the profiler use the project's Python interpreter.
 - The refactoring cards and Local History work from the keyboard, and a refactoring that does nothing says why.
 - C# solutions with many projects no longer flood the language server with requests.
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
