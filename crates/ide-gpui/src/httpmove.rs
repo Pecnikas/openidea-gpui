@@ -107,11 +107,11 @@ pub fn blocks(text: &str, parsed: &[HttpRequestBlock]) -> Vec<Block> {
 
 fn script_lines(lines: &[&str], first: usize, end: usize) -> HashSet<usize> {
     let (mut found, mut inside) = (HashSet::new(), false);
-    for n in first..end {
-        let open = if inside { Some(0) } else { script_open(lines[n]).map(|(at, _)| at) };
+    for (n, line) in lines.iter().enumerate().take(end).skip(first) {
+        let open = if inside { Some(0) } else { script_open(line).map(|(at, _)| at) };
         if let Some(at) = open {
             found.insert(n);
-            inside = !lines[n][at..].contains("%}");
+            inside = !line[at..].contains("%}");
         }
     }
     found
@@ -260,11 +260,11 @@ fn moved_text<'a>(
     variable_paths: &mut BTreeSet<&'a str>,
 ) -> String {
     let mut body: Vec<String> = Vec::new();
-    for n in block.first + usize::from(block.separated)..block.end {
+    let first = block.first + usize::from(block.separated);
+    for (n, &line) in lines.iter().enumerate().take(block.end).skip(first) {
         if block.stays.contains(&n) {
             continue;
         }
-        let line = lines[n];
         let rewritten = if from == to || block.script.contains(&n) {
             None
         } else if block.run_lines.contains(&n) {

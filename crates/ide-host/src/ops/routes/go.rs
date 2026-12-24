@@ -303,7 +303,7 @@ impl<'p> Linker<'p> {
             let Call { callee, within, .. } = self.call(*call);
             if let (Some(func), Expr::Member { of, name }) = (within, self.expr(*callee))
                 && &**name == "ServeHTTP"
-                && !self.from_parameter(*of)
+                && !self.is_parameter(*of)
             {
                 dispatches.push((*of, *func));
             }
@@ -393,7 +393,7 @@ impl<'p> Linker<'p> {
                 let (Some(func), Caller::Call(caller)) = (func, caller) else { continue };
                 let frame = enter(func, &self.call(caller).args, &None);
                 let args = &self.call(call).args;
-                let wrapped = args.iter().any(|arg| Some(*arg) != handler && self.from_parameter(*arg));
+                let wrapped = args.iter().any(|arg| Some(*arg) != handler && self.is_parameter(*arg));
                 let passed = handler.and_then(|h| self.argument(h, &frame)).map(|(arg, _)| arg);
                 let inner = self.registered(call, &frame).0;
                 listed.push((if wrapped { caller } else { call }, passed.unwrap_or(handler), inner));
@@ -1196,7 +1196,7 @@ impl<'p> Linker<'p> {
                 let owner = self.type_of(*of);
                 let field = self.field(owner.as_ref(), name, 0);
                 let mut values = field.map(|f| self.given[f].values.clone()).unwrap_or_default();
-                values.retain(|value| !self.from_parameter(*value));
+                values.retain(|value| !self.is_parameter(*value));
                 self.all_served(&values, &None, &stripped)
             }
             Expr::Call(Call { callee, args, .. }) => {
@@ -1234,7 +1234,7 @@ impl<'p> Linker<'p> {
     }
 
     /// Whether a value comes from outside the function: a middleware's `next` is another router in each call.
-    fn from_parameter(&mut self, expr: ExprId) -> bool {
+    fn is_parameter(&mut self, expr: ExprId) -> bool {
         let key = self.origin(expr);
         if let Some(known) = self.outside.get(&key) {
             return *known;
@@ -1255,7 +1255,7 @@ impl<'p> Linker<'p> {
             Expr::Call(call) => call.args.iter().copied().chain([call.callee]).collect(),
             _ => Vec::new(),
         };
-        let any = |this: &mut Self| within.into_iter().any(|each| this.from_parameter(each));
+        let any = |this: &mut Self| within.into_iter().any(|each| this.is_parameter(each));
         let found = self.nested(any).unwrap_or_default();
         self.outside.insert(key, found);
         found
