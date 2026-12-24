@@ -277,7 +277,7 @@ fn the_block_caret_leaves_with_the_focus(cx: &mut TestAppContext) {
     let block = |rig: &mut Rig| {
         rig.cx.update(|window, _| window.refresh());
         rig.cx.run_until_parked();
-        view(rig).read_with(&rig.cx, |v, cx| ide_gpui::vim::block(v, cx))
+        view(rig).read_with(&rig.cx, ide_gpui::vim::block)
     };
     assert_eq!(block(&mut rig).as_slice(), std::slice::from_ref(&(0..1)));
     // The search field takes the focus.
