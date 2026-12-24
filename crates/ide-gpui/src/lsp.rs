@@ -8,7 +8,7 @@ use crate::backend::{Backend, BackendEvent};
 use crate::editor::DocView;
 use crate::snippet::{self, Snippet};
 use crate::workspace::ToolId;
-use futures::future::Future;
+use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
@@ -303,6 +303,8 @@ pub struct Provider {
     debugger: Entity<crate::debug::Debugger>,
     pub extras: Rc<Extras>,
     completion: Slot,
+    /// What the language server still owes a list that shows the plugins' items so far.
+    remainder: Rc<RefCell<Remainder>>,
     hover: Slot,
     /// F1 asks on its own slot: a pointer resting on another word must not cancel it.
     pub help: Slot,
@@ -329,6 +331,15 @@ pub struct Provider {
     python: bool,
     /// The C / C++ rows the IDE adds to the code action list.
     pub cpp: RefCell<crate::cppcode::Shared>,
+}
+
+/// An answer on its way, or arrived, for the text and caret it was asked at.
+#[derive(Default)]
+enum Remainder {
+    #[default]
+    None,
+    Waiting(#[allow(dead_code)] Task<()>),
+    Arrived(Rope, usize, ide_lsp::types::CompletionList),
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -437,6 +448,7 @@ impl Provider {
             self.shown.set(true);
         } else if self.shown.replace(false) {
             self.templates_only.set(false);
+            self.remainder.take();
             *self.listed.borrow_mut() = Listed::default();
             self.extras.0.borrow_mut().clear();
         }
@@ -459,6 +471,7 @@ impl Provider {
             debugger,
             extras: Rc::default(),
             completion: Slot::default(),
+            remainder: Rc::default(),
             hover: Slot::default(),
             help: Slot::default(),
             definition: Slot::default(),
@@ -691,6 +704,12 @@ fn rank(items: Vec<(i32, String, CompletionItem)>) -> Vec<CompletionItem> {
         (std::cmp::Reverse(*score), server_rank(i).to_lowercase(), distance, kind_rank(i.kind), key(i))
     });
     hits.into_iter().map(|(_, i)| i).collect()
+}
+
+/// Whether the word before `offset` finds one of `items`.
+fn any_matches(items: &[CompletionItem], text: &Rope, offset: usize) -> bool {
+    let typed = text.slice(word_start(text, offset)..offset).to_string();
+    items.iter().any(|i| crate::fuzzy::fuzzy(&typed, filter_label(&i.label, i.filter_text.as_deref())).is_some())
 }
 
 /// A template row as a snippet item that replaces `from` bytes before the caret.
@@ -1042,7 +1061,7 @@ impl CompletionProvider for Provider {
         text: &Rope,
         offset: usize,
         trigger: lsp_types::CompletionContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<lsp_types::CompletionResponse>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
@@ -1080,7 +1099,19 @@ impl CompletionProvider for Provider {
                 let whole = text.to_string();
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
-        let ask = (!only_templates).then(|| {
+        // The rest of an answer whose first items are on screen.
+        let arrived = match self.remainder.take() {
+            Remainder::Arrived(asked, at, list) if at == offset && asked == text => Some(list),
+            _ => None,
+        };
+        let (early_tx, early_rx) = futures::channel::oneshot::channel();
+        let early_tx = std::sync::Mutex::new(Some(early_tx));
+        let on_early = ide_host::ops::Channel::new(move |list| {
+            if let Some(tx) = early_tx.lock().ok().and_then(|mut tx| tx.take()) {
+                let _ = tx.send(list);
+            }
+        });
+        let ask = (!only_templates && arrived.is_none()).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
@@ -1108,7 +1139,9 @@ impl CompletionProvider for Provider {
                 {
                     return Ok((crate::manifest::completion_list(found), true));
                 }
-                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await.map(|list| (list, false))
+                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character, on_early)
+                    .await
+                    .map(|list| (list, false))
             })
         });
         let before = text_before(&text, offset);
@@ -1124,10 +1157,39 @@ impl CompletionProvider for Provider {
         let extras_cell = self.extras.clone();
         let listed_cell = self.listed.clone();
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
+        let (remainder, window) = (self.remainder.clone(), window.window_handle());
         cx.spawn(async move |cx| {
             let asked = match ask {
-                Some(task) => task.await,
-                None => Ok((ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }, false)),
+                Some(task) => match futures::future::select(task, early_rx).await {
+                    Either::Left((all, _)) => all,
+                    Either::Right((Ok(first), rest)) if any_matches(&first.items, &text, offset) => {
+                        let (view, text) = (view.clone(), text.clone());
+                        let waiting = cx.spawn({
+                            let remainder = remainder.clone();
+                            async move |cx| {
+                                let Ok((list, _)) = rest.await else { return };
+                                // Ends this task: nothing may be awaited from here on.
+                                let last = remainder.replace(Remainder::Arrived(text, offset, list));
+                                window
+                                    .update(cx, |_, window, cx| -> Result<()> {
+                                        let state = view.read_with(cx, |v, _| v.state.clone())?;
+                                        state.update(cx, |s, cx| s.refresh_completions(window, cx));
+                                        Ok(())
+                                    })
+                                    .ok();
+                                drop(last);
+                            }
+                        });
+                        *remainder.borrow_mut() = Remainder::Waiting(waiting);
+                        Ok((first, false))
+                    }
+                    // Nothing the plugins sent matches what is typed: wait for everyone.
+                    Either::Right((_, rest)) => rest.await,
+                },
+                None => {
+                    let none = || ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() };
+                    Ok((arrived.unwrap_or_else(none), false))
+                }
             };
             let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
             let asked = asked.map(|(list, _)| list);
