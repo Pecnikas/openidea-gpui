@@ -306,6 +306,10 @@ fn join(base: &str, path: &str, windows: bool) -> String {
     let (prefix, full) = match (rooted, prefix) {
         (false, _) => (base_prefix, format!("{base_rest}/{rest}")),
         (true, "") => (base_prefix, rest.to_owned()),
+        // Opening a share signs in to its server: output must not lead to one the project isn't on.
+        (true, share) if share.starts_with("//") && !share.eq_ignore_ascii_case(base_prefix) => {
+            ("", format!("{}/{rest}", &share[1..]))
+        }
         (true, prefix) => (prefix, rest.to_owned()),
     };
     let mut out: Vec<&str> = Vec::new();
@@ -451,6 +455,13 @@ mod tests {
         assert_eq!(join(r"C:\proj", r"\x.rs", true), r"C:\x.rs");
         assert_eq!(join(r"C:\", "..", true), r"C:\");
         assert_eq!(join(r"\\host\share\p", r"..\..\a.rs", true), r"\\host\share\a.rs");
+        assert_eq!(join(r"\\host\share\p", r"\\HOST\share\a.rs", true), r"\\HOST\share\a.rs");
+    }
+
+    #[test]
+    fn output_does_not_lead_to_a_share_the_project_is_not_on() {
+        assert_eq!(join(r"C:\proj", r"\\evil\share\a.rs", true), r"\evil\share\a.rs");
+        assert_eq!(join(r"\\host\share\p", "//host/other/a.rs", true), r"\host\other\a.rs");
     }
 
     #[test]
