@@ -931,7 +931,8 @@ fn with_brace(mut snippet: Snippet) -> Snippet {
     let end = snippet.text.len();
     snippet.text.push('}');
     if let Some(last) = snippet.stops.last_mut().filter(|last| last.iter().all(|r| *r == (end..end))) {
-        *last = vec![end + 1..end + 1];
+        last.clear();
+        last.push(end + 1..end + 1);
     }
     snippet
 }

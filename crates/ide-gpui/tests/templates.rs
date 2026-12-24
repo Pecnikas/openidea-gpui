@@ -318,7 +318,7 @@ fn a_go_error_postfix_returns_what_the_function_returns(cx: &mut TestAppContext)
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(caret..caret, cx));
     rig.cx.simulate_keystrokes("tab");
     let s = state.clone();
-    rig.until_clocked("the expansion", move |cx| s.read_with(cx, |s, _| s.text().to_string() != source));
+    rig.until_clocked("the expansion", move |cx| s.read_with(cx, |s, _| s.text() != source));
     let expected = "package a\n\nfunc f() (int, string, error) {\n\tif err != nil {\n\t\treturn 0, \"\", err\n\t}\n}\n";
     assert_eq!(text(&rig, &state).0, expected);
     rig.cx.executor().advance_clock(Duration::from_secs(1));

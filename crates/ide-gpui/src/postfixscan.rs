@@ -293,7 +293,7 @@ pub fn scan_expression_start(t: &[char], end: usize, language: &str) -> usize {
                     _ => break,
                 }
             }
-            if let Some(number) = Some(i).filter(|_| c_family).and_then(|i| c_number(t, i)) {
+            if let Some(number) = c_family.then_some(i).and_then(|i| c_number(t, i)) {
                 i = number;
                 break;
             }
@@ -519,9 +519,7 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
     while i < t.len() && t[i].0 < at {
         let (from, c) = t[i];
         if let (Some(s), Some(None)) = (strings.last(), holes.last()) {
-            if s.escapes && c == '\\' {
-                i += 2;
-            } else if s.interpolated && c == '{' && is(i + 1, '{') {
+            if s.escapes && c == '\\' || s.interpolated && c == '{' && is(i + 1, '{') {
                 i += 2;
             } else if s.interpolated && c == '{' {
                 *holes.last_mut().unwrap() = Some(0);
@@ -548,8 +546,8 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
         let end_of = |len: Option<usize>| len.map_or(text.len(), |len| from + len);
         let skipped = if rest.starts_with("//") {
             Some(end_of(rest.find('\n')))
-        } else if rest.starts_with("/*") {
-            Some(end_of(rest[2..].find("*/").map(|p| p + 4)))
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            Some(end_of(comment.find("*/").map(|p| p + 4)))
         } else if !csharp && rest.starts_with("R\"") {
             let delimiter = rest[2..].split('(').next().unwrap_or("");
             Some(end_of(rest.find(&format!("){delimiter}\"")).map(|p| p + delimiter.len() + 2)))
