@@ -261,8 +261,7 @@ mod tests {
             let tmp = tempfile::tempdir().unwrap();
             let binary = tmp.path().join("openidea-server");
             std::fs::write(&binary, b"#!/bin/sh\necho server\n").unwrap();
-            use std::os::unix::fs::PermissionsExt as _;
-            std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&binary);
             let release = tmp.path().join("releases/v1.2.3");
             let status = std::process::Command::new(root.join("packaging/server.sh"))
                 .args(["linux", "x86_64"])

@@ -2891,7 +2891,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn external_launch_returns_upstream_outputs_and_blocks_failure_or_cancellation() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         write(root, "app/pom.xml", "<project/>");
@@ -2901,7 +2900,7 @@ mod tests {
             "#!/bin/sh\nmkdir -p app/target/classes middle/target/classes lib/target/classes app/target/test-classes\n",
         );
         let wrapper = root.join("mvnw");
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&wrapper);
         let mut model = reactor_model();
         model.maven.as_mut().unwrap().projects[0].command = wrapper.to_string_lossy().into_owned();
         let dirs = build_for_launch(

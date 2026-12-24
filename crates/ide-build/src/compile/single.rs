@@ -939,8 +939,6 @@ done
     #[cfg(unix)]
     #[test]
     fn pom_launch_resolves_dependencies_without_compiling_for_no_build() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         fixture(&root);
@@ -958,7 +956,7 @@ done
                 "printf '%s\\n' \"$@\" > args.txt\nmkdir -p app/target\nprintf '/repo/runtime.jar' > \"app/$probe\"\n",
             ),
         );
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(&root, &root.join("cache"), None);
         let cancel = CancellationToken::new();
         let cp = module_classpath_without_build(
@@ -988,8 +986,6 @@ done
     #[cfg(unix)]
     #[test]
     fn no_build_keeps_the_last_launch_classpath_after_a_pom_change() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         fixture(&root);
@@ -1006,7 +1002,7 @@ done
                 "echo called >> calls.txt\nprintf '%s\\n' \"$@\" > args.txt\nmkdir -p app/target repo\ntouch repo/runtime.jar repo/runtime-v2.jar\nif grep -q changed app/pom.xml; then printf \"$PWD/repo/runtime-v2.jar\" > \"app/$probe\"; else printf \"$PWD/repo/runtime.jar\" > \"app/$probe\"; fi\n",
             ),
         );
-        fs::set_permissions(root.join("mvnw"), fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&root.join("mvnw"));
         let model = crate::load(&root, &root.join("cache"), None);
         let cancel = CancellationToken::new();
         let previous =
@@ -1068,8 +1064,6 @@ done
     #[cfg(unix)]
     #[test]
     fn classpath_probe_writes_one_file_per_module_and_reads_the_compiled_one() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1080,7 +1074,7 @@ done
             probe_script("printf '%s\\n' \"$@\" > args.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\nmkdir -p \"$pl/target\"\nprintf '/repo/a.jar:/repo/b.jar' > \"$pl/$probe\"\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
         let file = root.join("app/src/main/java/demo/Main.java");
         let target = single_file_target(root, &model, &file).unwrap();
@@ -1121,8 +1115,6 @@ done
     #[cfg(unix)]
     #[test]
     fn classifier_dependencies_do_not_pull_reactor_class_directories() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1144,7 +1136,7 @@ done
             probe_script("printf '%s\\\\n' \"$@\" > args.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\nmkdir -p \"$pl/target\"\nprintf '/repo/order-persistence.jar' > \"$pl/$probe\"\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         fs::create_dir_all(root.join("lib/target/classes")).unwrap();
         let model = crate::load(root, &root.join("cache"), None);
         let target = single_file_target(root, &model, &root.join("app/src/main/java/demo/Main.java")).unwrap();
@@ -1161,8 +1153,6 @@ done
     #[cfg(unix)]
     #[test]
     fn launch_module_classpath_uses_the_matching_dependency_scope() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1173,7 +1163,7 @@ done
             probe_script("printf '%s\\n' \"$@\" > args.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\nmkdir -p \"$pl/target\"\nprintf '/repo/runtime.jar:/repo/fixture-tests.jar:/repo/fixture/target/test-classes' > \"$pl/$probe\"\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
 
         for dir in
@@ -1225,8 +1215,6 @@ done
     #[cfg(unix)]
     #[test]
     fn a_failed_provided_probe_keeps_the_resolved_runtime_classpath() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1239,7 +1227,7 @@ done
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
         let cache = root.join("cache");
         let cancel = CancellationToken::new();
@@ -1259,8 +1247,6 @@ done
     #[cfg(unix)]
     #[test]
     fn launch_module_classpath_adds_provided_dependencies_when_asked() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1273,7 +1259,7 @@ done
             ),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
         let cache = root.join("cache");
         let cancel = CancellationToken::new();
@@ -1297,8 +1283,6 @@ done
     #[cfg(unix)]
     #[test]
     fn system_jars_augment_maven_javac_and_launch_classpaths() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         write(
@@ -1328,7 +1312,7 @@ done
         write(&root, "app/src/main/java/demo/Main.java", "class Main {}");
         // The scope-filtered Maven classpath can contain no dependencies.
         write(&root, "mvnw", &probe_script("mkdir -p app/target\n: > \"app/$probe\"\n"));
-        fs::set_permissions(root.join("mvnw"), fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&root.join("mvnw"));
 
         let cache = root.join("cache");
         let model = crate::load(&root, &cache, None);
@@ -1357,8 +1341,6 @@ done
     #[cfg(unix)]
     #[test]
     fn launch_modules_share_one_classpath_probe() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1370,7 +1352,7 @@ done
             probe_script("echo \"$@\" >> calls.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\ncase \"$pl\" in *lib*) [ -f lib/broken ] && exit 1;; esac\nfor m in $(echo \"$pl\" | tr ',' ' '); do mkdir -p \"$m/target\" repo; touch \"repo/$m.jar\"; printf \"$PWD/repo/$m.jar\" > \"$m/$probe\"; done\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
         let cache = root.join("cache");
         let cancel = CancellationToken::new();
@@ -1400,8 +1382,6 @@ done
     #[cfg(unix)]
     #[test]
     fn launch_classpath_cache_follows_the_runner_jdk_and_format() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1414,7 +1394,7 @@ done
             probe_script("printf x >> calls.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\nmkdir -p \"$pl/target/classes\" \"$JAVA_HOME/classpath\"\n: > \"$JAVA_HOME/classpath/jdk.jar\"\nprintf '%s/classpath/jdk.jar:%s/%s/target/classes:%s/empty/target/classes' \"$JAVA_HOME\" \"$(pwd)\" \"$pl\" \"$(pwd)\" > \"$pl/$probe\"\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let mut model = crate::load(root, &root.join("cache"), None);
         for (name, version) in [("jdk21", "21"), ("jdk8", "8")] {
             let home = root.join(name);
@@ -1497,8 +1477,6 @@ done
     #[cfg(unix)]
     #[test]
     fn gradle_single_file_compiles_with_source_set_classpath_and_siblings() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1515,7 +1493,7 @@ done
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > gradle_args.txt\nscope='main'\nfor a in \"$@\"; do\ncase \"$a\" in -Popenidea.scope=*) scope=\"${a#-Popenidea.scope=}\" ;; esac\ndone\nprintf '@openidea-compile-cp\\t{\"outDir\":\"%s/app/build/classes/java/%s\",\"classpath\":[\"%s/deps/guava.jar\"],\"srcDirs\":[\"%s/app/src/%s/java\"],\"release\":17}\\n' \"$PWD\" \"$scope\" \"$PWD\" \"$PWD\" \"$scope\"\n",
         )
         .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&wrapper);
 
         let mut model = crate::load(root, &root.join("cache"), None);
         // A user's ~/.gradle/gradle.properties may enable Isolated Projects.
@@ -1571,7 +1549,6 @@ done
     #[cfg(unix)]
     #[test]
     fn gradle_build_failing_with_isolated_projects_runs_gradle_twice_only_until_its_files_change() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         write(root, "settings.gradle", "include ':app'");
@@ -1581,7 +1558,7 @@ done
         let wrapper = root.join("gradlew");
         let log = "case \"$*\" in *openidea.isolated*) echo ip >> calls ;; *) echo plain >> calls ;; esac";
         fs::write(&wrapper, format!("#!/bin/sh\n{log}\necho broken >&2\nexit 1\n")).unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&wrapper);
         let cache = root.join("cache");
         let home =
             BTreeMap::from([("GRADLE_USER_HOME".to_owned(), root.join("gradle-home").to_string_lossy().into_owned())]);
@@ -1621,7 +1598,6 @@ done
     #[cfg(unix)]
     #[test]
     fn a_remembered_isolated_projects_failure_holds_for_the_projects_the_sync_reported() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -1645,7 +1621,7 @@ done
             ),
         )
         .unwrap();
-        fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&wrapper);
         let cache = root.join("cache");
         let home =
             BTreeMap::from([("GRADLE_USER_HOME".to_owned(), root.join("gradle-home").to_string_lossy().into_owned())]);
@@ -1866,8 +1842,6 @@ afterEvaluate { tasks.register('openideaCompileCp') { dependsOn 'sideEffect' } }
     #[cfg(unix)]
     #[test]
     fn launch_runtime_classpath_asks_maven_for_system_jars_the_model_cannot_resolve() {
-        use std::os::unix::fs::PermissionsExt;
-
         let system = |path: &str| {
             format!(
                 "<dependencies><dependency><groupId>local</groupId><artifactId>tools</artifactId><version>1</version>\
@@ -1907,7 +1881,7 @@ esac
 "#,
                 ),
             );
-            fs::set_permissions(root.join("mvnw"), fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&root.join("mvnw"));
             let cache = root.join("cache");
             let model = crate::load(&root, &cache, None);
             let cancel = CancellationToken::new();
@@ -1934,8 +1908,6 @@ esac
     #[cfg(unix)]
     #[test]
     fn launch_runtime_classpath_asks_maven_for_system_jars_of_upstream_modules() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(dir.path()).unwrap();
         write(
@@ -1979,7 +1951,7 @@ esac
             ),
         );
         write(&root, "lib/target/keep", "");
-        fs::set_permissions(root.join("mvnw"), fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&root.join("mvnw"));
         let cache = root.join("cache");
         let model = crate::load(&root, &cache, None);
         let cancel = CancellationToken::new();
@@ -2031,8 +2003,6 @@ esac
     #[cfg(unix)]
     #[test]
     fn launch_classpath_takes_a_classifier_jar_from_maven_instead_of_the_whole_module() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -2066,7 +2036,7 @@ esac
             jar.display()
         );
         fs::write(&script, probe_script(&probe)).unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let cache = root.join("cache");
         let model = crate::load(root, &cache, None);
         for name in ["base", "order", "shared", "admin"] {
@@ -2106,8 +2076,6 @@ esac
     #[cfg(unix)]
     #[test]
     fn launch_runtime_classpath_leaves_out_provided_and_test_reactor_modules() {
-        use std::os::unix::fs::PermissionsExt;
-
         let dir = tempfile::tempdir().unwrap();
         let root_buf = dunce::canonicalize(dir.path()).unwrap();
         let root = root_buf.as_path();
@@ -2147,7 +2115,7 @@ esac
             probe_script("printf '%s\\n' \"$@\" > args.txt\npl='.'\nwhile [ $# -gt 0 ]; do\nif [ \"$1\" = \"-pl\" ]; then pl=\"$2\"; shift 2; else shift; fi\ndone\nmkdir -p \"$pl/target\"\nprintf '/repo/runtime.jar' > \"$pl/$probe\"\n"),
         )
         .unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&script);
         let model = crate::load(root, &root.join("cache"), None);
         for dir in ["app/target/classes", "lib/target/classes", "license/target/classes"] {
             fs::create_dir_all(root.join(dir)).unwrap();

@@ -3195,8 +3195,7 @@ mod tests {
         std::fs::write(&bin, if cfg!(windows) { "@echo off\r\n" } else { "#!/bin/sh\n" }).unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&bin);
         }
         let agents_dir = host.config_dir.join("agents");
         std::fs::create_dir_all(&agents_dir).unwrap();

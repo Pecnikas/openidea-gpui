@@ -1712,6 +1712,15 @@ pub(crate) fn create_branch(
     if expected_tip.is_some() && previous_tip.as_deref() != expected_tip {
         return Err(branch_creation_changed(name));
     }
+    // Git before 2.44 lets `switch -C` move a branch another worktree has checked out.
+    if previous_tip.is_some()
+        && checkout.is_some_and(|o| !o.ignore_other_worktrees)
+        && r.branch_info()?.head.as_deref() != Some(name)
+        && let Some(tree) = r.worktrees()?.into_iter().find(|t| t.branch.as_deref() == Some(name) && !t.prunable)
+    {
+        let checkout = CheckoutOutcome::CheckedOutInWorktree { branch: name.to_owned(), path: tree.path.0 };
+        return Ok(BranchCreationOutcome { checkout, created: None });
+    }
     let no_track = previous_tip.is_some() || start.is_some_and(|s| renamed_remote_start(r, name, s));
     let mut args = match (checkout.is_some(), overwrite) {
         (true, false) => vec!["switch", "-c", name],

@@ -1748,13 +1748,11 @@ async fn resume_session_with_stale_cache_returns_immediately_and_refreshes_in_ba
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn discover_timeout_and_transient_network_errors_never_request_sticky_acp_fallback() {
-    use std::os::unix::fs::PermissionsExt;
-
     let tmp = tempfile::tempdir().unwrap();
     let make_script = |name: &str, body: &str| {
         let path = tmp.path().join(name);
         std::fs::write(&path, body).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&path);
         crate::provider::ProviderSpec {
             id: "copilot".into(),
             name: "GitHub Copilot".into(),

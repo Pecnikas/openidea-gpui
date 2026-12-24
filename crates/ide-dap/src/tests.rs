@@ -3165,14 +3165,13 @@ async fn java_stack_frames_without_breakpoints_normalize_windows_paths() {
 async fn a_plugin_language_runs_its_debug_adapter_from_the_approved_program() {
     use ide_language::ProgramPin;
     use ide_language::plugin_point::{PluginLanguages, parse_definition};
-    use std::os::unix::fs::PermissionsExt;
 
     let dir = std::env::temp_dir().join(format!("openidea-plugin-dap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     // Stands in for `godot --headless --editor …`.
     let program = dir.join("godot");
     std::fs::write(&program, "#!/bin/sh\nexec sleep 30\n").unwrap();
-    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&program);
 
     let (editor, port) = reserved_port();
     let mut gdscript = parse_definition(include_str!("../../../languages/gdscript.toml")).unwrap();

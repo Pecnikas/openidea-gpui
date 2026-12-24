@@ -395,6 +395,9 @@ pub struct Breakpoints {
     /// current one when it arrives, so that an older list never lands after a newer one.
     exceptions_sending: bool,
     exceptions_again: bool,
+    /// The same for the function breakpoints and watchpoints.
+    others_sending: bool,
+    others_again: bool,
 }
 
 /// Called once the host has the breakpoints.
@@ -426,6 +429,8 @@ impl Breakpoints {
             refused: BTreeMap::new(),
             exceptions_sending: false,
             exceptions_again: false,
+            others_sending: false,
+            others_again: false,
         }
     }
 
@@ -539,6 +544,7 @@ impl Breakpoints {
                 if std::mem::take(&mut this.exceptions_again) {
                     this.send_exceptions(cx);
                 }
+                this.settle(cx);
             })
             .ok();
         })
@@ -648,11 +654,27 @@ impl Breakpoints {
         then: impl FnOnce(Result<(), String>, &mut gpui_kit::App) + 'static,
         cx: &mut Context<Self>,
     ) {
-        if self.flusher.is_none() && (self.dirty.is_empty() && !self.replace || !self.trusted || self.root.is_none()) {
+        let sent = self.dirty.is_empty() && !self.replace && !self.exceptions_sending && !self.others_sending;
+        if self.flusher.is_none() && (sent || !self.trusted || self.root.is_none()) {
             return then(Ok(()), cx);
         }
         self.flushed.push(Box::new(then));
         self.flush(cx);
+    }
+
+    /// Calls what waits in `flushed` once nothing is on its way to the host any more.
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        if self.flusher.is_some() || self.exceptions_sending || self.others_sending {
+            return;
+        }
+        let refused = std::mem::take(&mut self.refused);
+        let result = match refused.into_values().next() {
+            None => Ok(()),
+            Some(why) => Err(format!("Breakpoints were not sent to the debugger: {why}")),
+        };
+        for then in std::mem::take(&mut self.flushed) {
+            then(result.clone(), cx);
+        }
     }
 
     pub fn remove(&mut self, path: &Path, line: u32, cx: &mut Context<Self>) {
@@ -739,14 +761,7 @@ impl Breakpoints {
             }
             this.update(cx, |t, cx| {
                 t.flusher = None;
-                let refused = std::mem::take(&mut t.refused);
-                let result = match refused.into_values().next() {
-                    None => Ok(()),
-                    Some(why) => Err(format!("Breakpoints were not sent to the debugger: {why}")),
-                };
-                for then in std::mem::take(&mut t.flushed) {
-                    then(result.clone(), cx);
-                }
+                t.settle(cx);
             })
             .ok();
         }));
@@ -917,6 +932,11 @@ impl Breakpoints {
         if !self.trusted || self.root.is_none() {
             return;
         }
+        if self.others_sending {
+            self.others_again = true;
+            return;
+        }
+        self.others_sending = true;
         let sent = self.others.clone();
         let (functions, data) = if self.muted {
             (Vec::new(), Vec::new())
@@ -952,20 +972,27 @@ impl Breakpoints {
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| match result {
-                Ok((functions, data)) if this.others == sent && !this.muted => {
-                    let verified =
-                        |s: &ide_dap::BreakpointState| Verified { ok: s.verified, message: s.message.clone() };
-                    for (f, s) in this.others.functions.iter_mut().zip(&functions) {
-                        f.state = this.live.then(|| verified(s));
+            this.update(cx, |this, cx| {
+                this.others_sending = false;
+                match result {
+                    Ok((functions, data)) if this.others == sent && !this.muted => {
+                        let verified =
+                            |s: &ide_dap::BreakpointState| Verified { ok: s.verified, message: s.message.clone() };
+                        for (f, s) in this.others.functions.iter_mut().zip(&functions) {
+                            f.state = this.live.then(|| verified(s));
+                        }
+                        for (w, s) in this.others.watchpoints.iter_mut().zip(&data) {
+                            w.state = this.live.then(|| verified(s));
+                        }
+                        cx.notify();
                     }
-                    for (w, s) in this.others.watchpoints.iter_mut().zip(&data) {
-                        w.state = this.live.then(|| verified(s));
-                    }
-                    cx.notify();
+                    Ok(_) => {}
+                    Err(e) => tracing::warn!("function breakpoints and watchpoints not sent: {e}"),
                 }
-                Ok(_) => {}
-                Err(e) => tracing::warn!("function breakpoints and watchpoints not sent: {e}"),
+                if std::mem::take(&mut this.others_again) {
+                    this.send_others(cx);
+                }
+                this.settle(cx);
             })
             .ok();
         })

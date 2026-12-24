@@ -2188,7 +2188,7 @@ fn a_rerun_runs_the_before_launch_steps_again(cx: &mut TestAppContext) {
     };
     std::fs::write(&script, body).unwrap();
     #[cfg(unix)]
-    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&script);
     let mut config = config(&["run", "--target-dir", "target"]);
     config.extras.before_launch.push(ide_run::BeforeLaunchTask {
         kind: "command".into(),
@@ -2656,6 +2656,52 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
     rig.cx.simulate_keystrokes("alt-shift-up");
     assert_eq!(watches(&rig), ["x + 1", "this.order"]);
     assert!(asked.try_iter().all(|(command, _)| command != "evaluate"), "moving evaluates nothing again");
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
+/// The program must not stop again at a watchpoint removed just before Resume, however slowly the adapter answers.
+#[gpui_kit::test]
+fn resume_waits_until_the_adapter_has_the_removed_watchpoint(cx: &mut TestAppContext) {
+    fn slow(command: &str, args: &serde_json::Value) -> serde_json::Value {
+        match command {
+            "initialize" => serde_json::json!({"supportsConfigurationDoneRequest": true,
+                "supportsDataBreakpoints": true, "supportsFunctionBreakpoints": true}),
+            "setFunctionBreakpoints" => {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+                serde_json::json!({"breakpoints": [{"verified": true}]})
+            }
+            "setDataBreakpoints" => serde_json::json!({"breakpoints":
+                args["breakpoints"].as_array().unwrap().iter().map(|_| serde_json::json!({"verified": true}))
+                    .collect::<Vec<_>>()}),
+            _ => order_frame(command, args),
+        }
+    }
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    let bps = breakpoints(&mut rig);
+    let asked = common::dap::scripted(&mut rig, slow);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    bps.update(&mut rig.cx, |b, cx| {
+        b.add_function("main", cx);
+        b.add_watchpoint("x/4".into(), "x".into(), "write", None, cx);
+    });
+    rig.until("the watchpoint", |cx| bps.read_with(cx, |b, _| b.watchpoints()[0].state.as_ref().is_some_and(|s| s.ok)));
+    asked.try_iter().for_each(drop);
+
+    bps.update(&mut rig.cx, |b, cx| b.remove_watchpoint(0, cx));
+    dbg.update(&mut rig.cx, |d, cx| d.resume(cx));
+    let mut told = Vec::new();
+    rig.until("the program to go on", |_| {
+        told.extend(asked.try_iter());
+        told.iter().any(|(command, _)| command == "continue")
+    });
+    let removed = told.iter().position(|(command, args)| {
+        command == "setDataBreakpoints" && args["breakpoints"].as_array().unwrap().is_empty()
+    });
+    let resumed = told.iter().position(|(command, _)| command == "continue");
+    assert!(removed.is_some() && removed < resumed, "{told:?}");
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
 }

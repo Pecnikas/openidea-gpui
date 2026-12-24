@@ -229,7 +229,7 @@ async fn missing_non_directory_and_unwritable_targets_are_clear() {
         .upload(&settings, tmp.path(), None, &[file], CancellationToken::new(), &mut |_, _, _| {})
         .await
         .unwrap();
-    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&target);
     assert!(result.unwrap_err().message.contains("not writable"));
     assert_eq!(report.errors.len(), 1, "{report:?}");
 }

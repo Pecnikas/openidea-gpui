@@ -3102,7 +3102,7 @@ fn npm_shim(dir: &Path, name: &str) -> std::path::PathBuf {
     let shim = dir.join(if cfg!(windows) { format!("{name}.cmd") } else { name.to_owned() });
     std::fs::write(&shim, "").unwrap();
     #[cfg(unix)]
-    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&shim);
     shim
 }
 
@@ -4789,12 +4789,11 @@ fn the_styled_plugin_stays_one_ides_copy_when_the_tsconfig_declares_it() {
 #[test]
 #[cfg(unix)]
 fn missing_imports_install_with_uv_add_in_a_uv_project_and_with_pip_elsewhere() {
-    use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let script = |path: &Path, body: String| {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, body).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(path);
     };
     let log = |p: &Path| std::fs::read_to_string(p).unwrap_or_default();
     let cancel = Default::default();
