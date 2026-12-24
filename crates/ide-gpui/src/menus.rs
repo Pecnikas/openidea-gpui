@@ -337,6 +337,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
         crate::evcxr::execute_selection(this, cx)
     });
+    on!(project == Some(true), crate::android::SelectBuildVariant, |this, window, cx| {
+        crate::android::select_variant(this, window, cx)
+    });
+    on!(project == Some(true), crate::javadoc::GenerateJavadoc, |this, window, cx| {
+        crate::javadoc::open(this, window, cx)
+    });
+    on!(project == Some(true), crate::jshell::ShowJshellConsole, |this, window, cx| {
+        crate::jshell::open(this, window, cx)
+    });
     on!(true, crate::lspconsole::ViewLspConsole, |this, window, cx| this.open_tool(ToolId::LspConsole, window, cx));
     on!(true, crate::lspconsole::ToggleTrace, |this, _, cx| {
         this.lsp_console().update(cx, |p, cx| {
@@ -1026,6 +1035,9 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
         MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
         MenuItem::separator(),
+        MenuItem::action("Generate Javadoc\u{2026}", crate::javadoc::GenerateJavadoc),
+        MenuItem::action("JShell Console", crate::jshell::ShowJshellConsole),
+        MenuItem::separator(),
         MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
         MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
         MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
@@ -1084,6 +1096,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
+        MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
         #[cfg(target_os = "macos")]
         MenuItem::Submenu(Menu {
             name: "Xcode".into(),

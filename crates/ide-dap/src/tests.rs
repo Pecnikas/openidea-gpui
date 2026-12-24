@@ -1,6 +1,7 @@
 //! Protocol flow against an in-memory fake adapter.
 
 mod exception_classes;
+mod hot_swap;
 mod jvm_inspect;
 mod stream_trace;
 
@@ -2767,13 +2768,13 @@ async fn hot_swap_only_for_java_debug() {
     let h = harness(Script::default());
     let id = h.start(config()).await.unwrap();
     assert!(!h.manager.capabilities(id).unwrap().hot_code_replace);
-    let err = h.manager.redefine_classes(id).await.unwrap_err();
+    let err = h.manager.redefine_classes(id, None, None).await.unwrap_err();
     assert_eq!(err.kind, ide_core::error::ErrorKind::Unavailable);
 
     let java = LaunchConfig { adapter: "java-debug".into(), extra_json: None, ..config() };
     let id = h.start(java).await.unwrap();
     assert!(h.manager.capabilities(id).unwrap().hot_code_replace);
-    let result = h.manager.redefine_classes(id).await.unwrap();
+    let result = h.manager.redefine_classes(id, None, None).await.unwrap();
     assert_eq!(result, HotSwapResult { changed_classes: vec!["com.x.App".into()], error_message: None });
     match h
         .wait_event(|e| matches!(e, DebugEvent::HotCodeReplace { change_type, .. } if change_type == "BUILD_COMPLETE"))

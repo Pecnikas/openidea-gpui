@@ -31,6 +31,7 @@ ide-terminal = { path = "crates/ide-terminal" }
 ide-run = { path = "crates/ide-run" }
 ide-workspace = { path = "crates/ide-workspace" }
 ide-sdk = { path = "crates/ide-sdk" }
+ide-android = { path = "crates/ide-android" }
 ide-build = { path = "crates/ide-build" }
 ide-analysis = { path = "crates/ide-analysis" }
 ide-coverage = { path = "crates/ide-coverage" }
@@ -50,7 +51,6 @@ ide-notebook = { path = "crates/ide-notebook" }
 ide-extension = { path = "crates/ide-extension" }
 ide-plugin = { path = "crates/ide-plugin" }
 ide-jvm-attach = { path = "crates/ide-jvm-attach" }
-ide-android = { path = "crates/ide-android" }
 ide-jvm-inspect = { path = "crates/ide-jvm-inspect" }
 ide-jdwp = { path = "crates/ide-jdwp" }
 ide-heap = { path = "crates/ide-heap" }

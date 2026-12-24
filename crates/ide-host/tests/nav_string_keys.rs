@@ -20,7 +20,7 @@ struct Opened {
 
 async fn open(files: &[(&str, &str)]) -> Opened {
     let tmp = tempfile::tempdir().unwrap();
-    let root = ide_core::canonicalize(tmp.path()).unwrap().join("proj");
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("proj");
     for (rel, text) in files {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

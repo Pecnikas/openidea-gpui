@@ -105,6 +105,20 @@ pub const BUILTINS: &[Builtin] = &[
         "EditorConfig",
         Some(InspectionLevel::Warning),
     ),
+    builtin(
+        "builtin:maven-duplicate-dependencies",
+        crate::pomdup::PRODUCER,
+        "Duplicate dependencies",
+        "Maven",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:cucumber-undefined-step",
+        crate::cucumber::PRODUCER,
+        "Undefined step",
+        "Gherkin",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

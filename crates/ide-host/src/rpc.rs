@@ -375,6 +375,7 @@ pub fn client_accepts(event: &IdeEvent, trusted: bool) -> bool {
         | IdeEvent::AutomationsChanged
         | IdeEvent::PlotAdded { .. }
         | IdeEvent::ProjectTrustChanged { .. }
+        | IdeEvent::AndroidSdkChanged { .. }
         | IdeEvent::Direnv { .. }
         | IdeEvent::FlutterDevices { .. }
         | IdeEvent::UnityEditor { .. }

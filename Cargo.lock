@@ -5920,12 +5920,14 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "rayon",
  "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "simd_cesu8",
  "specta",
  "tempfile",
+ "toml 0.9.12+spec-1.1.0",
  "tracing",
  "zip",
 ]
@@ -6203,7 +6205,9 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "tree-sitter",
+ "unicode-segmentation",
  "unicode-width",
+ "zip",
 ]
 
 [[package]]
@@ -6247,6 +6251,7 @@ dependencies = [
  "hyper-util",
  "ide-agent",
  "ide-analysis",
+ "ide-android",
  "ide-build",
  "ide-command",
  "ide-core",

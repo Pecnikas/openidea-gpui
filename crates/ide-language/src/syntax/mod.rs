@@ -57,7 +57,7 @@ use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
 pub use intentions::{Change, Intention, moved, tables as markdown_table};
 pub use java_recursion::JavaRecursion;
-pub use java_strings::JavaString;
+pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{

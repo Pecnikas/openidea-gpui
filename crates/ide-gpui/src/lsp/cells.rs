@@ -281,6 +281,7 @@ impl CompletionProvider for CellProvider {
                         start: range.start,
                         snippet,
                         edits: i.additional_edits.clone(),
+                        behind: Vec::new(),
                         resolved: false,
                     }
                 })

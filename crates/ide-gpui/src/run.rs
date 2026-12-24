@@ -386,6 +386,8 @@ impl Run {
                 }
             }
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // A Gradle sync reads the Android modules and their variants.
+            BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.schedule_reload(cx),
             // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
             // toolchains (interpreter, JDK, Maven home).
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
@@ -1065,10 +1067,12 @@ impl Run {
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
         // The host leaves out the detected configurations the user deleted; Android ones are detected here, so here.
+        let synced = self.backend.call(cx, |host, w| async move { ops::build::android_modules(&host, &w).await });
         let android = cx.background_spawn(async move {
+            let synced = synced.await.unwrap_or_default();
             root.map(|r| {
                 let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                (crate::android::run_configs(&r), hidden)
+                (crate::android::run_configs(&r, &synced), hidden)
             })
             .unwrap_or_default()
         });
@@ -1852,11 +1856,12 @@ impl Run {
             kind @ ("maven" | "gradle") => {
                 let dir = task.project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| root.join(d));
                 let dir = dir.unwrap_or(root.clone());
-                if target.trim().is_empty() {
+                let args = build_tool_args(kind, &target);
+                if args.is_empty() {
                     Err("The build tool project is unavailable or the command line is empty".to_owned())
                 } else {
                     let program = before_launch_program(&dir, kind, cfg!(windows));
-                    Ok(step_config(&config, &label, &program, split_args(&target), Some(dir.into())))
+                    Ok(step_config(&config, &label, &program, args, Some(dir.into())))
                 }
             }
             kind => Err(format!("Unknown before launch task '{kind}'")),
@@ -1964,7 +1969,7 @@ impl Run {
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
         let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let config = match crate::javarun::resolve(&host, &w, &root, config, false).await? {
+            let config = match crate::javarun::resolve(&host, &w, &root, config).await? {
                 Ok(resolved) => resolved.config,
                 Err(why) => return Ok(Err(why)),
             };
@@ -2886,6 +2891,24 @@ fn before_launch_program(dir: &Path, kind: &str, windows: bool) -> String {
     } else {
         kind.replace("maven", "mvn")
     }
+}
+
+/// The arguments of a typed Maven or Gradle line: a leading `mvn`, `mvnw`, `mvnd` (the Maven Daemon) or `gradlew` is the
+/// command, not a goal.
+fn build_tool_args(kind: &str, line: &str) -> Vec<String> {
+    let mut args = split_args(line);
+    let command = args.first().map(|a| a.to_lowercase()).unwrap_or_default();
+    let local = command.strip_prefix("./").or_else(|| command.strip_prefix(".\\")).unwrap_or(&command);
+    let is_command = if kind == "maven" {
+        matches!(local, "mvn" | "mvn.cmd" | "mvnw" | "mvnw.cmd")
+            || matches!(command.as_str(), "mvnd" | "mvnd.cmd" | "mvnd.exe" | "mvnd.sh")
+    } else {
+        matches!(local, "gradle" | "gradle.bat" | "gradlew" | "gradlew.bat")
+    };
+    if is_command {
+        args.remove(0);
+    }
+    args
 }
 
 /// The process of a before launch step, named as the step.
@@ -5584,6 +5607,20 @@ mod tests {
         assert_eq!(before_launch_program(dir.path(), "maven", false), "mvn");
         assert_eq!(before_launch_program(dir.path(), "gradle", false), "./gradlew");
         assert_eq!(before_launch_program(dir.path(), "gradle", true), "gradle");
+    }
+
+    #[test]
+    fn a_before_launch_line_may_start_with_the_build_tools_command() {
+        for command in ["mvn", "./mvnw", ".\\mvnw.cmd", "mvnd", "mvnd.cmd", "mvnd.exe", "MVND.CMD"] {
+            assert_eq!(build_tool_args("maven", &format!("{command} -q verify")), ["-q", "verify"], "{command}");
+        }
+        assert_eq!(build_tool_args("maven", "mvnd"), Vec::<String>::new());
+        // Only as the command, and only by that name.
+        assert_eq!(build_tool_args("maven", "verify mvnd"), ["verify", "mvnd"]);
+        assert_eq!(build_tool_args("maven", "mvnd:goal verify"), ["mvnd:goal", "verify"]);
+        assert_eq!(build_tool_args("maven", "./mvnd verify"), ["./mvnd", "verify"]);
+        assert_eq!(build_tool_args("gradle", "./gradlew :app:build"), [":app:build"]);
+        assert_eq!(build_tool_args("gradle", "mvn build"), ["mvn", "build"]);
     }
 
     #[test]

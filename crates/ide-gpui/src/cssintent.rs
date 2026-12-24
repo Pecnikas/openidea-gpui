@@ -462,8 +462,10 @@ fn overlap(a: &str, b: &str) -> bool {
     })
 }
 
+type TextEdits = Vec<(Range<usize>, String)>;
+
 /// The edits that move the declarations at `at` to a rule of their own, and the caret after them.
-fn introduced(text: &str, at: Range<usize>, language: &str) -> Option<(Vec<(Range<usize>, String)>, usize)> {
+fn introduced(text: &str, at: Range<usize>, language: &str) -> Option<(TextEdits, usize)> {
     let selected = &text[at.clone()];
     let caret = at.is_empty();
     if !caret && selected.trim().is_empty() {

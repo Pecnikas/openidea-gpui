@@ -259,6 +259,8 @@ pub struct DocView {
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
+    pub pomdup: crate::pomdup::Check,
+    pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
@@ -473,6 +475,8 @@ impl DocView {
             state.update(cx, |state, _| {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
+                crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
                 }
@@ -507,8 +511,8 @@ impl DocView {
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
         }
         if provider.is_some() && crate::javaintent::applies(&info.path) {
-            let copy = crate::javaintent::CopyString { backend: backend.clone() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
+            let strings = crate::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(strings)));
         }
         if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
             let intentions = crate::cssintent::Intentions { language: language.to_string() };
@@ -540,6 +544,9 @@ impl DocView {
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
         }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::pomcomplete::is_pom(&info.path)) {
+            provider.pom.set(!info.read_only);
+        }
         if let Some(provider) = &provider {
             provider.rust.set(language == "rust" && !info.read_only);
         }
@@ -566,6 +573,12 @@ impl DocView {
             for producer in [crate::workflowneeds::UNDEFINED, crate::workflowneeds::CYCLIC] {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
+        }
+        if crate::pomdup::is_xml(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
+        }
+        if crate::cucumber::is_feature(&info.path) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
         }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
@@ -608,6 +621,9 @@ impl DocView {
                 }
                 if matches!(event, IntelEvent::Ready) {
                     this.ask_again(window, cx);
+                }
+                if matches!(event, IntelEvent::Cucumber) {
+                    crate::cucumber::schedule(this, false, cx);
                 }
             }),
             cx.subscribe_in(&state, window, |this, _, event: &InputEditsEvent, window, cx| {
@@ -722,6 +738,8 @@ impl DocView {
             httpjson: None,
             workflow_needs: None,
             editorconfig: None,
+            pomdup: Default::default(),
+            cucumber: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
@@ -811,6 +829,8 @@ impl DocView {
         crate::httpjson::schedule(&mut this, true, cx);
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
+        crate::pomdup::schedule(&mut this, true, cx);
+        crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -2620,6 +2640,8 @@ impl DocView {
         crate::httpjson::schedule(self, false, cx);
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
+        crate::pomdup::schedule(self, false, cx);
+        crate::cucumber::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -2691,7 +2713,9 @@ impl DocView {
                     self.start_snippet(&taken.snippet, edit.start_byte, cx);
                 }
                 if !taken.edits.is_empty() {
-                    self.add_edits(taken.edits, edit.start_byte, after, window, cx);
+                    let end = edit.new_end_byte;
+                    let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
+                    self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -3400,7 +3424,7 @@ impl DocView {
                     return;
                 }
                 let inside = this.call_inside;
-                this.add_edits(edits, before, &text, window, cx);
+                this.add_edits(edits, before, Vec::new(), &text, window, cx);
                 this.call_inside = inside;
             })
             .ok();
@@ -3412,26 +3436,32 @@ impl DocView {
         &mut self,
         mut edits: Vec<ide_core::TextEdit>,
         before: usize,
+        behind: Vec<(std::ops::Range<usize>, String)>,
         after: &gpui_kit::component::input::Rope,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         edits.sort_by_key(|e| std::cmp::Reverse((e.range.start.line, e.range.start.col)));
-        let replaces = edits
+        let mut replaces: Vec<Replace> =
+            behind.into_iter().map(|(r, text)| Replace { start: r.start, end: r.end, text }).collect();
+        replaces.sort_by_key(|r| std::cmp::Reverse(r.start));
+        let ahead = edits
             .into_iter()
             .map(|e| Replace {
                 start: lsp::offset_of(after, e.range.start),
                 end: lsp::offset_of(after, e.range.end),
                 text: e.new_text,
             })
-            .filter(|r| r.end <= before)
-            .collect();
+            .filter(|r| r.end <= before);
+        replaces.extend(ahead);
         self.show(replaces, window, cx);
     }
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         decor::backend_event(self, event, cx);
         crate::pydantic::on_event(self, event, cx);
+        crate::pomdup::on_event(self, event, cx);
+        crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")

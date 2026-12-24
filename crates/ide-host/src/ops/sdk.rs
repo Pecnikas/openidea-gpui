@@ -347,6 +347,27 @@ pub async fn sdk_php_composer_install(
     .await
 }
 
+/// The project's SDKs with their own libraries, without the dependency graphs (`sdk_project_libraries` has both).
+#[command(trust = trusted)]
+pub async fn sdk_groups(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+) -> IdeResult<Vec<ide_sdk::libraries::LibraryGroup>> {
+    host.require_trust(window)?;
+    let project = host.project(window)?;
+    let (root, settings) = (project.root.clone(), project.settings.effective());
+    let container = container_python::library_group(host, &root, &settings);
+    let cancel = host.begin_project_request(window, request);
+    let found = tokio::task::spawn_blocking(move || {
+        let groups = ide_sdk::libraries::sdk_groups(&root, &settings, &cancel);
+        container.into_iter().chain(groups).collect()
+    });
+    let found = found.await.map_err(join_error);
+    host.end_request(request);
+    found
+}
+
 /// SDK / library source folders shown under "External Libraries" in the Project view,
 /// with the Maven / Gradle dependency jars of the build model.
 #[command(trust = trusted)]
@@ -849,6 +870,7 @@ ide_command::domain!(
     sdk_dotnet_user_secrets,
     sdk_dotnet_user_secrets_id,
     sdk_flutter_at,
+    sdk_groups,
     sdk_jdk_at,
     sdk_locate_tools,
     sdk_php_composer_install,

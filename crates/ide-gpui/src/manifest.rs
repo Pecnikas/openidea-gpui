@@ -69,6 +69,17 @@ pub fn units(text: &str, bytes: usize) -> u32 {
     text[..text.floor_char_boundary(bytes)].encode_utf16().count() as u32
 }
 
+/// The byte offset of UTF-16 offset `at` of `text`.
+pub fn bytes(text: &str, at: u32) -> usize {
+    let mut seen = 0;
+    let found = text.char_indices().find(|(_, c)| {
+        let here = seen;
+        seen += c.len_utf16() as u32;
+        here >= at
+    });
+    found.map_or(text.len(), |(i, _)| i)
+}
+
 pub fn diagnostics(text: &str, items: &[Outdated]) -> Vec<Diagnostic> {
     items
         .iter()
