@@ -368,6 +368,7 @@ pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),
         "css" | "scss" | "less" => (None, C),
         "html" | "xml" | "markdown" | "vue" | "svelte" => (None, Some(("<!--", "-->"))),
+        "gotmpl" | "gohtml" | "helm-template" => (None, Some(("{{/*", "*/}}"))),
         "ini" => (Some(";"), None),
         "vim" => (Some("\""), None),
         _ => (None, None),

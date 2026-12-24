@@ -649,6 +649,7 @@ pub static EXTS: &[(&str, &str)] = &[
     ("gleam", "file-gleam"),
     ("go", "file-go"),
     ("godot", "file-godot"),
+    ("gohtml", "file-go"),
     ("gotmpl", "file-go"),
     ("gql", "file-graphql"),
     ("gradle", "file-gradle"),
