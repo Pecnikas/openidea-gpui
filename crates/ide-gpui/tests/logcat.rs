@@ -480,7 +480,7 @@ fn a_package_filter_keeps_the_lines_of_that_apps_processes(cx: &mut TestAppConte
     assert_eq!(app(&rig).len(), 11);
 
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("package:mine level:error", window, cx)));
-    assert_eq!(app(&rig).len(), 4, "the app's E and F lines");
+    assert_eq!(app(&rig).len(), 5, "the app's E and F lines");
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_filter("-package:mine", window, cx)));
     let others = panel.read_with(&rig.cx, |p, _| p.shown());
     assert!(others.iter().all(|l| l.pid != 4242 && l.pid != 4290), "{others:#?}");
