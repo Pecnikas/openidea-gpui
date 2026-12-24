@@ -490,7 +490,10 @@ fn sdk_with_an_avd() -> tempfile::TempDir {
          pair*) echo 'Failed: Wrong password or connection was dropped.';;\n\
          esac\n",
     );
-    program("emulator/emulator", "case \"$1\" in -list-avds) echo Small;; *) touch \"$up\"; while [ -f \"$up\" ]; do sleep 0.1; done;; esac\n");
+    program(
+        "emulator/emulator",
+        "case \"$1\" in -list-avds) echo Small;; *) touch \"$up\"; while [ -f \"$up\" ]; do sleep 0.1; done;; esac\n",
+    );
     sdk
 }
 
