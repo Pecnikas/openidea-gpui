@@ -1111,6 +1111,8 @@ mod tests {
         let root = base.join("project");
         for dir in ["", "scratch"] {
             std::fs::create_dir_all(root.join(dir).join("libs")).unwrap();
+            // What makes the nested folder a project of its own.
+            std::fs::write(root.join(dir).join("package.json"), "{}").unwrap();
             std::fs::write(
                 root.join(dir).join(".classpath"),
                 r#"<classpath><classpathentry kind="lib" path="libs"/></classpath>"#,
