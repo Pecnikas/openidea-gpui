@@ -35,6 +35,7 @@ mod rst;
 mod script_tests;
 mod selection;
 mod sfc;
+mod toc;
 mod unity_yaml;
 mod variable_roles;
 mod vue;

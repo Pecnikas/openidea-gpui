@@ -9,7 +9,10 @@ use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 mod json;
+mod markdown;
 mod numbers;
+mod python;
+mod tags;
 
 /// Longer texts get no context actions: they are looked for after each move of the caret.
 const MAX_TEXT: usize = 1_000_000;
@@ -92,8 +95,11 @@ type Finder = fn(&Ask, &mut Vec<Intention>);
 fn finders(lang: &str) -> &'static [Finder] {
     match lang {
         "java" => &[numbers::find],
-        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find],
+        "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => &[numbers::find, tags::find],
         "json" | "jsonc" => &[json::find],
+        "markdown" => &[markdown::find],
+        "python" => &[python::find],
+        "html" | "xml" | "axaml" | "uxml" | "vue" | "svelte" | "astro" => &[tags::find],
         _ => &[],
     }
 }
@@ -111,7 +117,11 @@ impl Syntax {
         if finders.is_empty() || text.len() > MAX_TEXT || text.get(selection.clone()).is_none() {
             return found;
         }
-        let tree = self.grammar(lang).and_then(|g| parse(&g.language, text, None));
+        // Astro has no grammar of its own; its tags read as HTML's.
+        let html = LanguageId::new("html");
+        let grammar_of = if lang.as_str() == "astro" { &html } else { lang };
+        let grammar = self.grammar(grammar_of).or_else(|| self.web_grammar(grammar_of));
+        let tree = grammar.and_then(|g| parse(&g.language, text, None));
         let ask = Ask { lang: lang.as_str(), text, selection, unit, tree: tree.as_ref() };
         for find in finders {
             find(&ask, &mut found);
