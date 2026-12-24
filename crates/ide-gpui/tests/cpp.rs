@@ -1411,9 +1411,9 @@ fn create_definition_writes_the_missing_function_into_the_source_file_and_genera
     rig.cx.dispatch_action(ide_gpui::lsp::GenerateCode);
     choose_action(&mut rig, &state, "Getter\u{2026}");
     let v = view.clone();
-    until(&mut rig, "the chooser", move |cx| v.read_with(cx, |v, _| v.cpp_fields().is_some()));
+    until(&mut rig, "the chooser", move |cx| v.read_with(cx, |v, _| v.offered_fields().is_some()));
     assert_eq!(
-        view.read_with(&rig.cx, |v, _| v.cpp_fields()),
+        view.read_with(&rig.cx, |v, _| v.offered_fields()),
         Some(vec![("w_".to_owned(), true), ("h_".to_owned(), true)])
     );
     rig.cx.simulate_keystrokes("down space enter");

@@ -534,6 +534,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     run_targets(view, RUN_AFTER_EDIT, cx);
     crate::lens::later(view, crate::lens::AFTER, cx);
     crate::plugins::markers::edited(view, cx);
+    view.fields = None;
     crate::cppcode::edited(view, cx);
 }
 

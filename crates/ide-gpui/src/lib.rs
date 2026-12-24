@@ -58,6 +58,7 @@ pub mod evcxr;
 pub mod everywhere;
 pub mod exprfield;
 pub mod exttools;
+pub mod fieldchooser;
 pub mod filecolor;
 pub mod filelinks;
 pub mod filetypes;

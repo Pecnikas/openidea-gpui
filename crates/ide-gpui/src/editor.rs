@@ -232,6 +232,7 @@ pub struct DocView {
     pub intro: Option<crate::javadlg::IntroduceCard>,
     pub chooser: Option<crate::memberchooser::Chooser>,
     pub(crate) cpp: crate::cppcode::State,
+    pub(crate) fields: Option<crate::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -607,6 +608,7 @@ impl DocView {
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let mut this = Self {
+            fields: None,
             blame,
             plugin_marks,
             marker_tip: None,
@@ -4374,7 +4376,7 @@ impl Render for DocView {
                                 .children(self.java_card_view(cx))
                                 .children(self.move_card_view(cx))
                                 .children(self.chooser_view(cx))
-                                .children(crate::cppcode::chooser_view(self, cx))
+                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
