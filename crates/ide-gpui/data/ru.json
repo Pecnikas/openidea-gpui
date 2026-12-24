@@ -3522,5 +3522,7 @@
   "Cycle Identifier Case": "Сменить стиль идентификатора",
   "Move Element Left": "Переместить элемент влево",
   "Move Element Right": "Переместить элемент вправо",
-  "Fill Paragraph": "Заполнить абзац"
+  "Fill Paragraph": "Заполнить абзац",
+  "Next Emmet Edit Point": "Следующая точка редактирования Emmet",
+  "Previous Emmet Edit Point": "Предыдущая точка редактирования Emmet"
 }

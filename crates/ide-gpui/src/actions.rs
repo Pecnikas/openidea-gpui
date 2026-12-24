@@ -54,6 +54,8 @@ actions!(
         JoinLines,
         ToggleCase,
         CycleCase,
+        NextEditPoint,
+        PreviousEditPoint,
         FillParagraph,
         MoveElementLeft,
         MoveElementRight,
@@ -1224,6 +1226,20 @@ fn edit_parsed(
     })
 }
 
+/// Next / Previous Emmet Edit Point; in a file without tags the key goes on to its next binding.
+fn edit_point(view: &mut DocView, forward: bool, cx: &mut Context<DocView>) {
+    if !crate::editpoints::has_tags(&view.language) {
+        return cx.propagate();
+    }
+    view.state.update(cx, |s, cx| {
+        let (text, sels) = (s.text().to_string(), selections(s));
+        let step = |root: tree_sitter::Node<'_>| crate::editpoints::step(&text, root, &sels, forward);
+        if let Some(sels) = crate::smartkeys::parsed(&view.language, &text, step) {
+            set_selections(s, &sels, cx);
+        }
+    });
+}
+
 fn move_element(view: &mut DocView, right: bool, window: &mut Window, cx: &mut Context<DocView>) {
     edit_parsed(view, window, cx, |t, s, _, root| crate::moveelement::swap(t, s, right, root))
 }
@@ -1762,6 +1778,8 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &DeleteLine, w, cx| edit(this, w, cx, |t, s, _| delete_lines(t, s))))
     .on_action(cx.listener(|this, _: &MoveLineUp, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, true))))
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
+    .on_action(cx.listener(|this, _: &NextEditPoint, _, cx| edit_point(this, true, cx)))
+    .on_action(cx.listener(|this, _: &PreviousEditPoint, _, cx| edit_point(this, false, cx)))
     .on_action(cx.listener(|this, _: &FillParagraph, w, cx| {
         let (width, tab) = (this.margin_column as usize, this.tab_size);
         edit_parsed(this, w, cx, |t, s, l, root| crate::fillparagraph::fill(t, s, l, width, tab, root))

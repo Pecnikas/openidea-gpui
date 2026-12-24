@@ -65,6 +65,8 @@ const IDEA: &[(&str, &str)] = &[
     ("EditorToggleShowWhitespaces", "viewopts::ToggleWhitespaces"),
     ("EditorUnSelectWord", "code.shrinkSelection"),
     ("EditorUp", "input::MoveUp"),
+    ("EmmetNextEditPoint", "emmet.nextEditPoint"),
+    ("EmmetPreviousEditPoint", "emmet.previousEditPoint"),
     ("EscapeEntities", "code.escapeEntities"),
     ("EvaluateExpression", "debug.evaluate"),
     ("ExpandAllRegions", "edit::UnfoldAll"),

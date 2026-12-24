@@ -192,6 +192,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             JoinLines,
             ToggleCase,
             CycleCase,
+            crate::actions::NextEditPoint,
+            crate::actions::PreviousEditPoint,
             crate::actions::FillParagraph,
             crate::actions::MoveElementLeft,
             crate::actions::MoveElementRight,
@@ -1333,6 +1335,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Next Tab", NextTab),
                 MenuItem::action("Previous Tab", PrevTab),
+                MenuItem::action("Next Emmet Edit Point", crate::actions::NextEditPoint),
+                MenuItem::action("Previous Emmet Edit Point", crate::actions::PreviousEditPoint),
                 MenuItem::Submenu(Menu {
                     name: "Select Tab".into(),
                     disabled: false,

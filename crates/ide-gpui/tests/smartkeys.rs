@@ -358,3 +358,12 @@ fn fill_paragraph_wraps_a_comment_at_the_hard_wrap_column(cx: &mut TestAppContex
     open.setting("editor.codeStyle.hardWrapAt", 12.into());
     assert_eq!(open.act_on(ide_gpui::actions::FillParagraph), "// one two\n// three|\n// four\nfn f() {}\n");
 }
+
+#[gpui_kit::test]
+fn the_caret_goes_from_one_emmet_edit_point_to_the_next(cx: &mut TestAppContext) {
+    use ide_gpui::actions::{NextEditPoint, PreviousEditPoint};
+    let mut open = Open::new(cx, "a.html", "|<ul class=\"\">\n  <li></li>\n</ul>\n");
+    assert_eq!(open.act_on(NextEditPoint), "<ul class=\"|\">\n  <li></li>\n</ul>\n");
+    assert_eq!(open.act_on(NextEditPoint), "<ul class=\"\">\n  <li>|</li>\n</ul>\n");
+    assert_eq!(open.act_on(PreviousEditPoint), "<ul class=\"|\">\n  <li></li>\n</ul>\n");
+}
