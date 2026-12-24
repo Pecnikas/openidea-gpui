@@ -299,7 +299,7 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
     match mode {
         Mode::Stdio => {
             let peer = Arc::new(OnceLock::new());
-            let sink_peer = peer.clone();
+            let sinks = rpc::window_sinks(peer.clone(), tokio::runtime::Handle::current());
             let plugins_data = data_dir.clone();
             let host = Arc::new(
                 Host::new(HostConfig {
@@ -308,7 +308,7 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
                     data_dir,
                     languages,
                     syntax: Arc::default(),
-                    sink_for: Box::new(move |window| rpc::event_sink(sink_peer.clone(), Some(window.to_owned()))),
+                    sink_for: Box::new(move |window| sinks.sink(window)),
                     owner: |w| w,
                     runtime: tokio::runtime::Handle::current(),
                     project_environment: true,
@@ -386,7 +386,7 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
         #[cfg(unix)]
         Mode::Daemon(socket, build) => {
             let peer = Arc::new(rpc::PeerSlot::default());
-            let sink_peer = peer.clone();
+            let sinks = rpc::window_sinks(peer.clone(), tokio::runtime::Handle::current());
             let plugins_data = data_dir.clone();
             let host = Arc::new(
                 Host::new(HostConfig {
@@ -395,7 +395,7 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
                     data_dir,
                     languages,
                     syntax: Arc::default(),
-                    sink_for: Box::new(move |window| rpc::event_sink(sink_peer.clone(), Some(window.to_owned()))),
+                    sink_for: Box::new(move |window| sinks.sink(window)),
                     owner: |w| w,
                     runtime: tokio::runtime::Handle::current(),
                     project_environment: true,

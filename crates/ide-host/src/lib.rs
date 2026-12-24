@@ -6,6 +6,7 @@
 pub mod agent_secrets;
 pub mod automations;
 pub mod catalogue;
+pub mod coalesce;
 #[cfg(unix)]
 pub mod daemon;
 pub mod data_dirs;
