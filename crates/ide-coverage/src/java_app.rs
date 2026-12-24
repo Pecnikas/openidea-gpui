@@ -179,7 +179,7 @@ fn report(java: &str, cli: &Path, exec: &Path, classes: &[IpcPath], staged: &Pat
     }
     let mut command = Command::new(java);
     command.arg("-jar").arg(cli).arg("report").arg(exec).arg("--xml").arg(xml).arg("--classfiles").arg(staged);
-    let out = ide_core::process::prepare_tool(&mut command, None)
+    let out = ide_core::process::prepare(&mut command)
         .output()
         .map_err(|e| IdeError::unavailable(format!("cannot run {java}: {e}")))?;
     if !out.status.success() {

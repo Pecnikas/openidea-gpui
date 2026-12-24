@@ -286,7 +286,7 @@ fn go_app(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePr
         std::iter::once(&*config.command).chain(args.iter().copied()).map(s).collect()
     };
     // Without a Go at all, the run itself says so.
-    let version = wrap::capture(&go(&["env", "GOVERSION"]), &dir, &tool);
+    let version = wrap::probe_output(&go(&["env", "GOVERSION"]), &dir, &tool);
     let minor = version.as_deref().and_then(|v| v.trim().strip_prefix("go1.")).and_then(|v| {
         let digits = v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len());
         v[..digits].parse::<u32>().ok()
@@ -295,7 +295,7 @@ fn go_app(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -> CoveragePr
         return unsupported(format!("Coverage of Go programs needs Go 1.20 or later; this is {}.", version.trim()));
     }
     // Every main module is covered: with a go.work, all of its modules.
-    let modules = wrap::capture(&go(&["list", "-m", "-f", "{{.Path}}\t{{.Dir}}"]), &dir, &tool);
+    let modules = wrap::probe_output(&go(&["list", "-m", "-f", "{{.Path}}\t{{.Dir}}"]), &dir, &tool);
     if version.is_some() && modules.is_none() {
         return unsupported(format!("`go list -m` cannot list the Go modules of {}.", dir.display()));
     }
