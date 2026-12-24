@@ -333,6 +333,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
         crate::evcxr::execute_selection(this, cx)
     });
+    on!(project == Some(true), crate::android::SelectBuildVariant, |this, window, cx| {
+        crate::android::select_variant(this, window, cx)
+    });
     on!(project == Some(true), crate::javadoc::GenerateJavadoc, |this, window, cx| {
         crate::javadoc::open(this, window, cx)
     });
@@ -1029,6 +1032,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
+        MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
         #[cfg(target_os = "macos")]
         MenuItem::Submenu(Menu {
             name: "Xcode".into(),

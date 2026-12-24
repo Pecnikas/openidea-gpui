@@ -3,7 +3,15 @@ title: "Android and Logcat"
 description: "Watch the log of a connected Android device or emulator in the Logcat tool window."
 ---
 
-OpenIDEA's Android support is the **Logcat** tool window: it streams the log of a connected device or emulator through `adb`, with level and text filters. It does not build, install or run Android apps, manage emulators or edit Android resources.
+The **Logcat** tool window streams the log of a connected device or emulator through `adb`, with level and text filters. **Android App** run configurations build an app module with Gradle, install it and start it.
+
+## Build variants
+
+Reloading the Gradle projects reads each Android module's build types, product flavors and source sets. **Select Build Variant…** in the main menu, next to **Rebuild Project**, or in Find Action lists the variants: the ones several modules share can be chosen for all of them at once. The source, test and resource folders of the selected variant become the project's roots, and the module's **Android App** configuration builds that variant and starts its application id. The choice is kept in the project settings (`languages.android.buildVariants`); without one a module uses its first `debug` variant.
+
+## Android SDK
+
+**Settings › Languages & Frameworks › Android › Android SDK location** sets the SDK. Left empty, it is `sdk.dir` of `local.properties`, else `ANDROID_HOME` or `ANDROID_SDK_ROOT`, else the default folder. Gradle, runs and new terminals of a trusted Android project get it as `ANDROID_HOME` with its `platform-tools` on `PATH`.
 
 ## Set up adb
 

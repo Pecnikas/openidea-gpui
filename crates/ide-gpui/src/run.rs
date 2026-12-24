@@ -381,6 +381,8 @@ impl Run {
                 }
             }
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // A Gradle sync reads the Android modules and their variants.
+            BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.schedule_reload(cx),
             // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
             // toolchains (interpreter, JDK, Maven home).
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
@@ -1051,10 +1053,12 @@ impl Run {
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
         // The host leaves out the detected configurations the user deleted; Android ones are detected here, so here.
+        let synced = self.backend.call(cx, |host, w| async move { ops::build::android_modules(&host, &w).await });
         let android = cx.background_spawn(async move {
+            let synced = synced.await.unwrap_or_default();
             root.map(|r| {
                 let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                (crate::android::run_configs(&r), hidden)
+                (crate::android::run_configs(&r, &synced), hidden)
             })
             .unwrap_or_default()
         });
