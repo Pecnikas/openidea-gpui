@@ -1506,19 +1506,26 @@ fn references_in(
 ) -> Vec<Group> {
     locations.sort_by(|a, b| (&a.0, a.1.start).cmp(&(&b.0, b.1.start)));
     let mut groups: Vec<Group> = Vec::new();
-    let mut lines: Vec<String> = Vec::new();
+    let mut file = String::new();
+    // The line `rest` starts at: the locations of a file come in order, so its text is walked once.
+    let (mut at, mut rest) = (0, 0);
     for (path, range, access) in locations {
         if groups.last().is_none_or(|g| g.path != path) {
-            lines = crate::backend::read_text(host, &path).unwrap_or_default().lines().map(str::to_owned).collect();
+            file = crate::backend::read_text(host, &path).unwrap_or_default();
+            (at, rest) = (0, 0);
             let rel = path.strip_prefix(root).unwrap_or(&path).display().to_string();
             let inside = path.strip_prefix(root).ok().map(|rel| rel.to_string_lossy().replace('\\', "/"));
             let test = roots.zip(inside).map(|(roots, rel)| roots.is_test(&rel));
             groups.push(Group { path: path.clone(), rel, hits: Vec::new(), test });
         }
-        let text: String =
-            lines.get(range.start.line as usize).cloned().unwrap_or_default().chars().take(300).collect();
+        while at < range.start.line && rest < file.len() {
+            rest = file[rest..].find('\n').map_or(file.len(), |i| rest + i + 1);
+            at += 1;
+        }
+        let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(300).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
-        let hit = Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access, rest: None };
+        let hit =
+            Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access, rest: None };
         groups.last_mut().expect("a group was just pushed").hits.push(hit);
     }
     groups
