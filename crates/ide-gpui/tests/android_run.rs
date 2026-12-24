@@ -112,8 +112,11 @@ fn force_stop(serial: &str) -> String {
     format!("[{serial}] shell am force-stop {package}")
 }
 
+/// The calls to adb, without those of the title bar's device chooser, which lists the devices at any moment.
 fn calls() -> Vec<String> {
-    std::fs::read_to_string(fake().join("calls")).unwrap_or_default().lines().map(str::to_owned).collect()
+    let calls = std::fs::read_to_string(fake().join("calls")).unwrap_or_default();
+    let listing = |c: &str| c == "devices -l" || c.ends_with(" emu avd name");
+    calls.lines().filter(|c| !listing(c)).map(str::to_owned).collect()
 }
 
 #[gpui_kit::test]
@@ -181,13 +184,7 @@ fn a_failed_install_shows_what_adb_said(cx: &mut TestAppContext) {
     let shown = text(&rig, &run);
     assert!(shown.contains("INSTALL_FAILED_UPDATE_INCOMPATIBLE"), "{shown}");
     assert!(!calls().iter().any(|c| c.contains("am start")), "nothing is started: {:#?}", calls());
-    // The device chooser of the title bar lists the devices meanwhile.
-    let listing = |c: &str| c == "devices -l" || c.ends_with(" emu avd name");
-    assert!(
-        calls().iter().all(|c| listing(c) || c.starts_with("[emulator-5554] ")),
-        "the configured device: {:#?}",
-        calls()
-    );
+    assert!(calls().iter().all(|c| c.starts_with("[emulator-5554] ")), "the configured device: {:#?}", calls());
 }
 
 #[gpui_kit::test]

@@ -712,6 +712,7 @@ fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContex
         std::fs::create_dir_all(sdk.join("platforms")).unwrap();
     }
     std::fs::create_dir_all(second.join("platform-tools")).unwrap();
+    std::fs::write(second.join("platform-tools/adb").with_extension(std::env::consts::EXE_EXTENSION), "").unwrap();
     let properties = |sdk: &Path| std::fs::write(root.join("local.properties"), format!("sdk.dir={}\n", sdk.display()));
     properties(&first).unwrap();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
