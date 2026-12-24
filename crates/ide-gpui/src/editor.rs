@@ -1654,7 +1654,7 @@ impl DocView {
         self.rename.is_some()
     }
 
-    /// Copy Reference: the YAML key path at the caret (`jobs.build.steps[0].uses`); elsewhere
+    /// Copy Reference: the key path at the caret in YAML and JSON (`jobs.build.steps[0].uses`); elsewhere
     /// the path from the project root and the caret's line, as `src/main.rs:12`.
     pub(crate) fn reference(&self, cx: &App) -> String {
         let state = self.state.read(cx);
@@ -1664,7 +1664,19 @@ impl DocView {
         if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
-        self.path_with_line(false, cx)
+        let json = self.json_path(cx).map(|path| crate::jsonpath::reference(&path));
+        json.filter(|path| !path.is_empty()).unwrap_or_else(|| self.path_with_line(false, cx))
+    }
+
+    fn json_path(&self, cx: &App) -> Option<Vec<crate::jsonpath::Step>> {
+        let state = self.state.read(cx);
+        crate::jsonpath::is_json(&self.language)
+            .then(|| crate::jsonpath::at(&state.text().to_string(), state.selected_range().start))
+    }
+
+    /// The RFC 6901 pointer to the JSON value at the caret; `None` outside JSON and at the root of the document.
+    pub(crate) fn json_pointer(&self, cx: &App) -> Option<String> {
+        self.json_path(cx).map(|path| crate::jsonpath::pointer(&path)).filter(|p| !p.is_empty())
     }
 
     /// The path (from the project root unless `absolute`) and the caret's line, as `src/main.rs:12`.

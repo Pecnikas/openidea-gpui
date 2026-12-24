@@ -1183,6 +1183,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
                 MenuItem::action("Copy Reference", CopyReference),
+                MenuItem::action("Copy JSON Pointer", crate::actions::CopyJsonPointer),
                 MenuItem::action("Copy Path with Line Number", CopyPathWithLineNumber),
                 MenuItem::action("Copy Absolute Path with Line Number", CopyAbsolutePathWithLineNumber),
                 MenuItem::action("Paste", Paste),

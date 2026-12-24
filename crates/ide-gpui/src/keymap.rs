@@ -787,6 +787,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),
         a::<TextEndWithSelection>("Edit", "editor.textEndWithSelection", "Move Caret to Text End with Selection"),
+        a::<crate::actions::CopyJsonPointer>("Edit", "editor.copyJsonPointer", "Copy JSON Pointer"),
         a::<CopyPathWithLineNumber>("Edit", "editor.copyPathWithLineNumber", "Copy Path with Line Number"),
         a::<CopyAbsolutePathWithLineNumber>(
             "Edit",

@@ -52,6 +52,7 @@ actions!(
         StartNewLine,
         PasteFromHistory,
         CopyReference,
+        CopyJsonPointer,
         CopyPathWithLineNumber,
         CopyAbsolutePathWithLineNumber,
         EscapeEntities,
@@ -1563,6 +1564,12 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &CopyReference, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.reference(cx)));
+    }))
+    .on_action(cx.listener(|this, _: &CopyJsonPointer, _, cx| match this.json_pointer(cx) {
+        Some(pointer) => cx.write_to_clipboard(ClipboardItem::new_string(pointer)),
+        None => {
+            this.say(crate::prompt::Level::Info, "Put the caret on a property or a list item of a JSON file".into(), cx)
+        }
     }))
     .on_action(cx.listener(|this, _: &CopyPathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(false, cx)));
