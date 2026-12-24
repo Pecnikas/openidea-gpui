@@ -303,7 +303,10 @@ impl Host {
         mark("roots");
 
         // The project's own registry: File Types associations may be project-scoped.
-        let languages = Arc::new(self.languages.fork());
+        let languages = Arc::new(match self.plugin_host() {
+            Some(plugins) => plugins.project_languages(&self.languages, &root),
+            None => self.languages.fork(),
+        });
         languages.set_file_types(FileTypes::from_settings(&settings.effective().files, Some(&root)));
         let framework_roots: FrameworkRoots = Arc::new(RwLock::new(language_server_roots(&root, extra_roots.clone())));
         let documents = documents(&sink, &languages, Some(&root), &framework_roots);
@@ -1307,6 +1310,19 @@ impl Host {
         {
             let settings = settings.clone();
             agents.set_security_hook(Arc::new(move || settings.effective().agent_security));
+        }
+        {
+            let plugin_host = self.plugin_host.clone();
+            agents.set_limits_changed_hook(Arc::new(move |provider| {
+                if let Some(plugins) = plugin_host.read().upgrade() {
+                    plugins.post_events(
+                        None,
+                        vec![ide_plugin::WorkbenchEvent::AgentLimitsChanged(ide_plugin::AgentLimitsChangedEvent {
+                            provider: provider.to_owned(),
+                        })],
+                    );
+                }
+            }));
         }
         {
             let settings = settings.clone();
@@ -2448,7 +2464,11 @@ impl Project {
             &settings.languages.java.gradle,
             &with_external(&self.detected_roots.read(), &self.external_roots.read()),
         );
-        linked_roots(&self.root, &settings, &detected)
+        let mut roots = linked_roots(&self.root, &settings, &detected);
+        // The windows see what plugins contribute as detected roots: their settings leave it out,
+        // and a folder is unmarked there as a detected one is.
+        roots.detected.extend(self.settings.contributed_roots());
+        roots
     }
 
     /// Where the Maven / Gradle tool windows cache what the build tools reported.

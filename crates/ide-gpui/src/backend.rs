@@ -556,6 +556,14 @@ impl Backend {
         self.core.plugins()
     }
 
+    /// The folder whose plugin enablement this window follows; a project on another machine follows the app's.
+    pub fn plugin_project(&self) -> Option<PathBuf> {
+        if self.is_remote() {
+            return None;
+        }
+        self.host.project(&self.window).ok().map(|p| p.root.clone())
+    }
+
     pub fn store(cx: &App) -> Arc<Store> {
         cx.global::<Shared>().store.clone()
     }

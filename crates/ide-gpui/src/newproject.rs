@@ -63,6 +63,8 @@ impl EventEmitter<NewProjectEvent> for NewProjectDialog {}
 pub struct NewProjectDialog {
     backend: Backend,
     pub generators: Vec<GeneratorInfo>,
+    /// The icons plugins bring for their generators.
+    icons: Vec<Option<std::sync::Arc<Image>>>,
     pub selected: usize,
     choosing_xcode: bool,
     bundle_subscriptions: Vec<Subscription>,
@@ -94,6 +96,13 @@ impl NewProjectDialog {
         let name = cx.new(|cx| InputState::new(window, cx).default_value("untitled"));
         let location = cx.new(|cx| InputState::new(window, cx).default_value(home.display().to_string()));
         let generators = ops::scaffold::scaffold_catalog();
+        let icons = generators
+            .iter()
+            .map(|g| {
+                let svg = g.icon_svg.clone()?;
+                Some(std::sync::Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes())))
+            })
+            .collect();
         let dependency_filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Search dependencies")));
         let filter_subscription = cx.subscribe_in(&dependency_filter, window, |_, _, event: &InputEvent, _, cx| {
@@ -111,6 +120,7 @@ impl NewProjectDialog {
             _filter_subscription: filter_subscription,
             backend,
             generators,
+            icons,
             selected: 0,
             choosing_xcode: false,
             bundle_subscriptions: Vec::new(),
@@ -441,7 +451,10 @@ impl Render for NewProjectDialog {
                     .rounded(metrics::control_radius())
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
-                    .child(icons::icon(if icons::known(&g.icon) { &g.icon } else { "folder" }, px(16.), cx))
+                    .child(match &self.icons[i] {
+                        Some(own) => img(own.clone()).size(px(16.)).flex_none().into_any_element(),
+                        None => icons::icon(if icons::known(&g.icon) { &g.icon } else { "folder" }, px(16.), cx),
+                    })
                     .child(if template { crate::locale::text("Xcode Project").to_string() } else { g.name.clone() })
                     .on_click(cx.listener(move |this, _, window, cx| this.select(i, window, cx)))
                     .into_any_element(),

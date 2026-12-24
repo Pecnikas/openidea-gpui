@@ -131,7 +131,7 @@ impl Draft {
             .as_ref()
             .map(|p| serde_json::to_value(p.settings.layer(SettingsScope::Project)).unwrap_or_default())
             .unwrap_or_default();
-        let effective = project.map_or_else(|| host.global_settings.effective(), |p| p.settings.effective());
+        let effective = project.map_or_else(|| host.global_settings.own(), |p| p.settings.own());
         self.saved =
             [serde_json::to_value(global).unwrap_or_default(), serde_json::to_value(effective).unwrap_or_default()];
         if !self.has_project {

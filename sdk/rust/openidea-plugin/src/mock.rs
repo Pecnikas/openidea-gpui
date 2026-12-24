@@ -199,6 +199,7 @@ struct State {
     maven_dependencies: BTreeMap<String, Vec<MavenDependencyNode>>,
     maven_reloads: u32,
     maven_runs: Vec<MavenRunRequest>,
+    project_structure: Option<ProjectStructure>,
     sdks: Vec<SdkInfo>,
     artifacts: Vec<ArtifactInfo>,
     blame: BTreeMap<String, Vec<BlameLine>>,
@@ -223,6 +224,7 @@ struct State {
     children: BTreeMap<u64, ChildState>,
     next_child: u64,
     refreshed: Vec<String>,
+    line_marker_refreshes: Vec<(String, Option<String>)>,
     project_view_refreshes: Vec<(String, Option<String>)>,
     project_view_selections: Vec<(String, String, bool)>,
     view_messages: Vec<(String, String)>,
@@ -234,6 +236,10 @@ struct State {
     content_tabs: BTreeMap<String, crate::ContentTab>,
     content_replies: Vec<(String, crate::ContentTabReply)>,
     diffs: Vec<(crate::FileDiff, Option<String>)>,
+    /// `open_file_diff_at`: index into `diffs`, line and side.
+    diff_positions: Vec<(usize, u32, crate::ReviewSide)>,
+    review_diffs: Vec<(crate::FileDiff, String, String, crate::DiffReview)>,
+    review_replies: Vec<(String, Result<crate::DiffReview, String>)>,
     revision_comparisons: Vec<RevisionComparison>,
     database_sources: BTreeMap<(String, String), PluginDataSource>,
     database_credentials: BTreeSet<(String, String)>,
@@ -267,10 +273,13 @@ struct State {
     stopped_runs: Vec<String>,
     saved_run_configs: BTreeMap<String, crate::RunConfigDraft>,
     opened_edit_configs: Vec<Option<String>>,
+    refreshed_run_configurations: Vec<Option<String>>,
     /// `(agent, session_id, cwd)` of each `fork_agent_session` call.
     agent_forks: Vec<(String, String, String)>,
     /// Each `start_agent_task` call's task (API 1.21).
     agent_tasks: Vec<NewTask>,
+    /// Cached usage limits by provider id (API 1.24).
+    agent_limits: BTreeMap<String, Vec<AgentUsageLimit>>,
     log_tabs: Vec<MockLogTab>,
     locations: Vec<(String, u32, u32)>,
     settings: BTreeMap<String, String>,
@@ -330,6 +339,7 @@ const ALL: &[&str] = &[
     "vcs.write",
     "build.read",
     "build.run",
+    "project.structure",
     "storage",
     "secrets",
     "events",
@@ -338,6 +348,7 @@ const ALL: &[&str] = &[
     "clipboard.read",
     "java.agent",
     "agents",
+    "agents.limits",
     "run.output",
     "code.semantics",
 ];
@@ -457,6 +468,11 @@ impl MockHost {
     /// [`crate::host::run_maven`] requests recorded.
     pub fn maven_runs(&self) -> Vec<MavenRunRequest> {
         self.state.borrow().maven_runs.clone()
+    }
+    /// The Project Structure last set with [`crate::Project::set_structure`]; `None` before the
+    /// first call or after an empty one.
+    pub fn project_structure(&self) -> Option<ProjectStructure> {
+        self.state.borrow().project_structure.clone()
     }
     /// Simulates Restricted Mode for new VCS read APIs.
     pub fn set_restricted(&self, restricted: bool) {
@@ -809,6 +825,11 @@ impl MockHost {
         self.state.borrow().view_badges.clone()
     }
 
+    /// Project roots and optional paths passed to [`crate::Project::refresh_line_markers`], in order.
+    pub fn line_marker_refreshes(&self) -> Vec<(String, Option<String>)> {
+        self.state.borrow().line_marker_refreshes.clone()
+    }
+
     pub fn project_view_refreshes(&self) -> Vec<(String, Option<String>)> {
         self.state.borrow().project_view_refreshes.clone()
     }
@@ -1004,6 +1025,10 @@ impl MockHost {
     pub fn opened_edit_configurations(&self) -> Vec<Option<String>> {
         self.state.borrow().opened_edit_configs.clone()
     }
+    /// Calls recorded to `host::refresh_run_configurations` as target project root or `None` (API 1.24).
+    pub fn refreshed_run_configurations(&self) -> Vec<Option<String>> {
+        self.state.borrow().refreshed_run_configurations.clone()
+    }
     /// Recorded `fork_agent_session` calls as `(agent, session_id, cwd)` (API 1.18).
     pub fn agent_forks(&self) -> Vec<(String, String, String)> {
         self.state.borrow().agent_forks.clone()
@@ -1011,6 +1036,20 @@ impl MockHost {
     /// Recorded `start_agent_task` calls (API 1.21).
     pub fn agent_tasks(&self) -> Vec<NewTask> {
         self.state.borrow().agent_tasks.clone()
+    }
+    /// Sets the cached usage-limit windows returned by `agent_usage_limits(provider)` (API 1.24).
+    /// Passing an empty list clears the provider's cached limits.
+    pub fn set_agent_usage_limits(&self, provider: &str, limits: Vec<AgentUsageLimit>) {
+        let mut s = self.state.borrow_mut();
+        if limits.is_empty() {
+            s.agent_limits.remove(provider);
+        } else {
+            s.agent_limits.insert(provider.into(), limits);
+        }
+    }
+    /// Clears cached usage-limit windows for `provider` (API 1.24).
+    pub fn clear_agent_usage_limits(&self, provider: &str) {
+        self.state.borrow_mut().agent_limits.remove(provider);
     }
     /// Makes the language server `server` run and answer `method` with `result` (JSON).
     /// A server with no answer set is not running: requests to it are not-found.
@@ -1097,9 +1136,21 @@ impl MockHost {
                 .unwrap(),
         })
     }
+    pub fn opened_review_diffs(&self) -> Vec<(crate::FileDiff, String, String, crate::DiffReview)> {
+        self.state.borrow().review_diffs.clone()
+    }
+    pub fn diff_review_replies(&self) -> Vec<(String, Result<crate::DiffReview, String>)> {
+        self.state.borrow().review_replies.clone()
+    }
+
     /// Diffs the plugin opened (`open_diff` sides are always `Some`), with their file names.
     pub fn opened_diffs(&self) -> Vec<(crate::FileDiff, Option<String>)> {
         self.state.borrow().diffs.clone()
+    }
+
+    /// Where `open_file_diff_at` scrolled each diff: its index in [`opened_diffs`](Self::opened_diffs), the line and side.
+    pub fn opened_diff_positions(&self) -> Vec<(usize, u32, crate::ReviewSide)> {
+        self.state.borrow().diff_positions.clone()
     }
 
     /// Terminals the plugin opened.
@@ -2148,6 +2199,11 @@ pub mod current {
         })
     }
 
+    pub fn project_refresh_line_markers(p: &ProjectRes, path: Option<&str>) -> Result<(), Error> {
+        with(|s| s.line_marker_refreshes.push((p.root.clone(), path.map(str::to_owned))));
+        Ok(())
+    }
+
     pub fn project_apply_document_edits(
         project: &ProjectRes,
         path: &str,
@@ -2780,11 +2836,13 @@ pub mod current {
             let cap = match kind {
                 EventKind::ActionPerformed | EventKind::InputModeChanged => Some("events.input"),
                 EventKind::RunOutput => Some("run.output"),
+                EventKind::AgentLimitsChanged => Some("agents.limits"),
                 EventKind::Scheduled
                 | EventKind::RunStarted
                 | EventKind::RunExited
                 | EventKind::TerminalExited
-                | EventKind::ContentTabAction => None,
+                | EventKind::ContentTabAction
+                | EventKind::DiffReviewAction => None,
                 _ => Some("events"),
             };
             if let Some(cap) = cap {
@@ -3648,6 +3706,16 @@ pub mod current {
             Ok(s.sdks.iter().filter(|sdk| kind.is_none_or(|k| sdk.kind == k)).cloned().collect())
         })
     }
+    pub fn set_project_structure(_project: &ProjectRes, structure: &ProjectStructure) -> Result<(), Error> {
+        with(|s| {
+            require(s, "project.structure")?;
+            if s.restricted {
+                return Err(Error::Denied("project is not trusted".into()));
+            }
+            s.project_structure = (*structure != ProjectStructure::default()).then(|| structure.clone());
+            Ok(())
+        })
+    }
     pub fn build_artifacts(_project: &ProjectRes) -> Result<Vec<ArtifactInfo>, Error> {
         with(|s| {
             require(s, "build.read")?;
@@ -3733,6 +3801,16 @@ pub mod current {
             let id = format!("mock-agent-task-{}", s.agent_tasks.len());
             s.agent_tasks.push(task.clone());
             Ok(id)
+        })
+    }
+    pub fn agent_usage_limits(provider: &str) -> Result<Vec<AgentUsageLimit>, Error> {
+        with(|s| {
+            require(s, "agents.limits")?;
+            let provider = provider.trim();
+            if provider.is_empty() {
+                return Err(Error::Invalid("provider must not be empty".into()));
+            }
+            Ok(s.agent_limits.get(provider).cloned().unwrap_or_default())
         })
     }
 
@@ -3855,6 +3933,21 @@ pub mod current {
             Ok(())
         })
     }
+    pub fn refresh_run_configurations(project: Option<&ProjectRes>) -> Result<(), Error> {
+        with(|s| {
+            if s.restricted {
+                return Err(Error::Denied("project is not trusted".into()));
+            }
+            if let Some(p) = project {
+                let cur_gen = s.project_generations.get(&p.root).copied().unwrap_or(1);
+                if p.generation < cur_gen {
+                    return Err(Error::Stale);
+                }
+            }
+            s.refreshed_run_configurations.push(project.map(|p| p.root.clone()));
+            Ok(())
+        })
+    }
     pub fn open_terminal_session(key: &str, title: &str, cmd: &crate::host::Command) -> Result<String, Error> {
         command_env(cmd)?;
         with(|s| {
@@ -3909,15 +4002,43 @@ pub mod current {
         with(|s| s.content_replies.push((request.into(), reply.clone())));
         Ok(())
     }
+    pub fn open_review_diff(
+        diff: &crate::FileDiff,
+        key: &str,
+        path: &str,
+        review: &crate::DiffReview,
+    ) -> Result<(), Error> {
+        validate_diff_sides(diff)?;
+        with(|s| s.review_diffs.push((diff.clone(), key.into(), path.into(), review.clone())));
+        Ok(())
+    }
+    pub fn reply_diff_review(request: &str, reply: Result<&crate::DiffReview, &str>) -> Result<(), Error> {
+        with(|s| s.review_replies.push((request.into(), reply.cloned().map_err(String::from))));
+        Ok(())
+    }
     pub fn open_diff(diff: &crate::ContentDiff, file_name: Option<&str>) -> Result<(), Error> {
         open_file_diff(&diff.clone().into(), file_name)
     }
     pub fn open_file_diff(diff: &crate::FileDiff, file_name: Option<&str>) -> Result<(), Error> {
+        validate_diff_sides(diff)?;
+        with(|s| s.diffs.push((diff.clone(), file_name.map(Into::into))));
+        Ok(())
+    }
+    pub fn open_file_diff_at(
+        diff: &crate::FileDiff,
+        file_name: Option<&str>,
+        line: u32,
+        side: crate::ReviewSide,
+    ) -> Result<(), Error> {
+        open_file_diff(diff, file_name)?;
+        with(|s| s.diff_positions.push((s.diffs.len() - 1, line, side)));
+        Ok(())
+    }
+    fn validate_diff_sides(diff: &crate::FileDiff) -> Result<(), Error> {
         let sides = [&diff.left, &diff.right];
         if sides.iter().all(|s| s.is_none()) || sides.into_iter().flatten().any(|s| s.contains('\0')) {
             return Err(Error::Invalid("invalid diff".into()));
         }
-        with(|s| s.diffs.push((diff.clone(), file_name.map(Into::into))));
         Ok(())
     }
     fn validate_revision_comparison(s: &State, comparison: &RevisionComparison) -> Result<(), Error> {
@@ -4822,6 +4943,19 @@ mod tests {
     }
 
     #[test]
+    fn a_file_diff_can_open_at_a_line() {
+        let mock = MockHost::install();
+        let diff = crate::FileDiff { left: Some("a\n".into()), right: Some("b\n".into()), ..Default::default() };
+        host::open_file_diff_at(&diff, Some("src/lib.rs"), 41, crate::ReviewSide::Right).unwrap();
+        assert_eq!(mock.opened_diffs(), vec![(diff, Some("src/lib.rs".into()))]);
+        assert_eq!(mock.opened_diff_positions(), vec![(0, 41, crate::ReviewSide::Right)]);
+        assert!(matches!(
+            host::open_file_diff_at(&crate::FileDiff::default(), None, 0, crate::ReviewSide::Left),
+            Err(Error::Invalid(_))
+        ));
+    }
+
+    #[test]
     fn fs_read_range_slices_disk_bytes_with_the_read_grant() {
         use host::fs::{ByteRange, read_range};
 
@@ -4891,6 +5025,20 @@ mod project_ui_tests {
         for path in ["relative", "C:relative", "/bad\npath", ""] {
             assert!(host::open_project(path, false).is_err());
         }
+    }
+
+    #[test]
+    fn project_structure_is_recorded_and_needs_its_capability() {
+        let mock = MockHost::install().with_capabilities(&["project.read"]);
+        let proj = mock.invocation().project().unwrap();
+        let structure = crate::ProjectStructure { excluded: vec!["bazel-out".into()], ..Default::default() };
+        assert!(matches!(proj.set_structure(&structure), Err(Error::Denied(c)) if c == "project.structure"));
+        let mock = MockHost::install().with_capabilities(&["project.structure"]);
+        let proj = mock.invocation().project().unwrap();
+        proj.set_structure(&structure).unwrap();
+        assert_eq!(mock.project_structure(), Some(structure));
+        proj.set_structure(&Default::default()).unwrap();
+        assert_eq!(mock.project_structure(), None);
     }
 
     #[test]
