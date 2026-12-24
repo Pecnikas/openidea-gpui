@@ -479,14 +479,25 @@ pub fn toggle_line_comment(t: &str, sels: &[Sel], token: &str) -> Option<Out> {
 
 /// cmd-alt-/: wraps the selection in the block comment pair, or unwraps it when it is wrapped.
 pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str) -> Option<Out> {
+    toggle_block_comments(t, sels.iter().map(|&s| (s, (open, close))).collect())
+}
+
+/// [`toggle_block_comment`] where each selection has a pair of its own.
+fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>) -> Option<Out> {
+    sels.sort_by_key(|(s, _)| (s.range().start, s.range().end));
     let mut edits = Vec::new();
     let mut out = Vec::new();
     let mut added = 0isize;
-    for s in sorted(sels) {
+    for (s, (open, close)) in sels {
         let r = if s.empty() {
             line_start(t, s.head) + leading_ws(&t[line_start(t, s.head)..line_end(t, s.head)])..line_end(t, s.head)
         } else {
             s.range()
+        };
+        // The tokens may stand just outside the selection, as they do after the comment was made.
+        let r = match block_comment_around(t, &r, open, close) {
+            Some(around) if !s.empty() => around,
+            _ => r,
         };
         let inner = &t[r.clone()];
         let (o, c) = (format!("{open} "), format!(" {close}"));
@@ -511,6 +522,13 @@ pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str) -> O
         }
     }
     (!edits.is_empty()).then_some(Out { edits, sels: out })
+}
+
+/// `r` with the comment tokens that stand right outside it, blanks aside.
+fn block_comment_around(t: &str, r: &Range<usize>, open: &str, close: &str) -> Option<Range<usize>> {
+    let start = t[..r.start].trim_end().strip_suffix(open)?.len();
+    let rest = t[r.end..].trim_start().strip_prefix(close)?;
+    Some(start..t.len() - rest.len())
 }
 
 /// Where `p` lands once `edits` (ascending, disjoint) are applied; a point inside an edit goes to its start.
@@ -1137,38 +1155,32 @@ fn edit(
     }
 }
 
-/// Whether every selection's line starts where JSX children do, where `//` is text and a comment is `{/* … */}`.
-fn in_jsx_children(text: &str, sels: &[Sel], language: &str) -> bool {
-    static SYNTAX: std::sync::LazyLock<ide_language::Syntax> = std::sync::LazyLock::new(ide_language::Syntax::new);
+/// Whether each of `starts` is where a child of a JSX element is: there `//` is text and a comment is `{/* … */}`.
+/// Inside a tag, inside `{…}` and around an element used as a value only JavaScript's own comments are valid.
+fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
+    let none = vec![false; starts.len()];
     // shortcut: the buffer is parsed again, so a big one keeps `//`; reuse the editor's tree if it gets one here.
-    if text.len() > 1 << 20 || !matches!(language, "tsx" | "jsx" | "typescriptreact" | "javascriptreact") {
-        return false;
+    if text.len() > 1 << 20 || !crate::jsxtags::is_jsx(language) {
+        return none;
     }
-    let lang = ide_core::LanguageId::new(language);
-    let starts: Vec<usize> = sels
-        .iter()
-        .map(|s| {
-            let at = line_start(text, s.range().start);
-            at + leading_ws(&text[at..line_end(text, at)])
+    let child = |root: tree_sitter::Node<'_>, at: usize| {
+        let Some(mut node) = root.descendant_for_byte_range(at, at + 1) else { return false };
+        if node.kind() != "jsx_text" {
+            while let Some(parent) = node.parent().filter(|n| n.start_byte() == at) {
+                node = parent;
+            }
+            node = match node.parent() {
+                Some(parent) => parent,
+                None => return false,
+            };
+        }
+        matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
+    };
+    crate::literals::SYNTAX
+        .with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
+            starts.iter().map(|&at| child(p.tree.root_node(), at)).collect()
         })
-        .collect();
-    SYNTAX
-        .with_parsed(&lang, text, &|| false, |p| {
-            starts.iter().all(|&at| {
-                let Some(mut node) = p.tree.root_node().descendant_for_byte_range(at, at + 1) else { return false };
-                if node.kind() != "jsx_text" {
-                    while let Some(parent) = node.parent().filter(|n| n.start_byte() == at) {
-                        node = parent;
-                    }
-                    node = match node.parent() {
-                        Some(parent) => parent,
-                        None => return false,
-                    };
-                }
-                matches!(node.kind(), "jsx_text" | "jsx_element" | "jsx_fragment")
-            })
-        })
-        .unwrap_or(false)
+        .unwrap_or(none)
 }
 
 /// The language whose comments the file at `path` takes: a `.json` file those of JSON with Comments, which many tools
@@ -1179,8 +1191,36 @@ fn comment_language<'a>(language: &'a str, path: &std::path::Path) -> &'a str {
 }
 
 fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out> {
-    if in_jsx_children(text, sels, language) {
-        return toggle_block_comment(text, sels, "{/*", "*/}");
+    if crate::jsxtags::is_jsx(language) {
+        const CHILD: (&str, &str) = ("{/*", "*/}");
+        // cmd-/ takes the whole lines, and goes by where the first one starts.
+        let ranges: Vec<Sel> = sels
+            .iter()
+            .map(|s| {
+                if s.empty() || block {
+                    return *s;
+                }
+                let lines = lines_of(text, &s.range());
+                Sel { anchor: lines.start + leading_ws(&text[lines.clone()]), head: lines.end }
+            })
+            .collect();
+        let starts: Vec<usize> = ranges
+            .iter()
+            .map(|s| {
+                let at = if s.empty() { line_start(text, s.head) } else { s.range().start };
+                let at = at + leading_ws(&text[at..line_end(text, at)]);
+                match block_comment_around(text, &s.range(), CHILD.0, CHILD.1) {
+                    Some(around) if !s.empty() => around.start,
+                    _ => at,
+                }
+            })
+            .collect();
+        let children = jsx_children(text, &starts, language);
+        if children.contains(&true) || block {
+            let pairs =
+                ranges.into_iter().zip(children).map(|(s, child)| (s, if child { CHILD } else { ("/*", "*/") }));
+            return toggle_block_comments(text, pairs.collect());
+        }
     }
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
@@ -1926,6 +1966,54 @@ mod tests {
         let code = jsx.find("const a").unwrap();
         let o = comment(jsx, &[caret(code)], "typescriptreact", false).unwrap();
         assert!(run(jsx, &o).ends_with("//const a = 1;"));
+    }
+
+    #[test]
+    fn jsx_code_and_children_are_commented_each_its_own_way() {
+        // `¦` is a caret, two of them on one text the ends of a selection.
+        let toggled = |text: &str, block: bool| {
+            let at: Vec<usize> = text.match_indices('¦').enumerate().map(|(n, (i, m))| i - n * m.len()).collect();
+            let plain = text.replace('¦', "");
+            let sel = Sel { anchor: at[0], head: *at.last().unwrap() };
+            let o = comment(&plain, &[sel], "typescriptreact", block).unwrap();
+            let commented = run(&plain, &o);
+            let again = if block { o.sels } else { vec![Sel::caret(line_end(&commented, sel.head))] };
+            if block || sel.empty() {
+                let undone = comment(&commented, &again, "typescriptreact", block).unwrap();
+                assert_eq!(run(&commented, &undone), plain, "{text}");
+            }
+            commented
+        };
+        for (text, block, expected) in [
+            ("const a = (\n  <Foo\n    ¦a={1}\n    b\n  />\n);", false, "//    a={1}\n"),
+            ("const a = (\n  <Foo\n    ¦{...rest}\n  >\n    x\n  </Foo>\n);", false, "//    {...rest}\n"),
+            ("const a = (\n  <Foo\n    a={\n      ¦value\n    }\n  />\n);", false, "//      value\n"),
+            ("const a = <p>\n  <Foo\n    ¦a={1}\n  />\n</p>;", false, "//    a={1}\n"),
+            ("const a = <p>\n  {\n    ¦value\n  }\n</p>;", false, "//    value\n"),
+            ("const a = (\n  <Foo\n¦    a={1}\n    b={2}\n¦    c\n  />\n);", false, "//    a={1}\n//    b={2}\n    c"),
+            ("const a = <p>\n  ¦<Foo a={1} />\n</p>;", false, "\n  {/* <Foo a={1} /> */}\n"),
+            ("const a = <p>\n  ¦some text\n</p>;", false, "\n  {/* some text */}\n"),
+            ("const a = <p>\n  ¦{value}\n</p>;", false, "\n  {/* {value} */}\n"),
+            ("const a = <>\n  ¦<b/>\n</>;", false, "\n  {/* <b/> */}\n"),
+            ("const a = <Foo ¦a={1}¦ b />;", true, "<Foo /* a={1} */ b />"),
+            ("const a = (¦<b/>¦);", true, "(/* <b/> */)"),
+            ("const a = <p>\n  {on && ¦<b/>¦}\n</p>;", true, "{on && /* <b/> */}"),
+            ("const a = <p><i/>¦<b/>¦</p>;", true, "<i/>{/* <b/> */}</p>"),
+            ("const a = <Foo icon={¦<b/>¦} />;", true, "icon={/* <b/> */}"),
+        ] {
+            let got = toggled(text, block);
+            assert!(got.contains(expected), "{text}\n{got}");
+        }
+
+        let both = "const a = <p>\n  <Foo\n    a={1}\n  />\n  <b/>\n</p>;";
+        let carets = [caret(both.find("a={1}").unwrap()), caret(both.find("<b/>").unwrap())];
+        for sels in [carets, [carets[1], carets[0]]] {
+            let o = comment(both, &sels, "typescriptreact", false).unwrap();
+            let commented = run(both, &o);
+            assert_eq!(commented, "const a = <p>\n  <Foo\n    /* a={1} */\n  />\n  {/* <b/> */}\n</p>;");
+            let undone = comment(&commented, &o.sels, "typescriptreact", false).unwrap();
+            assert_eq!(run(&commented, &undone), both);
+        }
     }
 
     #[test]
