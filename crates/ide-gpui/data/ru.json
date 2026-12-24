@@ -1867,6 +1867,7 @@
   "{count} files differ": "Отличается файлов: {count}",
   "{count} files go": "Файлов будет возвращено: {count}",
   "{count} files synchronized with {server}": "Файлов синхронизировано с {server}: {count}",
+  "{count} files": "Файлов: {count}",
   "{count} files uploaded to {server}": "Файлов отправлено на {server}: {count}",
   "{count} files with unsaved changes": "Файлов с изменениями — {count}",
   "{count} items": "Элементов: {count}",
