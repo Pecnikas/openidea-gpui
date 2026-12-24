@@ -1316,9 +1316,9 @@ mod clone_tests {
 
 /// Creates an empty repository in `dir` (`git init`).
 pub fn init(dir: &Path) -> IdeResult<()> {
-    // `git init` runs nothing a repository config names, so the configured git runs as it is.
     let _scope = ExecutionScope::enter_with(true, opening_git_executable());
-    cli::run(dir, &["init", "-q"], None).map(|_| ())
+    // Writing the first `HEAD` runs the `reference-transaction` hook of a `.git` that was already there.
+    cli::run(dir, &["-c", "core.hooksPath=", "init", "-q"], None).map(|_| ())
 }
 
 /// Whether git knows who would author a commit made in `dir` (`git var GIT_COMMITTER_IDENT`).
@@ -2026,6 +2026,9 @@ impl Repo {
         encoding: &dyn Fn(&Path) -> IdeResult<E>,
     ) -> IdeResult<()> {
         let _scope = self.execution_scope();
+        for file in patch::parse_patch(patch) {
+            write::require_unfiltered(self, &file.path)?;
+        }
         write::stage_patch(self, patch, &|path| encoding(path).map(Into::into))
     }
     /// Stages a formatter's edits against the index text it started from.

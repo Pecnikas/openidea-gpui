@@ -63,6 +63,8 @@ pub enum DocEvent {
     },
     /// Stage the change at these lines (first, count) of the file.
     StageHunk(PathBuf, u32, u32),
+    /// Commit only this change.
+    CommitHunk(Box<crate::git::ShownHunk>),
     Run(Box<ide_run::RunConfig>),
     Debug(Box<ide_run::RunConfig>),
     /// Run with Coverage.
@@ -4822,6 +4824,7 @@ pub enum AreaEvent {
     Changed,
     Diff(PathBuf),
     StageHunk(PathBuf, u32, u32),
+    CommitHunk(Box<crate::git::ShownHunk>),
     /// Find Usages of this file.
     FileUsages(PathBuf),
     Run(Box<ide_run::RunConfig>),
@@ -6356,6 +6359,7 @@ impl EditorArea {
                 let _ = from;
             }
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
+            DocEvent::CommitHunk(shown) => cx.emit(AreaEvent::CommitHunk(shown.clone())),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),
@@ -7572,7 +7576,7 @@ impl EditorArea {
         }
         if let Some(diff) = self.groups[gi].diff.clone() {
             let front = self.groups[gi].diff_front;
-            let name = format!("{} (diff)", diff.read(cx).title());
+            let name = diff.read(cx).tab_name();
             tabs.push(
                 div()
                     .id(("diff-tab", id))

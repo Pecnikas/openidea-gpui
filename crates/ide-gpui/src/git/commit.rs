@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 
 const UNVERSIONED: &str = "unversioned";
 
-actions!(commit, [CommitAndPush, ToggleAmend, ShowHistory, ReformatMessage, CompleteMessage]);
+actions!(commit, [CommitChanges, CommitAndPush, ToggleAmend, ShowHistory, ReformatMessage, CompleteMessage]);
 
 /// Completions of the commit message shown at once.
 const COMPLETIONS: usize = 8;
@@ -34,6 +34,15 @@ struct Completion {
     active: Option<usize>,
     /// Ctrl+Space asked for it.
     asked: bool,
+}
+
+/// What Amend put in the message box.
+struct Amended {
+    filled: String,
+    /// The draft it replaced.
+    before: String,
+    /// The repositories the message was loaded from.
+    from: Vec<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -234,7 +243,7 @@ pub fn message_problems(text: &str, c: &ide_core::workflow_settings::CommitSetti
     found
 }
 
-fn file_count(n: usize) -> String {
+pub(super) fn file_count(n: usize) -> String {
     if n == 1 {
         crate::locale::text("1 file").to_string()
     } else {
@@ -287,7 +296,7 @@ pub struct CommitPanel {
     committed_diffs: Vec<PathBuf>,
     amend: bool,
     /// The message Amend filled in and the text it replaced.
-    amended: Option<(String, String)>,
+    amended: Option<Amended>,
     sign_off: bool,
     /// The Sign-off default the panel last read from the settings.
     sign_off_setting: bool,
@@ -386,7 +395,10 @@ impl CommitPanel {
                     this.committed_diffs =
                         shown.into_iter().filter(|p| changes.iter().any(|c| c.path.0 == *p)).collect();
                     this.amend = false;
-                    this.amended = None;
+                    // The draft Amend replaced is not lost with the commit: it stays in the message history.
+                    if let Some(draft) = this.amended.take().map(|a| a.before).filter(|d| !d.trim().is_empty()) {
+                        this.git.update(cx, |g, _| g.remember(draft));
+                    }
                     // Off, the message just committed stays for the next commit (IDEA's default).
                     if this.settings.commit.clear_initial_message {
                         this.message.update(cx, |m, cx| m.set_value("", window, cx));
@@ -515,6 +527,11 @@ impl CommitPanel {
         &self.git
     }
 
+    /// Whether the list of completions is open at the cursor of the message.
+    pub fn completing(&self) -> bool {
+        self.completion.is_some()
+    }
+
     pub fn message(&self) -> &Entity<TextareaState> {
         &self.message
     }
@@ -522,20 +539,28 @@ impl CommitPanel {
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.amend = amend;
         if amend {
-            let last = self.git.read(cx).last_message(cx);
+            let from = self.commit_repositories(cx);
+            let git = self.git.read(cx);
+            let last: Vec<_> = from.iter().map(|root| git.last_message(Some(root.clone()), cx)).collect();
             cx.spawn_in(window, async move |this, cx| {
-                let Some(text) = last.await else { return };
+                let mut messages: Vec<String> = Vec::new();
+                for task in last {
+                    if let Some(text) = task.await.filter(|t| !t.trim().is_empty() && !messages.contains(t)) {
+                        messages.push(text);
+                    }
+                }
+                let text = messages.join("\n\n");
                 this.update_in(cx, |this, window, cx| {
                     let before = this.message.read(cx).value().to_string();
                     if this.amend && this.amended.is_none() && !text.is_empty() {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));
-                        this.amended = Some((text, before));
+                        this.amended = Some(Amended { filled: text, before, from });
                     }
                 })
                 .ok();
             })
             .detach();
-        } else if let Some((filled, before)) = self.amended.take()
+        } else if let Some(Amended { filled, before, .. }) = self.amended.take()
             && self.message.read(cx).value() == filled
         {
             self.message.update(cx, |m, cx| m.set_value(before, window, cx));
@@ -601,7 +626,63 @@ impl CommitPanel {
         self.commit_then(true, window, cx);
     }
 
+    /// The repositories a commit goes to now: those of the ticked (or staged) files, else the primary one.
+    fn commit_repositories(&self, cx: &App) -> Vec<PathBuf> {
+        let git = self.git.read(cx);
+        let roots = git.root_paths();
+        let files = match () {
+            () if git.merging() => Vec::new(),
+            () if self.settings.git.staging_area => git.staged().into_iter().map(|c| c.path.0.clone()).collect(),
+            () => self.checked(),
+        };
+        let owners = super::submodules::by_repository(&roots, &files);
+        if owners.is_empty() {
+            return roots.into_iter().take(1).collect();
+        }
+        roots.into_iter().filter(|r| owners.iter().any(|(owner, _)| owner == r)).collect()
+    }
+
     fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.message.read(cx).value().to_string();
+        let targets = self.commit_repositories(cx);
+        let other = self.amended.as_ref().filter(|a| self.amend && !message.trim().is_empty() && a.from != targets);
+        let Some(from) = other.map(|a| a.from.clone()) else { return self.commit_now(push, window, cx) };
+        // The message is another repository's: amending would replace the last message of the targets with it.
+        let git = self.git.read(cx);
+        let (sources, names) = (git.repository_names(&from), git.repository_names(&targets));
+        let panel = cx.entity();
+        let warning = "This commit message was loaded from {sources}. Amending with it replaces the last commit message in {targets}.";
+        let instead = "To load the message of {targets} instead, cancel, then clear and select Amend again.";
+        let prompt = crate::prompt::Prompt {
+            title: crate::locale::text("Commit Message from Another Repository").to_string(),
+            body: format!(
+                "{}\n\n{}",
+                crate::locale::messages(warning, &[("sources", &sources), ("targets", &names)]),
+                crate::locale::message(instead, "targets", &names)
+            ),
+            input: None,
+            choices: vec![
+                crate::prompt::Choice::new("Amend Anyway", move |_, window, cx| {
+                    panel.update(cx, |p, cx| {
+                        // A refresh meanwhile may have ended Amend or changed what it goes to.
+                        let same =
+                            p.amend && p.message.read(cx).value() == message && p.commit_repositories(cx) == targets;
+                        if same {
+                            return p.commit_now(push, window, cx);
+                        }
+                        let text = crate::locale::text("The repository for the amend target has changed.").to_string();
+                        p.workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Warning, text, cx)).ok();
+                    })
+                }),
+                crate::prompt::Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
+    }
+
+    fn commit_now(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
         let request = self.request(push, cx);
         self.git.update(cx, |g, cx| g.commit_checked(request, window, cx));
     }
@@ -710,6 +791,10 @@ impl CommitPanel {
 
     pub fn message_author(&self) -> &Entity<InputState> {
         &self.author
+    }
+
+    pub fn runs_hooks(&self) -> bool {
+        self.hooks
     }
 
     pub fn sign_off(&self) -> bool {
@@ -1067,11 +1152,13 @@ impl CommitPanel {
         self.workspace
             .update(cx, |w, cx| {
                 w.open_diff(path, cx);
-                if staging != Staging::All
-                    && let Some((tab, _)) = w.editors().read(cx).diff_tab()
-                {
-                    tab.update(cx, |t, cx| t.set_staging(staging, cx));
-                }
+                let Some((tab, _)) = w.editors().read(cx).diff_tab() else { return };
+                tab.update(cx, |t, cx| {
+                    t.set_from_commit(cx);
+                    if staging != Staging::All {
+                        t.set_staging(staging, cx);
+                    }
+                });
             })
             .ok();
     }
@@ -1924,7 +2011,8 @@ impl Focusable for CommitPanel {
 }
 
 impl Render for CommitPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::vim::tick_message(&self.message, window, cx);
         self.git.update(cx, |g, cx| g.sync(cx));
         let (repo, busy) = {
             let g = self.git.read(cx);
@@ -1985,6 +2073,7 @@ impl Render for CommitPanel {
         let empty = self.git.read(cx).changes.is_empty();
         root.relative()
             .key_context("CommitPanel")
+            .on_action(cx.listener(|this, _: &CommitChanges, window, cx| this.commit(window, cx)))
             .on_action(cx.listener(|this, _: &CommitAndPush, window, cx| this.commit_and_push(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleAmend, window, cx| this.set_amend(!this.amend, window, cx)))
             .on_action(cx.listener(|this, _: &ShowHistory, _, cx| this.toggle_history(cx)))

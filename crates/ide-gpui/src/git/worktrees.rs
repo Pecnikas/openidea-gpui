@@ -3,6 +3,7 @@
 //! unlocked) and prunes them; New Worktree from the branch menu checks a branch out in a folder of its own.
 
 use super::{Git, RepoState};
+use crate::ctxpop::{self, Row};
 use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
@@ -238,12 +239,17 @@ impl Git {
 pub struct WorktreesView {
     git: Entity<Git>,
     selected: Option<PathBuf>,
+    menu: Option<Point<Pixels>>,
 }
+
+const COPY_NAME: usize = 0;
+const COPY_HEAD: usize = 1;
+const COPY_PATH: usize = 2;
 
 impl WorktreesView {
     pub fn new(git: Entity<Git>, cx: &mut Context<Self>) -> Self {
         cx.observe(&git, |_, _, cx| cx.notify()).detach();
-        Self { git, selected: None }
+        Self { git, selected: None, menu: None }
     }
 
     pub fn select(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -254,6 +260,44 @@ impl WorktreesView {
     fn current(&self, cx: &App) -> Option<Worktree> {
         let selected = self.selected.as_deref()?;
         self.git.read(cx).worktrees.iter().find(|w| w.path.as_ref() == selected).cloned()
+    }
+
+    /// The context menu of the selected worktree.
+    fn menu_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (at, tree) = (self.menu?, self.current(cx)?);
+        let head = match &tree.branch {
+            Some(_) => Row::item(COPY_HEAD, "Copy Branch Name"),
+            None => Row::item(COPY_HEAD, "Copy Revision Number").when(tree.head.is_some()),
+        };
+        let rows = [Row::item(COPY_NAME, "Copy Name"), head, Row::item(COPY_PATH, "Copy Path")];
+        let me = cx.entity().downgrade();
+        let pick = move |id| -> ctxpop::Pick {
+            let (me, tree) = (me.clone(), tree.clone());
+            Box::new(move |_, _, cx| {
+                let text = match id {
+                    COPY_NAME => tree.path.file_name().map(|n| n.to_string_lossy().into_owned()),
+                    COPY_HEAD => tree.branch.clone().or(tree.head.clone()),
+                    _ => Some(tree.path.display().to_string()),
+                };
+                if let Some(text) = text {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                me.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify();
+                })
+                .ok();
+            })
+        };
+        let me = cx.entity().downgrade();
+        let close = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |this, cx| {
+                this.menu = None;
+                cx.notify();
+            })
+            .ok();
+        };
+        Some(ctxpop::menu("git-worktree-menu", at, &rows, pick, close, cx).into_any_element())
     }
 }
 
@@ -287,7 +331,7 @@ impl Render for WorktreesView {
                 .into_iter()
                 .filter_map(|(on, f)| on.then_some(f))
                 .collect();
-                let (pick, open) = (path.clone(), path.clone());
+                let (pick, open, menu) = (path.clone(), path.clone(), path.clone());
                 div()
                     .id(("git-worktree", i))
                     .debug_selector(move || format!("git-worktree-{i}"))
@@ -322,6 +366,13 @@ impl Render for WorktreesView {
                             });
                         }
                     }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            this.menu = Some(e.position);
+                            this.select(menu.clone(), cx);
+                        }),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -387,15 +438,23 @@ impl Render for WorktreesView {
                     .text_color(p.fg_muted)
                     .child(crate::locale::text("Unlock the worktree to remove it"))
             }));
-        div().flex_1().min_h_0().flex().flex_col().child(toolbar).child(
-            div()
-                .id("git-worktrees")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(note.map(|e| div().p_2().text_color(p.danger).child(e)))
-                .children(rows),
-        )
+        let menu = self.menu_view(cx);
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(toolbar)
+            .child(
+                div()
+                    .id("git-worktrees")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .children(note.map(|e| div().p_2().text_color(p.danger).child(e)))
+                    .children(rows),
+            )
+            .children(menu)
     }
 }
 

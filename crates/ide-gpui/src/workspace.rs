@@ -1304,6 +1304,13 @@ impl Workspace {
                         let git = this.git(cx);
                         cx.defer(move |cx| git.update(cx, |g, cx| g.stage_lines(path, start, lines, cx)));
                     }
+                    AreaEvent::CommitHunk(shown) => {
+                        let shown = shown.as_ref().clone();
+                        let git = this.git(cx);
+                        // The dialog belongs to this workspace, which is being updated here.
+                        window
+                            .defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_commit_hunk(shown, window, cx)));
+                    }
                     AreaEvent::FileUsages(path) => {
                         let path = path.clone();
                         this.tree.update(cx, |t, cx| t.find_usages(path, window, cx));
@@ -3021,6 +3028,26 @@ impl Workspace {
                 _ => {}
             })
         });
+    }
+
+    /// VCS › Subversion › Browse Repository: at the repository of the first working copy, if there is one.
+    pub fn browse_subversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let Some(root) = git.read(cx).svn_roots().into_iter().next() else {
+            crate::git::svnview::open_browser(git, weak, None, window, cx);
+            return;
+        };
+        let info = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::svn::svn_repository_info(&host, &w, Some(root)).await
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let url = info.await.ok().map(|i| i.root_url);
+            cx.update(|window, cx| {
+                crate::git::svnview::open_browser(git, weak, url, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Compare with Branch or Revision of the files and folders `paths`.
