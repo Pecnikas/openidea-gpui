@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::search::{DEBOUNCE, Scope, SearchPanel};
+use ide_gpui::search::{DEBOUNCE, FUNCTIONS_AFTER, Scope, SearchPanel};
 
 fn popup_panel(rig: &mut Rig, replacing: bool) -> Entity<SearchPanel> {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.find_in_files(replacing, window, cx)));
@@ -510,4 +510,25 @@ fn a_match_that_is_no_longer_where_it_was_found_is_not_replaced(cx: &mut TestApp
     confirm_replace(&mut rig, &panel, "Replaced 1 matches in 1 files, 2 skipped because the file changed");
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "new\nneedle one\nneedle two\nend\n");
     assert_eq!(std::fs::read_to_string(rig.project().join("b.txt")).unwrap(), "pin\n");
+}
+
+#[gpui_kit::test]
+fn a_popup_row_names_the_function_its_match_is_in(cx: &mut TestAppContext) {
+    let mut rig =
+        rig_with(cx, &[("a.py", b"needle = 1\ndef outer():\n    def inner():\n        needle()\n    needle()\n")]);
+    let panel = popup_panel(&mut rig, false);
+    rig.cx.simulate_input("needle");
+    rig.cx.executor().advance_clock(DEBOUNCE);
+    let p = panel.clone();
+    rig.until("the matches", move |cx| p.read_with(cx, |p, _| p.groups().len() == 1 && !p.is_running()));
+    rig.cx.run_until_parked();
+    rig.cx.executor().advance_clock(FUNCTIONS_AFTER);
+    let p = panel.clone();
+    rig.until("the functions", move |cx| p.read_with(cx, |p, _| p.function_of(0, 1).is_some()));
+    let names =
+        panel.read_with(&rig.cx, |p, _| (0..3).map(|h| p.function_of(0, h).map(str::to_owned)).collect::<Vec<_>>());
+    assert_eq!(names, [None, Some("inner".to_owned()), Some("outer".to_owned())]);
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("search-function-2").is_some(), "the row shows it");
+    assert!(rig.cx.debug_bounds("search-function-1").is_none(), "a match outside any function has none");
 }

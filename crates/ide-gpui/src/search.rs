@@ -7,11 +7,12 @@ use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeResult, Pos, RequestId, TextEdit};
-use ide_host::ops::{self, Channel, search::SearchEvent};
+use ide_host::ops::{self, Channel, search::SearchEvent, syntax::FunctionExtent};
 use ide_lsp::types::ReferenceAccess;
 use ide_search::{LineMatch, ProjectFileSet, ReplaceEvent, ReplaceTarget, SearchContext, SearchQuery, SearchScope};
 use std::collections::{HashMap, HashSet};
@@ -103,6 +104,23 @@ pub struct Group {
 }
 
 pub const DEBOUNCE: Duration = Duration::from_millis(150);
+/// Rows that only pass by while the list scrolls ask for no function names.
+pub const FUNCTIONS_AFTER: Duration = Duration::from_millis(80);
+/// Files whose functions are asked for at once: more than a screen of rows.
+const MAX_FUNCTION_FILES: usize = 60;
+/// Files whose functions are remembered from one search to the next.
+const MAX_KNOWN_FUNCTIONS: usize = 200;
+
+/// The innermost of `functions` (enclosing ones first) at `at`. A syntax node can start after the first words of its
+/// line (`export function`, `const f = () =>`): those belong to the function too.
+fn enclosing_function(functions: &[FunctionExtent], at: Pos) -> Option<&str> {
+    let around = functions.iter().rfind(|f| f.range.start <= at && at < f.range.end);
+    let declared = functions
+        .iter()
+        .find(|f| f.range.start.line == at.line && f.range.start.col > at.col)
+        .filter(|_| around.is_none_or(|f| f.range.start.line != at.line));
+    declared.or(around).map(|f| f.name.as_str())
+}
 const PREVIEW_BEFORE: u32 = 4;
 const PREVIEW_AFTER: u32 = 8;
 
@@ -285,6 +303,11 @@ pub struct SearchPanel {
     open_files: Vec<PathBuf>,
     preview: Option<Preview>,
     preview_task: Option<Task<()>>,
+    /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
+    functions: HashMap<PathBuf, Vec<FunctionExtent>>,
+    functions_asked: HashSet<PathBuf>,
+    functions_wanted: Vec<PathBuf>,
+    functions_task: Option<Task<()>>,
     debounce: Option<Task<()>>,
     request: Option<RequestId>,
     task: Option<Task<()>>,
@@ -389,6 +412,10 @@ impl SearchPanel {
             open_files: Vec::new(),
             preview: None,
             preview_task: None,
+            functions: HashMap::new(),
+            functions_asked: HashSet::new(),
+            functions_wanted: Vec::new(),
+            functions_task: None,
             debounce: None,
             request: None,
             task: None,
@@ -738,6 +765,12 @@ impl SearchPanel {
         self.excluded.clear();
         self.carried.clear();
         self.preview = None;
+        self.functions_asked.clear();
+        self.functions_wanted.clear();
+        self.functions_task = None;
+        if self.functions.len() > MAX_KNOWN_FUNCTIONS {
+            self.functions.clear();
+        }
     }
 
     /// The list was not made by what the fields hold now, or is still being made.
@@ -850,6 +883,50 @@ impl SearchPanel {
             }
         }
         cx.notify();
+    }
+
+    /// Asks for the functions of the files of `rows`, which are on the screen.
+    fn want_functions(&mut self, rows: std::ops::Range<usize>, cx: &mut Context<Self>) {
+        let before = self.functions_wanted.len();
+        for row in rows {
+            let Some(Row::Hit(g, _)) = self.rows.get(row) else { continue };
+            let path = &self.groups[*g].path;
+            if !self.functions_asked.contains(path) && !self.functions_wanted.contains(path) {
+                self.functions_wanted.push(path.clone());
+            }
+        }
+        if self.functions_wanted.len() == before {
+            return;
+        }
+        self.functions_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(FUNCTIONS_AFTER).await;
+            this.update(cx, |this, cx| {
+                let wanted = std::mem::take(&mut this.functions_wanted);
+                for path in wanted.into_iter().rev().take(MAX_FUNCTION_FILES) {
+                    this.functions_asked.insert(path.clone());
+                    let of = path.clone();
+                    let call = this
+                        .backend
+                        .call(cx, move |host, w| async move { ops::syntax::syntax_functions(&host, &w, of).await });
+                    cx.spawn(async move |this, cx| {
+                        let Ok(functions) = call.await else { return };
+                        this.update(cx, |this, cx| {
+                            this.functions.insert(path, functions);
+                            cx.notify();
+                        })
+                        .ok();
+                    })
+                    .detach();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// The function or method a match is in, as the popup's rows show it.
+    pub fn function_of(&self, g: usize, h: usize) -> Option<&str> {
+        let group = &self.groups[g];
+        enclosing_function(self.functions.get(&group.path)?, group.hits[h].starts().next()?)
     }
 
     fn push_group(&mut self, group: Group) {
@@ -1799,6 +1876,9 @@ impl Render for SearchPanel {
             "search-rows",
             self.rows.len(),
             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                if popup {
+                    this.want_functions(range.clone(), cx);
+                }
                 let theme = cx.theme();
                 range
                     .filter_map(|i| this.rows.get(i).copied().map(|row| (i, row)))
@@ -1874,7 +1954,28 @@ impl Render for SearchPanel {
                                     )
                                 })
                                 .child(div().text_color(theme.muted_foreground).child(format!("{}", hit.line + 1)))
-                                .child(StyledText::new(trimmed.to_owned()).with_highlights(marks))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .child(StyledText::new(trimmed.to_owned()).with_highlights(marks)),
+                                )
+                                .children(this.function_of(g, h).filter(|_| popup).map(|name| {
+                                    let name: SharedString = name.to_owned().into();
+                                    div()
+                                        .id(("hit-function", i))
+                                        .debug_selector(move || format!("search-function-{i}"))
+                                        .flex_none()
+                                        .max_w(relative(0.2))
+                                        .truncate()
+                                        .text_color(theme.muted_foreground)
+                                        .tooltip({
+                                            let name = name.clone();
+                                            move |window, cx| Tooltip::new(name.clone()).build(window, cx)
+                                        })
+                                        .child(name)
+                                }))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     window.focus(&this.focus, cx);
                                     if popup {
@@ -1950,5 +2051,28 @@ mod tests {
         for line in ["Bean b;", "const m = await import(\"./m\");", "import(\"./m\")", "important(1)", "from(x)", ""] {
             assert!(!is_import_statement(line), "{line}");
         }
+    }
+
+    #[test]
+    fn a_match_is_in_the_innermost_function_around_it() {
+        let function = |name: &str, from: (u32, u32), to: (u32, u32)| FunctionExtent {
+            name: name.to_owned(),
+            range: ide_core::Range { start: Pos::new(from.0, from.1), end: Pos::new(to.0, to.1) },
+        };
+        let functions = [
+            function("outer", (1, 7), (9, 1)),
+            function("inner", (3, 14), (5, 3)),
+            function("one", (11, 0), (11, 10)),
+            function("two", (11, 11), (11, 20)),
+        ];
+        let name = |line, col| enclosing_function(&functions, Pos::new(line, col));
+        assert_eq!(name(0, 0), None);
+        assert_eq!(name(1, 0), Some("outer"), "`export` of `export function outer`");
+        assert_eq!(name(2, 4), Some("outer"));
+        assert_eq!(name(3, 8), Some("inner"), "the name of `const inner = () =>`");
+        assert_eq!(name(5, 3), Some("outer"), "after its end");
+        assert_eq!(name(9, 1), None);
+        assert_eq!(name(11, 4), Some("one"));
+        assert_eq!(name(11, 12), Some("two"));
     }
 }
