@@ -1,5 +1,5 @@
 //! A project opened over SSH in the IDE window: files, ports, a lost connection and a restarted server.
-//! Windows hosts are not supported.
+//! Unix only: the server a real host runs is started here.
 #![cfg(unix)]
 
 mod common;

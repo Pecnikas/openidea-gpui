@@ -93,16 +93,8 @@ async fn ensure_server(docker: &Path, up: &Up, data: &Path) -> IdeResult<String>
         .await?;
     let bytes = tokio::fs::read(path).await?;
     let build = blake3::hash(&bytes).to_hex();
-    let install = r#"set -eu
-d="$HOME/.openidea/server/$1"
-mkdir -p "$d"
-p="$d/openidea-server.part.$$"
-cat > "$p"
-chmod 700 "$p"
-mv -f "$p" "$d/openidea-server"
-printf '%s' "$d/openidea-server""#;
     let mut child = command(docker, up)
-        .args([install, "sh", build.as_str()])
+        .args([ssh::INSTALL, "sh", build.as_str()])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;

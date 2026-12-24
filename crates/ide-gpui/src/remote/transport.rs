@@ -1,4 +1,4 @@
-use super::{container, ssh};
+use super::{container, ssh, windows};
 use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
 use std::collections::{BTreeMap, BTreeSet};
@@ -33,14 +33,15 @@ impl Tunnel {
 
 #[derive(Clone)]
 pub enum Transport {
-    Ssh(Arc<ide_ssh::Session>),
+    Ssh { session: Arc<ide_ssh::Session>, windows: bool },
     Container(Arc<container::Container>),
 }
 
 impl Transport {
     pub async fn listeners(&self) -> IdeResult<BTreeSet<Port>> {
         let ports = match self {
-            Self::Ssh(session) => ssh::ports(session.clone()).await?,
+            Self::Ssh { session, windows: true } => windows::ports(session).await?,
+            Self::Ssh { session, .. } => ssh::ports(session.clone()).await?,
             Self::Container(c) => c.listeners().await?,
         };
         Ok(ports.into_iter().map(Port::local).collect())
@@ -48,7 +49,7 @@ impl Transport {
 
     pub async fn forward(&self, port: &Port) -> IdeResult<Tunnel> {
         match self {
-            Self::Ssh(session) => {
+            Self::Ssh { session, .. } => {
                 ide_ssh::Tunnel::listen_on(session.clone(), Some(port.1), "127.0.0.1", port.1).await.map(Tunnel::Ssh)
             }
             Self::Container(c) => c.forward(port).await,
@@ -126,8 +127,9 @@ impl Prepared {
     pub async fn connect(self, host: &Host, data: PathBuf, remote: &Arc<Host>, window: &str) -> IdeResult<Connected> {
         match self.endpoint {
             Endpoint::Ssh(ssh) => {
-                let transport = Transport::Ssh(ssh.connect(host, data, remote, window).await?);
-                Ok(Connected { root: self.root, transport, tunnels: BTreeMap::new() })
+                let windows = ssh.windows;
+                let (root, session) = ssh.connect(host, data, remote, window).await?;
+                Ok(Connected { root, transport: Transport::Ssh { session, windows }, tunnels: BTreeMap::new() })
             }
             Endpoint::Container(folder) => container::connect(host, folder, self.location, data, remote, window).await,
         }

@@ -19,7 +19,6 @@ use std::sync::{Arc, OnceLock};
 enum Mode {
     Stdio,
     Scheduler,
-    #[cfg(unix)]
     Daemon(PathBuf, ide_host::daemon::BuildId),
 }
 
@@ -186,9 +185,10 @@ fn main() {
     }
 
     let base = server_home();
-    #[cfg(unix)]
     if args.first().is_some_and(|a| a == "--attach") {
-        let Some(project_path) = args.get(1).filter(|p| !p.is_empty()) else {
+        ide_host::daemon::merge_stderr();
+        let project_path = args.get(1).and_then(|p| ide_host::daemon::decode_project_path(p));
+        let Some(project_path) = project_path.filter(|p| !p.is_empty()) else {
             eprintln!("usage: openidea-server --attach <project-path> [--replace]");
             std::process::exit(2);
         };
@@ -196,7 +196,7 @@ fn main() {
         let replace = args.get(2).is_some_and(|a| a == "--replace");
         let home = dirs::home_dir().unwrap_or_default();
         let code =
-            match ide_host::daemon::attach(&base, &home, project_path, replace, std::io::stdin(), std::io::stdout()) {
+            match ide_host::daemon::attach(&base, &home, &project_path, replace, std::io::stdin(), std::io::stdout()) {
                 Ok(()) => 0,
                 Err(e) => {
                     eprintln!("{e}");
@@ -230,16 +230,14 @@ fn main() {
     }
 
     let mode = match args.as_slice() {
-        #[cfg(unix)]
         [flag, sock, build] if flag == "--daemon" => {
             let Ok(build) = build.as_bytes().try_into() else {
                 eprintln!("invalid daemon build identifier");
                 std::process::exit(2);
             };
+            ide_host::daemon::redirect_log();
             Mode::Daemon(PathBuf::from(sock), build)
         }
-        #[cfg(not(unix))]
-        [flag, _] if flag == "--attach" => Mode::Stdio,
         _ if args.iter().any(|a| a == "--scheduler") => Mode::Scheduler,
         _ if args.iter().any(|a| a == "--stdio") => Mode::Stdio,
         _ => {
@@ -383,7 +381,6 @@ async fn run(base: PathBuf, mode: Mode) -> i32 {
             shutdown_all(&host, None).await;
             0
         }
-        #[cfg(unix)]
         Mode::Daemon(socket, build) => {
             let peer = Arc::new(rpc::PeerSlot::default());
             let sinks = rpc::window_sinks(peer.clone(), tokio::runtime::Handle::current());

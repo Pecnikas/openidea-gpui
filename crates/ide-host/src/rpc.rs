@@ -142,7 +142,6 @@ pub struct PeerSlot {
 }
 
 impl PeerSlot {
-    #[cfg(unix)]
     pub(crate) fn remove(&self) -> Option<Peer> {
         self.inner.write().take().map(|(_, p)| p)
     }
@@ -330,7 +329,6 @@ where
 }
 
 /// The daemon owns the peer and handles replacement and disconnect serially.
-#[cfg(unix)]
 pub(crate) fn connect_persistent<R, W>(
     host: Arc<Host>,
     dispatcher: Dispatcher,

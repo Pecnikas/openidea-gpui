@@ -8,6 +8,7 @@ mod session;
 mod ssh;
 mod transport;
 mod view;
+mod windows;
 
 use crate::backend::Backend;
 use crate::locale;
