@@ -696,7 +696,12 @@ fn ruby_shebang(text: &str) -> bool {
 /// How a Ruby target runs (web `targetConfig` with the detected `rake test` or Minitest configuration): through the
 /// project's `rake test` when its Rakefile has a test task, else `ruby -Ilib -Itest`, both through Bundler with a
 /// Gemfile. Minitest's `--name=` names one test exactly, a class or a module by a pattern.
-fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str, String, Vec<String>, bool, PathBuf)> {
+fn ruby_config(
+    target: &Target,
+    file: &Path,
+    rel: &str,
+    text: Option<&str>,
+) -> Option<(&'static str, String, Vec<String>, bool, PathBuf)> {
     // The nearest folder with a Gemfile, Rakefile or `.ruby-version` (a Rails app inside a monorepo), within the
     // project for a project file; else the project root, or the file's folder.
     let marked = |d: &&Path| ["Gemfile", "Rakefile", "gems.rb", ".ruby-version"].iter().any(|m| d.join(m).is_file());
@@ -733,7 +738,14 @@ fn ruby_config(target: &Target, file: &Path, rel: &str) -> Option<(&'static str,
     // A class's tests and those of the classes inside it (`Shelf::BookTest#test_x`, `Shelf::BookTest::Edge#test_y`);
     // a module's classes, declared inside it or as `class Shelf::BookTest`.
     let pattern = match target.kind {
-        Kind::Test => format!("{full}#{}", target.path.get(1)?),
+        Kind::Test => {
+            let method = target.path.get(1)?;
+            let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+            match text.or(saved.as_deref()).and_then(|t| crate::railstests::pattern_at(t, target.row, full)) {
+                Some(rails) => format!("/{rails}/"),
+                None => format!("{full}#{method}"),
+            }
+        }
         _ => format!("/^{}(#|::)/", crate::testtree::escape_regex(full)),
     };
     let rake_test = ["Rakefile", "rakefile", "Rakefile.rb"].iter().map(|r| root.join(r)).any(|r| {
@@ -788,6 +800,8 @@ fn ruby(text: &str) -> Vec<Target> {
         has: bool,
     }
     let (mut frames, mut out): (Vec<Frame>, Vec<(Target, Option<usize>)>) = (Vec::new(), Vec::new());
+    // The classes with a test that has no name of its own.
+    let mut unnamed: Vec<String> = Vec::new();
     for (row, line) in text.lines().enumerate() {
         let t = line.trim();
         if t.is_empty() || t.starts_with('#') {
@@ -821,11 +835,22 @@ fn ruby(text: &str) -> Vec<Target> {
         if !frames.last().is_some_and(|f| f.test) {
             continue;
         }
-        let method = t.strip_prefix("def test_").map(|r| {
-            format!(
-                "test_{}",
-                r.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '?' | '!')).collect::<String>()
-            )
+        let rails = crate::railstests::declared(line);
+        if rails == Some(crate::railstests::RailsTest::Unnamed) {
+            unnamed.push(frames.iter().map(|f| f.name.clone()).collect::<Vec<_>>().join("::"));
+            continue;
+        }
+        let rails = rails.and_then(|r| match r {
+            crate::railstests::RailsTest::Named(title) => Some(title.method()),
+            crate::railstests::RailsTest::Unnamed => None,
+        });
+        let method = rails.or_else(|| {
+            t.strip_prefix("def test_").map(|r| {
+                format!(
+                    "test_{}",
+                    r.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '_' | '?' | '!')).collect::<String>()
+                )
+            })
         });
         if let Some(m) = method {
             frames.iter_mut().for_each(|f| f.has = true);
@@ -840,7 +865,8 @@ fn ruby(text: &str) -> Vec<Target> {
         let mut flags = vec![false; out.len()];
         for (i, (t, _)) in out.iter().enumerate() {
             if t.kind == Kind::Suite {
-                flags[i] = out[i + 1..].iter().any(|(n, _)| n.kind == Kind::Test && n.path[0].starts_with(&t.name));
+                flags[i] = out[i + 1..].iter().any(|(n, _)| n.kind == Kind::Test && n.path[0].starts_with(&t.name))
+                    || unnamed.iter().any(|class| class.starts_with(&t.name));
             }
         }
         flags
@@ -2513,7 +2539,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 ("phpunit", "php", args, true, None)
             }
             "rb" | "" | "rake" => {
-                let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
+                let (kind, command, args, test, root) = ruby_config(target, file, rel, text)?;
                 ruby_root = Some(root);
                 command_override = Some(command);
                 (kind, "ruby", args, test, None)

@@ -173,6 +173,7 @@ pub mod quick;
 pub mod quickdoc;
 pub mod quicklists;
 pub mod rails;
+pub mod railstests;
 pub mod rainbow;
 pub mod recorder;
 pub mod recovery;

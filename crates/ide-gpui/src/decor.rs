@@ -574,7 +574,8 @@ fn show_targets(marks: &Marks, path: &std::path::Path, rel: &str, run: Option<&c
 pub fn target_config(view: &DocView, row: u32, target: &Target, cx: &App) -> Option<ide_run::RunConfig> {
     let rel = view.rel_path().to_string_lossy().into_owned();
     if !targets::is_native(&view.path) && !targets::is_gleam(&view.path) {
-        let buffer = (rel.ends_with(".py") || rel.ends_with(".kt")).then(|| view.state.read(cx).text().to_string());
+        let buffer =
+            [".py", ".kt", ".rb"].iter().any(|e| rel.ends_with(e)).then(|| view.state.read(cx).text().to_string());
         return targets::config_in(target, &view.path, &rel, buffer.as_deref());
     }
     let run = view.decor.marks.runs.borrow().as_ref().and_then(|r| r.upgrade())?;
