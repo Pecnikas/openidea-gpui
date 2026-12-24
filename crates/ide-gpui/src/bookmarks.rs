@@ -1,6 +1,7 @@
 //! The Bookmarks tool window and the bookmark keys, as `search/bookmarks`: line bookmarks in named lists (one is the
 //! default), each with an optional digit mnemonic (unique), kept per project in the data folder.
 
+use crate::breakpoints::{Bp, Breakpoints};
 use crate::editor::EditorArea;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::theme::{self, metrics};
@@ -562,7 +563,21 @@ pub struct BookmarksPanel {
     /// Autoscroll to Source: selecting a line or a file shows it in the editor.
     autoscroll: bool,
     options_menu: Option<Point<Pixels>>,
-    _observe: Subscription,
+    /// The line breakpoints of the group under the lists; their rows are numbered after the bookmarks.
+    breakpoints: Entity<Breakpoints>,
+    _observe: [Subscription; 2],
+}
+
+/// The key of the Breakpoints group among the folded lists; no list has it as its id.
+const BREAKPOINTS: &str = "\0breakpoints";
+const BP_OPEN: usize = 0;
+const BP_TOGGLE: usize = 1;
+const BP_DELETE: usize = 2;
+
+/// The condition or log text a breakpoint's row shows.
+fn breakpoint_text(bp: &Bp) -> String {
+    let of = |t: &Option<String>| t.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_owned);
+    of(&bp.condition).or_else(|| of(&bp.log_message)).or_else(|| of(&bp.hit_condition)).unwrap_or_default()
 }
 
 impl BookmarksPanel {
@@ -570,12 +585,21 @@ impl BookmarksPanel {
         editors: Entity<EditorArea>,
         store: Entity<Bookmarks>,
         overlay: Entity<Overlay>,
+        breakpoints: Entity<Breakpoints>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observe = cx.observe(&store, |this, _, cx| {
-            this.selected = None;
-            cx.notify();
-        });
+        let observe = [
+            cx.observe(&store, |this, _, cx| {
+                this.selected = None;
+                cx.notify();
+            }),
+            cx.observe(&breakpoints, |this, _, cx| {
+                if this.selected.is_some_and(|i| i >= this.marks(cx) + this.breakpoints.read(cx).all().count()) {
+                    this.selected = None;
+                }
+                cx.notify();
+            }),
+        ];
         let autoscroll = crate::session::ui_load(&store.read(cx).data, "bookmarks-autoscroll").unwrap_or(false);
         Self {
             editors,
@@ -589,6 +613,7 @@ impl BookmarksPanel {
             folded: Default::default(),
             autoscroll,
             options_menu: None,
+            breakpoints,
             _observe: observe,
         }
     }
@@ -686,8 +711,23 @@ impl BookmarksPanel {
         }
     }
 
-    /// Opens row `i`: paths first, then lines.
+    /// How many bookmarks there are: the rows from this number on are breakpoints.
+    fn marks(&self, cx: &App) -> usize {
+        let s = self.store.read(cx);
+        s.paths.len() + s.items.len()
+    }
+
+    /// The file and line of the breakpoint in row `i`.
+    fn breakpoint_at(&self, i: usize, cx: &App) -> Option<(PathBuf, u32)> {
+        let k = i.checked_sub(self.marks(cx))?;
+        self.breakpoints.read(cx).all().nth(k).map(|(path, bp)| (path.to_path_buf(), bp.line))
+    }
+
+    /// Opens row `i`: paths first, then lines, then breakpoints.
     pub fn open(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((path, line)) = self.breakpoint_at(i, cx) {
+            return self.editors.update(cx, |e, cx| e.open(path, Some(Pos::new(line, 0)), window, cx));
+        }
         if i >= self.store.read(cx).paths.len() + self.store.read(cx).items.len() {
             return;
         }
@@ -733,6 +773,12 @@ impl BookmarksPanel {
         self.selected_list = None;
         window.focus(&self.focus, cx);
         cx.notify();
+        if let Some((path, line)) = self.breakpoint_at(i, cx) {
+            if self.autoscroll && !again {
+                self.editors.update(cx, |e, cx| e.reveal_source(path, Pos::new(line, 0), window, cx));
+            }
+            return;
+        }
         let s = self.store.read(cx);
         let (path, line) = match self.mark_of(i, cx) {
             Mark::Path(i) => (s.paths[i].path.clone(), 0),
@@ -751,7 +797,10 @@ impl BookmarksPanel {
             let id = list.id.clone();
             all.clone().filter(move |&i| s.list_of(self.mark_of(i, cx)) == id)
         };
-        s.lists.iter().filter(|l| !self.folded.contains(&l.id)).flat_map(of).collect()
+        let marks = self.marks(cx);
+        let breakpoints = if self.folded.contains(BREAKPOINTS) { 0 } else { self.breakpoints.read(cx).all().count() };
+        let lists = s.lists.iter().filter(|l| !self.folded.contains(&l.id)).flat_map(of);
+        lists.chain(marks..marks + breakpoints).collect()
     }
 
     fn step(&mut self, down: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -875,6 +924,9 @@ impl BookmarksPanel {
     }
 
     fn remove(&mut self, i: usize, cx: &mut Context<Self>) {
+        if let Some((path, line)) = self.breakpoint_at(i, cx) {
+            return self.breakpoints.update(cx, |b, cx| b.remove(&path, line, cx));
+        }
         let n = self.store.read(cx).paths.len();
         self.store.update(cx, |s, cx| match i.checked_sub(n) {
             None => s.remove_path(i, cx),
@@ -886,9 +938,9 @@ impl BookmarksPanel {
     pub fn popup_rows(&self, cx: &App) -> Vec<ctxpop::Row> {
         let s = self.store.read(cx);
         let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let files =
-            s.paths.iter().enumerate().map(|(i, b)| ctxpop::Row::item(i, format!("\u{2022}  {}", name(&b.path)))
-                .when(self.away(i, cx).is_none()));
+        let files = s.paths.iter().enumerate().map(|(i, b)| {
+            ctxpop::Row::item(i, format!("\u{2022}  {}", name(&b.path))).when(self.away(i, cx).is_none())
+        });
         let lines = s.items.iter().enumerate().map(|(k, b)| {
             let mark = b.mnemonic.map_or("\u{2022}".to_owned(), |m| m.to_string());
             let i = s.paths.len() + k;
@@ -896,6 +948,141 @@ impl BookmarksPanel {
                 .when(self.away(i, cx).is_none())
         });
         files.chain(lines).collect()
+    }
+}
+
+impl BookmarksPanel {
+    /// The Breakpoints group: a head, and the breakpoints under the name of their file. Nothing without breakpoints.
+    fn breakpoint_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = *theme::palette(cx);
+        let first = self.marks(cx);
+        let breakpoints = self.breakpoints.read(cx);
+        let muted = breakpoints.is_muted();
+        let all: Vec<(PathBuf, Bp)> = breakpoints.all().map(|(path, bp)| (path.to_path_buf(), bp.clone())).collect();
+        if all.is_empty() {
+            return Vec::new();
+        }
+        let row =
+            || div().w_full().h(metrics::row()).flex_none().flex().flex_row().items_center().gap(px(6.)).px(px(8.));
+        let folded = self.folded.contains(BREAKPOINTS);
+        let head = row()
+            .id("bookmark-breakpoints")
+            .debug_selector(|| "bookmark-breakpoints".to_owned())
+            .rounded(metrics::control_radius())
+            .cursor_pointer()
+            .font_weight(FontWeight::SEMIBOLD)
+            .hover(|d| d.bg(p.hover))
+            .child(if folded { "\u{25b8}" } else { "\u{25be}" })
+            .child(format!("{} ({})", crate::locale::text("Breakpoints"), all.len()))
+            .on_click(cx.listener(|this, _, window, cx| {
+                window.focus(&this.focus, cx);
+                if !this.folded.remove(BREAKPOINTS) {
+                    this.folded.insert(BREAKPOINTS.to_owned());
+                    this.selected = this.selected.filter(|&i| i < this.marks(cx));
+                }
+                cx.notify();
+            }));
+        let mut rows = vec![head.into_any_element()];
+        if folded {
+            return rows;
+        }
+        let mut file: Option<&Path> = None;
+        for (k, (path, bp)) in all.iter().enumerate() {
+            if file != Some(path.as_path()) {
+                file = Some(path);
+                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                rows.push(
+                    row()
+                        .id(("bookmark-breakpoint-file", k))
+                        .tooltip(theme::tooltip(path.display().to_string()))
+                        .child(icons::file_icon(&name, metrics::ICON, cx))
+                        .child(name)
+                        .into_any_element(),
+                );
+            }
+            let i = first + k;
+            let selected = self.selected == Some(i);
+            let (icon, state) = match (bp.enabled, muted) {
+                (false, _) => ("breakpoint-disabled", "Disabled"),
+                (true, true) => ("breakpoint-muted", "Muted"),
+                (true, false) => ("breakpoint", "Enabled"),
+            };
+            rows.push(
+                row()
+                    .id(("bookmark-breakpoint", k))
+                    .debug_selector(move || format!("bookmark-breakpoint-{k}"))
+                    .pl(px(28.))
+                    .rounded(metrics::control_radius())
+                    .cursor_pointer()
+                    .when(selected, |d| d.bg(p.selected))
+                    .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
+                    .when(!bp.enabled || muted, |d| d.text_color(p.fg_muted))
+                    .tooltip(theme::tooltip(crate::locale::text(state)))
+                    .child(div().w(px(16.)).flex_none().child(icons::icon(icon, metrics::ICON, cx)))
+                    .child(div().flex_none().child(format!("{}", bp.line + 1)))
+                    .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(breakpoint_text(bp)))
+                    .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        if e.click_count() >= 2 {
+                            this.selected = Some(i);
+                            this.selected_list = None;
+                            this.open(i, window, cx);
+                        } else {
+                            this.select(i, window, cx);
+                        }
+                    }))
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, _, cx| {
+                            this.selected = Some(i);
+                            this.menu = Some((i, e.position));
+                            cx.notify();
+                        }),
+                    )
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
+    fn breakpoint_menu(&self, i: usize, at: Point<Pixels>, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let (path, line) = self.breakpoint_at(i, cx)?;
+        let enabled = self.breakpoints.read(cx).in_file(&path).iter().any(|b| b.line == line && b.enabled);
+        let rows = [
+            ctxpop::Row::item(BP_OPEN, "Jump to Source"),
+            ctxpop::Row::item(BP_TOGGLE, "Enabled").active(enabled),
+            ctxpop::Row::Sep,
+            ctxpop::Row::item(BP_DELETE, "Delete Breakpoint"),
+        ];
+        let (pick, close) = (cx.entity(), cx.entity());
+        let menu = ctxpop::menu(
+            "bookmark-breakpoint-menu",
+            at,
+            &rows,
+            move |id| {
+                let (panel, path) = (pick.clone(), path.clone());
+                Box::new(move |_, window, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.menu = None;
+                        match id {
+                            BP_OPEN => this.open(i, window, cx),
+                            BP_TOGGLE => this
+                                .breakpoints
+                                .update(cx, |b, cx| b.update(&path, line, |b| b.enabled = !b.enabled, cx)),
+                            _ => this.breakpoints.update(cx, |b, cx| b.remove(&path, line, cx)),
+                        }
+                        cx.notify();
+                    })
+                })
+            },
+            move |_, cx| {
+                close.update(cx, |this, cx| {
+                    this.menu = None;
+                    cx.notify()
+                })
+            },
+            cx,
+        );
+        Some(menu.into_any_element())
     }
 }
 
@@ -955,7 +1142,9 @@ impl Render for BookmarksPanel {
                     .cursor_pointer()
                     .when(selected, |d| d.bg(p.selected))
                     .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
-                    .when_some(away, |d, why| d.text_color(p.fg_muted).tooltip(theme::tooltip(crate::locale::text(why))))
+                    .when_some(away, |d, why| {
+                        d.text_color(p.fg_muted).tooltip(theme::tooltip(crate::locale::text(why)))
+                    })
                     .child(lead)
                     .child(div().flex_1().min_w_0().truncate().child(label))
                     .child(div().flex_none().text_color(p.fg_muted).text_size(metrics::fs_small()).child(note))
@@ -1055,8 +1244,11 @@ impl Render for BookmarksPanel {
                 grouped.extend(mine.into_iter().filter_map(|i| rows[i].take()));
             }
         }
-        let rows = grouped;
-        let menu = self.menu.map(|(i, at)| {
+        let mut rows = grouped;
+        rows.extend(self.breakpoint_rows(cx));
+        let on_breakpoint = self.menu.filter(|(i, _)| *i >= self.marks(cx));
+        let breakpoint_menu = on_breakpoint.and_then(|(i, at)| self.breakpoint_menu(i, at, cx));
+        let menu = self.menu.filter(|_| on_breakpoint.is_none()).map(|(i, at)| {
             let (pick, close) = (cx.entity(), cx.entity());
             let line = i >= self.store.read(cx).paths.len();
             let mut rows = vec![ctxpop::Row::item(0, "Jump to Source").when(self.away(i, cx).is_none())];
@@ -1259,6 +1451,7 @@ impl Render for BookmarksPanel {
                 }),
             ))
             .children(menu)
+            .children(breakpoint_menu)
             .children(list_menu)
             .children(options_menu)
             .into_any_element()

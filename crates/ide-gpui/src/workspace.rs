@@ -692,7 +692,13 @@ impl Workspace {
             (
                 ToolId::Bookmarks,
                 cx.new(|cx| {
-                    crate::bookmarks::BookmarksPanel::new(editors.clone(), bookmarks.clone(), overlay.clone(), cx)
+                    crate::bookmarks::BookmarksPanel::new(
+                        editors.clone(),
+                        bookmarks.clone(),
+                        overlay.clone(),
+                        breakpoints.clone(),
+                        cx,
+                    )
                 })
                 .into(),
             ),
