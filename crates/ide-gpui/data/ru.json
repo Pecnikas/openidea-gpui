@@ -2201,6 +2201,8 @@
   "Hide": "Скрыть",
   "inherits {method}": "наследует {method}",
   "Java build process heap size (MB)": "Размер кучи процесса сборки Java (МБ)",
+  "Java build process VM options": "Параметры JVM процесса сборки Java",
+  "Added to the ones in .mvn/jvm.config when the IDE's javac process starts. -XX:ActiveProcessorCount=4 limits how many CPU cores it uses.": "Добавляются к параметрам из .mvn/jvm.config при запуске процесса javac в IDE. -XX:ActiveProcessorCount=4 ограничивает число используемых ядер.",
   "Java Compiler": "Компилятор Java",
   "Lifecycle": "Жизненный цикл",
   "Load Gradle Changes": "Загрузить изменения Gradle",

@@ -20,9 +20,13 @@ fn sets_heap_limit(arg: &str) -> bool {
     matches!(name, "MaxHeapSize" | "MaxRAM" | "MaxRAMPercentage" | "MaxRAMFraction")
 }
 
+fn picks_collector(arg: &str) -> bool {
+    arg.strip_prefix("-XX:+Use").is_some_and(|name| name.ends_with("GC"))
+}
+
 /// Bounds the resident compiler's heap while keeping the JVM's default tiered JIT and
 /// multi-threaded collector for build throughput; explicit options in `user` (from
-/// `.mvn/jvm.config`) win, and the idle reaper reclaims memory after inactivity.
+/// `.mvn/jvm.config` and the settings) win, and the idle reaper reclaims memory after inactivity.
 fn effective_jvm_args(user: &[String]) -> Vec<String> {
     let mut args = Vec::with_capacity(user.len() + 2);
     if !user.iter().any(|a| sets_heap_limit(a)) {
@@ -138,9 +142,16 @@ pub struct ServerKey {
     pub jvm_args: Vec<String>,
 }
 
-/// `args` with the IDE's own heap limit in place of the project's; no limit or 0 keeps the project's. Applied before
-/// the arguments become part of the server's key.
-pub(crate) fn with_heap_limit(mut args: Vec<String>, heap_mb: Option<u32>) -> Vec<String> {
+/// Adds the IDE's own options to the project's before they become part of the server pool key.
+/// The JVM takes the last of most options given twice, but refuses two collectors, and the
+/// limits of [`sets_heap_limit`] don't replace each other. No heap limit or 0 keeps the one given.
+pub(crate) fn with_ide_options(mut args: Vec<String>, options: &[String], heap_mb: Option<u32>) -> Vec<String> {
+    for replaces in [sets_heap_limit, picks_collector] {
+        if options.iter().any(|arg| replaces(arg)) {
+            args.retain(|arg| !replaces(arg));
+        }
+    }
+    args.extend(options.iter().cloned());
     if let Some(mb) = heap_mb.filter(|&n| n > 0) {
         args.retain(|arg| !sets_heap_limit(arg));
         args.push(format!("-Xmx{mb}m"));
@@ -494,6 +505,25 @@ mod tests {
         assert_eq!(effective_jvm_args(&[]), strings(&["-Xmx2G", "-Dfile.encoding=UTF-8"]));
     }
 
+    #[test]
+    fn vm_options_follow_the_projects_and_replace_its_heap_limit_and_collector() {
+        let project = strings(&["-Xmx1g", "-XX:+UseParallelGC", "-Dfoo=bar"]);
+        let with = |options: &[&str], heap| with_ide_options(project.clone(), &strings(options), heap);
+        assert_eq!(
+            with(&["-XX:ActiveProcessorCount=4"], None),
+            strings(&["-Xmx1g", "-XX:+UseParallelGC", "-Dfoo=bar", "-XX:ActiveProcessorCount=4"]),
+        );
+        assert_eq!(
+            with(&["-XX:+UseG1GC", "-XX:MaxRAMPercentage=30"], None),
+            strings(&["-Dfoo=bar", "-XX:+UseG1GC", "-XX:MaxRAMPercentage=30"]),
+        );
+        // The heap size setting is the more specific of the two.
+        assert_eq!(
+            with(&["-Xmx3g", "-Xms1g"], Some(4096)),
+            strings(&["-XX:+UseParallelGC", "-Dfoo=bar", "-Xms1g", "-Xmx4096m"]),
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_server_that_does_not_start_says_why() {
@@ -590,9 +620,9 @@ mod tests {
     #[test]
     fn the_heap_setting_replaces_the_limits_of_the_project() {
         let project = strings(&["-Xms128m", "-Xmx2g", "-XX:MaxHeapSize=2g", "-XX:MaxRAMPercentage=40", "-Dfoo=bar"]);
-        assert_eq!(with_heap_limit(project.clone(), None), project);
-        assert_eq!(with_heap_limit(project.clone(), Some(0)), project);
-        assert_eq!(with_heap_limit(project, Some(4096)), strings(&["-Xms128m", "-Dfoo=bar", "-Xmx4096m"]));
-        assert_eq!(with_heap_limit(Vec::new(), Some(2048)), strings(&["-Xmx2048m"]));
+        assert_eq!(with_ide_options(project.clone(), &[], None), project);
+        assert_eq!(with_ide_options(project.clone(), &[], Some(0)), project);
+        assert_eq!(with_ide_options(project, &[], Some(4096)), strings(&["-Xms128m", "-Dfoo=bar", "-Xmx4096m"]));
+        assert_eq!(with_ide_options(Vec::new(), &[], Some(2048)), strings(&["-Xmx2048m"]));
     }
 }

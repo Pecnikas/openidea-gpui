@@ -94,6 +94,8 @@ jdtls 会自动导入 Maven 和 Gradle 项目（包括 Gradle wrapper）。没�
 
 IDE 会把代理设置传给 jdtls，所以在代理环境下也能解析依赖。工具窗口的用法见[构建工具](/zh/guide/build-tools)。
 
+IDE 内置 `javac` 编译服务的 JVM 选项填在 **设置 › 构建、执行、部署 › 编译器 › Java 编译器** 的 **Java 构建进程 VM 选项** 中。它们追加在 `.mvn/jvm.config` 的选项之后；其中的堆上限或垃圾回收器会取代该文件中的对应选项，堆大小设置则优先于两者。例如 `-XX:ActiveProcessorCount=4` 限制同时构建多个模块时占用的 CPU 核心数，代价是构建时间变长。JDK 8 从 8u191 起支持该选项。
+
 ### Maven 项目中的 Kotlin
 
 在含 Kotlin 源码的 Maven 项目里，每次保存后 OpenIDEA 会在后台用项目自己的 Maven 配置构建 Kotlin 代码，输出到一个私有目录，再把编译好的 Kotlin 类作为库交给 jdtls。这样同一模块或其他模块的 Java 代码就能调用 Kotlin 代码。这次构建的错误会以 `kotlin-bridge` 的名义出现在 **问题** 中；在下一次构建成功之前，继续使用上一次成功的结果。这个桥接只覆盖编译后的 Kotlin API，从 Java 跳转到 Kotlin 源码、分析未保存的 Kotlin 修改以及跨语言重构都不在其中。
