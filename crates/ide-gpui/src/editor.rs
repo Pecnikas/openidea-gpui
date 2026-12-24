@@ -490,6 +490,10 @@ impl DocView {
             let copy = crate::javaintent::CopyString { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(copy)));
         }
+        if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
+            let intentions = crate::cssintent::Intentions { language: language.to_string() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));

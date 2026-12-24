@@ -1841,6 +1841,7 @@
   "The cURL command is in the clipboard": "Команда cURL скопирована в буфер обмена",
   "Convert to cURL and Copy": "Преобразовать в cURL и скопировать",
   "Copy / Paste Special": "Специальное копирование и вставка",
+  "Introduce ruleset": "Создать набор правил",
   "'{name}' has no effect inside a section": "«{name}» внутри секции не действует",
   "'{name}' is set again on line {line}, which overrides this value": "«{name}» снова задано в строке {line}, и это значение не действует",
   "The comment is read as part of the value of '{name}'. Put it on its own line": "Комментарий читается как часть значения «{name}». Поместите его на отдельную строку",
