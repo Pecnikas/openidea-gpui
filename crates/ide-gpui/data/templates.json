@@ -3725,6 +3725,154 @@
    "contexts": [
     "unity-asmref"
    ]
+  },
+  {
+   "abbrev": "gtr",
+   "description": "GET request",
+   "body": "GET http://$HOST$/$PATH$\nAccept: application/json\n\n###\n$END$",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    }
+   ],
+   "id": "http.gtr",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
+  },
+  {
+   "abbrev": "gtrp",
+   "description": "GET request with query parameters",
+   "body": "GET http://$HOST$/$PATH$?$NAME$=$VALUE$\nAccept: application/json\n\n###\n$END$",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    },
+    {
+     "name": "NAME",
+     "defaultValue": "\"id\""
+    },
+    {
+     "name": "VALUE",
+     "defaultValue": "\"99\""
+    }
+   ],
+   "id": "http.gtrp",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
+  },
+  {
+   "abbrev": "ptr",
+   "description": "POST request with a JSON body",
+   "body": "POST http://$HOST$/$PATH$\nContent-Type: application/json\n\n{$END$}\n\n###\n",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    }
+   ],
+   "id": "http.ptr",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
+  },
+  {
+   "abbrev": "ptrp",
+   "description": "POST request with form parameters",
+   "body": "POST http://$HOST$/$PATH$\nContent-Type: application/x-www-form-urlencoded\n\n$NAME$=$VALUE$\n\n###\n$END$",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    },
+    {
+     "name": "NAME",
+     "defaultValue": "\"id\""
+    },
+    {
+     "name": "VALUE",
+     "defaultValue": "\"99\""
+    }
+   ],
+   "id": "http.ptrp",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
+  },
+  {
+   "abbrev": "fptr",
+   "description": "POST request with the body from a file",
+   "body": "POST http://$HOST$/$PATH$\nContent-Type: application/json\n\n< $FILE$\n\n###\n$END$",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    },
+    {
+     "name": "FILE",
+     "defaultValue": "\"./input.json\""
+    }
+   ],
+   "id": "http.fptr",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
+  },
+  {
+   "abbrev": "mptr",
+   "description": "POST request with a multipart/form-data body",
+   "body": "POST http://$HOST$/$PATH$\nContent-Type: multipart/form-data; boundary=WebAppBoundary\n\n--WebAppBoundary\nContent-Disposition: form-data; name=\"$NAME$\"\n\n$VALUE$\n--WebAppBoundary--\n\n###\n$END$",
+   "variables": [
+    {
+     "name": "HOST",
+     "defaultValue": "\"localhost:80\""
+    },
+    {
+     "name": "PATH",
+     "defaultValue": "\"api/item\""
+    },
+    {
+     "name": "NAME",
+     "defaultValue": "\"field-name\""
+    },
+    {
+     "name": "VALUE",
+     "defaultValue": "\"field-value\""
+    }
+   ],
+   "id": "http.mptr",
+   "group": "HTTP Request",
+   "contexts": [
+    "http-request"
+   ]
   }
  ],
  "postfix": [

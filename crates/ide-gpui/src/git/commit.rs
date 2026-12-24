@@ -1566,13 +1566,14 @@ impl CommitPanel {
             _ => None,
         };
         let staging = row.staging;
-        div()
+        let line = div()
             .id(("commit-row", i))
             .debug_selector(move || sel.clone())
             .w_full()
+            .rounded(metrics::control_radius())
             .h(px(22.))
-            .pl(px(6. + 16. * row.depth as f32))
-            .pr(px(8.))
+            .pl(px(16. * row.depth as f32))
+            .pr(px(2.))
             .flex()
             .flex_row()
             .items_center()
@@ -1618,8 +1619,8 @@ impl CommitPanel {
                     window.focus(&this.focus, cx);
                     this.open_menu(&menu_key, event.position, cx);
                 }),
-            )
-            .into_any_element()
+            );
+        div().w_full().px(px(6.)).child(line).into_any_element()
     }
 
     /// What a drag of `row` carries: every selected file when the row is one of them.

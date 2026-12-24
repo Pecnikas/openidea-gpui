@@ -81,6 +81,8 @@ In a Markdown file, **Bold** (`⌘B` / `Ctrl+B`), **Italic** (`⌘I` / `Ctrl+I`)
 
 Brackets and quotes are paired as you type, and typing a quote or bracket over a selection surrounds it. These and other typing aids (smart Home, Tab out of a closing bracket, a `;` typed before a closing `)` moving to the end of the statement, smart indent on Enter, documentation comment stubs, what Backspace does with indentation, reformat on paste) are under **Settings › Editor › General › Smart Keys**.
 
+**Tools › Generate DTD from XML File** writes a DTD for the elements and attributes of the XML file in the editor and inserts it above the first line, or under the XML declaration when there is one. It describes this file only: an attribute is `#REQUIRED` when every element of that name has it, and all attributes are `CDATA`, except `xml:space` and `xml:id`. The file must be well-formed and have no `DOCTYPE` yet.
+
 **Show Context Actions** (`⌥⏎` / `Alt+Enter`) has these actions without a language server:
 
 - In Java, JavaScript and TypeScript, an integer is converted between decimal, hexadecimal, binary and octal.

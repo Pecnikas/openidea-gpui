@@ -177,6 +177,7 @@ impl Core {
             }
             crate::android::attach::close_all();
             crate::daemons::stop_owned();
+            core.host.web.remove_html();
             done.send(()).ok();
         });
         finished.await.ok();

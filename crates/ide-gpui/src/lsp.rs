@@ -189,6 +189,11 @@ pub struct Diag {
     pub unnecessary: bool,
 }
 
+/// Whether the spelling producer reported it.
+pub fn is_typo(d: &ide_core::Diagnostic) -> bool {
+    d.server.as_deref().or(d.source.as_deref()) == Some("spelling")
+}
+
 /// Converts host diagnostics to byte ranges in `text`, widening empty ones so they can be seen.
 pub fn diags_in(text: &Rope, items: &[ide_core::Diagnostic]) -> Vec<Diag> {
     let mut diags: Vec<Diag> = items
@@ -199,12 +204,11 @@ pub fn diags_in(text: &Rope, items: &[ide_core::Diagnostic]) -> Vec<Diag> {
             if end == start && start < text.len() {
                 end = text.char_at(start).map_or(start, |c| start + c.len_utf8());
             }
-            let typo = d.server.as_deref().or(d.source.as_deref()) == Some("spelling");
             Diag {
                 range: start..end,
                 severity: d.severity,
                 message: d.message.clone(),
-                typo,
+                typo: is_typo(d),
                 unnecessary: d.unnecessary,
             }
         })
@@ -626,6 +630,12 @@ impl Provider {
     }
 }
 
+/// What the place `offset` adds to `language` for the live templates.
+pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'static str> {
+    let request = language == "http" && crate::httpedit::starts_request(&text.to_string(), offset);
+    request.then_some(crate::httpedit::REQUEST)
+}
+
 /// `Site::go_return` at `offset`, when a Go postfix key is typed there.
 pub fn go_return(backend: &Backend, language: &str, text: &Rope, offset: usize, cx: &App) -> Task<Option<String>> {
     if language != "go" || crate::templates::postfix_target(&text_before(text, offset), language).is_none() {
@@ -654,7 +664,8 @@ fn template_rows(
     };
     let user = t::User::load(config);
     let before = text_before(text, offset);
-    let site = t::Site { before: &before, language: &language, path: &path, in_code, unit: &unit, go_return };
+    let context = template_context(&language, text, offset);
+    let site = t::Site { before: &before, language: &language, path: &path, in_code, context, unit: &unit, go_return };
     let after_dot = t::word_before(before.rsplit('\n').next().unwrap_or(""))
         .map_or(before.ends_with('.'), |w| before[..before.len() - w.len()].ends_with('.'));
     // After a dot, Insert Live Template lists the postfix templates that fit the expression.
@@ -792,6 +803,23 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
         kind: Some(ide_lsp::types::CompletionKind::Reference),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&item.label, item.detail, text, range.end)
+    }
+}
+
+/// A method that starts a request, or a name of the script API.
+fn http_item(item: &crate::httpedit::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    use ide_lsp::types::CompletionKind as K;
+    CompletionItem {
+        insert_text: item.insert.clone(),
+        is_snippet: true,
+        label_detail: item.params.clone(),
+        kind: Some(match &item.params {
+            _ if item.keyword => K::Keyword,
+            Some(_) => K::Method,
+            None => K::Property,
+        }),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(item.label, "", text, range.end)
     }
 }
 
@@ -1233,6 +1261,13 @@ impl CompletionProvider for Provider {
             .filter(|v| v.read(cx).language == "makefile")
             .map(|v| (v.read(cx).path.clone(), text.clone()));
         let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        // Requests and their scripts have no server.
+        let http = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).language == "http")
+            .and_then(|_| crate::httpedit::complete(&text.to_string(), offset, explicit));
         let expression = self
             .view
             .upgrade()
@@ -1409,7 +1444,8 @@ impl CompletionProvider for Provider {
                         && sass.is_empty()
                         && own_rows.is_none()
                         && aliases.is_none()
-                        && elements.is_none() =>
+                        && elements.is_none()
+                        && http.is_none() =>
                 {
                     return Err(e);
                 }
@@ -1439,6 +1475,16 @@ impl CompletionProvider for Provider {
             if let Some((range, found)) = &own_rows {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
+            }
+            if let Some((range, found)) = &http {
+                // The methods in the order they are used.
+                let typed = text.slice(range.start..offset).to_string();
+                let item = |(n, i): (usize, &crate::httpedit::Item)| {
+                    let row =
+                        CompletionItem { sort_text: Some(format!("{n:02}")), ..http_item(i, &text, range.clone()) };
+                    (60, typed.clone(), row)
+                };
+                all.extend(found.iter().enumerate().map(item));
             }
             let typed_name = text.slice(sass_from..offset).to_string();
             all.extend(sass.iter().map(|i| (0, typed_name.clone(), sass_item(i, &text, sass_from, offset))));
@@ -2006,13 +2052,22 @@ impl Provider {
             .is_some_and(|e| e == "xml")
             .then(|| crate::xmljava::segment_at(&text.to_string(), offset))
             .flatten();
+        let request = path
+            .extension()
+            .is_some_and(|e| e == "http" || e == "rest")
+            .then(|| crate::httpnav::target_at(&text.to_string(), offset))
+            .flatten();
         let sass = self.view.upgrade().and_then(|v| {
             let language = &v.read(cx).language;
             matches!(language.as_str(), "scss" | "vue" | "svelte")
                 .then(|| crate::sassmembers::reference(language, &text.to_string(), offset))
                 .flatten()
         });
-        let segment = java.as_ref().map(|s| s.range.clone()).or_else(|| sass.as_ref().map(|s| s.range.clone()));
+        let segment = java
+            .as_ref()
+            .map(|s| s.range.clone())
+            .or_else(|| sass.as_ref().map(|s| s.range.clone()))
+            .or_else(|| request.as_ref().map(|r| r.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
         let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
@@ -2049,6 +2104,9 @@ impl Provider {
             }
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
+            }
+            if let Some(request) = request {
+                return crate::httpnav::definitions(&host, &w, &request).await;
             }
             if let Some(at) = sass {
                 let members = ide_host::ops::nav::web_sass_members(&host, &w, doc).await.unwrap_or_default();
