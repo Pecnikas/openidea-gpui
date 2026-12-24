@@ -398,7 +398,7 @@ impl DocumentRangeSemanticTokensProvider for Semantic {
 }
 
 /// The host's error behind the one the editor's providers return.
-fn failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> ide_core::IdeError {
+pub(crate) fn failure(e: &(dyn std::error::Error + Send + Sync + 'static)) -> ide_core::IdeError {
     e.downcast_ref::<ide_core::IdeError>().cloned().unwrap_or_else(|| ide_core::IdeError::internal(e.to_string()))
 }
 
@@ -474,6 +474,16 @@ static GENERATE_TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::
 });
 
 impl Only {
+    /// Why the list is empty when no server says so.
+    pub(crate) fn missing(self) -> String {
+        crate::locale::text(match self {
+            Only::Generate => "Nothing to generate here",
+            Only::Refactor => "No refactoring applies here",
+            _ => "The language server does not offer it here",
+        })
+        .to_string()
+    }
+
     /// The kinds to ask for: the servers answer `refactor` itself with all refactorings; generate actions are found by title.
     fn kinds(self) -> Vec<String> {
         if self == Only::Generate { Vec::new() } else { vec!["refactor".into()] }
@@ -611,6 +621,8 @@ impl CodeActionProvider for Fixes {
             }
         });
         let (cache, updates_cache, derives_cache) = (self.cache.clone(), self.updates.clone(), self.derives.clone());
+        let provider = self.provider.clone();
+        provider.refusal.take();
         cx.spawn(async move |_| {
             let cpp: Vec<lsp_types::CodeAction> = cpp
                 .into_iter()
@@ -629,6 +641,10 @@ impl CodeActionProvider for Fixes {
             };
             if let Some(only) = only {
                 actions.retain(|a| only.keeps(a) && !(native && crate::memberchooser::replaced(&a.title)));
+            }
+            if only.is_some() {
+                *provider.refusal.borrow_mut() = actions.iter().find_map(|a| a.disabled_reason.clone());
+                actions.retain(|a| a.disabled_reason.is_none());
             }
             *cache.borrow_mut() = actions.clone();
             let local = updates.iter().map(|u| lsp_types::CodeAction {
@@ -747,7 +763,8 @@ impl CodeActionProvider for Fixes {
                         .downcast_ref::<ide_core::IdeError>()
                         .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                     if !cancelled {
-                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, e.to_string(), cx)).ok();
+                        view.update(cx, |v, cx| v.say(crate::prompt::Level::Error, failure(e.as_ref()).message, cx))
+                            .ok();
                     }
                     return Ok(());
                 }

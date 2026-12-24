@@ -17,8 +17,12 @@ use ide_lsp::types::{
 };
 
 fn view(cx: &mut TestAppContext) -> (Rig, Entity<DocView>) {
-    let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    let file = rig.project().join("a.fk");
+    view_of(cx, "a.fk", b"let value = 1;\n")
+}
+
+fn view_of(cx: &mut TestAppContext, name: &'static str, text: &'static [u8]) -> (Rig, Entity<DocView>) {
+    let (mut rig, _) = rig_fake(cx, &[(name, text)]);
+    let file = rig.project().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
@@ -792,4 +796,36 @@ fn a_failed_apply_gives_the_card_back_to_the_user(cx: &mut TestAppContext) {
     assert_eq!(std::fs::read_to_string(&b).unwrap(), "let value = 2;\n");
     rig.cx.simulate_keystrokes("escape");
     assert!(view.read_with(&rig.cx, |v, _| v.sig.is_none()), "escape closes the card");
+}
+
+fn told(rig: &mut Rig) -> String {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let executor = rig.cx.executor();
+    let mut said = String::new();
+    rig.until("the reason", |cx| {
+        executor.advance_clock(std::time::Duration::from_millis(50));
+        said = overlay.read_with(cx, |o, _| o.notice().map(|(_, text)| text.to_string()).unwrap_or_default());
+        !said.is_empty()
+    });
+    said
+}
+
+/// What the host answers is told in its own words, without the kind of the error.
+#[gpui_kit::test]
+fn a_refused_refactoring_tells_only_the_reason(cx: &mut TestAppContext) {
+    let (mut rig, view) = view_of(cx, "a.kt", b"val size = 1\n");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(0..3, cx)));
+    rig.cx.dispatch_action(ide_gpui::lsp::RefactorParameter);
+    assert_eq!(told(&mut rig), "Select an expression inside a function");
+}
+
+#[gpui_kit::test]
+fn a_refactoring_the_server_does_not_offer_says_so(cx: &mut TestAppContext) {
+    let (mut rig, view) = view(cx);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.dispatch_action(ide_gpui::lsp::RefactorTypeAlias);
+    assert_eq!(told(&mut rig), "Cannot perform refactoring. The language server does not offer it here");
 }

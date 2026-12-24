@@ -102,7 +102,7 @@ pub fn open_in_scratch(view: &mut DocView, cx: &mut Context<DocView>) {
         let result: ide_core::IdeResult<PathBuf> = task.await;
         this.update(cx, |this, cx| match result {
             Ok(path) => intel.update(cx, |i, cx| i.open(path, None, cx)),
-            Err(e) => this.say(Level::Error, e.to_string(), cx),
+            Err(e) => this.say(Level::Error, e.message, cx),
         })
         .ok();
     })
