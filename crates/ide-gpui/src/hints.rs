@@ -507,7 +507,10 @@ impl Only {
                     && (kind.ends_with(".field") || named(r"^(introduce|extract)( to)? (field|property)\b"))
             }
             Only::TypeAlias => under("refactor") && named(r"^extract to (type alias|typedef)$"),
-            Only::Inline => under("refactor.inline") || (generic && title.starts_with("inline")),
+            // jdtls files Make Static under `refactor.inline` too, before Inline Method.
+            Only::Inline => {
+                (under("refactor.inline") && title != "make static") || (generic && title.starts_with("inline"))
+            }
             Only::Variable | Only::Constant | Only::Method => {
                 let extract = under("refactor.extract") || (generic && named(r"^(extract|introduce)\b"));
                 let what = format!("{} {title}", kind.strip_prefix("refactor.extract").unwrap_or(""));
@@ -753,6 +756,14 @@ impl CodeActionProvider for Fixes {
             if let Err(e) = ask.await {
                 let told = match e.downcast_ref::<ide_core::IdeError>() {
                     Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => None,
+                    let mut wanted = wanted;
+                    if wanted.kind.as_deref().is_some_and(|k| k.starts_with("refactor")) && does_nothing(&wanted) {
+                        wanted = ide_host::ops::lsp::lsp_resolve_code_action(&host, &w, doc, wanted).await?;
+                        // jdtls answers a refactoring it refuses with no edit and no reason.
+                        if does_nothing(&wanted) && wanted.disabled_reason.is_none() {
+                            return Err(ide_core::IdeError::invalid(crate::locale::text("nothing to change")));
+                        }
+                    }
                     Some(e) => Some(e.message.clone()),
                     None => Some(e.to_string()),
                 };
@@ -785,6 +796,11 @@ struct Shown {
 
 /// Per-tab state of the extras; ticked from the tab's render, which runs after every caret or text change.
 pub struct Hints {
+/// The action has nothing to run, or not yet: a server may compute the edit once the action is chosen.
+fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
+    action.command.is_none() && action.edit.as_ref().is_none_or(|e| e.files.is_empty())
+}
+
     seen: (usize, usize),
     bulb: Rc<Cell<Option<usize>>>,
     /// Where the bulb was painted last, for the click.
@@ -1389,6 +1405,9 @@ mod tests {
         assert!(super::Only::Generate.keeps(&action("Fill Square", "refactor.rewrite.fillStruct")));
         assert!(!super::Only::Generate.keeps(&action("Invert if condition", "refactor.rewrite.invertIf")));
     }
+        let make_static = action("Make Static", "refactor.inline");
+        assert!(!Inline.keeps(&make_static) && Refactor.keeps(&make_static));
+        assert!(Inline.keeps(&action("Inline Method", "refactor.inline")));
 
     use super::*;
     use core::prelude::v1::test;

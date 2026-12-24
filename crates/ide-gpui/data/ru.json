@@ -1035,6 +1035,7 @@
   "not installed": "не установлен",
   "Not saved yet: until a profile is edited or added, the build directories already configured in the project (else build/) are used.": "Ещё не сохранено: пока профиль не изменён и не добавлен, используются каталоги сборки, уже настроенные в проекте (иначе build/).",
   "Not saved yet: until a toolchain is edited or added, the tools found on PATH are used.": "Ещё не сохранено: пока набор не изменён и не добавлен, используются инструменты из PATH.",
+  "nothing to change": "изменять нечего",
   "Not verified": "Не проверено",
   "Nothing added": "Ничего не добавлено",
   "Nothing is selected": "Ничего не выбрано",
