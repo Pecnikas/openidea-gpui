@@ -340,6 +340,9 @@ static DOCTESTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*Doc-tests (
 static TEST: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^test (.+?) \.\.\. (ok|FAILED|ignored|bench)(?:,.*?|(:.*?))?(?:\s+<([\d.]+s)>)?$").unwrap()
 });
+/// What libtest appends to the name of a test that isn't run plainly; `cargo bench` pads the names to one width before.
+static TEST_MODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\s*(?: - (?:should panic|compile fail|compile))?$").unwrap());
 /// A doctest's name: `src/lib.rs - Inv::new (line 15) - compile`.
 static DOCTEST_NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?) - (.* \(line (\d+)\).*)$").unwrap());
 /// criterion: `Benchmarking fib 10: Analyzing`, and the result line, whose name is on a line of its own when long.
@@ -387,6 +390,7 @@ impl CargoParser {
         {
             return self.suite.iter().cloned().chain([m[1].to_owned(), m[2].to_owned()]).collect();
         }
+        let name = TEST_MODE.replace(name, "");
         self.suite.iter().cloned().chain(name.split("::").map(str::to_owned)).collect()
     }
 
@@ -3225,6 +3229,21 @@ mod tests {
         let math = r.index[&vec!["src/lib.rs".to_owned(), "math".into()]];
         assert_eq!(r.status(math), Some(Status::Failed));
         assert_eq!(r.failed_paths(), [["src/lib.rs", "math", "fails"]]);
+    }
+
+    #[test]
+    fn the_names_of_benchmarks_and_should_panic_tests_have_no_padding_or_mode() {
+        let r = run(&[
+            "     Running unittests src/lib.rs (target/release/deps/a-300010c2bc30a84b)",
+            "test tests::plain ... ignored",
+            "test tests::boom    ... FAILED",
+            "test tests::bytes   ... bench:         290.56 ns/iter (+/- 565.60) = 3448 MB/s",
+            "test tests::panics - should panic ... ok",
+        ]);
+        let mut names: Vec<_> = r.index.keys().filter(|p| p.len() == 3).map(|p| p[2].as_str()).collect();
+        names.sort_unstable();
+        assert_eq!(names, ["boom", "bytes", "panics", "plain"]);
+        assert_eq!(r.failed_paths(), [["src/lib.rs", "tests", "boom"]]);
     }
 
     /// `cargo nextest run --no-fail-fast` 0.9.152 on `fixtures/rust-app` with `--features failing-tests`, an excerpt.
