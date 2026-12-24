@@ -511,6 +511,41 @@ fn the_resolver_lists_conflicts_resolves_a_block_and_apply_marks_it_resolved(cx:
 }
 
 #[gpui_kit::test]
+fn the_merge_editor_of_a_plugin_resolves_a_file_when_settings_choose_it(cx: &mut TestAppContext) {
+    use ide_workspace::settings::SettingsScope::Global;
+    let mut rig = rig(cx);
+    let (git, dir) = conflicted_repo(&mut rig);
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/merge-editor");
+    plugins.install_from_dir(&fixture, &ide_host::plugins::Consent::all()).unwrap();
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_plugins(cx)));
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
+
+    // Installing it changes nothing.
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
+    rig.until("the built-in editor", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.close(cx)));
+
+    set_setting(&rig, Global, "vcs.mergeEditor", "\"test.merge-editor\"");
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
+    rig.cx.run_until_parked();
+    let button = rig.cx.debug_bounds("conflict-plugin").expect("the button that runs the plugin");
+    assert!(dialog.read_with(&rig.cx, |d, _| d.result().is_none()));
+    rig.cx.simulate_click(button.center(), gpui_kit::Modifiers::none());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
+    assert!(!dialog.read_with(&rig.cx, |d, _| d.is_open()));
+
+    // Without the plugin the built-in one opens again.
+    plugins.set_enabled("test.merge-editor", false).unwrap();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.refresh_plugins(cx)));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let chosen = rig.cx.update(|_, cx| ide_gpui::plugins::merge::editor_of(&dir.join("a.txt"), &backend, cx));
+    assert!(chosen.is_none());
+}
+
+#[gpui_kit::test]
 fn a_resolution_is_not_reused_when_the_file_conflicts_again(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);

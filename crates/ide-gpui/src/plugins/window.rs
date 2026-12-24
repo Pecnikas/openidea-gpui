@@ -196,6 +196,9 @@ impl Workspace {
                     super::decorations::set(&plugins, plugin_id, sets.clone(), cx);
                 }
             }
+            PluginEvent::ConflictResolved { path, .. } => {
+                self.conflicts().clone().update(cx, |d, cx| d.resolved_by_plugin(path.0.clone(), cx))
+            }
             PluginEvent::HttpEnvironmentChanged { environment, .. } => self.set_http_env(environment.clone(), cx),
             PluginEvent::ThemeChanged { theme } => {
                 crate::plugins::apply_theme(theme.as_ref(), cx);

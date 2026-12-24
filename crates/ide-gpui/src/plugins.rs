@@ -8,6 +8,7 @@ pub mod content;
 pub mod decorations;
 pub mod events;
 pub mod markers;
+pub mod merge;
 pub mod navigation;
 pub mod prompts;
 pub mod requests;
