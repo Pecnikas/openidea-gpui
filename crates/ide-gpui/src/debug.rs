@@ -3500,12 +3500,16 @@ impl LineDecorationProvider for Gutter {
             self.debugger.read(cx).location().filter(|(path, _)| *path == self.path).map(|(_, line)| line as usize);
         let mut out: Vec<LineDecoration> = Vec::new();
         let mut taken: BTreeMap<usize, usize> = BTreeMap::new();
-        let mut put = |out: &mut Vec<LineDecoration>, row: usize, icon: &'static str, color: Hsla| {
+        let mut put = |out: &mut Vec<LineDecoration>, row: usize, icon: SharedString, color: Hsla| {
             let slot = taken.entry(row).or_default();
             out.push(LineDecoration::new(row).with_gutter_icon(icon, color).with_slot(*slot));
             *slot += 1;
         };
         self.marks.for_rows(rows.clone(), |m| {
+            if let crate::decor::MarkKind::Plugin(mark) = &m.kind {
+                let (icon, color) = mark.look(cx);
+                return put(&mut out, m.row as usize, icon, color);
+            }
             let (icon, color) = match m.kind {
                 crate::decor::MarkKind::Color(color, _) => (crate::icons::GUTTER_COLOR, color),
                 crate::decor::MarkKind::Run(_) => self.marks.run_look(m.row, cx),
@@ -3515,9 +3519,10 @@ impl LineDecorationProvider for Gutter {
                 crate::decor::MarkKind::Overrides(_) => (crate::icons::GUTTER_OVERRIDING, theme::palette(cx).fg_icon),
                 crate::decor::MarkKind::Endpoint(_) => (crate::icons::GUTTER_ENDPOINT, theme::palette(cx).accent),
                 crate::decor::MarkKind::Recursive => (crate::icons::GUTTER_RECURSIVE, theme::palette(cx).fg_icon),
+                crate::decor::MarkKind::Plugin(_) => return,
                 crate::decor::MarkKind::Stub { .. } => (crate::icons::GUTTER_STUB, theme::palette(cx).fg_icon),
             };
-            put(&mut out, m.row as usize, icon, color);
+            put(&mut out, m.row as usize, icon.into(), color);
         });
         for bp in breakpoints.in_file(&self.path).iter().filter(|b| rows.contains(&(b.line as usize))) {
             let (icon, color) = match &bp.state {
@@ -4774,7 +4779,7 @@ impl Render for DebugPanel {
             }
             DebugTab::Coroutines => self.coroutines_body(cx),
             DebugTab::Console => {
-                let plugin_rules = crate::plugins::console::rules(cx);
+                let plugin_rules = crate::plugins::console::rules(&self.debugger.read(cx).backend.window, cx);
                 let lines = console.iter().rev().take(MAX_ROWS).rev().enumerate().map(|(i, l)| {
                     let color = match l.kind {
                         Kind::Err => theme.danger,

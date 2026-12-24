@@ -394,6 +394,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         ToggleMnemonic9 GotoMnemonic9 '9'
     );
     on!(true, ViewStructure, |this, window, cx| this.open_tool(ToolId::Structure, window, cx));
+    on!(ws.active_editor(cx).is_some(), crate::exporthtml::ExportToHtml, |this, window, cx| {
+        this.export_to_html(window, cx)
+    });
     on!(ws.project().is_some(), SaveContext, |this, window, cx| this.save_context(window, cx));
     on!(ws.project().is_some(), RestoreContext, |this, window, cx| this.pick_context(false, window, cx));
     on!(ws.project().is_some(), DeleteContext, |this, window, cx| this.pick_context(true, window, cx));
@@ -980,6 +983,45 @@ pub fn debug_items() -> Vec<MenuItem> {
     ]
 }
 
+/// The Tools menu: the app's own actions, then the plugins'.
+fn tools_actions() -> Vec<MenuItem> {
+    let mut items = vec![
+        MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
+        MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+        MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
+        MenuItem::separator(),
+        MenuItem::Submenu(Menu {
+            name: "Deployment".into(),
+            items: vec![
+                MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
+                MenuItem::action("Compare with Deployed Version", crate::deploy::CompareWithDeployed),
+                MenuItem::action("Compare with Deployed Version on\u{2026}", crate::deploy::CompareWithDeployedOn),
+                MenuItem::action("Sync with Deployed\u{2026}", crate::deploy::SyncWithDeployed),
+                MenuItem::action("Browse Remote Host", crate::deploy::BrowseRemoteHost),
+                MenuItem::separator(),
+                MenuItem::action("Configuration\u{2026}", crate::deploy::DeploymentConfiguration),
+            ],
+            disabled: false,
+        }),
+        MenuItem::separator(),
+        MenuItem::action("Start SSH Session\u{2026}", crate::deploy::StartSshSession),
+        MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
+        MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
+        MenuItem::separator(),
+        MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
+        MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
+        MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
+        MenuItem::separator(),
+        MenuItem::action("Agent Settings\u{2026}", crate::agent::AgentSettings),
+        MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
+        MenuItem::separator(),
+        MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
+        MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
+    ];
+    items.extend(crate::plugins::ui::tools_menu());
+    items
+}
+
 pub fn menus() -> Vec<Menu> {
     let menu = |name: &str, items: Vec<MenuItem>| Menu { name: name.to_owned().into(), items, disabled: false };
     let mut run = vec![
@@ -1151,6 +1193,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Override File Type\u{2026}", crate::filetypes::OverrideFileType),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
+                MenuItem::action("Export to HTML\u{2026}", crate::exporthtml::ExportToHtml),
                 MenuItem::Submenu(Menu {
                     name: "Working Contexts".into(),
                     disabled: false,
@@ -1184,6 +1227,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Cut", Cut),
                 MenuItem::action("Copy", Copy),
                 MenuItem::action("Copy Reference", CopyReference),
+                MenuItem::action("Copy JSON Pointer", crate::actions::CopyJsonPointer),
                 MenuItem::action("Copy Path with Line Number", CopyPathWithLineNumber),
                 MenuItem::action("Copy Absolute Path with Line Number", CopyAbsolutePathWithLineNumber),
                 MenuItem::action("Paste", Paste),
@@ -1377,45 +1421,7 @@ pub fn menus() -> Vec<Menu> {
                 }),
             ],
         ),
-        menu(
-            "Tools",
-            vec![
-                MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
-                MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
-                MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
-                MenuItem::separator(),
-                MenuItem::Submenu(Menu {
-                    name: "Deployment".into(),
-                    items: vec![
-                        MenuItem::action("Upload to Default Server", crate::deploy::UploadToDefaultServer),
-                        MenuItem::action("Compare with Deployed Version", crate::deploy::CompareWithDeployed),
-                        MenuItem::action(
-                            "Compare with Deployed Version on\u{2026}",
-                            crate::deploy::CompareWithDeployedOn,
-                        ),
-                        MenuItem::action("Sync with Deployed\u{2026}", crate::deploy::SyncWithDeployed),
-                        MenuItem::action("Browse Remote Host", crate::deploy::BrowseRemoteHost),
-                        MenuItem::separator(),
-                        MenuItem::action("Configuration\u{2026}", crate::deploy::DeploymentConfiguration),
-                    ],
-                    disabled: false,
-                }),
-                MenuItem::separator(),
-                MenuItem::action("Start SSH Session\u{2026}", crate::deploy::StartSshSession),
-                MenuItem::action("External Tools\u{2026}", crate::exttools::ExternalTools),
-                MenuItem::action("Explain npm Versions", crate::npmversionsview::ExplainNpmVersions),
-                MenuItem::separator(),
-                MenuItem::action("Plugins\u{2026}", crate::plugins::ShowPlugins),
-                MenuItem::action("Install Plugin from Disk\u{2026}", crate::plugins::InstallPluginFromDisk),
-                MenuItem::action("Import IntelliJ Theme\u{2026}", crate::plugins::ImportIntellijTheme),
-                MenuItem::separator(),
-                MenuItem::action("Agent Settings\u{2026}", crate::agent::AgentSettings),
-                MenuItem::action("MCP Server", crate::mcp::ToggleMcpServer).checked(crate::mcp::is_on()),
-                MenuItem::separator(),
-                MenuItem::action("Vim", crate::vim::ToggleVim).checked(crate::vim::shown_on()),
-                MenuItem::action("Reload .ideavimrc", crate::vim::ReloadRc),
-            ],
-        ),
+        menu("Tools", tools_actions()),
         menu("Window", crate::wintabs::menu_items()),
         menu("Help", vec![MenuItem::action("What's New", crate::whatsnew::WhatsNew)]),
     ];
