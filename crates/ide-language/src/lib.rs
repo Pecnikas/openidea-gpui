@@ -21,8 +21,8 @@ pub mod shader_languages;
 mod syntax;
 pub mod ui_toolkit;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
-pub use plugin_point::PluginLanguages;
-pub use registry::{FileTypes, LanguageRegistry};
+pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
+pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
 pub use syntax::{
     ActualStub, DeclShape, JavaRecursion, JavaString, JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinDecl,
     KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes, KotlinVariable, NewParam,
@@ -38,6 +38,7 @@ pub use syntax::{
 };
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{Intention, moved};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,

@@ -463,6 +463,27 @@ fn a_file_deleted_on_disk_closes_its_unmodified_tab(cx: &mut TestAppContext) {
     assert_eq!(rig.active_name().as_deref(), Some(all[1].as_str()));
 }
 
+/// A build folder is outside the watched files: only the folder is reported.
+#[gpui_kit::test]
+fn a_file_deleted_in_an_ignored_folder_closes_its_unmodified_tab(cx: &mut TestAppContext) {
+    let all = names(2);
+    let mut rig = rig(cx, &all);
+    rig.open(&all[0]);
+    rig.open(&all[1]);
+    let report = |rig: &mut Rig| {
+        let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+        let event = ide_core::IdeEvent::ExcludedDirsChanged { dirs: vec![rig.project.clone().into()] };
+        rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(event))));
+        rig.cx.run_until_parked();
+    };
+    report(&mut rig);
+    assert_eq!(rig.tabs(), 2, "both files are still there");
+    std::fs::remove_file(rig.project.join(&all[0])).unwrap();
+    report(&mut rig);
+    rig.until("the tab of the deleted file closed", |r| r.tabs() == 1);
+    assert_eq!(rig.active_name().as_deref(), Some(all[1].as_str()));
+}
+
 fn fs_removed(rig: &mut Rig, created: &[&PathBuf], removed: &[&PathBuf]) {
     let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
     let list = |v: &[&PathBuf]| v.iter().map(|p| (*p).clone().into()).collect::<Vec<_>>();

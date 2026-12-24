@@ -7,7 +7,7 @@
 mod common;
 
 use common::{Rig, rig_with};
-use gpui_kit::{ClipboardItem, Modifiers, MouseButton, TestAppContext, px};
+use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
@@ -29,7 +29,9 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
-    let commands = !["syntax-decorations", "settings-controls"].contains(&fixture);
+    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review"]
+        .iter()
+        .any(|f| fixture.ends_with(f));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures").join(fixture);
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.install_plugin(fixture, window, cx)));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
@@ -147,7 +149,7 @@ fn a_menu_entry_shows_where_it_applies_and_runs_about_the_file(cx: &mut TestAppC
         let labels = rig.cx.read(|cx| {
             let backend = ws.read(cx).backend().clone();
             let facts = ide_gpui::plugins::ui::facts(&backend, cx);
-            let entries = ide_gpui::plugins::ui::menu("editor.context", &facts, &[], cx);
+            let entries = ide_gpui::plugins::ui::menu("editor.context", &facts, &[], &backend.window, cx);
             entries.into_iter().map(|e| e.title).collect::<Vec<_>>()
         });
         assert_eq!(labels, wanted, "{file}");
@@ -1134,6 +1136,127 @@ fn a_message_of_a_plugin_has_one_button_and_the_icon_of_its_level(cx: &mut TestA
     }
 }
 
+/// A declared shortcut runs its command, one the IDE has is left alone, Escape in the editor runs what is bound to it
+/// where its `when` holds, and Settings › Keymap knows the command.
+#[gpui_kit::test]
+fn a_plugin_shortcut_runs_its_command_and_never_takes_a_key_of_the_ide(cx: &mut TestAppContext) {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/window-ui");
+    let copy = tempfile::tempdir().unwrap();
+    let dir = copy.path().join("window-ui");
+    std::fs::create_dir_all(dir.join("dist")).unwrap();
+    std::fs::create_dir_all(dir.join("web")).unwrap();
+    for file in ["dist/plugin.wasm", "web/index.html"] {
+        std::fs::copy(source.join(file), dir.join(file)).unwrap();
+    }
+    let keys = [
+        ("about", "Ctrl+Alt+Backslash", ""),
+        ("secret", "F1", ""),
+        ("drain", "Escape", "when = \"editorLangId == rust\"\n"),
+    ];
+    let mut manifest = std::fs::read_to_string(source.join("plugin.toml")).unwrap();
+    for (command, key, when) in keys {
+        manifest += &format!("\n[[contributes.keymaps]]\ncommand = \"{command}\"\nkey = \"{key}\"\n{when}");
+    }
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+
+    let mut rig = with_plugin(cx, &[("main.rs", b"fn main() {}\n")], dir.to_str().unwrap());
+    let ws = rig.ws.clone();
+    rig.until("its status item", |cx| answer(&ws, cx).is_some());
+    let path = rig.project().join("main.rs");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+
+    let bound = |rig: &mut Rig, command: &str| {
+        let run = RunCommand { plugin: PLUGIN.into(), command: command.into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| cx.key_bindings().borrow().bindings_for_action(&run).count())
+    };
+    assert_eq!(bound(&mut rig, "about"), 1);
+    assert_eq!(bound(&mut rig, "secret"), 0, "F1 is the IDE's");
+    rig.cx.simulate_keystrokes("ctrl-alt-\\");
+    expect(&mut rig, "about: nothing");
+    // From the Project view it is about what is selected there, as in its menu.
+    let (tree, file) = (ws.read_with(&rig.cx, |w, _| w.tree().clone()), rig.project().join("main.rs"));
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| t.select(file.clone(), cx));
+        window.focus(&tree.focus_handle(cx), cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-alt-\\");
+    expect(&mut rig, &format!("about: {}", file.display()));
+    let editor = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.cx.update(|window, cx| window.focus(&editor.read(cx).state.read(cx).focus_handle(cx), cx));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape");
+    rig.until("Escape ran the command", |cx| answer(&ws, cx).is_some_and(|a| !a.starts_with("about: ")));
+
+    let view = {
+        let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+        rig.cx.update(|window, cx| {
+            let draft = cx.new(|_| ide_gpui::settings::Draft::new(backend));
+            cx.new(|cx| ide_gpui::settings::keymap::KeymapView::new(draft, window, cx))
+        })
+    };
+    let keys = view.read_with(&rig.cx, |v, cx| v.keys("plugin.test.window-ui.about", cx));
+    assert_eq!(keys, ["Ctrl+Alt+\\"]);
+
+    // Without the plugin the key does nothing.
+    let plugins = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.set_enabled(PLUGIN, false).unwrap();
+    rig.until("no commands", |cx| cx.read(|cx| ide_gpui::plugins::commands(cx).is_empty()));
+    rig.cx.run_until_parked();
+    assert_eq!(bound(&mut rig, "about"), 0);
+}
+
+/// A plugin points at one setting far down its page: Settings opens there, scrolls to it and focuses its field.
+#[gpui_kit::test]
+fn a_plugin_opens_settings_at_one_of_its_settings(cx: &mut TestAppContext) {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("settings-long");
+    std::fs::create_dir_all(&dir).unwrap();
+    let manifest = "id = \"long\"\nname = \"Long\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n\n[contributes.settings]\ntitle = \"Long\"\nschema = \"settings.json\"\n";
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    let properties: serde_json::Map<_, _> = (10..70)
+        .map(|n| {
+            (format!("path{n}"), serde_json::json!({"type": "string", "default": "", "title": format!("Path {n}")}))
+        })
+        .collect();
+    std::fs::write(dir.join("settings.json"), serde_json::json!({ "properties": properties }).to_string()).unwrap();
+
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], dir.to_str().unwrap());
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.until("its page", |cx| {
+        cx.update(|_, cx| ide_gpui::plugins::settings::page_id("long", None, false, cx)).is_some()
+    });
+    let open = |rig: &mut Rig, page: &str| {
+        let shown = rig.cx.update(|window, cx| {
+            ide_gpui::plugins::settings::open_page(&backend, "long", Some(page), false, window, cx)
+        });
+        assert_eq!(shown, Some(()));
+        for _ in 0..4 {
+            refresh(rig);
+        }
+        rig.cx.debug_bounds("plugin-setting-marked").expect("the setting is marked")
+    };
+    let height = rig.cx.update(|window, _| window.viewport_size().height);
+    let marked = open(&mut rig, "#path68");
+    assert!(marked.top() > px(0.) && marked.bottom() < height, "{marked:?} in {height:?}");
+    rig.cx.simulate_input("/opt");
+    refresh(&mut rig);
+    let view = settings_view(&mut rig);
+    let value = |rig: &Rig, key: &str| {
+        let draft = view.read_with(&rig.cx, |v, _| v.draft.clone());
+        let key = ide_workspace::settings::plugin_setting("long", key);
+        draft.read_with(&rig.cx, |d, _| d.get(&key, ide_gpui::settings::PageScope::Global))
+    };
+    assert_eq!(value(&rig, "path68"), "/opt");
+    // Again while the page is open.
+    let marked = open(&mut rig, "#path11");
+    assert!(marked.top() > px(0.) && marked.bottom() < height, "{marked:?} in {height:?}");
+    rig.cx.simulate_input("x");
+    assert_eq!(value(&rig, "path11"), "x");
+}
+
 /// The window-ui fixture with more in its manifest, in `dir`: a path [`with_plugin`] takes for a fixture's.
 fn extended_window_ui(dir: &std::path::Path, more: &str) -> PathBuf {
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/window-ui");
@@ -1145,9 +1268,380 @@ fn extended_window_ui(dir: &std::path::Path, more: &str) -> PathBuf {
     let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
     let at = manifest.find("engines.openidea").unwrap();
     let end = at + manifest[at..].find('\n').unwrap();
-    let manifest = format!("{}engines.openidea = \"^1.23\"{}{more}", &manifest[..at], &manifest[end..]);
+    let manifest = format!("{}engines.openidea = \"^1.24\"{}{more}", &manifest[..at], &manifest[end..]);
     std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
     copy
+}
+
+fn tools_rows() -> Vec<(String, Vec<String>)> {
+    use gpui_kit::MenuItem::{Action, Submenu};
+    let title = |item: &gpui_kit::MenuItem| match item {
+        Action { name, .. } => name.to_string(),
+        _ => String::new(),
+    };
+    let rows = ide_gpui::plugins::ui::tools_menu();
+    let row = |item: &gpui_kit::MenuItem| match item {
+        Submenu(menu) => (menu.name.to_string(), menu.items.iter().map(title).collect()),
+        item => (title(item), Vec::new()),
+    };
+    rows.iter().skip(1).map(row).collect()
+}
+
+/// The commands a plugin puts into Tools: those that apply to the open file, one with its own commands under it.
+#[gpui_kit::test]
+fn the_tools_menu_has_the_plugins_commands(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin = extended_window_ui(
+        dir.path(),
+        r#"
+[[contributes.menus]]
+menu = "tools"
+command = "where"
+
+[[contributes.menus]]
+menu = "tools"
+command = "drain"
+when = "editorLangId == rust"
+
+[[contributes.toolsSubmenus]]
+command = "where"
+commands = ["pick", "about"]
+"#,
+    );
+    let files: &[(&str, &[u8])] = &[("main.rs", b"fn main() {}\n"), ("a.txt", b"text\n")];
+    let mut rig = with_plugin(cx, files, plugin.to_str().unwrap());
+    let ws = rig.ws.clone();
+    let sub = ("Tell Where".to_owned(), vec!["Pick One".to_owned(), "Tell About".to_owned()]);
+    for (file, wanted) in [("a.txt", vec![sub.clone()]), ("main.rs", vec![("Drain Events".to_owned(), vec![]), sub])] {
+        let path = rig.project().join(file);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+        rig.until("the entries", |_| tools_rows() == wanted);
+    }
+}
+
+/// A project type of a plugin is offered with its own icon and its fields.
+#[gpui_kit::test]
+fn a_plugins_project_type_is_in_new_project(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let plugin =
+        extended_window_ui(dir.path(), "\n[[contributes.projectGenerators]]\npath = \"generators/blade.toml\"\n");
+    std::fs::create_dir(plugin.join("generators")).unwrap();
+    let generator = r#"
+id = "window-ui-blade"
+name = "Blade Workspace"
+group = "Java"
+icon = "blade.svg"
+[[fields]]
+id = "product"
+label = "Product:"
+type = "text"
+default = "portal"
+[[files]]
+path = "blade.txt"
+content = "{{name}} {{product}}"
+"#;
+    std::fs::write(plugin.join("generators/blade.toml"), generator).unwrap();
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 16 16\"><rect width=\"8\" height=\"8\"/></svg>";
+    std::fs::write(plugin.join("blade.svg"), svg).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"text\n")], plugin.to_str().unwrap());
+
+    rig.cx.dispatch_action(ide_gpui::newproject::NewProject);
+    rig.cx.run_until_parked();
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().unwrap().clone());
+    dialog.read_with(&rig.cx, |d, _| {
+        let own = d.generators.iter().find(|g| g.id == "window-ui-blade").expect("the plugin's project type");
+        assert!(own.icon_svg.as_ref().is_some_and(|svg| svg.contains("<rect")));
+    });
+    let home = tempfile::tempdir().unwrap();
+    let ws = rig.ws.clone();
+    let made = home.path().join("shop");
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.select_id("window-ui-blade", window, cx);
+            d.set_name("shop", window, cx);
+            d.set_location(&home.path().display().to_string(), window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
+    rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.ends_with("shop"))));
+    assert_eq!(std::fs::read_to_string(made.join("blade.txt")).unwrap(), "shop portal");
+}
+
+fn review(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::plugins::change_review::ChangeReview> {
+    click(rig, "stripe-plugin.change-review.changes");
+    let panel = view_panel(rig, "plugin.change-review.changes");
+    let p = panel.clone();
+    rig.until("the changed files", |cx| {
+        p.read_with(cx, |p, cx| p.review().is_some_and(|r| r.read(cx).model().is_some()))
+    });
+    panel.read_with(&rig.cx, |p, _| p.review().cloned()).unwrap()
+}
+
+fn diff_sides(tab: &gpui_kit::Entity<ide_gpui::difftab::DiffTab>, cx: &gpui_kit::App) -> Option<(String, String)> {
+    tab.read(cx).sides().cloned()
+}
+
+fn editor_diff(rig: &Rig) -> Option<gpui_kit::Entity<ide_gpui::difftab::DiffTab>> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().filter(|(_, front)| *front).map(|(t, _)| t))
+}
+
+#[gpui_kit::test]
+fn a_plugins_changed_files_have_a_preview_and_open_as_diffs(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "change-review");
+    let review = review(&mut rig);
+    let r = review.clone();
+    let labels = |cx: &gpui_kit::VisualTestContext| r.read_with(cx, |r, _| r.labels());
+    assert_eq!(labels(&rig.cx), ["src", "  config.toml", "  notes.md"]);
+    let previews = |rig: &mut Rig, old: &'static str, new: &'static str| {
+        let r = review.clone();
+        rig.until(new, |cx| {
+            r.read_with(cx, |r, cx| {
+                r.preview().and_then(|t| diff_sides(t, cx)) == Some((old.to_owned(), new.to_owned()))
+            })
+        });
+    };
+    // Selecting shows the diff beneath, with the mouse and the keyboard.
+    click(&mut rig, "change-review-row-config");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+    rig.cx.simulate_keystrokes("down");
+    previews(&mut rig, "", "Release notes\n");
+    assert!(editor_diff(&rig).is_none(), "selecting leaves the editor alone");
+
+    // Enter opens it in the editor, a button of the plugin compares something else.
+    rig.cx.simulate_keystrokes("up");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+    rig.cx.simulate_keystrokes("enter");
+    let ws = rig.ws.clone();
+    rig.until("the diff in the editor", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().is_some_and(|(t, _)| t.read(cx).sides().is_some()))
+    });
+    let tab = editor_diff(&rig).unwrap();
+    assert_eq!(tab.read_with(&rig.cx, |t, _| t.title().to_owned()), "config.toml");
+    click(&mut rig, "plugin-view-button-pair");
+    previews(&mut rig, "timeout = 10\n", "timeout = 30\n");
+    click(&mut rig, "plugin-view-button-pair");
+    previews(&mut rig, "timeout = 10\n", "timeout = 20\n");
+
+    // Select Opened File finds the row of the diff in front, also in a folded folder.
+    click(&mut rig, "change-review-row-notes");
+    click(&mut rig, "change-review-collapse-all");
+    rig.until("the folded folder", |cx| labels(cx) == ["src"]);
+    click(&mut rig, "change-review-locate");
+    rig.until("the opened file", |cx| r.read_with(cx, |r, _| r.selected() == Some("config")));
+    assert_eq!(labels(&rig.cx).len(), 3);
+
+    // View Options: without directories, without the preview.
+    click(&mut rig, "change-review-options");
+    click(&mut rig, "change-review-menu-0");
+    rig.until("the flat list", |cx| labels(cx) == ["config.toml", "notes.md"]);
+    click(&mut rig, "change-review-options");
+    click(&mut rig, "change-review-menu-1");
+    assert!(!review.read_with(&rig.cx, |r, _| r.previews() || r.preview().is_some()));
+}
+
+#[gpui_kit::test]
+fn a_review_in_the_editor_opens_the_diff_of_the_selected_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let copy = dir.path().join("change-review");
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/change-review");
+    std::fs::create_dir_all(copy.join("dist")).unwrap();
+    std::fs::copy(fixture.join("dist/plugin.wasm"), copy.join("dist/plugin.wasm")).unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml")).unwrap();
+    let manifest = manifest.replace("review = true", "review = true\nreviewInEditor = true");
+    std::fs::write(copy.join("plugin.toml"), manifest).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], copy.to_str().unwrap());
+    let review = review(&mut rig);
+    assert!(!review.read_with(&rig.cx, |r, _| r.previews()));
+    let shows = |rig: &mut Rig, new: &'static str| {
+        let ws = rig.ws.clone();
+        rig.until(new, |cx| {
+            ws.read_with(cx, |w, cx| {
+                let tab = w.editors().read(cx).diff_tab();
+                tab.and_then(|(t, _)| diff_sides(&t, cx)).is_some_and(|s| s.1 == new)
+            })
+        });
+    };
+    click(&mut rig, "change-review-row-config");
+    shows(&mut rig, "timeout = 20\n");
+    // The keys stay in the list.
+    rig.cx.simulate_keystrokes("down");
+    shows(&mut rig, "Release notes\n");
+    // With the preview on the editor is left alone.
+    click(&mut rig, "change-review-preview");
+    click(&mut rig, "change-review-row-config");
+    rig.until("the preview", |cx| review.read_with(cx, |r, _| r.preview().is_some()));
+    shows(&mut rig, "Release notes\n");
+}
+
+#[gpui_kit::test]
+fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+    use ide_gpui::difftab::DiffTab;
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "execution");
+    let ws = rig.ws.clone();
+    let open = |rig: &mut Rig, threads: usize| {
+        let run = RunCommand { plugin: "execution".into(), command: "review".into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        let find = |cx: &gpui_kit::VisualTestContext| {
+            ws.read_with(cx, |w, cx| {
+                let area = w.editors().read(cx);
+                area.extra(&area.front_view()?).and_then(|v| v.downcast::<DiffTab>().ok())
+            })
+        };
+        rig.until("the discussion", |cx| {
+            find(cx).is_some_and(|t| {
+                t.read_with(cx, |t, _| t.review().is_some_and(|r| r.threads().len() == threads) && t.has_changes())
+            })
+        });
+        find(&rig.cx).unwrap()
+    };
+    let write = |rig: &mut Rig, tab: &gpui_kit::Entity<DiffTab>, thread: Option<u64>, text: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let input = tab.read_with(&rig.cx, |t, _| t.review_input(thread)).expect("the field");
+        rig.cx.update(|window, cx| input.update(cx, |i, cx| i.set_value(text.to_owned(), window, cx)));
+    };
+    let post = |rig: &mut Rig, tab: &gpui_kit::Entity<DiffTab>, thread: Option<u64>| {
+        rig.cx.update(|window, cx| tab.update(cx, |t, cx| t.post_review(thread, window, cx)));
+        let t = tab.clone();
+        rig.until("the answer", |cx| t.read_with(cx, |t, _| !t.review().unwrap().is_posting()));
+        assert_eq!(tab.read_with(&rig.cx, |t, _| t.review().unwrap().error().map(str::to_owned)), None);
+    };
+
+    let tab = open(&mut rig, 0);
+    rig.cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            let at = DiffLinePosition::new(t.name().to_owned(), DiffSide::Modified, 2);
+            t.start_comment_from(1, at, cx)
+        })
+    });
+    write(&mut rig, &tab, None, "Why this?");
+    post(&mut rig, &tab, None);
+    let threads = tab.read_with(&rig.cx, |t, _| t.review().unwrap().threads().to_vec());
+    assert_eq!(
+        (threads.len(), threads[0].start, threads[0].line, threads[0].side),
+        (1, Some(1), Some(2), DiffSide::Modified)
+    );
+    write(&mut rig, &tab, Some(0), "Because.");
+    post(&mut rig, &tab, Some(0));
+    let bodies = |rig: &Rig| {
+        tab.read_with(&rig.cx, |t, _| {
+            t.review().unwrap().threads()[0].comments.iter().map(|c| c.body.clone()).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(bodies(&rig), ["Why this?", "Because."]);
+    click(&mut rig, "review-resolve-0");
+    let t = tab.clone();
+    rig.until("the resolved thread", |cx| t.read_with(cx, |t, _| t.review().unwrap().threads()[0].resolved));
+
+    // The same revision again is the same tab, what is being written in it included.
+    write(&mut rig, &tab, Some(0), "Not sent");
+    assert_eq!(open(&mut rig, 1), tab);
+    assert!(tab.read_with(&rig.cx, |t, cx| t.has_unsent_comment(cx)));
+
+    // Closing it asks first; then the plugin forgets the session, and a new tab shows what it stored.
+    let key = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap();
+    let close = |rig: &mut Rig| {
+        let editors = ws.read_with(&rig.cx, |w, _| w.editors().clone());
+        rig.cx.update(|window, cx| editors.update(cx, |a, cx| a.close_extra_asking(&key, window, cx)));
+        rig.cx.run_until_parked();
+    };
+    close(&mut rig);
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert_eq!(
+        overlay.read_with(&rig.cx, |o, _| o.title().map(|t| t.to_string())).as_deref(),
+        Some("Discard the comment?")
+    );
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_some()));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Discard", window, cx)));
+    rig.cx.run_until_parked();
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_none()));
+    let weak = tab.downgrade();
+    drop((tab, t));
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(weak.upgrade().is_none());
+    open(&mut rig, 1);
+    let again = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap();
+    assert_ne!(again, key, "the session of the closed tab is over");
+}
+
+#[gpui_kit::test]
+fn a_diff_opens_at_the_line_it_is_asked_for(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::DiffSide;
+    let mut rig = rig_with(cx, &[("a.txt", b"one")]);
+    let old: String = (1..=600).map(|i| format!("line {i}\n")).collect();
+    let new = old.replace("line 3\n", "changed\n");
+    let ws = rig.ws.clone();
+    let tab = rig.cx.update(|_, cx| {
+        ws.update(cx, |w, cx| {
+            w.open_texts_diff("a.txt".into(), (old, new), ("Before".into(), "After".into()), cx);
+            let tab = w.editors().read(cx).diff_tab().unwrap().0;
+            tab.update(cx, |t, cx| t.show_line(DiffSide::Modified, 400, cx));
+            tab
+        })
+    });
+    // The line is in a folded part, far below the first change.
+    let shows = |rig: &mut Rig, line: &'static str| {
+        rig.until(line, |cx| {
+            let state = tab.read_with(cx, |t, _| t.state().clone());
+            state.read_with(cx, |s, _| s.painted_lines(DiffSide::Modified).iter().any(|l| l.trim_end() == line))
+        });
+    };
+    shows(&mut rig, "line 400");
+    // Past the end is the last line.
+    rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.show_line(DiffSide::Original, 9000, cx)));
+    shows(&mut rig, "line 600");
+}
+
+/// A plugin's balloon has the buttons it asks for, and each runs its command with its argument.
+#[gpui_kit::test]
+fn the_buttons_of_a_plugins_notification_run_its_commands(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "jobs");
+    let ws = rig.ws.clone();
+    let run = RunCommand { plugin: "jobs".into(), command: "notify-actions".into(), ..RunCommand::default() };
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let o = overlay.clone();
+    let of = |o: &ide_gpui::prompt::Overlay| {
+        let entry = o.log().iter().find(|e| e.text.starts_with("Choose an action"))?;
+        Some((entry.id, entry.actions.iter().map(|a| a.0).collect::<Vec<_>>()))
+    };
+    rig.until("the balloon", |cx| o.read_with(cx, |o, _| of(o).is_some()));
+    let (id, labels) = overlay.read_with(&rig.cx, |o, _| of(o)).unwrap();
+    assert_eq!(labels, ["Action 1", "Action 2", "Action 3"]);
+    let press = rig.cx.update(|_, cx| overlay.update(cx, |o, _| o.take_action(id, 1))).unwrap();
+    rig.cx.update(|window, cx| press(window, cx));
+    rig.until("what the command sets", |cx| {
+        cx.read(|cx| {
+            let facts = ide_gpui::plugins::ui::facts(ws.read(cx).backend(), cx);
+            facts.iter().any(|(k, v)| k.ends_with("notification-action") && v.to_string().contains('2'))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn an_entry_of_the_editor_menu_can_ask_for_a_kind_of_file(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let menu =
+        "\n[[contributes.menus]]\nmenu = \"editor.context\"\ncommand = \"where\"\nwhen = \"resourceExtname == .txt\"\n";
+    let plugin = extended_window_ui(dir.path(), menu);
+    let mut rig = with_plugin(cx, &[("a.txt", b"one"), ("b.md", b"two")], plugin.to_str().unwrap());
+    let ws = rig.ws.clone();
+    // One entry of the plugin is in every file.
+    for (file, wanted) in [("a.txt", 2), ("b.md", 1)] {
+        let path = rig.project().join(file);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+        });
+        let mut actions = Vec::new();
+        rig.cx.read(|cx| {
+            let view = ws.read(cx).active_editor(cx).unwrap();
+            ide_gpui::ctxmenu::plugin_rows(view.read(cx), false, &mut actions, cx);
+        });
+        assert_eq!(actions.len(), wanted, "{file}");
+    }
 }
 
 /// Settings covers the window, and an action of a page there asks and tells above it.
@@ -1196,4 +1690,35 @@ command = "confirm"
     choose(&mut rig, "prompt-choice-0");
     expect(&mut rig, "yes");
     assert!(open(&mut rig));
+}
+
+/// A channel a plugin writes to opens as a read-only tab and goes on with what is written later.
+#[gpui_kit::test]
+fn a_plugins_output_channel_opens_in_a_tab_and_follows_it(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one")], "api14");
+    let ws = rig.ws.clone();
+    let mut say = |text: String, wanted: String| {
+        let run =
+            RunCommand { plugin: "api14".into(), command: "output".into(), arg: Some(text), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        rig.until("the output", |cx| {
+            let shown = ws.read_with(cx, |w, cx| {
+                let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test"))?;
+                w.plugin_content(&key, cx)
+            });
+            shown.is_some_and(|v| v.read_with(cx, |v, cx| v.editor().read(cx).text() == wanted.as_str()))
+        });
+    };
+    let long: String = (0..200).map(|i| format!("line {i}\n")).collect();
+    say(long.clone(), long.clone());
+    say("the end".into(), long + "the end");
+    refresh(&mut rig);
+    let end = ws.read_with(&rig.cx, |w, cx| {
+        let key = w.editors().read(cx).extra_keys().into_iter().find(|k| k.contains("output/test")).unwrap();
+        let view = w.plugin_content(&key, cx).unwrap();
+        let editor = view.read(cx).editor().read(cx);
+        assert!(!view.read(cx).is_dirty(cx));
+        editor.visible_row_range().unwrap().end
+    });
+    assert!(end >= 200, "the end is on screen, not row {end}");
 }

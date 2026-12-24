@@ -37,6 +37,7 @@ actions!(
         GotoProjectConfig,
         OpenTsServerLog,
         RestartTypeScriptService,
+        ChooseLookupItemReplace,
         ParameterInfo,
         QuickDocumentation,
         NavBack,
@@ -304,6 +305,8 @@ pub struct Provider {
     pub extras: Rc<Extras>,
     completion: Slot,
     hover: Slot,
+    /// What plugins add to the pointer's documentation once it is on screen.
+    appending: Slot,
     /// F1 asks on its own slot: a pointer resting on another word must not cancel it.
     pub help: Slot,
     definition: Slot,
@@ -319,6 +322,8 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// What the list being filled was limited to, for the providers asked after the first one.
+    pub limited: Cell<Option<crate::hints::Only>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
@@ -460,6 +465,7 @@ impl Provider {
             extras: Rc::default(),
             completion: Slot::default(),
             hover: Slot::default(),
+            appending: Slot::default(),
             help: Slot::default(),
             definition: Slot::default(),
             action: Slot::default(),
@@ -471,6 +477,7 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            limited: Cell::new(None),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
             rust: Cell::new(false),
@@ -1069,15 +1076,19 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).path.file_name().is_some_and(|n| n == "package.json"))
             .map(|_| text.to_string());
-        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys.
-        let compose = self
+        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys;
+        // `.editorconfig` has the properties the IDE knows.
+        let own_rows = self
             .view
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::compose::is_yaml(p))
+            .filter(|p| crate::compose::is_yaml(p) || crate::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
+                if crate::editorconfig::applies(&p) {
+                    return crate::editorconfig::complete(&whole, offset);
+                }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
         let ask = (!only_templates).then(|| {
@@ -1138,7 +1149,7 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && own_rows.is_none() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1162,7 +1173,7 @@ impl CompletionProvider for Provider {
                 (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
-            if let Some((range, found)) = &compose {
+            if let Some((range, found)) = &own_rows {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
@@ -1284,9 +1295,15 @@ impl Provider {
             return Task::ready(Ok(Some(hover)));
         }
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        // Only the pointer's documentation grows after it opened; what a key asked for is complete.
+        let pointer = std::ptr::eq(slot, &self.hover) && self.view.read_with(cx, |v, _| !v.key_hover).unwrap_or(false);
         let ask = self.ask(slot, text.len(), cx, move |host, w, id, doc| async move {
-            ide_host::ops::lsp::lsp_hover(&host, &w, id, doc, pos).await
+            match pointer {
+                true => ide_host::ops::lsp::lsp_mouse_hover(&host, &w, id, doc, pos).await,
+                false => Ok((ide_host::ops::lsp::lsp_hover(&host, &w, id, doc, pos).await?, None)),
+            }
         });
+        let this = self.view.upgrade().and_then(|v| v.read(cx).provider());
         // A stopped debug session answers first with the value of the word; any failure falls back to the server.
         let word = text.word_range(offset).filter(|r| !r.is_empty());
         // The pointer over a squiggle already opens the kit's diagnostic popover: do not show the message twice.
@@ -1298,7 +1315,7 @@ impl Provider {
             let name = text.slice(r.clone()).to_string();
             self.debugger.update(cx, |d, cx| d.hover_value(name.clone(), cx)).map(|t| (name, r, t))
         });
-        cx.spawn(async move |_| {
+        cx.spawn(async move |cx| {
             if let Some((name, range, task)) = value
                 && let Some(value) = task.await
             {
@@ -1312,14 +1329,70 @@ impl Provider {
                     range: Some(range),
                 }));
             }
-            let answer = match ask.await {
+            let (answer, source) = match ask.await {
                 Ok(answer) => answer,
                 Err(e) if diags.is_empty() => return Err(e),
-                Err(_) => None,
+                Err(_) => (None, None),
             };
-            Ok(with_diagnostics(answer.map(|h| lsp_hover(h, &text)), &diags))
+            let shown = with_diagnostics(answer.map(|h| lsp_hover(h, &text)), &diags);
+            if let (Some(this), Some(source), Some(shown)) = (this, source, shown.clone()) {
+                cx.update(|cx| this.append_hover(source, shown, cx));
+            }
+            Ok(shown)
         })
     }
+
+    /// Asks plugins for more about the documentation in `source`, and puts it under `shown` while that is on screen.
+    fn append_hover(
+        self: Rc<Self>,
+        (revision, markup): (u32, ide_lsp::types::Markup),
+        shown: lsp_types::Hover,
+        cx: &mut App,
+    ) {
+        let Some(state) = self.view.upgrade().map(|v| v.read(cx).state.downgrade()) else { return };
+        let on_screen = {
+            let shown = shown.clone();
+            move |s: &gpui_kit::component::input::EditorState| {
+                s.hover_popover().is_some_and(|p| p.hover.contents == shown.contents)
+            }
+        };
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
+            if !state.read_with(cx, |s, _| on_screen(s)).unwrap_or(false) {
+                return;
+            }
+            let ask = cx.update(|cx| {
+                self.ask_at(&self.appending, None, cx, move |host, w, id, doc| async move {
+                    ide_host::ops::lsp::lsp_hover_append(&host, &w, id, doc, revision, markup).await
+                })
+            });
+            let Ok(more) = ask.await else { return };
+            let hover = appended(shown, &more);
+            state
+                .update(cx, |s, cx| {
+                    if !more.is_empty() && on_screen(s) {
+                        s.replace_hover(Some(hover), cx);
+                    }
+                })
+                .ok();
+        })
+        .detach();
+    }
+}
+
+/// `hover` with the sections of `more` (Markdown) under it.
+fn appended(mut hover: lsp_types::Hover, more: &[String]) -> lsp_types::Hover {
+    if let lsp_types::HoverContents::Markup(m) = &mut hover.contents {
+        if m.kind == lsp_types::MarkupKind::PlainText {
+            m.value = format!("````text\n{}\n````", m.value);
+            m.kind = lsp_types::MarkupKind::Markdown;
+        }
+        for section in more {
+            m.value.push_str("\n\n---\n\n");
+            m.value.push_str(section);
+        }
+    }
+    hover
 }
 
 /// The diagnostics under the pointer joined to the server's hover, as the web tooltip shows them.
@@ -1380,6 +1453,34 @@ impl Provider {
             target_uri: uri_of(&path)?,
             target_range: target,
             target_selection_range: target,
+        })
+    }
+
+    /// The action or reusable workflow a `uses:` of a GitHub workflow names: its file, or its page on GitHub.
+    fn workflow_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if !crate::workflows::applies(&path) {
+            return None;
+        }
+        let (origin, target) = crate::workflows::target(&path, &text.to_string(), offset)?;
+        let target_uri = match target {
+            crate::workflows::Target::Url(url) => {
+                self.definitions.borrow_mut().clear();
+                url.parse().ok()?
+            }
+            crate::workflows::Target::File(file) => {
+                let start = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+                *self.definitions.borrow_mut() = vec![Location { path: file.clone().into(), range: start, uri: None }];
+                uri_of(&file)?
+            }
+        };
+        let origin = lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
+        let start = lsp_types::Range::default();
+        Some(lsp_types::LocationLink {
+            origin_selection_range: Some(origin),
+            target_uri,
+            target_range: start,
+            target_selection_range: start,
         })
     }
 
@@ -1498,9 +1599,8 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
-        if let Some(link) =
-            self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx))
-        {
+        let own = self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx));
+        if let Some(link) = own.or_else(|| self.workflow_definition(text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
         if let Some(view) = self.view.upgrade()
@@ -1569,7 +1669,16 @@ impl Provider {
         let segment = java.as_ref().map(|s| s.range.clone());
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
+        let plugins = self.backend.plugins();
         let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+            // What a plugin's index says of its own files goes before a server that reads them as plain text.
+            if let Some(plugins) = plugins
+                && let Ok(Some(found)) =
+                    ide_host::plugins::index_ops::plugin_navigation_goto(&host, &plugins, &w, doc, pos).await
+                && !found.targets.is_empty()
+            {
+                return Ok(found.targets);
+            }
             if let Some(segment) = java {
                 return crate::xmljava::targets(&host, &w, path, segment).await;
             }

@@ -45,6 +45,10 @@ when = "editorFocus"                  # optional enablement
   and it updates as files change. An IDE that doesn't know the key treats it as false.
 - `plugin.<plugin-id>.<key>`: a key the plugin set itself with `host::set_context`
   (below).
+- `resourceExtname == .java`, `resourceFilename == pom.xml`, `resourcePath`, `resourceDir`,
+  `resourceIsDir`, `resourceSelectionCount`: the file or folder a menu was opened on.
+  Menus tied to a resource (Project view, editor, editor tab, **Open In**) evaluate them;
+  elsewhere they are absent, so a `when` naming one does not hold.
 
 ## Run the command
 
@@ -100,6 +104,8 @@ What the result means:
   argument, or when a notification button, code lens or gutter action passes one.
 - `ctx.selected_paths()` lists the files and folders a Project view or editor tab menu ran
   the command on (the argument is then the first of them); it is empty otherwise.
+- An editor context menu runs on the focused editor: `selected_paths()` stays empty and
+  `ctx.editor()` is that file (`path()` names it).
 - From `problems.context` and `searchResults.context` menus, `selected_paths()` holds the
   problem's or match's file and `arg` is JSON `{"path": "…", "line": 0, "column": 0}`
   (0-based line, UTF-16 column).
@@ -123,7 +129,7 @@ mac = "Meta+Alt+C"        # optional; macOS uses `key` as written when it is mis
 - Modifiers: `Meta`, `Ctrl`, `Alt`, `Shift`. Keys: `A`–`Z`, `0`–`9`, `F1`–`F24`, `Enter`,
   `Escape`, `Tab`, `Space`, `Backspace`, `Delete`, `Insert`, `Home`, `End`, `PageUp`,
   `PageDown`, `Up`, `Down`, `Left`, `Right`, `Minus`, `Equal`, `Comma`, `Period`, `Slash`,
-  `Semicolon`, `Quote`.
+  `Semicolon`, `Quote`, and from API 1.21 `Backslash`, `Backquote`.
 - A chord is two strokes separated by a space: `Meta+K Meta+C`.
 - Every stroke except a function key needs `Ctrl`, `Alt` or `Meta`: plain keys are for typing.
 - Without `mac`, macOS gets `key` unchanged, so `Ctrl` stays `Ctrl`. Give `mac` with `Meta`
