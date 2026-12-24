@@ -1762,6 +1762,7 @@ async fn discover_timeout_and_transient_network_errors_never_request_sticky_acp_
             command: path.to_string_lossy().into_owned(),
             args: vec!["--headless".into(), "--no-auto-update".into(), "--stdio".into()],
             additional_args_len: 0,
+            service: None,
             env: Vec::new(),
             login_hint: String::new(),
             source: crate::AgentSource::Builtin,

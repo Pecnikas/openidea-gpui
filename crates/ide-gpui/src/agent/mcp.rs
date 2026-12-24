@@ -28,6 +28,7 @@ pub const IDE_SERVER: &str = "openidea";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SettingsTab {
     Agents,
+    Providers,
     Skills,
     Memory,
     Plugins,
@@ -422,6 +423,7 @@ impl AgentPanel {
                 self.load_mcp(cx);
             }
             SettingsTab::Agents => self.open_agents_page(window, cx),
+            SettingsTab::Providers => self.open_providers_page(cx),
             SettingsTab::Skills => self.open_skills_page(window, cx),
             SettingsTab::Memory => self.open_memory_page(window, cx),
             SettingsTab::Plugins => self.open_plugins_page(window, cx),
@@ -984,6 +986,7 @@ impl AgentPanel {
             .px_3()
             .pt_2()
             .child(tab_button("agent-settings-tab-agents", "Agents", SettingsTab::Agents, cx))
+            .child(tab_button("agent-settings-tab-providers", "Providers", SettingsTab::Providers, cx))
             .child(tab_button("agent-settings-tab-skills", "Skills", SettingsTab::Skills, cx))
             .child(tab_button("agent-settings-tab-memory", "Memory", SettingsTab::Memory, cx))
             .child(tab_button("agent-settings-tab-plugins", "Plugins", SettingsTab::Plugins, cx))
@@ -991,6 +994,7 @@ impl AgentPanel {
             .child(tab_button("agent-settings-tab-rules", "Command Rules", SettingsTab::Rules, cx));
         let body = match tab {
             SettingsTab::Agents => self.agents_view(window, cx),
+            SettingsTab::Providers => self.providers_view(cx),
             SettingsTab::Skills => self.skills_view(window, cx),
             SettingsTab::Memory => self.memory_view(window, cx),
             SettingsTab::Plugins => self.plugins_view(window, cx),

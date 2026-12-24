@@ -6,6 +6,7 @@
 //! with their progress (and Cancel), updated when the registry has a newer version, and removed.
 
 use super::mcp::{join_args, split_args};
+use super::providers::agent_protocols;
 use super::{AgentPanel, AgentPanelEvent};
 use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
@@ -20,6 +21,7 @@ use ide_agent::{
     AcpImportOutcome, AgentCliInstallResult, AgentCliOffer, AgentCliUpdateResult, AgentCommandReadOnlyReason,
     AgentExecutable, AgentExecutables, AgentProbe, AgentProvider, AgentSource, ClaudeAuthStatus, CustomAgentInput,
 };
+use ide_ai::AiSelection;
 use ide_core::{IdeResult, RequestId};
 use ide_host::ops;
 use std::collections::{BTreeMap, HashMap};
@@ -77,6 +79,8 @@ pub struct Details {
     pub command: Entity<InputState>,
     pub args: Entity<InputState>,
     pub env: Entity<TextareaState>,
+    /// The provider's model new sessions run on, once it was changed here.
+    pub model: Option<Option<AiSelection>>,
     /// The installs the Executable field offers; `None` until each has told its version.
     pub executables: Option<AgentExecutables>,
     pub error: Option<String>,
@@ -613,12 +617,16 @@ impl AgentPanel {
                 s.set_value(format_env(&agent.env), window, cx);
                 s
             }),
+            model: None,
             executables: None,
             error: None,
             saving: false,
         };
         if agent.command_editable {
             self.load_executables(id, cx);
+        }
+        if !agent_protocols(&agent).is_empty() {
+            self.load_model_providers(cx);
         }
         if let Some(page) = self.agents_page() {
             page.custom = None;
@@ -654,6 +662,34 @@ impl AgentPanel {
         command.update(cx, |s, cx| s.set_value("", window, cx));
         args.update(cx, |s, cx| s.set_value("", window, cx));
         env.update(cx, |s, cx| s.set_value("", window, cx));
+        self.agent_choose_model(None, cx);
+    }
+
+    /// Stages the provider's model the agent runs on; `None` is the agent's own settings.
+    pub fn agent_choose_model(&mut self, model: Option<AiSelection>, cx: &mut Context<Self>) {
+        if let Some(details) = self.agents_page().and_then(|p| p.details.as_mut()) {
+            details.model = Some(model);
+        }
+        cx.notify();
+    }
+
+    /// Stages the model Claude Code's alias `slot` means; `None` is the CLI's own.
+    pub fn agent_choose_alias(&mut self, slot: &str, id: Option<String>, cx: &mut Context<Self>) {
+        let Some(details) = self.agents.as_ref().and_then(|p| p.details.as_ref()) else { return };
+        let Some(mut model) = self.details_model(details).cloned() else { return };
+        match id {
+            Some(id) => model.overrides.insert(slot.to_owned(), id),
+            None => model.overrides.remove(slot),
+        };
+        self.agent_choose_model(Some(model), cx);
+    }
+
+    /// The staged provider's model, or else the saved one.
+    fn details_model<'a>(&'a self, details: &'a Details) -> Option<&'a AiSelection> {
+        match &details.model {
+            Some(staged) => staged.as_ref(),
+            None => self.provider_catalog()?.bindings.get(&format!("agent/{}", details.id)),
+        }
     }
 
     /// Saves the executable, additional arguments and environment together.
@@ -675,6 +711,7 @@ impl AgentPanel {
         let id = agent.id.clone();
         let set_command = agent.command_editable.then_some(command);
         let set_args = agent.additional_args.is_some();
+        let set_models = details.model.as_ref().and_then(|model| self.bound(&agent.id, model.as_ref()));
         let call = self.backend.call(cx, move |host, w| async move {
             if let Some(command) = set_command {
                 ops::agent::agent_set_command(&host, &w, id.clone(), (!command.is_empty()).then_some(command))?;
@@ -682,7 +719,11 @@ impl AgentPanel {
             if set_args {
                 ops::agent::agent_set_additional_args(&host, &w, id.clone(), args)?;
             }
-            ops::agent::agent_set_env(&host, &w, id, env)
+            ops::agent::agent_set_env(&host, &w, id, env)?;
+            if let Some(models) = set_models {
+                ops::agent::agent_set_model_services(&host, &w, models).await?;
+            }
+            Ok(())
         });
         if let Some(d) = self.agents_page().and_then(|p| p.details.as_mut()) {
             d.saving = true;
@@ -1431,6 +1472,7 @@ impl AgentPanel {
                 ),
             },
         ];
+        fields.extend(self.agent_provider_field(agent, self.details_model(details), cx));
         if agent.additional_args.is_some() {
             fields.push(field(
                 "Additional arguments:",

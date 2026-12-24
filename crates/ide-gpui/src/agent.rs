@@ -23,6 +23,7 @@ pub mod outline;
 mod pictures;
 pub mod plugins;
 pub mod preview;
+pub mod providers;
 pub mod recovery;
 mod remember;
 pub mod replies;
@@ -376,6 +377,7 @@ pub struct AgentPanel {
     /// Agent Settings, while open in place of the task list: its tab, and the pages read so far.
     pub settings: Option<mcp::SettingsTab>,
     pub agents: Option<agents::AgentsPage>,
+    pub model_providers: Option<providers::ProvidersPage>,
     _agents_search: Option<Subscription>,
     /// Agent Settings › Skills, while it is open.
     pub skills_page: Option<skills::SkillsPage>,
@@ -578,6 +580,7 @@ impl AgentPanel {
             permission_shown: None,
             settings: None,
             agents: None,
+            model_providers: None,
             _agents_search: None,
             skills_page: None,
             _skills_search: None,

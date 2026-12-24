@@ -2064,6 +2064,112 @@ fn a_built_in_agent_is_duplicated_with_its_own_environment(cx: &mut TestAppConte
     assert!(find(&a, "claude").is_some());
 }
 
+/// Providers adds a provider, lists its models with the key and keeps the key out of what the app reads back. A Claude
+/// Code copy then runs on one of the models, and removing the provider names the agent and frees it.
+#[gpui_kit::test]
+fn a_provider_is_added_tested_chosen_by_an_agent_and_removed(cx: &mut TestAppContext) {
+    use std::io::{BufRead as _, Write as _};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let lines = std::io::BufReader::new(stream.try_clone().unwrap()).lines();
+            let head: Vec<String> = lines.map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            seen.send(head.join("\n").to_lowercase()).ok();
+            let body = r#"{"data":[{"id":"big-model"},{"id":"small-model"}]}"#;
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).ok();
+        }
+    });
+    let mut a = agent_rig(cx, &[], false);
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-settings-tab-providers");
+    let catalog =
+        |p: &AgentPanel| p.model_providers.as_ref()?.catalog.as_ref()?.as_ref().ok().map(|c| c.services.len());
+    a.wait("the providers", |p| catalog(p) == Some(0));
+    a.update(|p, window, cx| p.provider_add("custom", window, cx));
+    rig::refresh(a.cx());
+    // The address is what a custom provider lacks, so it has the focus.
+    a.cx().simulate_input(&url);
+    click(a.cx(), "agent-providers-key");
+    a.cx().simulate_input("sk-test-only");
+    a.update(|p, _, cx| {
+        let form = p.model_providers.as_mut().unwrap().form.as_mut().unwrap();
+        form.protocol = ide_ai::AiProtocol::Anthropic;
+        cx.notify();
+    });
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-providers-test");
+    a.wait("the models found", |p| {
+        let form = p.model_providers.as_ref().unwrap().form.as_ref().unwrap();
+        assert_eq!(form.error, None);
+        !form.found.is_empty()
+    });
+    let request = requests.recv().unwrap();
+    assert!(request.starts_with("get /v1/models") && request.contains("x-api-key: sk-test-only"), "{request}");
+    rig::refresh(a.cx());
+    for model in ["big-model", "small-model"] {
+        click(a.cx(), &format!("agent-providers-found-{model}"));
+        rig::refresh(a.cx());
+        assert!(!rig::shown(a.cx(), &format!("agent-providers-found-{model}")), "a listed model is not offered again");
+    }
+    click(a.cx(), "agent-providers-apply");
+    a.wait("the saved provider", |p| catalog(p) == Some(1));
+    let saved = |a: &AgentRig| {
+        a.read(|p, _| {
+            let catalog = p.model_providers.as_ref().unwrap().catalog.as_ref().unwrap().as_ref().unwrap();
+            serde_json::to_value(catalog).unwrap()
+        })
+    };
+    let service = saved(&a)["services"][0].clone();
+    assert_eq!((&service["hasKey"], &service["apiKey"]), (&true.into(), &serde_json::Value::Null));
+    assert_eq!(service["models"][1]["id"], "small-model");
+
+    // Configure offers the models; Apply saves the choice.
+    click(a.cx(), "agent-settings-tab-agents");
+    a.wait("the agents", |p| p.agents.is_some() && !p.providers.is_empty());
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("claude");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-configure-claude");
+    a.wait("the providers for Configure", |p| catalog(p) == Some(1));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-details-provider"));
+    let offered = a.read(|p, _| {
+        let claude = p.providers.iter().find(|q| q.id == "claude").unwrap();
+        let catalog = p.model_providers.as_ref().unwrap().catalog.as_ref().unwrap().as_ref().unwrap();
+        ide_gpui::agent::providers::choices(catalog, claude)
+    });
+    let labels: Vec<&str> = offered.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Custom \u{b7} big-model", "Custom \u{b7} small-model"]);
+    let model = offered[0].1.clone();
+    a.update(|p, _, cx| p.agent_choose_model(Some(model), cx));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-agents-details-alias-haiku"));
+    a.update(|p, _, cx| p.agent_choose_alias("haiku", Some("small-model".into()), cx));
+    assert!(saved(&a)["bindings"].as_object().unwrap().is_empty(), "nothing is saved before Apply");
+    click(a.cx(), "agent-agents-details-apply");
+    a.wait("the applied settings", |p| p.agents.as_ref().is_some_and(|g| g.details.is_none()));
+
+    click(a.cx(), "agent-settings-tab-providers");
+    a.wait("the choice", |p| {
+        let catalog = p.model_providers.as_ref().unwrap().catalog.as_ref().unwrap().as_ref().unwrap();
+        catalog
+            .bindings
+            .get("agent/claude")
+            .is_some_and(|b| b.model == "big-model" && b.overrides["haiku"] == "small-model")
+    });
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-providers-remove-Custom");
+    let asked = a.rig.ws.read_with(&a.rig.cx, |w, cx| w.overlay().read(cx).body().unwrap_or_default().to_owned());
+    assert!(asked.contains("Claude Code"), "{asked}");
+    a.answer(None, "Remove");
+    a.wait("the removal", |p| catalog(p) == Some(0));
+    assert!(saved(&a)["bindings"].as_object().unwrap().is_empty());
+}
+
 /// #260: with a local ACP Registry index, Agents offers its agent under Available. Install runs npm on the agent's
 /// package (a local folder), after which the agent starts and the composer's picker offers it; Remove asks, then takes
 /// it away again.

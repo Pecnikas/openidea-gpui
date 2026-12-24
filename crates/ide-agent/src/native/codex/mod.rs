@@ -88,6 +88,7 @@ pub(crate) async fn discover(
     spec: ProviderSpec,
     cwd: std::path::PathBuf,
 ) -> Result<crate::catalogs::Discovered, String> {
+    let service_model = spec.service.as_ref().map(|s| s.model.clone());
     let spec = tokio::task::spawn_blocking({
         let cwd = cwd.clone();
         move || spec.resolve_for_launch(&cwd).prepare_node(&cwd)
@@ -123,7 +124,10 @@ pub(crate) async fn discover(
         .and_then(Result::ok)
         .and_then(|result| result.get("config").cloned())
         .unwrap_or(Value::Null);
-        let result = translate::config_as_thread_result(&configured);
+        let mut result = translate::config_as_thread_result(&configured);
+        if let Some(model) = service_model {
+            result["model"] = json!(model);
+        }
         let mut settings = Settings::of(&result, &models);
         if settings.model.is_empty()
             && let Some(model) = models.first()

@@ -118,7 +118,7 @@ Drag the pane's left edge to resize it. The width applies to every task and is r
 
 The **Agents** tool window lists the project's tasks by what they need from you: **Needs Input**, **Failed**, usage limit reached, **Running**, **Ready to Review** and **Archived**. Its badge counts tasks that need input or have unread replies.
 
-Tasks open in editor tabs by default. **Chat in Tool Window** and **Chat in Editor** switch where conversations open; you can also drag a task into the editor area. A task's context menu has **Open**, **Rename…**, **Open in Terminal**, **Copy to a New Task**, **Pin** / **Unpin**, **Move to Group**, **Archive** / **Unarchive** and **Delete…**. Deleting a worktree task also removes its worktree.
+Tasks open in editor tabs by default. **Chat in Tool Window** and **Chat in Editor** switch where conversations open; you can also drag a task into the editor area. A task's context menu has **Open**, **Rename…**, **Open in Terminal**, **Copy to a New Task**, **Export as Markdown…**, **Pin** / **Unpin**, **Move to Group**, **Archive** / **Unarchive** and **Delete…**. Deleting a worktree task also removes its worktree.
 
 Pinned tasks sit above every group. **Move to Group** puts a task in a group of your own, and so does dropping it on a group header; **New Group…** in the tool window's options menu (⋯) creates an empty one, and a group's own menu renames or removes it. Groups and pins are kept per project.
 
@@ -130,6 +130,20 @@ Tasks are saved per project and survive restarts. When the agent supports resumi
 
 - **Built-in**: for each built-in agent, whether its executable was found on `PATH`, a field to point at a **Custom executable**, **Environment variables** for the agent process (one `NAME=value` per line, with quotes around a value that has line breaks; the values are kept in the OS credential store) and how to sign in. Changes apply to new sessions. When the agent is a global npm install (such as Claude Code, Codex or Gemini CLI), **Check for updates** compares it with npm's latest stable release and **Update to…** updates that installation.
 - **ACP Registry**: agents published in the [ACP Registry](https://agentclientprotocol.com). Search, **Install**, **Update** and **Remove**. Installed agents are kept in OpenIDEA's data directory; downloads are checked against the registry's SHA-256 when it provides one.
+
+The **Providers** tab of Agent Settings keeps model providers: addresses that serve models, each with its API key. Click **Add Provider**, choose a preset and enter the base URL and the key. Use HTTPS, or HTTP on this computer or the local network. **Test Connection** lists the provider's models without sending a prompt; click a model to add it, or type model IDs, one a line. **Protocol** is how the provider is spoken to, and decides which agents can use it. **Duplicate…** copies a provider without its key.
+
+Then open **Configure…** on an agent and choose one of the models under **Provider**. Claude Code can also map Opus, Sonnet and Haiku to other models of the same provider.
+
+| Agent       | Protocol                                                    | Example base URL                            |
+| ----------- | ----------------------------------------------------------- | ------------------------------------------- |
+| Claude Code | Anthropic Messages, with an API key or a bearer token       | `https://api.anthropic.com`                 |
+| Codex       | OpenAI Responses                                            | `https://api.openai.com/v1`                 |
+| Gemini CLI  | Gemini                                                      | `https://generativelanguage.googleapis.com` |
+| Qwen Code   | OpenAI Chat Completions                                     | `https://api.openai.com/v1`                 |
+| OpenCode    | OpenAI Chat Completions, OpenAI Responses or Anthropic      | `http://localhost:11434/v1`                 |
+
+Keys are kept with the other agent credentials in the OS credential store. The provider's settings take precedence over matching launch variables in new sessions. **Use agent settings** disconnects one agent; removing a provider returns every agent that ran on it to its own settings.
 
 For a built-in ACP agent launched directly, such as OMP, **Launch › Additional arguments** appends arguments to its existing launch command. Separate arguments with spaces and quote values that contain spaces. **Apply** saves the arguments for the next process launch; the command preview shows the saved result. **Reset additional arguments** clears just this field, leaving the executable, environment and any hand-written `args` in the agent file alone.
 
