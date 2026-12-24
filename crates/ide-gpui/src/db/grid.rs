@@ -113,8 +113,7 @@ impl Grid {
     /// Shows `rows` of a text table: `columns` columns without names, the first row being row `first` of the table.
     pub fn set_page(&mut self, columns: usize, rows: &[Vec<Option<String>>], first: usize, cx: &mut Context<Self>) {
         self.set(None, cx);
-        self.columns =
-            (1..=columns).map(|c| locale::message("Column {number}", "number", &c.to_string()).into()).collect();
+        self.columns = (1..=columns).map(|c| locale::message("Column {number}", "number", &c.to_string())).collect();
         self.types = vec![String::new(); columns];
         self.rows = rows.to_vec();
         for row in &mut self.rows {

@@ -124,7 +124,7 @@ impl Cursor<'_> {
             return Some(None);
         }
         let backslash = matches!(self.driver, DbDriver::Mysql | DbDriver::Clickhouse | DbDriver::Snowflake);
-        let hex = |digits: &str| digits.len() % 2 == 0 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+        let hex = |digits: &str| digits.len().is_multiple_of(2) && digits.bytes().all(|b| b.is_ascii_hexdigit());
         if self.rest.starts_with('\'') {
             return self.quoted('\'', backslash).map(Some);
         }
