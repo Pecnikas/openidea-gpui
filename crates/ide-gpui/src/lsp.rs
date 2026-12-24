@@ -2098,7 +2098,7 @@ impl Provider {
         let view = self.view.clone();
         let c_family = self.is_c_family(cx);
         cx.spawn(async move |cx| {
-            let found = ask.await;
+            let (mut found, mut remark) = (ask.await, None);
             let nothing = match &found {
                 Ok(found) => found.is_empty(),
                 Err(e) => crate::hints::failure(e.as_ref()).kind != ide_core::error::ErrorKind::Cancelled,
@@ -2112,6 +2112,19 @@ impl Provider {
                     cell.borrow_mut().clear();
                     note.set(None);
                     return Ok(vec![link]);
+                }
+                let provider = view.read_with(cx, |v, _| v.provider()).ok().flatten();
+                let answered = found.is_ok();
+                let guess = provider.map(|p| cx.update(|cx| p.syntax_definitions(&text, offset, answered, cx)));
+                if let Some(guess) = guess {
+                    let guessed = guess.await;
+                    if !guessed.is_empty() {
+                        remark = match answered {
+                            false => Some(crate::syntaxnav::NOTE),
+                            true => c_family.then_some(crate::syntaxnav::INDEX_NOTE),
+                        };
+                        found = Ok(guessed);
+                    }
                 }
             }
             let found = match found {
@@ -2154,7 +2167,7 @@ impl Provider {
                 .collect();
             *cell.borrow_mut() = found;
             let named = by_name.load(std::sync::atomic::Ordering::Relaxed);
-            note.set(named.then_some("Matched by name only"));
+            note.set(if named { Some("Matched by name only") } else { remark });
             Ok(links)
         })
     }
@@ -2184,6 +2197,30 @@ impl Provider {
                 target_selection_range: lsp_types::Range::new(at, at),
             })
         })
+    }
+}
+
+impl Provider {
+    /// The declarations the syntax tree and the project index have for the name at `offset`: of any name when no server
+    /// answers, else (`answered`) of what a running one is known to miss, C and C++ without a compilation database and
+    /// Java classes in Groovy code.
+    fn syntax_definitions(&self, text: &Rope, offset: usize, answered: bool, cx: &mut App) -> Task<Vec<Location>> {
+        let Some(view) = self.view.upgrade() else { return Task::ready(Vec::new()) };
+        let (path, language) = (view.read(cx).path.clone(), view.read(cx).language.to_string());
+        let groovy = answered && language == "groovy";
+        if (answered && !groovy && !is_c_family(&path)) || ide_core::is_virtual_uri(&path.to_string_lossy()) {
+            return Task::ready(Vec::new());
+        }
+        let (doc, pos, text) = (self.doc, pos_at(text, offset), text.clone());
+        let found = self.backend.call(cx, move |host, w| async move {
+            let text = text.to_string();
+            if groovy {
+                return Ok(crate::syntaxnav::imported_class(&host, &w, &path, &text, offset).await);
+            }
+            let asked = crate::syntaxnav::Asked { doc, path: &path, language: &language, text: &text, offset, pos };
+            Ok(crate::syntaxnav::declarations(&host, &w, asked, !answered).await)
+        });
+        cx.background_spawn(async move { found.await.unwrap_or_default() })
     }
 }
 

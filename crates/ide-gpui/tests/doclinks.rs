@@ -1,4 +1,5 @@
-//! Go to Declaration without a language server: addresses and paths written in the text.
+//! Go to Declaration without a language server: addresses and paths written in the text, then the syntax tree and the
+//! project index.
 
 mod common;
 
@@ -70,4 +71,38 @@ fn a_link_opens_at_the_place_its_fragment_names(cx: &mut TestAppContext) {
         rig.cx.simulate_keystrokes("cmd-b");
         arrived(&mut rig, name, Some(line));
     }
+}
+
+/// A Kotlin import that renames a class leads to that class, from its use and from the import; a local variable to where
+/// it is declared.
+#[gpui_kit::test]
+fn a_name_leads_to_what_the_file_imports_under_it(cx: &mut TestAppContext) {
+    let demo = "package com.example\n\nimport com.example.a.User\nimport com.example.b.User as Person\n\nfun f(person: Person, user: User) {\n    println(person)\n}\n";
+    let files: [(&str, &[u8]); 3] = [
+        ("src/Demo.kt", demo.as_bytes()),
+        ("src/a/User.kt", b"package com.example.a\n\nclass User\n"),
+        ("src/b/User.kt", b"package com.example.b\n\n// The other one.\nclass User\n"),
+    ];
+    let mut rig = rig_with(cx, &files);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let (ws, window) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone()));
+    rig.until_clocked("the index", |cx| {
+        let host = ws.read_with(cx, |w, _| w.backend().host.clone());
+        host.project(&window).is_ok_and(|p| p.index.symbols_named("User", None, 9).len() == 2)
+    });
+    for (before, name, line) in [
+        ("fun f(person: Per", "src/b/User.kt", 3),
+        ("user: Us", "src/a/User.kt", 2),
+        ("as Per", "src/b/User.kt", 3),
+        ("example.b.Us", "src/b/User.kt", 3),
+        ("println(per", "src/Demo.kt", 5),
+    ] {
+        open_at(&mut rig, "src/Demo.kt", before);
+        rig.cx.simulate_keystrokes("cmd-b");
+        arrived(&mut rig, name, Some(line));
+    }
+    let said = rig
+        .ws
+        .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert!(said.iter().any(|s| s == "Based on syntax (language server not ready)"), "{said:?}");
 }

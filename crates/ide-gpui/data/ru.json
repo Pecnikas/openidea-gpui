@@ -3458,6 +3458,8 @@
   "Jump to the next/previous word boundaries": "К границам следующего/предыдущего слова",
   "Lines to keep visible above and below the caret.": "Сколько строк оставлять видимыми выше и ниже курсора.",
   "Markdown: Use Tab/Shift+Tab to navigate table cells": "Markdown: переходить между ячейками таблицы по Tab/Shift+Tab",
+  "Based on syntax (language server not ready)": "По синтаксису (языковой сервер не готов)",
+  "Based on syntax and the project index": "По синтаксису и индексу проекта",
   "Matched by name only": "Найдено только по имени",
   "Move column left": "Переместить столбец влево",
   "Move column right": "Переместить столбец вправо",
