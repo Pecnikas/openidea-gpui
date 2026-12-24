@@ -1593,7 +1593,7 @@
   "There is no go.mod in the project.": "В проекте нет go.mod.",
   "These files changed during the run. Restore puts back what they held before it and also removes edits made to them in that time, unless a file was edited after this question.": "Эти файлы изменились во время запуска. «Восстановить» вернёт их прежнее содержимое и уберёт правки, сделанные за это время, если файл не правили после этого вопроса.",
   "They move to the trash.": "Они будут перемещены в корзину.",
-  "This agent plugin declares local MCP processes or lifecycle hooks that execute commands when active. Review its capabilities before enabling:\n\n{capabilities}": "Этот плагин агента объявляет локальные процессы MCP или хуки жизненного цикла, которые выполняют команды при включении. Проверьте его возможности перед включением:\n\n{capabilities}",
+  "This agent plugin declares local MCP processes, language servers, background monitors or lifecycle hooks that execute commands when active. Review its capabilities before enabling:\n\n{capabilities}": "Этот плагин агента объявляет локальные процессы MCP, языковые серверы, фоновые мониторы или хуки жизненного цикла, которые выполняют команды при включении. Проверьте его возможности перед включением:\n\n{capabilities}",
   "This download requires Go 1.21 or newer on PATH. Get Go from go.dev/dl.": "Для загрузки нужен Go 1.21 или новее в PATH. Go можно получить на go.dev/dl.",
   "This download requires rustup on PATH. Get rustup from rustup.rs.": "Для загрузки нужен rustup в PATH. rustup можно получить на rustup.rs.",
   "This element can't be renamed": "Этот элемент нельзя переименовать",
