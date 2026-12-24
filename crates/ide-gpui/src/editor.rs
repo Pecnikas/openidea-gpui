@@ -4143,6 +4143,8 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &RefactorMove, w, cx| {
                 if this.language == "python" {
                     this.start_python_move(w, cx)
+                } else if this.language == "http" {
+                    this.start_request_move(w, cx)
                 } else {
                     this.actions_only(Only::Move, w, cx)
                 }

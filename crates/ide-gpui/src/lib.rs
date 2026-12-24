@@ -90,6 +90,7 @@ pub mod httpcookies;
 pub mod httpedit;
 pub mod httpintent;
 pub mod httpjson;
+pub mod httpmove;
 pub mod httpnav;
 pub mod icons;
 pub mod ignoredadd;
