@@ -209,6 +209,7 @@ fn search_request(repo: &str, state: &str, query: &str, sort: Option<usize>, pag
 
 /// One page of issues in `state`, or of those matching `query`, from `page` on; returns them and the
 /// page to load next, if any.
+#[allow(clippy::too_many_arguments)]
 async fn issue_page(
     host: &Host,
     w: &str,
