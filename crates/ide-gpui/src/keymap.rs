@@ -623,6 +623,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
     vec![
         a::<crate::settings::OpenSettings>("File", "file.settings", "Settings\u{2026}"),
         a::<SaveAll>("File", "file.save", "Save All"),
+        a::<crate::exporthtml::ExportToHtml>("File", "file.exportToHtml", "Export to HTML\u{2026}"),
         a::<ImportJetBrainsSettings>("File", "file.importJetBrainsSettings", "Import JetBrains Settings…"),
         a::<RenameProject>("File", "file.renameProject", "Rename Project\u{2026}"),
         a::<SaveContext>("File", "context.save", "Save Context…"),

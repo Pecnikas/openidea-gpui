@@ -394,6 +394,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         ToggleMnemonic9 GotoMnemonic9 '9'
     );
     on!(true, ViewStructure, |this, window, cx| this.open_tool(ToolId::Structure, window, cx));
+    on!(ws.active_editor(cx).is_some(), crate::exporthtml::ExportToHtml, |this, window, cx| {
+        this.export_to_html(window, cx)
+    });
     on!(ws.project().is_some(), SaveContext, |this, window, cx| this.save_context(window, cx));
     on!(ws.project().is_some(), RestoreContext, |this, window, cx| this.pick_context(false, window, cx));
     on!(ws.project().is_some(), DeleteContext, |this, window, cx| this.pick_context(true, window, cx));
@@ -1150,6 +1153,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Override File Type\u{2026}", crate::filetypes::OverrideFileType),
                 MenuItem::action("Save", Save),
                 MenuItem::action("Save All", SaveAll),
+                MenuItem::action("Export to HTML\u{2026}", crate::exporthtml::ExportToHtml),
                 MenuItem::Submenu(Menu {
                     name: "Working Contexts".into(),
                     disabled: false,

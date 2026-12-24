@@ -1313,6 +1313,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         h.styles(range, self.editor_style.highlight_styles.as_ref())
     }
 
+    /// OpenIDEA: [`Self::syntax_styles`] under the semantic colours, in order and without overlaps, as the text is
+    /// painted; for a copy of the text in the editor's colours.
+    pub fn painted_styles(&self, range: &std::ops::Range<usize>) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+        let language = match &self.mode {
+            LayoutMode::CodeEditor { language, .. } => language.name(),
+            _ => gpui::SharedString::default(),
+        };
+        let resolver = self.editor_style.highlight_styles.as_ref();
+        let semantic = self.extras.semantic_token_styles(&self.text, range, &language, resolver);
+        super::element::combine_highlights(self.syntax_styles(range), semantic)
+    }
+
     /// OpenIDEA: see [`InputHighlighter::syntax_nodes`](crate::input::InputHighlighter::syntax_nodes).
     pub fn syntax_nodes(
         &self,
