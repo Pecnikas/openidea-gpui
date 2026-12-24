@@ -774,6 +774,8 @@ pub struct Tree {
     sdks_request: usize,
     swift_packages: Vec<PathBuf>,
     libs_request: usize,
+    /// Counts the files looked for with [`Self::select_opened`], so a late answer for an earlier one is dropped.
+    locate_request: usize,
     caches: crate::modules::Caches,
     focus: FocusHandle,
     overlay: Entity<Overlay>,
@@ -936,6 +938,7 @@ impl Tree {
             sdks_request: 0,
             swift_packages: Vec::new(),
             libs_request: 0,
+            locate_request: 0,
             caches: crate::modules::Caches::from_env(),
             focus: cx.focus_handle(),
             overlay,
@@ -970,6 +973,7 @@ impl Tree {
         self.sdks = None;
         self.sdks_request += 1;
         self.swift_packages.clear();
+        self.locate_request += 1;
         self.libs_request += 1;
         if let Some(root) = root {
             self.expanded.insert(root.clone());
@@ -2047,7 +2051,10 @@ impl Tree {
 
     /// Shows `path` in the tree: its folders open (and load), then it is selected and scrolled to.
     pub fn select_opened(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(root) = self.root.clone().filter(|r| path.starts_with(r)) else { return };
+        self.locate_request += 1;
+        let Some(root) = self.root.clone().filter(|r| path.starts_with(r)) else {
+            return self.select_library_file(path, window, cx);
+        };
         for dir in path.ancestors().skip(1).take_while(|d| d.starts_with(&root)) {
             self.expanded.insert(dir.to_path_buf());
             if !self.children.contains_key(dir) {
@@ -2057,6 +2064,94 @@ impl Tree {
         self.reveal = Some(path.to_path_buf());
         self.rebuild();
         cx.notify();
+    }
+
+    /// Shows a file outside the project under External Libraries, when they hold it: an entry of an
+    /// archive, a class a language server opened, or a file of java-analyzer's cache, whose place the
+    /// server knows. Archives are read and the server is asked off the UI thread.
+    fn select_library_file(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self.locate_request;
+        let name = path.to_string_lossy().into_owned();
+        let known = if ide_core::is_virtual_uri(&name) {
+            crate::librarypath::entry_paths(&name, &self.library_archives())
+        } else {
+            vec![name.clone()]
+        };
+        let known: Vec<PathBuf> =
+            known.into_iter().map(PathBuf::from).filter(|p| self.library_of(p).is_some()).collect();
+        let cached = known.is_empty() && !ide_core::is_virtual_uri(&name) && name.ends_with(".java");
+        if known.is_empty() && !cached {
+            return;
+        }
+        let path = path.to_path_buf();
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let paths = if cached {
+                let origin = ops::lsp::lsp_library_source_origin(&host, &w, path).await?;
+                origin.iter().flat_map(crate::librarypath::origin_paths).map(PathBuf::from).collect()
+            } else {
+                known
+            };
+            host.blocking(move || Ok(paths.into_iter().filter(|p| crate::librarypath::exists(p)).collect::<Vec<_>>()))
+                .await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(paths) = task.await else { return };
+            this.update_in(cx, |this, window, cx| {
+                // Another file was looked for, or the project changed meanwhile.
+                if this.locate_request != request {
+                    return;
+                }
+                let Some((path, above)) = paths.into_iter().find_map(|p| this.library_of(&p).map(|above| (p, above)))
+                else {
+                    return;
+                };
+                for dir in above {
+                    if dir != libraries_node() && !this.is_sdk_node(&dir) && !this.children.contains_key(&dir) {
+                        this.load(dir.clone(), window, cx);
+                    }
+                    this.expanded.insert(dir);
+                }
+                this.reveal = Some(path);
+                this.rebuild();
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn is_sdk_node(&self, path: &Path) -> bool {
+        self.sdks.iter().flatten().any(|g| sdk_node(g) == path)
+    }
+
+    /// The rows above `path` under External Libraries, from the outermost; `None` when no library or SDK holds it.
+    fn library_of(&self, path: &Path) -> Option<Vec<PathBuf>> {
+        let below = |root: &Path| -> Vec<PathBuf> {
+            let mut dirs: Vec<PathBuf> = path
+                .ancestors()
+                .skip(1)
+                .take_while(|d| *d != root && d.starts_with(root))
+                .map(Path::to_path_buf)
+                .collect();
+            dirs.reverse();
+            dirs
+        };
+        let node = libraries_node().to_path_buf();
+        for (lib, dir) in self.libs.iter().flatten() {
+            // An archive's row is the archive; its entries lie below `<archive>!`.
+            let inside = if *dir { lib.clone() } else { ide_vfs::archive_root(lib) };
+            if path != inside && path.starts_with(&inside) {
+                return Some([node, lib.clone()].into_iter().chain(below(&inside)).collect());
+            }
+        }
+        for group in self.sdks.iter().flatten() {
+            if let Some(root) = group.roots.iter().find(|r| path != &*r.path && path.starts_with(&*r.path)) {
+                return Some(
+                    [node, sdk_node(group), root.path.to_path_buf()].into_iter().chain(below(&root.path)).collect(),
+                );
+            }
+        }
+        None
     }
 
     /// Shows the folder `dir` selected and open.

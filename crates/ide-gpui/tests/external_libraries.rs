@@ -97,3 +97,36 @@ fn a_trusted_project_lists_its_sdk_groups_with_their_folders(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert!(tree.read_with(&rig.cx, |t, _| t.inline_input()).is_none(), "nothing is created in a library");
 }
+
+/// Select Opened File finds the class of a jar under External Libraries, whether the tab is the entry
+/// itself or the document jdtls opened it as.
+#[gpui_kit::test]
+fn select_opened_file_shows_a_library_class_in_its_jar(cx: &mut TestAppContext) {
+    let gradle = tempfile::tempdir().unwrap();
+    let files = gradle.path().join("caches/modules-2/files-2.1/org.demo/lib/1.0/ab");
+    let archive = files.join("lib-1.0.jar");
+    jar(&archive, "org/demo/Greeter.class", "class");
+    let build = b"dependencies { implementation 'org.demo:lib:1.0' }\n";
+    let mut rig = rig_with(cx, &[("build.gradle", build)]);
+    let gradle_home = Some(gradle.path().to_path_buf());
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    rig.trust();
+    wait_for(&mut rig, "build.gradle");
+    rig.until("the library", |cx| tree.read_with(cx, |t, _| !t.library_archives().is_empty()));
+    let entry = ide_vfs::archive_entry_path(&archive, "org/demo/Greeter.class");
+    let uri = format!("jar:file://{}!/org/demo/Greeter.class", archive.display());
+    for opened in [entry.clone(), uri.into()] {
+        rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&opened, window, cx)));
+        rig.until("the class", |cx| tree.read_with(cx, |t, _| t.selected() == Some(&*entry)));
+        assert!(names(&rig).iter().any(|n| n == "Greeter.class"));
+        let project = rig.project();
+        rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&project.join("build.gradle"), window, cx)));
+        rig.until("the build file", |cx| tree.read_with(cx, |t, _| t.selected() != Some(&*entry)));
+    }
+    // A class the jar does not have is not looked for in it, and nothing is reported.
+    let missing = ide_vfs::archive_entry_path(&archive, "org/demo/Gone.class");
+    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&missing, window, cx)));
+    rig.cx.run_until_parked();
+    assert_ne!(tree.read_with(&rig.cx, |t, _| t.selected().map(Path::to_path_buf)), Some(missing));
+}
