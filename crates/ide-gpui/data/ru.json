@@ -2972,6 +2972,8 @@
   "Actions on Save": "Действия при сохранении",
   "Applies the safe fixes of the language servers (source.fixAll).": "Применяет безопасные исправления языковых серверов (source.fixAll).",
   "Baseline file": "Файл baseline",
+  "Cannot perform refactoring. '{name}' shares its line with other code": "Не удалось выполнить рефакторинг. «{name}» делит строку с другим кодом",
+  "Cannot perform refactoring. {reason}": "Не удалось выполнить рефакторинг. {reason}",
   "Check a Kotlin file when it is saved": "Проверять файл Kotlin при сохранении",
   "Cannot open the folder dialog: {error}": "Не удалось открыть диалог выбора папки: {error}",
   "Enter Distraction Free Mode": "Включить режим без отвлечений",

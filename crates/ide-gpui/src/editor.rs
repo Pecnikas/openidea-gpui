@@ -1221,38 +1221,26 @@ impl DocView {
 
     /// Safe Delete: asks, looks for usages outside the declaration, deletes its lines or lists what still uses it.
     fn safe_delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        use ide_core::SymbolKind::*;
         let cannot = |this: &Self, why: &str, cx: &mut Context<Self>| {
             this.say(Level::Info, format!("Cannot perform refactoring. {why}"), cx)
         };
         if self.read_only {
             return cannot(self, "The file is read-only", cx);
         }
-        let row = self.state.read(cx).text().offset_to_point(self.state.read(cx).cursor()).row as u32;
+        let caret = lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor());
         let outline = &self.decor.outline;
-        let found = (0..outline.len())
-            .map(|i| outline.node(i))
-            .rfind(|n| {
-                n.at.0 == row
-                    && matches!(
-                        n.kind,
-                        Class
-                            | Interface
-                            | Struct
-                            | Enum
-                            | Trait
-                            | Function
-                            | Method
-                            | Constructor
-                            | Field
-                            | Property
-                            | Constant
-                    )
-            })
-            .map(|n| (n.name.clone(), n.kind, n.start, n.end, Pos::new(n.at.0, n.at.1)));
-        let Some((name, kind, start, end, at)) = found else {
+        let Some(found) = outline.deletable((caret.line, caret.col)) else {
             return cannot(self, "Caret should be positioned at the name of the element to be refactored", cx);
         };
+        let n = outline.node(found);
+        let (name, kind, start, end, at) = (n.name.clone(), n.kind, n.start, n.end, Pos::new(n.at.0, n.at.1));
+        if outline.shares_row(found) {
+            let text = crate::locale::messages(
+                "Cannot perform refactoring. '{name}' shares its line with other code",
+                &[("name", &name)],
+            );
+            return self.say(Level::Info, text, cx);
+        }
         let (view, kind) = (cx.entity(), format!("{kind:?}").to_lowercase());
         let prompt = Prompt {
             title: "Safe Delete".into(),
