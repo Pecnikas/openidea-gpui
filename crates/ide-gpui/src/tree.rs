@@ -1297,6 +1297,13 @@ impl Tree {
             .filter(|e| self.show_excluded || !e.excluded)
     }
 
+    /// Whether the folder was read and has nothing to show: its row has no arrow. The project's own row keeps it.
+    pub fn reads_empty(&self, dir: &Path) -> bool {
+        self.children.contains_key(dir)
+            && self.root.as_deref() != Some(dir)
+            && !self.shown(dir).any(|e| self.flat_root(dir) || !self.listed_flat(dir, e))
+    }
+
     /// A compacted chain needs the folders it runs into: below an open folder every folder is read, then only the
     /// single folder a chain continues with.
     fn prefetch(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -3912,7 +3919,7 @@ impl Render for Tree {
                                 div()
                                     .size(metrics::ICON)
                                     .flex_none()
-                                    .when(row.dir, |d| {
+                                    .when(row.dir && !this.reads_empty(&row.path), |d| {
                                         d.child(icons::icon(
                                             if open { "chevron-down" } else { "chevron-right" },
                                             metrics::ICON,

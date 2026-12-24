@@ -1205,3 +1205,17 @@ fn scroll_top(rig: &mut Rig) {
     rig.focus_tree();
     rig.cx.simulate_keystrokes("home");
 }
+
+#[gpui_kit::test]
+fn an_empty_folder_loses_its_arrow_once_it_is_read_and_gets_it_back_with_a_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |project| std::fs::create_dir(project.join("empty")).unwrap());
+    let empty = rig.project.join("empty");
+    rig.until("the folder", |r| r.visible().contains(&"empty".to_owned()));
+    let row = rig.visible().iter().position(|n| n == "empty").unwrap();
+    rig.click(Box::leak(format!("tree-row-{row}").into_boxed_str()));
+    let (tree, dir) = (rig.tree(), empty.clone());
+    rig.until("the folder to be read", |r| tree.read_with(&r.cx, |t, _| t.reads_empty(&dir)));
+    std::fs::write(empty.join("new.txt"), "x").unwrap();
+    let tree = rig.tree();
+    rig.until("the arrow", |r| tree.read_with(&r.cx, |t, _| !t.reads_empty(&empty)));
+}
