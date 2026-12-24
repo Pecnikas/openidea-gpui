@@ -1,8 +1,8 @@
 //! The in-window menus answer the keyboard as the web's: arrows, Right and Left for submenus, typed text filters, Enter, Escape.
 
 use gpui_kit::{
-    AppContext as _, Entity, Modifiers, MouseButton, ParentElement as _, TestAppContext, VisualTestContext,
-    WindowOptions,
+    AppContext as _, Entity, Modifiers, MouseButton, ParentElement as _, Styled as _, TestAppContext,
+    VisualTestContext, WindowOptions,
 };
 use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::ctxpop::{self, Row};
