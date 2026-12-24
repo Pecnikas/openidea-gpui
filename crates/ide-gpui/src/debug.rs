@@ -259,7 +259,54 @@ pub fn flatten(nodes: &[Node]) -> Vec<(Vec<usize>, usize, &Node)> {
     out
 }
 
+/// A tab of the Debug tool window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionTab {
+    pub id: DebugSessionId,
+    /// The session its close button ends: its own, or the launch it stands for.
+    pub owner: DebugSessionId,
+    pub name: String,
+    /// The child processes' sessions, their names and depths, from 1.
+    pub children: Vec<(DebugSessionId, String, usize)>,
+}
+
+type SessionGroup = (DebugSessionId, DebugSessionId, Vec<(DebugSessionId, usize)>);
+
+/// The tabs of `sessions` (each with its parent): a session, the one its close button ends, and those below it. js-debug
+/// runs a `page` in a browser as an empty session for the launch and a child for the page: the tab is the child's.
+fn grouped_sessions(
+    sessions: &[(DebugSessionId, Option<DebugSessionId>)],
+    page: impl Fn(DebugSessionId) -> bool,
+) -> Vec<SessionGroup> {
+    let parent = |id| sessions.iter().find(|s| s.0 == id).and_then(|s| s.1);
+    let is_shown = |id| sessions.iter().any(|s| s.0 == id);
+    // A child whose launch is gone gets a tab instead of disappearing.
+    let is_root = |id: DebugSessionId| parent(id).is_none_or(|p| !is_shown(p));
+    let mut groups: Vec<SessionGroup> = Vec::new();
+    for root in sessions.iter().map(|s| s.0).filter(|s| is_root(*s)) {
+        let depth = |id| {
+            let above = std::iter::successors(Some(id), |id| parent(*id)).take(sessions.len() + 1);
+            above.enumerate().find(|(_, id)| *id == root).map(|(depth, _)| depth)
+        };
+        let below = sessions.iter().filter_map(|s| Some((s.0, depth(s.0).filter(|d| *d > 0)?)));
+        let below: Vec<_> = below.collect();
+        let pages: Vec<_> = below.iter().filter(|(_, depth)| *depth == 1).map(|(id, _)| *id).collect();
+        if !pages.iter().any(|id| page(*id)) {
+            groups.push((root, root, below));
+            continue;
+        }
+        for page in pages {
+            let above = |id| std::iter::successors(Some(id), |id| parent(*id)).take(sessions.len() + 1);
+            let own = below.iter().filter(|(id, depth)| *depth > 1 && above(*id).any(|a| a == page));
+            groups.push((page, root, own.map(|(id, depth)| (*id, depth - 1)).collect()));
+        }
+    }
+    groups
+}
+
 struct Session {
+    /// The session whose adapter started this one, for a process of its program.
+    parent: Option<DebugSessionId>,
     flutter_ready: bool,
     flutter_service: Option<String>,
     id: DebugSessionId,
@@ -303,6 +350,7 @@ impl Session {
     fn new(id: DebugSessionId) -> Self {
         Self {
             id,
+            parent: None,
             name: format!("Session {}", id.0),
             adapter: String::new(),
             running: true,
@@ -469,6 +517,8 @@ pub enum DbgMenu {
     Watch(usize),
     Targets(Vec<StepInTarget>),
     Workers(DebugSessionId, Vec<(i64, String, bool)>),
+    /// The sessions of the child processes of a tab.
+    Processes(SessionTab),
     Receivers {
         session: DebugSessionId,
         path: PathBuf,
@@ -581,6 +631,12 @@ pub fn menu_rows(menu: &DbgMenu, paused: bool, has_path: bool, caps: &DebugCapab
                 Row::item(TARGET + i, format!("{action} {name} · {id}"))
             })
             .collect(),
+        DbgMenu::Processes(tab) => {
+            let row = |(i, (_, name, depth)): (usize, &(_, String, usize))| {
+                Row::data(i, format!("{}{name}", "\u{2003}".repeat(depth - 1)))
+            };
+            tab.children.iter().enumerate().map(row).collect()
+        }
         DbgMenu::Receivers { objects, selected, .. } => {
             let mut rows = vec![Row::item(SHOW_INSTANCES, "Show Live Instances…")];
             if !selected.is_empty() {
@@ -761,6 +817,20 @@ impl Debugger {
         self.sessions.iter().map(|s| (s.id, s.name.clone())).collect()
     }
 
+    /// One tab per launch, with the sessions of its child processes and how deep each is below it.
+    pub fn session_tabs(&self) -> Vec<SessionTab> {
+        let parents: Vec<_> = self.sessions.iter().map(|s| (s.id, s.parent)).collect();
+        let page = |id| self.backend.host.debugger.capabilities(id).is_ok_and(|c| c.js_page);
+        let named = |id| self.sessions.iter().find(|s| s.id == id).map(|s| s.name.clone()).unwrap_or_default();
+        let tab = |(id, owner, children): (_, _, Vec<_>)| SessionTab {
+            id,
+            owner,
+            name: named(id),
+            children: children.into_iter().map(|(id, depth)| (id, named(id), depth)).collect(),
+        };
+        grouped_sessions(&parents, page).into_iter().map(tab).collect()
+    }
+
     pub fn active(&self) -> Option<DebugSessionId> {
         self.active
     }
@@ -906,8 +976,9 @@ impl Debugger {
     fn on_event(&mut self, id: DebugSessionId, event: &ide_core::event::DebugEvent, cx: &mut Context<Self>) {
         use ide_core::event::DebugEvent as E;
         match event {
-            E::Started { name, adapter, .. } => {
+            E::Started { name, adapter, parent } => {
                 let s = self.session_mut(id);
+                s.parent = *parent;
                 s.name.clone_from(name);
                 s.adapter.clone_from(adapter);
                 self.finished = None;
@@ -2170,6 +2241,12 @@ impl Debugger {
         let expression = menu.as_ref().and_then(|(_, m)| self.menu_expression(m));
         if let Some((_, receivers @ DbgMenu::Receivers { .. })) = menu {
             return self.receiver_pick(receivers, id, cx);
+        }
+        if let Some((_, DbgMenu::Processes(tab))) = menu {
+            if let Some(child) = tab.children.get(id) {
+                self.select_session(child.0, cx);
+            }
+            return cx.notify();
         }
         match id {
             PICK_THREAD => {
@@ -4092,7 +4169,7 @@ impl Render for DebugPanel {
             (
                 d.is_live(),
                 d.is_stopped(),
-                d.sessions(),
+                d.session_tabs(),
                 d.active(),
                 d.message().map(str::to_owned),
                 d.missing().cloned(),
@@ -4403,11 +4480,38 @@ impl Render for DebugPanel {
             )
             .child(sep())
             .children(tabs.into_iter().flatten())
-            .children(sessions.iter().map(|(id, name)| {
-                let id = *id;
+            .children(sessions.into_iter().flat_map(|session| {
+                let (id, owner, name) = (session.id, session.owner, session.name.clone());
+                let child = session.children.iter().find(|c| active == Some(c.0)).map(|c| c.1.clone());
+                let shown = active == Some(id) || child.is_some();
+                let processes = (shown && !session.children.is_empty()).then(|| {
+                    let label = child.unwrap_or_else(|| crate::locale::text("Processes").to_string());
+                    let debugger = self.debugger.clone();
+                    div()
+                        .id(("dbg-processes", id.0 as usize))
+                        .debug_selector(|| "dbg-processes".into())
+                        .flex_none()
+                        .h(px(22.))
+                        .px(px(6.))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .rounded(theme::metrics::control_radius())
+                        .cursor_pointer()
+                        .hover(|d| d.bg(p.toolbar_hover))
+                        .tooltip(theme::tooltip("Processes".to_owned()))
+                        .child(label)
+                        .child(icons::icon("chevron-down", px(12.), cx))
+                        .on_click(move |e: &ClickEvent, _, cx| {
+                            let at = e.position() + point(px(0.), px(12.));
+                            debugger.update(cx, |d, cx| d.open_menu(at, DbgMenu::Processes(session.clone()), cx));
+                        })
+                        .into_any_element()
+                });
                 let icon = self.debugger.read(cx).session_icon(id);
                 let (select, close) = (self.debugger.clone(), self.debugger.clone());
-                div()
+                let tab = div()
                     .id(("dbg-session", id.0 as usize))
                     .debug_selector(move || format!("dbg-session-{}", id.0))
                     .flex_none()
@@ -4419,10 +4523,10 @@ impl Render for DebugPanel {
                     .gap(px(4.))
                     .rounded(theme::metrics::TAB_RADIUS)
                     .cursor_pointer()
-                    .when(active == Some(id), |d| d.bg(p.tab_selected))
-                    .when(active != Some(id), |d| d.hover(|d| d.bg(p.tab_hover)))
+                    .when(shown, |d| d.bg(p.tab_selected))
+                    .when(!shown, |d| d.hover(|d| d.bg(p.tab_hover)))
                     .child(icons::icon(icon, px(14.), cx))
-                    .child(name.clone())
+                    .child(name)
                     .child(
                         div()
                             .id(("dbg-session-close", id.0 as usize))
@@ -4436,10 +4540,12 @@ impl Render for DebugPanel {
                             .child(icons::icon("close", px(12.), cx))
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
-                                close.update(cx, |d, cx| d.close_session(id, cx))
+                                close.update(cx, |d, cx| d.close_session(owner, cx))
                             }),
                     )
                     .on_click(move |_, _, cx| select.update(cx, |d, cx| d.select_session(id, cx)))
+                    .into_any_element();
+                [Some(tab), processes].into_iter().flatten()
             }))
             .child(div().flex_1().truncate().pl_2().text_sm().text_color(theme.muted_foreground).child(status));
         let notice = message.map(|m| {
@@ -5228,6 +5334,29 @@ mod tests {
 
     fn lines(s: &Session) -> Vec<(String, Kind)> {
         s.console.iter().map(|l| (l.text.clone(), l.kind)).collect()
+    }
+
+    #[test]
+    fn child_sessions_go_under_the_tab_of_their_launch() {
+        let id = DebugSessionId;
+        let of = |sessions: &[(u64, Option<u64>)], pages: &[u64]| {
+            let sessions: Vec<_> = sessions.iter().map(|(s, p)| (id(*s as _), p.map(|p| id(p as _)))).collect();
+            let groups = super::grouped_sessions(&sessions, |s| pages.contains(&(s.0 as u64)));
+            let plain = |(tab, owner, below): super::SessionGroup| {
+                (
+                    tab.0 as u64,
+                    owner.0 as u64,
+                    below.into_iter().map(|(s, depth)| (s.0 as u64, depth)).collect::<Vec<_>>(),
+                )
+            };
+            groups.into_iter().map(plain).collect::<Vec<_>>()
+        };
+        let launches = [(1, None), (2, Some(1)), (5, None), (3, Some(2)), (4, Some(1))];
+        assert_eq!(of(&launches, &[]), [(1, 1, vec![(2, 1), (3, 2), (4, 1)]), (5, 5, vec![])]);
+        // A browser's launch has nothing to show: the tab is the page's, and closing it ends the launch.
+        assert_eq!(of(&[(1, None), (2, Some(1)), (3, Some(2))], &[2]), [(2, 1, vec![(3, 1)])]);
+        assert_eq!(of(&[(1, None)], &[]), [(1, 1, vec![])], "the page is not there yet");
+        assert_eq!(of(&[(3, Some(1))], &[]), [(3, 3, vec![])], "the launch is gone");
     }
 
     #[test]

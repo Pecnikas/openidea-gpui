@@ -984,6 +984,34 @@ fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn child_processes_are_picked_from_the_tab_of_their_launch(cx: &mut TestAppContext) {
+    use ide_core::DebugSessionId as Id;
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    for (id, name, parent) in [(7, "main", None), (8, "worker", Some(Id(7))), (9, "grandchild", Some(Id(8)))] {
+        let started = E::Started { name: name.into(), adapter: "js-debug".into(), parent };
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(Id(id), &started, cx)));
+    }
+    show_debug(&mut rig);
+    at(&mut rig, "dbg-session-7");
+    for child in ["dbg-session-8", "dbg-session-9"] {
+        assert!(rig.cx.debug_bounds(child).is_none(), "{child} is no tab");
+    }
+    let processes = at(&mut rig, "dbg-processes").center();
+    rig.cx.simulate_click(processes, Modifiers::default());
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.run_until_parked();
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.active()), Some(Id(9)));
+    at(&mut rig, "dbg-session-7");
+    let main = at(&mut rig, "dbg-session-7").center();
+    rig.cx.simulate_click(main, Modifiers::default());
+    assert_eq!(dbg.read_with(&rig.cx, |d, _| d.active()), Some(Id(7)));
+}
+
+#[gpui_kit::test]
 fn a_late_output_of_an_ended_session_does_not_bring_it_back(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
     let mut rig = rig(cx);
