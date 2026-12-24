@@ -2222,6 +2222,44 @@ async fn saves_asked_for_in_a_burst_write_the_latest_state_once() {
     let written = saves(&path) - before;
     mgr.shutdown();
     assert!(written <= 2, "50 changes in a burst were saved {written} times");
+/// Two threads report a task at the same time: the views get the newer state last, as they keep the last one.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_state_never_reaches_the_views_after_a_newer_one() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mgr = manager(tmp.path(), Arc::new(FakeAgent::default()));
+    let task = idle_task(&mgr, "task").await;
+    let handle = mgr.task(&task.id).unwrap();
+    let (seen, first) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicBool::new(true)));
+    let (reached, in_sink) = std::sync::mpsc::channel();
+    let (go_on, held) = std::sync::mpsc::channel::<()>();
+    let held = Mutex::new(held);
+    let sink = seen.clone();
+    mgr.subscribe_as(
+        "view",
+        Arc::new(move |event| {
+            let AgentEvent::Task { task } = event else { return };
+            if first.swap(false, Ordering::AcqRel) {
+                reached.send(()).unwrap();
+                // Until the newer state has arrived, or long enough for it to have done so.
+                let _ = held.lock().recv_timeout(Duration::from_millis(500));
+            }
+            sink.lock().push(task.title);
+        }),
+    );
+    let set = |title: &str| {
+        handle.state.lock().task.title = title.into();
+        let handle = handle.clone();
+        std::thread::spawn(move || handle.emit_task())
+    };
+    let older = set("older");
+    in_sink.recv().unwrap();
+    let newer = set("newer");
+    newer.join().unwrap();
+    let _ = go_on.send(());
+    older.join().unwrap();
+    assert_eq!(*seen.lock(), ["older", "newer"]);
+}
+
 }
 
 /// Saves of one task from several threads, whether they wait or not, never put an older
