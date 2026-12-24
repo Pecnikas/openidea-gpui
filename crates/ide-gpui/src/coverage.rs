@@ -1204,8 +1204,10 @@ pub fn run(ws: &mut Workspace, config: RunConfig, cx: &mut Context<Workspace>) {
     }
     let backend = ws.backend().clone();
     let prepare = config.clone();
-    let plan = backend
-        .call_trusted(cx, move |host, w| async move { ops::coverage::coverage_prepare(&host, &w, prepare).await });
+    let plan = backend.call_trusted(cx, move |host, w| async move {
+        let config = crate::python::with_project_interpreter(&host, &w, prepare).await;
+        ops::coverage::coverage_prepare(&host, &w, config).await
+    });
     cx.spawn(async move |ws, cx| {
         let plan = plan.await;
         ws.update(cx, |w, cx| match plan {

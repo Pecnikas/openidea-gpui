@@ -351,6 +351,8 @@ pub(crate) struct PathScope {
     masks: Option<(Vec<String>, Vec<String>)>,
     /// The folders the included globs lie in, `None` when one may match anywhere (`**/a.rs`).
     roots: Option<Vec<PathBuf>>,
+    /// A project in Restricted Mode: nothing outside its folder is in.
+    restricted: bool,
     /// Set when `root` is a project attached to the window's: only it is meant, and other
     /// projects of the window only by these absolute globs.
     elsewhere: Option<GlobSet>,
@@ -359,15 +361,17 @@ pub(crate) struct PathScope {
 impl PathScope {
     pub(crate) fn of(call: &Call) -> IdeResult<Self> {
         let (content, patterns) = (call.content_roots(), call.str_list("paths")?);
-        if call.is_attached() {
-            return Self::attached(
+        let scope = if call.is_attached() {
+            Self::attached(
                 call.root(),
                 &content,
                 &patterns,
                 &crate::ops::search::shown_as(call.window_root(), call.root()),
-            );
-        }
-        Self::new(call.root(), &content, &patterns)
+            )?
+        } else {
+            Self::new(call.root(), &content, &patterns)?
+        };
+        Ok(Self { restricted: !call.is_trusted(), ..scope })
     }
 
     /// The scope of a call for the project at `root` attached to the window's, which Find in
@@ -445,6 +449,7 @@ impl PathScope {
             exclude: build(exclude)?,
             masks: maskable.then_some((include_masks, exclude_masks)),
             roots: (has_include && !anywhere).then_some(roots),
+            restricted: false,
             elsewhere: None,
         })
     }
@@ -457,7 +462,7 @@ impl PathScope {
     /// Whether the call named no `paths`: what a language server finds from a place in the project
     /// then stays whole, wherever it lies.
     pub(crate) fn is_unset(&self) -> bool {
-        self.include.is_none() && self.exclude.is_empty()
+        self.include.is_none() && self.exclude.is_empty() && !self.restricted
     }
 
     /// What Find in Files searches for it.
@@ -473,6 +478,7 @@ impl PathScope {
         self.elsewhere.as_ref().is_none_or(|s| !is_absolute_pattern(path) || s.is_match(path))
             && self.include.as_ref().is_none_or(|s| s.is_match(path))
             && !self.exclude.is_match(path)
+            && !(self.restricted && is_absolute_pattern(path))
     }
 
     pub(crate) fn matches_path(&self, path: &Path) -> bool {

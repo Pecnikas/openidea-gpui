@@ -126,6 +126,27 @@ fn the_overflow_list_switches_to_a_hidden_tab(cx: &mut TestAppContext) {
     assert_eq!(rig.active_name().as_deref(), Some("file-number-03.txt"));
 }
 
+#[gpui_kit::test]
+fn a_view_opened_in_a_full_strip_is_scrolled_to(cx: &mut TestAppContext) {
+    let all = names(40);
+    let mut rig = rig(cx, &all);
+    for n in &all {
+        rig.open(n);
+    }
+    rig.open(&all[0]);
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.cx.update(|_, cx| {
+        editors.update(cx, |e, cx| e.open_extra("view", "View", "info", |cx| cx.new(|_| gpui_kit::Empty).into(), cx));
+    });
+    for _ in 0..3 {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    }
+    let tab = rig.cx.debug_bounds("extra-tab-view").expect("the new tab");
+    let more = rig.cx.debug_bounds("tabs-more-0").expect("the strip overflows");
+    assert!(tab.right() <= more.left() + gpui_kit::px(1.), "{tab:?} ends before the overflow button {more:?}");
+}
+
 fn order(rig: &Rig) -> Vec<String> {
     let paths = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).group_paths(cx));
     paths[0].iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()

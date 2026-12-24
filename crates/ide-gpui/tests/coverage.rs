@@ -221,6 +221,39 @@ fn a_missing_coverage_tool_is_installed_from_its_balloon_and_the_run_goes_on(cx:
     assert_eq!((name.as_str(), lines), ("main", vec![(1, 2)]));
 }
 
+/// A gutter target names a bare `python3`: its coverage runs on the project's interpreter, as its plain run does.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_bare_python_runs_with_coverage_on_the_projects_interpreter(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("main.py", b"print(1)\nprint(2)\n"), (".venv/pyvenv.cfg", b"home = /usr/bin\n")]);
+    rig.trust();
+    let bin = rig.project().join(".venv/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    for name in ["python", "python3"] {
+        std::fs::write(bin.join(name), FAKE_PYTHON).unwrap();
+        ide_core::script::make_executable(&bin.join(name));
+    }
+    std::fs::write(bin.join("installed"), "").unwrap();
+    let config = ide_run::RunConfig {
+        id: "gutter:main.py:main".into(),
+        name: "main.py".into(),
+        kind: "python".into(),
+        command: "python3".into(),
+        args: vec!["main.py".into()],
+        cwd: Some(rig.project().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| ide_gpui::coverage::run(w, config, cx)));
+    let panel: Entity<CoveragePanel> = rig.ws.read_with(&rig.cx, |w, _| w.coverage());
+    wait_for(&mut rig, "the suite", |r| panel.read_with(&r.cx, |p, _| p.active().is_some()));
+    assert_eq!(std::fs::read_to_string(bin.join("runs")).unwrap(), "ran\n");
+}
+
 #[gpui_kit::test]
 fn covering_tests_open_the_test_definition_and_new_suites_replace_the_list(cx: &mut TestAppContext) {
     use ide_coverage::{CoverageSuite, CoveringTest, FileCoverage, LineCoverage, TestLines};

@@ -358,19 +358,21 @@ impl ToolId {
     pub const PINNED: [ToolId; 6] =
         [ToolId::Project, ToolId::Commit, ToolId::Structure, ToolId::Terminal, ToolId::Problems, ToolId::Git];
 
-    pub fn shortcut(self) -> Option<&'static str> {
+    /// The action that shows the tool window, for the keys in its tooltip.
+    pub fn action(self) -> Option<Box<dyn Action>> {
+        use crate::menus::*;
         match self {
-            ToolId::Project => Some("\u{2318}1"),
-            ToolId::Bookmarks => Some("\u{2318}2"),
-            ToolId::Search => Some("\u{2318}3"),
-            ToolId::Run => Some("\u{2318}4"),
-            ToolId::Debug => Some("\u{2318}5"),
-            ToolId::Problems => Some("\u{2318}6"),
-            ToolId::Structure => Some("\u{2318}7"),
-            ToolId::Services => Some("\u{2318}8"),
-            ToolId::Git => Some("\u{2318}9"),
-            ToolId::Commit => Some("\u{2318}0"),
-            ToolId::Terminal => Some("\u{2325}F12"),
+            ToolId::Project => Some(Box::new(ViewProject)),
+            ToolId::Bookmarks => Some(Box::new(ViewBookmarks)),
+            ToolId::Search => Some(Box::new(ViewFind)),
+            ToolId::Run => Some(Box::new(ViewRun)),
+            ToolId::Debug => Some(Box::new(ViewDebug)),
+            ToolId::Problems => Some(Box::new(ViewProblems)),
+            ToolId::Structure => Some(Box::new(ViewStructure)),
+            ToolId::Services => Some(Box::new(crate::services::ViewServices)),
+            ToolId::Git => Some(Box::new(ViewGit)),
+            ToolId::Commit => Some(Box::new(ViewCommit)),
+            ToolId::Terminal => Some(Box::new(ViewTerminal)),
             ToolId::Build
             | ToolId::Hierarchy
             | ToolId::Todo
@@ -434,6 +436,8 @@ pub struct Workspace {
     intel: Entity<Intel>,
     tool_prompts: Entity<crate::toolprompt::ToolPrompts>,
     breakpoints: Entity<Breakpoints>,
+    /// The background image of the project's own settings.
+    pub(crate) own_background: Option<ide_core::settings::BackgroundImageSettings>,
     debugger: Entity<Debugger>,
     recovery: Recovery,
     pub(crate) project: Option<ProjectState>,
@@ -503,6 +507,7 @@ pub struct Workspace {
     left_low: Option<ToolId>,
     right: Option<ToolId>,
     bottom: Option<ToolId>,
+    bookmark_check: Option<Task<()>>,
     bookmarks_popup: Option<Point<Pixels>>,
     bookmarks: Entity<crate::bookmarks::Bookmarks>,
     /// Tools whose stripe button stays; the others are under More Tool Windows until opened.
@@ -707,7 +712,13 @@ impl Workspace {
             (
                 ToolId::Bookmarks,
                 cx.new(|cx| {
-                    crate::bookmarks::BookmarksPanel::new(editors.clone(), bookmarks.clone(), overlay.clone(), cx)
+                    crate::bookmarks::BookmarksPanel::new(
+                        editors.clone(),
+                        bookmarks.clone(),
+                        overlay.clone(),
+                        breakpoints.clone(),
+                        cx,
+                    )
                 })
                 .into(),
             ),
@@ -1086,6 +1097,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&backend.events.clone(), window, |this, _, event: &BackendEvent, window, cx| {
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
+                    if !created.is_empty() || !removed.is_empty() {
+                        this.check_bookmarks(cx);
+                    }
                     // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
                     // Java conversion removes the source before its callback can report warnings and open
@@ -1298,6 +1312,7 @@ impl Workspace {
                         this.http.pending = Some(source);
                     }
                     AreaEvent::Endpoint(endpoint) => this.url_actions((**endpoint).clone(), window, cx),
+                    AreaEvent::UrlRequest(url) => this.generate_url_request(url, window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::LargeTable(path) => this.large_table_pending = Some(path.clone()),
                     AreaEvent::Edited { path, base_version, version, changes } => {
@@ -1385,6 +1400,7 @@ impl Workspace {
             backend,
             intel,
             tool_prompts,
+            own_background: None,
             breakpoints,
             debugger,
             recovery,
@@ -1445,6 +1461,7 @@ impl Workspace {
             left: Some(ToolId::Project),
             left_low: None,
             right: None,
+            bookmark_check: None,
             bookmarks_popup: None,
             bookmarks: bookmarks.clone(),
             pinned: ToolId::PINNED.into_iter().collect(),
@@ -3019,6 +3036,37 @@ impl Workspace {
         self.panel(ToolId::Bookmarks).downcast().expect("the bookmarks panel")
     }
 
+    /// Looks which bookmarked files and folders are on disk; the others stay in the list, greyed out.
+    fn check_bookmarks(&mut self, cx: &mut Context<Self>) {
+        let targets = self.bookmarks.read(cx).targets();
+        if targets.is_empty() {
+            return;
+        }
+        let call = self.backend.call(cx, move |host, _| async move {
+            let mut missing = HashSet::new();
+            for (path, dir) in targets {
+                let away = match ide_host::ops::fs::fs_entry_kind(&host, path.clone()).await {
+                    Ok(kind) => dir != (kind == ide_vfs::EntryKind::Dir),
+                    // Anything else, such as a lost connection, says nothing about the file.
+                    Err(e) => matches!(
+                        e.kind,
+                        ide_core::error::ErrorKind::NotFound | ide_core::error::ErrorKind::InvalidInput
+                    ),
+                };
+                if away {
+                    missing.insert((path, dir));
+                }
+            }
+            Ok(missing)
+        });
+        let bookmarks = self.bookmarks.clone();
+        self.bookmark_check = Some(cx.spawn(async move |_, cx| {
+            if let Ok(missing) = call.await {
+                bookmarks.update(cx, |b, cx| b.set_missing(missing, cx));
+            }
+        }));
+    }
+
     pub fn bookmarks(&self) -> Entity<crate::bookmarks::Bookmarks> {
         self.bookmarks.clone()
     }
@@ -4403,8 +4451,26 @@ impl Workspace {
         self.tool_prompts.update(cx, |t, cx| t.notify(level, text, cx));
     }
 
+    /// Reads whether the project has a background image of its own; the window then shows it instead of the user's.
+    fn read_own_background(&mut self, cx: &mut Context<Self>) {
+        let project = self.backend.host.project(&self.backend.window).ok();
+        let own = project
+            .filter(|p| p.settings.project_has("appearance.backgroundImage").unwrap_or(false))
+            .map(|p| p.settings.effective().appearance.background_image);
+        if self.own_background != own {
+            self.own_background = own;
+            cx.notify();
+        }
+    }
+
+    /// The background image of the window: the project's own, else the user's or the theme's.
+    pub fn background_image(&self, cx: &App) -> ide_core::settings::BackgroundImageSettings {
+        self.own_background.clone().unwrap_or_else(|| theme::background_image(cx))
+    }
+
     /// Applies the re-read settings; while an appearance write runs, again once it has ended.
     fn apply_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.read_own_background(cx);
         let Some(all) = Backend::settings(cx) else { return };
         crate::filelinks::apply(cx);
         if crate::locale::set(&all.appearance.locale) {
@@ -5441,6 +5507,7 @@ impl Workspace {
                         }
                         crate::wintabs::update_dock(&this.backend.recent, cx);
                         crate::filecolor::invalidate(&this.backend.window, cx);
+                        this.read_own_background(cx);
                         let unity = info.unity.as_ref().map(|u| (root.clone(), info.trusted, u.package));
                         this.unity.update(cx, |u, cx| u.set_project(unity, cx));
                         this.project = Some(ProjectState {
@@ -5460,6 +5527,7 @@ impl Workspace {
                             t.set_root(Some(root.clone()), window, cx)
                         });
                         this.bookmarks.update(cx, |b, cx| b.set_root(Some(root.clone()), cx));
+                        this.check_bookmarks(cx);
                         this.logcat().update(cx, |l, cx| l.set_root(Some(root.clone()), cx));
                         this.lsp_console().update(cx, |p, cx| p.reset(cx));
                         this.editors.update(cx, |a, cx| a.set_root(Some(root.clone()), cx));
@@ -6077,7 +6145,7 @@ impl Workspace {
 
     pub fn create_scratch(&mut self, lang: crate::scratch::Language, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.backend.call(cx, move |host, w| async move {
-            let dir = ops::fs::fs_scratches_dir(&host)?.into_path_buf();
+            let dir = ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
             if host.remote_link().is_some() {
                 let entries = ops::fs::fs_read_dir(&host, &w, dir.clone()).await?;
                 let path = dir.join(crate::scratch::file_name(entries.iter().map(|e| e.name.as_str()), &lang.ext));
@@ -6137,8 +6205,8 @@ impl Workspace {
     fn stripe_button(&self, tool: ToolId, cx: &mut Context<Self>) -> Stateful<Div> {
         let active = [self.left, self.left_low, self.right, self.bottom].contains(&Some(tool));
         let p = *theme::palette(cx);
-        let tip = match tool.shortcut() {
-            Some(keys) => format!("{} ({keys})", tool.title()),
+        let tip = match tool.action() {
+            Some(action) => crate::ctxmenu::tip(&tool.title(), action.as_ref(), cx),
             None => tool.title().to_string(),
         };
         div()
@@ -6301,6 +6369,8 @@ impl Workspace {
             .bg(p.island)
             .child(self.header(tool, cx))
             .child(div().flex_1().min_h_0().child(self.panel(tool).cached(StyleRefinement::default().size_full())))
+            .relative()
+            .children(crate::look::island_outline(&p))
     }
 
     fn title_button(&self, id: &'static str, icon: &'static str, tip: &'static str, cx: &App) -> Stateful<Div> {
@@ -6624,6 +6694,9 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::httpclient::ShowHttpHistory, window, cx| this.http_history(window, cx)),
             )
+            .on_action(cx.listener(|this, _: &crate::httpclient::ShowHttpCookies, window, cx| {
+                crate::httpcookies::open(this.backend().clone(), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &crate::httpclient::ConvertToCurl, _, cx| this.http_copy_curl(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::scratch::NewScratchFile, window, cx| this.new_scratch_file(window, cx)),
@@ -7049,7 +7122,9 @@ impl Render for Workspace {
                 .overflow_hidden()
                 .rounded(metrics::island_radius())
                 .bg(p.island)
-                .child(self.editors.clone()),
+                .child(self.editors.clone())
+                .relative()
+                .children(crate::look::island_outline(&p)),
         );
         let bottom = self.bottom.map(|t| div().size_full().pl(half).pt(half).child(self.island(t, cx)));
         let center =
@@ -7128,10 +7203,12 @@ impl Render for Workspace {
                                 .overflow_hidden()
                                 .rounded(metrics::island_radius())
                                 .bg(p.island)
-                                .child(self.editors.clone()),
+                                .child(self.editors.clone())
+                                .relative()
+                                .children(crate::look::island_outline(&p)),
                         ),
                 )
-                .children(crate::look::background(&theme::background_image(cx), window.viewport_size()))
+                .children(crate::look::background(&self.background_image(cx), window.viewport_size()))
                 .children(self.quick_list_popup(window, cx))
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
@@ -7185,7 +7262,7 @@ impl Render for Workspace {
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
-            .children(crate::look::background(&theme::background_image(cx), window.viewport_size()))
+            .children(crate::look::background(&self.background_image(cx), window.viewport_size()))
             .children(more_menu)
             .children(gear_menu)
             .children(toolbar_menu)

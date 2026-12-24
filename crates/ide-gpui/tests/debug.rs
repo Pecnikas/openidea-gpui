@@ -999,7 +999,10 @@ fn child_processes_are_picked_from_the_tab_of_their_launch(cx: &mut TestAppConte
     for child in ["dbg-session-8", "dbg-session-9"] {
         assert!(rig.cx.debug_bounds(child).is_none(), "{child} is no tab");
     }
-    let processes = at(&mut rig, "dbg-processes").center();
+    rig.cx.simulate_resize(gpui_kit::size(px(900.), px(600.)));
+    let shown = at(&mut rig, "dbg-processes");
+    assert!(shown.right() <= px(900.), "a narrow window still shows the processes: {shown:?}");
+    let processes = shown.center();
     rig.cx.simulate_click(processes, Modifiers::default());
     rig.cx.run_until_parked();
     rig.cx.simulate_keystrokes("down down enter");
@@ -2874,10 +2877,10 @@ fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContex
 
     menu(&mut rig, 4);
     at(&mut rig, "dbg-menu-12");
-    assert!(rig.cx.debug_bounds("dbg-menu-33").is_none(), "an element is no field");
+    assert!(rig.cx.debug_bounds("dbg-menu-36").is_none(), "an element is no field");
     dbg.update(&mut rig.cx, |d, cx| d.close_menu(cx));
     menu(&mut rig, 3);
-    let pin = at(&mut rig, "dbg-menu-33").center();
+    let pin = at(&mut rig, "dbg-menu-36").center();
     rig.cx.simulate_click(pin, Modifiers::none());
     rig.cx.run_until_parked();
     assert_eq!(names(&rig), ["Local", "a", "*total", "id", "[0]", "b", "*total", "id", "[0]", "n"]);
@@ -2885,7 +2888,7 @@ fn a_pinned_field_comes_first_in_every_object_of_its_type(cx: &mut TestAppContex
 
     // The moved row still answers for its own field.
     menu(&mut rig, 6);
-    let unpin = at(&mut rig, "dbg-menu-33").center();
+    let unpin = at(&mut rig, "dbg-menu-36").center();
     rig.cx.simulate_click(unpin, Modifiers::none());
     rig.cx.run_until_parked();
     assert_eq!(names(&rig), ["Local", "a", "id", "total", "[0]", "b", "id", "total", "[0]", "n"]);

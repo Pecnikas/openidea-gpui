@@ -233,7 +233,10 @@ fn parse(lines: &[&str]) -> Option<Comparison> {
     }
     // pytest: `assert actual == expected`.
     if let Some(m) = captures(&PYTEST, &text) {
-        return Some(Comparison::new(m[2].trim(), m[1].trim()));
+        let (actual, expected) = (m[1].trim(), m[2].trim());
+        // Long values are shortened there and may read the same; the diff below has them in full.
+        return python::pytest_diff(lines, actual, expected)
+            .or_else(|| (actual != expected).then(|| Comparison::new(expected, actual)));
     }
     labelled_pair(lines)
 }

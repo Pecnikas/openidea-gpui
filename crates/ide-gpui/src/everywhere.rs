@@ -240,6 +240,8 @@ pub struct Entry {
 
 #[derive(Clone, Copy)]
 enum Row {
+    /// The result of an arithmetic query, above every match.
+    Result,
     Head(Sec),
     Entry(Sec, usize),
     More(Sec),
@@ -418,6 +420,7 @@ pub struct Everywhere {
     tab: Tab,
     open: bool,
     sections: [Section; 9],
+    result: Option<String>,
     rows: Vec<Row>,
     selected: usize,
     recent_actions: Vec<&'static str>,
@@ -472,6 +475,7 @@ impl Everywhere {
             tab: Tab::All,
             open: false,
             sections: Default::default(),
+            result: None,
             rows: Vec::new(),
             selected: 0,
             recent_actions: Vec::new(),
@@ -633,6 +637,11 @@ impl Everywhere {
         &self.sections[sec.index()].entries
     }
 
+    /// The calculator's result, shown above the matches.
+    pub fn result(&self) -> Option<&str> {
+        self.result.as_deref()
+    }
+
     pub fn titles(&self) -> Vec<&'static str> {
         self.rows.iter().filter_map(|r| if let Row::Head(s) = r { Some(s.title()) } else { None }).collect()
     }
@@ -700,6 +709,7 @@ impl Everywhere {
             })
             .collect();
         let listing = !section.entries.is_empty();
+        self.result = (self.tab == Tab::All).then(|| crate::calculator::calculate(&query)).flatten();
         let wanted = if listing {
             Vec::new()
         } else if directories(self.tab, &query).is_some() {
@@ -993,6 +1003,7 @@ impl Everywhere {
 
     fn rebuild(&mut self, cx: &mut Context<Self>) {
         self.rows.clear();
+        self.rows.extend(self.result.is_some().then_some(Row::Result));
         for sec in SECTIONS {
             let section = &self.sections[sec.index()];
             if section.entries.is_empty() {
@@ -1007,8 +1018,9 @@ impl Everywhere {
             }
         }
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
-        if !matches!(self.rows.get(self.selected), Some(Row::Entry(..))) {
-            self.selected = self.rows.iter().position(|r| matches!(r, Row::Entry(..))).unwrap_or(0);
+        let picks = |r: &Row| matches!(r, Row::Entry(..) | Row::Result);
+        if !self.rows.get(self.selected).is_some_and(picks) {
+            self.selected = self.rows.iter().position(picks).unwrap_or(0);
         }
         cx.notify();
     }
@@ -1030,6 +1042,10 @@ impl Everywhere {
 
     pub fn choose(&mut self, row: usize, window: &mut Window, cx: &mut Context<Self>) {
         match self.rows.get(row).copied() {
+            Some(Row::Result) => {
+                cx.write_to_clipboard(ClipboardItem::new_string(self.result.clone().unwrap_or_default()));
+                self.close(window, cx);
+            }
             Some(Row::More(sec)) => {
                 let query = self.input.read(cx).value().trim().to_owned();
                 let step = if self.tab == Tab::All { MORE_ALL } else { MORE_TAB };
@@ -1250,6 +1266,32 @@ impl Render for Everywhere {
                             .text_size(metrics::fs_small())
                             .text_color(p.fg_secondary)
                             .child(crate::locale::text(sec.title()))
+                            .into_any_element(),
+                        Row::Result => div()
+                            .id(("result", i))
+                            .debug_selector(|| "calculator-result".to_owned())
+                            .w_full()
+                            .h(metrics::row())
+                            .px_2()
+                            .rounded(metrics::control_radius())
+                            .flex()
+                            .gap_2()
+                            .items_center()
+                            .cursor_pointer()
+                            .when(i == this.selected, |d| d.bg(p.selected))
+                            .when(i != this.selected, |d| d.hover(|d| d.bg(p.hover)))
+                            .child(crate::icons::icon("evaluate-expression", metrics::ICON, cx))
+                            .child(
+                                crate::locale::text("Result: {}")
+                                    .replace("{}", this.result.as_deref().unwrap_or_default()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(metrics::fs_small())
+                                    .text_color(p.fg_secondary)
+                                    .child(crate::locale::text("Copy to Clipboard")),
+                            )
+                            .on_click(cx.listener(move |this, _, window, cx| this.choose(i, window, cx)))
                             .into_any_element(),
                         Row::More(_) => div()
                             .id(("more", i))

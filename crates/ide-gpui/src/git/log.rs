@@ -42,8 +42,12 @@ fn bind_keys(cx: &mut App) {
 }
 
 pub const ROW: f32 = 26.;
+/// The height of a branch or tag chip.
+const CHIP: f32 = 18.;
 /// `--log-subject-min` of the web, 10ch.
 const SUBJECT_MIN: f32 = 70.;
+/// The least the commit column keeps, chips and message: in a narrow window the text columns give way to it.
+const COMMIT_MIN: f32 = 140.;
 pub const LANE: f32 = 14.;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -747,6 +751,8 @@ impl LogPanel {
                 };
                 div()
                     .flex_none()
+                    .h(px(CHIP))
+                    .line_height(px(CHIP - 2.))
                     .px(px(5.))
                     .rounded(px(3.))
                     .border_1()
@@ -795,14 +801,24 @@ impl LogPanel {
                 .child(
                     div()
                         .flex_1()
-                        .min_w_0()
+                        .min_w(px(COMMIT_MIN))
                         .overflow_hidden()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(4.))
                         .child(
-                            div().flex().flex_row().gap(px(4.)).max_w(relative(0.7)).overflow_hidden().children(chips),
+                            // A chip that does not fit wraps out of the row's height: it is left out whole, not cut.
+                            div()
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap(px(4.))
+                                .content_start()
+                                .h(px(CHIP))
+                                .max_w(relative(0.7))
+                                .overflow_hidden()
+                                .children(chips),
                         )
                         .child(
                             div()
@@ -856,7 +872,7 @@ impl LogPanel {
                         Col::Hash => (short.clone(), p.fg_muted),
                         Col::Signature | Col::Checks | Col::Pipelines => unreachable!(),
                     };
-                    div().w(px(self.width(col))).flex_none().truncate().text_color(color).child(text).into_any_element()
+                    div().w(px(self.width(col))).min_w_0().truncate().text_color(color).child(text).into_any_element()
                 }))
                 .on_click(cx.listener(move |this, e: &ClickEvent, _, cx| {
                     let m = e.modifiers();
@@ -1179,7 +1195,7 @@ impl LogPanel {
                 cx.notify();
             }))
             .child(div().w(px(graph_width)).flex_none())
-            .child(div().flex_1().child("Commit"))
+            .child(div().flex_1().min_w(px(COMMIT_MIN)).child("Commit"))
             .children(self.shown().into_iter().map(|col| {
                 div()
                     .id(col.id().replace("resize", "col"))
@@ -1189,8 +1205,9 @@ impl LogPanel {
                     .h_full()
                     .flex()
                     .items_center()
-                    .flex_none()
-                    .child(col.title())
+                    .min_w_0()
+                    .when(!matches!(col, Col::Author | Col::Date | Col::Hash), |d| d.flex_none())
+                    .child(div().min_w_0().truncate().child(col.title()))
                     .child(self.handle(col, cx))
                     .on_mouse_down(
                         MouseButton::Right,
@@ -1306,11 +1323,13 @@ impl LogPanel {
             .gap_1()
             .px_2()
             .h(px(32.))
-            .overflow_hidden()
+            // In a narrow window the last buttons are reached by scrolling.
+            .id("git-filter-bar")
+            .overflow_x_scroll()
             .debug_selector(|| "git-filter-bar".to_owned())
             .border_b_1()
             .border_color(p.border)
-            .child(div().flex_1().min_w(px(80.)).child(Input::new(&self.text)))
+            .child(div().flex_1().min_w(px(110.)).child(Input::new(&self.text)))
             .child(
                 Button::new("git-filter-regex")
                     .ghost()
@@ -2001,7 +2020,10 @@ impl LogPanel {
                     )))
                     .children(committed.map(|t| div().child(t))),
             )
-            .child(div().mt_2().flex_none().text_color(p.fg_secondary).child(format!("{} files", files.len())))
+            .child(div().mt_2().flex_none().text_color(p.fg_secondary).child(match files.len() {
+                1 => crate::locale::text("1 file").to_string(),
+                n => crate::locale::message("{count} files", "count", &n.to_string()),
+            }))
             .child(
                 div()
                     .flex_1()

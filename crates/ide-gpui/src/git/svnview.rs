@@ -9,7 +9,7 @@ use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Disableable as _, Sizable as _, WindowExt as _};
+use gpui_kit::component::{Disableable as _, Selectable as _, Sizable as _, WindowExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::RequestId;
@@ -1380,7 +1380,8 @@ impl Render for Browser {
                 .debug_selector(move || id.into())
                 .small()
                 .label(locale::text(label))
-                .when(on, |b| b.primary())
+                .ghost()
+                .selected(on)
                 .on_click(cx.listener(move |this, _, _, cx| this.show_preview(preview, cx)))
         };
         div()

@@ -3155,7 +3155,7 @@ impl Run {
                     .flex_none()
                     .px_2()
                     .cursor_pointer()
-                    .text_color(p.accent)
+                    .text_color(p.link)
                     .child("Show all output")
                     .on_click(cx.listener(move |_, _, _, cx| {
                         if let Some(panel) = &panel {
@@ -4211,12 +4211,16 @@ impl Render for RunBar {
         let stopping = selected.as_ref().is_some_and(|c| run.is_stopping(&c.id));
         let paused = self.debugger.read(cx).is_stopped();
         let quoted = name.clone().unwrap_or_default();
-        let run_tip = name.as_ref().map_or(crate::locale::text("Run (\u{2303}R)").to_string(), |n| {
-            crate::locale::message("Run '{name}' (\u{2303}R)", "name", n)
-        });
-        let debug_tip = name.as_ref().map_or(crate::locale::text("Debug (\u{2303}D)").to_string(), |n| {
-            crate::locale::message("Debug '{name}' (\u{2303}D)", "name", n)
-        });
+        let with_keys = |label: String, action: &dyn Action| crate::ctxmenu::tip(&label, action, cx);
+        let named = |plain: &str, message: &str| match &name {
+            Some(n) => crate::locale::message(message, "name", n),
+            None => crate::locale::text(plain).to_string(),
+        };
+        let run_tip = with_keys(named("Run", "Run '{name}'"), &crate::menus::RunSelected);
+        let debug_tip = with_keys(named("Debug", "Debug '{name}'"), &crate::debug::StartDebug);
+        let rerun_tip = with_keys(format!("Rerun '{quoted}'"), &crate::menus::RunSelected);
+        let resume_tip = with_keys("Resume Program".into(), &crate::debug::Resume);
+        let stop_tip = with_keys(format!("Stop '{quoted}'"), &crate::menus::StopSelected);
         let go = selected.is_some();
         let spinner = |id: &'static str| {
             div()
@@ -4231,8 +4235,7 @@ impl Render for RunBar {
         let run_button = if starting {
             spinner("run-starting").debug_selector(|| "run-starting".into()).into_any_element()
         } else if running {
-            let tip = format!("Rerun '{quoted}' (\u{2303}R)");
-            enabled(!stopping, self.icon_button("run-rerun", "rerun", tip, Some(p.success), cx))
+            enabled(!stopping, self.icon_button("run-rerun", "rerun", rerun_tip, Some(p.success), cx))
                 .debug_selector(|| "run-rerun".into())
                 .when(!stopping, |d| {
                     d.on_click(cx.listener(|this, _, _, cx| {
@@ -4249,7 +4252,7 @@ impl Render for RunBar {
         };
         let resume_button = paused.then(|| {
             let debugger = self.debugger.clone();
-            self.icon_button("run-resume", "resume", "Resume Program (\u{2325}\u{2318}R)".into(), None, cx)
+            self.icon_button("run-resume", "resume", resume_tip, None, cx)
                 .debug_selector(|| "run-resume".into())
                 .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.resume(cx)))
         });
@@ -4264,7 +4267,7 @@ impl Render for RunBar {
             ),
         );
         let stop_button = running.then(|| {
-            let tip = if stopping { "Kill process".to_string() } else { format!("Stop '{quoted}' (\u{2318}F2)") };
+            let tip = if stopping { "Kill process".to_string() } else { stop_tip };
             div()
                 .id("run-stop-bar")
                 .debug_selector(|| "run-stop-bar".into())

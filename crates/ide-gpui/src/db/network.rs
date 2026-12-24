@@ -270,15 +270,14 @@ impl DatabasePanel {
         )
         .child(
             div().my_1().child(
-                Button::new("db-store")
+                gpui_kit::component::checkbox::Checkbox::new("db-store")
                     .debug_selector(|| "db-store".into())
-                    .small()
-                    .ghost()
                     .disabled(form.busy)
-                    .label(if form.draft.save_password { "✓ Save in password store" } else { "Session only" })
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .checked(form.draft.save_password)
+                    .label(crate::locale::text("Save in password store"))
+                    .on_click(cx.listener(|this, on: &bool, _, cx| {
                         if let Some(f) = this.form.as_mut() {
-                            f.draft.save_password = !f.draft.save_password;
+                            f.draft.save_password = *on;
                             cx.notify()
                         }
                     })),
