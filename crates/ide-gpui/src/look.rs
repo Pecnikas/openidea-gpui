@@ -123,6 +123,20 @@ pub fn project_color(name: &str) -> Hsla {
     crate::titlebar::project_colors(name).0
 }
 
+/// The outline a theme gives the editor and tool window islands, over their content so that it takes no space. `None` for
+/// a theme without one; the island it goes on is `relative`.
+pub fn island_outline(p: &Palette) -> Option<Div> {
+    (p.border_island.a > 0.).then(|| {
+        div()
+            .absolute()
+            .inset_0()
+            .debug_selector(|| "island-outline".into())
+            .border_1()
+            .border_color(p.border_island)
+            .rounded(theme::metrics::island_radius())
+    })
+}
+
 /// The title bar's background: the frame grey with the project colour washing in from the left, as the web's
 /// project gradient (`Workbench.module.css` `.framed`), or over its whole width; plain grey when the option is off or there is no project.
 pub fn title_background(setting: &Setting, project: Option<&str>, p: &Palette) -> Background {
@@ -325,5 +339,16 @@ mod tests {
         assert!(background(&s.background, window).is_some());
         s.background.opacity = 0;
         assert!(background(&s.background, window).is_none());
+    }
+
+    #[test]
+    fn only_a_theme_that_sets_it_outlines_the_islands() {
+        for dark in [false, true] {
+            assert!(island_outline(&Palette::of(dark)).is_none());
+            let tokens = |value: &str| [("--border-island".to_owned(), value.to_owned())];
+            let p = Palette::of(dark).with_tokens(tokens("#ff0000").iter().map(|(k, v)| (k, v)));
+            assert!(island_outline(&p).is_some());
+            assert!(island_outline(&p.with_tokens(tokens("transparent").iter().map(|(k, v)| (k, v)))).is_none());
+        }
     }
 }

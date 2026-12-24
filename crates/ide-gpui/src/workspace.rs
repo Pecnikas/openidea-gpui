@@ -6125,6 +6125,8 @@ impl Workspace {
             .bg(p.island)
             .child(self.header(tool, cx))
             .child(div().flex_1().min_h_0().child(self.panel(tool).cached(StyleRefinement::default().size_full())))
+            .relative()
+            .children(crate::look::island_outline(&p))
     }
 
     fn title_button(&self, id: &'static str, icon: &'static str, tip: &'static str, cx: &App) -> Stateful<Div> {
@@ -6859,7 +6861,9 @@ impl Render for Workspace {
                 .overflow_hidden()
                 .rounded(metrics::island_radius())
                 .bg(p.island)
-                .child(self.editors.clone()),
+                .child(self.editors.clone())
+                .relative()
+                .children(crate::look::island_outline(&p)),
         );
         let bottom = self.bottom.map(|t| div().size_full().pl(half).pt(half).child(self.island(t, cx)));
         let center =
@@ -6938,7 +6942,9 @@ impl Render for Workspace {
                                 .overflow_hidden()
                                 .rounded(metrics::island_radius())
                                 .bg(p.island)
-                                .child(self.editors.clone()),
+                                .child(self.editors.clone())
+                                .relative()
+                                .children(crate::look::island_outline(&p)),
                         ),
                 )
                 .children(crate::look::background(&theme::background_image(cx), window.viewport_size()))
