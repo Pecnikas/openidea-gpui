@@ -1830,7 +1830,14 @@ pub async fn build_run(
         } else if let Some(workspace) = ide_workspace::workspace::Workspace::load(&root)? {
             let mut combined: Option<compile::BuildPlan> = None;
             let mut reader = ide_workspace::ProjectSettingsReader::new(&config_dir);
-            for member in workspace.projects.iter().filter(|p| file.as_ref().is_none_or(|f| f.starts_with(p))) {
+            // An attached project's folder stands for that whole project, and for no other.
+            let whole = file.as_ref().filter(|f| **f != root && workspace.projects.contains(f));
+            let module = file.as_deref().filter(|_| whole.is_none());
+            let built = |p: &std::path::PathBuf| match whole {
+                Some(whole) => p == whole,
+                None => module.is_none_or(|f| f.starts_with(p)),
+            };
+            for member in workspace.projects.iter().filter(|p| built(p)) {
                 let settings = reader.effective(member);
                 let member_cache = workspace::cache_at(&root, &cache, member);
                 let model = with_profiles(load(member, &member_cache, &settings), &member_cache);
@@ -1840,7 +1847,7 @@ pub async fn build_run(
                         member,
                         &model,
                         kind,
-                        file.as_deref(),
+                        module,
                         ide_run::cmake_profiles(member, &settings.cmake, &settings.toolchains).as_deref(),
                         None,
                         &token,

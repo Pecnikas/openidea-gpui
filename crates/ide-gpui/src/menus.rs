@@ -260,6 +260,13 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
     });
+    on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| {
+            if let Some(task) = a.selected_task().map(|t| t.id.clone()) {
+                a.export_markdown(&task, cx)
+            }
+        })
+    });
     on!(true, crate::deploy::DeploymentConfiguration, |this, window, cx| this.deployment_configuration(window, cx));
     on!(project == Some(true), crate::deploy::UploadToDefaultServer, |this, window, cx| {
         this.upload_to_default_server(window, cx)

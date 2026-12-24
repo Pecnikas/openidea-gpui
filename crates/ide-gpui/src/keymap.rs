@@ -107,7 +107,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
-        KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer")),
+        KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitTree")),
@@ -175,7 +175,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("delete", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("cmd-backspace", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("alt-enter", crate::db::ExpandColumnList, Some("DbConsole")),
-        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer")),
+        KeyBinding::new("cmd-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         // settings.open (IDEA: Cmd+, on macOS, Ctrl+Alt+S elsewhere)
         KeyBinding::new("cmd-,", crate::settings::OpenSettings, ws),
         KeyBinding::new("ctrl-alt-s", crate::settings::OpenSettings, ws),
@@ -192,6 +192,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("enter", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
         KeyBinding::new("tab", crate::agent::CompletionAccept, Some("AgentCompletion > Input")),
         KeyBinding::new("escape", crate::agent::CompletionCancel, Some("AgentCompletion > Input")),
+        KeyBinding::new("tab", crate::agent::AcceptSuggestion, Some("AgentComposer && suggesting > Input")),
         KeyBinding::new("up", crate::agent::RecallPrevious, Some("AgentComposer && recalling > Input")),
         KeyBinding::new("down", crate::agent::RecallNext, Some("AgentComposer && recalling > Input")),
         // agents.cycleEffort, agents.focusInput
@@ -957,6 +958,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<GitPull>("Version Control", "vcs.update", "Update Project\u{2026}"),
         a::<GitPush>("Version Control", "vcs.push", "Push\u{2026}"),
         a::<RecentChanges>("Version Control", "localHistory.recentChanges", "Recent Changes"),
+        a::<crate::agent::ExportConversation>(
+            "Tools",
+            "agents.exportMarkdown",
+            "Export Conversation as Markdown\u{2026}",
+        ),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
         a::<crate::db::DeleteRows>("Tools", "db.deleteRows", "Delete Rows"),
