@@ -545,7 +545,7 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
             None => (b, None),
         });
         if test
-            && matches!(name, "short" | "failfast" | "benchmem" | "fullpath" | "v")
+            && matches!(name, "short" | "failfast" | "benchmem" | "fullpath" | "artifacts" | "v")
             && value.is_none_or(|_| a.contains('='))
         {
             test_flags.push(if a.starts_with("-test.") { a.clone() } else { a.replacen('-', "-test.", 1) });

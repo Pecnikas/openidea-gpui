@@ -543,8 +543,7 @@ mod tests {
         std::fs::write(&command, "").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&command, std::fs::Permissions::from_mode(0o700)).unwrap();
+            ide_core::script::make_executable(&command);
         }
         manager.set_config_hook(Box::new(move |cfg, _| {
             if cfg.name == "java-analyzer" {

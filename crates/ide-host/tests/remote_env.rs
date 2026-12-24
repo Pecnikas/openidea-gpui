@@ -7,7 +7,6 @@ use ide_core::event::NotifyLevel;
 use ide_core::{EventSink, IdeEvent, SharedSink};
 use ide_host::{Host, HostConfig};
 use parking_lot::Mutex;
-use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::process::Command;
 use std::sync::Arc;
@@ -52,7 +51,7 @@ fn server_environment_from_login_shell_and_devcontainer() {
     let rc = tmp.join("rc");
     let shell = tmp.join("shell");
     write(&shell, &format!("#!/bin/sh\n. {}\nshift\nexec /bin/sh -c \"$1\"\n", rc.display()));
-    std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).unwrap();
+    ide_core::script::make_executable(&shell);
     // SAFETY: no other thread runs yet.
     unsafe {
         std::env::set_var("SHELL", &shell);

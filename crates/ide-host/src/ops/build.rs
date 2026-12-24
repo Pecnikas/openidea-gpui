@@ -2502,8 +2502,7 @@ mod build_tool_settings_tests {
         std::fs::write(&go, "").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&go);
         }
         std::fs::write(root.join("sdk/VERSION"), "go1.24.13").unwrap();
         std::fs::write(root.join("go.mod"), "module demo\ngo 1.25.2\n").unwrap();
@@ -2726,13 +2725,12 @@ mod build_tool_settings_tests {
     #[cfg(unix)]
     #[test]
     fn a_maven_sync_is_current_for_the_jdk_of_its_root() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let base = dunce::canonicalize(tmp.path()).unwrap();
         let mvn = base.join("maven/bin/mvn");
         std::fs::create_dir_all(mvn.parent().unwrap()).unwrap();
         std::fs::write(&mvn, "#!/bin/sh\n").unwrap();
-        std::fs::set_permissions(&mvn, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&mvn);
         for (name, version) in [("jdk8", "1.8"), ("jdk17", "17"), ("jdk21", "21")] {
             let home = base.join(name);
             std::fs::create_dir_all(home.join("bin")).unwrap();

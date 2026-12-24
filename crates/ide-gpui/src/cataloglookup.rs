@@ -210,8 +210,11 @@ pub fn entry(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Catalo
     })
 }
 
-/// The aliases that complete the lookup at byte `pos`, each with what it stands for, and the bytes they replace.
-pub fn complete(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Range<usize>, Vec<(String, String)>)> {
+/// An alias and what it stands for.
+pub type Alias = (String, String);
+
+/// The aliases that complete the lookup at byte `pos`, and the bytes they replace.
+pub fn complete(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Range<usize>, Vec<Alias>)> {
     let (lookup, all) = resolve(file, root, text, pos)?;
     let mut found: Vec<(String, String)> = Vec::new();
     for catalog in &all {

@@ -1117,7 +1117,7 @@ BUILD FAILED in 4s\n";
         }
         let wrapper = root.join("b/gradlew");
         std::fs::write(&wrapper, "#!/bin/sh\nprintf '%s\\n' 'Build tasks' '-----------' 'healthy - ok'\n").unwrap();
-        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&wrapper);
         let settings = ide_core::settings::GradleSettings {
             linked_projects: Some(vec!["a".into(), "b".into()]),
             ..Default::default()
@@ -1165,7 +1165,6 @@ BUILD FAILED in 4s\n";
     #[cfg(unix)]
     #[test]
     fn independent_syncs_do_not_share_tasks_launchers_environments_or_failures() {
-        use std::os::unix::fs::PermissionsExt;
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         for dir in ["a", "b"] {
@@ -1179,7 +1178,7 @@ BUILD FAILED in 4s\n";
                 &launcher,
                 format!("#!/bin/sh\npwd > actual-cwd\nprintf '%s' \"$JAVA_HOME\" > actual-env\nprintf '%s\\n' '@openidea-model\t{report}' 'Build tasks' '-----------' 'app:custom{dir} - custom task'\n"),
             ).unwrap();
-            std::fs::set_permissions(launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&launcher);
         }
         let settings = ide_core::settings::GradleSettings {
             linked_projects: Some(vec!["a".into(), "b".into()]),
@@ -1306,14 +1305,13 @@ BUILD FAILED in 4s\n";
     #[cfg(unix)]
     #[test]
     fn gradle_sync_uses_resolved_command_and_environment() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("build.gradle"), "").unwrap();
         let launcher = root.join("configured-gradle");
         std::fs::write(&launcher, "#!/bin/sh\nprintf '%s\\n' \"$JAVA_HOME\" \"$GRADLE_USER_HOME\" > actual-env\n")
             .unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&launcher);
         let options = SyncOptions {
             gradle_command: Some(launcher.to_string_lossy().into_owned()),
             env: BTreeMap::from([
@@ -1330,13 +1328,12 @@ BUILD FAILED in 4s\n";
     #[cfg(unix)]
     #[test]
     fn gradle_sync_without_isolated_projects_keeps_its_command_line() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("build.gradle"), "").unwrap();
         let launcher = root.join("gradle-stub");
         std::fs::write(&launcher, "#!/bin/sh\nprintf '%s\\n' \"$@\" >> actual-args\n").unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&launcher);
         let options = SyncOptions {
             gradle_command: Some(launcher.to_string_lossy().into_owned()),
             env: BTreeMap::from([("GRADLE_USER_HOME".into(), root.join("gradle-home").to_string_lossy().into_owned())]),
@@ -1995,7 +1992,6 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
     /// `modern` or only a property. Synced with `jdk` by a launcher printing `core`'s tree.
     #[cfg(unix)]
     fn synced_with_a_jdk_profile(base: &Path, profile: &str, jdk: Option<u32>) -> (PathBuf, PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
         let (root, cache) = (base.join("p"), base.join("cache"));
         let project = "<project><groupId>g</groupId><version>1</version>";
         for module in ["core", "modern"] {
@@ -2013,7 +2009,7 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
         let tree = "[INFO] --- dependency:3.8.1:tree (default-cli) @ core ---\\n[INFO] g:core:jar:1\\n\
                     [INFO] \\\\- g:lib:jar:1:compile\\n[INFO]    \\\\- g:transitive:jar:1:compile\\n";
         std::fs::write(&launcher, format!("#!/bin/sh\nprintf '{tree}'\n")).unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&launcher);
         let options = SyncOptions {
             maven_command: Some(launcher.to_string_lossy().into_owned()),
             jdk_version: jdk,
@@ -2085,7 +2081,6 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
     #[cfg(unix)]
     #[test]
     fn maven_sync_runs_the_daemon_command_serially() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
@@ -2093,7 +2088,7 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
             .unwrap();
         let launcher = tmp.path().join("mvnd");
         std::fs::write(&launcher, "#!/bin/sh\nprintf '%s\\n' \"$@\" > mvnd-args\n").unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&launcher);
         let options =
             SyncOptions { maven_command: Some(launcher.to_string_lossy().into_owned()), ..Default::default() };
         sync_maven(&root, &tmp.path().join("cache"), &options, &CancellationToken::new(), &|_| {}).unwrap();
@@ -2108,7 +2103,6 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
     #[cfg(unix)]
     #[test]
     fn maven_sync_leaves_the_thread_flag_out_for_plain_maven() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("p");
         std::fs::create_dir_all(&root).unwrap();
@@ -2116,7 +2110,7 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
             .unwrap();
         let launcher = tmp.path().join("mvn");
         std::fs::write(&launcher, "#!/bin/sh\nprintf '%s\\n' \"$@\" > mvn-args\n").unwrap();
-        std::fs::set_permissions(&launcher, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&launcher);
         let options =
             SyncOptions { maven_command: Some(launcher.to_string_lossy().into_owned()), ..Default::default() };
         sync_maven(&root, &tmp.path().join("cache"), &options, &CancellationToken::new(), &|_| {}).unwrap();

@@ -2,15 +2,16 @@
 //! `t.Run` subtests with literal names and table-driven cases, and `main`. Comments and literal contents
 //! are tokens of their own, so braces and words inside them never count.
 
+use crate::gotablecases::{Case, Source};
 use crate::targets::{Kind, Target};
 
-struct Token {
-    text: String,
-    line: u32,
-    literal: Option<String>,
+pub(crate) struct Token {
+    pub text: String,
+    pub line: u32,
+    pub literal: Option<String>,
 }
 
-fn is_ident_start(c: char) -> bool {
+pub(crate) fn is_ident_start(c: char) -> bool {
     c.is_alphabetic() || c == '_'
 }
 
@@ -141,7 +142,13 @@ fn subtest_name(name: &str) -> String {
 struct Scan {
     tokens: Vec<Token>,
     pairs: std::collections::HashMap<usize, usize>,
+    /// The other way round: from the closing bracket to the opening one.
+    opens: std::collections::HashMap<usize, usize>,
     aliases: Vec<String>,
+    /// The `func` of the top-level function being read.
+    scope: usize,
+    /// The path of the target of each table row, by the row's first token and the target's line.
+    rows: std::collections::HashMap<usize, (u32, Vec<String>)>,
     out: Vec<Target>,
 }
 
@@ -169,12 +176,77 @@ impl Scan {
         }
     }
 
+    fn source(&self) -> Source<'_> {
+        Source { tokens: &self.tokens, pairs: &self.pairs, opens: &self.opens }
+    }
+
+    /// Adds the target of a table's row, below a parent of `depth` names. A row that names several subtests has their
+    /// group, or else the first.
+    fn add_row(&mut self, case: &Case, depth: usize, path: Vec<String>) {
+        let Some((line, earlier)) = self.rows.get(&case.row).cloned() else {
+            self.rows.insert(case.row, (case.line, path.clone()));
+            return self.add(case.line, path);
+        };
+        let shared = path.iter().zip(&earlier).take_while(|(a, b)| a == b).count();
+        if shared > depth && shared < earlier.len() {
+            let group = path[..shared].to_vec();
+            if let Some(target) = self.out.iter_mut().find(|t| t.row == line && t.path == earlier) {
+                (target.name, target.path) = (group.join("/"), group.clone());
+            }
+            self.rows.insert(case.row, (line, group));
+        }
+    }
+
+    /// The subtests that a table names with the tokens of `name`, in the function whose body starts at `start`.
+    fn cases(&self, name: (usize, usize), start: usize) -> Vec<Case> {
+        let source = self.source();
+        let mut cases = source.table_cases(name, start, self.scope).unwrap_or_default();
+        // Literal names of a table that couldn't be read whole: a field of that name, or the keys.
+        let field = (self.text(name.0 + 1) == "." && name.1 == name.0 + 3).then(|| self.text(name.0 + 2).to_owned());
+        if !cases.is_empty() || (field.is_none() && name.1 != name.0 + 1) {
+            return cases;
+        }
+        let Some((table, keyed)) = self.range_table(start, name.0, self.text(name.0)) else { return cases };
+        let mut found = |at: usize, row: usize, name: &String| {
+            cases.push(Case { line: self.tokens[at].line, row, name: name.clone(), ordered: true })
+        };
+        for (first, body) in self.entries(table) {
+            match (&field, body) {
+                (Some(field), Some((open, close))) => {
+                    let mut k = open + 1;
+                    while k < close {
+                        if let Some(&end) = self.pairs.get(&k) {
+                            k = end + 1;
+                            continue;
+                        }
+                        if self.text(k) == field
+                            && self.text(k + 1) == ":"
+                            && let Some(name) = self.tokens.get(k + 2).and_then(|t| t.literal.as_ref())
+                        {
+                            found(k, first, name);
+                        }
+                        k += 1;
+                    }
+                }
+                (None, _) if keyed && self.text(first + 1) == ":" => {
+                    if let Some(name) = &self.tokens[first].literal {
+                        found(first, first, name);
+                    }
+                }
+                _ => {}
+            }
+        }
+        cases
+    }
+
     fn subtests(&mut self, start: usize, end: usize, path: &[String], receiver: &str, ty: &str) {
         if receiver.is_empty() {
             return;
         }
         // Go tells siblings with the same name apart as `name#01`, `name#02`, … in the order they run.
         let mut seen = std::collections::HashMap::new();
+        // Names whose number isn't known: a loop skips rows, or doesn't always run.
+        let mut unnumbered = std::collections::HashSet::new();
         let mut i = start;
         while i < end {
             if self.text(i) != receiver
@@ -189,53 +261,55 @@ impl Scan {
                 i += 1;
                 continue;
             };
-            let mut names: Vec<(u32, String)> = Vec::new();
-            if let Some(arg) = self.tokens.get(i + 4) {
-                if let Some(literal) = &arg.literal {
-                    // A literal is the whole name only when the argument ends there: `"prefix-" + s` is not.
-                    if self.text(i + 5) == "," {
-                        names.push((self.tokens[i].line, literal.clone()));
+            let row = self.tokens[i].line;
+            let name = i + 4;
+            let source = self.source();
+            let name_end = source.split((name, close), ",").first().map_or(close, |r| r.1);
+            let fixed = source.string_constant((name, name_end));
+            let mut paths: Vec<Vec<String>> = Vec::new();
+            if let Some(fixed) = fixed {
+                let child = child_of(path, &unique(&mut seen, subtest_name(&fixed)));
+                self.add(row, child.clone());
+                paths.push(child);
+            } else {
+                let cases = self.cases((name, name_end), start);
+                // `tt.name + "/" + other`: the group of subtests, whatever the rest of their names is.
+                let source = self.source();
+                let mut group = None;
+                for part in source.split((name, name_end), "+").iter().skip(1).rev() {
+                    let end = part.0 - 1;
+                    if !self.tokens[part.0].literal.as_ref().is_some_and(|l| l.starts_with('/')) {
+                        continue;
                     }
-                } else if let Some((table, keyed)) = self.range_table(start, i, &arg.text) {
-                    // `t.Run(tc.name, …)` names its cases by a field; `for name, tc := range cases` by the keys.
-                    let field = (self.text(i + 5) == ".").then(|| self.text(i + 6).to_owned());
-                    for (first, body) in self.entries(table) {
-                        match (&field, body) {
-                            (Some(field), Some((open, close))) => {
-                                let mut k = open + 1;
-                                while k < close {
-                                    if let Some(&end) = self.pairs.get(&k) {
-                                        k = end + 1;
-                                        continue;
-                                    }
-                                    if self.text(k) == field
-                                        && self.text(k + 1) == ":"
-                                        && let Some(name) = self.tokens.get(k + 2).and_then(|t| t.literal.clone())
-                                    {
-                                        names.push((self.tokens[k].line, name));
-                                    }
-                                    k += 1;
-                                }
-                            }
-                            (None, _) if keyed && self.text(first + 1) == ":" => {
-                                if let Some(name) = &self.tokens[first].literal {
-                                    names.push((self.tokens[first].line, name.clone()));
-                                }
-                            }
-                            _ => {}
-                        }
+                    let fixed = source.string_constant((name, end));
+                    let mut groups = self.cases((name, end), start);
+                    groups.retain(|g| !cases.iter().any(|known| known.line == g.line));
+                    if fixed.is_some() || !groups.is_empty() {
+                        group = Some((fixed, groups));
+                        break;
+                    }
+                }
+                for case in cases {
+                    let name = subtest_name(&case.name);
+                    let name = if case.ordered && !unnumbered.contains(&name) {
+                        unique(&mut seen, name)
+                    } else {
+                        unnumbered.insert(name.clone());
+                        name
+                    };
+                    let child = child_of(path, &name);
+                    self.add_row(&case, path.len(), child.clone());
+                    paths.push(child);
+                }
+                if let Some((fixed, groups)) = group {
+                    if let Some(fixed) = fixed {
+                        self.add(row, child_of(path, &subtest_name(&fixed)));
+                    }
+                    for case in groups {
+                        self.add_row(&case, path.len(), child_of(path, &subtest_name(&case.name)));
                     }
                 }
             }
-            let paths: Vec<Vec<String>> = names
-                .into_iter()
-                .map(|(row, name)| {
-                    let mut child = path.to_vec();
-                    child.extend(unique(&mut seen, subtest_name(&name)).split('/').map(str::to_owned));
-                    self.add(row, child.clone());
-                    child
-                })
-                .collect();
             let callback = (i + 5..close).find(|&n| self.text(n) == "func");
             if let Some(callback) = callback
                 && let Some(&params_end) = self.pairs.get(&(callback + 1))
@@ -335,6 +409,11 @@ impl Scan {
     }
 }
 
+/// The path of the subtest `name` below `parent`; a `/` in the name makes levels of its own.
+fn child_of(parent: &[String], name: &str) -> Vec<String> {
+    parent.iter().cloned().chain(name.split('/').map(str::to_owned)).collect()
+}
+
 /// The name Go gives a subtest called `name` among the siblings `seen` so far: `name#01` for the second one.
 fn unique(seen: &mut std::collections::HashMap<String, usize>, name: String) -> String {
     let (mut name, mut empty) = (name.clone(), name.is_empty());
@@ -400,7 +479,9 @@ pub fn targets(text: &str) -> Vec<Target> {
         }
     }
     let main = tokens.windows(2).any(|w| w[0].text == "package" && w[1].text == "main");
-    let mut scan = Scan { tokens, pairs, aliases, out: Vec::new() };
+    let opens = pairs.iter().map(|(open, close)| (*close, *open)).collect();
+    let mut scan =
+        Scan { tokens, pairs, opens, aliases, scope: 0, rows: std::collections::HashMap::new(), out: Vec::new() };
     let mut i = 0;
     while i < scan.tokens.len() {
         if scan.text(i) != "func" || scan.text(i + 2) != "(" {
@@ -421,6 +502,7 @@ pub fn targets(text: &str) -> Vec<Target> {
             continue;
         };
         let row = scan.tokens[i].line;
+        scan.scope = i;
         // `func TestMain(m *testing.M)` runs the tests; a `TestMain(t *testing.T)` is one.
         let entry_point = name == "TestMain" && scan.parameter(i + 2, params_end, "M").is_some();
         match test_prefix(&name).filter(|_| !entry_point) {

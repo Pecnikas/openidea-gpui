@@ -28,7 +28,7 @@ fn action(found: ide_language::Intention, stamp: u64) -> lsp_types::CodeAction {
     lsp_types::CodeAction {
         title: crate::locale::messages(found.title, &values),
         kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
-        data: serde_json::to_value(carried).ok(),
+        data: found.copy.map(serde_json::Value::String).or_else(|| serde_json::to_value(carried).ok()),
         ..Default::default()
     }
 }
@@ -40,7 +40,7 @@ fn table_of_contents(host: &ide_host::Host, text: &str, caret: usize) -> Vec<ide
     }
     let title = if update { "Update Table of Contents" } else { "Table of Contents" };
     let caret = ide_language::moved(caret, &edits);
-    vec![ide_language::Intention { title, values: Vec::new(), edits, select: caret..caret }]
+    vec![ide_language::Intention { title, values: Vec::new(), edits, select: caret..caret, copy: None }]
 }
 
 /// Whether there is any action in `language`.
@@ -71,18 +71,22 @@ impl CodeActionProvider for Intentions {
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: its indent is read once that is over.
             let shown = cx.update(|cx| view.upgrade().map(|v| (v.read(cx).indent.unit(), v.read(cx).read_only)));
-            let Some((unit, false)) = shown else { return Ok(Vec::new()) };
+            let Some((unit, read_only)) = shown else { return Ok(Vec::new()) };
             let at = range.start;
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, _| async move {
                     if generate {
-                        return Ok((table_of_contents(&host, &text, range.start), stamp(&text), None));
+                        let found = if read_only { Vec::new() } else { table_of_contents(&host, &text, range.start) };
+                        return Ok((found, stamp(&text), None));
                     }
                     let mut found = host.syntax().intentions(&language, &text, range.clone(), &unit);
                     if crate::cssactions::supported(language.as_str()) {
                         found.extend(crate::cssactions::find(language.as_str(), &text, range));
                     }
-                    let regexp = crate::checkregexp::literal_at(language.as_str(), &text, at).map(|_| at);
+                    // A read-only file has nothing to edit; what copies still works.
+                    found.retain(|i| !read_only || i.copy.is_some());
+                    let regexp =
+                        crate::checkregexp::literal_at(language.as_str(), &text, at).filter(|_| !read_only).map(|_| at);
                     Ok((found, stamp(&text), regexp))
                 })
             });
@@ -112,6 +116,10 @@ impl CodeActionProvider for Intentions {
             window.defer(cx, move |window, cx| {
                 crate::checkregexp::open(&state, &language, at as usize, window, cx);
             });
+            return Task::ready(Ok(()));
+        }
+        if let Some(serde_json::Value::String(text)) = action.data {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
             return Task::ready(Ok(()));
         }
         crate::pyintent::perform(state, action, window, cx);

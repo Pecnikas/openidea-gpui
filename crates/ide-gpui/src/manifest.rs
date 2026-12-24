@@ -7,7 +7,7 @@ use crate::lsp::{Provider, Slot};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, Pos, Severity};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -341,11 +341,6 @@ pub fn version_list(
         })
         .collect();
     ide_lsp::types::CompletionList { is_incomplete: true, items }
-}
-
-/// Takes the file's problems away once its last tab is gone.
-pub fn forget(path: PathBuf, intel: &Entity<crate::lsp::Intel>, cx: &mut App) {
-    intel.update(cx, |i, cx| i.publish(path, PRODUCER, Vec::new(), cx));
 }
 
 #[cfg(test)]

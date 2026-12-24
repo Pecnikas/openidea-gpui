@@ -1532,7 +1532,6 @@ mod go_cache_tests {
     #[cfg(unix)]
     #[test]
     fn cancelled_sdk_queries_do_not_poison_the_next_refresh() {
-        use std::os::unix::fs::PermissionsExt;
         use std::time::Instant;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -1548,7 +1547,7 @@ mod go_cache_tests {
         ] {
             let path = bin.join(name);
             std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&path);
         }
         let mut settings = Settings::default();
         settings.languages.rust.toolchain = "tools".into();
@@ -1601,7 +1600,6 @@ mod go_cache_tests {
     #[cfg(unix)]
     #[test]
     fn failed_cargo_queries_are_retried_without_manifest_changes() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=['members/*']\n").unwrap();
@@ -1613,7 +1611,7 @@ mod go_cache_tests {
         for name in ["cargo", "rustc"] {
             let path = bin.join(name);
             std::fs::write(&path, "#!/bin/sh\nexit 1\n").unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&path);
         }
         let mut settings = Settings::default();
         settings.languages.rust.toolchain = "tools".into();
@@ -1650,7 +1648,6 @@ mod go_cache_tests {
     #[cfg(unix)]
     #[test]
     fn cargo_metadata_writes_no_lock_file_for_a_crate_outside_the_workspace() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().canonicalize().unwrap();
         std::fs::write(root.join("Cargo.toml"), "[workspace]\nmembers=['app']\nexclude=['vendored']\n").unwrap();
@@ -1670,7 +1667,7 @@ mod go_cache_tests {
         );
         for (name, script) in [("cargo", cargo.as_str()), ("rustc", "#!/bin/sh\nexit 1\n")] {
             std::fs::write(bin.join(name), script).unwrap();
-            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&bin.join(name));
         }
         let mut settings = Settings::default();
         settings.languages.rust.toolchain = "tools".into();
@@ -1694,7 +1691,6 @@ mod go_cache_tests {
     #[cfg(unix)]
     #[test]
     fn libraries_publish_node_and_maven_while_cargo_is_running_and_cancel_it() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::mpsc;
         use std::time::Instant;
 
@@ -1719,7 +1715,7 @@ mod go_cache_tests {
         ] {
             let path = bin.join(name);
             std::fs::write(&path, script).unwrap();
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&path);
         }
         let mut settings = Settings::default();
         settings.languages.rust.toolchain = "tools".into();
@@ -2020,7 +2016,6 @@ mod zig_tests {
     #[cfg(unix)]
     #[test]
     fn zig_libraries_list_the_stdlib_and_fetched_packages() {
-        use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
         let stdlib = root.join("stdlib");
@@ -2056,7 +2051,7 @@ mod zig_tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&zig, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&zig);
         let mut settings = Settings::default();
         settings.languages.zig.zig = "tools".into();
         let groups = zig_groups(root, root, &settings, &CancellationToken::new());

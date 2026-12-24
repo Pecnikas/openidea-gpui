@@ -2557,6 +2557,8 @@ mod tests {
             documents: Default::default(),
             opened_projects: Default::default(),
             trace: Default::default(),
+            workspace_projects: Default::default(),
+            roslyn_projects_loaded: Default::default(),
         };
         assert!(server.mark_ready(generation, run.clone()));
         RefreshHarness { _dir: dir, mgr, server, generation, run, recorder, _server_peer: server_peer }

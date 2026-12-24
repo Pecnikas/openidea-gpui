@@ -8,7 +8,7 @@ use crate::backend::{Backend, BackendEvent};
 use crate::editor::DocView;
 use crate::snippet::{self, Snippet};
 use crate::workspace::ToolId;
-use futures::future::Future;
+use futures::future::{Either, Future};
 use gpui_kit::component::input::{CompletionProvider, DefinitionProvider, HoverProvider, Rope, RopeExt as _};
 use gpui_kit::*;
 use ide_core::event::ServerStatus;
@@ -310,6 +310,8 @@ pub struct Provider {
     debugger: Entity<crate::debug::Debugger>,
     pub extras: Rc<Extras>,
     completion: Slot,
+    /// What the language server still owes a list that shows the plugins' items so far.
+    remainder: Rc<RefCell<Remainder>>,
     hover: Slot,
     /// What plugins add to the pointer's documentation once it is on screen.
     appending: Slot,
@@ -320,6 +322,8 @@ pub struct Provider {
     /// Formatting as the user types `;` or `}`: its own slot, so a newer keystroke is the only thing that replaces it.
     pub typing: Slot,
     definitions: Rc<RefCell<Vec<Location>>>,
+    /// `definitions` were found by their name, not by the server.
+    by_name: Rc<Cell<bool>>,
     listed: Rc<RefCell<Listed>>,
     shown: Cell<bool>,
     resolving: Slot,
@@ -342,6 +346,15 @@ pub struct Provider {
     python: bool,
     /// The C / C++ rows the IDE adds to the code action list.
     pub cpp: RefCell<crate::cppcode::Shared>,
+}
+
+/// An answer on its way, or arrived, for the text and caret it was asked at.
+#[derive(Default)]
+enum Remainder {
+    #[default]
+    None,
+    Waiting(#[allow(dead_code)] Task<()>),
+    Arrived(Rope, usize, ide_lsp::types::CompletionList),
 }
 
 /// The last completion answer: what a resolve needs to turn an item back into the host's.
@@ -450,6 +463,7 @@ impl Provider {
             self.shown.set(true);
         } else if self.shown.replace(false) {
             self.templates_only.set(false);
+            self.remainder.take();
             *self.listed.borrow_mut() = Listed::default();
             self.extras.0.borrow_mut().clear();
         }
@@ -472,6 +486,7 @@ impl Provider {
             debugger,
             extras: Rc::default(),
             completion: Slot::default(),
+            remainder: Rc::default(),
             hover: Slot::default(),
             appending: Slot::default(),
             help: Slot::default(),
@@ -479,6 +494,7 @@ impl Provider {
             action: Slot::default(),
             typing: Slot::default(),
             definitions: Rc::default(),
+            by_name: Rc::default(),
             listed: Rc::default(),
             shown: Cell::new(false),
             resolving: Slot::default(),
@@ -524,10 +540,16 @@ impl Provider {
                     (label, l.path.to_path_buf(), l.range.start)
                 })
                 .collect();
+            const BY_NAME: &str = "Matched by name only";
+            let by_name = me.by_name.get();
             me.intel.update(cx, |intel, cx| match (items.len() > 1, at) {
-                (true, _) => intel.pick("Definitions", items, cx),
+                (true, _) => intel.pick(if by_name { BY_NAME } else { "Definitions" }, items, cx),
                 (false, at) => intel.open(target, at, cx),
             });
+            if by_name && several.len() == 1 {
+                let text = crate::locale::text(BY_NAME).to_string();
+                me.view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx)).ok();
+            }
             true
         }));
     }
@@ -709,6 +731,12 @@ fn rank(items: Vec<(i32, String, CompletionItem)>) -> Vec<CompletionItem> {
     hits.into_iter().map(|(_, i)| i).collect()
 }
 
+/// Whether the word before `offset` finds one of `items`.
+fn any_matches(items: &[CompletionItem], text: &Rope, offset: usize) -> bool {
+    let typed = text.slice(word_start(text, offset)..offset).to_string();
+    items.iter().any(|i| crate::fuzzy::fuzzy(&typed, filter_label(&i.label, i.filter_text.as_deref())).is_some())
+}
+
 /// A template row as a snippet item that replaces `from` bytes before the caret.
 fn template_item(row: &crate::templates::Row, text: &Rope, offset: usize) -> CompletionItem {
     let range = ide_core::Range { start: pos_at(text, offset - row.from), end: pos_at(text, offset) };
@@ -743,6 +771,23 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
         kind: Some(ide_lsp::types::CompletionKind::Reference),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&item.label, item.detail, text, range.end)
+    }
+}
+
+/// A row of the expressions of a GitHub workflow.
+fn expression_item(item: crate::workflowexpr::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
+    use crate::workflowexpr::Item;
+    use ide_lsp::types::CompletionKind;
+    let (name, kind, parameters) = match item {
+        Item::Context(name) => (name, CompletionKind::Variable, None),
+        Item::Property(name) => (name, CompletionKind::Property, None),
+        Item::Function(name, parameters) => (name.to_owned(), CompletionKind::Function, Some(parameters)),
+    };
+    CompletionItem {
+        kind: Some(kind),
+        label_detail: parameters.map(|p| format!("({p})")),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&name, "", text, range.end)
     }
 }
 
@@ -1081,7 +1126,7 @@ impl CompletionProvider for Provider {
         text: &Rope,
         offset: usize,
         trigger: lsp_types::CompletionContext,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> Task<Result<lsp_types::CompletionResponse>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
@@ -1128,6 +1173,31 @@ impl CompletionProvider for Provider {
                 }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
+        let makefile = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .filter(|v| v.read(cx).language == "makefile")
+            .map(|v| (v.read(cx).path.clone(), text.clone()));
+        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        let expression = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .and_then(|v| crate::workflowexpr::file(&v.read(cx).path))
+            .map(|file| (file, text.clone()));
+        // The rest of an answer whose first items are on screen.
+        let arrived = match self.remainder.take() {
+            Remainder::Arrived(asked, at, list) if at == offset && asked == text => Some(list),
+            _ => None,
+        };
+        let (early_tx, early_rx) = futures::channel::oneshot::channel();
+        let early_tx = std::sync::Mutex::new(Some(early_tx));
+        let on_early = ide_host::ops::Channel::new(move |list| {
+            if let Some(tx) = early_tx.lock().ok().and_then(|mut tx| tx.take()) {
+                let _ = tx.send(list);
+            }
+        });
         // The aliases of a Gradle version catalog in `libs.findLibrary("…")`.
         let aliases =
             self.view.upgrade().filter(|_| !only_templates && line_before(&text, offset).contains("find")).and_then(
@@ -1138,8 +1208,32 @@ impl CompletionProvider for Provider {
                 },
             );
         let pom = self.pom.get();
-        let ask = (!only_templates).then(|| {
+        let ask = (!only_templates && arrived.is_none()).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
+                if let Some((path, rope)) = makefile {
+                    let whole = rope.to_string();
+                    let found =
+                        tokio::task::spawn_blocking(move || crate::makefile::names::completion(&path, &whole, offset));
+                    let items = found.await.ok().flatten().map(|(range, kind, names)| {
+                        let detail = if kind == crate::makefile::names::Kind::Target { "target" } else { "variable" };
+                        let item = |label: String| crate::compose::Item { insert: label.clone(), label, detail };
+                        names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
+                    });
+                    let items = items.unwrap_or_default();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((file, rope)) = expression {
+                    let whole = rope.to_string();
+                    let found = tokio::task::spawn_blocking(move || {
+                        crate::workflowexpr::complete(&whole, offset, file, explicit)
+                    });
+                    if let Ok(Some(found)) = found.await {
+                        let range = found.range;
+                        let item = |i| expression_item(i, &rope, range.clone());
+                        let items = found.items.into_iter().map(item).collect();
+                        return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                    }
+                }
                 if let Some(whole) = coordinates {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
@@ -1166,7 +1260,9 @@ impl CompletionProvider for Provider {
                 {
                     return Ok((crate::manifest::completion_list(found), true));
                 }
-                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character).await.map(|list| (list, false))
+                ide_host::ops::lsp::lsp_completion(&host, &w, id, doc, pos, character, on_early)
+                    .await
+                    .map(|list| (list, false))
             })
         });
         let before = text_before(&text, offset);
@@ -1182,10 +1278,39 @@ impl CompletionProvider for Provider {
         let extras_cell = self.extras.clone();
         let listed_cell = self.listed.clone();
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
+        let (remainder, window) = (self.remainder.clone(), window.window_handle());
         cx.spawn(async move |cx| {
             let asked = match ask {
-                Some(task) => task.await,
-                None => Ok((ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() }, false)),
+                Some(task) => match futures::future::select(task, early_rx).await {
+                    Either::Left((all, _)) => all,
+                    Either::Right((Ok(first), rest)) if any_matches(&first.items, &text, offset) => {
+                        let (view, text) = (view.clone(), text.clone());
+                        let waiting = cx.spawn({
+                            let remainder = remainder.clone();
+                            async move |cx| {
+                                let Ok((list, _)) = rest.await else { return };
+                                // Ends this task: nothing may be awaited from here on.
+                                let last = remainder.replace(Remainder::Arrived(text, offset, list));
+                                window
+                                    .update(cx, |_, window, cx| -> Result<()> {
+                                        let state = view.read_with(cx, |v, _| v.state.clone())?;
+                                        state.update(cx, |s, cx| s.refresh_completions(window, cx));
+                                        Ok(())
+                                    })
+                                    .ok();
+                                drop(last);
+                            }
+                        });
+                        *remainder.borrow_mut() = Remainder::Waiting(waiting);
+                        Ok((first, false))
+                    }
+                    // Nothing the plugins sent matches what is typed: wait for everyone.
+                    Either::Right((_, rest)) => rest.await,
+                },
+                None => {
+                    let none = || ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() };
+                    Ok((arrived.unwrap_or_else(none), false))
+                }
             };
             let own_order = asked.as_ref().is_ok_and(|(_, own)| *own);
             let asked = asked.map(|(list, _)| list);
@@ -1532,6 +1657,7 @@ impl Provider {
         }
         let (decl, origin) = crate::compose::resolve(&whole, offset)?;
         let range = ide_core::Range::new(pos_at(text, decl.from), pos_at(text, decl.to));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1628,6 +1754,7 @@ impl Provider {
         let (catalog, entry, origin) = self.catalog_entry(text, offset, cx)?;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
         let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: catalog.path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
@@ -1654,6 +1781,7 @@ impl Provider {
         };
         let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+        self.by_name.set(false);
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
         let word = text
             .word_range(offset)
@@ -1739,6 +1867,7 @@ impl DefinitionProvider for Provider {
                         text.offset_to_position(origin.start),
                         text.offset_to_position(origin.end),
                     );
+                    provider.by_name.set(false);
                     let links = locations
                         .iter()
                         .filter_map(|location| {
@@ -1783,8 +1912,30 @@ impl Provider {
         let segment = java.as_ref().map(|s| s.range.clone());
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
+        let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
+        let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
+        let strings = self
+            .view
+            .upgrade()
+            .is_some_and(|v| ide_language::Syntax::PROPERTY_KEY_LANGUAGES.contains(&v.read(cx).language.as_str()));
+        let named = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let by_name = named.clone();
         let plugins = self.backend.plugins();
-        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, _, doc| async move {
+        let ask = self.ask(&self.definition, text.len(), cx, move |host, w, id, doc| async move {
+            if let Some((path, text)) = makefile {
+                let found =
+                    tokio::task::spawn_blocking(move || crate::makefile::names::definitions(&path, &text, offset));
+                let location = |(path, text, at): (PathBuf, String, usize)| {
+                    let at = pos_at(&Rope::from(text.as_str()), at);
+                    Location { path: path.into(), range: ide_core::Range { start: at, end: at }, uri: None }
+                };
+                return Ok(found
+                    .await
+                    .ok()
+                    .flatten()
+                    .map(|(_, all)| all.into_iter().map(location).collect())
+                    .unwrap_or_default());
+            }
             // What a plugin's index says of its own files goes before a server that reads them as plain text.
             if let Some(plugins) = plugins
                 && let Ok(Some(found)) =
@@ -1809,9 +1960,18 @@ impl Provider {
                     return Ok(own);
                 }
             }
+            // A string no type connects to the property it names (`['key']` for `{ key: 1 }`).
+            if strings
+                && !found.as_ref().is_ok_and(|f| !f.is_empty())
+                && let Ok(Some(keys)) = ide_host::ops::nav::nav_string_keys(&host, &w, doc, pos, id).await
+                && !keys.targets.is_empty()
+            {
+                named.store(true, std::sync::atomic::Ordering::Relaxed);
+                return Ok(keys.targets.into_iter().map(|t| t.location).collect());
+            }
             found
         });
-        let cell = self.definitions.clone();
+        let (cell, by_name_cell) = (self.definitions.clone(), self.by_name.clone());
         let view = self.view.clone();
         let c_family = self.is_c_family(cx);
         cx.spawn(async move |cx| {
@@ -1851,6 +2011,7 @@ impl Provider {
                 })
                 .collect();
             *cell.borrow_mut() = found;
+            by_name_cell.set(by_name.load(std::sync::atomic::Ordering::Relaxed));
             Ok(links)
         })
     }

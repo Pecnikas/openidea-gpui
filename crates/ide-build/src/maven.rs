@@ -5172,8 +5172,7 @@ mod tests {
         std::fs::write(&script, "#!/bin/sh\npwd > \"$1\"\nprintf 'BUILD SUCCESS\\n'\n").unwrap();
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            ide_core::script::make_executable(&script);
         }
         let model = load_with_linked(&a, None, &[], &["../B/pom.xml".into()]);
         let project = model.projects.iter().find(|p| p.artifact_id == "b").unwrap();

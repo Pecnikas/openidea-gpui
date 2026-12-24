@@ -222,10 +222,15 @@ impl Rules {
         looks.filter(|(_, look)| *look != Look::default()).collect()
     }
 
-    /// A line cut where its look or its link changes; the whole line is covered.
-    pub fn spans(&self, text: &str) -> Vec<Span> {
+    /// A line cut where its look or its link changes; the whole line is covered. `classes` are the links of its logger
+    /// classes.
+    pub fn spans(&self, text: &str, classes: &[Link]) -> Vec<Span> {
         let bytes: Vec<usize> = text.char_indices().map(|(i, _)| i).chain([text.len()]).collect();
-        let links: Vec<_> = self.links(text).into_iter().map(|l| (bytes[l.range().0]..bytes[l.range().1], l)).collect();
+        let mut links = self.links(text);
+        let free = |c: &&Link| links.iter().all(|l| c.range().1 <= l.range().0 || l.range().1 <= c.range().0);
+        let classes: Vec<_> = classes.iter().filter(free).cloned().collect();
+        links.extend(classes);
+        let links: Vec<_> = links.into_iter().map(|l| (bytes[l.range().0]..bytes[l.range().1], l)).collect();
         let looks = self.looks(text);
         let mut edges: Vec<usize> = links.iter().flat_map(|(r, _)| [r.start, r.end]).collect();
         edges.extend(looks.iter().flat_map(|(r, _)| [r.start, r.end]));
