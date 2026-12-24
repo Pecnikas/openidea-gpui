@@ -113,28 +113,6 @@ pub fn rename_partner(language: &str, text: &str, start: usize, end: usize, dele
     })
 }
 
-/// Expand tag (Alt+Enter) on the `<Foo />` at `caret`: the range and its new text.
-pub fn expand_tag(language: &str, text: &str, caret: usize) -> Option<(Range<usize>, String)> {
-    let blank = |t: &str| t.chars().all(|c| matches!(c, ' ' | '\t' | '\r' | '\n'));
-    parsed(language, text, |root, text| {
-        let at = |from: usize| {
-            let node = root.descendant_for_byte_range(from, (from + 1).min(text.len()))?;
-            // A statement in an attribute's value is not part of the element.
-            let own = ancestors(node).take_while(|n| n.kind() != "statement_block");
-            own.into_iter().find(|n| matches!(n.kind(), "jsx_element" | "jsx_self_closing_element"))
-        };
-        let expanded = |node: tree_sitter::Node<'_>| {
-            let name = Some(node).filter(|n| n.kind() == "jsx_self_closing_element" && !n.has_error())?;
-            let (end, name) = (node.end_byte() - 2, text.get(name.child_by_field_name("name")?.byte_range())?);
-            let line = text[..end].rfind('\n').map_or(0, |i| i + 1);
-            // The space of `<Foo />` goes; the indentation of a `/>` on its own line stays.
-            let from = if blank(&text[line..end]) { end } else { text[..end].trim_end().len() };
-            (!crate::smartkeys::markup::is_void(name)).then(|| (from..node.end_byte(), format!("></{name}>")))
-        };
-        at(caret).into_iter().chain(caret.checked_sub(1).and_then(at)).find_map(expanded)
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,19 +196,5 @@ mod tests {
     fn only_jsx_languages() {
         assert!(is_jsx("typescriptreact") && is_jsx("javascriptreact"));
         assert!(!is_jsx("typescript") && !is_jsx("javascript"));
-    }
-
-    #[test]
-    fn empty_tags_expand() {
-        let on = |marked: &str| {
-            let (at, mut text) = (marked.find('|').unwrap(), marked.replacen('|', "", 1));
-            let (range, insert) = expand_tag("typescriptreact", &text, at)?;
-            text.replace_range(range, &insert);
-            Some(text)
-        };
-        assert_eq!(on("const a = <Fo|o a={1} />;").as_deref(), Some("const a = <Foo a={1}></Foo>;"));
-        assert_eq!(on("const a = <Foo>|</Foo>;"), None);
-        assert_eq!(on("const a = <b|r />;"), None);
-        assert_eq!(on("const a = <Foo a={() => { x|; }} />;"), None);
     }
 }

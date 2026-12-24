@@ -1,57 +1,23 @@
-//! Smart Keys and context actions that only read the text (IDEA's Editor › General › Smart Keys): what Enter,
+//! Smart Keys that only read the text (IDEA's Editor › General › Smart Keys): what Enter,
 //! Backspace, Tab, Paste, Start New Line and some typed characters do in YAML, JSON, Python, JavaScript, markup and
-//! Markdown, and the actions on tags, tables and `.properties` entries in Show Context Actions.
+//! Markdown.
 //! One module per language has the edits as pure functions; this applies them to the editor.
 
 pub mod attrs;
-pub mod intentions;
 pub mod json;
-pub mod markup;
-pub mod mdtable;
-pub mod properties;
 pub mod python;
 pub mod statement;
-pub mod tags;
 pub mod template;
 pub mod yaml;
 
 use crate::actions::{Out, Sel, selections, smart};
 use crate::editor::DocView;
 use gpui_kit::{Context, Window};
-use std::ops::Range;
+use ide_language::markdown_table;
+pub use ide_language::{Change, markup};
 
-/// What a smart key or a context action does to the text.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    /// Replacements in the old text, in order and disjoint.
-    pub edits: Vec<(Range<usize>, String)>,
-    /// The caret in the new text.
-    pub caret: usize,
-}
-
-impl Change {
-    /// The same edits with the caret kept on its text: before an insertion at `caret`, at the start of a replaced
-    /// range it was in.
-    pub fn around(self, caret: usize) -> Self {
-        let mut at = caret;
-        for (range, insert) in self.edits.iter().take_while(|(r, _)| r.start < caret) {
-            at = if range.end <= caret { at + insert.len() - range.len() } else { at - (caret - range.start) };
-        }
-        Self { caret: at, ..self }
-    }
-
-    #[cfg(test)]
-    pub fn applied(&self, text: &str) -> String {
-        crate::actions::splice(text, &self.edits)
-    }
-
-    /// The new text with `|` at the caret.
-    #[cfg(test)]
-    pub fn marked(&self, text: &str) -> String {
-        let mut out = self.applied(text);
-        out.insert(self.caret, '|');
-        out
-    }
+fn is_markdown(language: &str) -> bool {
+    matches!(language, "markdown" | "mdx")
 }
 
 pub(crate) fn syntax() -> &'static ide_language::Syntax {
@@ -229,7 +195,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
 
 /// Tab and Shift+Tab in a Markdown table; false outside of one.
 pub(crate) fn table_tab(view: &mut DocView, forward: bool, cx: &mut Context<DocView>) -> bool {
-    if view.read_only || !intentions::is_markdown(&view.language) {
+    if view.read_only || !is_markdown(&view.language) {
         return false;
     }
     if view.state.read(cx).completion_menu_state().open
@@ -242,7 +208,7 @@ pub(crate) fn table_tab(view: &mut DocView, forward: bool, cx: &mut Context<DocV
     if forward && crate::actions::tab_out(around.0, around.1).is_some() {
         return false;
     }
-    let Some(to) = mdtable::next_cell(&text, caret, forward) else { return false };
+    let Some(to) = markdown_table::next_cell(&text, caret, forward) else { return false };
     view.state.update(cx, |s, cx| crate::actions::set_selections(s, &[Sel::caret(to)], cx));
     true
 }
@@ -250,7 +216,7 @@ pub(crate) fn table_tab(view: &mut DocView, forward: bool, cx: &mut Context<DocV
 /// Start New Line where a language does more than break the line.
 pub(crate) fn start_new_line(view: &DocView, text: &str, sels: &[Sel]) -> Option<Out> {
     let [one] = sels else { return None };
-    let change = intentions::is_markdown(&view.language).then(|| mdtable::new_row(text, one.head)).flatten()?;
+    let change = is_markdown(&view.language).then(|| markdown_table::new_row(text, one.head)).flatten()?;
     Some(Out { edits: change.edits, sels: vec![Sel::caret(change.caret)] })
 }
 

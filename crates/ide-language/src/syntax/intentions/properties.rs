@@ -1,6 +1,15 @@
 //! Copy property key / value in `.properties` files: the text the application reads, with escapes resolved and
 //! continued lines joined.
 
+use super::{Ask, Intention};
+
+pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
+    let Some((key, value)) = ask.caret().and_then(|caret| entry(ask.text, caret)) else { return };
+    let found = [("Copy property key to the clipboard", Some(key)), ("Copy property value to the clipboard", value)];
+    let copied = found.into_iter().filter_map(|(title, text)| Some((title, text.filter(|t| !t.is_empty())?)));
+    out.extend(copied.map(|(title, text)| Intention { copy: Some(text), ..ask.offer(title, Vec::new()) }));
+}
+
 /// `text` up to an unescaped character `ends` accepts, escapes resolved, and its length in `text`; `None` with a
 /// malformed `\uXXXX`, which `java.util.Properties` rejects.
 fn unescape(text: &str, ends: impl Fn(char) -> bool) -> Option<(String, usize)> {
@@ -46,7 +55,7 @@ fn continues(line: &str) -> bool {
 
 /// The key and value of the entry on the line of `at`, which may start on an earlier line; the value is `None` with
 /// a malformed escape in it.
-pub fn entry(text: &str, at: usize) -> Option<(String, Option<String>)> {
+fn entry(text: &str, at: usize) -> Option<(String, Option<String>)> {
     let lines: Vec<&str> = text.split('\n').collect();
     let at = text[..at].matches('\n').count();
     // Whether a line is a comment depends on whether it continues an entry, so read from a line that can't.
@@ -105,5 +114,12 @@ mod tests {
         assert_eq!(at("# a=1|"), None);
         assert_eq!(at("|\na=1"), None);
         assert_eq!(at("# note\\\na=|1"), pair("a", "1"));
+    }
+
+    #[test]
+    fn an_empty_value_is_not_offered() {
+        let copied = |text| super::super::testing::found("properties", text).1.into_iter().filter_map(|i| i.copy);
+        assert_eq!(copied("a\\:b = |c").collect::<Vec<_>>(), ["a:b", "c"]);
+        assert_eq!(copied("a|=").collect::<Vec<_>>(), ["a"]);
     }
 }

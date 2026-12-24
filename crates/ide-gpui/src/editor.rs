@@ -497,14 +497,6 @@ impl DocView {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
-        if provider.is_some() && crate::smartkeys::intentions::applies(&language) {
-            let intentions = crate::smartkeys::intentions::Intentions {
-                language: language.to_string(),
-                xaml: info.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xaml")),
-                view: cx.weak_entity(),
-            };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
-        }
         if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
             let intentions = crate::intentions::Intentions {
                 backend: backend.clone(),

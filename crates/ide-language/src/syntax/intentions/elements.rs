@@ -2,9 +2,9 @@
 //! back, Replace attribute with tag and back. Pure functions over the text and the caret; `intentions` lists what
 //! applies.
 
-use super::Change;
-use super::markup::{Dialect, Doc, Element, Kind, Token, is_void};
-use regex::Regex;
+use super::{Ask, Change, Intention};
+use crate::syntax::markup::{Dialect, Doc, Element, Kind, Token, is_void};
+use regex_lite::Regex;
 use std::sync::LazyLock;
 
 macro_rules! regex {
@@ -16,9 +16,18 @@ macro_rules! regex {
 const OPEN: &str = "<![CDATA[";
 const CLOSE: &str = "]]>";
 
-/// The titles (translated by the caller) and edits of the actions at `caret`. `xaml` files keep their attributes:
-/// `<Button.Content>` is a property there, not another element. `unit` is one level of indentation.
-pub fn intentions(language: &str, text: &str, caret: usize, xaml: bool, unit: &str) -> Vec<(&'static str, Change)> {
+/// The namespace of `x:` in every XAML file.
+const XAML: &str = "http://schemas.microsoft.com/winfx/";
+
+pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
+    let Some(caret) = ask.caret() else { return };
+    let xaml = ask.text.contains(XAML);
+    out.extend(intentions(ask.lang, ask.text, caret, xaml, ask.unit).into_iter().map(Intention::from));
+}
+
+/// The titles and edits of the actions at `caret`. `xaml` files keep their attributes: `<Button.Content>` is a
+/// property there, not another element. `unit` is one level of indentation.
+fn intentions(language: &str, text: &str, caret: usize, xaml: bool, unit: &str) -> Vec<(&'static str, Change)> {
     let Some(dialect) = Dialect::of(language) else { return Vec::new() };
     let doc = Doc::parse(text, dialect);
     let mut out = Vec::new();

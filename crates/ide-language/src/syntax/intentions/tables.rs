@@ -1,7 +1,7 @@
 //! Markdown tables, as in IDEA: the context actions that reformat a table and insert, remove, move and align its
 //! columns and rows, Tab between the cells, and Start New Line for an empty row.
 
-use super::Change;
+use super::{Ask, Change, Intention};
 use std::ops::Range;
 
 /// The width of a character on screen, in columns.
@@ -408,8 +408,15 @@ fn reformat(table: &Table<'_>, caret: usize) -> Option<Change> {
     change(edits, caret)
 }
 
-/// The titles (translated by the caller) and edits of the context actions at `caret`.
-pub fn intentions(text: &str, caret: usize) -> Vec<(&'static str, Change)> {
+pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
+    let Some(caret) = ask.caret() else { return };
+    let found = intentions(ask.text, caret).into_iter();
+    // `markdown.rs` has Reformat table where there is a grammar.
+    out.extend(found.filter(|(title, _)| ask.lang != "markdown" || *title != "Reformat table").map(Intention::from));
+}
+
+/// The titles and edits of the context actions at `caret`.
+fn intentions(text: &str, caret: usize) -> Vec<(&'static str, Change)> {
     let Some(table) = Table::at(text, caret) else { return Vec::new() };
     let mut out = Vec::new();
     let mut add = |title, change: Option<Change>| out.extend(change.map(|c| (title, c)));
