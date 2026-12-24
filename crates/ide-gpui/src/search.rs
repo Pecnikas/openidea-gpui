@@ -10,11 +10,11 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeResult, Pos, RequestId};
+use ide_core::{IdeResult, Pos, RequestId, TextEdit};
 use ide_host::ops::{self, Channel, search::SearchEvent};
 use ide_lsp::types::ReferenceAccess;
-use ide_search::{ProjectFileSet, ReplaceEvent, ReplaceTarget, SearchContext, SearchQuery, SearchScope};
-use std::collections::HashSet;
+use ide_search::{LineMatch, ProjectFileSet, ReplaceEvent, ReplaceTarget, SearchContext, SearchQuery, SearchScope};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,6 +30,44 @@ pub struct Hit {
     pub ranges: Vec<(u32, u32)>,
     pub offset: u32,
     pub access: Option<ReferenceAccess>,
+    /// Checksum of what the last match has after `text`; the replace compares it with the file.
+    rest: Option<u32>,
+}
+
+impl Hit {
+    /// Where each match starts in the file.
+    fn starts(&self) -> impl Iterator<Item = Pos> + '_ {
+        self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0))
+    }
+}
+
+/// Where `positions` of a text are after `edits` of it (disjoint, in document order, in the original coordinates).
+/// A position inside replaced text is dropped.
+fn moved(positions: &HashSet<Pos>, edits: &[TextEdit]) -> HashSet<Pos> {
+    let mut sorted: Vec<Pos> = positions.iter().copied().collect();
+    sorted.sort();
+    // The end of the last edit before the position, in the old and in the new text.
+    let (mut before, mut after) = (Pos::new(0, 0), Pos::new(0, 0));
+    let shift = |pos: Pos, before: Pos, after: Pos| {
+        let col = if pos.line == before.line { pos.col + after.col - before.col } else { pos.col };
+        Pos::new(pos.line + after.line - before.line, col)
+    };
+    let mut edits = edits.iter().peekable();
+    let mut out = HashSet::new();
+    for pos in sorted {
+        while let Some(edit) = edits.next_if(|e| e.range.end <= pos) {
+            let start = shift(edit.range.start, before, after);
+            let text = edit.new_text.replace("\r\n", "\n").replace('\r', "\n");
+            let (lines, last) = (text.matches('\n').count() as u32, text.rsplit('\n').next().unwrap_or_default());
+            let from = if lines == 0 { start.col } else { 0 };
+            before = edit.range.end;
+            after = Pos::new(start.line + lines, from + last.encode_utf16().count() as u32);
+        }
+        if edits.peek().is_none_or(|e| e.range.start > pos) {
+            out.insert(shift(pos, before, after));
+        }
+    }
+    out
 }
 
 /// Whether the line begins an import statement: `import a.b.C;`, `from a import C`.
@@ -224,6 +262,8 @@ pub struct SearchPanel {
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
     excluded: HashSet<(usize, usize)>,
+    /// Excluded matches of the list before a replace, at their new places: the search after it excludes them again.
+    carried: HashMap<PathBuf, HashSet<Pos>>,
     /// Show read, show write accesses (the usages window's two buttons).
     access: (bool, bool),
     /// Show import statements (the button next to them).
@@ -330,6 +370,7 @@ impl SearchPanel {
             title: None,
             origin: None,
             excluded: HashSet::new(),
+            carried: HashMap::new(),
             access,
             imports,
             usage_scope: UsageScope::All,
@@ -695,6 +736,7 @@ impl SearchPanel {
         self.origin = None;
         self.listed = None;
         self.excluded.clear();
+        self.carried.clear();
         self.preview = None;
     }
 
@@ -775,8 +817,24 @@ impl SearchPanel {
                 let hits: Vec<Hit> = file
                     .matches
                     .into_iter()
-                    .map(|m| Hit { line: m.line, text: m.text, ranges: m.ranges, offset: m.text_offset, access: None })
+                    .map(|m| Hit {
+                        line: m.line,
+                        text: m.text,
+                        ranges: m.ranges,
+                        offset: m.text_offset,
+                        access: None,
+                        rest: m.rest,
+                    })
                     .collect();
+                let g = self.groups.len();
+                if let Some(carried) = self.carried.get_mut(&*file.path) {
+                    for (h, hit) in hits.iter().enumerate() {
+                        let out = hit.starts().filter(|at| carried.remove(at)).count();
+                        if out > 0 {
+                            self.excluded.insert((g, h));
+                        }
+                    }
+                }
                 self.matches += hits.iter().map(|h| h.ranges.len().max(1) as u32).sum::<u32>();
                 self.push_group(Group { path: file.path.to_path_buf(), rel: file.rel_path, hits, test: None });
                 if !matches!(self.rows.get(self.selected), Some(Row::Hit(..)))
@@ -1231,28 +1289,54 @@ impl SearchPanel {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
+    /// Where the excluded matches start, also of those that the list has no longer.
+    fn excluded_starts(&self) -> HashMap<PathBuf, HashSet<Pos>> {
+        let mut out = self.carried.clone();
+        for &(g, h) in &self.excluded {
+            let group = &self.groups[g];
+            out.entry(group.path.clone()).or_default().extend(group.hits[h].starts());
+        }
+        out.retain(|_, starts| !starts.is_empty());
+        out
+    }
+
     fn do_replace(&mut self, with: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(query) = self.listed.clone().filter(|_| !self.stale(cx)) else {
             let text = "The search fields changed since the list was made. Search again first.";
             return self.overlay.update(cx, |o, cx| o.notify(Level::Warning, text, cx));
         };
-        let targets: Vec<ReplaceTarget> = self
-            .groups
-            .iter()
-            .enumerate()
-            .filter(|(g, group)| (0..group.hits.len()).any(|h| !self.excluded.contains(&(*g, h))))
-            .map(|(g, group)| {
-                let skip: Vec<Pos> = group
-                    .hits
-                    .iter()
-                    .enumerate()
-                    .filter(|(h, _)| self.excluded.contains(&(g, *h)))
-                    .flat_map(|(_, hit)| hit.ranges.iter().map(|r| Pos::new(hit.line, hit.offset + r.0)))
-                    .collect();
-                ReplaceTarget { path: group.path.clone().into(), only: None, skip: (!skip.is_empty()).then_some(skip) }
-            })
-            .collect();
-        let all = self.limit_hit && self.excluded.is_empty();
+        let all = self.limit_hit;
+        let targets: Vec<ReplaceTarget> = if all {
+            // Every match in the scope is replaced; one can be excluded without being in the refreshed list.
+            let target = |(path, skip): (PathBuf, HashSet<Pos>)| ReplaceTarget {
+                path: path.into(),
+                only: None,
+                skip: Some(skip.into_iter().collect()),
+                found: None,
+            };
+            self.excluded_starts().into_iter().map(target).collect()
+        } else {
+            let target = |(g, group): (usize, &Group)| {
+                let kept = || (0..group.hits.len()).filter(move |h| !self.excluded.contains(&(g, *h)));
+                let found = |h: usize| {
+                    let hit = &group.hits[h];
+                    LineMatch {
+                        line: hit.line,
+                        text: hit.text.clone(),
+                        ranges: hit.ranges.clone(),
+                        text_offset: hit.offset,
+                        rest: hit.rest,
+                    }
+                };
+                ReplaceTarget {
+                    path: group.path.clone().into(),
+                    only: Some(kept().flat_map(|h| group.hits[h].starts()).collect()),
+                    skip: None,
+                    found: Some(kept().map(found).collect()),
+                }
+            };
+            self.groups.iter().enumerate().map(target).collect()
+        };
         let preserve_case = self.preserve_case;
         let replaced = query.clone();
         let (tx, mut rx) = futures::channel::mpsc::unbounded();
@@ -1274,23 +1358,39 @@ impl SearchPanel {
             .await
         });
         cx.spawn_in(window, async move |this, cx| {
-            let mut summary = None;
+            let (mut summary, mut applied) = (None, Vec::new());
             while let Some(event) = rx.next().await {
-                if let ReplaceEvent::Done { summary: done } = event {
-                    summary = Some(done);
+                match event {
+                    ReplaceEvent::Done { summary: done } => summary = Some(done),
+                    ReplaceEvent::File { path, edits, .. } | ReplaceEvent::Failed { path, edits, .. } => {
+                        applied.push((path.to_path_buf(), edits));
+                    }
                 }
             }
             let result: IdeResult<()> = call.await;
             this.update_in(cx, |this, window, cx| {
+                let skipped = summary.as_ref().map_or(0, |s| s.skipped);
+                let level = if skipped > 0 { Level::Warning } else { Level::Info };
                 let text = match (result, summary) {
                     (Err(e), _) => format!("Replace failed: {}", e.message),
+                    (Ok(()), Some(s)) if s.skipped > 0 => format!(
+                        "Replaced {} matches in {} files, {} skipped because the file changed",
+                        s.replacements, s.files, s.skipped
+                    ),
                     (Ok(()), Some(s)) => format!("Replaced {} matches in {} files", s.replacements, s.files),
                     (Ok(()), None) => "Replace finished".into(),
                 };
-                this.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
+                this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
                 let live = this.listed.as_ref();
                 if same(live, &replaced) || same(live, &this.query_for(cx)) {
+                    let mut carried = this.excluded_starts();
+                    for (path, edits) in applied {
+                        if let Some(positions) = carried.get_mut(&path) {
+                            *positions = moved(positions, &edits);
+                        }
+                    }
                     this.start(window, cx);
+                    this.carried = carried;
                 }
                 // A list opened meanwhile (usages, another tab) stays. The replaced one then waits in a tab of its own
                 // and no longer matches the files: it asks for a new search before another replace.
@@ -1340,7 +1440,7 @@ fn references_in(
         let text: String =
             lines.get(range.start.line as usize).cloned().unwrap_or_default().chars().take(300).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
-        let hit = Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access };
+        let hit = Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access, rest: None };
         groups.last_mut().expect("a group was just pushed").hits.push(hit);
     }
     groups
