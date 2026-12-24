@@ -137,7 +137,7 @@ fn annotation(node: Node, imports: &[String], text: &str, out: &mut Tokens) {
         };
         let Some(language) = classes.iter().find_map(|c| embedded(c, &attribute)) else { continue };
         let mut parts = Vec::new();
-        literals(value, text, &mut parts);
+        literals(value, &mut parts);
         let joined: String = parts.iter().map(|r| &text[r.clone()]).collect();
         let tokens = match language {
             Embedded::Query => {
@@ -157,7 +157,7 @@ fn annotation(node: Node, imports: &[String], text: &str, out: &mut Tokens) {
 
 /// The text of the string literals of an attribute value without quotes and escape sequences: one literal, several
 /// joined with `+`, or an array of parts.
-fn literals(value: Node, text: &str, out: &mut Vec<Range<usize>>) {
+fn literals(value: Node, out: &mut Vec<Range<usize>>) {
     match value.kind() {
         "string_literal" => {
             let mut cursor = value.walk();
@@ -169,7 +169,7 @@ fn literals(value: Node, text: &str, out: &mut Vec<Range<usize>>) {
         "binary_expression" | "parenthesized_expression" | "element_value_array_initializer" => {
             let mut cursor = value.walk();
             for child in value.named_children(&mut cursor) {
-                literals(child, text, out);
+                literals(child, out);
             }
         }
         _ => {}
