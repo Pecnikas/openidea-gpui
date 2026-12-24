@@ -52,6 +52,7 @@ actions!(
         StartNewLine,
         PasteFromHistory,
         CopyReference,
+        CopyJsonPointer,
         CopyPathWithLineNumber,
         CopyAbsolutePathWithLineNumber,
         EscapeEntities,
@@ -75,7 +76,7 @@ impl Sel {
     pub fn range(&self) -> Range<usize> {
         self.anchor.min(self.head)..self.anchor.max(self.head)
     }
-    fn empty(&self) -> bool {
+    pub fn empty(&self) -> bool {
         self.anchor == self.head
     }
     fn like(&self, r: Range<usize>) -> Self {
@@ -362,12 +363,14 @@ pub fn comment_tokens(language: &str) -> (Option<&'static str>, Option<(&'static
     match language {
         "rust" | "java" | "kotlin" | "javascript" | "typescript" | "tsx" | "jsx" | "typescriptreact"
         | "javascriptreact" | "go" | "c" | "cpp" | "csharp" | "swift" | "scala" | "dart" | "php" | "groovy" | "zig"
-        | "proto" | "jsonc" | "json5" => (Some("//"), C),
+        | "proto" | "jsonc" | "json5" | "cfscript" => (Some("//"), C),
         "python" | "ruby" | "shellscript" | "bash" | "sh" | "yaml" | "toml" | "makefile" | "dockerfile" | "perl"
         | "r" | "elixir" | "properties" | "gitignore" | "nix" => (Some("#"), None),
         "sql" | "lua" | "haskell" => (Some("--"), if language == "sql" { C } else { None }),
         "css" | "scss" | "less" => (None, C),
         "html" | "xml" | "markdown" | "vue" | "svelte" => (None, Some(("<!--", "-->"))),
+        // `//` in the markup of a page is text that prints.
+        "cfml" => (None, Some(("<!---", "--->"))),
         "ini" => (Some(";"), None),
         "vim" => (Some("\""), None),
         _ => (None, None),
@@ -887,7 +890,9 @@ fn paste_text(
         [one] if one.empty() && view.language == "yaml" => yamlpaste::list_paste(&doc, text, one.head),
         _ => None,
     };
-    let planned = list.or_else(|| plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force));
+    let literal = crate::strclip::paste(&view.language, &doc, &sels, text, &view.indent.unit());
+    let planned =
+        list.or(literal).or_else(|| plan_paste(&doc, &sels, text, linewise, &mode, reformat, &view.indent, force));
     let Some(out) = planned else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
@@ -905,6 +910,12 @@ pub fn paste_entry(view: &mut DocView, index: usize, w: &mut Window, cx: &mut Co
         cx.default_global::<ClipHistory>().record(clip.text.clone(), clip.linewise);
         cx.write_to_clipboard(ClipboardItem::new_string(clip.text));
     }
+}
+
+fn cut_selections(sels: &[Sel]) -> Out {
+    let edits: Vec<_> = sorted(sels).iter().map(|s| (s.range(), String::new())).collect();
+    let carets = edits.iter().map(|(r, _)| Sel::caret(map_pos(&edits, r.end))).collect();
+    Out { edits, sels: carets }
 }
 
 /// The selected texts in document order, one per line, as the kit copies them.
@@ -1160,6 +1171,16 @@ fn edit(
     }
 }
 
+/// Whether every selection is in the script part of a CFML file: a `<cfscript>` block or a script component.
+fn in_cfml_script(text: &str, sels: &[Sel], language: &str) -> bool {
+    if text.len() > 1 << 20 || language != "cfml" {
+        return false;
+    }
+    let regions = crate::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+    let inside = |r: Range<usize>| regions.iter().any(|s| s.base <= r.start && r.end <= s.base + s.text.len());
+    sels.iter().all(|s| inside(s.range()))
+}
+
 /// Whether each of `starts` is where a child of a JSX element is: there `//` is text and a comment is `{/* … */}`.
 /// Inside a tag, inside `{…}` and around an element used as a value only JavaScript's own comments are valid.
 fn jsx_children(text: &str, starts: &[usize], language: &str) -> Vec<bool> {
@@ -1227,6 +1248,7 @@ fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out>
             return toggle_block_comments(text, pairs.collect());
         }
     }
+    let language = if in_cfml_script(text, sels, language) { "cfscript" } else { language };
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
         (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
@@ -1511,6 +1533,14 @@ fn clip_line(view: &mut DocView, cut: bool, w: &mut Window, cx: &mut Context<Doc
         let s = view.state.read(cx);
         (s.text().to_string(), selections(s))
     };
+    if let Some(copied) = crate::strclip::copied(&view.language, &text, &sels) {
+        cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+        cx.default_global::<ClipHistory>().record(copied, false);
+        if cut && !view.read_only {
+            edit(view, w, cx, |_, s, _| Some(cut_selections(s)));
+        }
+        return cx.stop_propagation();
+    }
     let Some(copied) = copy_lines(&text, &sels) else {
         remember_selection(view, cx);
         return;
@@ -1606,6 +1636,12 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     }))
     .on_action(cx.listener(|this, _: &CopyReference, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.reference(cx)));
+    }))
+    .on_action(cx.listener(|this, _: &CopyJsonPointer, _, cx| match this.json_pointer(cx) {
+        Some(pointer) => cx.write_to_clipboard(ClipboardItem::new_string(pointer)),
+        None => {
+            this.say(crate::prompt::Level::Info, "Put the caret on a property or a list item of a JSON file".into(), cx)
+        }
     }))
     .on_action(cx.listener(|this, _: &CopyPathWithLineNumber, _, cx| {
         cx.write_to_clipboard(ClipboardItem::new_string(this.path_with_line(false, cx)));
@@ -1964,6 +2000,17 @@ mod tests {
         assert_eq!(at("/p/tsconfig.json", false).unwrap(), "{\n//  \"a\": 1\n}");
         assert_eq!(at("/p/A.JSON", true).unwrap(), "{\n  /* \"a\": 1 */\n}");
         assert_eq!(at("/p/log.jsonl", false), None);
+    }
+
+    #[test]
+    fn a_cfml_page_takes_the_line_token_only_in_its_script() {
+        let page = "<cfset a = 1>\n<cfscript>\nb = 2;\n</cfscript>\n";
+        let at = |text: &str| {
+            let o = comment(page, &[caret(page.find(text).unwrap())], "cfml", false).unwrap();
+            run(page, &o)
+        };
+        assert_eq!(at("b = 2"), page.replace("b = 2", "//b = 2"));
+        assert_eq!(at("<cfset"), page.replace("<cfset a = 1>", "<!--- <cfset a = 1> --->"));
     }
 
     #[test]

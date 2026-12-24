@@ -108,6 +108,10 @@ The **Imports** tab sets how the TypeScript server writes the imports it adds (a
 
 In a Biome project, Biome's diagnostics show in the editor and the Problems tool window, and `⌥⏎` / `Alt+Enter` offers its quick fixes and suppressions. Biome's safe fixes (`source.fixAll.biome`) run with **Code › Code Cleanup** and, when **Settings › Tools › Actions on Save › Run code cleanup** is on, on save. When Biome's formatter is enabled, its fix-all formats the file too.
 
+### Check RegExp
+
+`⌥⏎` / `Alt+Enter` on a regular expression literal in a JavaScript, TypeScript, JSX or TSX file offers **Check RegExp**. It shows the expression and a sample text, and says as you type whether the sample matches, with the literal's flags. An expression edited there is written back to the file when the dialog closes, as one undo step, unless it's incomplete (an open `[` or a trailing `\`). A match that takes longer than 2 seconds is stopped.
+
 ## Run and test
 
 OpenIDEA detects run configurations when the project opens:

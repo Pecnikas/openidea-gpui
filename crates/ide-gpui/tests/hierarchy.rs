@@ -136,3 +136,29 @@ fn a_class_of_an_installed_python_package_shows_its_subclasses_and_bases(cx: &mu
     rig.cx.simulate_click(up, Modifiers::default());
     wait(&mut rig, "the supertypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Chat", "ABC"])));
 }
+
+/// On a call, the hierarchy is the called method's, not that of the method around the caret.
+#[gpui_kit::test]
+fn the_method_hierarchy_follows_the_call_at_the_caret(cx: &mut TestAppContext) {
+    let source =
+        b"class Base\n  fn run()\nclass Zed < Base\n  fn run()\nclass Other\n  fn walk()\n    run() //def 1:5\n";
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", source)]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 6));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(6, 5), window, cx);
+    });
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    rig.cx.simulate_keystrokes("ctrl-shift-h");
+    let want =
+        [("Base", "defines run"), ("Zed", "defines run")].map(|(name, mark)| (name.to_owned(), Some(mark.to_owned())));
+    wait(&mut rig, "the classes with run", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.marks(cx) == want)));
+}

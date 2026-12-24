@@ -206,7 +206,7 @@ fn context_actions_edit_css_editorconfig_and_json(cx: &mut TestAppContext) {
 fn lines_pasted_into_a_yaml_list_become_items(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.yaml", b"k:\n  - x\n  - "), ("a.txt", b"k:\n  - x\n  - ")]);
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    for (name, want) in [("a.yaml", "k:\n  - x\n  - one\n  - two"), ("a.txt", "k:\n  - x\n  - one\n    two")] {
+    for (name, want) in [("a.yaml", "k:\n  - x\n  - one\n  - two"), ("a.txt", "k:\n  - x\n  - one\n  two")] {
         let view = open(&mut rig, name);
         let state = view.read_with(&rig.cx, |v, _| v.state.clone());
         state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));

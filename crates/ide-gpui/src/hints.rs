@@ -594,6 +594,7 @@ impl CodeActionProvider for Fixes {
             all.range(line).any(|d| d.severity == gpui_kit::component::highlighter::DiagnosticSeverity::Error)
         });
         let only = self.provider.only.take();
+        self.provider.limited.set(only);
         let updates = match only {
             None if !self.provider.outdated.borrow().items.is_empty() => {
                 crate::manifest::fixes_at(&self.provider, &text.to_string(), range.clone())
@@ -829,6 +830,9 @@ pub struct Hints {
     values: Vec<InlayHint>,
     /// The colours of Tailwind classes, before the class.
     swatches: Vec<InlayHint>,
+    /// The cron expressions of `@Scheduled` methods in words, in Java and Kotlin.
+    crons: Vec<InlayHint>,
+    pub cron: bool,
     /// What plugins wrote after line ends.
     plugins: Vec<InlayHint>,
     shown: Option<Shown>,
@@ -879,6 +883,8 @@ impl Hints {
             bulb_task: None,
             sig_slot: Slot::default(),
             sig_task: None,
+            crons: Vec::new(),
+            cron: false,
             inlay_slot: Slot::default(),
             inlay_task: None,
             answer: Rc::default(),
@@ -1007,6 +1013,7 @@ impl Hints {
         self.seen = (len, cursor);
         self.bulb.set(None);
         if edited {
+            self.refresh_crons(&provider.backend().effective().editor, state, cx);
             self.lookup_inlay(provider, state, INLAY_DELAY, INLAY_RETRIES, cx);
         }
         self.lookup_bulb(provider, state, len, cursor, cx);
@@ -1084,11 +1091,29 @@ impl Hints {
         state: &Entity<EditorState>,
         cx: &mut Context<DocView>,
     ) {
+        self.refresh_crons(editor, state, cx);
         if !editor.inlay_hints && !self.lsp.is_empty() {
             self.lsp.clear();
             self.push(state, cx);
         }
         self.lookup_inlay(provider, state, Duration::ZERO, 0, cx);
+    }
+
+    fn refresh_crons(
+        &mut self,
+        editor: &ide_core::settings::EditorSettings,
+        state: &Entity<EditorState>,
+        cx: &mut Context<DocView>,
+    ) {
+        let shown = self.cron && shown(editor, ide_lsp::types::InlayKind::Other);
+        let text = if shown { state.read(cx).text().to_string() } else { String::new() };
+        let words = |c: &crate::cron::Literal| crate::cron::describe(c.expression, c.dialect);
+        let hint = |c| words(&c).map(|w| InlayHint { offset: c.end, label: format!(" {w}").into(), color: None });
+        let crons: Vec<InlayHint> = crate::cron::scheduled(&text).into_iter().filter_map(hint).collect();
+        if self.crons != crons {
+            self.crons = crons;
+            self.push(state, cx);
+        }
     }
 
     /// Shows the debug session's values after line ends (empty: none); they stay among the server's hints.
@@ -1125,7 +1150,7 @@ impl Hints {
 
     /// Moves the hints through an edit the way the kit moves the ones on screen.
     pub fn edited(&mut self, start: usize, old_end: usize, new_end: usize) {
-        for list in [&mut self.lsp, &mut self.values, &mut self.swatches] {
+        for list in [&mut self.lsp, &mut self.values, &mut self.swatches, &mut self.crons] {
             list.retain(|h| h.offset <= start || h.offset >= old_end);
             for h in list.iter_mut().filter(|h| h.offset >= old_end && h.offset > start) {
                 h.offset = h.offset - old_end + new_end;
@@ -1136,6 +1161,7 @@ impl Hints {
     fn push(&self, state: &Entity<EditorState>, cx: &mut App) {
         let mut all = self.lsp.clone();
         all.extend(self.swatches.iter().cloned());
+        all.extend(self.crons.iter().cloned());
         all.extend(self.values.iter().cloned());
         all.extend(self.plugins.iter().cloned());
         all.sort_by_key(|h| h.offset);

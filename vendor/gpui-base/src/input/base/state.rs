@@ -518,6 +518,8 @@ pub struct InputBaseState<M: InputModeKind> {
     pub(crate) readonly: bool,
     pub(crate) text_align: TextAlign,
     pub(super) masked: bool,
+    // OpenIDEA: see `set_keys_only`.
+    pub(super) keys_only: bool,
     pub(super) clean_on_escape: bool,
     pub(super) submit_on_enter: bool,
     /// Overrides for [`Self::text_input_configuration`].
@@ -1041,6 +1043,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             readonly: false,
             text_align: TextAlign::Left,
             masked: false,
+            keys_only: false,
             clean_on_escape: false,
             submit_on_enter: false,
             input_action: None,
@@ -1310,6 +1313,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         h.styles(range, self.editor_style.highlight_styles.as_ref())
     }
 
+    /// OpenIDEA: [`Self::syntax_styles`] under the semantic colours, in order and without overlaps, as the text is
+    /// painted; for a copy of the text in the editor's colours.
+    pub fn painted_styles(&self, range: &std::ops::Range<usize>) -> Vec<(std::ops::Range<usize>, gpui::HighlightStyle)> {
+        let language = match &self.mode {
+            LayoutMode::CodeEditor { language, .. } => language.name(),
+            _ => gpui::SharedString::default(),
+        };
+        let resolver = self.editor_style.highlight_styles.as_ref();
+        let semantic = self.extras.semantic_token_styles(&self.text, range, &language, resolver);
+        super::element::combine_highlights(self.syntax_styles(range), semantic)
+    }
+
     /// OpenIDEA: see [`InputHighlighter::syntax_nodes`](crate::input::InputHighlighter::syntax_nodes).
     pub fn syntax_nodes(
         &self,
@@ -1566,6 +1581,12 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(crate) fn readonly(mut self, readonly: bool) -> Self {
         self.readonly = readonly;
         self
+    }
+
+    // OpenIDEA: the input method stays off while keys are commands.
+    /// Whether typed text is handled as keys by the app (modal editing), so the platform's input method stays off.
+    pub fn set_keys_only(&mut self, keys_only: bool) {
+        self.keys_only = keys_only;
     }
 
     pub fn set_readonly(&mut self, readonly: bool, cx: &mut Context<Self>) {
@@ -4772,7 +4793,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
 impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
     fn accepts_text_input(&self, window: &mut Window, _cx: &mut Context<Self>) -> bool {
-        self.focus_handle.is_focused(window)
+        self.focus_handle.is_focused(window) && !self.keys_only
     }
 
     fn text_for_range(
