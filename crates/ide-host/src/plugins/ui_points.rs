@@ -100,6 +100,7 @@ use std::path::{Path, PathBuf};
 /// `detail-provider` renders the selected node's pane.
 pub const SERVICES_LOCATION: &str = "services";
 pub const MENUS: &str = "menus";
+pub const TOOLS_SUBMENUS: &str = "toolsSubmenus";
 pub const KEYMAPS: &str = "keymaps";
 pub const STATUS_BAR: &str = "statusBar";
 pub const SETTINGS: &str = "settings";
@@ -231,6 +232,32 @@ pub(super) fn project_view_pane(pkg: &Package, decl: toml::Value) -> Result<UiDe
     Ok(UiDecl::new(pane.id.clone(), pane.title.clone(), json(&pane)?))
 }
 
+/// The parent remains a regular Tools command on clients without submenu support.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ToolsSubmenu {
+    command: String,
+    commands: Vec<String>,
+}
+
+pub(super) fn tools_submenu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+    let d: ToolsSubmenu = decode(TOOLS_SUBMENUS, decl)?;
+    let ids = commands(pkg);
+    if !ids.contains(&d.command)
+        || !pkg.manifest.declarations(MENUS).iter().any(|m| {
+            m.get("menu").and_then(|v| v.as_str()) == Some("tools")
+                && m.get("command").and_then(|v| v.as_str()) == Some(d.command.as_str())
+        })
+    {
+        return Err("contributes.toolsSubmenus: parent must be a declared Tools command".into());
+    }
+    let mut seen = BTreeSet::from([&d.command]);
+    if d.commands.is_empty() || d.commands.iter().any(|id| !ids.contains(id) || !seen.insert(id)) {
+        return Err("contributes.toolsSubmenus: expected distinct declared commands other than the parent".into());
+    }
+    Ok(UiDecl::new(d.command.clone(), d.command.clone(), json(&d)?))
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct MenuDecl {
@@ -335,7 +362,7 @@ struct KeymapDecl {
 const ESCAPE: &str = "Escape";
 
 const MODIFIERS: [&str; 4] = ["Meta", "Ctrl", "Alt", "Shift"];
-const NAMED_KEYS: [&str; 22] = [
+const NAMED_KEYS: [&str; 24] = [
     "Enter",
     "Escape",
     "Tab",
@@ -358,6 +385,8 @@ const NAMED_KEYS: [&str; 22] = [
     "Slash",
     "Semicolon",
     "Quote",
+    "Backslash",
+    "Backquote",
 ];
 
 /// `Ctrl+Alt+C`, `Meta+K Meta+C` (a chord): at least one modifier per
@@ -405,6 +434,10 @@ pub(super) fn keymap(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String>
     for binding in std::iter::once(&d.key).chain(&d.mac) {
         if binding != ESCAPE {
             validate_binding(binding).map_err(|e| format!("contributes.keymaps: {e}"))?;
+        }
+        let key_names = binding.split_whitespace().filter_map(|stroke| stroke.rsplit('+').next());
+        if key_names.into_iter().any(|key| key == "Backslash" || key == "Backquote") {
+            pkg.manifest.needs_api("contributes.keymaps key `Backslash` / `Backquote`", 21)?;
         }
     }
     Ok(UiDecl::new(d.command.clone(), d.key.clone(), json(&d)?))
@@ -1083,6 +1116,10 @@ struct ViewDecl {
     /// Show the selected tree/list item's detail-provider tabs beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     detail: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    review: bool,
+    #[serde(rename = "reviewInEditor", default, skip_serializing_if = "std::ops::Not::not")]
+    review_in_editor: bool,
     /// `default` or `none` (tool-window web views that render their own header row).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     header: Option<String>,
@@ -1189,6 +1226,18 @@ pub(super) fn view(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
         pkg.manifest.needs_api("contributes.views.secondary", 3)?;
         if d.location == SERVICES_LOCATION {
             return Err(format!("view {:?}: `secondary` does not apply to a services view", d.id));
+        }
+    }
+    if d.review_in_editor {
+        pkg.manifest.needs_api("contributes.views.reviewInEditor", 24)?;
+        if !d.review {
+            return Err(format!("view {:?}: `reviewInEditor` requires `review = true`", d.id));
+        }
+    }
+    if d.review {
+        pkg.manifest.needs_api("contributes.views.review", 23)?;
+        if d.detail || d.web.is_some() || d.location == SERVICES_LOCATION {
+            return Err(format!("view {:?}: review needs a native tool window without detail tabs", d.id));
         }
     }
     if d.detail {
@@ -1986,6 +2035,54 @@ pub(super) fn locales(pkg: &Package, _decl: toml::Value) -> Result<UiDecl, Strin
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editor_preview_requires_a_native_review() {
+        let dir = tempfile::tempdir().unwrap();
+        let declare = |api: &str, fields: &str| {
+            let source = format!(
+                "id='test.review'\nname='Review'\nversion='1.0.0'\nengines.openidea='{api}'\nwasm='plugin.wasm'"
+            );
+            let pkg = Package::new(ide_extension::Manifest::parse(&source).unwrap(), dir.path().into());
+            view(&pkg, toml::from_str(&format!("id='changes'\ntitle='Changes'\n{fields}")).unwrap())
+        };
+        let enabled = "review = true\nreviewInEditor = true";
+        assert!(declare("^1.23", "review = true").unwrap().json.get("reviewInEditor").is_none());
+        assert!(declare("^1.23", enabled).is_err_and(|e| e.contains("new in plugin API 1.24")));
+        assert_eq!(declare("^1.24", enabled).unwrap().json["reviewInEditor"], true);
+        assert!(declare("^1.24", "reviewInEditor = true").is_err_and(|e| e.contains("requires `review = true`")));
+        assert!(
+            declare("^1.24", &format!("{enabled}\ndetail = true")).is_err_and(|e| e.contains("native tool window"))
+        );
+    }
+
+    #[test]
+    fn tools_submenu_requires_a_tools_parent_and_distinct_plugin_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = r#"id='test.tools'
+name='Tools'
+version='1.0.0'
+engines.openidea='^1.24'
+[[contributes.commands]]
+id='picker'
+title='Choose'
+[[contributes.commands]]
+id='open'
+title='Open'
+[[contributes.menus]]
+menu='tools'
+command='picker'"#;
+        let pkg = Package::new(ide_extension::Manifest::parse(source).unwrap(), dir.path().into());
+        let check = |parent, children| {
+            let decl = format!("command='{parent}'\ncommands=[{children}]");
+            tools_submenu(&pkg, toml::from_str(&decl).unwrap())
+        };
+        assert_eq!(check("picker", "'open'").unwrap().json["commands"][0], "open");
+        assert!(check("open", "'picker'").is_err());
+        for list in ["", "'picker'", "'unknown'", "'open','open'"] {
+            assert!(check("picker", list).is_err());
+        }
+    }
+
     #[test]
     fn git_menus_require_api21_and_accept_conditions_on_declared_commands() {
         for (api, valid) in [("^1.20", false), ("^1.21", true)] {
@@ -2926,6 +3023,23 @@ title = \"Prepare\"\n"
         let decl = locales(&pkg, toml::Value::Table(Default::default())).unwrap();
         assert_eq!(decl.json["tags"], serde_json::json!(["fr", "zh-CN"]));
         assert_eq!(decl.assets.iter().map(|(id, _)| id.as_str()).collect::<Vec<_>>(), ["locale/fr", "locale/zh-CN"]);
+    }
+
+    #[test]
+    fn backslash_and_backquote_keys_need_api_1_21() {
+        let dir = tempfile::tempdir().unwrap();
+        let check = |engines: &str, key: &str| {
+            let source = format!(
+                "id = \"p\"\nname = \"P\"\nversion = \"0.1.0\"\nengines.openidea = \"{engines}\"\n\n[[contributes.commands]]\nid = \"go\"\ntitle = \"Go\"\n\n[[contributes.keymaps]]\ncommand = \"go\"\nkey = \"{key}\"\n"
+            );
+            let manifest = ide_extension::Manifest::parse(&source)?;
+            let decl = manifest.declarations(KEYMAPS).into_iter().next().unwrap();
+            keymap(&Package::new(manifest, dir.path().to_path_buf()), decl)
+        };
+        assert!(check("^1.21", "Ctrl+Backslash").is_ok());
+        assert!(check("^1.21", "Meta+K Ctrl+Backquote").is_ok());
+        assert!(check("^1.20", "Ctrl+Backslash").unwrap_err().contains("1.21"));
+        assert!(check("^1.20", "Ctrl+Slash").is_ok());
     }
 
     #[test]

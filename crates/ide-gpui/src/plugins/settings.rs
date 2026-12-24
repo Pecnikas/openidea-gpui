@@ -27,6 +27,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 const LIMITS: &str = "The value exceeds this setting's limits.";
 const BAD_HOST: &str = "Enter a host (example.com) or a URL (https://example.com/).";
@@ -92,17 +93,46 @@ pub fn page_id(plugin: &str, page: Option<&str>, permissions: bool, cx: &App) ->
         .or_else(|| ids.iter().find(|id| id.starts_with(&format!("{prefix}.settings:"))).cloned())
 }
 
+/// The setting a plugin asked to show, until its page has: the plugin and the key.
+#[derive(Default)]
+struct Wanted(Option<(String, String)>);
+
+impl Global for Wanted {}
+
+/// How long a setting a plugin pointed at stays marked.
+const MARKED: Duration = Duration::from_millis(1600);
+
+/// Opens the Settings page of `plugin` that `page` names, `None` when it has none. `page#key` and `#key` also scroll to
+/// the setting `key` and focus it.
+pub fn open_page(
+    backend: &Backend,
+    plugin: &str,
+    page: Option<&str>,
+    permissions: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<()> {
+    let (page, key) = page.map_or((None, None), |p| match p.split_once('#') {
+        Some((page, key)) => (Some(page).filter(|p| !p.is_empty()), Some(key)),
+        None => (Some(p), None),
+    });
+    let id = page_id(plugin, page, permissions, cx)?;
+    crate::settings::open(backend.clone(), Some(&id), window, cx);
+    cx.set_global(Wanted(key.map(|key| (plugin.to_owned(), key.to_owned()))));
+    Some(())
+}
+
 /// The pages of the plugins that run now.
 pub fn pages(cx: &App) -> Vec<PageSpec> {
     let mut out = Vec::new();
     let mut secrets: BTreeMap<String, Vec<Secret>> = BTreeMap::new();
-    for c in ui::declarations("secrets", cx) {
+    for c in ui::all_declarations("secrets", cx) {
         if let Ok(secret) = serde_json::from_value(c.decl) {
             secrets.entry(c.plugin_id).or_default().push(secret);
         }
     }
     let mut declared: BTreeMap<String, Declared> = BTreeMap::new();
-    for c in ui::declarations("settings", cx) {
+    for c in ui::all_declarations("settings", cx) {
         match serde_json::from_value(c.decl) {
             Ok(settings) => drop(declared.insert(c.plugin_id, settings)),
             Err(e) => tracing::warn!("settings of plugin {}: {e}", c.plugin_id),
@@ -292,7 +322,10 @@ pub struct PluginSettings {
     /// An action of the page, a secret or a permission is on its way.
     busy: bool,
     error: Option<String>,
+    /// The setting a plugin pointed at, and whether it was scrolled to.
+    marked: Option<(usize, bool, Task<()>)>,
     _draft: Subscription,
+    _wanted: Subscription,
 }
 
 impl PluginSettings {
@@ -328,6 +361,7 @@ impl PluginSettings {
             }
             cx.notify();
         });
+        cx.default_global::<Wanted>();
         let mut this = Self {
             draft,
             content,
@@ -340,7 +374,9 @@ impl PluginSettings {
             info: None,
             busy: false,
             error: None,
+            marked: None,
             _draft: observed,
+            _wanted: cx.observe_global::<Wanted>(|_, cx| cx.notify()),
         };
         this.reload(cx);
         this
@@ -357,8 +393,9 @@ impl PluginSettings {
         }
         let Some(plugins) = self.backend(cx).plugins() else { return };
         let id = self.content.plugin.clone();
+        let project = self.backend(cx).plugin_project();
         let task = cx.background_spawn(async move {
-            let info = plugins.list(None).plugins.into_iter().find(|p| p.id == id);
+            let info = plugins.list(project.as_deref()).plugins.into_iter().find(|p| p.id == id);
             (plugins.secrets(&id).unwrap_or_default(), info)
         });
         cx.spawn(async move |this, cx| {
@@ -892,6 +929,46 @@ impl PluginSettings {
         }
     }
 
+    /// Marks the setting a plugin asked for, when it is one of this page.
+    fn take_wanted(&mut self, cx: &mut Context<Self>) {
+        let Some((plugin, key)) = cx.try_global::<Wanted>().and_then(|w| w.0.as_ref()) else { return };
+        if *plugin != self.content.plugin {
+            return;
+        }
+        let Some(i) = self.content.properties.iter().position(|s| s.key == *key) else { return };
+        cx.global_mut::<Wanted>().0 = None;
+        let rest = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(MARKED).await;
+            this.update(cx, |this, cx| {
+                this.marked = None;
+                cx.notify();
+            })
+            .ok();
+        });
+        self.marked = Some((i, false, rest));
+    }
+
+    /// The setting `i` as [`Self::setting`] draws it, marked and scrolled to when a plugin pointed at it.
+    fn marked_setting(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let field = self.setting(i, window, cx);
+        let Some((_, shown, _)) = self.marked.as_mut().filter(|m| m.0 == i) else { return field };
+        let first = !std::mem::replace(shown, true);
+        if first && let Some(Held { control: Control::Line(input), .. }) = self.held.get(&Path::of(i)) {
+            input.update(cx, |input, cx| input.focus(window, cx));
+        }
+        div()
+            .debug_selector(|| "plugin-setting-marked".into())
+            .relative()
+            .rounded(metrics::control_radius())
+            .bg(theme::palette(cx).selected)
+            .child(field)
+            .when(first, |d| {
+                let reveal = canvas(|bounds, window, _| window.request_autoscroll(bounds), |_, _, _, _| {});
+                d.child(reveal.absolute().size_full())
+            })
+            .into_any_element()
+    }
+
     fn setting(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let s = self.content.properties[i].clone();
@@ -1128,6 +1205,7 @@ fn fresh(item: &SettingSchema) -> Json {
 
 impl Render for PluginSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.take_wanted(cx);
         let content = self.content.clone();
         let values: Vec<Json> = (0..content.properties.len()).map(|i| self.value(i, cx)).collect();
         let by_key = content.properties.iter().map(|s| s.key.as_str()).zip(values).collect();
@@ -1148,7 +1226,7 @@ impl Render for PluginSettings {
             body = body.children(group.map(|title| heading(title.clone().into())));
             for (i, s) in content.properties.iter().enumerate() {
                 if visible[i] && s.group.as_ref() == group {
-                    body = body.child(self.setting(i, window, cx));
+                    body = body.child(self.marked_setting(i, window, cx));
                 }
             }
         }
@@ -1201,8 +1279,8 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
             cx.update(|window, cx| window.close_dialog(cx)).ok();
         }
         let Some(plugins) = backend.plugins().filter(|_| !changed.is_empty()) else { return stored };
-        let read = plugins.clone();
-        let infos = cx.background_spawn(async move { read.list(None).plugins }).await;
+        let (read, project) = (plugins.clone(), backend.plugin_project());
+        let infos = cx.background_spawn(async move { read.list(project.as_deref()).plugins }).await;
         for (plugin, key, cleared) in changed {
             let Some(info) = infos.iter().find(|p| p.id == plugin) else { continue };
             for net in info.net_settings.iter().filter(|n| n.setting == key) {

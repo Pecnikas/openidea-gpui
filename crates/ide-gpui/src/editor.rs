@@ -298,6 +298,8 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
+    pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
@@ -617,6 +619,7 @@ impl DocView {
         let mut this = Self {
             blame,
             plugin_marks,
+            marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
             root: None,
@@ -4377,6 +4380,15 @@ impl Render for DocView {
                                 .relative()
                                 .font_features(self.features.clone())
                                 .capture_any_mouse_down(cx.listener(Self::gutter_click))
+                                .id("doc-text")
+                                .on_mouse_move(
+                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
+                                )
+                                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                                    if !over && this.marker_tip.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }))
                                 .child(
                                     Editor::new(&self.state)
                                         .readonly(self.read_only)
@@ -4398,6 +4410,7 @@ impl Render for DocView {
                                 .children(self.chooser_view(cx))
                                 .children(crate::cppcode::chooser_view(self, cx))
                                 .children(deco_ui::overlays(self, cx))
+                                .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),
@@ -5545,6 +5558,20 @@ impl EditorArea {
 
     /// Closes an extra tab; a notebook with unsaved edits asks Save / Don't Save / Cancel first.
     pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let diff = self.extra(key).and_then(|v| v.downcast::<DiffTab>().ok());
+        if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
+            let (area, key) = (cx.entity(), key.to_owned());
+            let prompt = Prompt {
+                title: crate::locale::text("Discard the comment?").into(),
+                body: "The text you wrote was not posted.".into(),
+                input: None,
+                choices: vec![
+                    Choice::new("Discard", move |_, _, cx| area.update(cx, |a, cx| a.close_extra(&key, cx))).danger(),
+                    Choice::cancel(),
+                ],
+            };
+            return self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
         let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
         let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
         let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());
