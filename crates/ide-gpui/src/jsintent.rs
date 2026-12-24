@@ -23,6 +23,7 @@ fn action(intention: JavaScriptIntention, stamp: u64) -> lsp_types::CodeAction {
         stamp,
         edits: intention.edits.into_iter().map(|(r, t)| (r.start, r.end, t)).collect(),
         select: (intention.caret, intention.caret),
+        also: None,
     };
     lsp_types::CodeAction {
         title: crate::locale::messages(intention.title, &intention.names),
