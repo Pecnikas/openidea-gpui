@@ -984,6 +984,7 @@ fn tools_actions() -> Vec<MenuItem> {
     let mut items = vec![
         MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
         MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
+        MenuItem::action("HTTP Client: Show Cookies\u{2026}", crate::httpclient::ShowHttpCookies),
         MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
         MenuItem::separator(),
         MenuItem::Submenu(Menu {

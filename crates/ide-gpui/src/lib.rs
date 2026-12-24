@@ -86,6 +86,7 @@ pub mod helm;
 pub mod hierarchy;
 pub mod hints;
 pub mod httpclient;
+pub mod httpcookies;
 pub mod httpjson;
 pub mod icons;
 pub mod ignoredadd;
