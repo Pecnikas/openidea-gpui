@@ -20,6 +20,7 @@ pub mod ruby_preload;
 pub mod ruby_reporter;
 pub mod scope;
 pub mod simulator;
+pub mod solution;
 pub mod tomcat;
 pub mod trx;
 mod utf8;

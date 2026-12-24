@@ -57,6 +57,7 @@ pub enum Sort {
 
 mod nesting;
 pub mod panes;
+pub mod solution;
 
 pub mod cmd {
     /// The first of the plugins' entries.
@@ -136,6 +137,9 @@ pub mod cmd {
     pub const UNITY_META: usize = 85;
     /// `DOTNET + i`: the `i`-th of `dotnetcmds::COMMANDS`.
     pub const DOTNET: usize = 110;
+    pub const SOLUTION_PANE: usize = 104;
+    pub const ADD_DOTNET_PROJECT: usize = 105;
+    pub const OPEN_PROJECT_FILE: usize = 106;
     pub const UNMARK: usize = 82;
     pub const STICKY: usize = 83;
     pub const OPEN_PROJECT: usize = 84;
@@ -296,6 +300,8 @@ struct Inline {
 
 pub enum TreeEvent {
     Open(PathBuf),
+    /// Add New Project on a solution or a solution folder.
+    AddDotnetProject(solution::Place),
     /// Autoscroll to Source: the selected file shows in the editor, the focus stays in the tree.
     Peek(PathBuf),
     /// A single click opened the file: it shows in the preview tab.
@@ -714,6 +720,7 @@ pub struct Tree {
     folded_files: HashSet<PathBuf>,
     nesting_rules: nesting::Rules,
     panes: panes::Panes,
+    solution: solution::Pane,
     /// Set while a Unity project is open.
     unity: Option<crate::unitytree::Marks>,
     unity_meta_warnings: bool,
@@ -819,6 +826,9 @@ impl Tree {
                 if go {
                     this.load_extras(cx);
                 }
+                if created.iter().chain(modified).chain(removed).any(|p| solution::matters(p)) {
+                    this.load_solutions(cx);
+                }
                 if go || installed {
                     this.load_libs(cx);
                 }
@@ -861,6 +871,7 @@ impl Tree {
             nesting: o.nesting,
             nesting_rules: o.nesting_rules,
             panes: panes::Panes::new(o.pane),
+            solution: solution::Pane::default(),
             unity: None,
             unity_meta_warnings: o.unity_meta_warnings,
             nested_parents: HashSet::new(),
@@ -908,6 +919,7 @@ impl Tree {
         self.folded_files.clear();
         self.expanded.clear();
         self.panes.forget();
+        self.forget_solutions();
         self.selected = None;
         self.multi.clear();
         self.inline = None;
@@ -924,6 +936,7 @@ impl Tree {
             self.load(root, window, cx);
             self.load_roots(cx);
             self.load_extras(cx);
+            self.load_solutions(cx);
             // Their files open read-only however they are reached, so they are known before the node opens.
             self.load_libs(cx);
         }
@@ -1366,9 +1379,17 @@ impl Tree {
         {
             self.open_groups_above(&path);
         }
+        let solutions = self.is_solution_pane();
+        if solutions && let Some(path) = self.reveal.clone() {
+            self.open_solutions_above(&path);
+        }
         let mut rows = Vec::new();
         if let Some(root) = self.root.as_ref().filter(|r| self.expanded.contains(*r)) {
-            self.walk(root, 1, &mut rows);
+            if solutions {
+                self.walk_solutions(&mut rows);
+            } else {
+                self.walk(root, 1, &mut rows);
+            }
         }
         let mut libraries_done = false;
         for extra in &self.extras {
@@ -1479,6 +1500,9 @@ impl Tree {
             let entry = entries[index];
             let depth = depth + indent;
             let is_dir = is_dir(entry);
+            if is_dir && self.is_other_project(&entry.path) {
+                continue;
+            }
             let mut end = entry;
             let mut names = vec![entry.name.clone()];
             while self.compact
@@ -1622,8 +1646,11 @@ impl Tree {
     fn toggle(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if !self.expanded.remove(&path) {
             self.open_chain(&path);
-            if self.panes.virtuals.contains_key(&path) {
-                // Its rows are the folder's own.
+            if let Some(row) = self.panes.virtuals.get(&path) {
+                // Its rows are the folder's own, or those of a project's folder.
+                if let Some(dir) = row.files.clone().filter(|d| !self.children.contains_key(d)) {
+                    self.load(dir, window, cx);
+                }
             } else if path == libraries_node() {
                 if self.libs.is_none() {
                     self.load_libs(cx);
@@ -1655,8 +1682,13 @@ impl Tree {
             return;
         }
         if dir {
-            self.toggle(path, window, cx);
-        } else {
+            return self.toggle(path, window, cx);
+        }
+        let path = match self.panes.virtuals.get(&path) {
+            Some(row) => row.file.clone(),
+            None => Some(path),
+        };
+        if let Some(path) = path {
             cx.emit(TreeEvent::Open(path));
         }
     }
@@ -1841,6 +1873,7 @@ impl Tree {
         }
         let Some(path) = self.selected.clone() else { return };
         if path.extension().is_some_and(|e| e == "jar" || e == "cpuprofile")
+            || self.panes.virtuals.contains_key(&path)
             || !self.rows.iter().any(|r| r.path == path && !r.dir && !r.new)
         {
             return;
@@ -2813,7 +2846,13 @@ impl Tree {
         let sel = self.selection();
         if sel.is_empty() && self.selected.is_some() {
             let (list, _) = self.plugin_entries(cx);
-            return crate::plugins::ui::rows(&list, PLUGIN);
+            let mut rows = self.solution_menu();
+            let plugins = crate::plugins::ui::rows(&list, PLUGIN);
+            if !rows.is_empty() && !plugins.is_empty() {
+                rows.push(MenuRow::Sep);
+            }
+            rows.extend(plugins);
+            return rows;
         }
         let single = sel.len() == 1;
         let file = single && self.rows.iter().any(|r| Some(&r.path) == sel.first() && !r.dir);
@@ -3241,6 +3280,17 @@ impl Tree {
             |p: &PathBuf| self.root.as_deref().and_then(|r| p.strip_prefix(r).ok()).map(|r| r.display().to_string());
         let joined = |list: Vec<String>| ClipboardItem::new_string(list.join("\n"));
         match command {
+            SOLUTION_PANE => self.choose_solution_pane(cx),
+            ADD_DOTNET_PROJECT => {
+                if let Some(place) = self.solution_place() {
+                    cx.emit(TreeEvent::AddDotnetProject(place));
+                }
+            }
+            OPEN_PROJECT_FILE => {
+                if let Some(file) = self.solution_file() {
+                    cx.emit(TreeEvent::Open(file));
+                }
+            }
             NEW_FILE | NEW_DIR => self.new_item(command == NEW_DIR, window, cx),
             NEW_TEMPLATE..EXTERNAL_TOOL => {
                 let n = command - NEW_TEMPLATE;
@@ -3439,7 +3489,7 @@ impl Tree {
                 }
             }
             id if (DOTNET..DOTNET + crate::dotnetcmds::COMMANDS.len()).contains(&id) => {
-                if let Some(path) = paths.first() {
+                if let Some(path) = paths.first().cloned().or_else(|| self.solution_file()) {
                     cx.emit(TreeEvent::Dotnet(crate::dotnetcmds::COMMANDS[id - DOTNET], path.clone()));
                 }
             }
