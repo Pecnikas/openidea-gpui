@@ -6,6 +6,7 @@
 mod contexts;
 mod detached;
 mod plugintools;
+mod services;
 mod windowing;
 
 pub use windowing::{Side, is_linked_worktree};
@@ -2100,39 +2101,6 @@ impl Workspace {
 
     pub fn agent_panel(&self) -> Entity<crate::agent::AgentPanel> {
         self.panel(ToolId::Agent).downcast().expect("the agent panel")
-    }
-
-    fn services_event(&mut self, event: &crate::services::ServicesEvent, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::services::ServicesEvent as E;
-        match event.clone() {
-            E::ChangeLimits(container) => self.change_container_limits(container, window, cx),
-            E::Terminal { title, program, args } => {
-                self.show_tool(ToolId::Terminal, cx);
-                self.in_terminal_window(window, cx, move |t, window, cx| {
-                    t.command_tab(title, program, args, window, cx)
-                })
-            }
-            E::Push(image) => {
-                let (panel, source) = (self.services_panel(), image.clone());
-                let prompt = Prompt {
-                    title: "Push Image".into(),
-                    body: "Push as, e.g. registry.example.com/team/app:1.0".into(),
-                    input: Some(image),
-                    choices: vec![
-                        Choice::new("Push", move |name, _, cx| {
-                            let Some(name) = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()) else {
-                                return;
-                            };
-                            panel.update(cx, |p, cx| p.push(source, name, cx))
-                        })
-                        .primary(),
-                        Choice::cancel(),
-                    ],
-                };
-                self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx))
-            }
-            E::Notify(level, text) => self.notify(level, text, cx),
-        }
     }
 
     pub fn services_panel(&self) -> Entity<crate::services::ServicesPanel> {

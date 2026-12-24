@@ -350,6 +350,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(true, crate::recorder::NameLastMacro, |this, window, cx| this.name_macro(window, cx));
     root = root
         .on_action(cx.listener(|this, a: &crate::recorder::NamedMacro, window, cx| this.named_macro(a, window, cx)))
+        .on_action(
+            cx.listener(|this, image: &crate::services::image::PullImage, window, cx| {
+                this.pull_image(image, window, cx)
+            }),
+        )
         .on_action(cx.listener(|this, a: &crate::quicklists::ShowQuickList, window, cx| {
             this.show_quick_list(&a.id, window, cx)
         }));
