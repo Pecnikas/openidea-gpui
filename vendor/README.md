@@ -27,6 +27,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | file | what | why |
 |---|---|---|
 | `src/input/editor/lsp/completions.rs`, `gpui-component/src/input/popovers/{completion_menu,caret_anchored}.rs` | `CompletionMenuOptions::kind_icon` (the host draws the kind icon, the Lucide ones were not served); no empty documentation panel; the popup is shifted left to fit the window instead of squeezed | completion popup look (B28) |
+| `src/link_opener.rs`, `src/text/text_view.rs`, `gpui-component/src/input/popovers/mod.rs` | `LinkOpener`, a global that opens the links clicked in text views and hovers | plugins open links of their hosts in the IDE |
 | `src/input/base/state.rs` | `insert_pair`: a pair written at the cursors that the editor treats as closed by itself | `#{}` in Ruby strings (Smart Keys) |
 | `src/input/editor/spacers.rs` | `refresh_semantic_tokens` | asked again when the server becomes ready |
 | `src/input/base/state.rs`, `base/element.rs`, `base/tab_stops.rs`, `editor/display_map/inline_line.rs` | `InlayHint` (offset + label, and a colour for a swatch) on the state: `set_inlay_hints`, shifted through every edit, drawn as an empty-range inline fragment; tab stops of the piece after a hint start at its x; a click on a hint resolves to its offset | inlay hints (B13) |
@@ -46,6 +47,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `gpui-component/src/input/popovers/{completion,code_action}_menu.rs` | `handle_action` no longer calls `cx.propagate()` for a handled Enter | accepting an item with Enter also typed a newline (the key event kept propagating to the input handler) |
 | `src/input/editor/line_decorations.rs`, `base/{kind,element,state}.rs`, `editor/mod.rs` | `LineDecoration::with_slot`, `LineDecorationProvider::gutter_icon_slots` (the icon column is as many icons wide), `EditorState::gutter_icon_slot_at` | run and inheritance icons and the breakpoint on one row, each clickable (B6, B7) |
 | `src/input/base/state.rs` | `skip_history_step(redo)` moves the top undo (redo) step to the other stack without replaying it | a refactoring undone or redone by the host is one step in every open file (B45) |
+| `src/input/base/{state,undo_manager}.rs` | `join_history_steps()` makes the last two undo steps one | a completion and the edit it brings along (an import, the `f` of an f-string) are undone together |
 | `src/input/base/state.rs` | `replay_history_step(undo)` is undo / redo without the field focused | the CSV Data view takes undo and redo while the text field is not drawn |
 | `src/input/editor/lsp/completions.rs`, `src/input/base/state.rs` | `is_context_menu_open` and `indent_of_next_line_at` are public | shift+Enter (Start New Line) hands the key back to the completion list when it is open and indents like Enter (B23) |
 | `src/input/base/element.rs` | fold column 16 px (was 18), chevrons only on gutter hover or when folded, not on the current line | web fold gutter (B4) |

@@ -865,3 +865,22 @@ fn a_refactoring_the_server_does_not_offer_says_so(cx: &mut TestAppContext) {
     rig.cx.dispatch_action(ide_gpui::lsp::RefactorTypeAlias);
     assert_eq!(told(&mut rig), "Cannot perform refactoring. The language server does not offer it here");
 }
+
+/// With gopls the card opens; without it the message is about gopls, not that nothing is offered.
+#[gpui_kit::test]
+fn change_signature_asks_for_the_go_function(cx: &mut TestAppContext) {
+    let (mut rig, view) = view_of(cx, "a.go", b"package a\n\nfunc Load(path string, limit int) {}\n");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(17..17, cx)));
+    rig.cx.dispatch_action(ide_gpui::lsp::RefactorSignature);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let executor = rig.cx.executor();
+    let mut said = String::new();
+    rig.until("the card or its error", |cx| {
+        executor.advance_clock(std::time::Duration::from_millis(50));
+        said = overlay.read_with(cx, |o, _| o.notice().map(|(_, text)| text.to_string()).unwrap_or_default());
+        !said.is_empty() || view.read_with(cx, |v, _| v.sig.is_some())
+    });
+    assert!(said.is_empty() || said.contains("gopls"), "{said}");
+}

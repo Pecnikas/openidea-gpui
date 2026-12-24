@@ -320,6 +320,7 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -531,6 +532,10 @@ impl DocView {
             };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
         }
+        if provider.is_some() && crate::jsintent::applies(&language) {
+            let intentions = crate::jsintent::Intentions { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
@@ -715,6 +720,7 @@ impl DocView {
             fields: None,
             blame,
             plugin_marks,
+            tab_title: Default::default(),
             marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
@@ -977,6 +983,15 @@ impl DocView {
     /// The byte ranges plugins marked.
     pub fn plugin_marked(&self) -> Vec<std::ops::Range<usize>> {
         self.plugin_marks.ranges()
+    }
+
+    /// The labels plugins put over the text, as they were painted last.
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+        self.plugin_marks.drawn_labels()
+    }
+
+    fn plugin_labels(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        self.plugin_marks.has_labels().then(|| self.plugin_marks.paint_labels(&self.state, cx))
     }
 
     /// The byte ranges plugins coloured from the syntax tree.
@@ -2181,6 +2196,11 @@ impl DocView {
         self.path.file_name().map_or_else(|| self.path.display().to_string(), |n| n.to_string_lossy().into_owned())
     }
 
+    /// What its tab is called: as a plugin names it, else the file's name.
+    pub fn tab_name(&self) -> String {
+        self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
+    }
+
     /// Unsaved work: what the backend holds unsaved, what has not reached it yet, and recovered text of a file that no
     /// longer exists (even empty text).
     pub fn is_dirty(&self) -> bool {
@@ -2756,6 +2776,11 @@ impl DocView {
                     let end = edit.new_end_byte;
                     let behind = taken.behind.into_iter().map(|(r, text)| (end + r.start..end + r.end, text)).collect();
                     self.add_edits(taken.edits, edit.start_byte, behind, after, window, cx);
+                    self.state.update(cx, |s, _| {
+                        if s.text() != after {
+                            s.join_history_steps();
+                        }
+                    });
                 } else if let Some(index) = taken.unresolved {
                     late = Some((index, edit.start_byte, edit.new_end_byte));
                 }
@@ -3251,12 +3276,15 @@ impl DocView {
         while to > from && text[..to].ends_with(char::is_whitespace) {
             to -= text[..to].chars().next_back().map_or(1, char::len_utf8);
         }
-        let selection = text[from..to].to_owned();
         let last_end = line_end(to);
         let lines = !selected || (from == first + indent.len() && text[to..last_end].trim().is_empty());
+        if lines && self.language == "ruby" {
+            to = Some(t::heredocs_end(&text, last_end)).filter(|end| *end > last_end).unwrap_or(to);
+        }
+        let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let entries = t::surround_entries(&user, &self.language, lines, inline, templates_only);
+        let entries = t::surround_entries(&user, &self.language, lines, inline, !indent.is_empty(), templates_only);
         if entries.is_empty() {
             return;
         }
@@ -3293,7 +3321,14 @@ impl DocView {
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code: true, unit: &unit };
+        let site = t::Site {
+            before: &before,
+            language: &self.language,
+            path: &path,
+            in_code: true,
+            unit: &unit,
+            go_return: None,
+        };
         let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
         provider.extras.expect(pop.range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
@@ -3324,7 +3359,8 @@ impl DocView {
         let unit = self.indent.unit();
         let path = self.path.to_string_lossy().into_owned();
         let user = t::User::load(&self.backend.dirs.config);
-        let site = t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit };
+        let site =
+            t::Site { before: &before, language: &self.language, path: &path, in_code, unit: &unit, go_return: None };
         let Some(row) = t::tab_row(&site, &user) else { return false };
         if !row.postfix {
             self.apply_row(&row, range.start, window, cx);
@@ -3339,7 +3375,12 @@ impl DocView {
         let task = provider.ask(&provider.action, len, cx, move |host, w, _, doc| async move {
             ide_host::ops::doc::doc_selection_ranges(&host, &w, doc, offset).await
         });
-        let done = move |this: &mut Self, ranges: Vec<ide_core::Range>, window: &mut Window, cx: &mut Context<Self>| {
+        let go_return = lsp::go_return(&self.backend, &self.language, &text, range.start, cx);
+        let done = move |this: &mut Self,
+                         ranges: Vec<ide_core::Range>,
+                         go_return: Option<String>,
+                         window: &mut Window,
+                         cx: &mut Context<Self>| {
             // A tab switch invalidates the key even if focus has yet to move or has already returned.
             if this.away != away || !this.focused(window, cx) {
                 return;
@@ -3358,7 +3399,14 @@ impl DocView {
                 .collect();
             let path = this.path.to_string_lossy().into_owned();
             let user = t::User::load(&this.backend.dirs.config);
-            let site = t::Site { before: &before, language: &language, path: &path, in_code: true, unit: &unit };
+            let site = t::Site {
+                before: &before,
+                language: &language,
+                path: &path,
+                in_code: true,
+                unit: &unit,
+                go_return: go_return.as_deref(),
+            };
             let mut rows = t::tab_postfix(&site, &user, &spans);
             match rows.len() {
                 0 => this.plain_tab(window, cx),
@@ -3394,7 +3442,8 @@ impl DocView {
         cx.spawn_in(window, async move |this, cx| {
             // Restricted mode refuses the host call: the innermost expression still expands.
             let ranges = task.await.unwrap_or_default();
-            this.update_in(cx, |this, window, cx| done(this, ranges, window, cx)).ok();
+            let go_return = go_return.await;
+            this.update_in(cx, |this, window, cx| done(this, ranges, go_return, window, cx)).ok();
         })
         .detach();
         true
@@ -4396,7 +4445,7 @@ impl Render for DocView {
                 }
             }))
             .on_action(cx.listener(|this, _: &RefactorSignature, w, cx| {
-                if matches!(this.language.as_str(), "java" | "kotlin" | "python") {
+                if matches!(this.language.as_str(), "java" | "kotlin" | "python" | "go") {
                     this.start_signature(w, cx)
                 } else {
                     this.actions_only(Only::Signature, w, cx)
@@ -4640,6 +4689,7 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
                                 .children(quick_doc)
@@ -4652,6 +4702,7 @@ impl Render for DocView {
                                 .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
+                                .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),
@@ -7599,7 +7650,7 @@ impl EditorArea {
                     .tabs
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).name()).active(i == g.active))
+                    .map(|(i, t)| Row::data(cmd::TAB + i, t.read(cx).tab_name()).active(i == g.active))
                     .collect();
                 (*at, *gid, None, rows, "tabs-menu")
             }
@@ -7649,6 +7700,7 @@ impl EditorArea {
         let dirty = v.is_dirty();
         let name = v.name();
         let icon = icons::file_icon(&name, metrics::ICON, cx);
+        let (name, tooltip) = (v.tab_name(), v.tab_title.tooltip().map(str::to_owned));
         let active = self.shows(gi, i);
         let (close_view, middle_view) = (view.clone(), view.clone());
         let pinned = self.pinned.contains(&view.entity_id());
@@ -7671,6 +7723,7 @@ impl EditorArea {
             })
             .on_drop(cx.listener(move |this, d: &DraggedDocTab, _, cx| this.drop_tab(d, gid, i, cx)))
             .debug_selector(move || tab_key.clone())
+            .when_some(tooltip, |d, tip| d.tooltip(theme::tooltip(tip)))
             .group(group.clone())
             .flex()
             .flex_none()

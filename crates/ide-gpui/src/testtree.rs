@@ -2629,8 +2629,8 @@ fn rerun_failed_doctests(config: &RunConfig, failed: &[Vec<String>]) -> Option<R
 /// The folder a run works in: its own (relative to the project), else the project's.
 pub fn run_dir(cwd: Option<&Path>, root: Option<&Path>) -> Option<PathBuf> {
     match (cwd, root) {
-        (Some(cwd), Some(root)) if !cwd.is_absolute() => Some(root.join(cwd)),
-        (Some(cwd), _) => Some(cwd.to_path_buf()),
+        (Some(cwd), Some(root)) => Some(ide_core::host_path::join(root, cwd)),
+        (Some(cwd), None) => Some(cwd.to_path_buf()),
         (None, root) => root.map(Path::to_path_buf),
     }
 }
@@ -3410,6 +3410,15 @@ mod tests {
         "    math::fails",
         "test result: FAILED. 1 passed; 1 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.02s",
     ];
+
+    #[test]
+    fn a_run_works_in_its_own_folder_on_a_windows_host_too() {
+        let root = Path::new("C:/src/app");
+        let dir = |cwd: &str| run_dir(Some(Path::new(cwd)), Some(root)).unwrap();
+        assert_eq!(dir("web"), Path::new("C:/src/app/web"));
+        assert_eq!(dir("C:/src/app/web"), Path::new("C:/src/app/web"));
+        assert_eq!(run_dir(None, Some(root)).unwrap(), root);
+    }
 
     #[test]
     fn libtest_output_becomes_a_tree_with_counts_output_and_a_location() {

@@ -22,7 +22,7 @@ pub struct RunCommand {
     pub command: String,
     pub arg: Option<String>,
     pub paths: Vec<PathBuf>,
-    /// The repositories and the branch a Git menu is about.
+    /// The repositories and the branch or the commits a Git menu is about.
     pub git: Option<ide_plugin::GitActionContext>,
 }
 
@@ -34,6 +34,8 @@ struct Scope {
     names: BTreeMap<String, String>,
     /// The capabilities each running plugin declares.
     capabilities: BTreeMap<String, Vec<String>>,
+    /// The hosts each plugin may open links of.
+    links: BTreeMap<String, Vec<String>>,
     titles: BTreeMap<(String, String), (String, Option<String>)>,
 }
 
@@ -65,6 +67,15 @@ pub fn set(window: &Arc<str>, snapshot: &PluginsSnapshot, cx: &mut App) {
             .iter()
             .filter(running)
             .map(|p| (p.id.clone(), p.capabilities.iter().map(|c| c.id.clone()).collect()))
+            .collect(),
+        links: snapshot
+            .plugins
+            .iter()
+            .filter(running)
+            .map(|p| {
+                let granted = p.capabilities.iter().filter(|c| c.granted);
+                (p.id.clone(), granted.filter_map(|c| c.id.strip_prefix("url.handle:")).map(str::to_owned).collect())
+            })
             .collect(),
         titles,
     };
@@ -187,6 +198,12 @@ pub fn runs(plugin: &str, window: &Arc<str>, cx: &App) -> bool {
     scope(window, cx).is_some_and(|s| s.capabilities.contains_key(plugin))
 }
 
+/// Whether the user lets `plugin` open links of `host`.
+pub fn opens_host(plugin: &str, host: &str, window: &Arc<str>, cx: &App) -> bool {
+    let hosts = scope(window, cx).and_then(|s| s.links.get(plugin));
+    hosts.is_some_and(|hosts| hosts.iter().any(|h| ide_extension::host_matches(h, host)))
+}
+
 pub fn plugin_name(plugin: &str, cx: &App) -> String {
     scopes(cx).find_map(|s| s.names.get(plugin).cloned()).unwrap_or_else(|| plugin.to_owned())
 }
@@ -212,12 +229,15 @@ pub fn command_title(plugin: &str, command: &str, cx: &App) -> Option<String> {
 }
 
 /// Remembers what the focused editor of `backend`'s window is, for the `when` clauses of every menu there.
-pub fn set_window_facts(backend: &Backend, facts: Facts, cx: &mut App) {
+/// Returns whether anything changed.
+pub fn set_window_facts(backend: &Backend, facts: Facts, cx: &mut App) -> bool {
     let all = cx.default_global::<Declared>();
-    if all.windows.get(&backend.window) != Some(&facts) {
+    let changed = all.windows.get(&backend.window) != Some(&facts);
+    if changed {
         all.windows.insert(backend.window.clone(), facts);
         sync_tools_menu(backend, false, cx);
     }
+    changed
 }
 
 /// The window's context keys: its editor, its project and those the plugins set (`plugin.<id>.<key>`).
@@ -386,9 +406,12 @@ pub fn tools_menu() -> Vec<MenuItem> {
     })
 }
 
-/// The plugins' entries of the branches popup, or of the menu of a branch.
-pub fn git_menu(branch: bool, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
-    let slot = if branch { "git.branch.context" } else { "git.branches.popup" };
+pub const GIT_BRANCHES: &str = "git.branches.popup";
+pub const GIT_BRANCH: &str = "git.branch.context";
+pub const GIT_LOG: &str = "git.log.context";
+
+/// The plugins' entries of a Git menu: the branches popup, a branch's or that of commits.
+pub fn git_menu(slot: &str, backend: &Backend, cx: &App) -> Vec<MenuEntry> {
     let about = Facts::from([("vcsKind".into(), json!("git")), ("vcsAnyGit".into(), json!(true))]);
     menu(slot, &facts(backend, cx), &[about], &backend.window, cx)
 }
@@ -515,6 +538,10 @@ pub(super) fn label(text: &str) -> &'static str {
     label
 }
 
+/// Menus of changed files: of the working tree, and of a commit in Git Log.
+pub const CHANGES: &str = "changes.context";
+pub const LOG_CHANGES: &str = "git.log.changes.context";
+
 /// Adds the plugins' entries of `kind` (`projectView.context`, `editorTab.context`) for `paths` to a context menu, and
 /// their Open In entries to its Open In submenu (one of their own when it has none). The rows are numbered from `first`,
 /// and [`file_menu`] names them by the same order.
@@ -553,6 +580,11 @@ pub fn file_menu(
     let facts = facts(backend, cx);
     let about = [resource_facts(paths, is_dir)];
     (menu(kind, &facts, &about, &backend.window, cx), menu("openIn", &facts, &about, &backend.window, cx))
+}
+
+/// The plugins' entries for changed `files` (those that still exist) in the menu `slot`.
+pub fn changes_menu(slot: &str, files: &[PathBuf], backend: &Backend, cx: &App) -> Vec<MenuEntry> {
+    file_menu(slot, files, false, backend, cx).0
 }
 
 /// Remembers the plugins' tool windows of `window`, for the lists of tool windows other views show.

@@ -43,7 +43,7 @@ pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKi
 pub use syntax::{
     DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
-pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{EditorGrammar, JavaScriptIntention, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, StructLayout};
 pub use syntax::{INJECTED_LANGUAGES, comment_injections, heading_anchor, takes_language_comments};
 pub use syntax::{
@@ -53,7 +53,7 @@ pub use syntax::{
 pub use syntax::{
     MethodBody, PhpAlignment, PropertyKey, PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind,
     PytestImport, PytestModule, PythonClassFacts, PythonFacts, PythonIntention, PythonMethodFacts, PythonSuppression,
-    UNDEFINED_NAME_CODES, bundler_aliases, resolve_fixture, visible_fixtures,
+    UNDEFINED_NAME_CODES, bundler_additional_data, bundler_aliases, resolve_fixture, visible_fixtures,
 };
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,

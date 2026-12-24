@@ -87,6 +87,23 @@ impl Plugin for Execution {
                 host::open_review_diff(&diff, key, "src/review.rs", &review())?;
                 Ok(None)
             }
+            "review-at" => {
+                // A line number opens a long text at it, on the right side.
+                let line = arg.and_then(|a| a.parse().ok());
+                let (left, right) = match line {
+                    Some(_) => {
+                        let old: String = (1..=600).map(|i| format!("line {i}\n")).collect();
+                        let new = old.replace("line 3\n", "changed\n");
+                        (old, new)
+                    }
+                    None => ("first\nbefore".into(), "first\nafter".into()),
+                };
+                let diff = FileDiff { left: Some(left), right: Some(right), ..Default::default() };
+                let side = if line.is_some() { ReviewSide::Right } else { ReviewSide::Left };
+                let key = if line.is_some() { "long" } else { "revision-1" };
+                host::open_review_diff_at(&diff, key, "src/review.rs", &review(), line.unwrap_or(1), side)?;
+                Ok(None)
+            }
             "diff" => {
                 host::open_diff(
                     &ContentDiff {

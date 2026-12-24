@@ -93,6 +93,8 @@ actions!(
 pub enum AgentPanelEvent {
     /// Open a file the conversation links to, at a 1-based line and column.
     OpenFile { path: PathBuf, line: Option<u32>, column: Option<u32> },
+    /// Open a web link of the conversation.
+    OpenUrl(String),
     /// A task finished, needs input or failed; `shown` when it is the task on screen.
     Attention { task: String, title: String, reason: AgentAttentionReason, shown: bool },
     /// The badge count or the running / waiting tasks changed.
@@ -1067,7 +1069,9 @@ impl AgentPanel {
                 }
                 cx.emit(AgentPanelEvent::OpenFile { path, line, column });
             }
-            None if url.starts_with("http://") || url.starts_with("https://") => cx.open_url(url),
+            None if url.starts_with("http://") || url.starts_with("https://") => {
+                cx.emit(AgentPanelEvent::OpenUrl(url.to_owned()))
+            }
             None => {}
         }
     }

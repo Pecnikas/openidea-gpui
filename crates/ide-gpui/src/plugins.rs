@@ -1,18 +1,23 @@
 //! Plugins (`features/plugins`): the plugin host every window shares, the Plugins page (installed plugins and the
 //! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
 
+pub mod buildtools;
 pub mod change_review;
 pub mod commit;
 pub mod console;
 pub mod content;
 pub mod decorations;
 pub mod events;
+pub mod links;
 pub mod markers;
+pub mod merge;
 pub mod navigation;
 pub mod prompts;
 pub mod requests;
+pub mod screenshots;
 pub mod settings;
 pub mod status;
+pub mod tabtitles;
 pub mod ui;
 pub mod view;
 pub mod when;
@@ -23,7 +28,7 @@ use crate::theme::{self, metrics};
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
-use gpui_kit::component::{Disableable as _, IconName, Sizable as _};
+use gpui_kit::component::{Disableable as _, IconName, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
@@ -33,12 +38,12 @@ use ide_host::plugins::{
     ActiveTheme, CommandDecl, Consent, InstallPreview, MarketPlugin, PackageFile, PluginEvent, PluginHost, PluginInfo,
     PluginSource, PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
 };
-use ide_plugin::Limits;
+use ide_plugin::{Appearance, Limits};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
 
 actions!(plugins, [ShowPlugins, RunPluginCommand, InstallPluginFromDisk, ImportIntellijTheme]);
 
@@ -93,26 +98,37 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
             host.startup_finished();
             host.warm_component_cache();
             drop(host);
-            let mut market_due = std::time::Instant::now() + Duration::from_secs(60);
-            for n in 1u32.. {
-                std::thread::sleep(EVENT_FLUSH);
-                let Some(host) = loader.upgrade() else { return };
-                host.flush_events();
-                if n % TICKS_PER_SUPERVISION == 0 {
-                    host.tick();
-                }
-                if std::time::Instant::now() >= market_due {
-                    market_due = std::time::Instant::now() + MARKET_REFRESH;
-                    if host.market_url().is_some()
-                        && let Err(e) = host.refresh_market()
-                    {
-                        tracing::info!("plugin marketplace: {e}");
-                    }
-                }
-            }
+            pump(&loader, EVENT_FLUSH);
         })
         .map_err(|e| IdeError::internal(e.to_string()))?;
     Ok(plugins)
+}
+
+/// Delivers the plugins' events while their host lives, at the latest `flush` after they were posted, watches over
+/// the plugins and reads the marketplace again now and then.
+fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
+    let Some(wake) = plugins.upgrade().map(|host| host.event_wake()) else { return };
+    let supervision = flush * TICKS_PER_SUPERVISION;
+    let mut tick_due = Instant::now() + supervision;
+    let mut market_due = Instant::now() + Duration::from_secs(60);
+    loop {
+        // An event that can't wait for the flush wakes it.
+        wake.wait(flush.min(tick_due.saturating_duration_since(Instant::now())));
+        let Some(host) = plugins.upgrade() else { return };
+        host.flush_events();
+        if Instant::now() >= tick_due {
+            tick_due = Instant::now() + supervision;
+            host.tick();
+        }
+        if Instant::now() >= market_due {
+            market_due = Instant::now() + MARKET_REFRESH;
+            if host.market_url().is_some()
+                && let Err(e) = host.refresh_market()
+            {
+                tracing::info!("plugin marketplace: {e}");
+            }
+        }
+    }
 }
 
 /// A command a live plugin contributes, as Find Action lists it.
@@ -212,6 +228,13 @@ pub fn take_command(cx: &mut App) -> Option<(String, String)> {
 /// The selected plugin theme becomes the palette's when the appearance setting names it.
 pub fn apply_theme(active: Option<&ActiveTheme>, cx: &mut App) {
     theme::set_plugin_theme(active.map(|a| plugin_theme(&a.plugin_id, a.theme.clone())), cx);
+}
+
+/// Tells the plugins the language and the light or dark appearance the windows have.
+pub fn report_ui(backend: &Backend, cx: &App) {
+    let Some(plugins) = backend.plugins() else { return };
+    plugins.set_ui_locale(crate::locale::tag());
+    plugins.set_ui_appearance(if theme::is_dark(cx) { Appearance::Dark } else { Appearance::Light });
 }
 
 /// How the appearance setting names a plugin theme.
@@ -516,6 +539,55 @@ pub enum PageTab {
     Marketplace,
 }
 
+/// The order of the marketplace list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MarketSort {
+    /// As the marketplace lists them, with what suits the project first.
+    #[default]
+    Relevance,
+    Downloads,
+    Name,
+    Updated,
+    Published,
+}
+
+impl MarketSort {
+    const ALL: [Self; 5] = [Self::Relevance, Self::Downloads, Self::Name, Self::Updated, Self::Published];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Relevance => "Relevance",
+            Self::Downloads => "Downloads",
+            Self::Name => "Name",
+            Self::Updated => "Updated",
+            Self::Published => "Newly Published",
+        }
+    }
+
+    /// What the plugin is ordered by, the largest first; plugins without it come last.
+    fn key(self, plugin: &MarketPlugin) -> Option<u64> {
+        match self {
+            Self::Downloads => plugin.entry.downloads,
+            Self::Updated => plugin.entry.updated_at,
+            Self::Published => plugin.entry.published_at,
+            Self::Relevance | Self::Name => None,
+        }
+    }
+
+    /// Whether the index says what this order needs.
+    fn available(self, market: &[MarketPlugin]) -> bool {
+        matches!(self, Self::Relevance | Self::Name) || market.iter().any(|p| self.key(p).is_some())
+    }
+
+    fn sort(self, list: &mut [MarketPlugin]) {
+        match self {
+            Self::Relevance => {}
+            Self::Name => list.sort_by_cached_key(|p| (p.entry.name.to_lowercase(), p.entry.id.clone())),
+            _ => list.sort_by_key(|p| std::cmp::Reverse(self.key(p))),
+        }
+    }
+}
+
 /// Where Enable and Disable apply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Scope {
@@ -572,6 +644,7 @@ pub struct PluginsPage {
     pub snapshot: Option<PluginsSnapshot>,
     /// The marketplace listing, or why it could not be read.
     pub market: Option<Result<Vec<MarketPlugin>, String>>,
+    pub sort: MarketSort,
     pub error: Option<String>,
     /// The plugins the open project has a use for, and the file of it that says so.
     pub suggested: BTreeMap<String, String>,
@@ -588,6 +661,7 @@ impl PluginsPage {
             tab: PageTab::Installed,
             snapshot: None,
             market: None,
+            sort: MarketSort::default(),
             error: None,
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
@@ -626,6 +700,41 @@ impl PluginsPage {
             self.load_market(false, cx);
         }
         cx.notify();
+    }
+
+    pub fn sort_market(&mut self, sort: MarketSort, cx: &mut Context<Self>) {
+        self.sort = sort;
+        self.scroll.set_offset(Point::default());
+        cx.notify();
+    }
+
+    /// The marketplace's plugins in the chosen order.
+    pub fn market_list(&self) -> Vec<MarketPlugin> {
+        let mut list = self.market.as_ref().and_then(|m| m.as_ref().ok()).cloned().unwrap_or_default();
+        self.sort.sort(&mut list);
+        list
+    }
+
+    fn sort_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let list = self.market.as_ref()?.as_ref().ok()?;
+        let (me, current) = (cx.entity(), self.sort);
+        let choices = MarketSort::ALL.map(|sort| (sort, sort.available(list)));
+        let button = Button::new("market-sort")
+            .debug_selector(|| "market-sort".into())
+            .ghost()
+            .small()
+            .child(crate::icons::IconChild("sort".into()))
+            .tooltip(crate::locale::text("Sort By"))
+            .selected(current != MarketSort::Relevance);
+        Some(button.dropdown_menu(move |mut menu: PopupMenu, _, _| {
+            for (sort, available) in choices {
+                let me = me.clone();
+                let item = PopupMenuItem::new(crate::locale::text(sort.label()));
+                let item = item.checked(sort == current).disabled(!available);
+                menu = menu.item(item.on_click(move |_, _, cx| me.update(cx, |this, cx| this.sort_market(sort, cx))));
+            }
+            menu
+        }))
     }
 
     fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
@@ -849,6 +958,11 @@ impl PluginsPage {
                                 crate::settings::open(this.backend.clone(), Some(&page), window, cx)
                             }))
                     }))
+                    .children(
+                        (plugin.screenshots > 0).then(|| {
+                            self.screenshots_button(&plugin.id, &plugin.name, screenshots::Source::Installed, cx)
+                        }),
+                    )
                     .child(
                         Button::new(SharedString::from(toggle_id.clone()))
                             .debug_selector(move || toggle_id)
@@ -896,6 +1010,18 @@ impl PluginsPage {
                     }),
             )
             .into_any_element()
+    }
+
+    fn screenshots_button(&self, id: &str, name: &str, source: screenshots::Source, cx: &mut Context<Self>) -> Button {
+        let selector = format!("plugin-screenshots-{id}");
+        let (id, name) = (id.to_owned(), name.to_owned());
+        Button::new(SharedString::from(selector.clone()))
+            .debug_selector(move || selector)
+            .small()
+            .label(crate::locale::text("Screenshots"))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                screenshots::open(&this.backend, &id, &name, source, window, cx);
+            }))
     }
 
     fn offered(&self, plugin: &MarketPlugin, cx: &mut Context<Self>) -> AnyElement {
@@ -948,6 +1074,13 @@ impl PluginsPage {
                         let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
                     })),
+            )
+            .children(
+                entry
+                    .screenshots
+                    .as_ref()
+                    .filter(|s| !s.images.is_empty())
+                    .map(|_| self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)),
             )
             .child(
                 Button::new(SharedString::from(selector.clone()))
@@ -1020,6 +1153,7 @@ impl Render for PluginsPage {
                     .on_click(cx.listener(|this, _, _, cx| this.show(PageTab::Marketplace, cx))),
             )
             .child(div().flex_1())
+            .children((self.tab == PageTab::Marketplace).then(|| self.sort_button(cx)).flatten())
             .child(
                 Button::new("plugins-install-disk")
                     .debug_selector(|| "plugins-install-disk".into())
@@ -1045,9 +1179,11 @@ impl Render for PluginsPage {
                 None => vec![empty("Loading the marketplace\u{2026}")],
                 Some(Err(e)) => vec![empty(&format!("Could not read the marketplace: {e}"))],
                 Some(Ok(list)) if list.is_empty() => vec![empty("The marketplace lists no plugins")],
-                Some(Ok(list)) => {
-                    let (first, rest): (Vec<_>, Vec<_>) =
-                        list.clone().into_iter().partition(|pl| self.suggested.contains_key(&pl.entry.id));
+                Some(Ok(_)) => {
+                    // An order the user chose holds for the whole list.
+                    let (first, rest): (Vec<_>, Vec<_>) = self.market_list().into_iter().partition(|pl| {
+                        self.sort == MarketSort::Relevance && self.suggested.contains_key(&pl.entry.id)
+                    });
                     let heading = |text: &'static str| {
                         let text = crate::locale::text(text);
                         let line = div().px_3().pt_3().pb_1().text_size(metrics::fs_small()).text_color(p.fg_muted);
@@ -1100,6 +1236,33 @@ impl Render for PluginsPage {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    /// A plugin that switches the input method hears of a Vim mode at once, not with the next batch.
+    #[test]
+    fn a_vim_mode_reaches_a_plugin_before_the_flush() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = |_: Option<&str>, _: PluginEvent| {};
+        let host = Arc::new(PluginHost::new(dir.path().join("plugins"), Arc::new(sink), Limits::default()).unwrap());
+        host.load_all();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/api14");
+        host.install_from_dir(&fixture, &Consent::all()).unwrap();
+        let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
+        received();
+        let weak = Arc::downgrade(&host);
+        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60)));
+        let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
+        host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !received().contains("input-mode-changed") {
+            assert!(Instant::now() < end, "the mode waited for the flush");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let wake = host.event_wake();
+        host.shutdown();
+        drop(host);
+        wake.notify();
+        pump.join().unwrap();
+    }
 
     #[test]
     fn an_install_grants_only_low_risk_or_granted_optional_capabilities() {

@@ -9,6 +9,7 @@ mod csharp_types;
 mod editor;
 mod external;
 mod folding;
+mod go_errors;
 mod go_layout;
 mod go_signature;
 mod go_tags;
@@ -19,6 +20,7 @@ mod intentions;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
+mod javascript_intentions;
 mod kotlin_actual;
 mod kotlin_refactor;
 mod kotlin_replace;
@@ -67,7 +69,7 @@ mod yaml;
 mod yaml_names;
 
 use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag, shader_languages, ui_toolkit};
-pub use bundler_aliases::bundler_aliases;
+pub use bundler_aliases::{bundler_additional_data, bundler_aliases};
 pub use cache::{MAX_CACHED_TREES, SyntaxCache, SyntaxCacheStats};
 pub use cargo_specification::cargo_specification;
 pub use configuration::ConfigurationKey;
@@ -84,6 +86,7 @@ pub use intentions::{Change, Intention, IntentionStyle, moved, tables as markdow
 pub use java_recursion::JavaRecursion;
 pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
+pub use javascript_intentions::JavaScriptIntention;
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
@@ -461,6 +464,12 @@ impl Syntax {
         self.analyze(lang, text, |g, tree, text| Some(highlight::highlights(g.highlight_query()?, tree, text)))
             .or_else(|| self.builtin_highlights(lang, text))
             .map(SyntaxHighlights::new)
+    }
+
+    /// The `return` that hands on an error from the Go function around the byte `at`, `\0` where the error goes:
+    /// `return 0, \0`. `None` outside every function.
+    pub fn go_error_return(&self, text: &str, at: usize) -> Option<String> {
+        self.analyze(&LanguageId::new("go"), text, |_, tree, text| go_errors::error_return(tree, text, at))
     }
 
     /// The edits that swap the quotes of the PHP string literal at `caret` and keep its value; `None` when there is
