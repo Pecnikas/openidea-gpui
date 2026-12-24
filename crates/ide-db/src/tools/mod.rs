@@ -752,7 +752,6 @@ mod tests {
     /// from `PGPASSWORD` or a MySQL option file.
     #[cfg(unix)]
     fn echo_tool(dir: &Path, tool: DbTool) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let path = dir.join(tool.program());
         std::fs::write(
             &path,
@@ -765,7 +764,7 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        ide_core::script::make_executable(&path);
         path
     }
 

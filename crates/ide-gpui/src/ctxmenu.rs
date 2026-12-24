@@ -385,6 +385,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let focus = view.state.read(cx).focus_handle(cx);
             let python = view.language == "python";
             let mut list = entries(selection, view.read_only, python);
+            if crate::jsonpath::is_json(&view.language)
+                && let Some(Entry::Sub(_, copies)) = list.iter_mut().find(|e| e.label() == Some("Copy / Paste Special"))
+            {
+                copies.insert(
+                    1,
+                    Entry::Item("Copy JSON Pointer".into(), Box::new(crate::actions::CopyJsonPointer), false),
+                );
+            }
             list.push(Entry::Item(
                 "Compare with Clipboard".into(),
                 Box::new(crate::actions::CompareWithClipboard),
@@ -405,6 +413,12 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             if let Some(target) = view.context_target(cx) {
                 let debug = crate::decor::native_kotlin(view, &target, cx).is_none_or(|n| n.jvm);
                 list = with_run_items(list, &crate::targets::label(&target), debug);
+            }
+            if window.is_action_available(&crate::debug::AddInlineWatch, cx) {
+                list.extend([
+                    Entry::Sep,
+                    Entry::Item("Add Inline Watch".into(), Box::new(crate::debug::AddInlineWatch), false),
+                ]);
             }
             let root = view.root.clone();
             if let Some(manifest) = crate::installdeps::Manifest::of(&view.path, root.as_deref()) {

@@ -10,6 +10,7 @@ mod folding;
 mod grammars;
 mod highlight;
 mod inheritance;
+mod intentions;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
@@ -19,9 +20,11 @@ mod kotlin_replace;
 mod kotlin_ts;
 pub(crate) mod lines;
 mod literals;
+pub mod markup;
 mod outline;
 mod php_align;
 mod php_quotes;
+mod property_keys;
 mod python_exports;
 mod python_facts;
 mod python_fixtures;
@@ -34,6 +37,7 @@ mod rst;
 mod script_tests;
 mod selection;
 mod sfc;
+mod toc;
 mod unity_yaml;
 mod variable_roles;
 mod vue;
@@ -51,8 +55,9 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
+pub use intentions::{Change, Intention, moved, tables as markdown_table};
 pub use java_recursion::JavaRecursion;
-pub use java_strings::JavaString;
+pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
@@ -72,6 +77,7 @@ pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
 pub use php_align::PhpAlignment;
+pub use property_keys::PropertyKey;
 pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
 pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
@@ -397,6 +403,11 @@ impl Syntax {
     /// Inline TS/JS `<script>` regions of a Vue SFC / HTML document, in
     /// document order. Empty for other languages or non-JavaScript blocks.
     pub fn script_regions(&self, lang: &LanguageId, text: &str) -> Vec<ScriptRegion> {
+        if lang.as_str() == "cfml" {
+            return self
+                .analyze(lang, text, |_, tree, text| Some(cfml::script_regions(tree, text)))
+                .unwrap_or_default();
+        }
         self.with_web_tree(lang, text, |_g, _css, tree| sfc::script_regions(tree, text)).unwrap_or_default()
     }
 

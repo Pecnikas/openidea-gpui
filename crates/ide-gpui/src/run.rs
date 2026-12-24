@@ -9,6 +9,7 @@ mod chooser;
 pub(crate) mod devices;
 mod flutter;
 mod imports;
+mod importtests;
 mod target;
 pub(crate) mod xcode;
 mod xcode_debug;
@@ -50,7 +51,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-actions!(run, [ClearConsole]);
+actions!(run, [ClearConsole, ImportTests]);
 
 /// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
 static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
@@ -208,6 +209,8 @@ enum OutputWatch {
 
 type AfterSteps = Box<dyn FnOnce(&mut Run, RunConfig, &mut Context<Run>)>;
 
+type CoverageReport = Rc<std::cell::RefCell<Option<ide_coverage::CoverageReportSpec>>>;
+
 /// What a start carries along: the configurations already launching (a cycle is refused) and who waits for the exit.
 #[derive(Default)]
 struct Job {
@@ -236,6 +239,8 @@ struct Job {
     rundir: Option<runtypes::RunDir>,
     /// The plugin's device this launch runs on, once it is ready.
     device: Option<devices::Chosen>,
+    /// Run with Coverage of a JVM application: gets the report its agent writes, planned on the resolved launch.
+    coverage: Option<CoverageReport>,
 }
 
 impl Job {
@@ -381,6 +386,8 @@ impl Run {
                 }
             }
             BackendEvent::Ide(IdeEvent::RunExited { run, code }) => this.exited(*run, *code, cx),
+            // A Gradle sync reads the Android modules and their variants.
+            BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.schedule_reload(cx),
             // Changed CMake profiles or toolchains configure again; the listed configurations carry the selected
             // toolchains (interpreter, JDK, Maven home).
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
@@ -575,7 +582,8 @@ impl Run {
 
     /// Starts the active tab's configuration again under the debugger.
     pub fn debug_active(&mut self, cx: &mut Context<Self>) {
-        let Some(config) = self.tabs.get(self.active).map(|t| t.config.clone()) else { return };
+        let ran = self.tabs.get(self.active).filter(|_| self.active_ran());
+        let Some(config) = ran.map(|t| t.config.clone()) else { return };
         if let Ok(debugger) = self.workspace.read_with(cx, |w, _| w.debugger().clone()) {
             // A Rust Single File launch compiles into a folder of its own: the debug session compiles afresh.
             if config.kind == "rustc" {
@@ -732,6 +740,11 @@ impl Run {
         })
     }
 
+    /// The last result of the tests `covers` accepts, over every test run.
+    pub fn test_state_of(&self, covers: impl Fn(&[String]) -> bool, cx: &App) -> Option<testtree::Status> {
+        self.result_state(cx, |_, panel| panel.state_where(&covers))
+    }
+
     pub fn swift_test_state(
         &self,
         module: &str,
@@ -753,7 +766,10 @@ impl Run {
     ) -> Option<testtree::Status> {
         let mut state = None;
         for tab in &self.tabs {
-            let Some((_, panel, _)) = &tab.tests else { continue };
+            // Results of another run, maybe of another version of the code, are no state of the tests here.
+            let Some((_, panel, _)) = tab.tests.as_ref().filter(|_| !testtree::imported(&tab.config)) else {
+                continue;
+            };
             match lookup(&tab.config, panel.read(cx)) {
                 Some(testtree::Status::Failed) => return Some(testtree::Status::Failed),
                 Some(s) => state = Some(s),
@@ -1051,10 +1067,12 @@ impl Run {
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::run::run_configs(&host, &w).await });
         let root = self.key.as_ref().map(|k| k.0.clone());
         // The host leaves out the detected configurations the user deleted; Android ones are detected here, so here.
+        let synced = self.backend.call(cx, |host, w| async move { ops::build::android_modules(&host, &w).await });
         let android = cx.background_spawn(async move {
+            let synced = synced.await.unwrap_or_default();
             root.map(|r| {
                 let hidden = ide_run::load_suppressed_config_ids(&r).unwrap_or_default();
-                (crate::android::run_configs(&r), hidden)
+                (crate::android::run_configs(&r, &synced), hidden)
             })
             .unwrap_or_default()
         });
@@ -1510,6 +1528,23 @@ impl Run {
         self.start_job(config, Job { done: Some(done), ..Job::default() }, cx);
     }
 
+    /// Starts the JVM application `config` with the coverage agent and calls `then` once it ends, also by Stop, with
+    /// where its report will be (none: it never started).
+    pub fn start_covered(
+        &mut self,
+        config: RunConfig,
+        then: impl FnOnce(Option<ide_coverage::CoverageReportSpec>, &mut Context<Run>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        let report = CoverageReport::default();
+        let planned = report.clone();
+        let done: Done = Box::new(move |run, _, cx| {
+            let ran = run.last_exit.take().is_some();
+            then(planned.borrow_mut().take().filter(|_| ran), cx)
+        });
+        self.start_job(config, Job { done: Some(done), coverage: Some(report), ..Job::default() }, cx);
+    }
+
     /// Starts `configs` one after the other, until one is stopped.
     pub fn start_each(&mut self, mut configs: std::collections::VecDeque<RunConfig>, cx: &mut Context<Self>) {
         let Some(config) = configs.pop_front() else { return };
@@ -1821,11 +1856,12 @@ impl Run {
             kind @ ("maven" | "gradle") => {
                 let dir = task.project_dir.as_deref().filter(|d| !d.is_empty()).map(|d| root.join(d));
                 let dir = dir.unwrap_or(root.clone());
-                if target.trim().is_empty() {
+                let args = build_tool_args(kind, &target);
+                if args.is_empty() {
                     Err("The build tool project is unavailable or the command line is empty".to_owned())
                 } else {
                     let program = before_launch_program(&dir, kind, cfg!(windows));
-                    Ok(step_config(&config, &label, &program, split_args(&target), Some(dir.into())))
+                    Ok(step_config(&config, &label, &program, args, Some(dir.into())))
                 }
             }
             kind => Err(format!("Unknown before launch task '{kind}'")),
@@ -1931,13 +1967,32 @@ impl Run {
             return self.ready(config, job, cx);
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
+        let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            crate::javarun::resolve(&host, &w, &root, config, false).await.map(|r| r.map(|r| r.config))
+            let config = match crate::javarun::resolve(&host, &w, &root, config).await? {
+                Ok(resolved) => resolved.config,
+                Err(why) => return Ok(Err(why)),
+            };
+            if !covered {
+                return Ok(Ok((config, None)));
+            }
+            use ide_coverage::CoveragePrepared;
+            Ok(match ops::coverage::coverage_prepare(&host, &w, config).await {
+                Ok(CoveragePrepared::Ready { launch, report, .. }) => Ok((*launch, Some(report))),
+                Ok(CoveragePrepared::Unsupported { reason }) => Err(reason),
+                Ok(CoveragePrepared::MissingTool { message, .. }) => Err(message),
+                Err(e) => Err(e.message),
+            })
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok(Ok(config)) => this.ready(config, job, cx),
+                Ok(Ok((config, report))) => {
+                    if let Some(slot) = &job.coverage {
+                        *slot.borrow_mut() = report;
+                    }
+                    this.ready(config, job, cx)
+                }
                 Ok(Err(why)) => {
                     this.tell(why.clone(), cx);
                     job.fail(this, why, cx);
@@ -2112,6 +2167,9 @@ impl Run {
                 TestEvt::Launch(how, tests) => {
                     let runs = testtree::rerun_failed_runs(&rerun_of, tests, &panel.read(cx).kotest());
                     this.launch_tests(*how, runs, cx);
+                }
+                TestEvt::ShowDiff { name, comparison } => {
+                    show_values(&this.workspace, this.window.get(), name, comparison.clone(), cx)
                 }
                 TestEvt::UpdateSnapshots => match panel.read(cx).snapshot_runs(&rerun_of) {
                     Ok(runs) => this.start_in_turn(runs, 1, true, cx),
@@ -2526,6 +2584,8 @@ impl Run {
             );
             view.attach(feed, cx);
             view.plugin_rules = Some(link_backend.window.clone());
+            let classes = link_backend.clone();
+            view.look_up_classes(Rc::new(move |found, cx| crate::loggerlinks::known(found, &classes, cx)));
             view.on_link(Rc::new(move |link, cx| {
                 open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));
@@ -2833,6 +2893,25 @@ fn before_launch_program(dir: &Path, kind: &str, windows: bool) -> String {
     }
 }
 
+/// The arguments of a typed Maven or Gradle line: a leading `mvn`, `mvnw`, `mvnd` (the Maven Daemon) or `gradlew` is the
+/// command, not a goal.
+fn build_tool_args(kind: &str, line: &str) -> Vec<String> {
+    let mut args = split_args(line);
+    // As typed: the split reads the backslash of `.\mvnw.cmd` as an escape.
+    let command = line.split_whitespace().next().unwrap_or_default().trim_matches('"').to_lowercase();
+    let local = command.strip_prefix("./").or_else(|| command.strip_prefix(".\\")).unwrap_or(&command);
+    let is_command = if kind == "maven" {
+        matches!(local, "mvn" | "mvn.cmd" | "mvnw" | "mvnw.cmd")
+            || matches!(command.as_str(), "mvnd" | "mvnd.cmd" | "mvnd.exe" | "mvnd.sh")
+    } else {
+        matches!(local, "gradle" | "gradle.bat" | "gradlew" | "gradlew.bat")
+    };
+    if is_command {
+        args.remove(0);
+    }
+    args
+}
+
 /// The process of a before launch step, named as the step.
 fn step_config(
     of: &RunConfig,
@@ -2894,7 +2973,7 @@ fn render_chunk(chunk: OutputChunk, pty: bool) -> String {
     }
 }
 
-fn show(
+pub(crate) fn show(
     workspace: WeakEntity<Workspace>,
     window: Option<AnyWindowHandle>,
     path: PathBuf,
@@ -2912,6 +2991,24 @@ fn show(
                 })
             })
             .ok();
+    });
+}
+
+/// Opens the values of a failed assertion in the diff viewer.
+fn show_values(
+    workspace: &WeakEntity<Workspace>,
+    window: Option<AnyWindowHandle>,
+    test: &str,
+    values: crate::testcompare::Comparison,
+    cx: &mut App,
+) {
+    let (workspace, path) = (workspace.clone(), PathBuf::from(format!("{test}.txt")));
+    cx.defer(move |cx| {
+        let (Some(window), Some(workspace)) = (window, workspace.upgrade()) else { return };
+        let shown = window.update(cx, |_, window, cx| {
+            workspace.update(cx, |w, cx| w.compare_test_values(path, values, window, cx));
+        });
+        shown.ok();
     });
 }
 
@@ -2941,6 +3038,7 @@ fn open_link_with(
     let target = match link {
         Link::Url { url, .. } => return cx.open_url(&url),
         Link::File { target, .. } => target,
+        Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
             return;
@@ -3214,6 +3312,7 @@ impl Render for Run {
         });
         let running = active.is_some_and(|t| t.exit.is_none());
         let has = active.is_some();
+        let ran = self.active_ran();
         let at_end = active.is_some_and(|t| t.view.read(cx).following());
         let rerun = active.map(|t| (t.config.clone(), t.cargo_rerun.clone()));
         let empty = self.message.clone().unwrap_or_else(|| "Pick a configuration and press Run.".into());
@@ -3230,8 +3329,8 @@ impl Render for Run {
             .overflow_hidden()
             .border_r_1()
             .border_color(theme.border)
-            .child(self.tool("run-rerun", "rerun", "Rerun", false, has && !running, None, cx).when(
-                has && !running,
+            .child(self.tool("run-rerun", "rerun", "Rerun", false, ran && !running, None, cx).when(
+                ran && !running,
                 |d| {
                     d.on_click(cx.listener(move |this, _, _, cx| {
                         if let Some((config, cargo_rerun)) = rerun.clone() {
@@ -3249,8 +3348,8 @@ impl Render for Run {
                 )
             })
             .child(
-                self.tool("run-debug", "debug", "Debug", false, has, None, cx)
-                    .when(has, |d| d.on_click(cx.listener(|this, _, _, cx| this.debug_active(cx)))),
+                self.tool("run-debug", "debug", "Debug", false, ran, None, cx)
+                    .when(ran, |d| d.on_click(cx.listener(|this, _, _, cx| this.debug_active(cx)))),
             )
             .when(running && active.is_some_and(|t| t.flutter.is_some()), |d| {
                 d.child(
@@ -5509,6 +5608,20 @@ mod tests {
         assert_eq!(before_launch_program(dir.path(), "maven", false), "mvn");
         assert_eq!(before_launch_program(dir.path(), "gradle", false), "./gradlew");
         assert_eq!(before_launch_program(dir.path(), "gradle", true), "gradle");
+    }
+
+    #[test]
+    fn a_before_launch_line_may_start_with_the_build_tools_command() {
+        for command in ["mvn", "./mvnw", ".\\mvnw.cmd", "mvnd", "mvnd.cmd", "mvnd.exe", "MVND.CMD"] {
+            assert_eq!(build_tool_args("maven", &format!("{command} -q verify")), ["-q", "verify"], "{command}");
+        }
+        assert_eq!(build_tool_args("maven", "mvnd"), Vec::<String>::new());
+        // Only as the command, and only by that name.
+        assert_eq!(build_tool_args("maven", "verify mvnd"), ["verify", "mvnd"]);
+        assert_eq!(build_tool_args("maven", "mvnd:goal verify"), ["mvnd:goal", "verify"]);
+        assert_eq!(build_tool_args("maven", "./mvnd verify"), ["./mvnd", "verify"]);
+        assert_eq!(build_tool_args("gradle", "./gradlew :app:build"), [":app:build"]);
+        assert_eq!(build_tool_args("gradle", "mvn build"), ["mvn", "build"]);
     }
 
     #[test]

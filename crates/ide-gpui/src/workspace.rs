@@ -141,6 +141,7 @@ pub enum ToolId {
     Todo,
     Gradle,
     Maven,
+    Sbt,
     Inspection,
     Coverage,
     Database,
@@ -169,7 +170,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools as the web orders them.
-    pub const ALL: [ToolId; 37] = [
+    pub const ALL: [ToolId; 38] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -195,6 +196,7 @@ impl ToolId {
         ToolId::Hierarchy,
         ToolId::Gradle,
         ToolId::Maven,
+        ToolId::Sbt,
         ToolId::Coverage,
         ToolId::Database,
         ToolId::RemoteHost,
@@ -233,6 +235,7 @@ impl ToolId {
             ToolId::Build => "Build",
             ToolId::Gradle => "Gradle",
             ToolId::Maven => "Maven",
+            ToolId::Sbt => "sbt",
             ToolId::Inspection => "Inspection Results",
             ToolId::Coverage => "Coverage",
             ToolId::UnitTests => "Unit Tests",
@@ -292,6 +295,7 @@ impl ToolId {
             ToolId::Hierarchy
                 | ToolId::Gradle
                 | ToolId::Maven
+                | ToolId::Sbt
                 | ToolId::Coverage
                 | ToolId::Database
                 | ToolId::RemoteHost
@@ -329,6 +333,7 @@ impl ToolId {
             ToolId::Build => "toolwindow-build",
             ToolId::Gradle => "toolwindow-gradle",
             ToolId::Maven => "toolwindow-maven",
+            ToolId::Sbt => "toolwindow-sbt",
             ToolId::Inspection => "toolwindow-inspection",
             ToolId::Coverage => "toolwindow-coverage",
             ToolId::UnitTests => "toolwindow-unit-tests",
@@ -384,6 +389,7 @@ impl ToolId {
             | ToolId::Agent
             | ToolId::Gradle
             | ToolId::Maven
+            | ToolId::Sbt
             | ToolId::Inspection
             | ToolId::Coverage
             | ToolId::UnitTests
@@ -444,6 +450,7 @@ pub struct Workspace {
     build: Entity<crate::build::BuildPanel>,
     gradle: Entity<crate::gradle::GradlePanel>,
     maven: Entity<crate::maven::MavenPanel>,
+    sbt: Entity<crate::sbt::SbtPanel>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
     term: Entity<TermPanel>,
     detached_terminal: Option<AnyWindowHandle>,
@@ -526,6 +533,7 @@ pub struct Workspace {
     contexts: contexts::Tracker,
     python_project: Option<Entity<crate::newpyproject::NewPythonProjectDialog>>,
     new_crate: Option<Entity<crate::newcrate::NewCrateDialog>>,
+    export_html: Option<WeakEntity<crate::exporthtml::ExportHtmlDialog>>,
     session_task: Option<Task<()>>,
     /// Settings › Trusted Locations, while open.
     trust_dialog: Option<Entity<crate::trust::TrustedLocations>>,
@@ -618,6 +626,7 @@ impl Workspace {
             cx.new(|cx| crate::gradle::GradlePanel::new(weak.clone(), backend.clone(), load_changes.clone(), cx));
         let maven = cx.new(|cx| crate::maven::MavenPanel::new(weak.clone(), backend.clone(), load_changes.clone(), cx));
         tree.update(cx, |t, _| t.set_maven(maven.clone()));
+        let sbt = cx.new(|cx| crate::sbt::SbtPanel::new(weak.clone(), backend.clone(), load_changes.clone(), cx));
         let run_bar = cx.new(|cx| RunBar::new(run.clone(), weak.clone(), debugger.clone(), window, cx));
         let unity = cx.new(|_| crate::unity::UnityBar::new(backend.clone(), weak.clone()));
         let quick = cx.new(|cx| QuickOpen::new(backend.clone(), intel.clone(), window, cx));
@@ -791,6 +800,7 @@ impl Workspace {
             (ToolId::Build, build.clone().into()),
             (ToolId::Gradle, gradle.clone().into()),
             (ToolId::Maven, maven.clone().into()),
+            (ToolId::Sbt, sbt.clone().into()),
             (ToolId::Run, run.clone().into()),
             (
                 ToolId::Debug,
@@ -1079,6 +1089,18 @@ impl Workspace {
                         }
                     }
                 }
+                if let BackendEvent::Ide(IdeEvent::ExcludedDirsChanged { dirs }) = event {
+                    // Only the folders are reported, a build changes thousands of files in them: look for the open files.
+                    let gone: Vec<PathBuf> = {
+                        let tabs = this.editors.read(cx).tabs().iter().map(|tab| tab.read(cx));
+                        tabs.filter(|v| !v.converting_to_kotlin && dirs.iter().any(|d| v.path.starts_with(&**d)))
+                            .map(|v| v.path.clone())
+                            .collect()
+                    };
+                    for tab in gone.iter().filter(|p| !this.backend.exists(p)) {
+                        this.editors.update(cx, |a, cx| a.forget_under(tab, window, cx));
+                    }
+                }
                 this.on_backend(event, window, cx)
             }),
             cx.observe_in(&editors, window, |this, editors, window, cx| {
@@ -1169,8 +1191,9 @@ impl Workspace {
                 cx.defer(move |cx| crate::run::open_link(link, &own, Some(handle), &backend, None, cx));
             }),
             cx.subscribe(&load_changes, |this, _, event: &crate::loadchanges::LoadRequested, cx| match event.0 {
-                ide_build::BuildTool::Maven => this.maven.update(cx, |m, cx| m.reload(cx)),
-                ide_build::BuildTool::Gradle => {
+                crate::loadchanges::LoadTool::Maven => this.maven.update(cx, |m, cx| m.reload(cx)),
+                crate::loadchanges::LoadTool::Sbt => this.sbt.update(cx, |s, cx| s.reload(cx)),
+                crate::loadchanges::LoadTool::Gradle => {
                     let build = event.1.clone();
                     this.gradle.update(cx, |g, cx| g.reload(build, cx))
                 }
@@ -1292,6 +1315,13 @@ impl Workspace {
                         let git = this.git(cx);
                         cx.defer(move |cx| git.update(cx, |g, cx| g.stage_lines(path, start, lines, cx)));
                     }
+                    AreaEvent::CommitHunk(shown) => {
+                        let shown = shown.as_ref().clone();
+                        let git = this.git(cx);
+                        // The dialog belongs to this workspace, which is being updated here.
+                        window
+                            .defer(cx, move |window, cx| git.update(cx, |g, cx| g.ask_commit_hunk(shown, window, cx)));
+                    }
                     AreaEvent::FileUsages(path) => {
                         let path = path.clone();
                         this.tree.update(cx, |t, cx| t.find_usages(path, window, cx));
@@ -1345,6 +1375,7 @@ impl Workspace {
             build,
             gradle,
             maven,
+            sbt,
             load_changes,
             term,
             detached_terminal: None,
@@ -1409,6 +1440,7 @@ impl Workspace {
             mcp_queue: Vec::new(),
             python_project: None,
             new_crate: None,
+            export_html: None,
             mcp_reported: None,
             mcp_report: None,
             mcp_watch: None,
@@ -1539,6 +1571,10 @@ impl Workspace {
 
     pub fn build(&self) -> &Entity<crate::build::BuildPanel> {
         &self.build
+    }
+
+    pub fn sbt(&self) -> &Entity<crate::sbt::SbtPanel> {
+        &self.sbt
     }
 
     pub fn maven(&self) -> &Entity<crate::maven::MavenPanel> {
@@ -3008,6 +3044,26 @@ impl Workspace {
                 _ => {}
             })
         });
+    }
+
+    /// VCS › Subversion › Browse Repository: at the repository of the first working copy, if there is one.
+    pub fn browse_subversion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let Some(root) = git.read(cx).svn_roots().into_iter().next() else {
+            crate::git::svnview::open_browser(git, weak, None, window, cx);
+            return;
+        };
+        let info = self.backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::svn::svn_repository_info(&host, &w, Some(root)).await
+        });
+        cx.spawn_in(window, async move |_, cx| {
+            let url = info.await.ok().map(|i| i.root_url);
+            cx.update(|window, cx| {
+                crate::git::svnview::open_browser(git, weak, url, window, cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Compare with Branch or Revision of the files and folders `paths`.
@@ -5148,6 +5204,23 @@ impl Workspace {
         }
     }
 
+    /// File › Export to HTML…: the file in the editor, or its selection, as a page in the editor's colours.
+    pub fn export_to_html(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let dialog = crate::exporthtml::open(&view, self.backend.dirs.data.clone(), window, cx);
+        cx.observe(&dialog, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&dialog, |this, _, crate::exporthtml::Exported(path), cx| {
+            let text = crate::locale::message("Exported to HTML: {path}", "path", &path.display().to_string());
+            this.notify(Level::Info, text, cx);
+        })
+        .detach();
+        self.export_html = Some(dialog.downgrade());
+    }
+
+    pub fn export_html_dialog(&self) -> Option<Entity<crate::exporthtml::ExportHtmlDialog>> {
+        self.export_html.as_ref()?.upgrade()
+    }
+
     /// File › Get from Version Control…: clones a repository and opens it here.
     pub fn get_from_vcs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<crate::clone::CloneDialog> {
         let dialog = crate::clone::open_clone(self.backend.clone(), crate::forge::all(), window, cx);
@@ -5298,8 +5371,12 @@ impl Workspace {
                         if root.join("pom.xml").is_file() {
                             this.pinned.insert(ToolId::Maven);
                         }
+                        if root.join("build.sbt").is_file() {
+                            this.pinned.insert(ToolId::Sbt);
+                        }
                         this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));
                         this.maven.update(cx, |m, cx| m.project_opened(root.clone(), cx));
+                        this.sbt.update(cx, |s, cx| s.project_opened(root.clone(), cx));
                         this.hierarchy().update(cx, |h, cx| h.project_opened(&root, cx));
                         if let Ok(cargo) = this.panel(ToolId::Cargo).downcast::<crate::cargo::CargoPanel>() {
                             cargo.update(cx, |c, cx| c.project_changed(cx));
@@ -5501,6 +5578,7 @@ impl Workspace {
     fn trust_granted(&mut self, cx: &mut Context<Self>) {
         self.gradle.update(cx, |g, cx| g.trusted(cx));
         self.maven.update(cx, |m, cx| m.trusted(cx));
+        self.sbt.update(cx, |s, cx| s.trusted(cx));
         self.gitlab.update(cx, |g, cx| g.reload(cx));
         self.database_panel().update(cx, |d, cx| d.offer_idea_sources(cx));
         self.check_npm_install(None, cx);
