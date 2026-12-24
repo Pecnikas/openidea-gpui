@@ -168,6 +168,12 @@ impl Plugin for WindowUi {
                     show(format!("{} {}", v["configId"], v["running"]).replace('"', ""))
                 }
             }
+            "save-passwords" => {
+                for name in ["connection/db.one", "connection/db-two"] {
+                    host::secret_set(name, "hunter2")?;
+                }
+                show("saved".into())
+            }
             "commits" => {
                 let subjects: Vec<_> = call.git_action_commits().into_iter().map(|c| c.subject).collect();
                 show(subjects.join("+"))

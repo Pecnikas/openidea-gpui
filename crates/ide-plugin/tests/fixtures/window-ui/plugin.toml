@@ -6,7 +6,7 @@ wasm = "dist/plugin.wasm"
 activation = ["on-command:*"]
 
 [capabilities]
-required = ["storage", "project.read", "events", "events.input", "clipboard.read", "editor.read", "process:sh", "ide.commands", "vcs.read"]
+required = ["storage", "project.read", "events", "events.input", "clipboard.read", "editor.read", "process:sh", "ide.commands", "vcs.read", "secrets"]
 
 [[contributes.runDetectors]]
 id = "marked"
@@ -28,7 +28,7 @@ command = "sh"
 id = "rust-only"
 text = "Rust only"
 command = "drain"
-when = "resourceExtname == '.rs'"
+when = "editorLangId == 'rust'"
 
 [[contributes.statusBar]]
 id = "answer"
@@ -194,6 +194,14 @@ title = "Tell Commits"
 [[contributes.menus]]
 menu = "git.log.context"
 command = "commits"
+
+[[contributes.commands]]
+id = "save-passwords"
+title = "Save Passwords"
+
+[[contributes.secretGroups]]
+name = "connection"
+label = "Connection passwords"
 
 [[contributes.commands]]
 id = "look"

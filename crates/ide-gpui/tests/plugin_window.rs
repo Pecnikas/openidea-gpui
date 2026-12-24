@@ -1082,6 +1082,22 @@ fn a_plugins_secret_is_typed_on_its_page_and_never_shown(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn secrets_a_plugin_stores_while_it_runs_are_listed_and_removed_one_by_one(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[]);
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    run(&mut rig, "save-passwords", None);
+    expect(&mut rig, "saved");
+    plugin_page(&mut rig, PLUGIN);
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("plugin-secret-remove-connection/db.one").is_some());
+    choose(&mut rig, "plugin-secret-remove-connection/db-two");
+    rig.until("one secret", |_| plugins.secrets(PLUGIN).unwrap() == [("connection/db.one".to_owned(), true)]);
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("plugin-secret-remove-connection/db-two").is_none());
+    assert!(rig.cx.debug_bounds("plugin-secret-remove-connection/db.one").is_some());
+}
+
+#[gpui_kit::test]
 fn a_linked_plugin_waits_until_the_user_allows_it(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
     let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();

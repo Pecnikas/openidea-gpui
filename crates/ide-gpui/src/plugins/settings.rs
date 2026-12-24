@@ -73,6 +73,8 @@ struct Content {
     properties: Vec<SettingSchema>,
     actions: Vec<Action>,
     secrets: Vec<Secret>,
+    /// Namespaces the plugin stores secrets in while it runs.
+    groups: Vec<Secret>,
     permissions: bool,
 }
 
@@ -125,12 +127,16 @@ pub fn open_page(
 /// The pages of the plugins that run now.
 pub fn pages(cx: &App) -> Vec<PageSpec> {
     let mut out = Vec::new();
-    let mut secrets: BTreeMap<String, Vec<Secret>> = BTreeMap::new();
-    for c in ui::all_declarations("secrets", cx) {
-        if let Ok(secret) = serde_json::from_value(c.decl) {
-            secrets.entry(c.plugin_id).or_default().push(secret);
+    let secrets_of = |point: &str| {
+        let mut found: BTreeMap<String, Vec<Secret>> = BTreeMap::new();
+        for c in ui::all_declarations(point, cx) {
+            if let Ok(secret) = serde_json::from_value(c.decl) {
+                found.entry(c.plugin_id).or_default().push(secret);
+            }
         }
-    }
+        found
+    };
+    let (mut secrets, mut groups_of) = (secrets_of("secrets"), secrets_of("secretGroups"));
     let mut declared: BTreeMap<String, Declared> = BTreeMap::new();
     for c in ui::all_declarations("settings", cx) {
         match serde_json::from_value(c.decl) {
@@ -140,8 +146,9 @@ pub fn pages(cx: &App) -> Vec<PageSpec> {
     }
     for (plugin, name, asks) in ui::plugins(cx) {
         let secrets = secrets.remove(&plugin).unwrap_or_default();
+        let groups = groups_of.remove(&plugin).unwrap_or_default();
         let prefix = page_prefix(&plugin);
-        let content = Content { plugin: plugin.clone(), secrets, ..Content::default() };
+        let content = Content { plugin: plugin.clone(), secrets, groups, ..Content::default() };
         match declared.remove(&plugin) {
             Some(d) if !d.pages.is_empty() => {
                 let group = format!("{} \u{203a} {}", tr(groups::PLUGINS), d.title);
@@ -157,7 +164,7 @@ pub fn pages(cx: &App) -> Vec<PageSpec> {
                 }
             }
             d => {
-                if d.is_none() && content.secrets.is_empty() && !asks {
+                if d.is_none() && content.secrets.is_empty() && content.groups.is_empty() && !asks {
                     continue;
                 }
                 let (title, properties) = d.map_or((name.clone(), Vec::new()), |d| (d.title, d.properties));
@@ -179,7 +186,7 @@ fn page(id: String, group: &str, title: String, order: usize, plugin: &str, cont
     let mut words = vec![SharedString::from(plugin.to_owned()), content.plugin.clone().into()];
     content.properties.iter().for_each(|s| add_words(s, &mut words));
     words.extend(content.actions.iter().map(|a| a.title.clone().into()));
-    words.extend(content.secrets.iter().map(|s| s.label.clone().into()));
+    words.extend(content.secrets.iter().chain(&content.groups).map(|s| s.label.clone().into()));
     if content.permissions {
         words.push("Permissions".into());
     }
@@ -318,6 +325,8 @@ pub struct PluginSettings {
     resets: u64,
     layer: SettingsScope,
     secrets: Vec<SecretField>,
+    /// The stored entries of the secret groups, `group/entry`.
+    entries: Vec<String>,
     info: Option<PluginInfo>,
     /// An action of the page, a secret or a permission is on its way.
     busy: bool,
@@ -371,6 +380,7 @@ impl PluginSettings {
             resets,
             layer,
             secrets,
+            entries: Vec::new(),
             info: None,
             busy: false,
             error: None,
@@ -388,7 +398,7 @@ impl PluginSettings {
 
     /// Reads which secrets are stored and what the plugin may do.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        if self.content.secrets.is_empty() && !self.content.permissions {
+        if self.content.secrets.is_empty() && self.content.groups.is_empty() && !self.content.permissions {
             return;
         }
         let Some(plugins) = self.backend(cx).plugins() else { return };
@@ -404,6 +414,8 @@ impl PluginSettings {
                 for (secret, field) in this.content.secrets.iter().zip(&mut this.secrets) {
                     field.set = stored.iter().any(|(name, set)| *name == secret.name && *set);
                 }
+                let own = |name: &str| this.content.secrets.iter().any(|s| s.name == name);
+                this.entries = stored.into_iter().filter(|(name, set)| *set && !own(name)).map(|(name, _)| name).collect();
                 this.info = info;
                 cx.notify();
             })
@@ -1135,6 +1147,56 @@ impl PluginSettings {
         rows
     }
 
+    /// What the plugin stored in each of its groups, each entry with a button that forgets it.
+    fn group_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let p = *theme::palette(cx);
+        let mut rows = Vec::new();
+        for group in &self.content.groups {
+            let prefix = format!("{}/", group.name);
+            let entries: Vec<_> = self.entries.iter().filter(|e| e.starts_with(&prefix)).cloned().collect();
+            let none = entries.is_empty().then(|| div().text_color(p.fg_muted).child(tr("Nothing saved yet.")));
+            let list = entries.iter().map(|name| {
+                let (name, id) = (name.clone(), format!("plugin-secret-remove-{name}"));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().truncate().child(name[prefix.len()..].to_owned()))
+                    .child(
+                        Button::new(SharedString::from(id.clone()))
+                            .debug_selector(move || id)
+                            .label(tr("Remove"))
+                            .small()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let name = name.clone();
+                                this.change(move |plugins, id| plugins.set_secret(id, &name, None), cx)
+                            })),
+                    )
+            });
+            rows.push(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(group.label.clone())
+                            .child(div().text_color(p.fg_secondary).child(entries.len().to_string())),
+                    )
+                    .children(group.description.as_ref().map(|text| {
+                        div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(text.clone())
+                    }))
+                    .children(none)
+                    .children(list)
+                    .into_any_element(),
+            );
+        }
+        rows
+    }
+
     fn permission_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = *theme::palette(cx);
         let Some(info) = &self.info else { return Vec::new() };
@@ -1243,8 +1305,8 @@ impl Render for PluginSettings {
             let buttons = div().flex().flex_wrap().gap_2().children(buttons);
             body = body.child(small(tr("Running an action applies pending settings first."), cx)).child(buttons);
         }
-        if !content.secrets.is_empty() {
-            body = body.child(heading(tr("Secrets"))).children(self.secret_rows(cx));
+        if !content.secrets.is_empty() || !content.groups.is_empty() {
+            body = body.child(heading(tr("Secrets"))).children(self.secret_rows(cx)).children(self.group_rows(cx));
         }
         if content.permissions {
             body = body

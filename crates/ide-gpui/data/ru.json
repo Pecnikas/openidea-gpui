@@ -3210,5 +3210,6 @@
   "Resolve Conflicts opens files in this editor. Plugins that provide a merge editor are listed once enabled; the built-in editor opens while the chosen plugin is unavailable.": "В этом редакторе открываются файлы с конфликтами. Плагины со своим редактором слияния появляются в списке после включения; пока выбранный плагин недоступен, открывается встроенный редактор.",
   "Load more": "Загрузить ещё",
   "Searching…": "Поиск…",
-  "{count} selected": "Выбрано: {count}"
+  "{count} selected": "Выбрано: {count}",
+  "Nothing saved yet.": "Пока ничего не сохранено."
 }
