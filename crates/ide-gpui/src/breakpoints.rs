@@ -202,6 +202,81 @@ pub fn shift_by<T>(list: &mut Vec<T>, edit: RowEdit, at: impl Fn(&mut T) -> &mut
 
 type Files = BTreeMap<PathBuf, Vec<Bp>>;
 
+/// Where each line of `old` is in `new`, a text another program or the host put in its place; none for lines that are
+/// gone. As many lines as before with other text (a formatter, a changed value) are the same lines rewritten.
+pub fn carried_rows(old: &str, new: &str) -> Vec<Option<u32>> {
+    let split = |text| str::lines(text).collect::<Vec<_>>();
+    let (a, b) = (split(old), split(new));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline));
+    let mut out = vec![None; a.len().max(1)];
+    for op in ops {
+        let (from, to) = (op.old_range(), op.new_range());
+        if op.tag() == similar::DiffTag::Equal {
+            from.zip(to).for_each(|(i, j)| out[i] = Some(j as u32));
+            continue;
+        }
+        let code = |lines: &[&str], range: std::ops::Range<usize>| -> Vec<usize> {
+            range.filter(|i| !lines[*i].trim().is_empty()).collect()
+        };
+        let (olds, news) = (code(&a, from), code(&b, to));
+        if olds.len() == news.len() {
+            olds.into_iter().zip(news).for_each(|(i, j)| out[i] = Some(j as u32));
+        }
+    }
+    out
+}
+
+/// A breakpoint whose line a reload took away: the debugger doesn't get it, and it is back when the file has the text
+/// again it was on a line of.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+struct Lost {
+    path: PathBuf,
+    bp: Bp,
+    /// The length and hash of that text.
+    len: usize,
+    hash: u64,
+}
+
+/// Moves the breakpoints of `path` from the text `old` to `new`, which the user didn't type.
+fn carry(files: &mut Files, lost: &mut Vec<Lost>, path: &Path, old: &str, new: &str) {
+    let Some(list) = files.get_mut(path) else { return };
+    let rows = carried_rows(old, new);
+    let mut kept: Vec<Bp> = Vec::with_capacity(list.len());
+    for bp in list.drain(..) {
+        match rows.get(bp.line as usize).copied().flatten().filter(|row| kept.iter().all(|b| b.line != *row)) {
+            Some(line) => kept.push(Bp { line, ..bp }),
+            None => lost.push(Lost {
+                path: path.to_path_buf(),
+                bp: Bp { state: None, ..bp },
+                len: old.len(),
+                hash: crate::recovery::hash(old),
+            }),
+        }
+    }
+    kept.sort_by_key(|b| b.line);
+    *list = kept;
+}
+
+/// Puts back the breakpoints lost from `path` that were on a line of `text`, unless another one is there now.
+fn bring_back(files: &mut Files, lost: &mut Vec<Lost>, path: &Path, text: &str) -> bool {
+    if !lost.iter().any(|l| l.path == path && l.len == text.len()) {
+        return false;
+    }
+    let hash = crate::recovery::hash(text);
+    let list = files.entry(path.to_path_buf()).or_default();
+    let before = list.len();
+    lost.retain(|l| {
+        let back = l.path == path && l.hash == hash && list.iter().all(|b| b.line != l.bp.line);
+        if back {
+            list.push(l.bp.clone());
+        }
+        !back
+    });
+    list.sort_by_key(|b| b.line);
+    list.len() != before
+}
+
 /// The breakpoints of `root` in the file at `path`; a missing or broken file has none.
 pub fn load(path: &Path, root: &Path) -> Files {
     let all: BTreeMap<String, Files> =
@@ -293,6 +368,8 @@ pub struct Breakpoints {
     root: Option<PathBuf>,
     trusted: bool,
     files: Files,
+    lost: Vec<Lost>,
+    lost_store: PathBuf,
     /// Files whose list the host has not been given yet.
     dirty: BTreeSet<PathBuf>,
     /// The host holds files this window no longer lists, or none of this project's: replace its whole list first.
@@ -326,10 +403,12 @@ impl Breakpoints {
             exceptions: Vec::new(),
             others_store: backend.project_store().join("watchpoints.json"),
             others: Others::default(),
+            lost_store: backend.project_store().join("lost-breakpoints.json"),
             backend,
             root: None,
             trusted: false,
             files: Files::new(),
+            lost: Vec::new(),
             dirty: BTreeSet::new(),
             replace: false,
             flusher: None,
@@ -347,6 +426,7 @@ impl Breakpoints {
         let sync = self.root != root || (trusted && !self.trusted);
         if self.root != root {
             self.files = root.as_deref().map(|r| load(&self.store, r)).unwrap_or_default();
+            self.lost = root.as_deref().map(|r| load_list(&self.lost_store, r)).unwrap_or_default();
             self.exceptions = root.as_deref().map(|r| load_list(&self.exception_store, r)).unwrap_or_default();
             self.others = root.as_deref().map(|r| load_others(&self.others_store, r)).unwrap_or_default();
             self.root = root;
@@ -538,6 +618,9 @@ impl Breakpoints {
 
     /// Removes the breakpoints of `path`, or every breakpoint.
     pub fn clear(&mut self, path: Option<&Path>, cx: &mut Context<Self>) {
+        let lost = self.lost.len();
+        self.lost.retain(|l| path.is_some_and(|p| p != l.path));
+        self.save_lost(self.lost.len() != lost);
         let paths: Vec<PathBuf> = match path {
             Some(path) => self.files.contains_key(path).then(|| path.to_path_buf()).into_iter().collect(),
             None => self.files.keys().cloned().collect(),
@@ -576,6 +659,39 @@ impl Breakpoints {
         shift(list, edit);
         if list.iter().map(|b| b.line).ne(before) {
             self.changed(path, cx);
+        }
+    }
+
+    /// The text of `path` became `new` without the user typing (a reload from disk, a host's edit).
+    pub fn replaced(&mut self, path: &Path, old: &str, new: &str, cx: &mut Context<Self>) {
+        let lines = |t: &Self| t.in_file(path).iter().map(|b| b.line).collect::<Vec<_>>();
+        let (before, lost) = (lines(self), self.lost.len());
+        carry(&mut self.files, &mut self.lost, path, old, new);
+        let back = bring_back(&mut self.files, &mut self.lost, path, new);
+        self.save_lost(back || self.lost.len() != lost);
+        if lines(self) != before {
+            self.changed(path, cx);
+        }
+    }
+
+    /// Whether [`Self::text_is`] has anything to do for `path`.
+    pub fn has_lost(&self, path: &Path, len: usize) -> bool {
+        self.lost.iter().any(|l| l.path == path && l.len == len)
+    }
+
+    /// `path` has the text `text`: the breakpoints it lost from that text are back.
+    pub fn text_is(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
+        if bring_back(&mut self.files, &mut self.lost, path, text) {
+            self.save_lost(true);
+            self.changed(path, cx);
+        }
+    }
+
+    fn save_lost(&self, changed: bool) {
+        if let Some(root) = self.root.as_ref().filter(|_| changed)
+            && let Err(e) = save_list(&self.lost_store, root, &self.lost)
+        {
+            tracing::warn!("breakpoints without a line not saved: {e}");
         }
     }
 
@@ -959,6 +1075,44 @@ mod tests {
     #[test]
     fn replacing_the_text_by_as_many_lines_moves_nothing() {
         assert_eq!(shifted(&[1, 3, 7], edit((0, 0), (9, 0), (9, 0))), [1, 3, 7]);
+    }
+
+    #[test]
+    fn breakpoints_follow_their_lines_through_a_reload() {
+        let rows = |old: &str, new: &str| carried_rows(old, new);
+        assert_eq!(rows("a\nb\nc", "x\na\nc"), [Some(1), None, Some(2)]);
+        // Rewritten in place, and a text replaced as a whole that keeps its lines.
+        assert_eq!(rows("a\n  b(1)\nc", "a\n    b(2)\nc"), [Some(0), Some(1), Some(2)]);
+        assert_eq!(rows("l1()\nl2()\nl3()", "l2()"), [None, Some(0), None]);
+        assert_eq!(rows("a\r\nb\r\n", "a\nb\n"), [Some(0), Some(1)]);
+    }
+
+    #[test]
+    fn a_breakpoint_whose_line_a_reload_took_is_back_with_the_text() {
+        let path = Path::new("/p/a.rs");
+        let (full, short) = ("one\ntwo\nthree\nfour\n", "one\nfour\n");
+        let mut two = Bp::new(1);
+        two.condition = Some("x > 1".into());
+        let mut files = Files::from([(path.to_path_buf(), vec![two.clone(), Bp::new(3)])]);
+        let mut lost = Vec::new();
+        carry(&mut files, &mut lost, path, full, short);
+        // It doesn't stop on the line that took the place of its own.
+        assert_eq!(files[path], [Bp::new(1)]);
+        assert!(!bring_back(&mut files, &mut lost, path, short));
+        carry(&mut files, &mut lost, path, short, full);
+        assert!(bring_back(&mut files, &mut lost, path, full));
+        assert_eq!((files[path].clone(), lost.len()), (vec![two, Bp::new(3)], 0));
+    }
+
+    #[test]
+    fn a_lost_breakpoint_waits_while_another_is_on_its_line() {
+        let path = Path::new("/p/a.rs");
+        let mut files = Files::from([(path.to_path_buf(), vec![Bp::new(1)])]);
+        let mut lost = Vec::new();
+        carry(&mut files, &mut lost, path, "a\nb\n", "a\n");
+        files.get_mut(path).unwrap().push(Bp::new(1));
+        assert!(!bring_back(&mut files, &mut lost, path, "a\nb\n"));
+        assert_eq!(lost.len(), 1);
     }
 
     #[test]

@@ -122,6 +122,14 @@ impl Library {
 }
 
 /// The last refactoring that changed this file, while the text is still what it left.
+/// How breakpoints and bookmarks follow edits that come from the host.
+enum Replaced {
+    /// Another view of the document moved them already.
+    Moved,
+    /// A reload or refactoring of this text.
+    Text(String),
+}
+
 /// What a second view tells its owner about edits the host has not taken.
 #[derive(Clone, Copy, Default, PartialEq)]
 enum Unsent {
@@ -253,6 +261,8 @@ pub struct DocView {
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
     mirrored: usize,
+    /// The next edits come from the host, not from typing here.
+    replaced: Option<Replaced>,
     hints: Hints,
     /// The newer-version check of a `Cargo.toml`.
     manifest: Option<crate::manifest::Check>,
@@ -658,6 +668,7 @@ impl DocView {
             snippet: None,
             list_open: false,
             mirrored: 0,
+            replaced: None,
             hints,
             manifest,
             diags: Vec::new(),
@@ -739,6 +750,8 @@ impl DocView {
         crate::httpjson::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
+        // The file may have its lost lines again since it was last open.
+        this.move_marks(None, cx);
         this
     }
 
@@ -2503,6 +2516,25 @@ impl DocView {
         cx.notify();
     }
 
+    /// Breakpoints and bookmarks after an edit: a text the host put here moves them line by line.
+    fn move_marks(&mut self, replaced: Option<Replaced>, cx: &mut Context<Self>) {
+        let path = self.path.clone();
+        match replaced {
+            Some(Replaced::Moved) => {}
+            Some(Replaced::Text(old)) => {
+                let new = self.text(cx);
+                self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+            }
+            None => {
+                if self.breakpoints.read(cx).has_lost(&path, self.state.read(cx).text().len()) {
+                    let text = self.text(cx);
+                    self.breakpoints.update(cx, |b, cx| b.text_is(&path, &text, cx));
+                }
+            }
+        }
+    }
+
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mirrored == 0 {
             crate::recorder::edits(self, event, window, cx);
@@ -2516,6 +2548,7 @@ impl DocView {
         let mut pasted_cr = false;
         let breakpoints = self.breakpoints.clone();
         let bookmarks = self.bookmarks.clone();
+        let replaced = self.replaced.take();
         let mut inside = None;
         let mut dedent = None;
         self.block = None;
@@ -2552,8 +2585,10 @@ impl DocView {
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
-            breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
-            bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+            if replaced.is_none() {
+                breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+                bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+            }
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
                 let parts = match self.touched.get_mut(source) {
@@ -2620,6 +2655,7 @@ impl DocView {
             }
             last = Some(after);
         }
+        self.move_marks(replaced, cx);
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -3503,7 +3539,7 @@ impl DocView {
                 if quiet && !replaces.is_empty() {
                     // The editor cannot map its steps through a foreign edit, so they would undo at the wrong place.
                     self.state.update(cx, |s, _| s.set_history_paused(true));
-                    self.show(replaces, window, cx);
+                    self.show_from(replaces, true, window, cx);
                     self.state.update(cx, |s, _| {
                         s.set_history_paused(false);
                         s.clear_history();
@@ -3660,9 +3696,15 @@ impl DocView {
 
     /// Puts what the backend changed into the editor, keeping the selection where it was.
     fn show(&mut self, replaces: Vec<Replace>, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_from(replaces, false, window, cx);
+    }
+
+    /// [`Self::show`]; `sibling` when another view of the document made the change.
+    fn show_from(&mut self, replaces: Vec<Replace>, sibling: bool, window: &mut Window, cx: &mut Context<Self>) {
         if replaces.is_empty() {
             return;
         }
+        let before = self.state.read(cx).text().clone();
         let inside = self.call_inside.take();
         let locked = self.read_only;
         self.state.update(cx, |state, cx| {
@@ -3690,6 +3732,11 @@ impl DocView {
                 state.set_readonly(true, cx);
             }
         });
+        // The host's own changes reach every view: the one that owns the document moves the marks.
+        if *self.state.read(cx).text() != before {
+            let moved = sibling || self.owner.as_ref().is_some_and(|o| o.upgrade().is_some());
+            self.replaced = Some(if moved { Replaced::Moved } else { Replaced::Text(before.to_string()) });
+        }
         self.settle_echoes(window, cx);
     }
 
