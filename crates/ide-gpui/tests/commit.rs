@@ -1666,6 +1666,24 @@ fn the_user_filter_lists_a_person_once_and_finds_all_their_commits(cx: &mut Test
         g.log.iter().map(|c| c.summary.as_str()).collect::<Vec<_>>() == ["new address", "old address"]
     });
 }
+
+#[gpui_kit::test]
+fn the_draft_amend_replaced_is_in_the_message_history_after_the_commit(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, _, panel) = changed(&mut rig);
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| p.message().update(cx, |m, cx| m.set_value("my draft", window, cx)))
+    });
+    let at = bounds(&mut rig, "git-amend").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    let probe = panel.clone();
+    rig.until("the last message", |cx| probe.read_with(cx, |p, cx| p.message().read(cx).value() == "first"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    wait(&mut rig, &git, "the amended commit", |g| g.changes.len() == 1);
+    let history = git.read_with(&rig.cx, |g, _| g.history.clone());
+    assert_eq!(history, ["my draft", "first"]);
+}
+
 #[gpui_kit::test]
 fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
