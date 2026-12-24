@@ -343,16 +343,16 @@ fn rows(entries: Vec<Entry>, window: &Window, focus: &FocusHandle, actions: &mut
 }
 
 /// The plugins' entries of the editor menu, each running with the focused editor, and their Open In entries.
-fn plugin_rows(view: &DocView, selection: bool, actions: &mut Vec<Box<dyn Action>>, cx: &App) -> Vec<Row> {
+pub fn plugin_rows(view: &DocView, selection: bool, actions: &mut Vec<Box<dyn Action>>, cx: &App) -> Vec<Row> {
     use crate::plugins::ui;
-    if !ui::declares("menus", cx) {
+    if !ui::declares("menus", &view.backend.window, cx) {
         return Vec::new();
     }
     let mut facts = ui::facts(&view.backend, cx);
     facts.extend(ui::editor_facts(&view.path, &view.language, view.read_only, selection));
     let paths = [view.path.clone()];
-    let list = ui::menu("editor.context", &facts, &[], cx);
-    let open_in = ui::menu("openIn", &facts, &[ui::resource_facts(&paths, false)], cx);
+    let list = ui::menu("editor.context", &facts, &[ui::resource_facts(&paths, false)], &view.backend.window, cx);
+    let open_in = ui::menu("openIn", &facts, &[ui::resource_facts(&paths, false)], &view.backend.window, cx);
     let mut rows = Vec::new();
     ui::extend_file_menu(&mut rows, &list, &open_in, actions.len());
     actions.extend(list.iter().map(|e| Box::new(e.action(None, &[])) as Box<dyn Action>));
@@ -385,6 +385,14 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             let focus = view.state.read(cx).focus_handle(cx);
             let python = view.language == "python";
             let mut list = entries(selection, view.read_only, python);
+            if crate::jsonpath::is_json(&view.language)
+                && let Some(Entry::Sub(_, copies)) = list.iter_mut().find(|e| e.label() == Some("Copy / Paste Special"))
+            {
+                copies.insert(
+                    1,
+                    Entry::Item("Copy JSON Pointer".into(), Box::new(crate::actions::CopyJsonPointer), false),
+                );
+            }
             list.push(Entry::Item(
                 "Compare with Clipboard".into(),
                 Box::new(crate::actions::CompareWithClipboard),

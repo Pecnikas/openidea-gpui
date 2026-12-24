@@ -27,7 +27,8 @@ pub struct ProjectInfo {
 }
 
 pub fn info(project: &Project) -> ProjectInfo {
-    let settings = project.settings.effective();
+    // What plugins contribute stays out of what the window shows and writes back.
+    let settings = project.settings.own();
     let custom = settings.general.project_name.trim();
     let primary = if custom.is_empty() {
         project.root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
@@ -74,11 +75,12 @@ pub fn close_project(host: &Host, window: &str) {
     host.close_project(window);
 }
 
-/// Effective settings for the window's project, or global settings without one.
+/// Effective settings for the window's project, or global settings without one. What plugins
+/// contribute (`project-structure.set`) is left out: the Settings dialog writes from these.
 #[command(trust = always, desktop_body = sync, remote = local)]
 pub fn settings_get(host: &Host, window: &str) -> Settings {
     host.with_proxy_password(match host.project(window) {
-        Ok(p) => p.settings.effective(),
+        Ok(p) => p.settings.own(),
         Err(_) => host.global_settings.effective(),
     })
 }
@@ -788,6 +790,22 @@ fn apply_written(
         });
     }
     current.as_ref().filter(|_| roots_changed && project_scope).map(|p| p.root.clone().into())
+}
+
+/// Applies a changed Project Structure no settings file holds (what plugins contribute) as
+/// `settings_set` applies `projectStructure`: language servers, index scope, the windows' roots.
+pub(crate) fn apply_contributed_structure(host: &Host, project: &Arc<Project>) {
+    project.invalidate_scans();
+    if let Some(bridge) = &project.kotlin_bridge {
+        bridge.schedule();
+    }
+    let lsp = project.lsp.clone();
+    host.runtime.spawn(async move { lsp.reconfigure().await });
+    let project = project.clone();
+    host.runtime.spawn_blocking(move || {
+        project.refresh_index_scope();
+        project.sink.emit(IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
+    });
 }
 
 /// Reads the GitHub CLI (`gh`) keyring accounts and which account applies to `window`'s project.

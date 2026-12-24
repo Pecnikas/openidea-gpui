@@ -300,6 +300,8 @@ pub struct DocView {
     fold_open: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
+    /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
+    pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
     jumped: bool,
     pub(crate) menu: Option<crate::ctxmenu::Menu>,
@@ -441,7 +443,8 @@ impl DocView {
             state.update(cx, |state, cx| state.set_readonly(true, cx));
         }
         let python = language == "python";
-        let hints = Hints::new();
+        let mut hints = Hints::new();
+        hints.cron = matches!(&*language, "java" | "kotlin");
         let provider = (!plain).then(|| {
             Provider::new(cx.weak_entity(), info.id, python, backend.clone(), intel.clone(), debugger.clone())
         });
@@ -491,6 +494,15 @@ impl DocView {
         }
         if provider.is_some() && language == "php" {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
+            let intentions = crate::intentions::Intentions {
+                backend: backend.clone(),
+                language: language.to_string(),
+                provider: provider.clone(),
+                view: cx.weak_entity(),
+            };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
@@ -623,6 +635,7 @@ impl DocView {
         let mut this = Self {
             blame,
             plugin_marks,
+            marker_tip: None,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
             root: None,
@@ -1664,7 +1677,7 @@ impl DocView {
         self.rename.is_some()
     }
 
-    /// Copy Reference: the YAML key path at the caret (`jobs.build.steps[0].uses`); elsewhere
+    /// Copy Reference: the key path at the caret in YAML and JSON (`jobs.build.steps[0].uses`); elsewhere
     /// the path from the project root and the caret's line, as `src/main.rs:12`.
     pub(crate) fn reference(&self, cx: &App) -> String {
         let state = self.state.read(cx);
@@ -1674,7 +1687,19 @@ impl DocView {
         if let Ok(Some(path)) = ide_host::ops::yaml::key_path(host, &self.backend.window, self.doc, &text, pos) {
             return path;
         }
-        self.path_with_line(false, cx)
+        let json = self.json_path(cx).map(|path| crate::jsonpath::reference(&path));
+        json.filter(|path| !path.is_empty()).unwrap_or_else(|| self.path_with_line(false, cx))
+    }
+
+    fn json_path(&self, cx: &App) -> Option<Vec<crate::jsonpath::Step>> {
+        let state = self.state.read(cx);
+        crate::jsonpath::is_json(&self.language)
+            .then(|| crate::jsonpath::at(&state.text().to_string(), state.selected_range().start))
+    }
+
+    /// The RFC 6901 pointer to the JSON value at the caret; `None` outside JSON and at the root of the document.
+    pub(crate) fn json_pointer(&self, cx: &App) -> Option<String> {
+        self.json_path(cx).map(|path| crate::jsonpath::pointer(&path)).filter(|p| !p.is_empty())
     }
 
     /// The path (from the project root unless `absolute`) and the caret's line, as `src/main.rs:12`.
@@ -2611,10 +2636,10 @@ impl DocView {
             // The backend holds `\n` only; the editor is fixed up below. Edits arrive from the highest
             // offset down, so the lines the paste adds do not move the offsets still to come.
             let insert = ide_text::normalize_line_endings(&insert);
-            // Only matched JSX tags follow each other. Capture the deleted text before updating the mirror.
+            // Only matched tags follow each other. Capture the deleted text before updating the mirror.
             if !own
                 && event.edits().len() == 1
-                && crate::jsxtags::is_jsx(&self.language)
+                && (crate::jsxtags::is_jsx(&self.language) || crate::marktags::is_markup(&self.language))
                 && !self.sync.has_echoes()
                 && let Some(deleted) = self.sync.byte_slice(edit.start_byte..edit.old_end_byte)
             {
@@ -2633,11 +2658,13 @@ impl DocView {
                 && insert.len() == 1
                 && let Some((span, indent)) = {
                     let text = after.to_string();
-                    crate::indent::dedent_close(&text, edit.start_byte).or_else(|| {
-                        (self.language == "svelte")
-                            .then(|| crate::indent::dedent_svelte(&text, edit.start_byte))
-                            .flatten()
-                    })
+                    crate::indent::dedent_close(&text, edit.start_byte)
+                        .or_else(|| {
+                            (self.language == "svelte")
+                                .then(|| crate::indent::dedent_svelte(&text, edit.start_byte))
+                                .flatten()
+                        })
+                        .or_else(|| crate::jschain::on_dot(&self.language, &text, edit.start_byte, &self.indent.unit()))
                 }
             {
                 dedent = Some((span, indent));
@@ -2838,7 +2865,7 @@ impl DocView {
         self.state.update(cx, |state, cx| apply_text_edits(state, &edits, &[], window, cx));
     }
 
-    /// JSX: `>` closes the tag, `</` completes the closing tag, and the other tag of a pair takes a tag's new name
+    /// JSX: `>` closes the tag and `</` completes the closing tag. In every markup, the other tag of a pair takes a tag's new name
     /// (Smart Keys › Simultaneous tag editing).
     fn follow_tags(
         &mut self,
@@ -2872,7 +2899,11 @@ impl DocView {
                 Ok(project) => project.settings.read_effective(read),
                 Err(_) => self.backend.host.global_settings.read_effective(read),
             };
-            on.then(|| crate::jsxtags::rename_partner(lang, &text, start, end, deleted)).flatten()
+            on.then(|| {
+                crate::jsxtags::rename_partner(lang, &text, start, end, deleted)
+                    .or_else(|| crate::marktags::rename_partner(lang, &text, start, end, deleted))
+            })
+            .flatten()
         });
         let Some(f) = follow else { return };
         let caret = f.caret.unwrap_or_else(|| {
@@ -3217,7 +3248,7 @@ impl DocView {
         });
     }
 
-    /// Tab with the completion list open accepts the selected item and replaces the rest of the word behind the caret.
+    /// Choose Lookup Item Replace (Tab): with the completion list open, accepts the selected item and replaces the rest of the word behind the caret.
     fn accept_on_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = self.state.read(cx);
         let menu = state.completion_menu_state();
@@ -4050,7 +4081,7 @@ impl Render for DocView {
         decor::tick(self, cx);
         crate::rainbow::tick(self, cx);
         crate::plugins::decorations::tick(self, cx);
-        crate::vim::tick(self, cx);
+        crate::vim::tick(self, window, cx);
         lens::tick(self, cx);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
@@ -4210,6 +4241,12 @@ impl Render for DocView {
                     }),
                 )
             })
+            .on_action(cx.listener(|this, _: &crate::lsp::ChooseLookupItemReplace, w, cx| {
+                // Without an open list the key goes on to its next binding.
+                if !this.accept_on_tab(w, cx) {
+                    cx.propagate();
+                }
+            }))
             .on_action(cx.listener(|this, _: &ParameterInfo, _, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let state = this.state.clone();
@@ -4294,7 +4331,7 @@ impl Render for DocView {
                 }
                 if std::mem::take(&mut this.plain_tab) {
                     this.rename_key(true, w, cx);
-                } else if this.accept_on_tab(w, cx) || this.snippet_step(true, cx) || this.expand_template(w, cx) {
+                } else if this.snippet_step(true, cx) || this.expand_template(w, cx) {
                     cx.stop_propagation();
                 } else {
                     this.rename_key(true, w, cx);
@@ -4373,6 +4410,15 @@ impl Render for DocView {
                                 .relative()
                                 .font_features(self.features.clone())
                                 .capture_any_mouse_down(cx.listener(Self::gutter_click))
+                                .id("doc-text")
+                                .on_mouse_move(
+                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
+                                )
+                                .on_hover(cx.listener(|this, over: &bool, _, cx| {
+                                    if !over && this.marker_tip.take().is_some() {
+                                        cx.notify();
+                                    }
+                                }))
                                 .child(
                                     Editor::new(&self.state)
                                         .readonly(self.read_only)
@@ -4394,6 +4440,7 @@ impl Render for DocView {
                                 .children(self.chooser_view(cx))
                                 .children(crate::cppcode::chooser_view(self, cx))
                                 .children(deco_ui::overlays(self, cx))
+                                .children(crate::plugins::markers::tip(self, cx))
                                 .children(crate::ctxmenu::menu_view(self, window, cx))
                                 .children(self.surround.as_ref().map(|s| crate::tplui::view(s, &cx.entity(), cx)))
                                 .child(self.blame.clone()),
@@ -5541,6 +5588,20 @@ impl EditorArea {
 
     /// Closes an extra tab; a notebook with unsaved edits asks Save / Don't Save / Cancel first.
     pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let diff = self.extra(key).and_then(|v| v.downcast::<DiffTab>().ok());
+        if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
+            let (area, key) = (cx.entity(), key.to_owned());
+            let prompt = Prompt {
+                title: crate::locale::text("Discard the comment?").into(),
+                body: "The text you wrote was not posted.".into(),
+                input: None,
+                choices: vec![
+                    Choice::new("Discard", move |_, _, cx| area.update(cx, |a, cx| a.close_extra(&key, cx))).danger(),
+                    Choice::cancel(),
+                ],
+            };
+            return self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
         let notebook = self.extra(key).and_then(|v| v.downcast::<crate::notebook::NotebookView>().ok());
         let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
         let (area, area2, key, key2) = (cx.entity(), cx.entity(), key.to_owned(), key.to_owned());
