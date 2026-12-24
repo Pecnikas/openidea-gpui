@@ -4293,7 +4293,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.sig.as_ref().is_some_and(|c| c.python) {
+                    if this.sig.as_ref().is_some_and(|c| c.python || c.go) {
                         this.close_python_card(window, cx);
                         cx.stop_propagation();
                     }
