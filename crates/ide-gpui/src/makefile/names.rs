@@ -284,9 +284,11 @@ fn sources(path: &Path, text: &str) -> Vec<(PathBuf, String, Makefile)> {
     out
 }
 
-/// What the name at byte `offset` leads to: files, each with its text and the byte range of the definition in it. The
-/// range of the name comes first.
-pub fn definitions(path: &Path, text: &str, offset: usize) -> Option<(Range<usize>, Vec<(PathBuf, String, usize)>)> {
+/// A file, its text and the byte offset of a definition in it.
+pub type Definition = (PathBuf, String, usize);
+
+/// What the name at byte `offset` leads to: the range of the name and the definitions.
+pub fn definitions(path: &Path, text: &str, offset: usize) -> Option<(Range<usize>, Vec<Definition>)> {
     let makefile = Makefile::parse(text);
     let (kind, name) =
         makefile.references.into_iter().find(|(_, n)| n.range.start <= offset && offset <= n.range.end)?;

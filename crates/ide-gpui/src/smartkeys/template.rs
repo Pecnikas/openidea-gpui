@@ -88,7 +88,8 @@ pub fn to_template(language: &str, text: &str, at: usize, rest: usize) -> Option
         // `\$` asks for the literal text.
         let slashes = text[..dollar].len() - text[..dollar].trim_end_matches('\\').len();
         let jsx = language.ends_with("react");
-        (slashes % 2 == 0 && string.start_byte() < dollar && is_value(text, string, jsx)).then(|| string.byte_range())
+        (slashes.is_multiple_of(2) && string.start_byte() < dollar && is_value(text, string, jsx))
+            .then(|| string.byte_range())
     })?;
     let quote = text[string.clone()].chars().next().filter(|c| matches!(c, '"' | '\''))?;
     // Not closed yet.

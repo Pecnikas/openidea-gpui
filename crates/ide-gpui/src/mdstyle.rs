@@ -210,9 +210,7 @@ fn blocks(text: &str) -> Vec<Span> {
             let body = rest.trim_start();
             let indent = rest.len() - body.len();
             let digits = body.bytes().take_while(u8::is_ascii_digit).count();
-            let mark = if body.starts_with('>') {
-                1
-            } else if body.starts_with(['-', '+', '*']) {
+            let mark = if body.starts_with(['>', '-', '+', '*']) {
                 1
             } else if digits > 0 && body[digits..].starts_with(['.', ')']) {
                 digits + 1

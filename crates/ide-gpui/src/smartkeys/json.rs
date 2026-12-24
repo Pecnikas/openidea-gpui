@@ -39,8 +39,8 @@ fn token(text: &str, at: usize) -> (usize, bool) {
         (text.len(), false)
     } else if rest.starts_with("//") {
         (at + rest.find('\n').unwrap_or(rest.len()), false)
-    } else if rest.starts_with("/*") {
-        rest[2..].find("*/").map_or((text.len(), false), |i| (at + i + 4, true))
+    } else if let Some(comment) = rest.strip_prefix("/*") {
+        comment.find("*/").map_or((text.len(), false), |i| (at + i + 4, true))
     } else if rest.starts_with(['{', '}', '[', ']', ',', ':']) {
         (at + 1, true)
     } else {

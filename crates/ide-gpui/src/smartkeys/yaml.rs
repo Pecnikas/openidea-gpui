@@ -171,12 +171,13 @@ impl Outline {
             if ends(text, pos) {
                 continue;
             }
-            if pos == start && (text[pos..].starts_with("---") || text[pos..].starts_with("...")) {
-                if text[pos + 3..].is_empty() || text[pos + 3..].starts_with(char::is_whitespace) {
-                    out.docs.push(pos);
-                    stack.clear();
-                    continue;
-                }
+            if pos == start
+                && (text[pos..].starts_with("---") || text[pos..].starts_with("..."))
+                && (text[pos + 3..].is_empty() || text[pos + 3..].starts_with(char::is_whitespace))
+            {
+                out.docs.push(pos);
+                stack.clear();
+                continue;
             }
             at = out.line(text, start, pos, &mut stack).max(at.min(text.len()));
             // `line` stops inside the last line of a value it read; the rest of that line has nothing to read.
