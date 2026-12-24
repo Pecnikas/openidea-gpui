@@ -838,6 +838,7 @@ impl Preview {
             .child(
                 div()
                     .debug_selector(|| "android-preview-card".into())
+                    .min_w_0()
                     .max_w(px(440.))
                     .flex()
                     .flex_col()
