@@ -1917,3 +1917,30 @@ fn a_plugin_reads_and_chooses_the_http_environment(cx: &mut TestAppContext) {
     let heard = answer(&rig.ws, &rig.cx).unwrap_or_default();
     assert!(heard.contains("http-environment-changed"), "{heard}");
 }
+
+#[gpui_kit::test]
+fn a_plugin_hears_which_files_changed_their_problems(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n"), ("b.txt", b"b\n")], "decorations");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let command = |id: &str| plugins.run_command("decorations", id, None, Default::default()).unwrap();
+    command("subscribe-problems-paths");
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let (a, b) = (rig.project().join("a.txt"), rig.project().join("b.txt"));
+    let mut told = String::new();
+    // The window learns of the subscription in its own time.
+    for _ in 0..100 {
+        rig.cx.update(|_, cx| {
+            intel.update(cx, |i, cx| {
+                for path in [&a, &b, &a] {
+                    i.publish(path.clone(), "test", Vec::new(), cx);
+                }
+            })
+        });
+        rig.settle(std::time::Duration::from_millis(100));
+        told = command("drain-problems").unwrap_or_default();
+        if !told.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(told.lines().next(), Some(&*format!("paths:false:{},{}", a.display(), b.display())), "{told}");
+}

@@ -186,6 +186,7 @@ pub const EVENT_KINDS: &[&str] = &[
     "action-performed",
     "vcs-changed",
     "problems-changed",
+    "problems-changed-paths",
     "project-closed",
     "watched-files-changed",
     "project-tree-expanded",
@@ -504,6 +505,9 @@ impl Manifest {
             if matches!(event, ActivationEvent::Event(kind) if matches!(kind.as_str(), "run-started" | "run-output" | "project-tree-expanded"))
             {
                 self.needs_api(&format!("`{event}`"), 21)?;
+            }
+            if matches!(event, ActivationEvent::Event(kind) if kind == "problems-changed-paths") {
+                self.needs_api(&format!("`{event}`"), 26)?;
             }
             if matches!(event, ActivationEvent::Event(kind) if kind == "http-environment-changed") {
                 self.needs_api(&format!("`{event}`"), 25)?;
@@ -1197,6 +1201,21 @@ mod net_ask_api_tests {
         };
         Manifest::parse(&manifest("^1.25")).unwrap();
         assert!(Manifest::parse(&manifest("^1.24")).unwrap_err().contains("new in plugin API 1.25"));
+    }
+
+    #[test]
+    fn problems_changed_paths_requires_api_1_26() {
+        for engine in ["^1.25", "^1.26"] {
+            let manifest = format!(
+                "id = 'test'\nname = 'Test'\nversion = '0.1.0'\nwasm = 'plugin.wasm'\nengines.openidea = '{engine}'\nactivation = [\"on-event:problems-changed-paths\"]\n"
+            );
+            let parsed = Manifest::parse(&manifest);
+            if engine == "^1.26" {
+                parsed.unwrap();
+            } else {
+                assert!(parsed.unwrap_err().contains("new in plugin API 1.26"), "{engine}");
+            }
+        }
     }
 
     #[test]

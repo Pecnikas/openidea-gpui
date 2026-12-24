@@ -1229,8 +1229,9 @@ impl Workspace {
                 IntelEvent::PickItems(title, items) => {
                     this.quick.update(cx, |q, cx| q.pick(title.clone(), items.clone(), window, cx));
                 }
-                IntelEvent::Diagnostics(..) => {
+                IntelEvent::Diagnostics(path, _) => {
                     this.post_plugin_event(ide_plugin::WorkbenchEvent::ProblemsChanged, cx);
+                    this.plugin_problems_changed(path, cx);
                     cx.notify()
                 }
                 _ => {}

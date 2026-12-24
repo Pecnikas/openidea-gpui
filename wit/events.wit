@@ -58,6 +58,12 @@ interface events {
     /// classes again.
     /// API 1.24 also delivers `agent-limits-changed` (JSON {provider}) through `other` when
     /// an agent provider's cached usage limits change or are cleared; it requires `agents.limits`.
+    /// API 1.26 also delivers `problems-changed-paths` (JSON {paths, full}) through `other`
+    /// when problems of specific files change: `paths` are bounded, deduplicated workspace
+    /// paths for `problems(Some(path))`; `full` is true when the host cannot name the files
+    /// (for example a burst above the bound or a local diagnostics change), in which case
+    /// read everything with `problems(None)`. The payload-less `problems-changed` remains
+    /// available for plugins that do not opt into paths.
     /// Kinds: `file-opened`, `file-saved`, `document-changed` (versioned UTF-16
     /// replacements from explicit path subscriptions), `websocket-ready`
     /// (a host-owned connection has messages to drain), `caret-moved`, `files-changed` (batched disk changes
@@ -66,7 +72,9 @@ interface events {
     /// checkout, fetch…), `action-performed` (an IDE action ran),
     /// `project-closed` (a project closed), `project-tree-expanded` (Project tree folders expanded),
     /// `run-started`, `run-exited`, `java-classes-redefined` (Java HotSwap reloaded classes),
-    /// `agent-limits-changed` (an agent provider's usage limits changed or were cleared), and
+    /// `agent-limits-changed` (an agent provider's usage limits changed or were cleared),
+    /// `problems-changed` (problems changed; re-read all problems), `problems-changed-paths`
+    /// (problems of named files changed, API 1.26), and
     /// `scheduled` (the `on-schedule` period elapsed); later IDEs add more,
     /// and an IDE that doesn't know one fails with `invalid`.
     /// Requires `events` (`events.input` for `action-performed`, `agents.limits` for `agent-limits-changed`).
