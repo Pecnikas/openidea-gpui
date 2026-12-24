@@ -360,7 +360,8 @@ pub struct DocView {
     idle_task: Option<Task<()>>,
     /// The next edit event is the editor's own (restored text): it does not start the pause.
     idle_skip: bool,
-    /// The host refused an idle save (the file changed on disk): no more until an explicit save or a reload.
+    /// The file changed on disk, and the host refused an idle save or the user kept this text: no more until an explicit
+    /// save or a reload.
     idle_refused: bool,
     saving: bool,
     typed: Option<TypedFormat>,
@@ -2659,8 +2660,14 @@ impl DocView {
         }
     }
 
+    /// Keeps the text over what is on disk. Automatic saves would still be refused, and ask again: they wait for an
+    /// explicit save or a reload.
     pub fn keep_mine(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
+        match self.owner.as_ref().and_then(|o| o.upgrade()) {
+            Some(owner) => owner.update(cx, |v, _| v.idle_refused = true),
+            None => self.idle_refused = true,
+        }
         cx.notify();
     }
 
