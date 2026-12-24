@@ -705,21 +705,20 @@ mod tests {
         has(&tokens, "property", &["owner", "size", "kind"]);
     }
 
-    fn folds(split: fn(&str) -> Parts, text: &str) -> Vec<(usize, usize)> {
-        let of = if split == textproto as fn(&str) -> Parts {
-            textproto_folds(text, &split(text).2)
-        } else {
-            gherkin_folds(text)
+    fn folds(language: &str, text: &str) -> Vec<(usize, usize)> {
+        let of = match language {
+            "textproto" => textproto_folds(text, &textproto(text).2),
+            _ => gherkin_folds(text),
         };
         of.into_iter().map(|f| (f.start_line, f.end_line)).collect()
     }
 
     #[test]
     fn protobuf_text_folds_to_the_closing_bracket() {
-        assert_eq!(folds(textproto, "a: 1\npet {\n  b: \"}\"  # }\n  c [ # list\n    1\n  ]\n}\n"), [(1, 6), (3, 5)]);
-        assert_eq!(folds(textproto, "color: \"#fff\" tags: [\n  \"a\"\n]\n"), [(0, 2)]);
-        assert_eq!(folds(textproto, "a: \"#\" # tags: [\n  \"a\"\n]\n"), []);
-        assert_eq!(folds(textproto, "a { b: 1\n}\nc { }\n"), []);
+        assert_eq!(folds("textproto", "a: 1\npet {\n  b: \"}\"  # }\n  c [ # list\n    1\n  ]\n}\n"), [(1, 6), (3, 5)]);
+        assert_eq!(folds("textproto", "color: \"#fff\" tags: [\n  \"a\"\n]\n"), [(0, 2)]);
+        assert_eq!(folds("textproto", "a: \"#\" # tags: [\n  \"a\"\n]\n"), []);
+        assert_eq!(folds("textproto", "a { b: 1\n}\nc { }\n"), []);
     }
 
     fn doc(lines: &[&str]) -> Vec<String> {
@@ -935,6 +934,6 @@ mod tests {
     fn gherkin_folds_by_indentation() {
         let text = "@smoke\nFeature: Checkout\n  As a shopper\n\n  Background:\n    Given a cart\n\n  Scenario: pay\n    \
             When I pay:\n      | amount |\n    Then I see:\n      \"\"\"\n      Thanks\n      \"\"\"\n    And go\n";
-        assert_eq!(folds(gherkin, text), [(1, 15), (4, 6), (7, 15), (8, 10), (10, 14), (11, 13)]);
+        assert_eq!(folds("gherkin", text), [(1, 15), (4, 6), (7, 15), (8, 10), (10, 14), (11, 13)]);
     }
 }
