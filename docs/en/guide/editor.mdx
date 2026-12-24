@@ -77,6 +77,15 @@ The editor follows IntelliJ IDEA's behaviour and default keymap. Shortcuts below
 
 Brackets and quotes are paired as you type, and typing a quote or bracket over a selection surrounds it. These and other typing aids (smart Home, Tab out of a closing bracket, a `;` typed before a closing `)` moving to the end of the statement, smart indent on Enter, documentation comment stubs, what Backspace does with indentation, reformat on paste) are under **Settings › Editor › General › Smart Keys**.
 
+**Show Context Actions** (`⌥⏎` / `Alt+Enter`) has these actions without a language server:
+
+- In Java, JavaScript and TypeScript, an integer is converted between decimal, hexadecimal, binary and octal.
+- In JSON, the properties of an object are sorted.
+- In Markdown, **Fix list item numbering** and **Reformat table**. **Code › Generate…** adds or updates a **Table of Contents**.
+- In HTML, XML, JSX and component files, attributes are put on separate lines or on one line, and **Collapse empty tag** turns `<a></a>` into `<a/>` where that is valid.
+- In CSS, Sass and Less, a color is converted between hex, `rgb()` and `hsl()`, and **Replace with shorthand** combines a full set such as the four `padding-…` properties.
+- In Python, **Invert if statement** negates the condition and swaps the branches.
+
 ## Clipboard
 
 | Action                   | macOS  | Windows / Linux    |

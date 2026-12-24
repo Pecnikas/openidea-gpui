@@ -319,6 +319,8 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// What the list being filled was limited to, for the providers asked after the first one.
+    pub limited: Cell<Option<crate::hints::Only>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
@@ -471,6 +473,7 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            limited: Cell::new(None),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
             rust: Cell::new(false),

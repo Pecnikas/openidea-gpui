@@ -570,6 +570,7 @@ impl CodeActionProvider for Fixes {
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
         let text = state.read(cx).text().clone();
         let only = self.provider.only.take();
+        self.provider.limited.set(only);
         let updates = match only {
             None if !self.provider.outdated.borrow().items.is_empty() => {
                 crate::manifest::fixes_at(&self.provider, &text.to_string(), range.clone())

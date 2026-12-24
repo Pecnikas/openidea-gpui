@@ -489,6 +489,15 @@ impl DocView {
             let intentions = crate::phpintent::Intentions { backend: backend.clone() };
             state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
         }
+        if let Some(provider) = provider.as_ref().filter(|_| crate::intentions::supported(&backend, &language)) {
+            let intentions = crate::intentions::Intentions {
+                backend: backend.clone(),
+                language: language.to_string(),
+                provider: provider.clone(),
+                view: cx.weak_entity(),
+            };
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+        }
         if let Some(provider) = provider.as_ref().filter(|_| crate::manifest::is_manifest(&info.path)) {
             provider.cargo_manifest.set(!info.read_only);
         }
