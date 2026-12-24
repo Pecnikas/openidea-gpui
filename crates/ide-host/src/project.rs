@@ -3372,7 +3372,7 @@ fn attached_in_root(root: &Path, settings: &ide_core::settings::Settings) -> Vec
         let abs = if p.is_absolute() { p.to_path_buf() } else { root.join(p) };
         // Looking at a path on another share would contact its server.
         if ide_vfs::content_path_allowed(&abs, &[root]) {
-            push(&ide_core::canonicalize(&abs).unwrap_or(abs));
+            push(&dunce::canonicalize(&abs).unwrap_or(abs));
         }
     }
     out

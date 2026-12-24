@@ -2257,7 +2257,7 @@ mod metric_tests {
             std::fs::create_dir_all(root.join(rel).parent().unwrap()).unwrap();
             std::fs::write(root.join(rel), text).unwrap();
         }
-        let root = ide_core::canonicalize(root).unwrap();
+        let root = dunce::canonicalize(root).unwrap();
         let cache = dir.path().join("cache");
         let open = || {
             let mut index = shared(&root);

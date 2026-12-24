@@ -82,7 +82,7 @@ pub fn open_in_scratch(view: &mut DocView, cx: &mut Context<DocView>) {
     let text = format!("// {}\n\n{}\n", title(&shown.name), shown.text.trim_end());
     let intel = view.intel.clone();
     let task = view.backend.call(cx, move |host, w| async move {
-        let dir = ide_host::ops::fs::fs_scratches_dir(&host)?.into_path_buf();
+        let dir = ide_host::ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
         let mut last = None;
         for n in 1..100 {
             let name = if n == 1 { format!("expanded_{stem}.rs") } else { format!("expanded_{stem}_{n}.rs") };

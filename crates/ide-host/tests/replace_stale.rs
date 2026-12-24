@@ -21,7 +21,7 @@ struct Project {
 impl Project {
     fn new(files: &[(&str, &[u8])]) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
         let root = base.join("project");
         std::fs::create_dir_all(&root).unwrap();
         for (name, bytes) in files {

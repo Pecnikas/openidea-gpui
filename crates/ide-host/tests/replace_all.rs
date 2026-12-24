@@ -202,7 +202,7 @@ async fn replace_all_saves_open_buffers_without_unsaved_changes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn replace_reports_edits_retained_in_an_open_buffer_after_a_save_failure() {
     let temp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(temp.path()).unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
     std::fs::create_dir_all(&root).unwrap();
     let open = root.join("open.txt");

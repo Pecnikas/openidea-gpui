@@ -265,12 +265,10 @@ fn has_opener(prefix: &str, cut: bool) -> bool {
 fn in_comment(text: &str, from: usize, to: usize, cut: bool) -> bool {
     let punctuation = |c: &char| !c.is_alphanumeric() && !c.is_whitespace();
     let mut end = from;
-    std::iter::once(0)
-        .chain(text[from..to].chars().take_while(punctuation).map(char::len_utf8))
-        .any(|len| {
-            end += len;
-            has_opener(&text[..end], cut)
-        })
+    std::iter::once(0).chain(text[from..to].chars().take_while(punctuation).map(char::len_utf8)).any(|len| {
+        end += len;
+        has_opener(&text[..end], cut)
+    })
 }
 
 /// The comment from the keyword on, without its end; brackets and separators may follow `*/`.
@@ -1153,7 +1151,8 @@ mod tests {
     }
 
     fn texts(line: &str, patterns: &[&str]) -> Vec<String> {
-        let patterns = patterns.iter().map(|p| ide_core::settings::TodoPattern { pattern: (*p).into(), icon: "".into() });
+        let patterns =
+            patterns.iter().map(|p| ide_core::settings::TodoPattern { pattern: (*p).into(), icon: "".into() });
         let patterns = Pattern::all(&ide_core::settings::TodoSettings { patterns: patterns.collect() });
         let regex = regex::Regex::new(&Pattern::query(&patterns).unwrap()).unwrap();
         let units = |byte: usize| line[..byte].encode_utf16().count() as u32;

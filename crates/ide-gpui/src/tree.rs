@@ -1239,7 +1239,7 @@ impl Tree {
             }
             .await
             .unwrap_or_default();
-            let scratches = ops::fs::fs_scratches_dir(&host).ok().map(|d| d.into_path_buf());
+            let scratches = ops::fs::fs_scratches_dir(&host).await.ok().map(|d| d.into_path_buf());
             Ok((modules, scratches))
         });
         cx.spawn(async move |this, cx| {

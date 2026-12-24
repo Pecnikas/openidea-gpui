@@ -5901,7 +5901,7 @@ impl Workspace {
 
     pub fn create_scratch(&mut self, lang: crate::scratch::Language, window: &mut Window, cx: &mut Context<Self>) {
         let task = self.backend.call(cx, move |host, w| async move {
-            let dir = ops::fs::fs_scratches_dir(&host)?.into_path_buf();
+            let dir = ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
             if host.remote_link().is_some() {
                 let entries = ops::fs::fs_read_dir(&host, &w, dir.clone()).await?;
                 let path = dir.join(crate::scratch::file_name(entries.iter().map(|e| e.name.as_str()), &lang.ext));

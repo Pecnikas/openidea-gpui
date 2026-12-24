@@ -1482,11 +1482,7 @@ mod tests {
     fn members() -> Vec<StoredSymbol> {
         let member = |name: &str, container: &str| StoredSymbol { container: Some(container.into()), ..symbol(name) };
         vec![
-            StoredSymbol {
-                kind: SymbolKind::Class,
-                bases: vec!["Base".into(), "pkg.Other".into()],
-                ..symbol("Outer")
-            },
+            StoredSymbol { kind: SymbolKind::Class, bases: vec!["Base".into(), "pkg.Other".into()], ..symbol("Outer") },
             member("load", "Outer"),
             StoredSymbol { kind: SymbolKind::Class, ..member("Inner", "Outer") },
             member("run", "Inner"),

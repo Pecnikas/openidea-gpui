@@ -786,7 +786,7 @@ impl Workspace {
     fn endpoint_request(&mut self, endpoint: Endpoint, cx: &mut Context<Self>) -> Task<IdeResult<(PathBuf, String)>> {
         let env = self.http_env().map(str::to_owned);
         self.backend().call_trusted(cx, move |host, w| async move {
-            let dir = ide_host::ops::fs::fs_scratches_dir(&host)?.into_path_buf();
+            let dir = ide_host::ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
             let file = dir.join(REQUESTS_FILE);
             let block = routes::routes_request(&host, &w, endpoint, file.into(), env).await?;
             Ok((dir, block))
@@ -801,14 +801,22 @@ impl Workspace {
                 self.editors().clone().update(cx, |a, cx| a.reveal_source(path, at, window, cx));
             }
             EndpointsEvent::Submit(text) => {
-                let dir = ide_host::ops::fs::fs_scratches_dir(&self.backend().host);
-                match dir {
-                    Ok(dir) => {
-                        let path = dir.into_path_buf().join(REQUESTS_FILE);
-                        self.http_send(httpclient::Source { path, text: text.clone(), index: 0 }, window, cx)
-                    }
-                    Err(e) => self.notify(Level::Error, e.message, cx),
-                }
+                let text = text.clone();
+                let dir = self
+                    .backend()
+                    .call(cx, move |host, _| async move { ide_host::ops::fs::fs_scratches_dir(&host).await });
+                cx.spawn_in(window, async move |this, cx| {
+                    let dir = dir.await;
+                    this.update_in(cx, |this, window, cx| match dir {
+                        Ok(dir) => {
+                            let path = dir.into_path_buf().join(REQUESTS_FILE);
+                            this.http_send(httpclient::Source { path, text, index: 0 }, window, cx)
+                        }
+                        Err(e) => this.notify(Level::Error, e.message, cx),
+                    })
+                    .ok();
+                })
+                .detach();
             }
             EndpointsEvent::Generate(e) => self.generate_request(e.clone(), window, cx),
             EndpointsEvent::Clients(e) => self.find_clients(e.clone(), cx),

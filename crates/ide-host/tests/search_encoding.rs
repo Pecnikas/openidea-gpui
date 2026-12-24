@@ -89,7 +89,7 @@ async fn a_result_after_a_lone_carriage_return_is_the_one_replaced() {
     for open in [false, true] {
         for (text, nth, (line, col), expected) in cases {
             let temp = tempfile::tempdir().unwrap();
-            let base = ide_core::canonicalize(temp.path()).unwrap();
+            let base = dunce::canonicalize(temp.path()).unwrap();
             let root = base.join("project");
             std::fs::create_dir(&root).unwrap();
             let path = root.join("a.txt");

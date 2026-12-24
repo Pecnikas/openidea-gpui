@@ -1043,7 +1043,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_interrupted_tool_install_is_recovered_at_start() {
         let temp = tempfile::tempdir().unwrap();
-        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
         let config = HostConfig { local_data_dir: base.join("local"), ..HostConfig::for_test(&base) };
         let tools = ide_tools::tools_dir(&config.local_data_dir);
         std::fs::create_dir_all(tools.join(".previous-gopls")).unwrap();

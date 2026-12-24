@@ -1317,7 +1317,8 @@ impl SearchPanel {
             self.excluded_starts().into_iter().map(target).collect()
         } else {
             let target = |(g, group): (usize, &Group)| {
-                let kept = || (0..group.hits.len()).filter(move |h| !self.excluded.contains(&(g, *h)));
+                let excluded = &self.excluded;
+                let kept = || (0..group.hits.len()).filter(move |h| !excluded.contains(&(g, *h)));
                 let found = |h: usize| {
                     let hit = &group.hits[h];
                     LineMatch {
