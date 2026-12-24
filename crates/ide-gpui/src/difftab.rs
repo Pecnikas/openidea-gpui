@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 mod imagediff;
 mod options;
 mod panes;
-mod review;
+pub mod review;
 mod three;
 mod words;
 pub(crate) use three::ThreeWay;
@@ -425,7 +425,11 @@ pub struct DiffTab {
     version: u64,
     /// The pictures of a changed image, shown in place of a text diff.
     images: Option<Entity<ImageDiff>>,
-    /// The comment threads of a pull request under review.
+    /// The line to show once the diff is there.
+    reveal: Option<(DiffSide, usize)>,
+    /// Part of another view, with only the controls that fit there.
+    embedded: bool,
+    /// The comment threads of a review.
     review: Option<review::Review>,
     _subscriptions: Vec<Subscription>,
 }
@@ -599,6 +603,8 @@ impl DiffTab {
             shown_for: None,
             version: 0,
             images: None,
+            reveal: None,
+            embedded: false,
             review: None,
             _subscriptions: subscriptions,
         };
@@ -808,6 +814,30 @@ impl DiffTab {
         }
         let position = DiffLinePosition::new(self.rel.clone(), side, line);
         self.state.update(cx, |s, cx| s.scroll_to_line(position, cx));
+    }
+
+    /// Scrolls to one-based `line` of `side`, once the diff is there.
+    pub fn show_line(&mut self, side: DiffSide, line: usize, cx: &mut Context<Self>) {
+        if self.loading || self.sides.is_none() {
+            self.reveal = Some((side, line));
+            return;
+        }
+        // Past the end is the last line.
+        let last = self.sides.as_ref().map(|s| if side == DiffSide::Original { &s.0 } else { &s.1 });
+        let line = line.min(last.map_or(1, |text| text.lines().count().max(1)));
+        let position = DiffLinePosition::new(self.rel.clone(), side, line);
+        self.state.update(cx, |s, cx| s.scroll_to_line(position, cx));
+    }
+
+    /// Shows the diff as part of another view: one column, and only the controls that fit.
+    pub fn embed(&mut self, cx: &mut Context<Self>) {
+        self.embedded = true;
+        self.set_mode(DiffMode::Unified, cx);
+    }
+
+    /// The name the viewer knows the file by, which its line positions carry.
+    pub fn name(&self) -> &str {
+        &self.rel
     }
 
     pub fn has_changes(&self) -> bool {
@@ -1219,6 +1249,9 @@ impl DiffTab {
                         if !edit_only {
                             this.state.update(cx, |s, cx| s.set_files(files, cx));
                         }
+                        if let Some((side, line)) = this.reveal.take() {
+                            this.show_line(side, line, cx);
+                        }
                         this.decorate(cx);
                     }
                     Err(e) => this.error = Some(format!("Cannot show the diff: {e}")),
@@ -1565,7 +1598,9 @@ impl Render for DiffTab {
                             .debug_selector(|| "diff-fold".to_owned())
                             .on_click(cx.listener(|this, _, _, cx| this.set_folded(!this.folded, cx))),
                         )
-                        .child(
+                    })
+                    .when(text && !self.embedded, |d| {
+                        d.child(
                             crate::find::icon_button(
                                 "diff-options",
                                 "settings",
@@ -1604,14 +1639,28 @@ impl Render for DiffTab {
                             )),
                         ))
                     })
-                    .child(div().debug_selector(|| "diff-open-file".to_owned()).child(
-                        Button::new("diff-open-file").ghost().small().label("Open file").on_click(
-                            move |_, window, cx| {
-                                let path = path.clone();
-                                workspace.update(cx, |w, cx| w.open_in_project(path, window, cx)).ok();
-                            },
-                        ),
-                    )),
+                    .when(self.review().is_some_and(|r| !r.threads().is_empty()), |d| {
+                        d.child(self.action("diff-previous-comment", "chevron-up", "Previous Comment", cx, |t, cx| {
+                            t.show_comment(false, cx)
+                        }))
+                        .child(self.action(
+                            "diff-next-comment",
+                            "chevron-down",
+                            "Next Comment",
+                            cx,
+                            |t, cx| t.show_comment(true, cx),
+                        ))
+                    })
+                    .when(!self.embedded, |d| {
+                        d.child(div().debug_selector(|| "diff-open-file".to_owned()).child(
+                            Button::new("diff-open-file").ghost().small().label("Open file").on_click(
+                                move |_, window, cx| {
+                                    let path = path.clone();
+                                    workspace.update(cx, |w, cx| w.open_in_project(path, window, cx)).ok();
+                                },
+                            ),
+                        ))
+                    }),
             )
             .children(self.options_menu(cx))
             .children(banner.map(|e| div().flex_none().px_2().py_1().text_color(p.danger).child(e)))

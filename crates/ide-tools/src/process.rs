@@ -646,6 +646,7 @@ pub struct Http {
     gh: Option<std::path::PathBuf>,
     explicit_github_token: Option<String>,
     https_only: bool,
+    follow_redirects: bool,
     revoke_best_effort: bool,
     /// Pass `--retry 2`, not `--retry 0` (which also overrides a curlrc `retry`); off for a curl
     /// whose exit status `--retry` breaks ([`retry_reports_failures`]).
@@ -667,6 +668,7 @@ impl Http {
             gh,
             explicit_github_token,
             https_only: true,
+            follow_redirects: true,
             revoke_best_effort,
             retry,
             accept: None,
@@ -695,6 +697,12 @@ impl Http {
     /// Permits non-HTTPS URLs (e.g. loopback development registries or test fixtures).
     pub fn allow_insecure(mut self) -> Self {
         self.https_only = false;
+        self
+    }
+
+    /// Disables following HTTP redirects so requests only contact the initial host.
+    pub fn no_redirects(mut self) -> Self {
+        self.follow_redirects = false;
         self
     }
 
@@ -755,7 +763,12 @@ impl Http {
         }
         own_group(ide_core::process::prepare(&mut cmd));
         let retry = if self.retry { "2" } else { "0" };
-        cmd.args(["-fsSL", "--retry", retry, "--connect-timeout", "20", "-A", "openidea"]);
+        let fail = if self.follow_redirects { "-fsSL" } else { "-fsS" };
+        cmd.args([fail, "--retry", retry, "--connect-timeout", "20", "-A", "openidea"]);
+        if !self.follow_redirects {
+            // Overrides `location` if set in a user's curlrc while keeping proxy/TLS settings.
+            cmd.args(["--max-redirs", "0"]);
+        }
         // A connection that stops delivering (a stalled proxy or mirror) fails and is retried
         // instead of leaving the request waiting forever.
         cmd.args(["--speed-limit", "1", "--speed-time", "30"]);
@@ -1340,6 +1353,7 @@ mod tests {
             gh: None,
             explicit_github_token: None,
             https_only: false,
+            follow_redirects: true,
             revoke_best_effort: false,
             retry: true,
             accept: None,
@@ -1657,6 +1671,7 @@ mod github_auth_tests {
                         gh: Some(gh),
                         explicit_github_token: None,
                         https_only: false,
+                        follow_redirects: true,
                         revoke_best_effort: false,
                         retry: true,
                         accept: None,

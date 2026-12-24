@@ -1753,3 +1753,90 @@ fn the_files_of_a_stash_are_grouped_by_directory(cx: &mut TestAppContext) {
     bounds(&mut rig, "stash-dir-src/one");
     assert!(rig.cx.debug_bounds(x).is_none(), "a closed folder hides its files");
 }
+
+/// The `commit` fixture: a button that writes the message, and a check that wants `type: ` before it.
+fn with_commit_plugin(cx: &mut TestAppContext) -> (Rig, Entity<Git>, PathBuf, Entity<CommitPanel>) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = changed(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/commit");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.install_plugin(fixture, window, cx)));
+    let o = overlay.clone();
+    rig.until("the consent question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
+    rig.until("its command", |cx| cx.read(|cx| !ide_gpui::plugins::commands(cx).is_empty()));
+    (rig, git, dir, panel)
+}
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    let at = bounds(rig, selector).center();
+    rig.cx.simulate_click(at, Modifiers::default());
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_plugin_writes_the_message_of_the_ticked_changes(cx: &mut TestAppContext) {
+    let (mut rig, _, dir, panel) = with_commit_plugin(cx);
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.set_checked(&[dir.join("a.txt"), dir.join("b.txt"), dir.join("n.txt")], false, cx);
+            p.set_checked(&[dir.join("a.txt"), dir.join("n.txt")], true, cx);
+        })
+    });
+    click(&mut rig, "plugin-tool-test.commit-describe");
+    let field = panel.read_with(&rig.cx, |p, _| p.message().clone());
+    rig.until("the message", |cx| field.read_with(cx, |m, _| m.value().starts_with("chore: ")));
+    let message = field.read_with(&rig.cx, |m, _| m.value().to_string());
+    assert!(message.contains("a.txt") && message.contains("n.txt") && !message.contains("b.txt"), "{message}");
+}
+
+#[gpui_kit::test]
+fn a_plugins_check_holds_a_commit_until_the_user_insists_or_turns_it_off(cx: &mut TestAppContext) {
+    let (mut rig, git, dir, panel) = with_commit_plugin(cx);
+    std::fs::write(dir.join("a.txt"), "a\nDO NOT COMMIT\n").unwrap();
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let commit = |rig: &mut Rig, message: &str, files: &[&str]| {
+        let files: Vec<_> = files.iter().map(|f| dir.join(f)).collect();
+        rig.cx.update(|window, cx| {
+            panel.update(cx, |p, cx| {
+                p.set_checked(&[dir.join("a.txt"), dir.join("b.txt"), dir.join("n.txt")], false, cx);
+                p.set_checked(&files, true, cx);
+                p.message().clone().update(cx, |m, cx| m.set_value(message.to_owned(), window, cx));
+            })
+        });
+        click(rig, "commit-button");
+    };
+    let subjects = || git_cli(&dir, &["log", "--format=%s"]);
+
+    commit(&mut rig, "no type", &["a.txt"]);
+    let o = overlay.clone();
+    rig.until("the question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    let asked = overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned));
+    assert_eq!(asked.as_deref(), Some("Commit checks found 2 problems"));
+    assert_eq!(subjects(), "first\n");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Show Problem", window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the marked line", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("a.txt")))
+    });
+    assert_eq!(subjects(), "first\n");
+
+    commit(&mut rig, "still no type", &["b.txt"]);
+    let o = overlay.clone();
+    rig.until("the question", |cx| o.read_with(cx, |o, _| o.title() == Some("A commit check found a problem")));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Commit Anyway", window, cx)));
+    wait(&mut rig, &git, "the commit", |g| g.changes.len() == 2);
+    assert_eq!(subjects(), "still no type\nfirst\n");
+
+    click(&mut rig, "commit-options-button");
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    let at = bounds(&mut rig, "commit-check-test.commit/markers");
+    rig.cx.simulate_click(at.origin + gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), Modifiers::default());
+    rig.until("the setting", |_| {
+        host.global_settings.effective().vcs.commit.disabled_plugin_checks == ["test.commit/markers"]
+    });
+    commit(&mut rig, "nobody asks", &["n.txt"]);
+    wait(&mut rig, &git, "the last commit", |g| g.changes.len() == 1);
+    assert_eq!(subjects(), "nobody asks\nstill no type\nfirst\n");
+}

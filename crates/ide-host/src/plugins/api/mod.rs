@@ -101,6 +101,14 @@ pub trait PluginWorkspace: Send + Sync {
     ) -> Result<String, HostError> {
         Err(HostError::Failed("agent task unavailable".into()))
     }
+    /// Latest usage-limit windows reported by `provider` for the configured account (API 1.24).
+    fn agent_usage_limits(
+        &self,
+        _client: Option<&str>,
+        _provider: &str,
+    ) -> Result<Vec<ide_plugin::AgentUsageLimit>, HostError> {
+        Ok(Vec::new())
+    }
 
     /// Roots of the open projects.
     fn projects(&self) -> Vec<PathBuf>;
@@ -184,6 +192,18 @@ pub trait PluginWorkspace: Send + Sync {
     fn artifacts(&self, _root: &Path) -> Result<Vec<ide_plugin::ArtifactInfo>, HostError> {
         Ok(Vec::new())
     }
+    /// Replaces the Project Structure `plugin` contributes to the project at `root` and applies
+    /// it (API 1.24).
+    fn set_project_structure(
+        &self,
+        _plugin: &str,
+        _root: &Path,
+        _structure: ide_core::settings::ProjectStructureSettings,
+    ) -> Result<(), HostError> {
+        Err(HostError::NotFound("no project is open".into()))
+    }
+    /// Removes the Project Structure `plugin` contributes from every open project.
+    fn clear_project_structure(&self, _plugin: &str) {}
     /// Current index of the project rooted at `root`; never reads disk or calls LSP.
     fn symbols(
         &self,
@@ -203,6 +223,12 @@ pub trait PluginWorkspace: Send + Sync {
     fn apply_edits(&self, path: &Path, version: u64, edits: &[TextEdit], background: bool) -> Result<u64, HostError>;
     /// Code from the project may run (git hooks and config on fetch).
     fn trusted(&self, root: &Path) -> bool;
+    /// Open trusted project roots (excluding LightEdit windows).
+    fn open_project_roots(&self) -> Vec<PathBuf> {
+        Vec::new()
+    }
+    /// Invalidates any in-flight `run_configs` singleflight scan covering `root`.
+    fn invalidate_run_configs(&self, _root: &Path) {}
     /// Git roots with the same directory mappings as the VCS tool window.
     fn repositories(&self, _root: &Path) -> Result<ide_vcs::Repos, HostError> {
         Err(HostError::NotFound("no open project repositories".into()))
@@ -1077,9 +1103,12 @@ pub(super) struct Shared {
     pub(super) session_setting_hosts: Mutex<HashMap<String, BTreeMap<String, String>>>,
     pub(super) next_prompt: AtomicU64,
     pub(super) run_configurations: super::run_detectors::DynamicConfigurations,
+    pub(super) dev_roots: RwLock<HashMap<String, PathBuf>>,
+    run_config_refresh_at: Mutex<HashMap<(String, PathBuf), Instant>>,
     pub(super) run_targets: Mutex<super::run_targets::Targets>,
     pub(super) operations: Mutex<BTreeMap<String, super::execution::Operation>>,
     pub(super) active_plugin_runs: Mutex<BTreeMap<ide_core::RunId, super::execution::ActivePluginRun>>,
+    pub(super) diff_reviews: Mutex<BTreeMap<String, super::diff_review::Session>>,
     pub(super) content_tabs: Mutex<BTreeMap<(String, String, String), ide_plugin::ContentTab>>,
     pub(super) content_requests: Mutex<ContentRequests>,
 
@@ -1115,6 +1144,7 @@ pub(super) struct Shared {
     pub ledger: Arc<Mutex<Ledger>>,
     pub project_pins: ProjectPins,
     pub event_editors: RwLock<HashMap<String, ide_plugin::EditorContext>>,
+    providers: Arc<super::providers::Providers>,
     /// Validated UI declarations (settings schemas, declared views).
     pub ui: Arc<ide_extension::UiStore>,
     /// Extension points plugins declare and what was contributed to them.
@@ -1163,9 +1193,11 @@ impl Shared {
         pins: Arc<RwLock<HashMap<(String, String), ProgramPin>>>,
         ui: Arc<ide_extension::UiStore>,
         ledger: Arc<Mutex<Ledger>>,
+        providers: Arc<super::providers::Providers>,
         registry: Arc<ide_extension::ExtensionRegistry>,
     ) -> Arc<Self> {
         Arc::new(Self {
+            providers,
             ui,
             registry,
             locale: RwLock::new("en".into()),
@@ -1194,9 +1226,12 @@ impl Shared {
             session_setting_hosts: Mutex::default(),
             next_prompt: AtomicU64::new(1),
             run_configurations: Arc::default(),
+            dev_roots: RwLock::default(),
+            run_config_refresh_at: Mutex::default(),
             run_targets: Mutex::default(),
             operations: Mutex::default(),
             active_plugin_runs: Mutex::default(),
+            diff_reviews: Mutex::default(),
             content_tabs: Mutex::default(),
             content_requests: Mutex::default(),
 
@@ -1366,6 +1401,7 @@ impl Shared {
         self.window_status.lock().retain(|(window, ..), _| window != client);
         self.view_badges.lock().retain(|(window, ..), _| window != client);
         self.operations.lock().retain(|_, op| op.client != client);
+        self.diff_reviews.lock().retain(|_, r| r.client != client);
         self.content_tabs.lock().retain(|(_, window, _), _| window != client);
         self.content_requests.lock().retain(|(_, window, _), _| window != client);
         self.event_editors.write().remove(client);
@@ -1445,7 +1481,9 @@ impl Shared {
     pub fn clear_plugin(&self, plugin: &str, subscriptions: bool) {
         self.withdraw_run_targets(Some(plugin), None);
         self.run_configurations.write().retain(|(p, _), _| p != plugin);
+        self.run_config_refresh_at.lock().retain(|(p, _), _| p != plugin);
         self.operations.lock().retain(|_, op| op.plugin != plugin);
+        self.diff_reviews.lock().retain(|_, r| r.plugin != plugin);
         self.content_tabs.lock().retain(|(p, _, _), _| p != plugin);
         self.content_requests.lock().retain(|(p, _, _), _| p != plugin);
 
@@ -2613,6 +2651,95 @@ impl HostApi for PluginApi {
             self.window_request(client, super::WindowRequest::OpenEditConfigurations { config_id }, cancel, timeout)?;
         Ok(())
     }
+
+    fn refresh_run_configurations(
+        &self,
+        client: Option<&str>,
+        explicit_root: Option<&Path>,
+        invocation_root: Option<&Path>,
+    ) -> Result<(), HostError> {
+        const COOLDOWN: Duration = Duration::from_millis(300);
+        self.require_api("`run.refresh-configurations`", 24)?;
+        let decls = self.shared.ui.items("runConfigurations", Some(self.id()));
+        if decls.is_empty() {
+            return Err(HostError::Invalid("the plugin declares no runConfigurations".into()));
+        }
+        let files: Vec<&str> = decls
+            .iter()
+            .filter_map(|d| d.decl["files"].as_array())
+            .flat_map(|arr| arr.iter().filter_map(|f| f.as_str()))
+            .collect();
+        let dev_root = self.shared.dev_roots.read().get(self.id()).cloned();
+        let workspace = self.shared.workspace();
+        let matches_or_cached = |r: &Path| {
+            files.iter().any(|f| r.join(f).is_file())
+                || self.shared.run_configurations.read().contains_key(&(self.id().to_owned(), r.to_path_buf()))
+        };
+        let check_dev_root = |r: &Path| -> Result<(), HostError> {
+            if dev_root.as_deref().is_some_and(|d| d != r) {
+                return Err(HostError::Denied("project-local plugin cannot refresh another project".into()));
+            }
+            Ok(())
+        };
+        let mut targets = if let Some(r) = explicit_root {
+            check_dev_root(r)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(r)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(r) { vec![r.to_path_buf()] } else { Vec::new() }
+        } else if let Some(window) = client {
+            let project_root =
+                self.shared.project_of(window).ok_or_else(|| HostError::Invalid("no project in this window".into()))?;
+            check_dev_root(&project_root)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(&project_root)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(&project_root) { vec![project_root] } else { Vec::new() }
+        } else if let Some(r) = invocation_root {
+            check_dev_root(r)?;
+            if !workspace.as_ref().is_some_and(|w| w.trusted(r)) {
+                return Err(HostError::Denied("project is not trusted".into()));
+            }
+            if matches_or_cached(r) { vec![r.to_path_buf()] } else { Vec::new() }
+        } else {
+            workspace
+                .as_ref()
+                .map(|w| w.open_project_roots())
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|r| dev_root.as_deref().is_none_or(|d| d == r) && matches_or_cached(r))
+                .collect()
+        };
+        targets.sort();
+        targets.dedup();
+        let now = Instant::now();
+        for target_root in targets {
+            {
+                let mut throttle = self.shared.run_config_refresh_at.lock();
+                let key = (self.id().to_owned(), target_root.clone());
+                if throttle.get(&key).is_some_and(|last| now.duration_since(*last) < COOLDOWN) {
+                    continue;
+                }
+                throttle.insert(key, now);
+            }
+            if let Some(ws) = workspace.as_ref() {
+                ws.invalidate_run_configs(&target_root);
+            }
+            let event = PluginEvent::RunConfigurationsChanged {
+                plugin_id: self.id().to_owned(),
+                root: to_ipc(&target_root).into(),
+            };
+            let windows = workspace.as_ref().map(|w| w.project_windows(&target_root)).unwrap_or_default();
+            if windows.is_empty() {
+                self.shared.sink.emit(None, event);
+            } else {
+                for window in windows {
+                    self.shared.sink.emit(Some(&window), event.clone());
+                }
+            }
+        }
+        Ok(())
+    }
     fn open_terminal_session(
         &self,
         client: &str,
@@ -2623,8 +2750,8 @@ impl HostApi for PluginApi {
         cancel: &CancellationToken,
         timeout: Duration,
     ) -> Result<String, HostError> {
-        super::execution::label(&key, 128)?;
-        super::execution::label(&title, 256)?;
+        ide_plugin::validate_label(&key, 128)?;
+        ide_plugin::validate_label(&title, 256)?;
         let root =
             self.shared.project_of(client).ok_or_else(|| HostError::Invalid("no project in this window".into()))?;
         if !self.shared.workspace().is_some_and(|w| w.trusted(&root)) {
@@ -2733,12 +2860,54 @@ impl HostApi for PluginApi {
         }
         Ok(())
     }
-    fn open_diff(&self, client: &str, diff: ide_plugin::FileDiff, file_name: Option<String>) -> Result<(), HostError> {
-        super::execution::validate_file_diff(&diff)?;
-        if let Some(name) = &file_name {
-            super::execution::label(name, 256)?;
-        }
-        self.shared.sink.emit(Some(client), PluginEvent::OpenDiff { plugin_id: self.id().into(), diff, file_name });
+    fn register_diff_review(
+        &self,
+        client: &str,
+        diff: &ide_plugin::FileDiff,
+        key: String,
+        path: &str,
+        review: &ide_plugin::DiffReview,
+        standalone: bool,
+    ) -> Result<String, HostError> {
+        self.shared.register_diff_review(self.id(), client, diff, key, path, review, standalone)
+    }
+
+    fn show_diff_review(
+        &self,
+        client: &str,
+        session: String,
+        diff: ide_plugin::FileDiff,
+        path: String,
+        review: ide_plugin::DiffReview,
+    ) {
+        self.shared.sink.emit(
+            Some(client),
+            PluginEvent::OpenReviewDiff { plugin_id: self.id().into(), session, diff, path, review },
+        );
+    }
+
+    fn close_diff_review(&self, client: &str, session: &str) {
+        self.shared.close_diff_review(client, session);
+    }
+
+    fn reply_diff_review(
+        &self,
+        client: &str,
+        request: &str,
+        reply: Result<ide_plugin::DiffReview, String>,
+    ) -> Result<(), HostError> {
+        self.shared.reply_diff_review(self.id(), client, request, reply)
+    }
+
+    fn open_diff(
+        &self,
+        client: &str,
+        diff: ide_plugin::FileDiff,
+        file_name: Option<String>,
+        at: Option<ide_plugin::DiffPosition>,
+    ) -> Result<(), HostError> {
+        ide_plugin::validate_file_diff(&diff, file_name.as_deref())?;
+        self.shared.sink.emit(Some(client), PluginEvent::OpenDiff { plugin_id: self.id().into(), diff, file_name, at });
         Ok(())
     }
     fn open_revision_comparison(
@@ -2879,6 +3048,16 @@ impl HostApi for PluginApi {
             .sink
             .emit(Some(client), PluginEvent::OpenAgentTask { task_id: task_id.clone(), prompt: prompt.to_owned() });
         Ok(task_id)
+    }
+    fn agent_usage_limits(
+        &self,
+        client: Option<&str>,
+        provider: &str,
+    ) -> Result<Vec<ide_plugin::AgentUsageLimit>, HostError> {
+        let Some(ws) = self.shared.workspace() else {
+            return Ok(Vec::new());
+        };
+        ws.agent_usage_limits(client, provider)
     }
     fn console_rules(&self, rules: Vec<ide_plugin::ConsoleRule>) -> Result<(), HostError> {
         let rules = super::console_rules::normalize(rules).map_err(HostError::Invalid)?;
@@ -3333,14 +3512,11 @@ impl HostApi for PluginApi {
                 let Some(decl) = decls.first().map(|i| &i.decl) else {
                     return Err(HostError::NotFound("the plugin declares no [contributes.settings]".into()));
                 };
-                if let Some(page) = &page {
-                    let pages = decl.get("pages").and_then(|p| p.as_array());
-                    if !pages.is_some_and(|ps| ps.iter().any(|p| p.get("id").and_then(|id| id.as_str()) == Some(page)))
-                    {
-                        return Err(HostError::NotFound(format!("the plugin declares no settings page {page:?}")));
-                    }
-                }
-                (page, false)
+                let resolved = match page {
+                    None => None,
+                    Some(raw) => Some(resolve_settings_page_target(decl, &raw)?),
+                };
+                (resolved, false)
             }
         };
         self.shared
@@ -3461,6 +3637,26 @@ impl HostApi for PluginApi {
 
     fn buffer_text(&self, path: &Path) -> Option<String> {
         self.shared.workspace()?.buffer_text(path)
+    }
+
+    fn refresh_line_markers(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError> {
+        let languages = self.shared.providers.languages_for(super::ProviderKind::LineMarkers, Some(self.id()));
+        if languages.is_empty() {
+            return Err(HostError::Invalid("the plugin declares no line-markers provider".into()));
+        }
+        if !self.shared.workspace().is_some_and(|w| w.trusted(root)) {
+            return Err(HostError::Denied("project is not trusted".into()));
+        }
+        self.shared.sink.emit(
+            None,
+            PluginEvent::LineMarkersChanged {
+                plugin_id: self.id().into(),
+                root: root.into(),
+                path: path.map(Into::into),
+                languages,
+            },
+        );
+        Ok(())
     }
 
     fn document(&self, path: &Path) -> Option<(u64, String)> {
@@ -3762,6 +3958,27 @@ impl HostApi for PluginApi {
             return Err(HostError::Denied("project is not trusted".into()));
         }
         workspace.artifacts(root)
+    }
+
+    fn set_project_structure(
+        &self,
+        root: &Path,
+        structure: ide_plugin::StructureContribution,
+    ) -> Result<(), HostError> {
+        self.require_api("`project-structure.set`", 24)?;
+        let workspace = self.shared.workspace().ok_or_else(|| HostError::NotFound("no project is open".into()))?;
+        if !workspace.trusted(root) {
+            return Err(HostError::Denied("project is not trusted".into()));
+        }
+        let structure = super::project_structure::checked(structure, || {
+            Ok(workspace
+                .sdks(root, Some("jdk"))?
+                .into_iter()
+                .flat_map(|jdk| [Some(jdk.path), jdk.home])
+                .flatten()
+                .collect())
+        })?;
+        workspace.set_project_structure(self.id(), root, structure)
     }
 
     fn build_maven_projects(&self, root: &Path) -> Result<Vec<ide_plugin::MavenProjectInfo>, HostError> {
@@ -5255,6 +5472,55 @@ fn semantic_query<T>(
     })
 }
 
+fn has_setting_key(properties: Option<&serde_json::Value>, key: &str) -> bool {
+    properties
+        .and_then(|p| p.as_array())
+        .is_some_and(|props| props.iter().any(|p| p.get("key").and_then(|k| k.as_str()) == Some(key)))
+}
+
+/// Validates and normalizes `settings.open(page)` targets:
+/// - `"<page>"`: a declared `[[contributes.settings.pages]]` id.
+/// - `"#<key>"`: a declared setting key on a single-page plugin, or resolved to the sub-page
+///   that owns `<key>` on a multi-page plugin (`"<page>#<key>"`).
+/// - `"<page>#<key>"`: a declared setting key on the named sub-page.
+fn resolve_settings_page_target(decl: &serde_json::Value, raw: &str) -> Result<String, HostError> {
+    let pages = decl.get("pages").and_then(|p| p.as_array()).map(Vec::as_slice).unwrap_or(&[]);
+    let (page_id, focus_key) = match raw.split_once('#') {
+        Some((p, f)) => (p, Some(f)),
+        None => (raw, None),
+    };
+    if let Some(key) = focus_key {
+        if key.is_empty() {
+            return Err(HostError::NotFound(format!("the plugin declares no setting {key:?}")));
+        }
+        if page_id.is_empty() {
+            if pages.is_empty() {
+                if has_setting_key(decl.get("properties"), key) {
+                    return Ok(format!("#{key}"));
+                }
+                return Err(HostError::NotFound(format!("the plugin declares no setting {key:?}")));
+            }
+            if let Some(owner) = pages.iter().find(|p| has_setting_key(p.get("properties"), key))
+                && let Some(owner_id) = owner.get("id").and_then(|id| id.as_str())
+            {
+                return Ok(format!("{owner_id}#{key}"));
+            }
+            return Err(HostError::NotFound(format!("the plugin declares no setting {key:?}")));
+        }
+        let Some(page_decl) = pages.iter().find(|p| p.get("id").and_then(|id| id.as_str()) == Some(page_id)) else {
+            return Err(HostError::NotFound(format!("the plugin declares no settings page {page_id:?}")));
+        };
+        if !has_setting_key(page_decl.get("properties"), key) {
+            return Err(HostError::NotFound(format!("settings page {page_id:?} declares no setting {key:?}")));
+        }
+        return Ok(format!("{page_id}#{key}"));
+    }
+    if !pages.iter().any(|p| p.get("id").and_then(|id| id.as_str()) == Some(page_id)) {
+        return Err(HostError::NotFound(format!("the plugin declares no settings page {page_id:?}")));
+    }
+    Ok(page_id.to_owned())
+}
+
 fn map_lsp_err(e: ide_core::IdeError) -> HostError {
     use ide_core::error::ErrorKind;
     match e.kind {
@@ -5263,5 +5529,43 @@ fn map_lsp_err(e: ide_core::IdeError) -> HostError {
         ErrorKind::Cancelled => HostError::Cancelled,
         ErrorKind::PermissionDenied => HostError::Denied(e.message),
         _ => HostError::Failed(e.message),
+    }
+}
+
+#[cfg(test)]
+mod open_settings_tests {
+    use super::*;
+
+    #[test]
+    fn resolves_single_page_and_multi_page_setting_focus_targets() {
+        let single_page = serde_json::json!({
+            "title": "Slack",
+            "properties": [
+                { "key": "workspaceHost", "title": "Workspace Host" },
+                { "key": "defaultChatFontSize", "title": "Default Chat Font Size" }
+            ],
+            "pages": []
+        });
+        assert_eq!(resolve_settings_page_target(&single_page, "#defaultChatFontSize").unwrap(), "#defaultChatFontSize");
+        assert!(resolve_settings_page_target(&single_page, "#missingKey").is_err());
+        assert!(resolve_settings_page_target(&single_page, "#").is_err());
+        assert!(resolve_settings_page_target(&single_page, "general").is_err());
+
+        let multi_page = serde_json::json!({
+            "title": "Helper",
+            "properties": [
+                { "key": "enabled", "title": "Enabled" },
+                { "key": "profiles", "title": "Model profiles" }
+            ],
+            "pages": [
+                { "id": "defaults", "title": "Defaults", "properties": [{ "key": "enabled" }] },
+                { "id": "llm", "title": "LLM", "properties": [{ "key": "profiles" }] }
+            ]
+        });
+        assert_eq!(resolve_settings_page_target(&multi_page, "llm").unwrap(), "llm");
+        assert_eq!(resolve_settings_page_target(&multi_page, "llm#profiles").unwrap(), "llm#profiles");
+        assert_eq!(resolve_settings_page_target(&multi_page, "#profiles").unwrap(), "llm#profiles");
+        assert!(resolve_settings_page_target(&multi_page, "llm#enabled").is_err());
+        assert!(resolve_settings_page_target(&multi_page, "unknown#profiles").is_err());
     }
 }

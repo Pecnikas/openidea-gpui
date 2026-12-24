@@ -272,7 +272,7 @@ fn vim_edits_the_commit_message_and_escape_in_normal_mode_is_left_to_the_ide(cx:
     assert_eq!(value(&rig), "the parser\n\nbody");
     assert_eq!(text(&rig), TEXT, "the editor behind is not touched");
     let blocks = message.read_with(&rig.cx, |m, _| m.decorations().iter().map(|d| d.range.clone()).collect::<Vec<_>>());
-    assert_eq!(blocks, [0..1], "the block caret");
+    assert_eq!(blocks, std::slice::from_ref(&(0..1)), "the block caret");
     press(&mut rig, "u");
     assert_eq!(value(&rig), "fix the parser\n\nbody");
     press(&mut rig, "g g i");

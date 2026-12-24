@@ -344,7 +344,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let command = super::commands(cx).into_iter().find(|c| format!("plugin.{}.{}", c.plugin, c.decl.id) == id);
+        let command = super::ui::commands(&self.backend.window, cx)
+            .into_iter()
+            .find(|c| format!("plugin.{}.{}", c.plugin, c.decl.id) == id);
         if let Some(command) = command {
             let run = RunCommand { plugin: command.plugin, command: command.decl.id, arg, ..RunCommand::default() };
             let task = self.plugin_call(run, Some(chain), cx);
@@ -352,6 +354,10 @@ impl Workspace {
         }
         let action = crate::keymap::keymap_actions().into_iter().find(|a| a.id == id);
         match action {
+            // What a menu would show dimmed did not run.
+            Some(a) if !window.is_action_available(a.action.as_ref(), cx) => {
+                self.answer_plugin(&request, Err(format!("the action {id:?} is disabled")));
+            }
             Some(a) => {
                 window.dispatch_action(a.action, cx);
                 self.answer_plugin(&request, Ok(None));

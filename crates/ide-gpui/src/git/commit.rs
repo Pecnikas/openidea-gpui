@@ -683,7 +683,13 @@ impl CommitPanel {
     }
 
     fn commit_now(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let request = CommitRequest {
+        let request = self.request(push, cx);
+        self.git.update(cx, |g, cx| g.commit_checked(request, window, cx));
+    }
+
+    /// What Commit would commit now.
+    pub(crate) fn request(&self, push: bool, cx: &App) -> CommitRequest {
+        CommitRequest {
             message: self.message.read(cx).value().to_string(),
             amend: self.amend,
             sign_off: self.sign_off,
@@ -691,8 +697,7 @@ impl CommitPanel {
             no_hooks: !self.hooks,
             include: (!self.settings.git.staging_area && !self.git.read(cx).merging()).then(|| self.checked()),
             push,
-        };
-        self.git.update(cx, |g, cx| g.commit_checked(request, window, cx));
+        }
     }
 
     /// Generate Commit Message with Agent: the agent new tasks start with (or the one of the latest task) reads
@@ -1765,6 +1770,9 @@ impl CommitPanel {
     }
 
     fn commit_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let backend = self.git.read(cx).backend().clone();
+        let plugin_buttons = crate::plugins::ui::toolbar("commit.message", &Default::default(), None, &backend, cx);
+        let plugin_checks = self.options_open.then(|| crate::plugins::commit::check_boxes(&backend, cx));
         let text = self.message.read(cx).value().to_string();
         let field = self.message_field(cx).into_any_element();
         let git = self.git.read(cx);
@@ -1852,6 +1860,7 @@ impl CommitPanel {
                         ),
                     ))
                     .child(div().flex_1())
+                    .children(plugin_buttons)
                     .when(self.agent_button && self.generating.is_none(), |d| {
                         d.child(
                             tool(
@@ -1947,7 +1956,8 @@ impl CommitPanel {
                                         cx.notify();
                                     })),
                             ),
-                        ),
+                        )
+                        .children(plugin_checks.into_iter().flatten()),
                 )
             })
             .child(
@@ -2155,7 +2165,7 @@ impl Render for CommitPanel {
     }
 }
 
-pub(super) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: bool, cx: &App) -> Stateful<Div> {
+pub(crate) fn tool(id: &'static str, name: &'static str, tip: &'static str, on: bool, cx: &App) -> Stateful<Div> {
     let p = *theme::palette(cx);
     div()
         .id(id)
