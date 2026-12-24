@@ -2339,6 +2339,8 @@
   "Cannot start {device}": "Не удалось запустить {device}",
   "Cannot stop {device}": "Не удалось остановить {device}",
   "Virtual devices unavailable: {error}": "Виртуальные устройства недоступны: {error}",
+  "The Android module {module} has no unit tests": "В модуле Android {module} нет модульных тестов",
+  "No unit test task runs the tests in {folder}": "Ни одна задача модульных тестов не выполняет тесты из {folder}",
   "Unlink": "Отвязать",
   "Unlink Maven projects?": "Отвязать проекты Maven?",
   "Unlink Maven Projects": "Отвязать проекты Maven",

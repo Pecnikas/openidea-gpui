@@ -296,6 +296,9 @@ pub struct Run {
     configs: Vec<RunConfig>,
     /// The Gradle projects with a Kotlin Multiplatform model (see `kotlinnative`).
     kotlin: Vec<ide_build::GradleModel>,
+    /// The Gradle builds with Android modules, and those modules with their selected variants.
+    android_builds: Vec<ide_build::GradleModel>,
+    android_modules: Vec<ide_build::android::AndroidModule>,
     /// Bumped by each load or set of `kotlin`: an older load that finishes last is dropped.
     kotlin_serial: u64,
     selected: Option<String>,
@@ -454,6 +457,8 @@ impl Run {
             backend,
             configs: Vec::new(),
             kotlin: Vec::new(),
+            android_builds: Vec::new(),
+            android_modules: Vec::new(),
             kotlin_serial: 0,
             flutter: Default::default(),
             devices: Default::default(),
@@ -652,6 +657,7 @@ impl Run {
     pub fn set_kotlin(&mut self, models: &[ide_build::GradleModel], cx: &mut Context<Self>) {
         self.kotlin_serial += 1;
         self.kotlin = crate::kotlinnative::only_kotlin(models);
+        self.android_builds = models.iter().filter(|m| m.projects.iter().any(|p| p.android)).cloned().collect();
         cx.notify();
     }
 
@@ -1042,6 +1048,8 @@ impl Run {
             self.clangd_db = cmake::Database::default();
             self.configs.clear();
             self.kotlin.clear();
+            self.android_builds.clear();
+            self.android_modules.clear();
             self.templates.clear();
             self.selected = None;
             for pending in self.pending.drain(..).filter_map(|p| p.1.upgrade()) {
@@ -1061,6 +1069,8 @@ impl Run {
         if !self.trusted(cx) {
             self.configs.clear();
             self.kotlin.clear();
+            self.android_builds.clear();
+            self.android_modules.clear();
             self.kotlin_serial += 1;
             self.selected = None;
             self.message = self.key.is_some().then(|| RESTRICTED.to_owned());
@@ -1714,6 +1724,20 @@ impl Run {
             self.tell(why.clone(), cx);
             return job.fail(self, why, cx);
         }
+        // A test of an Android module runs with the variant chosen now.
+        let android = crate::android::unittests::with_variant(
+            config,
+            self.root().unwrap_or(Path::new("")),
+            &self.android_builds,
+            &self.android_modules,
+        );
+        let config = match android {
+            Ok(config) => config,
+            Err(why) => {
+                self.tell(why.clone(), cx);
+                return job.fail(self, why, cx);
+            }
+        };
         job.chain.push(config.id.clone());
         let editors = self.workspace.read_with(cx, |w, _| w.editors().clone()).ok();
         // A background configure does not save the user's files.

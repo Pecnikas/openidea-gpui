@@ -96,6 +96,7 @@ impl Run {
         let here = (detected || !synced.is_empty()) && !self.backend.is_remote();
         self.devices.android = here.then(android::provider);
         self.devices.tasks = android::device_tasks(synced);
+        self.android_modules = synced.to_vec();
         cx.notify();
     }
 

@@ -3,7 +3,7 @@
 //! acts on.
 
 mod actions_on_save;
-mod android;
+pub mod android;
 mod appearance;
 mod build;
 pub mod cmake;

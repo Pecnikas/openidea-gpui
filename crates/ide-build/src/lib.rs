@@ -92,10 +92,22 @@ pub fn load_linked(
     gradle_settings: &ide_core::settings::GradleSettings,
     sbt_settings: &ide_core::settings::SbtSettings,
 ) -> BuildModel {
-    load_linked_with_jdk(root, cache_dir, maven_repo, settings, gradle_settings, sbt_settings, None, |_| false)
+    load_linked_with_jdk(
+        root,
+        cache_dir,
+        maven_repo,
+        settings,
+        gradle_settings,
+        sbt_settings,
+        None,
+        &Default::default(),
+        |_| false,
+    )
 }
 
-/// [`load_linked`] with the JDK Maven runs on, for JDK-activated Maven profiles.
+/// [`load_linked`] with the JDK Maven runs on, for JDK-activated Maven profiles, and the Android
+/// build variants (`languages.android.buildVariants`) whose unit test tasks come first.
+#[allow(clippy::too_many_arguments)]
 pub fn load_linked_with_jdk(
     root: &Path,
     cache_dir: &Path,
@@ -104,6 +116,7 @@ pub fn load_linked_with_jdk(
     gradle_settings: &ide_core::settings::GradleSettings,
     sbt_settings: &ide_core::settings::SbtSettings,
     maven_jdk_version: Option<u32>,
+    android_variants: &std::collections::BTreeMap<String, String>,
     skip_build_dir: impl Fn(&Path) -> bool,
 ) -> BuildModel {
     let poms = maven::project_poms(root, &settings.linked_projects, &skip_build_dir);
@@ -129,7 +142,9 @@ pub fn load_linked_with_jdk(
     let gradle = gradle::load_linked_skipping(root, gradle_settings, skip_build_dir)
         .into_iter()
         .map(|mut g| {
-            sync::apply_gradle_cache(root, &gradle::cache_dir(cache_dir, &g.dir), &mut g);
+            let cache = gradle::cache_dir(cache_dir, &g.dir);
+            sync::apply_gradle_cache(root, &cache, &mut g);
+            android::add_unit_test_tasks(root, &mut g, &sync::reported_gradle_projects(&cache), android_variants);
             g
         })
         .collect();

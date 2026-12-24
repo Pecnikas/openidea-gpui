@@ -159,6 +159,7 @@ pub(super) fn load_synced(root: &Path, cache: &Path, settings: &Settings) -> Bui
         &settings.languages.java.gradle,
         &settings.languages.sbt,
         maven_jdk_version(root, settings),
+        &settings.languages.android.build_variants,
         skip_build_dir(root, settings),
     )
 }
