@@ -694,7 +694,7 @@ async fn remote_forward(channel: russh::Channel<Msg>, reply: client::ChannelOpen
 
 #[derive(Debug)]
 enum HostKeyIssue {
-    Unknown(PublicKey),
+    Unknown(Box<PublicKey>),
     Changed(usize),
 }
 
@@ -725,7 +725,7 @@ impl client::Handler for Client {
             Ok(false) | Err(_) if self.host_key_policy == HostKeyPolicy::AcceptNew && self.learn(&key) => {
                 return Ok(true);
             }
-            Ok(false) | Err(_) => HostKeyIssue::Unknown(key),
+            Ok(false) | Err(_) => HostKeyIssue::Unknown(Box::new(key)),
         };
         *self.issue.lock() = Some(issue);
         Ok(false)
@@ -919,7 +919,7 @@ where
         Some(HostKeyIssue::Unknown(key)) => ConnectError::UnknownHostKey(Box::new(UnknownHostKey {
             host: hop.host.clone(),
             port: hop.port,
-            key,
+            key: *key,
             known_hosts: hop.known_hosts.clone(),
         })),
         Some(HostKeyIssue::Changed(line)) => ConnectError::Other(IdeError::new(

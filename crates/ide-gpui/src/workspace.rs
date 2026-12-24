@@ -1878,6 +1878,7 @@ impl Workspace {
                     condition: breakpoint.condition.clone(),
                     hit_condition: breakpoint.hit_condition.clone(),
                     log_message: breakpoint.log_message.clone(),
+                    description: None,
                     state: None,
                 };
                 let (path, backend) = (std::path::PathBuf::from(path), self.backend.clone());
@@ -4399,6 +4400,9 @@ impl Workspace {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_navigation.update(cx, |n, cx| n.on_backend(event, cx));
         match event {
+            BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { .. }) | BackendEvent::Refactored { .. } => {
+                self.editors.update(cx, |a, cx| a.refactoring_event(event, window, cx));
+            }
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => {
                 crate::filecolor::invalidate(&self.backend.window, cx);
                 cx.refresh_windows();

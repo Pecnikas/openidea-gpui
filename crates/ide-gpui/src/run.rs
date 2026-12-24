@@ -743,6 +743,11 @@ impl Run {
         })
     }
 
+    /// The last result of the Minitest tests of `file` that `names` matches.
+    pub fn minitest_state(&self, names: &regex::Regex, file: &Path, cx: &App) -> Option<testtree::Status> {
+        self.result_state(cx, |_, panel| panel.minitest_state(names, file))
+    }
+
     /// The last result of the tests `covers` accepts, over every test run.
     pub fn test_state_of(&self, covers: impl Fn(&[String]) -> bool, cx: &App) -> Option<testtree::Status> {
         self.result_state(cx, |_, panel| panel.state_where(&covers))

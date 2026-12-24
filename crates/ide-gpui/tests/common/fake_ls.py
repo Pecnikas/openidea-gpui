@@ -243,6 +243,14 @@ def handle(req):
             reply(req, [{"title": "Refused fix", "kind": "quickfix", "command": {"title": "Refused", "command": "fake.none"}}])
             return
         at = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+        if uri.endswith("/moved.fk"):
+            # jdtls leaves a move to its client and resolves a refused refactoring to no edit at all.
+            reply(req, [{"title": "Move...", "kind": "refactor.move",
+                         "command": {"title": "Move...", "command": "java.action.applyRefactoringCommand",
+                                     "arguments": ["moveType", params, {
+                                         "displayName": "Line", "supportedDestinationKinds": ["newFile", "class"]}]}},
+                        {"title": "Inline Method", "kind": "refactor.inline"}])
+            return
         if "source.organizeImports" in params.get("context", {}).get("only", []):
             reply(req, [{"title": "Organize imports", "kind": "source.organizeImports",
                          "edit": {"changes": {uri: [{"range": at, "newText": "// organized\n"}]}}}])
