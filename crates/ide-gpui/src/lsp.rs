@@ -37,6 +37,7 @@ actions!(
         GotoProjectConfig,
         OpenTsServerLog,
         RestartTypeScriptService,
+        ChooseLookupItemReplace,
         ParameterInfo,
         QuickDocumentation,
         NavBack,
@@ -321,6 +322,8 @@ pub struct Provider {
     pub templates_only: Cell<bool>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
+    /// What the list being filled was limited to, for the providers asked after the first one.
+    pub limited: Cell<Option<crate::hints::Only>>,
     /// The outdated dependencies of a `Cargo.toml`, for its quick fixes.
     pub outdated: RefCell<crate::manifest::Checked>,
     /// The document is a `Cargo.toml`: completion asks crates.io first.
@@ -474,6 +477,7 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             only: Cell::new(None),
+            limited: Cell::new(None),
             outdated: RefCell::default(),
             cargo_manifest: Cell::new(false),
             rust: Cell::new(false),
@@ -1072,15 +1076,19 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).path.file_name().is_some_and(|n| n == "package.json"))
             .map(|_| text.to_string());
-        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys.
-        let compose = self
+        // In a Docker Compose file, references complete from the file's own declarations, ahead of the server's keys;
+        // `.editorconfig` has the properties the IDE knows.
+        let own_rows = self
             .view
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| crate::compose::is_yaml(p))
+            .filter(|p| crate::compose::is_yaml(p) || crate::editorconfig::applies(p))
             .and_then(|p| {
                 let whole = text.to_string();
+                if crate::editorconfig::applies(&p) {
+                    return crate::editorconfig::complete(&whole, offset);
+                }
                 crate::compose::is_compose(&p, &whole).then(|| crate::compose::complete(&whole, offset)).flatten()
             });
         let ask = (!only_templates).then(|| {
@@ -1141,7 +1149,7 @@ impl CompletionProvider for Provider {
             };
             let mut list = match asked {
                 Ok(list) => list,
-                Err(e) if rows.is_empty() && fixtures.is_empty() => return Err(e),
+                Err(e) if rows.is_empty() && fixtures.is_empty() && own_rows.is_none() => return Err(e),
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
             };
             // A server snippet named like a template would be listed twice; the template wins.
@@ -1165,7 +1173,7 @@ impl CompletionProvider for Provider {
                 (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
-            if let Some((range, found)) = &compose {
+            if let Some((range, found)) = &own_rows {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));
             }
@@ -1448,6 +1456,34 @@ impl Provider {
         })
     }
 
+    /// The action or reusable workflow a `uses:` of a GitHub workflow names: its file, or its page on GitHub.
+    fn workflow_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        if !crate::workflows::applies(&path) {
+            return None;
+        }
+        let (origin, target) = crate::workflows::target(&path, &text.to_string(), offset)?;
+        let target_uri = match target {
+            crate::workflows::Target::Url(url) => {
+                self.definitions.borrow_mut().clear();
+                url.parse().ok()?
+            }
+            crate::workflows::Target::File(file) => {
+                let start = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
+                *self.definitions.borrow_mut() = vec![Location { path: file.clone().into(), range: start, uri: None }];
+                uri_of(&file)?
+            }
+        };
+        let origin = lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
+        let start = lsp_types::Range::default();
+        Some(lsp_types::LocationLink {
+            origin_selection_range: Some(origin),
+            target_uri,
+            target_range: start,
+            target_selection_range: start,
+        })
+    }
+
     /// The catalog alias a Gradle build script's accessor (`libs.ktor.client`) names, and the accessor's range.
     fn catalog_entry(
         &self,
@@ -1563,9 +1599,8 @@ impl DefinitionProvider for Provider {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::LocationLink>>> {
-        if let Some(link) =
-            self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx))
-        {
+        let own = self.catalog_definition(text, offset, cx).or_else(|| self.compose_definition(text, offset, cx));
+        if let Some(link) = own.or_else(|| self.workflow_definition(text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
         if let Some(view) = self.view.upgrade()

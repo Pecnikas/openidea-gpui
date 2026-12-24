@@ -6189,6 +6189,7 @@ dependencies = [
  "raw-window-handle",
  "regex",
  "roxmltree 0.21.2",
+ "rquickjs",
  "rust-embed",
  "semver",
  "serde",
@@ -6478,6 +6479,7 @@ dependencies = [
  "tree-sitter-xml",
  "tree-sitter-yaml",
  "tree-sitter-zig",
+ "unicode-width",
 ]
 
 [[package]]
