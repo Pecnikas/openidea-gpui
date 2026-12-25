@@ -1,5 +1,6 @@
 //! Generate › Table of Contents in Markdown (`tableOfContents.ts` of the web): a list of links to the headings
-//! between two `<!-- TOC -->` comments, as IDEA writes it. A list between such comments is brought up to date.
+//! between two `<!-- TOC -->` comments, as IDEA writes it. A list between such comments is brought up to date, and a
+//! heading with an `<!-- omit from toc -->` comment above it or in it is left out.
 
 use super::{LanguageId, Syntax, parse};
 use regex::Regex;
@@ -116,7 +117,7 @@ fn tag_len(source: &str) -> Option<usize> {
 }
 
 /// The anchor of a heading as GitHub names it; `slugs` holds those of the headings before it.
-fn anchor(slugs: &mut HashMap<String, usize>, shown: &str) -> String {
+pub fn heading_anchor(slugs: &mut HashMap<String, usize>, shown: &str) -> String {
     let mark = |c: char| matches!(c, '\u{300}'..='\u{36f}' | '\u{610}'..='\u{61a}' | '\u{64b}'..='\u{65f}' | '\u{900}'..='\u{dff}' | '\u{fe0f}');
     let base: String = shown
         .to_lowercase()
@@ -226,6 +227,70 @@ fn is_item(line: &str) -> bool {
     rest.is_some_and(|r| r.is_empty() || r.starts_with(char::is_whitespace))
 }
 
+/// Whether `comment` is the one that leaves out the heading below it, or the one it is in; "in" is an older spelling.
+fn is_omit(comment: &str) -> bool {
+    let inner = comment.trim().strip_prefix("<!--").and_then(|c| c.strip_suffix("-->"));
+    let words: Vec<String> = inner.unwrap_or_default().split_whitespace().map(str::to_lowercase).collect();
+    matches!(words.iter().map(String::as_str).collect::<Vec<_>>()[..], ["omit", "from" | "in", "toc"])
+}
+
+/// Whether the text of a heading has that comment, outside code.
+fn omits(source: &str) -> bool {
+    let mut rest = source;
+    while let Some(c) = rest.chars().next() {
+        let len = match c {
+            '\\' => 1 + rest[1..].chars().next().map_or(0, char::len_utf8),
+            '`' => {
+                let ticks = rest.len() - rest.trim_start_matches('`').len();
+                rest[ticks..].find(&rest[..ticks]).map_or(ticks, |end| end + 2 * ticks)
+            }
+            '<' => match tag_len(rest) {
+                Some(len) if is_omit(&rest[..len]) => return true,
+                len => len.unwrap_or(1),
+            },
+            _ => c.len_utf8(),
+        };
+        rest = &rest[len..];
+    }
+    false
+}
+
+/// For each of the top-level blocks `all`: the first row of what leaves this heading out of the table. Formatters put a
+/// blank line between the comment and its heading.
+fn omitted(text: &str, all: &[Node]) -> Vec<Option<usize>> {
+    let mut comment = None;
+    let each = all.iter().map(|node| {
+        let above = comment.take();
+        match node.kind() {
+            "atx_heading" | "setext_heading" => {
+                let inside = heading(text, node).is_some_and(|(_, source)| omits(&source));
+                above.or(inside.then(|| rows(text, node).0))
+            }
+            "html_block" => {
+                let last = text[node.byte_range()].trim_end().lines().next_back().unwrap_or_default();
+                comment = is_omit(last).then(|| rows(text, node).0);
+                None
+            }
+            _ => None,
+        }
+    });
+    each.collect()
+}
+
+/// Where the comment goes that leaves the heading at `caret` out of the table: the start of its first line. `None` when
+/// there is no heading, or it is left out already.
+pub(super) fn heading_to_omit(text: &str, root: Node, caret: usize) -> Option<usize> {
+    let mut all = Vec::new();
+    blocks(root, &mut all);
+    let row = text[..caret].matches('\n').count();
+    let found = all.iter().position(|n| {
+        let (first, last) = rows(text, n);
+        first <= row && row <= last
+    })?;
+    let listed = matches!(all[found].kind(), "atx_heading" | "setext_heading") && omitted(text, &all)[found].is_none();
+    listed.then(|| text[..all[found].start_byte()].rfind('\n').map_or(0, |i| i + 1))
+}
+
 type Edits = Vec<(Range<usize>, String)>;
 
 impl Syntax {
@@ -277,16 +342,20 @@ impl Syntax {
         let (mut slugs, mut headings) = (HashMap::new(), Vec::new());
         let (mut markers, mut html_ends) = (Vec::new(), HashSet::new());
         let mut front = 0;
-        for node in &all {
+        // The rows of the headings left out, with the comments above them.
+        let mut left_out: Vec<(usize, usize)> = Vec::new();
+        for (node, omit) in all.iter().zip(omitted(text, &all)) {
             let (first, last) = rows(text, node);
             match node.kind() {
                 "minus_metadata" | "plus_metadata" => front = (last + 1).min(starts.len() - 1),
                 "atx_heading" | "setext_heading" => {
                     let Some((level, source)) = heading(text, node) else { continue };
                     let (shown, label) = inline(&source);
-                    let anchor = anchor(&mut slugs, &shown);
+                    let anchor = heading_anchor(&mut slugs, &shown);
                     let label = label.split_whitespace().collect::<Vec<_>>().join(" ");
-                    if !anchor.is_empty() && !label.is_empty() {
+                    if let Some(from) = omit {
+                        left_out.push((from, last));
+                    } else if !anchor.is_empty() && !label.is_empty() {
                         headings.push(Heading { row: first, level, link: format!("[{label}](#{anchor})") });
                     }
                 }
@@ -334,7 +403,11 @@ impl Syntax {
             parents.push(h.level);
         }
         if items.is_empty() {
-            return None;
+            // Every heading is left out. A title without a list would not be known as a table again.
+            tables.retain(|(start, _, range)| !left_out.is_empty() && range.start == starts[start + 1]);
+            if tables.is_empty() {
+                return None;
+            }
         }
         if !tables.is_empty() {
             let stale = tables.into_iter().filter(|(_, _, range)| text[range.clone()] != items);
@@ -346,7 +419,9 @@ impl Syntax {
         }
         let at = caret.max(if front > 0 { starts[front] } else { 0 });
         let row = row_of(at);
-        let around = all.iter().map(|n| rows(text, n)).find(|(first, last)| *first <= row && row <= *last);
+        // The table must not come between a comment and its heading.
+        let spans = left_out.iter().copied().chain(all.iter().map(|n| rows(text, n)));
+        let around = spans.into_iter().find(|(first, last)| *first <= row && row <= *last);
         let (first, last) = around.unwrap_or((row, row));
         let block = starts[first]..line(last).end;
         let edit = if text[block.clone()].trim().is_empty() {
@@ -490,5 +565,60 @@ mod tests {
         assert_eq!(link("# snake_case_name"), "[snake_case_name](#snake_case_name)");
         let twice = toc("# A\n¦\n# A\n").unwrap();
         assert!(twice.contains("* [A](#a)\n* [A](#a-1)\n"), "{twice}");
+    }
+
+    fn items(blocks: &[&str]) -> Vec<String> {
+        let all = toc(&format!("¦\n\n{}", blocks.join("\n\n"))).unwrap_or_default();
+        all.lines().filter(|l| l.trim_start().starts_with("* [")).map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn a_heading_with_the_comment_is_left_out() {
+        const OMIT: &str = "<!-- omit from toc -->";
+        let marked = [
+            &format!("{OMIT}\n## Same"),
+            "### Same",
+            &format!("## C {OMIT}"),
+            &format!("text\n{OMIT}\nD\n---"),
+            "## E",
+        ];
+        let all: Vec<&str> = ["# A"].into_iter().chain(marked.iter().map(|m| &**m)).collect();
+        assert_eq!(items(&all), ["* [A](#a)", "  * [Same](#same-1)", "  * [E](#e)"]);
+        assert_eq!(items(&["# A", "## B <!--  Omit In TOC -->", "<!--omit in toc-->\n## C"]), ["* [A](#a)"]);
+        let apart = [&format!("{OMIT}\n\n\n## C"), &format!("</p>\n{OMIT}\n\n## D")];
+        assert_eq!(items(&["# A", OMIT, "## B", apart[0], apart[1]]), ["* [A](#a)"]);
+        for listed in [
+            "<!-- omit from toc -->\n\ntext\n\n## B",
+            "<!-- omit -->\n## B",
+            "<!-- do not omit from toc -->\n## B",
+            "## B `<!-- omit from toc -->`",
+            "```\n<!-- omit from toc -->\n```\n## B",
+        ] {
+            assert_eq!(items(&["# A", listed]).len(), 2, "{listed}");
+        }
+    }
+
+    #[test]
+    fn a_table_without_headings_left_is_emptied() {
+        let heading = "<!-- omit from toc -->\n# A";
+        let empty = format!("<!-- TOC -->\n<!-- TOC -->\n\n{heading}");
+        assert_eq!(toc(&format!("<!-- TOC -->\n* [A](#a)\n<!-- TOC -->\n\n{heading}")).as_ref(), Some(&empty));
+        assert_eq!(toc(&empty).as_ref(), Some(&empty));
+        assert_eq!(toc(heading), None);
+        assert_eq!(toc(&format!("<!-- TOC -->\n## Contents\n\n* [A](#a)\n<!-- TOC -->\n{heading}")), None);
+    }
+
+    #[test]
+    fn the_table_stays_out_of_a_comment_and_its_heading() {
+        let table = "<!-- TOC -->\n* [A](#a)\n<!-- TOC -->";
+        let omitted = "<!-- omit from toc -->\n# Contents";
+        let below = format!("{omitted}\n{table}\n\n# A");
+        assert_eq!(toc("<!-- omit from toc -->\n¦# Contents\n\n# A").as_ref(), Some(&below));
+        assert_eq!(toc("<!-- omit¦ from toc -->\n# Contents\n\n# A").as_ref(), Some(&below));
+        assert_eq!(toc("¦<!-- omit from toc -->\n# Contents\n\n# A"), Some(format!("{table}\n{omitted}\n\n# A")));
+        assert_eq!(
+            toc("<!-- omit from toc -->\n¦\n# Contents\n\n# A"),
+            Some(format!("<!-- omit from toc -->\n\n# Contents\n{table}\n\n# A"))
+        );
     }
 }

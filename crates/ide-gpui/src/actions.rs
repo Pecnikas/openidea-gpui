@@ -1753,6 +1753,11 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleItalic, w, cx| style(this, Style::Italic, w, cx)))
     .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleStrikethrough, w, cx| style(this, Style::Strike, w, cx)))
     .on_action(cx.listener(|this, _: &crate::mdstyle::ToggleCodeSpan, w, cx| style(this, Style::Code, w, cx)))
+    .on_action(cx.listener(|this, _: &crate::mdstyle::CreateLink, w, cx| {
+        if !crate::mdlink::apply(this, w, cx) {
+            cx.propagate();
+        }
+    }))
     .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
     .on_action(cx.listener(|this, _: &TextStart, _, cx| text_boundary(this, false, false, cx)))
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))
