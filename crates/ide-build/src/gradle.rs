@@ -1571,15 +1571,18 @@ pub(crate) fn write_test_builds(
 ) -> [(PathBuf, bool); 2] {
     let plain = base.join("plain");
     let isolated = base.join("isolated");
+    // Several of these builds run at once. A daemon looks at the others in its registry to decide whether to stop,
+    // even one still waiting for its client, so each test keeps a registry of its own.
+    let registry = base.join("daemons").to_string_lossy().replace('\\', "/");
+    let own = format!("org.gradle.daemon=false\norg.gradle.daemon.registry.base={registry}\n");
     let mut all = vec![
-        (plain.join("gradle.properties"), "org.gradle.daemon=false\n".to_owned()),
+        (plain.join("gradle.properties"), own.clone()),
         (plain.join("settings.gradle"), "rootProject.name = 'plain'\ninclude 'app'\n".to_owned()),
         (plain.join("app/build.gradle"), groovy.to_owned()),
         (
             isolated.join("gradle.properties"),
-            "org.gradle.daemon=false\norg.gradle.configuration-cache=true\n\
-             org.gradle.isolated-projects=true\norg.gradle.unsafe.isolated-projects=true\n"
-                .to_owned(),
+            own + "org.gradle.configuration-cache=true\n\
+                   org.gradle.isolated-projects=true\norg.gradle.unsafe.isolated-projects=true\n",
         ),
         (
             isolated.join("settings.gradle.kts"),

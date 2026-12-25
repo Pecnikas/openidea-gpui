@@ -30,6 +30,8 @@ struct MockState {
     requests: Mutex<Vec<(String, Value)>>,
     /// uri → text as reconstructed by the mock from didOpen/didChange.
     docs: Mutex<HashMap<String, String>>,
+    /// uri → text of a Razor document's HTML as of the last message read, before its handling.
+    razor_html: Mutex<HashMap<String, Value>>,
     responses: Mutex<HashMap<String, Value>>,
     errors: Mutex<HashMap<String, (i64, String)>>,
     /// Computes a response from the request and the open documents (before `responses`).
@@ -81,6 +83,28 @@ type MockConnection = Mutex<Option<Peer>>;
 struct MockHandler(Arc<MockState>, std::sync::Weak<MockConnection>);
 
 impl Handler for MockHandler {
+    /// A request is handled on a thread of its own, by when a later `didChange` may have been applied. A real server
+    /// takes messages in order, so a request for a Razor document's HTML carries the text it was sent behind.
+    fn normalize_incoming(&self, message: &mut Value) {
+        let Some(uri) = message["params"]["textDocument"]["uri"].as_str().filter(|u| u.ends_with("?razor")) else {
+            return;
+        };
+        let uri = uri.to_owned();
+        let mut html = self.0.razor_html.lock();
+        match message["method"].as_str() {
+            Some("textDocument/didOpen") => {
+                html.insert(uri, message["params"]["textDocument"]["text"].clone());
+            }
+            Some("textDocument/didChange") => {
+                html.insert(uri, message["params"]["contentChanges"][0]["text"].clone());
+            }
+            Some("textDocument/didClose") => {
+                html.remove(&uri);
+            }
+            _ => message["params"]["$text"] = html.get(&uri).cloned().unwrap_or_default(),
+        }
+    }
+
     fn on_notification(&self, method: &str, params: Value) {
         let s = &self.0;
         let held = s.held.lock().clone();
@@ -140,7 +164,11 @@ impl Handler for MockHandler {
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
         let s = &self.0;
-        s.requests.lock().push((method.to_owned(), params.clone()));
+        let mut received = params.clone();
+        if let Some(received) = received.as_object_mut() {
+            received.remove("$text");
+        }
+        s.requests.lock().push((method.to_owned(), received));
         match method {
             "initialize" => {
                 let gate = s.initialize_gate.lock().take();
@@ -11934,11 +11962,11 @@ fn razor_harness() -> Harness {
         &[("razor", "cshtml", &[(ROSLYN, incremental_caps())]), ("html", "html", &[(HTML, incremental_caps())])],
         |_| {},
     );
-    *h.launcher.state(HTML).responder.lock() = Some(Arc::new(|s, method, params| {
+    *h.launcher.state(HTML).responder.lock() = Some(Arc::new(|_, method, params| {
         let uri = params["textDocument"]["uri"].as_str()?.to_owned();
         let range = json!({ "start": params["position"], "end": params["position"] });
         match method {
-            "textDocument/hover" => Some(json!({ "contents": s.docs.lock().get(&uri).cloned(), "range": range })),
+            "textDocument/hover" => Some(json!({ "contents": params["$text"], "range": range })),
             "textDocument/definition" => Some(json!([{ "uri": uri, "range": range }])),
             _ => None,
         }
