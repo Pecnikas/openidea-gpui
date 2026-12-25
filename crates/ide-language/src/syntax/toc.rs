@@ -311,7 +311,7 @@ impl Syntax {
         for node in all.iter().filter(|n| matches!(n.kind(), "atx_heading" | "setext_heading")) {
             let Some((_, source)) = heading(&plain, node) else { continue };
             let row = node.start_position().row;
-            if anchor(&mut slugs, &inline(&source).0) == want {
+            if heading_anchor(&mut slugs, &inline(&source).0) == want {
                 return Some(row);
             }
             if similar.is_none() && plain_anchor(&source) == want {
