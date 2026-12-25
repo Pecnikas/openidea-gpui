@@ -11253,6 +11253,30 @@ async fn injected_documents_route_and_resolve_without_exposing_virtual_files() {
     }
 }
 
+/// A plugin loaded while a completion waits for the plugins' ranges does not cost the user that completion.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_outlives_a_change_of_the_injection_plugins() {
+    let h = harness_for("sql", "sql", &[("embedded", incremental_caps())], &[]);
+    let host = DocId::next();
+    h.mgr.did_open(host, &h.root.join("host.java"), &LanguageId::plain_text(), 1, "sql");
+    let changes = Arc::new(AtomicUsize::new(0));
+    let (manager, left) = (Arc::downgrade(&h.mgr), changes.clone());
+    h.mgr.set_injection_provider(Arc::new(move |_, _, _, _| {
+        if left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            manager.upgrade().unwrap().injection_providers_changed();
+        }
+        vec![ide_lsp::InjectedRange { range: rng(0, 0, 0, 3), language: LanguageId::new("sql") }]
+    }));
+    for version in 2..6 {
+        h.mgr.did_change(host, version, &[], &|| "sql".into());
+        changes.store(2, Ordering::SeqCst);
+        h.mgr.refresh_injections(host).await.unwrap();
+        assert_ne!(h.mgr.injected_document(host, Pos::new(0, 1)), host, "the ranges are those of the new plugins");
+    }
+    h.mgr.did_close(host);
+    h.mgr.shutdown_all().await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn missing_injected_server_uses_the_normal_single_install_notification() {
     let h = harness_for("sql", "sql", &[("embedded", incremental_caps())], &[]);

@@ -75,6 +75,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ### Fixed
 
+- The completion list opens when a plugin finishes loading while you type.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.
 - Autosave stays off after Keep My Version until you save the file yourself.
