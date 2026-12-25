@@ -3947,5 +3947,8 @@
   "Select an issue to read its description and comments": "Выберите задачу, чтобы прочитать описание и комментарии",
   "{count} files": "Файлов: {count}",
   "Debug '{name}'": "Отладить «{name}»",
-  "Run '{name}'": "Запустить «{name}»"
+  "Run '{name}'": "Запустить «{name}»",
+  "Cannot find file '{file}'": "Не удалось найти файл «{file}»",
+  "Based on syntax (language server not ready)": "По синтаксису (языковой сервер не готов)",
+  "Based on syntax and the project index": "По синтаксису и индексу проекта"
 }

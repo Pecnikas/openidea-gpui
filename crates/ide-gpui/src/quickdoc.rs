@@ -2,8 +2,11 @@
 //! closes when the caret moves or on Escape; a second press pins it, and a pinned window stays while the caret moves and the
 //! text is edited until its close button is pressed (the web moves it to the Documentation tool window the same way). A pinned
 //! window asks again at the new caret after the hover delay and shows the answer in place of the old one.
+//! A link of Go documentation and a type name in a Go signature lead to that symbol's documentation in the same window
+//! (`godoc`); Back returns, and cmd-click opens the link in the browser.
 
 use crate::editor::DocView;
+use crate::godoc::{Name, Place};
 use crate::lsp::Provider;
 use crate::syntax::LineStyles;
 use crate::theme;
@@ -11,6 +14,7 @@ use gpui_kit::component::input::EditorState;
 use gpui_kit::component::text::TextView;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -71,6 +75,10 @@ pub fn macro_expansion(blocks: &[Block]) -> Option<String> {
 
 struct Shown {
     blocks: Vec<Block>,
+    /// What it documents, to follow the names of its signature from.
+    place: Place,
+    /// The type names of a Go signature, the first block, that may lead to their declaration.
+    names: Vec<(Range<usize>, Name)>,
     /// Syntax colours of each block's lines, empty for prose.
     styles: Vec<Vec<LineStyles>>,
     pinned: bool,
@@ -80,9 +88,17 @@ struct Shown {
     page: Option<String>,
 }
 
+/// A link followed inside the window.
+enum Link {
+    Symbol(String, String),
+    Name(Name, Place),
+}
+
 #[derive(Default)]
 pub struct QuickDoc {
     shown: Option<Shown>,
+    /// What the window showed before a link was followed, the latest last.
+    back: Vec<Shown>,
     task: Option<Task<()>>,
     extra: Option<Task<()>>,
     follow: Option<((usize, usize), Task<()>)>,
@@ -111,6 +127,7 @@ impl QuickDoc {
         self.task = None;
         self.extra = None;
         self.follow = None;
+        self.back.clear();
         self.shown.take().is_some()
     }
 
@@ -122,8 +139,15 @@ impl QuickDoc {
     /// Called from the render with the caret and the text length: an unpinned window does not outlive a move.
     pub fn tick(&mut self, at: (usize, usize)) {
         if self.shown.as_ref().is_some_and(|s| !s.pinned && s.at != at) {
-            self.shown = None;
+            self.close();
         }
+    }
+
+    /// Back to the documentation a link was followed from.
+    pub fn go_back(&mut self) {
+        let Some(mut before) = self.back.pop() else { return };
+        before.pinned = self.is_pinned();
+        self.shown = Some(before);
     }
 
     /// The number of coloured spans in the code blocks.
@@ -217,19 +241,9 @@ impl QuickDoc {
                     };
                     blocks = vec![Block::Code(String::new(), code)];
                 }
-                wrap_signature(&mut blocks, &this.language);
-                let styles = blocks
-                    .iter()
-                    .map(|b| match b {
-                        Block::Code(lang, text) => {
-                            let lang = if lang.is_empty() { this.language.as_str() } else { lang };
-                            let lines: Vec<String> = text.lines().map(str::to_owned).collect();
-                            crate::syntax::line_styles(lang, &lines, cx)
-                        }
-                        Block::Prose(_) => Vec::new(),
-                    })
-                    .collect();
-                this.quick.shown = Some(Shown { blocks, styles, pinned, at, import: None, page: None });
+                let place = (this.path.clone(), crate::lsp::pos_at(now.text(), at.1));
+                this.quick.back.clear();
+                this.quick.shown = Some(Shown::new(blocks, &this.language, pinned, at, place, cx));
                 if this.language == "python" {
                     this.quick.extra = Some(python_extra(this, at, cx));
                 }
@@ -237,6 +251,51 @@ impl QuickDoc {
             });
         });
         view.update(cx, |this, _| this.quick.task = Some(task));
+    }
+
+    /// Shows the documentation `link` leads to as the next step of the window; opens the declaration when it has none,
+    /// and the web page of a symbol that isn't found.
+    fn follow_link(view: &mut DocView, link: Link, url: Option<String>, cx: &mut Context<DocView>) {
+        let Some(at) = view.quick.shown.as_ref().map(|s| s.at) else { return };
+        let found = view.backend.call_trusted(cx, move |host, w| async move {
+            let place = match &link {
+                Link::Symbol(path, name) => crate::godoc::find(&host, &w, path, name).await,
+                Link::Name(name, at) => crate::godoc::resolve(&host, &w, name, at).await,
+            };
+            let Some(place) = place else { return Ok(None) };
+            let text = crate::godoc::documentation(&host, &w, &place).await?;
+            Ok(Some((place, text)))
+        });
+        view.quick.task = Some(cx.spawn(async move |view, cx| {
+            let found = found.await.ok().flatten();
+            view.update(cx, |this, cx| {
+                match found {
+                    Some((place, Some(text))) => {
+                        let Some(before) = this.quick.shown.take_if(|s| s.at == at) else { return };
+                        let blocks = if text.kind == "plaintext" {
+                            vec![Block::Code(String::new(), text.value)]
+                        } else {
+                            blocks(&text.value)
+                        };
+                        let language = this.language.clone();
+                        this.quick.shown = Some(Shown::new(blocks, &language, before.pinned, at, place, cx));
+                        this.quick.back.push(before);
+                    }
+                    Some((place, None)) => {
+                        if let Some(provider) = this.provider() {
+                            cx.defer(move |cx| provider.open_place(place, cx));
+                        }
+                    }
+                    None => {
+                        if let Some(url) = url {
+                            cx.open_url(&url);
+                        }
+                    }
+                }
+                cx.notify();
+            })
+            .ok();
+        }));
     }
 
     pub fn view(&self, state: &Entity<EditorState>, cx: &mut Context<DocView>) -> Option<AnyElement> {
@@ -261,6 +320,7 @@ impl QuickDoc {
         };
         let copy = shown.import.clone();
         let page = shown.page.clone();
+        let view = cx.weak_entity();
         let panel = div()
             .id("quick-doc")
             .relative()
@@ -282,6 +342,17 @@ impl QuickDoc {
                     .right_1()
                     .flex()
                     .gap_1()
+                    .when(!self.back.is_empty(), |d| {
+                        d.child(
+                            button("quick-doc-back", "chevron-left", false)
+                                .debug_selector(|| "quick-doc-back".into())
+                                .tooltip(crate::theme::tooltip("Back"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.quick.go_back();
+                                    cx.notify();
+                                })),
+                        )
+                    })
                     .when_some(page, |d, page| {
                         d.child(
                             button("quick-doc-external", "external-link", false)
@@ -312,14 +383,30 @@ impl QuickDoc {
                                 .map(|(n, l)| {
                                     let styles =
                                         shown.styles.get(i).and_then(|s| s.get(n)).cloned().unwrap_or_default();
-                                    div().child(StyledText::new(l.to_owned()).with_highlights(styles))
+                                    let start = l.as_ptr() as usize - t.as_ptr() as usize;
+                                    let names = if i == 0 { &shown.names[..] } else { &[] };
+                                    let of_line = names
+                                        .iter()
+                                        .filter(|(r, _)| start <= r.start && r.end <= start + l.len())
+                                        .map(|(r, name)| (r.start - start..r.end - start, name.clone()));
+                                    let line = StyledText::new(l.to_owned()).with_highlights(styles);
+                                    div().child(signature_line(n, line, of_line.unzip(), &shown.place, &view))
                                 })
                                 .collect::<Vec<_>>(),
                         )
                         .into_any_element(),
                     Block::Prose(t) => div()
+                        .debug_selector(|| "quick-doc-prose".into())
                         .pb_1()
-                        .child(TextView::markdown(("quick-doc-text", i), t).selectable(true))
+                        .child(TextView::markdown(("quick-doc-text", i), t).selectable(true).on_link_click({
+                            let view = view.clone();
+                            move |url, event, _, cx| {
+                                let symbol = crate::godoc::pkg_go_dev(url).filter(|_| !event.modifiers().secondary(cx));
+                                let Some((path, name)) = symbol else { return cx.open_url(url) };
+                                let (link, url) = (Link::Symbol(path, name), Some(url.to_string()));
+                                view.update(cx, |v, cx| QuickDoc::follow_link(v, link, url, cx)).ok();
+                            }
+                        }))
                         .into_any_element(),
                 }
             }))
@@ -368,6 +455,54 @@ impl QuickDoc {
             .into_any_element(),
         )
     }
+}
+
+impl Shown {
+    fn new(
+        mut blocks: Vec<Block>,
+        language: &str,
+        pinned: bool,
+        at: (usize, usize),
+        place: Place,
+        cx: &mut App,
+    ) -> Self {
+        wrap_signature(&mut blocks, language);
+        let of = |lang: &str| if lang.is_empty() { language.to_owned() } else { lang.to_owned() };
+        let styles = blocks
+            .iter()
+            .map(|b| match b {
+                Block::Code(lang, text) => {
+                    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+                    crate::syntax::line_styles(&of(lang), &lines, cx)
+                }
+                Block::Prose(_) => Vec::new(),
+            })
+            .collect();
+        let names = match blocks.first() {
+            Some(Block::Code(lang, text)) if of(lang) == "go" => crate::godoc::type_names(text),
+            _ => Vec::new(),
+        };
+        Self { blocks, place, names, styles, pinned, at, import: None, page: None }
+    }
+}
+
+/// A line of a signature whose `names` follow to their documentation.
+fn signature_line(
+    row: usize,
+    line: StyledText,
+    (ranges, names): (Vec<Range<usize>>, Vec<Name>),
+    place: &Place,
+    view: &WeakEntity<DocView>,
+) -> AnyElement {
+    if ranges.is_empty() {
+        return line.into_any_element();
+    }
+    let (place, view) = (place.clone(), view.clone());
+    let line = InteractiveText::new(("quick-doc-signature", row), line).on_click(ranges, move |i, _, cx| {
+        let link = Link::Name(names[i].clone(), place.clone());
+        view.update(cx, |v, cx| QuickDoc::follow_link(v, link, None, cx)).ok();
+    });
+    div().flex().child(div().debug_selector(|| "quick-doc-signature".into()).child(line)).into_any_element()
 }
 
 /// Looks up the import statement and the web page of the name the window documents.

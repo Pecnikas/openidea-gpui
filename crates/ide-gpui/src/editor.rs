@@ -2144,7 +2144,13 @@ impl DocView {
                     .then(|| crate::lsp::include_span(&line))
                     .flatten()
                     .map(|s| line_start + s.start..line_start + s.end);
+                // Between the words of an address or a path too.
+                let link = || {
+                    let span = crate::doclinks::span(&line, offset - line_start)?;
+                    Some(line_start + span.start..line_start + span.end)
+                };
                 include
+                    .or_else(link)
                     .or_else(|| text.word_range(offset))
                     .and_then(|word| state.range_to_bounds(&word))
                     .is_some_and(|b| b.contains(&event.position))

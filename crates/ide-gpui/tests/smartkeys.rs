@@ -261,6 +261,34 @@ fn a_split_java_documentation_line_stays_documentation(cx: &mut TestAppContext) 
 }
 
 #[gpui_kit::test]
+fn enter_starts_java_documentation_with_the_tags_of_the_declaration(cx: &mut TestAppContext) {
+    let method = "    int total(int price, int tax);\n}\n";
+    let mut open = Open::new(cx, "Prices.java", &format!("interface Prices {{\n    ///|\n{method}"));
+    open.keys("enter");
+    open.typed("Adds the tax.");
+    assert_eq!(
+        open.keys("enter"),
+        format!(
+            "interface Prices {{\n    /// Adds the tax.\n    /// |\n    /// @param price\n    /// @param tax\n    /// \
+             @return\n{method}"
+        )
+    );
+    open.set(&format!("interface Prices {{\n    /**|\n{method}"));
+    assert_eq!(
+        open.keys("enter"),
+        format!(
+            "interface Prices {{\n    /**\n     * |\n     * @param price\n     * @param tax\n     * @return\n     \
+             */\n{method}"
+        )
+    );
+    open.typed("Adds.");
+    assert!(open.keys("enter").contains("     * Adds.\n     * |\n     * @param price"));
+    open.setting("editor.smartKeys.insertDocStub", false.into());
+    open.set(&format!("interface Prices {{\n    ///|\n{method}"));
+    assert_eq!(open.keys("enter"), format!("interface Prices {{\n    ///\n    /// |\n{method}"));
+}
+
+#[gpui_kit::test]
 fn a_string_leads_to_the_property_of_its_name(cx: &mut TestAppContext) {
     let mut open = Open::new(cx, "a.ts", "const a = { first: 1, second: 2 };\nconst k = ['sec|ond'];\n");
     let state = open.state.clone();
