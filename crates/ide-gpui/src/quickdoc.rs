@@ -73,6 +73,14 @@ pub fn macro_expansion(blocks: &[Block]) -> Option<String> {
     })
 }
 
+/// What of the hover answer the window shows.
+#[derive(Clone, Copy, PartialEq)]
+enum Part {
+    All,
+    MacroExpansion,
+    Type,
+}
+
 struct Shown {
     blocks: Vec<Block>,
     /// What it documents, to follow the names of its signature from.
@@ -198,7 +206,7 @@ impl QuickDoc {
 
     /// F1: asks for the documentation at the caret. Runs outside the view's own update, the provider reads the view.
     pub fn open(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, cx: &mut App) {
-        Self::ask(view, provider, state, false, cx);
+        Self::ask(view, provider, state, Part::All, cx);
     }
 
     /// View › Show Macro Expansion (C, C++, Objective-C): the window shows only what the macro at the caret expands
@@ -213,10 +221,15 @@ impl QuickDoc {
             let text = "Macro expansion is shown in C, C++ and Objective-C files".to_owned();
             return view.update(cx, |v, cx| v.say(crate::prompt::Level::Info, text, cx));
         }
-        Self::ask(view, provider, state, true, cx);
+        Self::ask(view, provider, state, Part::MacroExpansion, cx);
     }
 
-    fn ask(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, expansion: bool, cx: &mut App) {
+    /// View › Expression Type Info: the window shows only the type of the symbol at the caret.
+    pub fn open_type(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, cx: &mut App) {
+        Self::ask(view, provider, state, Part::Type, cx);
+    }
+
+    fn ask(view: Entity<DocView>, provider: &Rc<Provider>, state: &Entity<EditorState>, part: Part, cx: &mut App) {
         let (text, cursor) = {
             let s = state.read(cx);
             (s.text().clone(), s.cursor())
@@ -234,12 +247,26 @@ impl QuickDoc {
                 }
                 let pinned = this.quick.is_pinned();
                 let mut blocks = answer.map_or_else(Vec::new, contents);
-                if expansion {
-                    let Some(code) = macro_expansion(&blocks) else {
-                        this.say(crate::prompt::Level::Info, "No macro to expand at the caret".into(), cx);
-                        return;
-                    };
-                    blocks = vec![Block::Code(String::new(), code)];
+                let missing = match part {
+                    Part::All => None,
+                    Part::MacroExpansion => match macro_expansion(&blocks) {
+                        Some(code) => {
+                            blocks = vec![Block::Code(String::new(), code)];
+                            None
+                        }
+                        None => Some("No macro to expand at the caret"),
+                    },
+                    Part::Type => match crate::typeinfo::of_hover(&blocks) {
+                        Some((language, code)) => {
+                            blocks = vec![Block::Code(language, code)];
+                            None
+                        }
+                        None => Some("No type information found"),
+                    },
+                };
+                if let Some(text) = missing {
+                    this.say(crate::prompt::Level::Info, text.into(), cx);
+                    return;
                 }
                 let place = (this.path.clone(), crate::lsp::pos_at(now.text(), at.1));
                 this.quick.back.clear();
@@ -528,7 +555,7 @@ fn contents(hover: lsp_types::Hover) -> Vec<Block> {
     use lsp_types::{HoverContents, MarkedString, MarkupKind};
     let marked = |m: MarkedString| match m {
         MarkedString::String(s) => s,
-        MarkedString::LanguageString(l) => format!("```\n{}\n```", l.value),
+        MarkedString::LanguageString(l) => format!("```{}\n{}\n```", l.language, l.value),
     };
     match hover.contents {
         HoverContents::Markup(m) if m.kind == MarkupKind::PlainText => vec![Block::Code(String::new(), m.value)],

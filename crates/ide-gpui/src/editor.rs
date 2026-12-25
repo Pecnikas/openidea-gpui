@@ -73,6 +73,8 @@ pub enum DocEvent {
     Profile(Box<ide_run::RunConfig>),
     /// The play icon of the request on this line of an `.http` file.
     HttpRequest(u32),
+    /// Run a command of a Markdown file.
+    Command(crate::mdcommands::Launch),
     /// The gutter icon of a request mapping was clicked.
     Endpoint(Box<ide_host::ops::routes::Endpoint>),
     /// Generate Request in HTTP Client on this URL.
@@ -4556,6 +4558,14 @@ impl Render for DocView {
                     });
                 }
             }))
+            .on_action(cx.listener(|this, _: &crate::lsp::ExpressionTypeInfo, window, cx| {
+                if let Some(provider) = this.provider.clone() {
+                    let (state, view) = (this.state.clone(), cx.entity());
+                    this.quick.close();
+                    this.key_hover = true;
+                    window.defer(cx, move |_, cx| crate::quickdoc::QuickDoc::open_type(view, &provider, &state, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::lsp::ExternalDocumentation, _, cx| {
                 crate::pydoc::open_external(this, cx);
             }))
@@ -5096,6 +5106,8 @@ enum DocOp {
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 pub enum AreaEvent {
+    /// Run a command of a Markdown file.
+    Command(crate::mdcommands::Launch),
     /// A .NET assembly: it opens as its types.
     Assembly(PathBuf),
     /// A CSV or TSV file too large to edit: it opens as a read-only table.
@@ -6838,6 +6850,7 @@ impl EditorArea {
             DocEvent::StageHunk(path, start, lines) => cx.emit(AreaEvent::StageHunk(path.clone(), *start, *lines)),
             DocEvent::CommitHunk(shown) => cx.emit(AreaEvent::CommitHunk(shown.clone())),
             DocEvent::Run(config) => cx.emit(AreaEvent::Run(config.clone())),
+            DocEvent::Command(launch) => cx.emit(AreaEvent::Command(launch.clone())),
             DocEvent::Endpoint(endpoint) => cx.emit(AreaEvent::Endpoint(endpoint.clone())),
             DocEvent::UrlRequest(url) => cx.emit(AreaEvent::UrlRequest(url.clone())),
             DocEvent::FileUsages => cx.emit(AreaEvent::FileUsages(view.read(cx).path.clone())),

@@ -14,6 +14,7 @@ pub mod files;
 mod go;
 mod import;
 mod java;
+mod markdown;
 pub mod php;
 pub mod postfix;
 mod profiles;
@@ -82,6 +83,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(php::pages());
     builtins.extend(python::pages());
     builtins.extend(ruby::pages());
+    builtins.push(markdown::page());
     builtins.extend(tools::pages(cx));
     builtins.push(actions_on_save::page());
     builtins.push(import::page());

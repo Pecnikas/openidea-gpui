@@ -153,3 +153,11 @@ fn go_documentation_links_lead_to_the_documentation_of_what_they_name(cx: &mut T
         assert!(rig.cx.debug_bounds("quick-doc-back").is_none());
     }
 }
+
+#[gpui_kit::test]
+fn expression_type_info_shows_the_signature_without_the_documentation(cx: &mut TestAppContext) {
+    let (mut rig, view) = open_source(cx, b"let value = 1;\nfn helper() {}\n", 19);
+    rig.cx.simulate_keystrokes("ctrl-shift-p");
+    shown(&mut rig, &view);
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.quick_doc()), Some((false, "fn helper()".to_owned())));
+}
