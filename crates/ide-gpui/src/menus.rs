@@ -361,6 +361,35 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::android::SelectBuildVariant, |this, window, cx| {
         crate::android::select_variant(this, window, cx)
     });
+    let emulator = ws.run_bar().read(cx).run().read(cx).chosen_emulator().map_or((false, false), |(_, on)| on);
+    on!(emulator.0, crate::android::devices::LaunchEmulator, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.launch_avd(false, cx))
+    });
+    on!(emulator.0, crate::android::devices::ColdBootEmulator, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.launch_avd(true, cx))
+    });
+    on!(emulator.1, crate::android::devices::StopEmulator, |this, _, cx| {
+        this.run_bar().read(cx).run().clone().update(cx, |r, cx| r.stop_emulator(cx))
+    });
+    on!(project == Some(true), crate::android::devices::PairDevices, |this, window, cx| {
+        crate::android::devices::pair(this, window, cx)
+    });
+    on!(project.is_some(), crate::android::preview::ShowAndroidPreview, |this, window, cx| {
+        crate::android::preview::show(this, window, cx)
+    });
+    if let Some(preview) = crate::android::preview::current(ws, cx) {
+        let busy = preview.read(cx).is_busy();
+        on!(true, crate::android::preview::RefreshAndroidPreview, |this, _, cx| {
+            if let Some(preview) = crate::android::preview::current(this, cx) {
+                preview.update(cx, |p, cx| p.refresh(cx));
+            }
+        });
+        on!(busy, crate::android::preview::CancelAndroidPreview, |this, _, cx| {
+            if let Some(preview) = crate::android::preview::current(this, cx) {
+                preview.update(cx, |p, cx| p.cancel(cx));
+            }
+        });
+    }
     on!(project == Some(true), crate::javadoc::GenerateJavadoc, |this, window, cx| {
         crate::javadoc::open(this, window, cx)
     });
@@ -1013,6 +1042,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("External Documentation", crate::lsp::ExternalDocumentation),
         MenuItem::action("Show Macro Expansion", crate::lsp::ShowMacroExpansion),
         MenuItem::action("Inspect Semantic Token", crate::tokeninfo::InspectSemanticToken),
+        MenuItem::action("Android Preview", crate::android::preview::ShowAndroidPreview),
         MenuItem::action("Increase Font Size", crate::viewopts::IncreaseFontSize),
         MenuItem::action("Decrease Font Size", crate::viewopts::DecreaseFontSize),
         MenuItem::action("Reset Font Size", crate::viewopts::ResetFontSize),
@@ -1140,6 +1170,16 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
         MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
+        MenuItem::Submenu(Menu {
+            name: "Android Devices".into(),
+            items: vec![
+                MenuItem::action("Launch Emulator", crate::android::devices::LaunchEmulator),
+                MenuItem::action("Cold Boot Emulator", crate::android::devices::ColdBootEmulator),
+                MenuItem::action("Stop Emulator", crate::android::devices::StopEmulator),
+                MenuItem::action("Pair Devices Using Wi-Fi\u{2026}", crate::android::devices::PairDevices),
+            ],
+            disabled: false,
+        }),
         #[cfg(target_os = "macos")]
         MenuItem::Submenu(Menu {
             name: "Xcode".into(),

@@ -401,7 +401,7 @@ pub fn task_config(
     let is_test = !options.skip_tests
         && names.iter().any(|t| {
             let last = t.rsplit(':').next().unwrap_or(t);
-            matches!(last, "test" | "check" | "build" | "integrationTest")
+            matches!(last, "test" | "check" | "build" | "integrationTest") || crate::android::unittests::is_task(last)
         });
     let id = serde_json::to_string(&[&model.dir, &project.path]).unwrap_or_default();
     RunConfig {
@@ -1398,6 +1398,7 @@ mod tests {
             build: build.map(Into::into),
             kotlin: None,
             test_tasks: None,
+            android: false,
         }
     }
 

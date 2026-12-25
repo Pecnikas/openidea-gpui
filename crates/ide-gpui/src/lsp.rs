@@ -2070,6 +2070,7 @@ impl Provider {
             .or_else(|| request.as_ref().map(|r| r.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));
         let jvm = jvm.map(|path| (path, text.to_string()));
+        let libraries = self.backend.library_roots.lock().unwrap().clone();
         let makefile = self.view.upgrade().filter(|v| v.read(cx).language == "makefile");
         let makefile = makefile.map(|v| (v.read(cx).path.clone(), text.to_string()));
         let strings = self
@@ -2122,7 +2123,7 @@ impl Provider {
             let found = ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await;
             // A package or a property key, which a JVM server has no declaration for.
             if let Some((path, text)) = jvm.filter(|_| !found.as_ref().is_ok_and(|f| !f.is_empty())) {
-                let own = crate::javanav::definitions(&host, &w, &path, &text, offset).await;
+                let own = crate::javanav::definitions(&host, &w, &path, &text, offset, libraries).await;
                 if !own.is_empty() {
                     return Ok(own);
                 }

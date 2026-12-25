@@ -776,3 +776,42 @@ fn adding_jdk_homes_in_a_project_updates_the_global_sdk_registry(cx: &mut TestAp
     let local = std::fs::read_to_string(rig.project().join(".openidea/settings.toml")).unwrap_or_default();
     assert!(!local.contains("addedJdks"));
 }
+
+/// Settings › Android shows the SDK the project resolves to and what it lacks, and follows a
+/// `local.properties` written while the page is open once the backend says the SDK changed.
+#[gpui_kit::test]
+fn the_android_page_shows_the_sdk_and_follows_its_changes(cx: &mut TestAppContext) {
+    use ide_gpui::settings::pages::{android::SdkView, cmake::current};
+    let mut rig = common::rig_with(cx, &[("settings.gradle", b"")]);
+    let root = rig.project();
+    let (first, second) = (root.join("sdk-a"), root.join("sdk-b"));
+    for sdk in [&first, &second] {
+        std::fs::create_dir_all(sdk.join("platforms")).unwrap();
+    }
+    std::fs::create_dir_all(second.join("platform-tools")).unwrap();
+    std::fs::write(second.join("platform-tools/adb").with_extension(std::env::consts::EXE_EXTENSION), "").unwrap();
+    let properties = |sdk: &Path| std::fs::write(root.join("local.properties"), format!("sdk.dir={}\n", sdk.display()));
+    properties(&first).unwrap();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let b = backend.clone();
+    rig.cx.update(|window, cx| ide_gpui::settings::open(b, Some("languages.android"), window, cx));
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.refresh();
+            let view = current::<SdkView>(cx)?;
+            view.read(cx).shown(cx)
+        })
+    };
+    rig.until("the first SDK", |cx| shown(cx).is_some());
+    let (sdk, source, problems) = shown(&mut rig.cx).unwrap();
+    assert_eq!(sdk.as_deref(), Some(&*first.to_string_lossy()));
+    assert!(source.unwrap().starts_with("sdk.dir in local.properties"));
+    assert!(problems[0].contains("platform-tools"), "{problems:?}");
+    assert!(rig.cx.debug_bounds("android-sdk").is_some());
+
+    properties(&second).unwrap();
+    backend.emit(IdeEvent::AndroidSdkChanged { root: root.clone().into() });
+    let second = second.to_string_lossy().into_owned();
+    rig.until("the second SDK", |cx| shown(cx).is_some_and(|s| s.0.as_ref() == Some(&second)));
+    assert!(!shown(&mut rig.cx).unwrap().2.iter().any(|p| p.contains("platform-tools")));
+}

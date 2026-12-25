@@ -4407,7 +4407,7 @@ async fn closed_java_files_with_diagnostics_are_refreshed_on_service_ready_and_p
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_project_update_refreshes_java_tokens_and_inheritance() {
+async fn a_project_update_refreshes_java_libraries_tokens_and_inheritance() {
     let h = harness_for("java", "java", &[("jdtls", incremental_caps())], &[]);
     let _ = h.open("A.java", "class A { private String name; }");
     h.wait_status("jdtls", ServerStatus::Ready).await;
@@ -4431,7 +4431,10 @@ async fn a_project_update_refreshes_java_tokens_and_inheritance() {
 
     // A later import may add tokens and implementation targets to open editors.
     state.peer().notify("language/status", json!({ "type": "ProjectStatus", "message": "OK" })).unwrap();
-    eventually(|| refreshes() == [LspRefreshKind::SemanticTokens, LspRefreshKind::Inheritance]).await;
+    eventually(|| {
+        refreshes() == [LspRefreshKind::JavaClasspath, LspRefreshKind::SemanticTokens, LspRefreshKind::Inheritance]
+    })
+    .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -7107,6 +7110,115 @@ async fn class_file_opening_routes_archive_and_output_classes() {
     assert_eq!(vd.title, "Missing.class");
     assert!(s.requested("java/classFileContents").iter().any(|p| p["uri"] == uri));
     assert!(h.launcher.state("java-analyzer").requested("java-analyzer/classFile").is_empty());
+}
+
+/// Writes the archive `path` with `entries`.
+fn write_zip(path: &Path, entries: &[(&str, &str)]) {
+    use std::io::Write;
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+    for (name, text) in entries {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+}
+
+/// A source opened from a library's archive is the server's document of its class, from that very
+/// archive: no server knows the archive entry, so nothing in it could be navigated. Only with the
+/// entry's own text: another JDK's class or a decompiled one would show other code.
+#[tokio::test(flavor = "multi_thread")]
+async fn library_sources_open_as_the_class_document_of_jdtls() {
+    let mut caps = incremental_caps();
+    caps["workspaceSymbolProvider"] = json!(true);
+    let h = harness_for("java", "java", &[("jdtls", caps)], &[]);
+    h.open("App.java", "class App {}\n");
+    h.wait_status("jdtls", ServerStatus::Ready).await;
+    let s = h.launcher.state("jdtls");
+    let source = "package p.q;\n\n/** A library class. */\npublic class Lib {}\n";
+    let newer = "package p.q;\n\n/** A library class. */\npublic class Lib {\n    public static Lib of() { return new Lib(); }\n}\n";
+    for file in [
+        "jdk/lib/jrt-fs.jar",
+        "other/lib/jrt-fs.jar",
+        "newer/lib/jrt-fs.jar",
+        "files-2.1/g/a/1/aa/a-1.jar",
+        "files-2.1/g/b/1/aa/b-1.jar",
+    ] {
+        let file = h.root.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+    }
+    let with_crlf = source.replace('\n', "\r\n");
+    write_zip(&h.root.join("jdk/lib/src.zip"), &[("java.base/p/q/Lib.java", &with_crlf)]);
+    write_zip(&h.root.join("other/lib/src.zip"), &[("java.base/p/q/Lib.java", source)]);
+    write_zip(&h.root.join("newer/lib/src.zip"), &[("java.base/p/q/Lib.java", newer)]);
+    write_zip(&h.root.join("files-2.1/g/a/1/bb/a-1-sources.jar"), &[("p/q/Lib.java", source)]);
+    write_zip(&h.root.join("files-2.1/g/b/1/bb/b-1-sources.jar"), &[("p/q/Lib.java", source)]);
+    let jdt = |container: &str, jar: &str, tail: &str| {
+        let jar = h.root.join(jar).to_string_lossy().replace('\\', "/").replace('/', "%5C/");
+        format!("jdt://contents/{container}/p.q/Lib.class?=demo/{jar}{tail}%3Cp.q%28Lib.class")
+    };
+    let module = jdt("java.base", "jdk/lib/jrt-fs.jar", "%60java.base");
+    let jar = jdt("a-1.jar", "files-2.1/g/a/1/aa/a-1.jar", "");
+    let unattached = jdt("b-1.jar", "files-2.1/g/b/1/aa/b-1.jar", "");
+    let range = json!({"start":{"line":0,"character":0},"end":{"line":0,"character":0}});
+    s.respond(
+        "workspace/symbol",
+        json!([
+            {"name":"Lib", "kind":5, "location":{"uri":module,"range":range}},
+            {"name":"Lib", "kind":5, "location":{"uri":jar,"range":range}},
+            {"name":"Lib", "kind":5, "location":{"uri":unattached,"range":range}}
+        ]),
+    );
+    s.respond("java/classFileContents", json!(source));
+    let open = |archive: &str, entry: &'static str| {
+        let archive = h.root.join(archive);
+        let mgr = h.mgr.clone();
+        async move { mgr.java_library_source(&archive, entry).await.map(|(uri, _)| uri) }
+    };
+    assert_eq!(open("jdk/lib/src.zip", "java.base/p/q/Lib.java").await.unwrap(), module);
+    assert_eq!(open("files-2.1/g/a/1/bb/a-1-sources.jar", "p/q/Lib.java").await.unwrap(), jar);
+    assert!(open("other/a-2-sources.jar", "p/q/Lib.java").await.is_err());
+    // The server has the classes of its own JDK only: another JDK's source is its class when
+    // they read the same, and else opens as itself.
+    let other_jdk = h.mgr.java_library_source(&h.root.join("other/lib/src.zip"), "java.base/p/q/Lib.java").await;
+    assert_eq!(other_jdk.unwrap(), (module, Some(h.root.join("jdk/lib/src.zip"))));
+    assert!(open("newer/lib/src.zip", "java.base/p/q/Lib.java").await.is_err());
+    assert!(open("jdk/lib/src.zip", "java.base/p/q/package-info.java").await.is_err());
+    // Without the sources attached, jdtls decompiles the class: the source opens as itself.
+    s.respond("java/classFileContents", json!("// Decompiled\npackage p.q;\n\npublic class Lib {\n}\n"));
+    assert!(open("files-2.1/g/b/1/bb/b-1-sources.jar", "p/q/Lib.java").await.is_err());
+}
+
+/// java-analyzer finds a class by its name whatever the archive is, so its answer counts only
+/// when its source comes from the archive the user opened, and reads as the source opened.
+#[tokio::test(flavor = "multi_thread")]
+async fn library_sources_open_as_the_class_document_of_java_analyzer() {
+    let caps = json!({"experimental":{"java-analyzer/classFile":true,"java-analyzer/sourceOrigin":true}});
+    let h = harness_for("java", "java", &[("java-analyzer", caps)], &[]);
+    h.open("App.java", "class App {}\n");
+    h.wait_status("java-analyzer", ServerStatus::Ready).await;
+    let s = h.launcher.state("java-analyzer");
+    let entry = "java.base/java/util/Collections.java";
+    let source = "package java.util;\n\npublic class Collections {}\n";
+    let (zip, other_jdk, newer_jdk) =
+        (h.root.join("src.zip"), h.root.join("other/src.zip"), h.root.join("newer/src.zip"));
+    write_zip(&zip, &[(entry, source)]);
+    write_zip(&other_jdk, &[(entry, source)]);
+    write_zip(&newer_jdk, &[(entry, "package java.util;\n\npublic class Collections {\n    void added() {}\n}\n")]);
+    let zip = dunce::canonicalize(&zip).unwrap();
+    let cached: PathBuf = ["cache", "java", "util", "Collections.java"].iter().fold(h.root.clone(), |p, s| p.join(s));
+    std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+    std::fs::write(&cached, source).unwrap();
+    s.respond("java-analyzer/classFile", json!({ "uri": uri_of(&cached) }));
+    s.respond("java-analyzer/sourceOrigin", json!({ "archive": uri_of(&zip), "entry": entry, "decompiled": false }));
+    let cached = ide_core::ipc_path::to_ipc(&cached);
+    assert_eq!(h.mgr.java_library_source(&zip, entry).await.unwrap(), (cached.clone(), None));
+    assert_eq!(s.requested("java-analyzer/classFile")[0]["entry"], "java/util/Collections.class");
+    assert_eq!(h.mgr.java_library_source(&other_jdk, entry).await.unwrap(), (cached, Some(zip)));
+    assert!(h.mgr.java_library_source(&newer_jdk, entry).await.is_err());
+    let other_jar = h.root.join("other/lib-sources.jar");
+    assert!(h.mgr.java_library_source(&other_jar, "java/util/Collections.java").await.is_err());
 }
 
 /// #8613: with no build file at the project root (modules linked from below it), an output
@@ -12701,6 +12813,39 @@ async fn lsp_console_trace_goes_with_the_project() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn imported_java_libraries_follow_running_servers_only() {
+    for (name, method) in [("java-analyzer", "java-analyzer/projectClasspath"), ("jdtls", "workspace/executeCommand")] {
+        let h = harness_configured("java", "java", &[(name, incremental_caps())], |_| {});
+        let cancel = CancellationToken::new();
+        let modules = vec![h.root.clone()];
+        assert!(h.mgr.imported_java_libraries(modules.clone(), &cancel).await.is_empty());
+        assert!(h.mgr.servers().is_empty());
+        h.open("Main.java", "class Main {}");
+        h.wait_status(name, ServerStatus::Ready).await;
+        let server = h.launcher.state(name);
+        let revision = h.mgr.java_classpath_revision();
+        if name == "jdtls" {
+            server.respond(method, json!({"classpaths": ["/main.jar"], "modulepaths": ["/test.jar"]}));
+            server.peer().notify("language/status", json!({"type":"ServiceReady"})).unwrap();
+        } else {
+            server.respond(method, json!({"classPaths": ["/main.jar"], "modulePaths": ["/test.jar"]}));
+            server.peer().notify("$/progress", json!({"token":"java-analyzer/load", "value":{"kind":"end"}})).unwrap();
+        }
+        eventually(|| h.mgr.java_classpath_revision() > revision).await;
+        let paths = h.mgr.imported_java_libraries(modules, &cancel).await;
+        assert_eq!(paths[&h.root], [PathBuf::from("/main.jar"), PathBuf::from("/test.jar")]);
+        let requests = server.requested(method);
+        if name == "jdtls" {
+            let req = requests.iter().find(|r| r["command"] == "java.project.getClasspaths").unwrap();
+            assert_eq!(req["arguments"][1], r#"{"scope":"test"}"#);
+        } else {
+            assert_eq!(requests[0]["scope"], "test");
+        }
+        h.mgr.shutdown_all().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn library_source_origin_asks_running_java_analyzer_only() {
     const METHOD: &str = "java-analyzer/sourceOrigin";
     let h = harness_configured(
@@ -14294,5 +14439,35 @@ async fn roslyn_defers_background_queries_and_fast_fallbacks_until_projects_load
     assert_eq!(found.locations.len(), 1);
     assert_eq!(s.requested("textDocument/references").len(), 1);
 
+    h.mgr.shutdown_all().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_imported_java_libraries_stops_a_slow_classpath_request() {
+    let h = harness_configured("java", "java", &[("jdtls", incremental_caps())], |_| {});
+    h.open("Main.java", "class Main {}");
+    h.wait_status("jdtls", ServerStatus::Ready).await;
+    let server = h.launcher.state("jdtls");
+    let gate = Arc::new(Gate::default());
+    let held = gate.clone();
+    *server.responder.lock() = Some(Arc::new(move |_, method, params| {
+        (method == "workspace/executeCommand" && params["command"] == "java.project.getClasspaths").then(|| {
+            held.hold();
+            Value::Null
+        })
+    }));
+    let revision = h.mgr.java_classpath_revision();
+    server.peer().notify("language/status", json!({"type":"ServiceReady"})).unwrap();
+    eventually(|| h.mgr.java_classpath_revision() > revision).await;
+    let cancel = CancellationToken::new();
+    let scan = h.mgr.imported_java_libraries(vec![h.root.clone()], &cancel);
+    let stop = async {
+        eventually(|| gate.entered()).await;
+        cancel.cancel();
+    };
+    let result = tokio::time::timeout(Duration::from_secs(5), async { tokio::join!(scan, stop) }).await;
+    gate.open();
+    assert!(result.unwrap().0.is_empty());
+    eventually(|| !server.notified("$/cancelRequest").is_empty()).await;
     h.mgr.shutdown_all().await;
 }
