@@ -4,6 +4,7 @@ use crate::editor::DocView;
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadTool {
@@ -32,7 +33,12 @@ pub struct LoadChanges {
     gradle: Tool,
     sbt: Tool,
     unsaved: HashMap<EntityId, PathBuf>,
+    /// When the editors last wrote a file.
+    written: HashMap<PathBuf, Instant>,
 }
+
+/// How long after an editor wrote a file the watcher's events for it still count as that save.
+const OWN_SAVE: Duration = Duration::from_secs(5);
 
 /// A click on the banner's button: the reload to run, of one Gradle build.
 pub struct LoadRequested(pub LoadTool, pub Option<String>);
@@ -101,11 +107,17 @@ impl LoadChanges {
 
     /// `path` was written: the offer stays until its tool has compared the model with it.
     pub fn saved(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.written.insert(path.to_path_buf(), Instant::now());
         for tool in [&mut self.maven, &mut self.gradle, &mut self.sbt] {
             if tool.build_of(path).is_some() && tool.saved.insert(path.to_path_buf()) {
                 cx.notify();
             }
         }
+    }
+
+    /// Whether something other than an editor's save changed `path`: a VCS update, another tool.
+    pub fn from_outside(&self, path: &Path) -> bool {
+        self.written.get(path).is_none_or(|at| at.elapsed() > OWN_SAVE)
     }
 
     /// The unsaved files of `tool`, only those of the Gradle build in `dir` when given.

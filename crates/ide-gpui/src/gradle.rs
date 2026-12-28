@@ -527,6 +527,10 @@ pub struct GradlePanel {
     load_changes: Entity<crate::loadchanges::LoadChanges>,
     /// Reloads that ended: a model read before the last one is out of date.
     reloads: usize,
+    /// Changes of build files outside the editors that no reload was considered for yet.
+    outside: usize,
+    /// The builds such a change made stale that wait for the reload of another one.
+    waiting: Vec<String>,
     menu: Option<(String, Point<Pixels>)>,
     focus: FocusHandle,
     _events: Subscription,
@@ -552,6 +556,9 @@ impl GradlePanel {
                 crate::backend::BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
                     if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p)) =>
                 {
+                    let mut files = created.iter().chain(modified).chain(removed).filter(|p| is_build_file(p));
+                    let changes = this.load_changes.read(cx);
+                    this.outside += usize::from(files.any(|p| changes.from_outside(p)));
                     this.load(cx)
                 }
                 crate::backend::BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => cx.notify(),
@@ -575,6 +582,8 @@ impl GradlePanel {
             output,
             load_changes,
             reloads: 0,
+            outside: 0,
+            waiting: Vec::new(),
             menu: None,
             focus: cx.focus_handle(),
             _events: events,
@@ -589,6 +598,8 @@ impl GradlePanel {
         self.open.clear();
         self.dependencies.clear();
         self.loaded = false;
+        self.outside = 0;
+        self.waiting.clear();
         self.load(cx);
     }
 
@@ -653,7 +664,7 @@ impl GradlePanel {
             return;
         }
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
-        let reloads = self.reloads;
+        let (reloads, outside) = (self.reloads, self.outside);
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
@@ -661,7 +672,10 @@ impl GradlePanel {
                     return this.load(cx);
                 }
                 match found {
-                    Ok(model) => this.set_model(model, cx),
+                    Ok(model) => {
+                        this.set_model(model, cx);
+                        this.reload_changed(outside, cx);
+                    }
                     Err(e) if this.models.is_empty() => this.error = Some(e.message),
                     Err(_) => {}
                 }
@@ -672,6 +686,26 @@ impl GradlePanel {
             .ok();
         })
         .detach();
+    }
+
+    /// A build that became stale by a change outside the editors is read again; an edit saved here only offers that. The
+    /// model just read has seen the first `outside` changes.
+    fn reload_changed(&mut self, outside: usize, cx: &mut Context<Self>) {
+        // The reload that runs may have read the files before the change: its end looks at them again.
+        if outside == 0 || outside != self.outside || self.is_syncing() {
+            return;
+        }
+        self.outside = 0;
+        let stale = self.models.iter().filter(|m| m.stale && m.synced_at.is_some());
+        self.waiting = stale.map(|m| m.dir.clone()).collect();
+        self.reload_waiting(cx);
+    }
+
+    fn reload_waiting(&mut self, cx: &mut Context<Self>) {
+        if !self.waiting.is_empty() {
+            let dir = self.waiting.remove(0);
+            self.reload_saved(Some(dir), cx);
+        }
     }
 
     /// Tells the editors which build scripts offer Load Gradle Changes.
@@ -776,10 +810,18 @@ impl GradlePanel {
                     Err(_) if cancelled => {}
                     Err(e) => this.error = Some(e.message),
                 }
-                if !cancelled {
+                if cancelled {
+                    this.waiting.clear();
+                    this.outside = 0;
+                } else {
                     crate::plugins::events::build_synced(&this.workspace, "gradle", this.error.is_none(), cx);
                 }
                 this.publish_stale(cx);
+                if !this.waiting.is_empty() {
+                    this.reload_waiting(cx);
+                } else if this.outside > 0 {
+                    this.load(cx);
+                }
                 cx.notify();
             })
             .ok();

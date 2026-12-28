@@ -87,7 +87,7 @@ When the project has Gradle build files, a **Gradle** tool window appears on the
 
 The tree shows the root project with its **Tasks** (grouped), **Run Configurations** and subprojects. Double-click a task to run it. The toolbar has **Reload All Gradle Projects**, **Link Gradle Projects** (add a build the project did not find), **Run Gradle Task**, **Execute Gradle Task…**, **Toggle Offline Mode** (`--offline`) and **Analyze Dependencies…**.
 
-When a build script changes, the tool window shows **Build files changed since the last reload** with a **Load Gradle Changes** button.
+When you edit a build script, the tool window shows **Build files changed since the last reload** with a **Load Gradle Changes** button. When build files change outside the editor (a `git pull`, another tool), a build that was loaded before reloads on its own.
 
 In build scripts, **Navigate › Declaration or Usages** on a version catalog alias (`libs.spring.boot.starter`) opens its entry in `gradle/libs.versions.toml`, and hover shows the declaration. In the catalog, `version.ref` and bundle members link to their entries.
 
