@@ -279,6 +279,9 @@ pub struct SearchPanel {
     running: bool,
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
+    /// The usages are being read from their files; a list that arrives meanwhile waits in `usages_later`.
+    reading_usages: bool,
+    usages_later: Option<crate::lsp::UsageList>,
     excluded: HashSet<(usize, usize)>,
     /// Excluded matches of the list before a replace, at their new places: the search after it excludes them again.
     carried: HashMap<PathBuf, HashSet<Pos>>,
@@ -364,6 +367,17 @@ impl SearchPanel {
                 IntelEvent::References(title, locations, origin, access) if !this.popup => {
                     this.show_references(title.clone(), locations.clone(), origin.clone(), access.clone(), window, cx)
                 }
+                IntelEvent::MoreReferences(request, found) if !this.popup => {
+                    this.more_references(*request, found, window, cx)
+                }
+                IntelEvent::ReferencesDone(request, found) if this.request == Some(*request) => {
+                    (this.request, this.running) = (None, false);
+                    if let Some(found) = found {
+                        this.usages_later = Some(found.clone());
+                        this.replace_references(window, cx);
+                    }
+                    cx.notify();
+                }
                 _ => {}
             }),
         ];
@@ -390,6 +404,8 @@ impl SearchPanel {
             matches: 0,
             limit_hit: false,
             running: false,
+            reading_usages: false,
+            usages_later: None,
             title: None,
             origin: None,
             excluded: HashSet::new(),
@@ -784,6 +800,8 @@ impl SearchPanel {
         }
         self.task = None;
         self.running = false;
+        self.reading_usages = false;
+        self.usages_later = None;
     }
 
     /// Starts a search; one still running is cancelled first.
@@ -1022,6 +1040,49 @@ impl SearchPanel {
         }
         self.reset();
         self.origin = origin;
+        self.title = Some(title);
+        self.read_references(locations, access, window, cx);
+        cx.notify();
+    }
+
+    /// More usages of the search `request`, while it goes on. The first ones have just been listed by
+    /// `show_references`.
+    fn more_references(
+        &mut self,
+        request: RequestId,
+        found: &crate::lsp::UsageList,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.request.is_none() && !self.running && self.origin.as_ref() == Some(&found.origin) && self.reading_usages
+        {
+            (self.request, self.running) = (Some(request), true);
+            return cx.notify();
+        }
+        if self.request == Some(request) {
+            self.usages_later = Some(found.clone());
+            self.replace_references(window, cx);
+        }
+    }
+
+    /// Lists `usages_later` in place of what is shown, once the list before it has been read.
+    fn replace_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_usages {
+            return;
+        }
+        if let Some(found) = self.usages_later.take() {
+            self.read_references(found.places, found.access, window, cx);
+        }
+    }
+
+    /// Reads the lines of `locations` and lists them; the selection stays on its usage.
+    fn read_references(
+        &mut self,
+        locations: Vec<(PathBuf, ide_core::Range)>,
+        access: Vec<Option<ReferenceAccess>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.backend.host.project_root(&self.backend.window).unwrap_or_default();
         let locations = locations.into_iter().enumerate().map(|(i, (p, r))| (p, r, access.get(i).cloned().flatten()));
         let locations: Vec<_> = locations.collect();
@@ -1031,19 +1092,38 @@ impl SearchPanel {
             let roots = project.map(|p| p.roots());
             references_in(&host, &root, roots.as_ref(), locations)
         });
-        self.title = Some(title);
+        self.reading_usages = true;
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let groups = read.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.reading_usages = false;
+                let place = |this: &Self, row: &Row| match *row {
+                    Row::Hit(g, h) => Some(this.place(g, h)),
+                    Row::Head(_) => None,
+                };
+                let selected = this.rows.get(this.selected).and_then(|row| place(this, row));
+                (this.groups, this.rows) = (Vec::new(), Vec::new());
+                this.excluded.clear();
                 groups.into_iter().for_each(|g| this.push_group(g));
                 this.matches = this.shown_rows() as u32;
-                this.selected = 1;
-                this.load_preview(cx);
+                let kept = selected.and_then(|at| this.rows.iter().position(|r| place(this, r).as_ref() == Some(&at)));
+                this.selected = kept.unwrap_or(1);
+                if kept.is_none() || this.preview.is_none() {
+                    this.load_preview(cx);
+                }
+                this.replace_references(window, cx);
                 cx.notify();
             })
             .ok();
         }));
-        cx.notify();
+    }
+
+    /// Where the selected row leads.
+    pub fn selected_place(&self) -> Option<(PathBuf, Pos)> {
+        match self.rows.get(self.selected)? {
+            Row::Hit(g, h) => Some(self.place(*g, *h)),
+            Row::Head(_) => None,
+        }
     }
 
     fn place(&self, g: usize, h: usize) -> (PathBuf, Pos) {
@@ -1535,10 +1615,18 @@ impl SearchPanel {
     /// The head of a list of usages: no search form, only what it lists and, from a caret, a way to ask again.
     fn usages_header(&mut self, cx: &mut Context<Self>) -> Div {
         let border = cx.theme().border;
-        let rerun = self.origin.clone().map(|(path, at)| {
+        let rerun = self.origin.clone().filter(|_| !self.running).map(|(path, at)| {
             Button::new("rerun-usages").small().label("Rerun").on_click(cx.listener(move |this, _, _, cx| {
                 this.intel.update(cx, |i, cx| i.rerun_usages(path.clone(), at, cx));
             }))
+        });
+        let cancel = self.running.then(|| {
+            div().debug_selector(|| "cancel-usages".to_owned()).child(
+                Button::new("cancel-usages").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel();
+                    cx.notify();
+                })),
+            )
         });
         let classified = self.groups.iter().flat_map(|g| &g.hits).any(|h| {
             matches!(h.access, Some(ReferenceAccess::Read | ReferenceAccess::Write | ReferenceAccess::ReadWrite))
@@ -1609,6 +1697,7 @@ impl SearchPanel {
                     .children(access.into_iter().flatten())
                     .children(imports)
                     .children(rerun)
+                    .children(cancel)
                     .child(options),
             )
     }

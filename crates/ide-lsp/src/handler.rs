@@ -186,7 +186,7 @@ impl ClientHandler {
         })
     }
 
-    fn progress(&self, mgr: &LspManager, params: Value) {
+    fn progress(&self, mgr: &LspManager, mut params: Value) {
         if let Some(token) = params["token"].as_str() {
             if token == "java-analyzer/load"
                 && params["value"]["kind"] == "end"
@@ -194,6 +194,12 @@ impl ClientHandler {
             {
                 self.server.set_java_ready();
                 mgr.refresh_java_libraries(&self.server);
+            }
+            if token.starts_with(crate::server::PARTIAL_RESULT_PREFIX) {
+                let token = token.to_owned();
+                let value = params.get_mut("value").map(Value::take).unwrap_or(Value::Null);
+                self.server.deliver_partial_result(&token, value);
+                return;
             }
             if let Some(id) = token.strip_prefix(crate::server::REQUEST_PROGRESS_PREFIX) {
                 if let (Ok(id), Ok(update)) = (id.parse::<u32>(), serde_json::from_value(params["value"].clone())) {

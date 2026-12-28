@@ -1477,7 +1477,20 @@ pub async fn references(
     pos: Pos,
     include_declaration: bool,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
-    let sink = ide_host::ops::Channel::new(|_| {});
+    references_so_far(host, window, id, doc, pos, include_declaration, |_| {}).await
+}
+
+/// [`references`], with those found so far given to `partial` while the search goes on.
+pub async fn references_so_far(
+    host: &ide_host::Host,
+    window: &str,
+    id: ide_core::RequestId,
+    doc: ide_core::DocId,
+    pos: Pos,
+    include_declaration: bool,
+    partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
+) -> ide_core::IdeResult<ide_lsp::types::References> {
+    let sink = ide_host::ops::Channel::new(partial);
     ide_host::ops::lsp::lsp_references(host, window, id, doc, pos, include_declaration, true, false, sink).await
 }
 

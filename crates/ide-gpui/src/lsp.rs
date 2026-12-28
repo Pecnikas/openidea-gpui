@@ -333,6 +333,8 @@ pub struct Provider {
     pub help: Slot,
     definition: Slot,
     pub action: Slot,
+    /// Find Usages: it goes on while the user looks at the first ones and asks for other things.
+    pub usages: Slot,
     /// Formatting as the user types `;` or `}`: its own slot, so a newer keystroke is the only thing that replaces it.
     pub typing: Slot,
     definitions: Rc<RefCell<Vec<Location>>>,
@@ -508,6 +510,7 @@ impl Provider {
             help: Slot::default(),
             definition: Slot::default(),
             action: Slot::default(),
+            usages: Slot::default(),
             typing: Slot::default(),
             definitions: Rc::default(),
             note: Rc::default(),
@@ -2318,6 +2321,15 @@ pub enum IntelEvent {
     References(
         String,
         Vec<(PathBuf, ide_core::Range)>,
+/// Usages for the Search window, as in [`IntelEvent::References`].
+#[derive(Clone)]
+pub struct UsageList {
+    pub title: String,
+    pub places: Vec<(PathBuf, ide_core::Range)>,
+    pub origin: (PathBuf, Pos),
+    pub access: Vec<Option<ide_lsp::types::ReferenceAccess>>,
+}
+
         Option<(PathBuf, Pos)>,
         Vec<Option<ide_lsp::types::ReferenceAccess>>,
     ),
@@ -2341,6 +2353,10 @@ pub enum IntelEvent {
         message: Option<String>,
     },
 }
+    /// A longer list of the usages the request is still searching for.
+    MoreReferences(RequestId, UsageList),
+    /// The search for usages is over: all of them, or `None` when it failed or was cancelled.
+    ReferencesDone(RequestId, Option<UsageList>),
 
 impl EventEmitter<IntelEvent> for Intel {}
 
@@ -2628,6 +2644,15 @@ pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::quick::Item {
         label: line.clone().unwrap_or_else(|| label.to_owned()),
         detail: if line.is_some() { format!("{name}:{}", pos.line + 1) } else { String::new() },
         path: path.to_path_buf(),
+    /// The usages found so far by `request`, whose first ones open the Search window.
+    pub fn some_references(&mut self, request: RequestId, first: bool, found: UsageList, cx: &mut Context<Self>) {
+        if first {
+            let UsageList { title, places, origin, access } = found.clone();
+            self.references_classified(title, places, Some(origin), access, cx);
+        }
+        cx.emit(IntelEvent::MoreReferences(request, found));
+    }
+
         pos: Some(pos),
         find: None,
         run: None,

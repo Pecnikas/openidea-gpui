@@ -370,6 +370,22 @@ def handle(req):
         elif used := re.search(r"//refs (\S+):(\d+):(\d+)", lines_of(uri)[params["position"]["line"]]):
             at = {"line": int(used.group(2)), "character": int(used.group(3))}
             reply(req, [{"uri": uri[:uri.rindex("/") + 1] + used.group(1), "range": {"start": at, "end": at}}])
+        elif "//stream" in lines_of(uri)[params["position"]["line"]] and "partialResultToken" in params:
+            # The first usage at once; the rest once the test wrote LOG.refs_more, the last one with LOG.refs_done.
+            def usage(line):
+                return {"uri": uri, "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}}
+
+            def batch(line):
+                send({"jsonrpc": "2.0", "method": "$/progress",
+                      "params": {"token": params["partialResultToken"], "value": [usage(line)]}})
+
+            batch(2)
+            for name, line in ((".refs_more", 1), (".refs_done", None)):
+                while not os.path.exists(log.name + name):
+                    time.sleep(0.01)
+                if line is not None:
+                    batch(line)
+            reply(req, [usage(3)])
         elif log and os.path.exists(log.name + ".refs_fail"):
             os.remove(log.name + ".refs_fail")
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32803, "message": "still indexing"}})
