@@ -76,7 +76,7 @@ class App:
         (self.dir / "config/settings.toml").write_text(
             f'[general]\nautoCheckUpdates = false\nshowWhatsNewAfterUpdate = false\n'
             f'[appearance]\ntheme = "{a.theme}"\n'
-            f'[editor]\nsoftWrap = false\ninlayHints = {str(hints).lower()}\n'
+            f'[editor]\nsoftWrap = false\ninlayHints = {str(hints).lower()}\n' + a.settings.replace(';', '\n') + '\n'
             f'[languageServers.rust-analyzer]\n{server}\n'
         )
         real = str(project.resolve())
@@ -241,6 +241,7 @@ def arguments():
     p.add_argument("--log", default="error")
     p.add_argument("--env", action="append", default=[])
     p.add_argument("--blink", type=float, default=60, help="ms of caret drawing allowed per half second while settling")
+    p.add_argument("--settings", default="", help="more lines for settings.toml, separated by ;")
     p.add_argument("--out")
     p.add_argument("--rep", type=int, default=0)
     p.add_argument("--shot")

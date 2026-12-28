@@ -35,7 +35,7 @@ def steps(w, h, k):
 class Session:
     def __init__(self, variant, a, home):
         opts = argparse.Namespace(
-            size=a.size, cores=4, scale=a.scale, theme=a.theme, log="error", hints=True, blink=0, midway=None, shot=None,
+            size=a.size, cores=4, scale=a.scale, theme=a.theme, log="error", hints=True, blink=0, midway=None, settings="", shot=None,
             # The caret stops blinking, visible, one second after the last input: pictures don't depend on its phase.
             env=["OPENIDEA_GPUI_CARET_IDLE=1"], home=home)
         self.app, self.a = run.App(variant, opts), a
