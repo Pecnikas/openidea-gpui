@@ -1,0 +1,13 @@
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "opened", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "scrolled-down", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "scrolled-up", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "selected", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "selected-scrolled", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "occurrences", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "dragged-bar", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "resized-panel", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "typed", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "popup", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "popup-moved", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "popup-closed", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
+{"variant": "main+rows", "reference": "main", "theme": "dark", "scale": "2", "step": "remapped", "same_process": {"pixels": 0}, "reference_same_process": {"pixels": 0}, "other_process": {"pixels": 0}}
