@@ -268,6 +268,7 @@ pub struct DocView {
     pub pomdup: crate::pomdup::Check,
     pub pommodel: crate::pommodel::Check,
     pub javainspect: crate::javainspect::Check,
+    pub textinspect: crate::textinspect::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
@@ -487,6 +488,10 @@ impl DocView {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
                 crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                if language == "properties" {
+                    let fix = crate::textinspect::Fix { view: weak.clone() };
+                    state.lsp_mut().code_action_providers.push(Rc::new(fix));
+                }
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
@@ -531,6 +536,9 @@ impl DocView {
             for producer in crate::javainspect::PRODUCERS {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
+        }
+        if let Some(producer) = crate::textinspect::producer(&language) {
+            crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
         }
         if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
             let intentions = crate::cssintent::Intentions { language: language.to_string() };
@@ -809,6 +817,7 @@ impl DocView {
             pomdup: Default::default(),
             pommodel: Default::default(),
             javainspect: Default::default(),
+            textinspect: Default::default(),
             cucumber: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
@@ -902,6 +911,7 @@ impl DocView {
         crate::editorconfig::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
         crate::javainspect::schedule(&mut this, true, cx);
+        crate::textinspect::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
@@ -2751,6 +2761,7 @@ impl DocView {
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
+        crate::textinspect::schedule(self, false, cx);
         crate::javainspect::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         let mut last = None;
@@ -3661,6 +3672,7 @@ impl DocView {
         crate::pydantic::on_event(self, event, cx);
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
+        crate::textinspect::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event

@@ -336,6 +336,30 @@ fn the_javadoc_templates_decide_what_a_comment_opener_writes(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn spaces_empty_elements_and_unknown_versions_are_marked(cx: &mut TestAppContext) {
+    let catalog = "[plugins]\njvm = { id = \"j\", version.ref = \"kotlin\" }\n";
+    let files: [(&str, &str, &str); 3] = [
+        ("a.properties", "a = b \n", "Trailing spaces"),
+        ("a.xml", "<a><b></b></a>\n", "XML tag has empty body"),
+        ("gradle/libs.versions.toml", catalog, "Version 'kotlin' is not declared in this catalog"),
+    ];
+    let mut rig = rig_java(cx, &files.map(|(name, text, _)| (name, text.as_bytes())));
+    for (name, _, message) in files {
+        let view = open_at(&mut rig, name, if name == "a.xml" { "<b>" } else { "=" });
+        let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+        rig.until(message, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            ws.read_with(cx, |w, cx| w.intel().read(cx).diagnostics_for(&path).iter().any(|d| d.message == message))
+        });
+        if name == "a.properties" {
+            rig.cx.simulate_keystrokes("end");
+            context_action(&mut rig, &view, "Remove trailing spaces");
+            assert_eq!(text_of(&rig, &view), "a = b\n");
+        }
+    }
+}
+
+#[gpui_kit::test]
 fn a_java_inspection_marks_and_fixes_without_the_server(cx: &mut TestAppContext) {
     let text = "class A {\n    static public void f(boolean a) {\n        for (; a; ) {}\n    }\n}\n";
     let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);

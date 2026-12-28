@@ -211,6 +211,27 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::None),
     ),
     builtin(
+        "builtin:properties-trailing-spaces",
+        crate::textinspect::TRAILING_SPACES,
+        "Trailing spaces in property",
+        "Properties files",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:xml-empty-tag-body",
+        crate::textinspect::EMPTY_ELEMENT,
+        "Empty element content",
+        "XML",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:gradle-catalog-unresolved-reference",
+        crate::textinspect::CATALOG_REFERENCE,
+        "Unresolved reference in version catalog",
+        "Gradle",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:cucumber-undefined-step",
         crate::cucumber::PRODUCER,
         "Undefined step",

@@ -293,6 +293,7 @@ pub mod testcreate;
 pub mod testexport;
 mod testimport;
 pub mod testtree;
+pub mod textinspect;
 pub mod theme;
 pub mod titlebar;
 pub mod todo;
