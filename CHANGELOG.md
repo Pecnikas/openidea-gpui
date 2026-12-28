@@ -125,7 +125,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
 - A failed reinstall of a tool keeps the version that was installed.
 - QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709.
-- Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries.
+- Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries. So do modules that only repackage their dependencies with the shade plugin.
 - The Java and Python language servers say when they run out of memory; the Java one restarts.
 - Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
 - Partial staging and patches work with unusual file names and folder prefixes.
