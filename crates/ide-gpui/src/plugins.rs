@@ -1439,7 +1439,7 @@ mod tests {
                 cap("needed", "high", false, false),
             ],
             "contributions": [], "warnings": [], "replaces": null, "unsigned": false, "publisher": null,
-            "signerChanged": false, "needsConsent": true,
+            "signerChanged": false, "needsConsent": true, "gained": [],
         }))
         .unwrap();
         assert_eq!(consent_for(&preview).optional, ["low", "kept"]);

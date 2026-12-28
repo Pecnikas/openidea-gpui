@@ -4415,10 +4415,7 @@
   "Unexpected argument '{0}'": "Лишний аргумент «{0}»",
   "Unknown argument '{0}'": "Неизвестный аргумент «{0}»",
   "Argument '{0}' does not match the URL pattern": "Аргумент «{0}» не подходит к шаблону URL",
-  "Custom…": "Другое…",
   "Dismiss": "Закрыть",
-  "Browse…": "Обзор…",
-  "Checking…": "Проверка…",
   "The file changed; rename cancelled": "Файл изменился; переименование отменено",
   "Align after opening parenthesis": "Выровнять после открывающей скобки",
   "Subquery indentation": "Отступ подзапроса",
@@ -4488,5 +4485,6 @@
   "No version suits both plugins: {a} requires {wantsA}, and {b} requires {wantsB}.": "Ни одна версия не подходит обоим плагинам: {a} требует {wantsA}, а {b} — {wantsB}.",
   "These plugins require each other, so none of them can start: {ring}.": "Эти плагины требуют друг друга, поэтому ни один не запустится: {ring}.",
   "It requires too many other plugins.": "Он требует слишком много других плагинов.",
-  "Install with Optional Plugins": "Установить с необязательными"
+  "Install with Optional Plugins": "Установить с необязательными",
+  "Code Style › SQL": "Стиль кода › SQL"
 }
