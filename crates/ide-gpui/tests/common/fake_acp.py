@@ -28,7 +28,8 @@ The first word of a prompt picks what the agent does:
 
 Every session offers slash commands (`/review`, `/explain <topic>`) and four settings (model,
 mode, effort and the ultracode switch). It can fork a session, roll back turns, and take messages into a running turn (an
-`echo` one is answered there; a `wait` one waits for the next tick of `slow`). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given.
+`echo` one is answered there; a `wait` one waits for the next tick of `slow`). Every message it receives goes to the file named by its first argument (or FAKE_ACP_LOG) when given;
+its second argument is the mode a session starts in.
 """
 import glob
 import json
@@ -41,9 +42,10 @@ import time
 LOG = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("FAKE_ACP_LOG")
 NAME = os.environ.get("FAKE_ACP_NAME", "fake-acp")
 next_id = 1000
+edits = 0
 cancelled = set()
 waiting = []  # steered messages not taken yet
-config = {"model": "fast", "mode": "default", "effort": "medium", "ultracode": False}
+config = {"model": "fast", "mode": sys.argv[2] if len(sys.argv) > 2 else "default", "effort": "medium", "ultracode": False}
 COMMANDS = [
     {"name": "review", "description": "Review the current changes"},
     {"name": "explain", "description": "Explain a topic", "input": {"hint": "topic"}},
@@ -110,7 +112,8 @@ def config_options():
 
     return [
         select_option("model", "Model", "model", [("fast", "Fast Model"), ("smart", "Smart Model")]),
-        select_option("mode", "Mode", "mode", [("default", "Default"), ("plan", "Plan")]),
+        select_option("mode", "Mode", "mode", [("default", "Default"), ("plan", "Plan")]
+                      + ([("auto_edit", "Auto Edit")] if config["mode"] == "auto_edit" else [])),
         select_option("effort", "Effort", "thought_level", [("low", "Low"), ("medium", "Medium"), ("high", "High")]),
         {"id": "ultracode", "name": "Ultracode", "category": "model_config", "type": "boolean",
          "currentValue": config["ultracode"], "description": "Run a dynamic workflow on every task, at any effort level"},
@@ -282,12 +285,15 @@ def edit(session, cwd, rest):
     # As written, without the platform's line endings: the diff and the file say the same.
     old = open(full, newline="").read() if os.path.exists(full) else None
     new = text.replace("\\n", "\n") + "\n"
-    update(session, {"sessionUpdate": "tool_call", "toolCallId": "e1", "title": f"Edit {path}", "kind": "edit",
+    global edits
+    edits += 1
+    call = f"e{edits}"
+    update(session, {"sessionUpdate": "tool_call", "toolCallId": call, "title": f"Edit {path}", "kind": "edit",
                      "status": "in_progress", "locations": [{"path": full}]})
     os.makedirs(os.path.dirname(full) or ".", exist_ok=True)
     with open(full, "w", newline="") as f:
         f.write(new)
-    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": "e1", "status": "completed",
+    update(session, {"sessionUpdate": "tool_call_update", "toolCallId": call, "status": "completed",
                      "content": [{"type": "diff", "path": full, "oldText": old, "newText": new}]})
     say(session, f"Edited {path}.")
 

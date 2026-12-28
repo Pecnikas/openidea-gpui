@@ -727,7 +727,8 @@ impl Host {
         for repo in repos.read().all() {
             repo.set_execution_allowed(trusted.load(Ordering::Acquire));
         }
-        let git_metadata = git_metadata_watch(&root, &sink, &repos);
+        let agents_weak = Arc::new(std::sync::OnceLock::<std::sync::Weak<ide_agent::AgentManager>>::new());
+        let git_metadata = git_metadata_watch(&root, &sink, &repos, &agents_weak);
         if let Some(watch) = &git_metadata {
             watch.set_repos(repos.read().all(), &root);
         }
@@ -745,6 +746,7 @@ impl Host {
         let groovy_exclusions = Arc::new(Mutex::new(groovy_exclusions_key(&excludes, &member_excludes.read())));
         let library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>> = Arc::default();
         let watcher = {
+            let agents_weak = agents_weak.clone();
             let files_events_active = files_events_active.clone();
             let run_configs_flight = run_configs_flight.clone();
             let vcs_status_flight = vcs_status_flight.clone();
@@ -1062,6 +1064,17 @@ impl Host {
                             }
                         }
                     }
+                    if let Some(agents) = agents_weak.get().and_then(std::sync::Weak::upgrade) {
+                        let full_rescan = batch.rescan.is_some()
+                            || !batch.ignore_rules.is_empty()
+                            || !batch.excluded_dirs.is_empty()
+                            || git_dirs;
+                        let paths: Vec<PathBuf> = changed.iter().chain(&batch.removed).cloned().collect();
+                        agents.notify_fs_changes(&paths, full_rescan);
+                        if !git_dirs && batch.vcs.iter().any(|p| vcs_path_changed(p)) {
+                            agents.notify_vcs_changes();
+                        }
+                    }
                     // A watch limit hit after startup (per-directory mode, Linux):
                     // folders past the limit never sync — surface it once, like
                     // the polling fallback below (#1915). The check itself is
@@ -1175,6 +1188,26 @@ impl Host {
         tracing::info!("opened {} in window {window} in {} ms {laps:?}", root.display(), started.elapsed().as_millis());
 
         let (db, http_history, agents) = self.project_services(&root, &project_key, &settings, &sink);
+        documents.add_observer(Arc::new(ReviewObserver(Arc::downgrade(&agents))));
+        let review_docs = Arc::downgrade(&documents);
+        agents.set_review_documents(move |full| {
+            let Some(docs) = review_docs.upgrade() else { return Default::default() };
+            let paths: Vec<_> = docs
+                .open_documents()
+                .into_iter()
+                .filter_map(|id| docs.identity(id).ok().map(|(path, _)| path))
+                .collect();
+            // The final write can precede its watcher event by a whole turn.
+            if full {
+                docs.on_disk_changed(&paths);
+            }
+            paths.into_iter().map(|path| dunce::canonicalize(&path).unwrap_or(path)).collect()
+        });
+        let review_docs = Arc::downgrade(&documents);
+        agents.set_review_moving_hook(move || review_docs.upgrade().is_some_and(|docs| docs.moving_files()));
+        let review_docs = Arc::downgrade(&documents);
+        agents.set_review_encoder(move |path, text| review_docs.upgrade()?.bytes_as_saved(path, text));
+        let _ = agents_weak.set(Arc::downgrade(&agents));
         let db_sources_watch = db_sources_watch(&db, &sink, &self.runtime);
         let notebooks = crate::notebook::NotebookService::new(
             self.local_data_dir.join("notebook-runtime").join(uuid::Uuid::new_v4().to_string()),
@@ -1450,6 +1483,10 @@ impl Host {
         {
             let settings = settings.clone();
             agents.set_new_task_approvals_hook(Arc::new(move || settings.effective().agents.new_task_approvals));
+        }
+        {
+            let settings = settings.clone();
+            agents.set_review_setting_hook(move || settings.effective().agents.review_edits);
         }
         {
             let trust = self.trust.clone();
@@ -4032,6 +4069,52 @@ impl ide_agent::EnvSecrets for AgentEnvSecrets {
     }
 }
 
+struct ReviewObserver(std::sync::Weak<ide_agent::AgentManager>);
+
+impl DocumentObserver for ReviewObserver {
+    fn moved(&self, from: &Path, to: &Path) {
+        if let Some(agents) = self.0.upgrade() {
+            agents.review_move(from, to);
+        }
+    }
+
+    fn restored(&self, roots: &[PathBuf]) {
+        if let Some(agents) = self.0.upgrade() {
+            agents.review_restored(roots);
+        }
+    }
+
+    fn observes_text(&self, path: &Path) -> bool {
+        self.0.upgrade().is_some_and(|a| a.watches_review(path))
+    }
+
+    fn text_changed(&self, path: &Path, origin: ide_workspace::documents::EditOrigin, before: &str, after: &str) {
+        use ide_agent::review::Origin;
+        use ide_workspace::documents::EditOrigin;
+        if let Some(agents) = self.0.upgrade() {
+            let origin = match origin {
+                EditOrigin::User => Origin::User,
+                EditOrigin::Disk => Origin::Disk,
+                EditOrigin::AgentTool => Origin::AgentTool,
+                EditOrigin::Ide => Origin::Ide,
+            };
+            agents.review_edit(path, origin, before, after);
+        }
+    }
+
+    fn closed(&self, _: ide_core::DocId, path: &Path) {
+        if let Some(agents) = self.0.upgrade() {
+            agents.review_edit(path, ide_agent::review::Origin::Closed, "", "");
+        }
+    }
+
+    fn saved(&self, _: ide_core::DocId, path: &Path, text: &str, _: &[u8]) {
+        if let Some(agents) = self.0.upgrade() {
+            agents.review_edit(path, ide_agent::review::Origin::Save, "", text);
+        }
+    }
+}
+
 struct LspObserver(Arc<LspManager>);
 
 impl DocumentObserver for LspObserver {
@@ -4536,8 +4619,9 @@ fn git_metadata_watch(
     root: &Path,
     sink: &SharedSink,
     repos: &Arc<RwLock<Repos>>,
+    agents: &Arc<std::sync::OnceLock<std::sync::Weak<ide_agent::AgentManager>>>,
 ) -> Option<Arc<ide_vcs::MetadataWatch>> {
-    let (root, sink, repos) = (root.to_path_buf(), sink.clone(), Arc::downgrade(repos));
+    let (root, sink, repos, agents) = (root.to_path_buf(), sink.clone(), Arc::downgrade(repos), agents.clone());
     let this = Arc::new(std::sync::OnceLock::<std::sync::Weak<ide_vcs::MetadataWatch>>::new());
     let watch = {
         let this = this.clone();
@@ -4554,6 +4638,9 @@ fn git_metadata_watch(
                 emit_vcs_changed(&sink, &root, guard.all(), &changed);
             } else {
                 sink.emit(IdeEvent::VcsChanged { root: root.clone().into() });
+            }
+            if let Some(agents) = agents.get().and_then(std::sync::Weak::upgrade) {
+                agents.notify_vcs_changes();
             }
         })
         .map(Arc::new)

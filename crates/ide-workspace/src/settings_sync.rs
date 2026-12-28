@@ -67,6 +67,7 @@ const NEVER: &[&[&str]] = &[
     &["agents", "defaults"],
     &["agents", "customModels"],
     &["agents", "newTaskApprovals"],
+    &["agents", "reviewEdits"],
     &["agents", "mcpServers"],
     &["agents", "skills"],
     &["agents", "memory"],

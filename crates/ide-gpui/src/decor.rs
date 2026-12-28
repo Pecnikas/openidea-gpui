@@ -588,6 +588,7 @@ pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.rev += 1;
     show_popup(view, None, cx);
     view.decor.run_menu = None;
+    crate::agent::review::hunks::edited(view, cx);
     changes(view, CHANGES_AFTER_EDIT, cx);
     outline_later(view, OUTLINE_AFTER_EDIT, cx);
     paired_later(view, cx);

@@ -2,7 +2,7 @@
 //! (archived ones folded), a context menu per task, and the keyboard.
 
 use super::organize::{self, Group};
-use super::{AgentPanel, AgentPanelEvent, status_label};
+use super::{AgentPanel, AgentPanelEvent, busy, status_label};
 use crate::ctxpop;
 use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
@@ -65,11 +65,17 @@ impl AgentPanel {
             .or_else(|| first(&|t| organize::group_of(t) == Group::Running))
     }
 
+    /// Whether an agent is at work in the project's own checkout, its background commands included.
+    fn working_here(&self) -> bool {
+        self.tasks.iter().any(|t| t.isolation == Isolation::Local && (busy(t) || !t.background.is_empty()))
+    }
+
     /// Tells the workspace when the badge or the status bar item would change.
     pub(super) fn update_counts(&mut self, cx: &mut Context<Self>) {
         if self.pinned.is_some() {
             return;
         }
+        cx.emit(AgentPanelEvent::Working(self.working_here()));
         let counts = (self.badge_count(), self.activity());
         if counts != self.counts {
             self.counts = counts;

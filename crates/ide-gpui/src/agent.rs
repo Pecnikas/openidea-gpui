@@ -27,6 +27,7 @@ pub mod providers;
 pub mod recovery;
 mod remember;
 pub mod replies;
+pub mod review;
 pub mod rows;
 pub mod skills;
 pub mod status;
@@ -109,6 +110,12 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// The project's tasks and its review queue are there to be read.
+    Connected,
+    /// The files with edits waiting for Keep or Undo; `left_out`: some of the agent's are not among them.
+    Review { files: Vec<ide_agent::review::AgentReviewFile>, left_out: bool },
+    /// An agent started or finished work in the project's own checkout.
+    Working(bool),
     /// Run the agent's sign-in in a Terminal tab.
     SignIn { agent: String, name: String },
 }
@@ -662,6 +669,8 @@ impl AgentPanel {
                             this.error = None;
                             if this.pinned.is_none() {
                                 this.reconcile(cx);
+                                cx.emit(AgentPanelEvent::Connected);
+                                this.update_counts(cx);
                             }
                             cx.notify();
                         })
@@ -705,6 +714,7 @@ impl AgentPanel {
         self.load_providers(cx);
         if self.pinned.is_none() {
             self.reconcile(cx);
+            cx.emit(AgentPanelEvent::Connected);
         }
     }
 
@@ -894,6 +904,9 @@ impl AgentPanel {
                 cx.notify();
             }
             AgentEvent::Providers => self.load_providers(cx),
+            AgentEvent::Review { files, left_out } if self.pinned.is_none() => {
+                cx.emit(AgentPanelEvent::Review { files, left_out });
+            }
             AgentEvent::ModelCatalog { catalog } => self.set_catalog(catalog, cx),
             AgentEvent::Attention { task, reason, .. } if self.pinned.is_none() => {
                 if let Some(title) = self.task(&task).map(|t| t.title.clone()) {

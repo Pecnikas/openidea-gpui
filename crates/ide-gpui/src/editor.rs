@@ -223,6 +223,9 @@ pub struct DocView {
     pub requirements: Option<Entity<crate::requirements::Requirements>>,
     /// A Maven or Gradle build file: whether it changed since the last reload.
     load_changes: Option<Entity<crate::loadchanges::LoadChanges>>,
+    /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
+    pub(crate) reviews: Entity<crate::agent::review::Queue>,
+    pub review: crate::agent::review::Review,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
@@ -436,8 +439,17 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements, load_changes } =
-            services;
+        let Services {
+            backend,
+            intel,
+            breakpoints,
+            bookmarks,
+            debugger,
+            recovery,
+            requirements,
+            load_changes,
+            reviews,
+        } = services;
         let plain = info.too_large || info.large;
         bookmarks.update(cx, |b, cx| b.settle_text(&info.path, || info.text.to_string(), cx));
         let language = info.language.0.clone();
@@ -630,9 +642,8 @@ impl DocView {
         decor.look = crate::rainbow::Look::of(&settings);
         let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
         let lens = Lens::default();
-        if provider.is_some() {
-            state.update(cx, |state, cx| lens.install(state, cx));
-        }
+        let review = crate::agent::review::Review::default();
+        state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
             debug::install_gutter(
                 state,
@@ -711,6 +722,7 @@ impl DocView {
         ];
         let load_changes = crate::loadchanges::applies(&info.path).then_some(load_changes);
         subscriptions.extend(load_changes.as_ref().map(|l| cx.observe(l, |_, _, cx| cx.notify())));
+        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::agent::review::hunks::refresh(this, cx)));
         if let Some(r) = &requirements {
             subscriptions.push(
                 cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
@@ -748,6 +760,8 @@ impl DocView {
             library: None,
             requirements,
             load_changes,
+            reviews,
+            review,
             bundle,
             edits: 0,
             edits_at_save: 0,
@@ -872,6 +886,7 @@ impl DocView {
         this.refresh_diags(cx);
         this.load_plugin_marks(cx);
         decor::open(&mut this, cx);
+        crate::agent::review::hunks::refresh(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::csharpunused::schedule(&mut this, cx);
@@ -2107,6 +2122,10 @@ impl DocView {
             cx.stop_propagation();
             return;
         }
+        if event.button == MouseButton::Left && crate::agent::review::click(self, event.position, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.button == MouseButton::Left && lens::click(self, event.position, window, cx) {
             cx.stop_propagation();
             return;
@@ -2425,6 +2444,15 @@ impl DocView {
         self.reveal_pending = true;
     }
 
+    /// Shows the caret where it was just put, and gives the editor the keyboard.
+    pub(crate) fn show_caret(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, reveal_caret);
+        self.focus_pending = true;
+        self.jumped = true;
+        self.reveal_pending = true;
+        cx.notify();
+    }
+
     /// `goto` for a list that shows its rows in the editor: the keyboard stays where it is.
     fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
@@ -2515,6 +2543,19 @@ impl DocView {
         self.save_started(cx);
         self.save_auto = true;
         self.save_idle = true;
+        self.save_wanted = true;
+        self.sync.retry();
+        self.pump(cx);
+    }
+
+    /// An automatic save that leaves the text as it is: no action on save runs.
+    pub(crate) fn save_as_it_is(&mut self, cx: &mut Context<Self>) {
+        if let Some(owner) = self.owner.as_ref().and_then(|o| o.upgrade()) {
+            return owner.update(cx, |v, cx| v.save_as_it_is(cx));
+        }
+        self.save_started(cx);
+        self.save_auto = !self.save_wanted || self.save_auto;
+        self.save_idle = !self.save_wanted || self.save_idle;
         self.save_wanted = true;
         self.sync.retry();
         self.pump(cx);
@@ -2768,6 +2809,7 @@ impl DocView {
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
             if replaced.is_none() {
                 breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
@@ -4368,6 +4410,7 @@ impl Render for DocView {
         crate::plugins::decorations::tick(self, cx);
         crate::vim::tick(self, window, cx);
         lens::tick(self, cx);
+        crate::agent::review::hunks::tick(self, window, cx);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
         let crumbs = deco_ui::breadcrumbs(self, cx);
@@ -4686,6 +4729,7 @@ impl Render for DocView {
                     }
                 }
             }))
+            .children(crate::agent::review::banner(self, cx))
             .children(note)
             .children(
                 (self.path.file_name().is_some_and(|p| p == "pubspec.yaml")
@@ -4739,6 +4783,7 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .child(crate::agent::review::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -4973,7 +5018,7 @@ fn through_moves(old: &str, new: &str, moves: &[ide_core::LineMove], at: usize) 
 
 /// Where `at` lands once `ranges` (sorted, in the text before them) are applied: moved by the edits before it,
 /// at the end of the new text of an edit around it.
-fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
+pub(crate) fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
     let mut delta = 0isize;
     for (r, text) in ranges {
         if r.end <= at {

@@ -94,6 +94,7 @@ pub struct Services {
     pub recovery: Recovery,
     pub requirements: Entity<crate::requirements::Requirements>,
     pub load_changes: Entity<crate::loadchanges::LoadChanges>,
+    pub reviews: Entity<crate::agent::review::Queue>,
 }
 
 type QuitHook = Rc<dyn Fn(&mut App)>;
@@ -457,6 +458,7 @@ pub struct Workspace {
     maven: Entity<crate::maven::MavenPanel>,
     sbt: Entity<crate::sbt::SbtPanel>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
+    reviews: Entity<crate::agent::review::Queue>,
     term: Entity<TermPanel>,
     detached_terminal: Option<AnyWindowHandle>,
     pub(crate) overlay: Entity<Overlay>,
@@ -607,6 +609,7 @@ impl Workspace {
         let bookmarks = cx.new(|_| crate::bookmarks::Bookmarks::new(backend.dirs.data.clone()));
         crate::settingsync::startup(&backend, cx);
         let load_changes = cx.new(|_| crate::loadchanges::LoadChanges::default());
+        let reviews = cx.new(|cx| crate::agent::review::Queue::new(backend.clone(), cx));
         let services = Services {
             backend: backend.clone(),
             intel: intel.clone(),
@@ -616,6 +619,7 @@ impl Workspace {
             recovery: Recovery::new(backend.store.clone()),
             requirements: cx.new(|cx| crate::requirements::Requirements::new(backend.clone(), intel.clone(), cx)),
             load_changes: load_changes.clone(),
+            reviews: reviews.clone(),
         };
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
@@ -1229,6 +1233,7 @@ impl Workspace {
                 let handle = window.window_handle();
                 cx.defer(move |cx| crate::run::open_link(link, &own, Some(handle), &backend, None, cx));
             }),
+            cx.subscribe_in(&reviews, window, |this, _, event, window, cx| this.review_event(event, window, cx)),
             cx.subscribe(&load_changes, |this, _, event: &crate::loadchanges::LoadRequested, cx| match event.0 {
                 crate::loadchanges::LoadTool::Maven => this.maven.update(cx, |m, cx| m.reload(cx)),
                 crate::loadchanges::LoadTool::Sbt => this.sbt.update(cx, |s, cx| s.reload(cx)),
@@ -1422,6 +1427,7 @@ impl Workspace {
             maven,
             sbt,
             load_changes,
+            reviews,
             term,
             detached_terminal: None,
             side_split: cx.new(|_| ResizableState::default()),
@@ -1626,6 +1632,10 @@ impl Workspace {
 
     pub fn maven(&self) -> &Entity<crate::maven::MavenPanel> {
         &self.maven
+    }
+
+    pub fn reviews(&self) -> &Entity<crate::agent::review::Queue> {
+        &self.reviews
     }
 
     pub fn load_changes(&self) -> &Entity<crate::loadchanges::LoadChanges> {
@@ -3852,6 +3862,12 @@ impl Workspace {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
             }
             E::Counts => cx.notify(),
+            E::Connected => self.reviews.update(cx, |q, cx| q.load(cx)),
+            E::Review { files, left_out } => {
+                self.reviews.update(cx, |q, cx| q.receive(files.clone(), *left_out, cx));
+                cx.notify();
+            }
+            E::Working(working) => self.reviews.update(cx, |q, cx| q.set_working(*working, cx)),
             E::OpenDiff { path, sides, names } => self.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx),
             E::Recovered { interrupted, resumed } => self.agent_recovered(interrupted.clone(), resumed.clone(), cx),
             E::PickTurn { panel, task, turns } => {

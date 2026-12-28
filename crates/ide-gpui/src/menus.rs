@@ -288,6 +288,32 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
     });
+    {
+        use crate::agent::review::{self, hunks};
+        let waiting = !ws.reviews().read(cx).is_empty();
+        on!(waiting, review::NextAgentChange, |this, window, cx| this.go_to_agent_change(true, window, cx));
+        on!(waiting, review::PreviousAgentChange, |this, window, cx| this.go_to_agent_change(false, window, cx));
+        on!(waiting, review::NextAgentFile, |this, _, cx| this.go_to_agent_file(true, cx));
+        on!(waiting, review::PreviousAgentFile, |this, _, cx| this.go_to_agent_file(false, cx));
+        on!(waiting, review::UndoAgentChange, |this, window, cx| this.on_agent_change(true, hunks::undo, window, cx));
+        on!(waiting, review::KeepAgentChange, |this, window, cx| this.on_agent_change(
+            true,
+            |v, i, _, cx| hunks::keep(v, i, cx),
+            window,
+            cx
+        ));
+        on!(waiting, review::UndoAgentFile, |this, window, cx| this.on_agent_change(false, hunks::undo, window, cx));
+        on!(waiting, review::KeepAgentFile, |this, window, cx| this.on_agent_change(
+            false,
+            |v, i, _, cx| hunks::keep(v, i, cx),
+            window,
+            cx
+        ));
+        on!(waiting, review::KeepAllAgentChanges, |this, _, cx| {
+            this.reviews().clone().update(cx, |q, cx| q.keep_all(cx))
+        });
+        on!(waiting, review::UndoAllAgentChanges, |this, window, cx| this.undo_all_agent_changes(window, cx));
+    }
     on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
         this.agent_panel().update(cx, |a, cx| {
             if let Some(task) = a.selected_task().map(|t| t.id.clone()) {

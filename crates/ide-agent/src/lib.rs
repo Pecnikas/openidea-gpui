@@ -31,6 +31,7 @@ mod node_runtime;
 pub mod plugins;
 mod provider;
 pub mod registry;
+pub mod review;
 pub mod security;
 mod shell;
 pub mod skill_installer;
@@ -388,6 +389,7 @@ struct ProviderLimits {
 }
 
 struct Shared {
+    review: review::Queue,
     /// The manager's tasks, for one of them to look at the others.
     all_tasks: std::sync::OnceLock<Weak<TaskRegistry>>,
     _checkpoint_store: Option<checkpoint_retention::StoreLease>,
@@ -1505,6 +1507,7 @@ impl AgentManager {
         let providers = paths.specs_with_env(None);
         let pending = paths.env_secrets.is_some() && providers.iter().any(|p| !p.env.is_empty());
         let shared = Arc::new(Shared {
+            review: review::Queue::default(),
             all_tasks: std::sync::OnceLock::new(),
             _checkpoint_store: checkpoint_store,
             paths,
@@ -1560,7 +1563,20 @@ impl AgentManager {
         }
         let tasks = Arc::new(RwLock::new(tasks));
         let _ = shared.all_tasks.set(Arc::downgrade(&tasks));
+        shared.load_review();
         Self { shared, tasks }
+    }
+
+    /// The project's watcher saw `paths` change, or lost track of what did (`full_rescan`).
+    pub fn notify_fs_changes(&self, paths: &[PathBuf], full_rescan: bool) {
+        if full_rescan || !paths.is_empty() {
+            self.shared.review_changed(paths, full_rescan);
+        }
+    }
+
+    /// Git metadata of the project (`HEAD`, the index, refs) changed.
+    pub fn notify_vcs_changes(&self) {
+        self.shared.review_changed(&[], true);
     }
 
     /// Routes events to `sink`, replacing only the sink `subscriber` (a view of the project) had;
@@ -2735,6 +2751,10 @@ impl AgentManager {
             return task.switch_discovered_model(target, value).await;
         };
         let previous = target.current.clone();
+        let approvals = config::is_approval_option(&target) || target.id == "collaboration_mode";
+        if approvals {
+            task.sync_review_mode().await?;
+        }
         // Cursor's `session/set_config_option` (Fast, effort) can take seconds. Show the
         // choice first so the switch and slider move immediately.
         task.persist();
@@ -2781,6 +2801,9 @@ impl AgentManager {
                 Ok(reply) => reply,
                 Err(e) => {
                     restore_config_choice(&task, &target, &value, previous.as_deref(), model_choice, previous_levels);
+                    if approvals {
+                        task.sync_review_mode().await?;
+                    }
                     task.persist();
                     task.emit_task();
                     return Err(IdeError::internal(task.describe(e)));
@@ -2817,6 +2840,9 @@ impl AgentManager {
             let model = s.task.model.clone().filter(|_| model_options);
             drop(s);
             task.shared.remember(&provider, Some(&config), None, model.as_deref());
+        }
+        if approvals || fresh_reported {
+            task.sync_review_mode().await?;
         }
         task.approve_pending();
         task.persist();
@@ -3627,6 +3653,22 @@ impl AgentManager {
         let pending = task.permissions.lock().remove(&permission);
         match pending {
             Some(request) => {
+                if matches!(option.as_deref(), Some("plan-accept-edits" | "plan-default"))
+                    && self.shared.review_option()
+                {
+                    let mut next = task.state.lock().snapshot();
+                    if next.provider == "claude" {
+                        let mode =
+                            if option.as_deref() == Some("plan-accept-edits") { "acceptEdits" } else { "default" };
+                        config::set_mode(&mut next.config, mode);
+                        self.shared.runtime.spawn_blocking(move || {
+                            task.shared.review_mode(&task.id, task.shared.reviewed(&next));
+                            config::set_mode(&mut task.state.lock().task.config, mode);
+                            let _ = request.reply.send(option);
+                        });
+                        return Ok(());
+                    }
+                }
                 let _ = request.reply.send(option);
                 Ok(())
             }
@@ -4307,7 +4349,14 @@ impl AgentManager {
             let s = task.state.lock();
             (s.before.clone(), s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)))
         };
-        vcs(&self.shared, move || worktree::put_back(planned, &before, saved.as_deref())).await
+        let review = self.shared.clone();
+        vcs(&self.shared, move || {
+            let paths: Vec<_> = planned.iter().map(|p| p.path.clone()).collect();
+            let restamped = worktree::put_back(planned, &before, saved.as_deref())?;
+            review.review_rollback(&paths);
+            Ok(restamped)
+        })
+        .await
     }
 
     /// Drops the records of the turns from `turn` on and applies any restamps to `before`.
@@ -4358,6 +4407,7 @@ impl AgentManager {
             (s.before.clone(), s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)), s.touched.clone())
         };
         let cwd = at.cwd().to_path_buf();
+        let review = self.shared.clone();
         let (restamped, restored) = vcs(&self.shared, move || {
             let (changes, rev) = match view {
                 AgentChangesView::Group => (
@@ -4372,7 +4422,9 @@ impl AgentManager {
             let selected = changes.iter().filter(|c| rel_paths.as_ref().is_none_or(|p| p.contains(&c.rel_path)));
             let plan = worktree::plan_selected(at.cwd(), rev.as_deref(), selected, &before, saved.as_deref())?;
             let restored: Vec<_> = plan.iter().map(|file| file.rel.clone()).collect();
+            let paths: Vec<_> = plan.iter().map(|p| p.path.clone()).collect();
             let restamped = worktree::put_back(plan, &before, saved.as_deref())?;
+            review.review_rollback(&paths);
             Ok((restamped, restored))
         })
         .await?;
@@ -4429,7 +4481,9 @@ impl AgentManager {
                 changed.retain(|rel| rel_paths.contains(rel));
             }
             let planned = worktree::rewind(&cwd, &turn, &dir, &changed)?;
+            let paths: Vec<_> = planned.iter().map(|p| p.path.clone()).collect();
             let restamped = worktree::put_back(planned, &before, saved.as_deref())?;
+            own.shared.review_rollback(&paths);
             let restored: Vec<String> = changed.into_iter().collect();
             own.shared.release_claims(&own.id, &worktree::checkout_root(&cwd), &restored);
             Ok(restamped)
@@ -4644,11 +4698,15 @@ impl AgentManager {
         };
         self.shared.mcp_session_nonces.lock().clear();
         self.detach_sinks();
+        self.shared.review_distrust();
+        // Read before the agents stop: stopping one forgets its background commands.
+        let under_way = self.shared.review_under_way();
         for task in tasks {
             task.network_poke.notify_waiters();
             let was_live = task.kill().is_some();
             task.finish_shutdown(was_live, reason);
         }
+        self.shared.review_finish(under_way);
     }
 }
 
@@ -5095,6 +5153,7 @@ impl Task {
             (emptied, shown)
         };
         if shown {
+            self.review_background();
             self.emit_task();
         }
         emptied
@@ -5103,6 +5162,7 @@ impl Task {
     fn clear_shown_background(&self) {
         let cleared = !std::mem::take(&mut self.state.lock().task.background).is_empty();
         if cleared {
+            self.review_background();
             self.emit_task();
         }
     }
@@ -5907,6 +5967,7 @@ impl Task {
             if self.shared.shut_down_since(epoch) {
                 return;
             }
+            self.review_turn(false).await;
             self.record_turn_changes(epoch).await;
             if self.shared.shut_down_since(epoch) {
                 return;
@@ -6879,6 +6940,7 @@ impl Task {
         if self.cancel_pending.load(Ordering::Acquire) {
             return Ok("cancelled".into());
         }
+        self.review_turn(true).await;
         self.resume_running(epoch);
         if !prompt.images.is_empty() && !live.capabilities.images {
             return Err(Failure::from("This agent can't read images.".to_owned()));
@@ -8229,6 +8291,10 @@ impl Task {
             return;
         }
         if task_changed {
+            if matches!(kind, "config_option_update" | "current_mode_update") {
+                let next = self.state.lock().snapshot();
+                self.shared.review_mode(&self.id, self.shared.reviewed(&next));
+            }
             let (config, commands, model) = {
                 let s = self.state.lock();
                 (
@@ -9736,6 +9802,71 @@ fn turn_starts(entries: &[AgentEntry]) -> Vec<usize> {
         .filter(|(_, e)| matches!(e, AgentEntry::User { steered: false, .. }))
         .map(|(i, _)| i)
         .collect()
+}
+
+/// When the turn's tool calls that may write files without reporting them, and its subagents,
+/// ran: a file the turn didn't write itself (the user's save, another task's edit) is told
+/// apart by its modification time (#11694). `None` when a time is missing (tasks saved before).
+fn unreported_writes(entries: &[AgentEntry], sent_ms: Option<f64>) -> Option<worktree::WriteWindows> {
+    let now = now_ms();
+    let mut windows = Vec::new();
+    for entry in entries {
+        match entry {
+            AgentEntry::Tool { kind, diffs, started_ms, ended_ms, .. } if may_write_files(kind) && diffs.is_empty() => {
+                windows.push(((*started_ms)?, ended_ms.unwrap_or(now)));
+            }
+            AgentEntry::Subagent { started_ms, ended_ms, .. } => windows.push((*started_ms, ended_ms.unwrap_or(now))),
+            _ => {}
+        }
+    }
+    Some(worktree::WriteWindows { turn_start: sent_ms?, windows })
+}
+
+fn may_write_files(kind: &str) -> bool {
+    is_edit_tool_kind(kind) || matches!(kind, "execute" | "other")
+}
+
+/// ACP tool kinds that modify files on disk (excluding read/search/fetch tools).
+fn is_edit_tool_kind(kind: &str) -> bool {
+    matches!(kind, "edit" | "write" | "create" | "delete" | "move")
+}
+
+fn walk_turn_entries<'a>(conv: &'a Conversation, start: usize, mut visit: impl FnMut(&'a AgentEntry)) {
+    let entries = &conv.main.entries;
+    if start >= entries.len() {
+        return;
+    }
+    let turn_sent_ms = match &entries[start] {
+        AgentEntry::User { sent_ms, .. } => *sent_ms,
+        _ => None,
+    };
+    let subagents_by_id: HashMap<&str, &[AgentEntry]> = conv.subagent_entries().collect();
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut stack: Vec<&[AgentEntry]> = vec![&entries[start..]];
+    // Also include subagents started in earlier turns that were still running during this turn.
+    for entry in &entries[..start] {
+        if let AgentEntry::Subagent { id, ended_ms, .. } = entry
+            && (ended_ms.is_none() || (turn_sent_ms.is_some() && *ended_ms >= turn_sent_ms))
+        {
+            visit(entry);
+            if visited.insert(id.as_str())
+                && let Some(sub_entries) = subagents_by_id.get(id.as_str())
+            {
+                stack.push(sub_entries);
+            }
+        }
+    }
+    while let Some(slice) = stack.pop() {
+        for entry in slice {
+            visit(entry);
+            if let AgentEntry::Subagent { id, .. } = entry
+                && visited.insert(id.as_str())
+                && let Some(sub_entries) = subagents_by_id.get(id.as_str())
+            {
+                stack.push(sub_entries);
+            }
+        }
+    }
 }
 
 /// The turn running now: the last message that started one, until the turn ends.

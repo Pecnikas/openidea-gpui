@@ -335,6 +335,7 @@ pub fn fs_create_file(host: &Host, window: &str, path: PathBuf) -> IdeResult<()>
             if empty && !bom.is_empty() {
                 std::fs::write(&path, bom)?;
             }
+            p.agents.review_ide_created(&path);
             notify_vcs_of_created_file(&p, &path);
             Ok(())
         }
@@ -348,6 +349,7 @@ pub async fn fs_create_file_bytes(host: &Host, window: &str, path: PathBuf, data
     host.blocking(move || {
         ide_vfs::create_file_bytes(&path, &data)?;
         if let Some(p) = project {
+            p.agents.review_ide_created(&path);
             notify_vcs_of_created_file(&p, &path);
         }
         Ok(())
@@ -555,6 +557,7 @@ pub async fn fs_copy(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> I
     host.blocking(move || {
         ide_workspace::file_ops::copy(&from, &to)?;
         if let Some(p) = project {
+            p.agents.review_ide_created(&to);
             notify_vcs_of_created_file(&p, &to);
         }
         Ok(())
@@ -576,10 +579,13 @@ pub async fn fs_rename(host: &Host, window: &str, from: PathBuf, to: PathBuf) ->
             from: from.clone().into(),
             to: to.clone().into(),
         }]);
-        ide_workspace::file_ops::rename(&from, &to)?;
-        if let Some(p) = project {
-            super::refactor::record_moves(&p, &[(from, to)], &companions, None);
-        }
+        let Some(p) = project else { return ide_workspace::file_ops::rename(&from, &to) };
+        p.documents.while_moving(|| {
+            ide_workspace::file_ops::rename(&from, &to)?;
+            p.agents.review_move(&from, &to);
+            IdeResult::Ok(())
+        })?;
+        super::refactor::record_moves(&p, &[(from, to)], &companions, None);
         Ok(())
     })
     .await

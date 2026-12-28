@@ -44,8 +44,22 @@ fn discover(path: &Path) -> IdeResult<Option<Repo>> {
     let repo = Repo::discover(path)?;
     if let Some(repo) = &repo {
         repo.set_execution_allowed(true);
+        #[cfg(test)]
+        cli_status(repo);
     }
     Ok(repo)
+}
+
+/// Checkouts whose status a test wants read by the manager's git executable.
+#[cfg(test)]
+pub(crate) static CLI_STATUS: parking_lot::Mutex<Vec<PathBuf>> = parking_lot::Mutex::new(Vec::new());
+
+#[cfg(test)]
+fn cli_status(repo: &Repo) {
+    if CLI_STATUS.lock().iter().any(|root| root == repo.root()) {
+        repo.set_cli_status(true);
+        repo.set_execution_allowed(true);
+    }
 }
 
 /// The repositories of a project with nested ones (an own `.git` under the project root, not a
@@ -72,15 +86,15 @@ pub(crate) fn spans_repos(cwd: &Path) -> bool {
 }
 
 /// The repositories a turn's files are in, and the folder those files are named from.
-struct TurnRepos {
-    base: PathBuf,
-    repos: Vec<Repo>,
+pub(crate) struct TurnRepos {
+    pub base: PathBuf,
+    pub repos: Vec<Repo>,
     /// The project holds nested repositories: each one's `HEAD` is recorded on its own.
     nested: bool,
 }
 
 impl TurnRepos {
-    fn of(cwd: &Path) -> IdeResult<Option<Self>> {
+    pub(crate) fn of(cwd: &Path) -> IdeResult<Option<Self>> {
         if let Some((base, repos)) = nested_repos(cwd)? {
             return Ok(Some(Self { base, repos, nested: true }));
         }
@@ -88,7 +102,7 @@ impl TurnRepos {
     }
 
     /// The innermost repository holding `path`.
-    fn owner(&self, path: &Path) -> Option<&Repo> {
+    pub(crate) fn owner(&self, path: &Path) -> Option<&Repo> {
         owning_repo(&self.repos, path)
     }
 
@@ -1028,9 +1042,17 @@ pub(crate) fn accept(
 pub(crate) type Stamp = Option<(u64, u128)>;
 
 pub(crate) fn stamp(path: &Path) -> Stamp {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    let modified = meta.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_nanos();
-    Some((meta.len(), modified))
+    capture_stamp(path).unwrap_or_default()
+}
+
+fn capture_stamp(path: &Path) -> Result<Stamp, ()> {
+    let meta = match std::fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(_) => return Err(()),
+    };
+    let modified = meta.modified().map_err(|_| ())?.duration_since(UNIX_EPOCH).map_err(|_| ())?;
+    Ok(Some((meta.len(), modified.as_nanos())))
 }
 
 /// The files already changed in `cwd` against `HEAD`, stamped so later edits to them show.
@@ -1040,20 +1062,15 @@ pub(crate) fn snapshot(cwd: &Path) -> IdeResult<BTreeMap<String, Stamp>> {
 
 #[derive(Clone, Default)]
 pub(crate) struct CheckoutSnapshot {
+    /// The files whose stamp could not be read.
+    pub unknown: BTreeSet<String>,
     pub before: BTreeMap<String, Stamp>,
     pub untracked: BTreeSet<String>,
 }
 
 pub(crate) fn snapshot_with_untracked(cwd: &Path) -> IdeResult<CheckoutSnapshot> {
-    let Some(at) = snapshot_repos(cwd)? else { return Ok(CheckoutSnapshot::default()) };
+    let Some(at) = TurnRepos::of(cwd)? else { return Ok(CheckoutSnapshot::default()) };
     snapshot_files(&at)
-}
-
-fn snapshot_repos(cwd: &Path) -> IdeResult<Option<TurnRepos>> {
-    if let Some((base, repos)) = nested_repos(cwd)? {
-        return Ok(Some(TurnRepos { base, repos, nested: true }));
-    }
-    Ok(Repo::discover(cwd)?.map(|repo| TurnRepos { base: repo.root().to_path_buf(), repos: vec![repo], nested: false }))
 }
 
 fn snapshot_files(at: &TurnRepos) -> IdeResult<CheckoutSnapshot> {
@@ -1061,6 +1078,7 @@ fn snapshot_files(at: &TurnRepos) -> IdeResult<CheckoutSnapshot> {
     let roots: Vec<PathBuf> = at.repos.iter().map(|r| r.root().to_path_buf()).collect();
     let mut before = BTreeMap::new();
     let mut untracked = BTreeSet::new();
+    let mut unknown = BTreeSet::new();
     for repo in &at.repos {
         for status in repo.status()? {
             let rel = if at.nested { nested_rel(&at.base, repo, &roots, &status.path) } else { Some(status.rel_path) };
@@ -1068,7 +1086,11 @@ fn snapshot_files(at: &TurnRepos) -> IdeResult<CheckoutSnapshot> {
                 if status.staged.is_none() && status.unstaged == Some(ChangeKind::Untracked) {
                     untracked.insert(rel.clone());
                 }
-                before.insert(rel, stamp(&status.path));
+                let stamp = capture_stamp(&status.path);
+                if stamp.is_err() {
+                    unknown.insert(rel.clone());
+                }
+                before.insert(rel, stamp.unwrap_or_default());
             }
             if let Some(old) = status.renamed_from {
                 let rel =
@@ -1079,7 +1101,7 @@ fn snapshot_files(at: &TurnRepos) -> IdeResult<CheckoutSnapshot> {
             }
         }
     }
-    Ok(CheckoutSnapshot { before, untracked })
+    Ok(CheckoutSnapshot { unknown, before, untracked })
 }
 
 /// The files whose state changed between two snapshots of a checkout: edited, new, deleted,
@@ -1175,11 +1197,17 @@ fn compare_with_start(
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Entry {
     link: bool,
-    bytes: Vec<u8>,
+    pub(crate) bytes: Vec<u8>,
     /// For a link on Windows that was one to a folder (`Some(true)`) or to a file: what a copy
     /// kept of it, so the link comes back as it was. `None`: not known, as for one Git holds.
     #[cfg_attr(not(windows), allow(dead_code))]
     dir: Option<bool>,
+}
+
+impl Entry {
+    pub(crate) fn is_link(&self) -> bool {
+        self.link
+    }
 }
 
 /// Entries are the same when they hold the same, whatever kind of link a link is.
@@ -1325,7 +1353,7 @@ fn has_link_copy(copy: &Path) -> bool {
 }
 
 /// Files larger than this that were changed before the task keep no copy: they can't be rolled back.
-const SAVED_MAX: u64 = 8 * 1024 * 1024;
+pub(crate) const SAVED_MAX: u64 = 8 * 1024 * 1024;
 const COPY_PASS_MAX: u64 = 256 * 1024 * 1024;
 /// Untracked files a checkpoint keeps copies of. Thousands of small ones fit the byte budget but
 /// take minutes to copy, and the agent's first prompt waits for them.
@@ -1334,7 +1362,7 @@ const UNTRACKED_COPIES_MAX: usize = 5_000;
 /// has them in its snapshot, but their files are not worth a copy.
 const REGENERATED_DIRS: &[&str] = &["node_modules", ".gradle", ".next", ".venv", "__pycache__"];
 
-fn is_regenerated(rel: &str) -> bool {
+pub(crate) fn is_regenerated(rel: &str) -> bool {
     rel.rsplit_once('/').is_some_and(|(folder, _)| folder.split('/').any(|part| REGENERATED_DIRS.contains(&part)))
 }
 
@@ -1349,7 +1377,7 @@ fn saved_name(rel: &str) -> String {
 /// into `dir`, so rolling back the task's changes to them restores the user's own edits.
 /// Whether anything was saved.
 pub(crate) fn save_before(cwd: &Path, snapshot: &CheckoutSnapshot, dir: &Path) -> IdeResult<bool> {
-    let Some(at) = snapshot_repos(cwd)? else { return Ok(false) };
+    let Some(at) = TurnRepos::of(cwd)? else { return Ok(false) };
     Ok(!save_checkpoint_copies(&at.base, &snapshot.before, &snapshot.untracked, dir, |rel, _, _| saved_name(rel))?
         .0
         .is_empty())
@@ -1835,6 +1863,9 @@ pub(crate) fn saved_copy(dir: &Path, rel: &str) -> Option<Entry> {
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TurnStart {
+    /// An absent stamp alone cannot prove it is safe to remove a file on Undo.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub unknown: BTreeSet<String>,
     /// `HEAD` then (`None` outside a repository or before its first commit).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub head: Option<String>,
@@ -1916,9 +1947,9 @@ pub(crate) fn start_turn(cwd: &Path, dir: &Path) -> IdeResult<TurnStart> {
         at.repos[0].head()?.1
     };
     // Read status with the same repository settings as at the turn's end.
-    let CheckoutSnapshot { before, untracked } = snapshot_with_untracked(cwd)?;
+    let CheckoutSnapshot { unknown, before, untracked } = snapshot_with_untracked(cwd)?;
     let (saved, links) = save_checkpoint_copies(&at.base, &before, &untracked, dir, turn_copy_name)?;
-    Ok(TurnStart { head, heads, before, saved, links, changed: None, stamped: true })
+    Ok(TurnStart { unknown, head, heads, before, saved, links, changed: None, stamped: true })
 }
 
 /// Removes the copies in `dir` that none of `turns` uses any more.
@@ -2031,22 +2062,83 @@ pub(crate) fn changed_in_turn(cwd: &Path, start: &TurnStart) -> IdeResult<(Vec<S
 }
 
 /// The entry of `rel` as the turn `start` began (`None`: no file), its copies in `dir`.
-fn at_turn_start(at: &TurnRepos, rel: &str, start: &TurnStart, dir: &Path) -> IdeResult<Option<Entry>> {
+pub(crate) fn at_turn_start(at: &TurnRepos, rel: &str, start: &TurnStart, dir: &Path) -> IdeResult<Option<Entry>> {
+    if let Some(entry) = saved_at_turn_start(rel, start, dir)? {
+        return Ok(entry);
+    }
+    let path = at.base.join(rel);
+    match at.owner(&path).and_then(|repo| Some((repo, at.head_then(start, repo)?))) {
+        Some((repo, head)) => at_rev(repo, &path, head),
+        None => Ok(None),
+    }
+}
+
+/// Where `rel` was committed as the turn `start` began, if it was unchanged then: the
+/// repository, its `HEAD` and the file's path.
+pub(crate) fn committed_at_turn_start<'a>(
+    at: &'a TurnRepos,
+    rel: &str,
+    start: &'a TurnStart,
+) -> Option<(&'a Repo, &'a str, PathBuf)> {
+    if start.before.contains_key(rel) {
+        return None;
+    }
+    let path = at.base.join(rel);
+    let repo = at.owner(&path)?;
+    Some((repo, at.head_then(start, repo)?, path))
+}
+
+/// The entry of `rel` as the turn `start` began, when it was changed then (`Some(None)`: there
+/// was no file). `None` when it was unchanged, as committed.
+pub(crate) fn saved_at_turn_start(rel: &str, start: &TurnStart, dir: &Path) -> IdeResult<Option<Option<Entry>>> {
     match start.before.get(rel) {
-        Some(None) => Ok(None),
+        Some(None) => Ok(Some(None)),
         Some(Some(_)) => match start.saved_copy(rel, dir) {
-            Some(entry) => Ok(Some(entry)),
+            Some(entry) => Ok(Some(Some(entry))),
             None => Err(IdeError::invalid(format!(
                 "{rel} had changes when the turn started that weren't saved; roll it back in Git instead"
             ))),
         },
+        None => Ok(None),
+    }
+}
+
+/// Whether `rel` existed as the turn `start` began, without reading its content: files a
+/// summary cannot afford to diff still need the right `Added` / `Modified` kind.
+pub(crate) fn existed_at_turn_start(at: &TurnRepos, rel: &str, start: &TurnStart) -> IdeResult<bool> {
+    match start.before.get(rel) {
+        Some(stamp) => Ok(stamp.is_some()),
         None => {
             let path = at.base.join(rel);
             match at.owner(&path).and_then(|repo| Some((repo, at.head_then(start, repo)?))) {
-                Some((repo, head)) => at_rev(repo, &path, head),
-                None => Ok(None),
+                Some((repo, head)) => Ok(repo.file_mode_at(&path, Some(head)).is_ok_and(|m| m.is_some())),
+                None => Ok(false),
             }
         }
+    }
+}
+
+/// When a turn's tool calls that can write files without reporting them ran (ms since the
+/// epoch). A file last modified during the turn but outside all of them was written by someone
+/// else: the user saving it, or another task in the same checkout.
+pub(crate) struct WriteWindows {
+    pub turn_start: f64,
+    pub windows: Vec<(f64, f64)>,
+}
+
+impl WriteWindows {
+    /// Leeway around each call for the time its start and end take to be reported.
+    const SLACK_MS: f64 = 2000.0;
+
+    /// Whether a file modified at `modified_ms` was written by someone else. A time outside the
+    /// turn (a file system whose clock differs) can't be told and stays the turn's.
+    pub(crate) fn written_by_others(&self, modified_ms: f64, now: f64) -> bool {
+        modified_ms >= self.turn_start
+            && modified_ms <= now
+            && !self
+                .windows
+                .iter()
+                .any(|&(from, to)| modified_ms >= from - Self::SLACK_MS && modified_ms <= to + Self::SLACK_MS)
     }
 }
 
@@ -2189,7 +2281,7 @@ pub(crate) fn text_at_task_start(
 }
 
 /// `path` with its `.` and `..` parts resolved, without looking at the disk.
-fn normalize_lexical(path: &Path) -> PathBuf {
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
