@@ -271,6 +271,7 @@ pub mod settingsync;
 pub mod signals;
 pub mod smartkeys;
 pub mod snippet;
+pub mod spock;
 pub mod startup;
 pub mod statusbar;
 pub mod strclip;
