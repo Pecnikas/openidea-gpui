@@ -501,7 +501,17 @@ impl Render for Overlay {
         };
         let stack = {
             let cards: Vec<_> = self.balloons().into_iter().map(|e| card(e, cx)).collect();
-            div().absolute().right(px(78.)).bottom(px(46.)).flex().flex_col().items_end().gap_2().children(cards)
+            let clear =
+                crate::settings::buttons_top(cx).map_or(px(0.), |top| window.viewport_size().height - top + px(8.));
+            div()
+                .absolute()
+                .right(px(78.))
+                .bottom(px(46.).max(clear))
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_2()
+                .children(cards)
         };
         let log = self.log_open.then(|| {
             let rows = self.log.iter().rev().map(|e| {

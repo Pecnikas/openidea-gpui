@@ -400,3 +400,30 @@ fn typing_on_the_rows_of_a_table_finds_a_row(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("rows-search-vcs.issueNavigation").is_none());
     assert!(rig.cx.update(|_, cx| settings::dialog_view(cx)).is_some(), "Escape ends the search, not the dialog");
 }
+
+/// Balloons are drawn above the dialog, for the actions of its pages; in a small window they would cover its buttons.
+#[gpui_kit::test]
+fn balloons_leave_the_buttons_of_settings_free(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    overlay.update(&mut rig.cx, |o, cx| {
+        for i in 0..3 {
+            o.notify(ide_gpui::prompt::Level::Error, format!("Failure {i}"), cx);
+        }
+    });
+    rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(700.)));
+    open_with_keys(&mut rig);
+    for _ in 0..2 {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    }
+    let cancel = rig.cx.debug_bounds("settings-cancel").expect("Cancel");
+    for id in overlay.read_with(&rig.cx, |o, _| o.balloons().iter().map(|e| e.id).collect::<Vec<_>>()) {
+        let name: &'static str = Box::leak(format!("balloon-{id}").into_boxed_str());
+        let balloon = rig.cx.debug_bounds(name).expect("a balloon");
+        assert!(balloon.bottom() < cancel.top(), "{balloon:?} is above {cancel:?}");
+    }
+    rig.cx.simulate_click(cancel.center(), Default::default());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.update(|_, cx| settings::dialog_view(cx)).is_none(), "Cancel closed the dialog");
+}
