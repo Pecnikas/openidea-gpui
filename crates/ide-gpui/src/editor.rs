@@ -269,8 +269,9 @@ pub struct DocView {
     pub pomdup: crate::pomdup::Check,
     pub pommodel: crate::pommodel::Check,
     pub javainspect: crate::javainspect::Check,
-    pub textinspect: crate::textinspect::Check,
+    pub configinspect: crate::configinspect::Check,
     pub cucumber: crate::cucumber::Check,
+    pub text_inspections: crate::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
@@ -492,7 +493,7 @@ impl DocView {
                 Hints::install(provider, hints.answer(), state);
                 crate::pomdup::Fix::install(weak.clone(), &info.path, state);
                 if language == "properties" {
-                    let fix = crate::textinspect::Fix { view: weak.clone() };
+                    let fix = crate::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
@@ -540,7 +541,7 @@ impl DocView {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if let Some(producer) = crate::textinspect::producer(&language) {
+        if let Some(producer) = crate::configinspect::producer(&language) {
             crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
         }
         if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
@@ -652,6 +653,9 @@ impl DocView {
         }
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
+        }
+        if provider.is_some() && !info.read_only {
+            crate::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
         }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
@@ -831,8 +835,9 @@ impl DocView {
             pomdup: Default::default(),
             pommodel: Default::default(),
             javainspect: Default::default(),
-            textinspect: Default::default(),
+            configinspect: Default::default(),
             cucumber: Default::default(),
+            text_inspections: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
@@ -927,8 +932,9 @@ impl DocView {
         crate::mdproblems::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
         crate::javainspect::schedule(&mut this, true, cx);
-        crate::textinspect::schedule(&mut this, true, cx);
+        crate::configinspect::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
+        crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -1316,57 +1322,98 @@ impl DocView {
         self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
     }
 
+    /// Lists the usages in the Search window; those a server finds early are shown while it searches on.
     pub(crate) fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else { return };
         let intel = self.intel.clone();
         let word = self.word(cx);
-        let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
+        let state = self.state.read(cx);
+        let (len, pos) = (state.text().len(), lsp::pos_at(state.text(), state.cursor()));
+        let origin = (self.path.clone(), pos);
         let python = self.language == "python";
         let options = crate::usagesettings::options(&self.backend);
         let (asked, text) = (self.path.clone(), word.clone());
-        self.ask(
-            move |host, w, id, doc, pos| async move {
-                let mut found = match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, false).await?,
-                    false => hints::references(&host, &w, id, doc, pos, false).await?,
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let task = provider.ask(&provider.usages, len, cx, move |host, w, id, doc| async move {
+            // Whether the only usage is gone to shows once all are found.
+            let partial = move |found| {
+                if !options.skip_single {
+                    tx.unbounded_send((id, found)).ok();
+                }
+            };
+            let mut found = match python {
+                true => crate::python::references(&host, &w, id, doc, pos, false, partial).await?,
+                false => hints::references_so_far(&host, &w, id, doc, pos, false, partial).await?,
+            };
+            if options.text_occurrences && !text.is_empty() {
+                found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+            }
+            // One hidden by the filters may be left: what the window would show decides.
+            let mut listed = Vec::new();
+            if options.skip_single {
+                let project = host.project(&w)?;
+                let class = |l: &ide_core::Location| {
+                    found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
                 };
-                if options.text_occurrences && !text.is_empty() {
-                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+                let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
+                listed = crate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+            }
+            Ok((found, listed))
+        });
+        let title = format!("References to {word}");
+        let list = move |found: &ide_lsp::types::References| lsp::UsageList {
+            title: title.clone(),
+            places: found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect(),
+            origin: origin.clone(),
+            access: found
+                .locations
+                .iter()
+                .map(|l| found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone()))
+                .collect(),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let mut shown = None;
+            while let Some((request, mut found)) = rx.next().await {
+                while let Ok((_, newer)) = rx.try_recv() {
+                    found = newer;
                 }
-                // One hidden by the filters may be left: what the window would show decides.
-                let mut listed = Vec::new();
-                if options.skip_single {
-                    let project = host.project(&w)?;
-                    let class = |l: &ide_core::Location| {
-                        found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
-                    };
-                    let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
-                    listed = crate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                if !found.locations.is_empty() {
+                    let first = shown.replace(request).is_none();
+                    intel.update(cx, |i, cx| i.some_references(request, first, list(&found), cx));
                 }
-                Ok((found, listed))
-            },
-            move |this, (found, listed), window, cx| {
-                if found.locations.is_empty() {
-                    return this.say(Level::Info, format!("No references to {word}"), cx);
+            }
+            let result = task.await;
+            if let Some(request) = shown {
+                let all = result.as_ref().ok().map(|(found, _)| list(found));
+                intel.update(cx, |_, cx| cx.emit(IntelEvent::ReferencesDone(request, all)));
+            }
+            this.update_in(cx, |this, window, cx| match result {
+                Ok((found, _)) if found.locations.is_empty() => {
+                    this.say(Level::Info, format!("No references to {word}"), cx);
                 }
-                if options.skip_single
-                    && let Some(ws) = crate::workspace::Workspace::of_window(window, cx)
-                    && let Some((path, at)) = ws.read(cx).search_panel().read(cx).single(&listed)
-                {
-                    return intel.update(cx, |i, cx| i.open(path, Some(at), cx));
+                Ok((found, listed)) if shown.is_none() => {
+                    if options.skip_single
+                        && let Some(ws) = crate::workspace::Workspace::of_window(window, cx)
+                        && let Some((path, at)) = ws.read(cx).search_panel().read(cx).single(&listed)
+                    {
+                        return intel.update(cx, |i, cx| i.open(path, Some(at), cx));
+                    }
+                    let lsp::UsageList { title, places, origin, access } = list(&found);
+                    intel.update(cx, |i, cx| i.references_classified(title, places, Some(origin), access, cx));
                 }
-                let locations = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect();
-                let access = found
-                    .locations
-                    .iter()
-                    .map(|l| found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone()))
-                    .collect();
-                intel.update(cx, |i, cx| {
-                    i.references_classified(format!("References to {word}"), locations, Some(origin), access, cx)
-                });
-            },
-            window,
-            cx,
-        );
+                Ok(_) => {}
+                Err(e) => {
+                    let error = hints::failure(e.as_ref());
+                    // Cancel in the Search window, or a newer Find Usages.
+                    if shown.is_none() || error.kind != ide_core::error::ErrorKind::Cancelled {
+                        this.say(Level::Error, error.message, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Download Sources / Choose Sources of a library class: asks the host for the sources and opens them in its place.
@@ -1589,7 +1636,7 @@ impl DocView {
         self.ask(
             move |host, w, id, doc, pos| async move {
                 let mut found = match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, true).await?,
+                    true => crate::python::references(&host, &w, id, doc, pos, true, |_| {}).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
                 if text_occurrences && !text.is_empty() {
@@ -2808,9 +2855,10 @@ impl DocView {
         crate::editorconfig::schedule(self, false, cx);
         crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
-        crate::textinspect::schedule(self, false, cx);
+        crate::configinspect::schedule(self, false, cx);
         crate::javainspect::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
+        crate::textinspect::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3866,8 +3914,9 @@ impl DocView {
         crate::pydantic::on_event(self, event, cx);
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
-        crate::textinspect::on_event(self, event, cx);
+        crate::configinspect::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
+        crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")

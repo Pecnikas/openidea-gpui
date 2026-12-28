@@ -5,7 +5,8 @@
 //! optional); `//` means "any depth" (`src//*` = `src/**/*`), a trailing `/`
 //! means everything below. Globs without a `/` match the file name, others the
 //! project-relative path, like [`crate::FileMask`]. Terms combine with `!`,
-//! `&&`, `||` (in that precedence) and parentheses.
+//! `&&`, `||` (in that precedence) and parentheses; a backslash escapes the next character, including `)`,
+//! `&&` and `||` in a glob.
 //!
 //! `src:com.acme..*` and `test:com.acme..*` match the package and name of a file in a source or test
 //! root, with `.` for `/`; `$Name` stands for the scope of that name. Both need a [`ScopeContext`].
@@ -174,7 +175,7 @@ impl Parser<'_> {
             self.pos += 1 + end;
             return Ok(Node::Scope(name));
         }
-        let end = ["&&", "||", ")"].iter().filter_map(|t| rest.find(t)).min().unwrap_or(rest.len());
+        let end = term_end(rest);
         let raw = rest[..end].trim();
         if raw.is_empty() {
             return Err(self.error("Expected a file pattern"));
@@ -195,6 +196,19 @@ impl Parser<'_> {
         self.pos += end;
         Ok(node)
     }
+}
+
+/// Where the first operator (`&&`, `||`, `)`) in `s` without a backslash in front is.
+fn term_end(s: &str) -> usize {
+    let mut chars = s.char_indices();
+    while let Some((i, c)) = chars.next() {
+        if c == '\\' {
+            chars.next();
+        } else if c == ')' || s[i..].starts_with("&&") || s[i..].starts_with("||") {
+            return i;
+        }
+    }
+    s.len()
 }
 
 /// `file:x`, `file[module]:x` → `x`.
@@ -303,6 +317,33 @@ mod tests {
         assert!(!p("$Tests||file:b").matches_in(Some("a"), &file));
         assert!(p("$Other && !file:*.md").matches_in(None, &file));
         assert!(!p("!$Tests").matches_in(None, &file), "outside the project a term has to match");
+    }
+
+    #[test]
+    fn backslash_escapes_operators() {
+        let s = p(r"file:foo \(1\).ts && !file:*test*");
+        assert!(s.matches("foo (1).ts"));
+        assert!(s.matches("src/foo (1).ts"));
+        assert!(!s.matches("foo 1.ts"));
+        let s = p(r"file:src//foo \(old\)//*.ts");
+        assert!(s.matches("src/x/foo (old)/a.ts"));
+        let s = p(r"file:foo\&\&bar\|baz.ts");
+        assert!(s.matches("foo&&bar|baz.ts"));
+        assert!(!s.matches("foo&bar|baz.ts"));
+    }
+
+    #[test]
+    fn mask_scope_pattern_syntax() {
+        let s = p("file:*.[tT][sS] && !(file:[bB].[tT][sS])");
+        assert!(s.matches("a.ts"));
+        assert!(s.matches("dir/A.TS"));
+        assert!(!s.matches("b.ts"));
+        assert!(!s.matches("dir/B.TS"));
+        assert!(!s.matches("a.py"));
+        let s = p("(file:src/app//*) && (file:*.[tT][sS])");
+        assert!(s.matches("src/app/a.ts"));
+        assert!(!s.matches("src/app/a.py"));
+        assert!(!s.matches("src/other/a.ts"));
     }
 
     #[test]

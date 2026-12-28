@@ -17,7 +17,10 @@ pub(crate) fn find(ask: &Ask, out: &mut Vec<super::Intention>) {
     let found = match ask.lang {
         "php" => super::php_rewrites::rewrites(tree, text, at, ask.style),
         "go" => super::go_tags::rewrites(tree, text, at),
-        "ruby" => super::ruby_conditions::rewrite_at(tree, text, at).into_iter().collect(),
+        "ruby" => super::ruby_blocks::rewrite_at(tree, text, at)
+            .or_else(|| super::ruby_conditions::rewrite_at(tree, text, at))
+            .into_iter()
+            .collect(),
         _ => Vec::new(),
     };
     out.extend(found.into_iter().map(Into::into));

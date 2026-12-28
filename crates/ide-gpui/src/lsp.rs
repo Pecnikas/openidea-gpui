@@ -14,6 +14,7 @@ use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{DocId, IdeEvent, Location, Pos, RequestId, Severity};
 use ide_host::Host;
+use ide_language::InheritDoc;
 use ide_lsp::types::{CompletionItem, GotoKind, Hover};
 use regex::Regex;
 use std::cell::{Cell, RefCell};
@@ -94,6 +95,8 @@ pub fn is_c_family(path: &Path) -> bool {
                 | "ipp"
                 | "inl"
                 | "tpp"
+                | "cu"
+                | "cuh"
                 | "m"
                 | "mm"
         )
@@ -334,6 +337,8 @@ pub struct Provider {
     pub help: Slot,
     definition: Slot,
     pub action: Slot,
+    /// Find Usages: it goes on while the user looks at the first ones and asks for other things.
+    pub usages: Slot,
     /// Formatting as the user types `;` or `}`: its own slot, so a newer keystroke is the only thing that replaces it.
     pub typing: Slot,
     definitions: Rc<RefCell<Vec<Location>>>,
@@ -509,6 +514,7 @@ impl Provider {
             help: Slot::default(),
             definition: Slot::default(),
             action: Slot::default(),
+            usages: Slot::default(),
             typing: Slot::default(),
             definitions: Rc::default(),
             note: Rc::default(),
@@ -1422,6 +1428,13 @@ impl CompletionProvider for Provider {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
             })
         });
+        // Phoxite leaves out the keywords that go on with a `switch`, a `try` or an expression.
+        let keywords = self
+            .view
+            .upgrade()
+            .filter(|v| !only_templates && v.read(cx).language == "php")
+            .map(|_| (self.backend.host.syntax(), text.to_string()))
+            .map(|(syntax, text)| cx.background_spawn(async move { syntax.php_continuing_keywords(&text, offset) }));
         let sass = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
             let language = &v.read(cx).language;
             matches!(language.as_str(), "scss" | "vue" | "svelte")
@@ -1491,10 +1504,15 @@ impl CompletionProvider for Provider {
                 Some((from, task)) => (from, task.await.unwrap_or_default()),
                 None => (offset, Vec::new()),
             };
+            let keywords = match keywords {
+                Some(task) => task.await,
+                None => Vec::new(),
+            };
             let mut list = match asked {
                 Ok(list) => list,
                 Err(e)
                     if rows.is_empty()
+                        && keywords.is_empty()
                         && fixtures.is_empty()
                         && sass.is_empty()
                         && own_rows.is_none()
@@ -1511,6 +1529,14 @@ impl CompletionProvider for Provider {
             list.items
                 .retain(|i| i.kind != Some(ide_lsp::types::CompletionKind::Snippet) || !own.contains(i.label.as_str()));
             without_duplicates(&mut list.items);
+            let is_keyword = |i: &CompletionItem| i.kind == Some(ide_lsp::types::CompletionKind::Keyword);
+            for keyword in keywords {
+                if !list.items.iter().any(|i| is_keyword(i) && i.label == keyword) {
+                    let item = named_item(keyword, "", &text, offset);
+                    let kind = Some(ide_lsp::types::CompletionKind::Keyword);
+                    list.items.push(CompletionItem { kind, ..item });
+                }
+            }
             let word = word_start(&text, offset);
             let typed = if own_order { String::new() } else { text.slice(word..offset).to_string() };
             // An item replacing more than the word (`kotlinx-coroutines-c` in a coordinate) is matched on all of it.
@@ -2007,6 +2033,12 @@ impl Provider {
 
     /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
     /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
+    /// PHPDoc's `{@inheritDoc}` at `offset`.
+    fn inherit_doc(&self, text: &Rope, offset: usize, cx: &App) -> Option<InheritDoc> {
+        let php = self.view.upgrade().is_some_and(|v| v.read(cx).language == "php");
+        php.then(|| self.backend.host.syntax().php_inherit_doc(&text.to_string(), offset)).flatten()
+    }
+
     fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Vec<Location>, Range<usize>)> {
         let source = text.to_string();
         let routes = crate::rails::is_routes(path).is_some();
@@ -2046,15 +2078,25 @@ impl DefinitionProvider for Provider {
         if let Some(view) = self.view.upgrade()
             && let path = view.read(cx).path.clone()
             && let cucumber = crate::cucumber::may_navigate(&path, text)
-            && (cucumber || path.extension().is_some_and(|e| e == "rb"))
+            && let inherited = self.inherit_doc(text, offset, cx)
+            && (cucumber || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
             let version = view.read(cx).sync_version();
             let index = view.read(cx).intel.read(cx).cucumber.clone();
             let (view, text) = (self.view.clone(), text.clone());
-            let (file, source) = (path.clone(), text.clone());
+            let (file, source, doc) = (path.clone(), text.clone(), self.doc);
             let lookup = self.backend.call(cx, move |host, w| async move {
-                Ok(if cucumber {
+                Ok(if let Some(InheritDoc { tag, member }) = inherited {
+                    let found = match member {
+                        Some((owner, method)) => {
+                            let owner = pos_at(&source, owner);
+                            crate::hints::inherited_doc(&host, &w, doc, owner, method).await.unwrap_or_default()
+                        }
+                        None => Vec::new(),
+                    };
+                    Some((found, tag))
+                } else if cucumber {
                     crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
                 } else {
                     let look = tokio::task::spawn_blocking(move || Self::rails_definition(&file, &source, offset));
@@ -2346,6 +2388,15 @@ impl Provider {
     }
 }
 
+/// Usages for the Search window, as in [`IntelEvent::References`].
+#[derive(Clone)]
+pub struct UsageList {
+    pub title: String,
+    pub places: Vec<(PathBuf, ide_core::Range)>,
+    pub origin: (PathBuf, Pos),
+    pub access: Vec<Option<ide_lsp::types::ReferenceAccess>>,
+}
+
 pub enum IntelEvent {
     /// The project\'s Cucumber steps or step definitions changed.
     Cucumber,
@@ -2373,6 +2424,10 @@ pub enum IntelEvent {
     Edited(PathBuf, ide_core::TextEdit),
     /// A reload or a refactoring replaced the text of an open file: its path, the old text and the new one.
     Replaced(PathBuf, Rc<(String, String)>),
+    /// A longer list of the usages the request is still searching for.
+    MoreReferences(RequestId, UsageList),
+    /// The search for usages is over: all of them, or `None` when it failed or was cancelled.
+    ReferencesDone(RequestId, Option<UsageList>),
     /// Asks the editor of the file to list the usages at the place again.
     Usages(PathBuf, Pos),
     /// Opens the file at the place and lists its code actions, as alt-enter does.
@@ -2658,6 +2713,15 @@ impl Intel {
     ) {
         cx.emit(IntelEvent::References(title, locations, origin, access));
         cx.emit(IntelEvent::Show(ToolId::Search));
+    }
+
+    /// The usages found so far by `request`, whose first ones open the Search window.
+    pub fn some_references(&mut self, request: RequestId, first: bool, found: UsageList, cx: &mut Context<Self>) {
+        if first {
+            let UsageList { title, places, origin, access } = found.clone();
+            self.references_classified(title, places, Some(origin), access, cx);
+        }
+        cx.emit(IntelEvent::MoreReferences(request, found));
     }
 
     pub fn pick_items(&mut self, title: &str, items: Vec<crate::quick::Item>, cx: &mut Context<Self>) {

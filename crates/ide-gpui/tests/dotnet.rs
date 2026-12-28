@@ -533,3 +533,75 @@ fn the_solution_pane_shows_folders_projects_and_their_files(cx: &mut TestAppCont
     assert!(!tree.read_with(&rig.cx, |t, _| t.is_solution_pane()));
     assert!(tree.read_with(&rig.cx, |t, _| t.visible()).contains(&"README.md".to_owned()));
 }
+
+/// New Solution Folder, Rename and Remove change the solution file and the Solution pane, never what is in the folder.
+#[gpui_kit::test]
+fn solution_folders_are_added_renamed_and_removed(cx: &mut TestAppContext) {
+    use ide_gpui::tree::cmd;
+    const SOLUTION: &[u8] = b"<Solution>\r\n  <Folder Name=\"/libs/\">\r\n    <Project Path=\"App/App.csproj\" />\r\n  </Folder>\r\n</Solution>\r\n";
+    let project = b"<Project Sdk=\"Microsoft.NET.Sdk\" />";
+    let mut rig = rig_with(cx, &[("All.slnx", SOLUTION), ("App/App.csproj", project)]);
+    rig.trust();
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let t = tree.clone();
+    rig.until("the pane", |cx| {
+        t.update(cx, |t, cx| t.choose_solution_pane(cx));
+        t.read_with(cx, |t, _| t.visible() == ["All", "libs"])
+    });
+    let menu = |rig: &mut Rig, row: &str, command: usize| {
+        let index = tree.read_with(&rig.cx, |t, _| t.visible()).iter().position(|n| n == row).unwrap();
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let at = rig.cx.debug_bounds(format!("tree-row-{index}").leak()).unwrap().center();
+        rig.cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
+        rig.cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+        rig.cx.run_until_parked();
+        click(rig, format!("tree-menu-{command}").leak());
+    };
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let asked = |rig: &mut Rig, title: &str| {
+        let o = overlay.clone();
+        rig.until(title, |cx| o.read_with(cx, |o, _| o.title() == Some(title)));
+    };
+    let file = rig.project().join("All.slnx");
+    let owned = |rows: &[&str]| rows.iter().map(|r| (*r).to_owned()).collect::<Vec<_>>();
+    let shown = |rig: &mut Rig, rows: &[&str], text: &str| {
+        let (t, file) = (tree.clone(), file.clone());
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let now = |cx: &mut gpui_kit::VisualTestContext| {
+            (t.read_with(cx, |t, _| t.visible()), std::fs::read_to_string(&file).unwrap())
+        };
+        rig.until(&format!("{rows:?}"), |cx| now(cx) == (owned(rows), text.into()) || std::time::Instant::now() > end);
+        assert_eq!(now(&mut rig.cx), (owned(rows), text.into()));
+    };
+
+    menu(&mut rig, "All", cmd::NEW_SOLUTION_FOLDER);
+    asked(&mut rig, "New Solution Folder");
+    rig.cx.simulate_input("LIBS");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    asked(&mut rig, "New Solution Folder");
+    rig.cx.simulate_keystrokes("end backspace backspace backspace backspace");
+    rig.cx.simulate_input("tests");
+    rig.cx.simulate_keystrokes("enter");
+    let libs = "<Folder Name=\"/libs/\">\r\n    <Project Path=\"App/App.csproj\" />\r\n  </Folder>";
+    let tests = "<Folder Name=\"/tests/\" />";
+    shown(&mut rig, &["All", "libs", "tests"], &format!("<Solution>\r\n  {libs}\r\n  {tests}\r\n</Solution>\r\n"));
+
+    menu(&mut rig, "tests", cmd::REMOVE_SOLUTION_FOLDER);
+    shown(&mut rig, &["All", "libs"], &format!("<Solution>\r\n  {libs}\r\n</Solution>\r\n"));
+
+    menu(&mut rig, "libs", cmd::RENAME_SOLUTION_FOLDER);
+    asked(&mut rig, "Rename Solution Folder");
+    rig.cx.simulate_keystrokes("end");
+    rig.cx.simulate_input("2");
+    rig.cx.simulate_keystrokes("enter");
+    let renamed = libs.replace("libs", "libs2");
+    shown(&mut rig, &["All", "libs2"], &format!("<Solution>\r\n  {renamed}\r\n</Solution>\r\n"));
+
+    menu(&mut rig, "libs2", cmd::REMOVE_SOLUTION_FOLDER);
+    asked(&mut rig, "Remove Solution Folder");
+    overlay.update_in(&mut rig.cx, |o, window, cx| o.choose("Remove", window, cx));
+    let left = "<Solution>\r\n  <Project Path=\"App/App.csproj\" />\r\n</Solution>\r\n";
+    shown(&mut rig, &["All", "App"], left);
+}

@@ -16,6 +16,7 @@ mod go_tags;
 mod grammars;
 mod highlight;
 mod inheritance;
+mod inspections;
 mod intentions;
 mod java_embedded;
 mod java_inspect;
@@ -31,8 +32,11 @@ pub(crate) mod lines;
 mod literals;
 pub mod markup;
 mod outline;
+mod php_actions;
 mod php_align;
 mod php_generate;
+mod php_inherit_doc;
+mod php_keywords;
 mod php_quotes;
 mod php_rewrites;
 #[cfg(test)]
@@ -53,10 +57,14 @@ mod python_top_imports;
 mod rearrange;
 mod rewrites;
 mod rst;
+mod ruby_blocks;
+#[cfg(test)]
+mod ruby_blocks_tests;
 mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
 mod ruby_interpolation;
+mod rust_generate;
 mod script_tests;
 mod selection;
 mod sfc;
@@ -83,6 +91,7 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
+pub use inspections::{Finding, Rule as InspectionRule, findings_at};
 pub use intentions::{Change, Intention, IntentionStyle, moved, tables as markdown_table};
 pub use java_inspect::{JavaCheck, JavaCheckOptions, JavaFinding, JavaFix};
 pub use java_recursion::JavaRecursion;
@@ -108,6 +117,7 @@ pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
 pub use php_align::PhpAlignment;
 pub use php_generate::{PhpClass, PhpGenerator, PhpProperty};
+pub use php_inherit_doc::InheritDoc;
 pub use property_keys::PropertyKey;
 pub use python_docs::{PythonImport, python_doc_url, python_import_of};
 pub use python_docstring::{DocstringStyle, python_docstring};
@@ -120,6 +130,7 @@ pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;

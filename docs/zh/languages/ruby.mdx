@@ -34,6 +34,10 @@ ERB 文件（`.erb`、`.html.erb` 等）只有语法高亮，没有语言服务�
 
 两种安装都需要 `PATH` 上有 `gem`。即使 Ruby 的 gem `bin` 目录不在 `PATH` 上（例如 Homebrew 的 Ruby），IDE 也能找到 gem 的可执行文件。
 
+### 代码块定界符
+
+光标位于代码块的 `{`、`}`、`do`、`end` 或参数上时，按 `⌥⏎` / `Alt+Enter` 可换用另一种写法：**将“\{ \}”替换为“do end”** 把 `items.each { |i| p i }` 变为 `items.each do |i| p i end`，**将“do end”替换为“\{ \}”** 则相反。换行保持不变。如果代码块会因此归属另一个方法（例如 `puts items.map { |i| i * 2 }` 或 `it "works" do … end`），或者 `do` 代码块自带 `rescue` 或 `ensure`，则不提供此操作。
+
 ## 运行与测试
 
 项目根目录有 `Gemfile`、`Rakefile`、`.ruby-version`、`config.ru` 或 `.gemspec` 时，会自动检测：

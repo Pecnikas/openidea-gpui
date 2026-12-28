@@ -979,6 +979,9 @@ impl Workspace {
                 TreeEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                 TreeEvent::InstallDependencies(path) => crate::installdeps::start(this, Some(path.clone()), cx),
                 TreeEvent::AddDotnetProject(place) => this.add_dotnet_project(place.clone(), window, cx),
+                TreeEvent::SolutionFolder(operation, place) => {
+                    crate::solutionfolders::run(this, *operation, place.clone(), window, cx)
+                }
                 TreeEvent::Dotnet(command, path) => {
                     crate::dotnetcmds::run(this, *command, Some(path.clone()), window, cx)
                 }

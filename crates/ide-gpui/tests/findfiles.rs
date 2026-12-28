@@ -627,3 +627,63 @@ fn the_settings_of_find_usages_decide_what_is_listed(cx: &mut TestAppContext) {
     rig.until("the only usage", move |cx| s.read_with(cx, |s, _| s.cursor() == 0));
     assert_eq!(main.read_with(&rig.cx, |p, _| p.listed_hits().len()), 2, "the list before stays");
 }
+
+#[gpui_kit::test]
+fn usages_are_listed_while_the_server_searches_on(cx: &mut TestAppContext) {
+    let (mut rig, log) = common::rig_fake(cx, &[("a.fk", b"use(x) //stream\nx = 1\nx = 2\nx = 3\n")]);
+    let write = |name: &str| std::fs::write(format!("{}.{name}", log.display()), "").unwrap();
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
+    rig.cx.update(|window, cx| {
+        focus.focus(window, cx);
+        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+    });
+    let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    let lines = |cx: &gpui_kit::VisualTestContext| -> Vec<u32> {
+        main.read_with(cx, |p, _| p.listed_hits().iter().map(|h| h.1).collect())
+    };
+    rig.until("the first usage", |cx| lines(cx) == [2]);
+    assert!(main.read_with(&rig.cx, |p, _| p.is_running() && p.status().contains("searching")));
+    write("refs_more");
+    rig.until("the second usage", |cx| lines(cx) == [1, 2]);
+    // The selection stays on the usage it was on, though another one is listed above it now.
+    assert_eq!(main.read_with(&rig.cx, |p, _| p.selected_place().map(|(_, pos)| pos.line)), Some(2));
+    assert_eq!(main.read_with(&rig.cx, |p, _| p.tab_count()), 0);
+    write("refs_done");
+    rig.until("all usages", |cx| lines(cx) == [1, 2, 3]);
+    let p = main.clone();
+    rig.until("the end of the search", |cx| !p.read_with(cx, |p, _| p.is_running()));
+}
+
+#[gpui_kit::test]
+fn cancel_ends_a_search_for_usages_and_keeps_those_listed(cx: &mut TestAppContext) {
+    let (mut rig, log) = common::rig_fake(cx, &[("a.fk", b"use(x) //stream\nx = 1\nx = 2\nx = 3\n")]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
+    rig.cx.update(|window, cx| {
+        focus.focus(window, cx);
+        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+    });
+    let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    let p = main.clone();
+    rig.until("the first usage", |cx| p.read_with(cx, |p, _| p.listed_hits().len() == 1));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let cancel = rig.cx.debug_bounds("cancel-usages").expect("the Cancel button").center();
+    rig.cx.simulate_click(cancel, gpui_kit::Modifiers::none());
+    for name in ["refs_more", "refs_done"] {
+        std::fs::write(format!("{}.{name}", log.display()), "").unwrap();
+    }
+    let p = main.clone();
+    rig.until("the end of the search", |cx| !p.read_with(cx, |p, _| p.is_running()));
+    rig.cx.run_until_parked();
+    assert_eq!(main.read_with(&rig.cx, |p, _| p.listed_hits().len()), 1);
+}

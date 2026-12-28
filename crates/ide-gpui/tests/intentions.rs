@@ -116,3 +116,63 @@ fn alt_enter_on_a_regular_expression_offers_the_check(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state), "x = /ab/g;\n", "the dialog has the focus");
 }
+
+/// The messages of the problems in the open file once they are `expected`.
+fn marked(rig: &mut Rig, expected: &[&str]) {
+    let ws = rig.ws.clone();
+    let messages = |cx: &gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, cx| {
+            let path = w.active_editor(cx).unwrap().read(cx).path.clone();
+            w.intel().read(cx).diagnostics_for(&path).iter().map(|d| d.message.clone()).collect::<Vec<_>>()
+        })
+    };
+    rig.until("the problems", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(400));
+        messages(cx) == expected
+    });
+}
+
+#[gpui_kit::test]
+fn a_php_problem_is_marked_and_fixed(cx: &mut TestAppContext) {
+    let (mut rig, state) = open(cx, "a.php", "<?php\narray_|push($a, $b);\n");
+    marked(&mut rig, &["Only one element in 'array_push'"]);
+    run(&mut rig, &state, "Replace with array append");
+    assert_eq!(text(&rig, &state), "<?php\n$a[] = $b;\n");
+    marked(&mut rig, &[]);
+}
+
+#[gpui_kit::test]
+fn an_html_problem_is_marked_and_fixed(cx: &mut TestAppContext) {
+    let (mut rig, state) = open(cx, "a.html", "<p><im|g src=\"a.png\"></p>\n");
+    marked(&mut rig, &["Missing required 'alt' attribute"]);
+    run(&mut rig, &state, "Insert required attribute 'alt'");
+    assert_eq!(text(&rig, &state), "<p><img src=\"a.png\" alt=\"\"></p>\n");
+    marked(&mut rig, &[]);
+}
+
+#[gpui_kit::test]
+fn an_alias_of_what_it_is_in_is_marked(cx: &mut TestAppContext) {
+    let (mut rig, _state) = open(cx, "a.yaml", "a: &a|\n  b: *a\n");
+    marked(&mut rig, &["Alias can't be recursive"]);
+}
+
+/// Without a mark the fix is still a context action; a level in the profile marks the code.
+#[gpui_kit::test]
+fn a_silent_inspection_offers_its_fix_and_a_level_marks_it(cx: &mut TestAppContext) {
+    let (mut rig, state) = open(cx, "a.ts", "const a = { b|: b };\n");
+    marked(&mut rig, &[]);
+    run(&mut rig, &state, "Replace with shorthand property");
+    assert_eq!(text(&rig, &state), "const a = { b };\n");
+    run(&mut rig, &state, "Expand shorthand property");
+    assert_eq!(text(&rig, &state), "const a = { b: b };\n");
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.cx.update(|_, cx| {
+        let set = backend.call(cx, |host, w| async move {
+            let on = r#"{"builtin:js-shorthand-object-property":{"severity":"warning"}}"#;
+            let global = ide_workspace::SettingsScope::Global;
+            ide_host::ops::project::settings_set(&host, &w, global, "inspections.default".into(), on.into()).map(drop)
+        });
+        set.detach()
+    });
+    marked(&mut rig, &["Property can be replaced with shorthand"]);
+}

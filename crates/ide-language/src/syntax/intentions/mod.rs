@@ -10,7 +10,7 @@ use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 mod elements;
-mod javascript;
+pub(super) mod javascript;
 mod json;
 mod jsx;
 mod markdown;
@@ -19,6 +19,7 @@ mod properties;
 mod python;
 pub mod tables;
 mod tags;
+mod yaml;
 
 /// Longer texts get no context actions: they are looked for after each move of the caret.
 const MAX_TEXT: usize = 1_000_000;
@@ -176,6 +177,7 @@ fn finders(lang: &str) -> &'static [Finder] {
         "php" | "go" | "ruby" => &[super::rewrites::find],
         "html" | "vue" | "svelte" => &[javascript::find, tags::find, elements::find],
         "xml" | "axaml" | "uxml" | "astro" => &[tags::find, elements::find],
+        "yaml" => &[yaml::find],
         _ => &[],
     }
 }
