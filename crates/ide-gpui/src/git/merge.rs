@@ -8,6 +8,7 @@ use crate::actions::{Out, Sel};
 use crate::decor::BraceMarks;
 use crate::difftab::{NextChange, PreviousChange};
 use crate::indent::Indent;
+use crate::prompt::{Choice, Level, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
@@ -113,15 +114,92 @@ pub fn resolve_block(text: &str, block: &Block, how: How) -> String {
     format!("{}{}{}", &text[..block.from], resolution(block, how), &text[block.to..])
 }
 
-pub fn resolve_all(text: &str, how: How) -> String {
+pub fn resolve_all(text: &str, blocks: &[Block], how: How) -> String {
     let mut out = String::new();
     let mut at = 0;
-    for b in parse(text) {
+    for b in blocks {
         out.push_str(&text[at..b.from]);
-        out.push_str(&resolution(&b, how));
+        out.push_str(&resolution(b, how));
         at = b.to;
     }
     out + &text[at..]
+}
+
+/// Whether `line` holds what may be left of a conflict marker: indented, commented out, or joined with other text.
+fn suspicious(line: &str) -> bool {
+    let runs = |c: char| {
+        let mut runs = Vec::new();
+        let mut rest = line;
+        while let Some(start) = rest.find(c) {
+            let run = rest[start..].len() - rest[start..].trim_start_matches(c).len();
+            runs.push(run);
+            rest = &rest[start + run..];
+        }
+        runs
+    };
+    // A row of `=` is common in Markdown: only one of a marker's length, at an end of the line, counts.
+    let edge = line.starts_with('=') || line.ends_with('=');
+    ['<', '|', '>'].iter().any(|c| runs(*c).iter().any(|n| *n >= 7))
+        || edge && [runs('=').first(), runs('=').last()].contains(&Some(&7))
+}
+
+/// What the versions of a file hold by themselves that looks like a conflict: a heading in Markdown, a test fixture.
+#[derive(Default)]
+struct Held {
+    texts: Vec<String>,
+    /// The suspicious lines, and how often one version has each.
+    lines: HashMap<String, usize>,
+}
+
+impl Held {
+    fn of(versions: &MergeVersions) -> Self {
+        Self::by([&versions.base, &versions.ours, &versions.theirs].into_iter().flatten().map(String::as_str))
+    }
+
+    fn by<'a>(texts: impl Iterator<Item = &'a str>) -> Self {
+        let mut held = Self::default();
+        for text in texts {
+            let mut own: HashMap<&str, usize> = HashMap::new();
+            for line in text.lines().map(str::trim).filter(|l| suspicious(l)) {
+                *own.entry(line).or_default() += 1;
+            }
+            for (line, n) in own {
+                let most = held.lines.entry(line.to_owned()).or_default();
+                *most = n.max(*most);
+            }
+            held.texts.push(text.replace("\r\n", "\n"));
+        }
+        held
+    }
+
+    /// The conflicts of `text`, without the blocks a version has as its own content.
+    fn conflicts(&self, text: &str) -> Vec<Block> {
+        let mut blocks = parse(text);
+        blocks.retain(|b| {
+            let block = text[b.from..b.to].replace("\r\n", "\n");
+            !self.texts.iter().any(|t| t.contains(&block))
+        });
+        blocks
+    }
+
+    /// The lines of `text`, from 1, that look like conflict markers and are more than a version holds.
+    fn leftovers(&self, text: &str) -> Vec<usize> {
+        let mut found: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, line) in text.lines().map(str::trim).enumerate().filter(|(_, l)| suspicious(l)) {
+            found.entry(line).or_default().push(i + 1);
+        }
+        found.retain(|line, at| at.len() > self.lines.get(*line).copied().unwrap_or(0));
+        let mut lines: Vec<usize> = found.into_values().flatten().collect();
+        lines.sort_unstable();
+        lines
+    }
+}
+
+/// `lines` for a message: the first few of them.
+fn listed(lines: &[usize]) -> String {
+    const SHOWN: usize = 5;
+    let first: Vec<String> = lines.iter().take(SHOWN).map(usize::to_string).collect();
+    format!("{}{}", first.join(", "), if lines.len() > SHOWN { ", \u{2026}" } else { "" })
 }
 
 /// What to put where in `from` to make it `to`: all between the text they start and end with.
@@ -137,6 +215,7 @@ fn difference<'a>(from: &str, to: &'a str) -> (Range<usize>, &'a str) {
 struct Loaded {
     path: PathBuf,
     versions: MergeVersions,
+    held: Held,
     yours: Entity<EditorState>,
     result: Entity<EditorState>,
     theirs: Entity<EditorState>,
@@ -347,7 +426,8 @@ impl ConflictsDialog {
                             crate::indent::effective(&settings, language, known, editorconfig.as_ref(), None)
                         };
                         let java = path.extension().is_some_and(|e| e == "java");
-                        let own = own.filter(|t| versions.merged.is_some() && parse(t).is_empty());
+                        let held = Held::of(&versions);
+                        let own = own.filter(|t| versions.merged.is_some() && held.conflicts(t).is_empty());
                         let start = match (&this.kept.get(&path), own, &versions.merged) {
                             (Some(kept), ..) => (*kept).clone(),
                             (None, Some(own), _) => own,
@@ -387,6 +467,7 @@ impl ConflictsDialog {
                         this.loaded = Some(Loaded {
                             path,
                             versions,
+                            held,
                             yours,
                             result,
                             theirs,
@@ -445,16 +526,25 @@ impl ConflictsDialog {
         self.loaded.as_ref().map_or_else(String::new, |l| l.result.read(cx).value().to_string())
     }
 
+    fn blocks(&self, text: &str) -> Vec<Block> {
+        self.loaded.as_ref().map_or_else(Vec::new, |l| l.held.conflicts(text))
+    }
+
+    /// The lines of the result, from 1, that look like conflict markers but are not part of a conflict listed.
+    pub fn leftovers(&self, cx: &App) -> Vec<usize> {
+        self.loaded.as_ref().map_or_else(Vec::new, |l| l.held.leftovers(&self.text(cx)))
+    }
+
     /// Resolves one block (`Some`) or every block of the result the way `how` says.
     pub fn resolve(&mut self, block: Option<usize>, how: How, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
         let text = self.text(cx);
         let next = match block {
-            Some(i) => match parse(&text).get(i) {
+            Some(i) => match self.blocks(&text).get(i) {
                 Some(b) => resolve_block(&text, b, how),
                 None => return,
             },
-            None => resolve_all(&text, how),
+            None => resolve_all(&text, &self.blocks(&text), how),
         };
         self.replace(&next, window, cx);
     }
@@ -477,7 +567,8 @@ impl ConflictsDialog {
     /// Resolve Simple Conflicts: those whose sides changed different words get both changes.
     pub fn resolve_simple(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
-        if let Some(next) = super::mergewords::resolve(&self.text(cx)) {
+        let text = self.text(cx);
+        if let Some(next) = super::mergewords::resolve(&text, &self.blocks(&text)) {
             self.replace(&next, window, cx);
         }
     }
@@ -493,7 +584,7 @@ impl ConflictsDialog {
     /// Goes to the next or the previous conflict from the caret of the result, round the ends.
     pub fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(result) = self.result().cloned() else { return };
-        let blocks = parse(&self.text(cx));
+        let blocks = self.blocks(&self.text(cx));
         let at = result.read(cx).selected_range().start;
         let found = match forward {
             true => blocks.iter().find(|b| b.from > at).or(blocks.first()),
@@ -532,7 +623,7 @@ impl ConflictsDialog {
     pub fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(l) = &self.loaded else { return };
         let text = self.text(cx);
-        if !parse(&text).is_empty() {
+        if !self.blocks(&text).is_empty() {
             self.notice = Some(crate::locale::text("Resolve the conflicts to reformat the result.").to_string());
             return cx.notify();
         }
@@ -581,15 +672,39 @@ impl ConflictsDialog {
         self.notice.as_deref()
     }
 
-    /// Writes the result, then marks the file resolved.
-    pub fn apply(&mut self, cx: &mut Context<Self>) {
+    /// Writes the result, then marks the file resolved. A result with what may be left of a conflict asks first.
+    pub fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(loaded) = &self.loaded else { return };
-        let text = self.text(cx);
-        if !parse(&text).is_empty() {
+        let (path, text) = (loaded.path.clone(), self.text(cx));
+        if !self.blocks(&text).is_empty() {
             self.error = Some("Unresolved conflicts are left in the result.".into());
             return cx.notify();
         }
-        let path = loaded.path.clone();
+        self.error = None;
+        let leftovers = self.leftovers(cx);
+        if leftovers.is_empty() {
+            return self.write(path, text, cx);
+        }
+        let me = cx.entity();
+        let prompt = Prompt {
+            title: "Apply with Conflict Markers?".into(),
+            body: crate::locale::message(
+                "The result has lines that look like conflict markers: {lines}. Apply saves them in the file and marks it resolved.",
+                "lines",
+                &listed(&leftovers),
+            ),
+            input: None,
+            choices: vec![
+                Choice::new("Apply Anyway", move |_, _, cx| me.update(cx, |this, cx| this.write(path, text, cx))),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.git.read(cx).workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask_with_level(prompt, Level::Warning, window, cx));
+        }
+    }
+
+    fn write(&mut self, path: PathBuf, text: String, cx: &mut Context<Self>) {
         self.settle(&path, &text);
         self.git.update(cx, |g, cx| g.apply_merge(path, text, cx));
     }
@@ -777,11 +892,11 @@ impl Render for ConflictsDialog {
             n => crate::locale::message("{n} files with conflicts", "n", &n.to_string()),
         };
         let text = self.text(cx);
-        let blocks = parse(&text);
+        let blocks = self.blocks(&text);
         let simple = self
             .loaded
             .as_mut()
-            .is_some_and(|l| *l.simple.get_or_insert_with(|| super::mergewords::resolve(&text).is_some()));
+            .is_some_and(|l| *l.simple.get_or_insert_with(|| super::mergewords::resolve(&text, &blocks).is_some()));
         let ranges: Vec<_> = blocks.iter().map(|b| b.from..b.to).collect();
         if let Some(l) = self.loaded.as_mut().filter(|l| l.tinted != ranges) {
             let color = p.vcs_conflict.opacity(0.2);
@@ -830,6 +945,7 @@ impl Render for ConflictsDialog {
                             .into_any_element()
                     })
                     .collect();
+                let leftovers = if blocks.is_empty() { l.held.leftovers(&text) } else { Vec::new() };
                 let changed = l.versions.merged.as_ref().is_some_and(|m| *m != text);
                 div()
                     .flex_1()
@@ -851,11 +967,19 @@ impl Render for ConflictsDialog {
                             .border_color(p.border)
                             .children(strip)
                             .when(blocks.is_empty(), |d| {
-                                d.child(
-                                    div()
+                                d.child(match leftovers.as_slice() {
+                                    [] => div()
                                         .text_color(p.success)
                                         .child(crate::locale::text("All changes have been processed.")),
-                                )
+                                    lines => div()
+                                        .debug_selector(|| "merge-leftovers".to_owned())
+                                        .text_color(p.warning)
+                                        .child(crate::locale::message(
+                                            "Lines that look like conflict markers: {lines}",
+                                            "lines",
+                                            &listed(lines),
+                                        )),
+                                })
                             }),
                     )
                     .child(
@@ -919,9 +1043,9 @@ impl Render for ConflictsDialog {
             .occlude()
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.step(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousChange, window, cx| this.step(false, window, cx)))
-            .on_action(cx.listener(|this, _: &ApplyMerge, _, cx| {
+            .on_action(cx.listener(|this, _: &ApplyMerge, window, cx| {
                 if this.git.read(cx).busy.is_none() {
-                    this.apply(cx);
+                    this.apply(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.format(window, cx)))
@@ -991,7 +1115,7 @@ impl Render for ConflictsDialog {
                                     .primary()
                                     .label(crate::locale::text("Apply"))
                                     .disabled(!can_apply)
-                                    .on_click(cx.listener(|this, _, _, cx| this.apply(cx))),
+                                    .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx))),
                             )
                             .child(
                                 Button::new("conflict-close")
@@ -1025,7 +1149,7 @@ impl Render for ConflictsDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{How, difference, language_of, parse, resolve_all, resolve_block};
+    use super::{Held, How, difference, language_of, parse, resolve_all, resolve_block};
 
     const TEXT: &str = "top\n<<<<<<< ours\nmine\n||||||| base\norig\n=======\ntheirs\n>>>>>>> other\nmiddle\n<<<<<<< ours\na\n=======\nb\n>>>>>>> other\nend\n";
 
@@ -1048,6 +1172,40 @@ mod tests {
     }
 
     #[test]
+    fn what_is_left_of_a_conflict_is_noticed_and_what_a_version_holds_is_not() {
+        let held = Held::by(["Title\n=======\n", "Title\n=======\nmore\n"].into_iter());
+        assert_eq!(held.leftovers("Title\n=======\n"), Vec::<usize>::new());
+        assert_eq!(held.leftovers("Title\r\n=======\r\n"), Vec::<usize>::new());
+        assert_eq!(held.leftovers("Title\n=======\na\n=======\nb\n"), [2, 4], "a separator beside the heading");
+        for text in [
+            "  <<<<<<< yours\na\n",
+            "// <<<<<<< yours\n",
+            "a<<<<<<< yours\n",
+            "\t||||||| base\n",
+            "# =======\n",
+            "=======b\n",
+            ">>>>>>> theirs\n",
+            "<<<<<<<<<< HEAD\n",
+        ] {
+            assert_eq!(held.leftovers(text), [1], "{text}");
+        }
+        for text in ["==========\n", "a = b\n", "== a ==\n", "cout << a << b;\n", "| a | b |\n", "f(a ======= b)\n"] {
+            assert_eq!(held.leftovers(text), Vec::<usize>::new(), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_block_that_a_version_holds_is_not_a_conflict() {
+        let fixture = "<<<<<<< a\n1\n=======\n2\n>>>>>>> b\n";
+        let held = Held::by([fixture].into_iter());
+        assert!(held.conflicts(fixture).is_empty() && held.leftovers(fixture).is_empty());
+        assert_eq!(held.conflicts(&format!("{fixture}{TEXT}")).len(), 2);
+        // A conflict around it is malformed for the parser, and still noticed.
+        let around = format!("<<<<<<< yours\n{fixture}||||||| base\n=======\nx\n>>>>>>> theirs\n");
+        assert_eq!(held.leftovers(&around), [1, 4, 7, 8, 10]);
+    }
+
+    #[test]
     fn the_language_comes_from_the_extension() {
         assert_eq!(language_of(std::path::Path::new("src/main.rs")), "rs");
         assert_eq!(language_of(std::path::Path::new("Makefile")), "");
@@ -1060,8 +1218,8 @@ mod tests {
             resolve_block(TEXT, &blocks[0], How::Theirs),
             TEXT.replacen(&TEXT[blocks[0].from..blocks[0].to], "theirs\n", 1)
         );
-        assert_eq!(resolve_all(TEXT, How::Ours), "top\nmine\nmiddle\na\nend\n");
-        assert_eq!(resolve_all(TEXT, How::Both), "top\nmine\ntheirs\nmiddle\na\nb\nend\n");
-        assert_eq!(resolve_all(TEXT, How::Base), "top\norig\nmiddle\nend\n");
+        assert_eq!(resolve_all(TEXT, &blocks, How::Ours), "top\nmine\nmiddle\na\nend\n");
+        assert_eq!(resolve_all(TEXT, &blocks, How::Both), "top\nmine\ntheirs\nmiddle\na\nb\nend\n");
+        assert_eq!(resolve_all(TEXT, &blocks, How::Base), "top\norig\nmiddle\nend\n");
     }
 }
