@@ -114,7 +114,7 @@ stdio 配置大致如下（路径以你机器上的为准）：
 - `check_files` 才是重新分析，适合在任何工具修改文件之后调用：它从磁盘同步每个文件，通知语言服务器文件已保存（这样 `cargo check` 等保存时检查也会运行），并等到服务器答复且分析完成。每个文件都有一个 `status`，说明问题列表是否完整，或者为什么无法检查：没有对应的语言服务器，或者服务器未安装、配置错误、已崩溃。
 - `rename_refactoring` 通过语言服务器重命名，文本搜索找不到的引用也会一并更新；也可以只预览不写入。
 - `reformat_file` 应用代码格式化；`optimize_imports` 只删除未使用的 import 并排序其余 import，不重新格式化。两者都返回最多 200 行的 unified diff；`reformat_file` 传 `optimizeImports: true` 可同时完成两项工作。
-- `apply_patch` 接受 Codex 的 `apply_patch` 格式和 unified diff，路径必须在项目内。
+- `apply_patch` 接受 Codex 的 `apply_patch` 格式和 unified diff，路径必须在项目内。在 Windows 上，绝对路径可以用反斜杠（`D:\work\repo\a.txt`）；相对路径请用 `/`。
 - `git_diff` 比较的是磁盘上的文件，不包含编辑器中尚未保存的内容。只传 `filePath` 时，使用该文件所在的最内层仓库。
 - `http_list_requests` 列出项目中 `.http` / `.rest` 文件里的请求；`http_run_request` 按索引发送其中一个（可选 `env`，来自 `http-client.env.json`），会先询问，并返回状态和截断后的响应体——不含请求头或请求体。
 - `xdebug_*` 工具把 IDE 的调试器开放给智能体（对应 JetBrains 的 Debugger MCP 工具集）。`xdebug_get_debugger_status` 列出当前会话；把返回的 `id`（会话名，重名时为 `名称#编号`）作为其他工具的 `sessionId`。`xdebug_start_debugger_session` 与 `execute_run_configuration` 使用相同的运行配置和代码运行点，询问后由 IDE 自己的 Debug 操作构建启动配置并在调试工具窗口中打开会话；程序输出在那里，而不在工具结果中。此工具需要项目窗口。
