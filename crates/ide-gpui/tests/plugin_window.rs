@@ -406,12 +406,9 @@ fn a_plugin_hears_what_happens_in_the_window(cx: &mut TestAppContext) {
 
 fn press(rig: &mut Rig, selector: &str, button: MouseButton) {
     let selector: &'static str = selector.to_owned().leak();
-    rig.cx.update(|window, _| window.refresh());
-    rig.cx.run_until_parked();
-    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    let at = common::settled(&mut rig.cx, selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
     rig.cx.simulate_mouse_move(at, None, Modifiers::none());
-    rig.cx.simulate_mouse_down(at, button, Modifiers::none());
-    rig.cx.simulate_mouse_up(at, button, Modifiers::none());
+    common::press(&mut rig.cx, selector, button, Modifiers::none(), 1);
     rig.cx.run_until_parked();
 }
 
