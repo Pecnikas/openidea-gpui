@@ -675,9 +675,7 @@ impl PluginSettings {
 
     /// Why a setting a permission reads its host or folder from can't hold `value`.
     fn refused(&self, path: Path, value: &Json, cx: &App) -> Option<&'static str> {
-        let Some(text) = value.as_str().map(str::trim).filter(|t| !t.is_empty() && path.cell.is_none()) else {
-            return None;
-        };
+        let text = value.as_str().map(str::trim).filter(|t| !t.is_empty() && path.cell.is_none())?;
         let (plugin, key) = (&self.content.plugin, &self.content.properties[path.setting].key);
         let plugins = self.backend(cx).plugins()?;
         if ui::reads_host_of(plugin, key, cx) && plugins.net_setting_host(plugin, key, text).is_err() {
