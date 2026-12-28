@@ -224,6 +224,22 @@ fn the_status_bar_reads_the_server_only_while_it_is_on(cx: &mut TestAppContext) 
     rig.until("the status bar to let go", |cx| bar.read_with(cx, |b, _| b.mcp().is_none() && !b.follows_mcp()));
 }
 
+/// The setting is changed in one window: the status bar of another one follows it as well.
+#[gpui_kit::test]
+fn every_window_shows_the_server_turned_on_in_one_of_them(cx: &mut TestAppContext) {
+    let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
+    rig.trust();
+    let other = rig.cx.update(|_, cx| ide_gpui::workspace::Workspace::open_new(None, cx)).expect("a second window");
+    let bar = other.read_with(&rig.cx, |w, _| w.status_bar().clone()).unwrap();
+    rig.cx.run_until_parked();
+    assert!(!bar.read_with(&rig.cx, |b, _| b.follows_mcp()));
+    serve(&mut rig);
+    rig.until("the port in the other window", |cx| bar.read_with(cx, |b, _| matches!(b.mcp(), Some(Ok(_)))));
+    stop(&mut rig);
+    rig.until("the other window to let go", |cx| bar.read_with(cx, |b, _| b.mcp().is_none() && !b.follows_mcp()));
+}
+
 #[gpui_kit::test]
 fn run_configurations_breakpoints_and_open_editors_go_through_the_window(cx: &mut TestAppContext) {
     let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
