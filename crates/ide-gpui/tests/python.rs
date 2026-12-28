@@ -12,7 +12,7 @@ mod common;
 
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
-use common::{Rig, rig_prepared};
+use common::{Rig, rig_prepared, rig_with};
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::debug::Debugger;
 use ide_gpui::editor::DocView;
@@ -1086,16 +1086,12 @@ fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::venv::VenvDialog> {
     dialog
 }
 
-/// Creates the environment and waits until the dialog has closed on it and it is the project interpreter.
+/// Creates the environment, for which the dialog closes at once, and waits until it is the project interpreter.
 fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::venv::VenvDialog>, python: &Path) {
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
+    rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    let d = dialog.clone();
-    rig.until("the environment", move |cx| {
-        let error = d.read_with(cx, |d, _| d.error.clone());
-        assert!(error.is_none(), "{error:?}");
-        bar.read_with(cx, |b, _| b.venv_dialog().is_none())
-    });
+    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_none()), "the dialog makes way for the task");
     let p = interpreters(rig);
     let want = python.to_path_buf();
     rig.until("the new project interpreter", move |cx| {
@@ -1146,7 +1142,7 @@ fn create_virtual_environment_with_uv_is_suggested_by_uv_lock_and_selected(cx: &
 #[cfg(unix)]
 #[gpui_kit::test]
 #[ignore = "needs python3"]
-fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
+fn a_failing_creation_tells_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"fresh\"\nversion = \"0\"\n")];
     let mut bad = None;
     let mut rig = rig_prepared(cx, files, false, |project| {
@@ -1167,12 +1163,17 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
             d.create(cx);
         })
     });
-    let d = dialog.clone();
-    rig.until("the failure", move |cx| d.read_with(cx, |d, _| !d.busy() && d.error.is_some()));
-    let (error, log) = dialog.read_with(&rig.cx, |d, _| (d.error.clone().unwrap(), d.log.join("\n")));
-    assert!(format!("{error}\n{log}").contains("No module named venv"), "the tool's own words: {error} / {log}");
+    rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_some()), "the dialog stays open");
+    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_none()), "the dialog makes way for the task");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the tool's own words", move |cx| {
+        overlay.read_with(cx, |o, _| {
+            o.notice().is_some_and(|(level, text)| {
+                *level == ide_gpui::prompt::Level::Error && text.contains("No module named venv")
+            })
+        })
+    });
     assert!(!root.join(".openidea/settings.toml").exists(), "no interpreter was chosen");
     let p = interpreters(&rig);
     assert_eq!(
@@ -1719,6 +1720,83 @@ fn version_of(rig: &Rig, panel: &Entity<ide_gpui::pypackages::PackagesPanel>, na
     panel.read_with(&rig.cx, |p, _| {
         p.packages.as_ref().and_then(|list| list.iter().find(|q| q.name == name).map(|q| q.version.clone()))
     })
+}
+
+/// An environment whose pip runs the shell script `pip`, with `$log` a file beside the interpreter.
+#[cfg(unix)]
+fn venv_with_pip(dir: &Path, pip: &str) -> PathBuf {
+    let python = venv_with(dir, None, false);
+    let real = std::fs::canonicalize(&python).unwrap();
+    std::fs::remove_file(&python).unwrap();
+    let real = real.display();
+    let script = format!(
+        "#!/bin/sh\nlog=\"$0.log\"\ncase \"$*\" in\n*'pip --version'*) echo 'pip 24.0' ;;\n*'-m pip '*)\n{pip}\n;;\n*) exec {real} \"$@\" ;;\nesac\n"
+    );
+    std::fs::write(&python, script).unwrap();
+    common::make_executable(&python);
+    python
+}
+
+/// The interpreter is read again (another one, or closed settings): the request for the old list ends with its process.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_package_list_no_longer_wanted_stops(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with_pip(
+            &project.join(".venv"),
+            "case \"$*\" in *' list --format'*) echo $$ >> \"$log\"; exec sleep 600 ;; esac",
+        );
+    });
+    rig.trust();
+    let log = rig.project().join(".venv/bin/python.log");
+    let runs = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.update(|window, _| window.refresh());
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.python_packages());
+    rig.until("pip lists the packages", |cx| {
+        cx.update(|window, _| window.refresh());
+        !runs().is_empty()
+    });
+    let first = runs()[0].clone();
+    panel.update(&mut rig.cx, |p, cx| p.reload(cx));
+    let alive = || Command::new("kill").args(["-0", &first]).stderr(std::process::Stdio::null()).status().unwrap();
+    rig.until("the first pip ends", |_| !alive().success());
+}
+
+/// Packages changed in Python Packages: the libraries of the Project view are read again.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn installing_a_package_refreshes_the_external_libraries(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with_pip(&project.join(".venv"), "case \"$*\" in *list*) echo '[]' ;; *) echo done ;; esac");
+    });
+    rig.trust();
+    let python = rig.project().join(".venv/bin/python");
+    let panel = packages_panel(&mut rig, &python);
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let changed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = changed.clone();
+    let _subscription = rig.cx.update(|_, cx| {
+        cx.subscribe(&events, move |_, event, _| {
+            if matches!(event, ide_gpui::backend::BackendEvent::Ide(ide_core::IdeEvent::PythonPackagesChanged)) {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    // External Libraries is the last row.
+    let row: &'static str = Box::leak(format!("tree-row-{}", tree.read_with(&rig.cx, |t, _| t.visible().len())).into());
+    let at = rig.cx.debug_bounds(row).expect("External Libraries").center();
+    rig.cx.simulate_click(at, gpui_kit::Modifiers::default());
+    rig.cx.run_until_parked();
+    let loads = |rig: &Rig| tree.read_with(&rig.cx, |t, _| t.library_loads());
+    let before = loads(&rig);
+    assert!(before > 0, "the libraries were read");
+    package_job(&mut rig, &panel, ide_gpui::pypackages::Op::Install, "tinypkg");
+    rig.until("the event", |_| changed.get() == 1);
+    assert_eq!(loads(&rig), before + 1);
 }
 
 /// Runs `op` on `requirement` in the panel and waits for the list after it.
@@ -2570,4 +2648,68 @@ fn a_refused_python_move_says_why_and_escape_returns_to_the_editor(cx: &mut Test
     assert!(view.read_with(&rig.cx, |v, _| v.moving.is_none()));
     let focused = rig.cx.update(|window, cx| view.read(cx).state.read(cx).focus_handle(cx).is_focused(window));
     assert!(focused);
+}
+
+#[gpui_kit::test]
+fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
+    let code = "def f(a):\n    \"\"\"Does it.\n\n    \n    \"\"\"\n    return a\n";
+    let mut rig = rig_with(cx, &[("a.py", code.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "editor.docstringFormat".into(),
+        "\"numpy\"".into(),
+    )
+    .unwrap();
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let at = code.find("    \n").unwrap() + 4;
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(at..at, cx));
+    rig.cx.simulate_input("Par");
+    rig.until("the section", |cx| {
+        state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "Parameters"))
+    });
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    let text = rig_text(&mut rig.cx, &view);
+    assert_eq!(text, code.replace("    \n", "    Parameters\n    ----------\n    \n"));
+}
+
+#[gpui_kit::test]
+fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppContext) {
+    let code = "import os\n\nOrdinary = 1\n";
+    let models = "class OrderBook: ...\nclass Shelf:\n    class OrderInner: ...\n";
+    let files: &[(&str, &[u8])] = &[("a.py", code.as_bytes()), ("shop/models.py", models.as_bytes())];
+    let mut rig = rig_with(cx, files);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap();
+    rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(code.len()..code.len(), cx));
+    rig.cx.simulate_input("Ord");
+    let labels = |state: &Entity<gpui_kit::component::input::EditorState>, cx: &gpui_kit::VisualTestContext| {
+        state.read_with(cx, |s, _| {
+            s.completion_menu_state().items.iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+        })
+    };
+    rig.cx.run_until_parked();
+    assert!(!labels(&state, &rig.cx).contains(&"OrderBook".to_owned()));
+    rig.cx.simulate_keystrokes("ctrl-space");
+    rig.until("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
+    rig.cx.simulate_keystrokes("ctrl-space");
+    rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
+    assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    let text = rig_text(&mut rig.cx, &view);
+    assert_eq!(text, "import os\nfrom shop.models import OrderBook\n\nOrdinary = 1\nOrderBook");
 }

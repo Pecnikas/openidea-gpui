@@ -222,6 +222,9 @@ pub struct PackagesPanel {
     pub log: Vec<String>,
     pub job_error: Option<String>,
     generation: u64,
+    /// Reads the packages; dropped with the interpreter they are of, which stops the request on the host.
+    listing: Option<Task<()>>,
+    requests: crate::lsp::Slot,
     started: bool,
     search: Option<Task<()>>,
     details: Option<Task<()>>,
@@ -292,6 +295,8 @@ impl PackagesPanel {
             log: Vec::new(),
             job_error: None,
             generation: 0,
+            listing: None,
+            requests: Default::default(),
             started: false,
             search: None,
             details: None,
@@ -327,6 +332,7 @@ impl PackagesPanel {
 
     fn resolve(&mut self, cx: &mut Context<Self>) {
         self.generation += 1;
+        self.listing = None;
         let generation = self.generation;
         self.resolved = false;
         // pip.conf or the environment may have changed: decide again before any name goes to the index.
@@ -395,12 +401,15 @@ impl PackagesPanel {
         (self.loading, self.checking, self.check_failed) = (true, false, false);
         cx.notify();
         let p = python.clone();
+        let request = self.requests.begin(&self.backend.host);
+        let id = request.id;
         let listed = self.backend.call_trusted(cx, move |host, w| async move {
-            ops::sdk::sdk_python_packages(&host, &w, p, false, RequestId::next()).await
+            ops::sdk::sdk_python_packages(&host, &w, p, false, id).await
         });
-        let backend = self.backend.clone();
-        cx.spawn(async move |this, cx| {
+        let (backend, requests) = (self.backend.clone(), self.requests.clone());
+        self.listing = Some(cx.spawn(async move |this, cx| {
             let listed = listed.await;
+            request.finish();
             let ok = listed.is_ok();
             let go = this
                 .update(cx, |this, cx| {
@@ -421,12 +430,15 @@ impl PackagesPanel {
                 return;
             }
             // The list shows first: this asks the package index, which can take a while.
+            let request = requests.begin(&backend.host);
+            let id = request.id;
             let outdated = cx.update(|cx| {
                 backend.call_trusted(cx, move |host, w| async move {
-                    ops::sdk::sdk_python_packages(&host, &w, python, true, RequestId::next()).await
+                    ops::sdk::sdk_python_packages(&host, &w, python, true, id).await
                 })
             });
             let outdated = outdated.await;
+            request.finish();
             this.update(cx, |this, cx| {
                 if this.generation != generation {
                     return;
@@ -442,8 +454,7 @@ impl PackagesPanel {
                 cx.notify();
             })
             .ok();
-        })
-        .detach();
+        }));
     }
 
     /// Whether installing uses a package index other than PyPI.

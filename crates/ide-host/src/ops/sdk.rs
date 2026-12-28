@@ -665,11 +665,45 @@ pub async fn sdk_python_package_index(
     result
 }
 
+/// Python type checkers; they read installed packages when they start.
+const PYTHON_CHECKERS: [&str; 4] = ["basedpyright", "pyright", "ty", "pyrefly"];
+
+/// What follows a change of a Python interpreter's packages: the project's running type checkers restart, as they
+/// read the installed packages when they start, and the window reads the libraries again.
+pub async fn python_packages_changed(project: &crate::Project) {
+    project.sink.emit(ide_core::IdeEvent::PythonPackagesChanged);
+    for server in project.lsp.servers().into_iter().filter(|s| PYTHON_CHECKERS.contains(&s.name.as_str())) {
+        if let Err(e) = project.lsp.restart(server.id).await {
+            tracing::debug!("{}: restart after installing a package: {e}", server.name);
+        }
+    }
+}
+
 /// Installs (`uninstall = false`, in editable mode with `editable`) or removes a package; output
 /// streams through `on_output`.
 #[allow(clippy::too_many_arguments)]
 #[command(trust = outside_restricted)]
 pub async fn sdk_python_pip(
+    host: &Host,
+    window: &str,
+    python: PathBuf,
+    requirement: String,
+    uninstall: bool,
+    upgrade: bool,
+    editable: bool,
+    request: RequestId,
+    on_output: Channel<String>,
+) -> IdeResult<()> {
+    python_pip(host, window, python, requirement, uninstall, upgrade, editable, request, on_output).await?;
+    if let Ok(project) = host.project(window) {
+        python_packages_changed(&project).await;
+    }
+    Ok(())
+}
+
+/// [`sdk_python_pip`] without what follows it: one of several requirements installed in a row.
+#[allow(clippy::too_many_arguments)]
+pub async fn python_pip(
     host: &Host,
     window: &str,
     python: PathBuf,
@@ -745,12 +779,7 @@ pub async fn sdk_python_add_package(
     .await;
     host.end_request(request);
     result?;
-    let checkers = ["basedpyright", "pyright", "ty", "pyrefly"];
-    for server in project.lsp.servers().into_iter().filter(|s| checkers.contains(&s.name.as_str())) {
-        if let Err(e) = project.lsp.restart(server.id).await {
-            tracing::debug!("{}: restart after installing a package: {e}", server.name);
-        }
-    }
+    python_packages_changed(&project).await;
     Ok(())
 }
 

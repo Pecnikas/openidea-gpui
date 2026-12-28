@@ -200,6 +200,19 @@ pub struct AutoImportSettings {
     pub add_unambiguous: bool,
     pub optimize_on_the_fly: bool,
     pub imports_on_paste: ImportsOnPaste,
+    /// Python: show the import popup while the caret is on an unresolved name.
+    pub show_import_popup: bool,
+    /// Python: which import statement comes first when a server offers both.
+    pub preferred_import_style: PreferredImportStyle,
+}
+
+/// `from <module> import <name>` or `import <module>.<name>`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreferredImportStyle {
+    #[default]
+    From,
+    Import,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]

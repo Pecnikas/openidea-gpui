@@ -28,7 +28,7 @@ use crate::workspace::{
     SaveAll, SplitRight,
 };
 use gpui_kit::component::input::{
-    GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ToggleCodeActions,
+    GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };
 use gpui_kit::*;
 
@@ -256,6 +256,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-p", crate::lsp::ExpressionTypeInfo, ed),
         KeyBinding::new("shift-f1", crate::lsp::ExternalDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
+        KeyBinding::new("ctrl-space", ShowCompletions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
         // Only where it acts: elsewhere Option+Shift+E must type its dead-key character.
@@ -886,6 +887,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::actions::UpdateTag>("Edit", "emmet.updateTag", "Update Tag with Emmet\u{2026}"),
         a::<crate::actions::PreviousEditPoint>("Navigate", "emmet.previousEditPoint", "Previous Emmet Edit Point"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
+        a::<ShowCompletions>("Code", "code.completion", "Basic Completion"),
         a::<crate::actions::CompleteStatement>("Code", "code.completeStatement", "Complete Current Statement"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
         a::<CycleCase>("Code", "code.cycleCase", "Cycle Identifier Case"),

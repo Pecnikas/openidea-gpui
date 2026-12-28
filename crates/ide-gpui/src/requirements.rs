@@ -219,6 +219,7 @@ impl Requirements {
                 cancellable: !done,
             };
             let mut failures = Vec::new();
+            let mut installed = false;
             for (i, requirement) in requirements.into_iter().enumerate() {
                 if cancelled.load(std::sync::atomic::Ordering::SeqCst) {
                     break;
@@ -233,7 +234,7 @@ impl Requirements {
                 });
                 let request = RequestId::next();
                 *current.lock().unwrap() = Some(request);
-                let result = ops::sdk::sdk_python_pip(
+                let result = ops::sdk::python_pip(
                     &host,
                     &w,
                     to.clone(),
@@ -245,11 +246,16 @@ impl Requirements {
                     channel,
                 )
                 .await;
+                installed |= result.is_ok();
                 if let Err(e) = result
                     && !cancelled.load(std::sync::atomic::Ordering::SeqCst)
                 {
                     failures.push(format!("{requirement}: {}", e.message));
                 }
+            }
+            // Once for all of them: the type checkers restart.
+            if installed && let Ok(project) = host.project(&w) {
+                ops::sdk::python_packages_changed(&project).await;
             }
             sink.emit(progress(0, None, true));
             tx.unbounded_send(()).ok();

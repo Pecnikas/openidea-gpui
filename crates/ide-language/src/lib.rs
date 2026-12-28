@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod django;
+pub mod jinja;
 mod markers;
 pub mod plugin_point;
 mod registry;
@@ -42,7 +44,8 @@ pub use syntax::{
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{
-    DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
+    DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{

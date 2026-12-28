@@ -375,7 +375,7 @@ mod tests {
                 &LanguageId::new("markdown"),
                 &text,
                 at..at,
-                &crate::IntentionStyle { unit: "  ".into(), php_level: None },
+                &crate::IntentionStyle { unit: "  ".into(), ..Default::default() },
             )
         });
         let action = found.into_iter().find(|i| i.title == title)?;

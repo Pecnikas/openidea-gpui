@@ -89,7 +89,7 @@ On **Settings › Languages & Frameworks › Python Interpreter**, choose **Add 
 - **Hatch Environment** is available when the project has `hatch.toml` or a `[tool.hatch]` table in `pyproject.toml`. Pick an environment to run `hatch env create <environment>` in the project. Hatch must be on `PATH` and receives the base interpreter as `HATCH_PYTHON`. Hatch reuses an existing environment. If its Python version differs from the base interpreter, the dialog reports the mismatch. Remove the environment with `hatch env remove <environment>` to recreate it. The interpreter list shows `Hatch: <project>` for `default` and `Hatch: <project>:<environment>` for the others, including environments at custom paths reported by `hatch env find`.
 - **Conda Environment**: `conda create -n <name>` in conda's envs directory, with the chosen Python version.
 
-You can also select an existing interpreter or environment folder. The new interpreter becomes the project interpreter.
+The dialog closes when you choose **Create**, and the environment is created as a background task that you can cancel from the status bar. You can also select an existing interpreter or environment folder. The new interpreter becomes the project interpreter.
 
 ### Packages
 
@@ -198,11 +198,23 @@ Under the debugger, Flask runs with `--no-debugger`, so exceptions reach debugpy
 
 A top-level `app.py`, `wsgi.py` or `main.py`, or `app/main.py`, also under `src/`, that assigns `Flask(...)` or `FastAPI(...)` (or `flask.Flask(...)`, `fastapi.FastAPI(...)`) to a module-level name gets one of these configurations detected (`flask run` with `FLASK_APP=app`, `uvicorn app.main:app --reload`). An app created inside a factory function is not detected; add the configuration by hand. Detection doesn't check that Flask or uvicorn is installed.
 
+In `url_for("…")`, `flask.url_for` and `current_app.url_for`, the endpoint names of the project's Flask apps and blueprints complete, and **Go to Declaration** opens the view.
+
 ### Django templates
 
 The HTML and text files in a `templates` folder of a Django project (one with a `manage.py` above it) open as **Django Template** files: the template tags, variables, filters and comments are highlighted on top of the HTML, and block tags (`{% block %}`, `{% if %}`, `{% for %}`, `{% with %}` and the others of Django and its contrib libraries) fold, indent their content and highlight their end tag. Typing `{%`, `{{` or `{#` closes the pair, finishing a block tag adds its end tag, and `{% end` completes the end tags of the open blocks. **Comment with Line Comment** puts each line in its own `{# … #}`, and **Comment with Block Comment** over several lines uses `{% comment %}`. The HTML language server works in the markup between the tags.
 
 With **Django Template LSP** (`djlsp`, installed with the **Install** button of its notification), the template tags, filters, template names (`{% extends %}`, `{% include %}`), static files and URL names of the project complete, show their documentation on hover, and **Go to Declaration** opens the template or the tag's Python source. It reads them by running Django with the project interpreter, so Django has to be installed there.
+
+Without `djlsp`, the IDE reads the project itself:
+
+- **Completion.** Template names in `{% extends %}` and `{% include %}`, URL names and their arguments in `{% url %}`, files in `{% static %}`, tags and filters of Django and of the loaded libraries, libraries in `{% load %}`, block and partial names, and the variables of the enclosing `{% for %}`, `{% with %}` and `as` tags.
+- **Go to Declaration** opens the template, the `path(…, name=…)` entry, the static file, the tag's Python function, or the tag that binds the variable.
+- **Warnings.** Missing templates (Alt+Enter creates them), unknown URL names and wrong URL arguments, missing static files, unknown partials (Alt+Enter creates them), tags and filters without their `{% load %}` (Alt+Enter adds it), unbalanced block tags, and duplicate block names. Each can be turned off in **Settings › Editor › Inspections**.
+
+What the IDE cannot read for certain, such as names held in variables or a dynamic URL configuration, gets no warning. Alt+Enter on markup text or a selection offers **Wrap with 'trans' tag**.
+
+In Python files, `settings.` completes the constants of the project's settings modules, and the options of a model's `class Meta` complete.
 
 An HTML file elsewhere with Django tags shows a banner that switches it to Django Template or keeps it as HTML; either choice is the file's **Override File Type**.
 
@@ -213,6 +225,8 @@ An HTML file elsewhere with Django tags shows a banner that switches it to Djang
 `.html` files under a `templates` folder open as Jinja2 HTML too when the project declares `flask`, `quart`, `fastapi`, `starlette` or `jinja2` in `pyproject.toml`, `requirements*.txt`, `Pipfile`, `setup.cfg` or `setup.py` in the nearest folder above it that says (a folder declaring `django`, or a `package.json` or `.git`, ends the search). A Django project (`manage.py`) keeps them as Django templates, and **Override File Type** wins over both.
 
 In Jinja2 templates, the template names of `{% extends %}`, `{% include %}`, `{% import %}` and `{% from %}` complete and ⌘-click / **Go to Declaration** opens the file. So do the names in Python's `render_template`, `stream_template`, `get_template`, `select_template` and `TemplateResponse` calls. A name resolves against the file's own `templates` folder, then the closest ones; a custom `template_folder` is not read.
+
+A template name in these tags that resolves to no template gets a warning, and Alt+Enter creates it. The macros of an imported template complete in `{% from … import %}` and after the alias of `{% import … as %}`, and the variables of enclosing `{% for %}`, `{% set %}`, `{% with %}` and `{% macro %}` tags complete in expressions; **Go to Declaration** opens their definition.
 
 ### Celery
 
@@ -229,6 +243,6 @@ In the strings of a Pydantic `@field_validator("a", "b")`, the field names of th
 ## Limitations
 
 - Only one type checker runs at a time. Ruff runs only in projects with a Ruff configuration.
-- Code intelligence and diagnostics come from the language server; the IDE has no Python analysis of its own.
+- Types and most diagnostics come from the language server; the IDE's own inspections look at one file's syntax.
 - Coverage and profiling need coverage.py and py-spy in your environment; the IDE does not keep its own copies of them.
 - Gutter run icons come from a line-based scan, so unusual test layouts may not get an icon. They can still run through a pytest configuration.

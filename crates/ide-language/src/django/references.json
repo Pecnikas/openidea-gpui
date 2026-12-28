@@ -1,0 +1,614 @@
+{
+"navigation": [
+[
+"{% for item in items %}\n  {{ item }}\n{% endfor %}",
+30,
+[
+29,
+33,
+0,
+7
+]
+],
+[
+"{% for item in items %}{% if item %}{% endif %}{% endfor %}",
+31,
+[
+29,
+33,
+0,
+7
+]
+],
+[
+"{% with total=items|length %}{{ total }}{% endwith %}",
+32,
+[
+32,
+37,
+0,
+8
+]
+],
+[
+"{% with items|length as total %}{{ total }}{% endwith %}",
+36,
+[
+35,
+40,
+0,
+24
+]
+],
+[
+"{% url 'shop:item' id as href %}{{ href }}",
+37,
+[
+35,
+39,
+0,
+25
+]
+],
+[
+"{% blocktrans asvar message %}Hello{% endblocktrans %}\n{{ message }}",
+59,
+[
+58,
+65,
+0,
+20
+]
+],
+[
+"{% for a, b in pairs %}{{ b }}",
+26,
+[
+26,
+27,
+0,
+10
+]
+],
+[
+"{% for item in items %}{{ item }}{% for item in item.children %}{{ item }}{% endfor %}{{ item }}{% endfor %}",
+27,
+[
+26,
+30,
+0,
+7
+]
+],
+[
+"{% for item in items %}{{ item }}{% for item in item.children %}{{ item }}{% endfor %}{{ item }}{% endfor %}",
+68,
+[
+67,
+71,
+0,
+40
+]
+],
+[
+"{% for item in items %}{{ item }}{% for item in item.children %}{{ item }}{% endfor %}{{ item }}{% endfor %}",
+90,
+[
+89,
+93,
+0,
+7
+]
+],
+[
+"{% with item=1 %}{{ item|default:item.title }}",
+20,
+[
+20,
+24,
+0,
+8
+]
+],
+[
+"{% with item=1 %}{{ item|default:item.title }}",
+33,
+[
+33,
+37,
+0,
+8
+]
+],
+[
+"{% with item=1 %}{{ item|default:item.title }}",
+38,
+null
+],
+[
+"{% for item in items %}{% empty %}{{ item }}{% endfor %}",
+38,
+null
+],
+[
+"{% for item in items %}{% endfor %}{{ item }}",
+39,
+null
+],
+[
+"{% for item in items %}{{ item|lower }}",
+32,
+null
+],
+[
+"{% for item in items %}{{ item }}",
+8,
+null
+],
+[
+"{% for item in items %}{{ item|default:\"item\" }}",
+41,
+null
+],
+[
+"{% for item in items %}{# {{ item }} #}{% endfor %}",
+31,
+null
+],
+[
+"{% for item in items %}<span>item</span>{% endfor %}",
+30,
+null
+],
+[
+"{% for item in items %}{% if item %}{% endif %}{% endfor %}",
+27,
+null
+],
+[
+"{% for item in items %}{{ item }}",
+10000,
+null
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+73,
+[
+71,
+75,
+0,
+14
+]
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+62,
+[
+71,
+75,
+0,
+14
+]
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+71,
+[
+71,
+75,
+0,
+14
+]
+],
+[
+"{%- partialdef card -%}\n{%- partial card -%}",
+37,
+[
+36,
+40,
+0,
+15
+]
+],
+[
+"{% partial missing %}",
+11,
+null
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+59,
+null
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+79,
+null
+],
+[
+"{% partialdef card %}\n  <div>card</div>\n{% endpartialdef %}\n{% partial card %}",
+2,
+null
+],
+[
+"{% comment %}{% partial card %}{% endcomment %}{% partialdef card %}",
+24,
+null
+]
+],
+"partials": [
+[
+"{% partialdef card %}{% partial card %}{% endpartialdef %}\n{% partialdef row inline %}{% endpartialdef %}\n{% partial missing %}\n{% partial row %}\n{% partial missing %}\n{% comment %}{% partial hidden %}{% endcomment %}\n{% verbatim %}{% partial raw %}{% endverbatim %}\n{# {% partial noted %} #}",
+[
+[
+"missing",
+117,
+124
+],
+[
+"missing",
+157,
+164
+]
+]
+],
+[
+"{% partialdef card %}{% endpartialdef %}{% partial card %}\n{% partialdef row %}{% partial row %}",
+[]
+]
+],
+"urls": [
+[
+"{% url 'missing' %}\n{% url \"home\" %}\n{% url 'missing' as target %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[
+[
+"missing",
+8,
+15
+],
+[
+"missing",
+45,
+52
+]
+]
+],
+[
+"{% url 'home' %}{% url \"shop:products\" %}{% url 'shop:api:item' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'shop:missing' %}\n{% url \"shop:api:other\" %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[
+[
+"shop:missing",
+8,
+20
+],
+[
+"shop:api:other",
+33,
+47
+]
+]
+],
+[
+"{% url 'admin:index' %}{% url 'shp:products' %}{% url ':x' %}{% url 'shop:' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'shop:missing' %}{% url 'shop:api:missing' %}{% url 'missing' %}{% url 'home:missing' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[
+"shop"
+],
+[
+[
+"missing",
+60,
+67
+]
+]
+],
+[
+"{% url 'shop:api:missing' %}",
+[
+"shop:api:y",
+"shop:products"
+],
+[
+"shop:api"
+],
+[]
+],
+[
+"{% url 'shop:missing' %}",
+[
+"shop:api:y",
+"shop:products"
+],
+[
+"shop:api"
+],
+[
+[
+"shop:missing",
+8,
+20
+]
+]
+],
+[
+"{% url 'missing' %}",
+[
+"home"
+],
+[
+""
+],
+[]
+],
+[
+"{% url 'shop:missing' %}{% url 'missing' %}",
+[
+"shop:products"
+],
+[
+""
+],
+[]
+],
+[
+"{% url 'missing' %}",
+[],
+[],
+[]
+],
+[
+"{% url 'missing' %}{% url 'home' %}",
+[
+"home"
+],
+[],
+[
+[
+"missing",
+8,
+15
+]
+]
+],
+[
+"{% url 'missing' %}{% url 'home' %}",
+[
+"home"
+],
+[],
+[
+[
+"missing",
+8,
+15
+]
+]
+],
+[
+"{% url '' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url \"\" %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'missing %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'missing",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'bad name' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'bad|name' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'bad%}name' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'bad@name' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url view_name %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url view_name|default:'filtered' %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% url 'missing'|lower %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% comment %}{% url 'missing' %}{% endcomment %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{% verbatim %}{% url \"missing\" %}{% endverbatim %}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+],
+[
+"{# {% url 'missing' %} #}",
+[
+"home",
+"shop:products",
+"shop:api:item"
+],
+[],
+[]
+]
+],
+"libraries": [
+[
+"from django import template\nregister = template.Library()\nlib = Library()\n\n@register.filter\ndef plain_filter(value):\n    return value\n\n@register.filter()\ndef parens_filter(value): ...\n\n@register.filter(\"quoted_filter\")\ndef named_filter(value): ...\n\n@register.filter(name=\"kw_filter\")\ndef kw_name_filter(value): ...\n\n@other\n@register.tag\ndef plain_tag(parser, token): ...\n\n@register.tag(\"quoted_tag\")\ndef quoted_tag_fn(parser, token): ...\n\n@register.tag(name=\"kw_tag\")\ndef kw_tag_fn(parser, token): ...\n\n@lib.simple_tag\ndef aliased_simple(): ...\n\n@register.simple_tag\ndef plain_simple(): ...\n\n@register.simple_tag(\"simple_quoted\")\ndef simple_fn(): ...\n\n@register.simple_tag(name=\"simple_kw\")\ndef simple_fn2(): ...\n\n@register.simple_block_tag(\"block_quoted\")\ndef block_fn(): ...\n\n@register.simple_block_tag\ndef block_default(): ...\n\n@register.inclusion_tag(\"shop/card.html\")\ndef card(context): ...\n\n@register.inclusion_tag(\"shop/card.html\", takes_context=True)\ndef card_default(context): ...\n\n@register.inclusion_tag(\n    \"shop/card.html\",\n    name=\"card_named\",\n)\ndef card_fn(context): ...\n\n@some_decorator(1, 2)\n@register.filter(\n    name=\"multi_line\",\n)\n@another_decorator\ndef multi(context): ...",
+[
+"aliased_simple",
+"block_default",
+"block_quoted",
+"card",
+"card_default",
+"card_named",
+"kw_tag",
+"plain_simple",
+"plain_tag",
+"quoted_tag",
+"simple_kw",
+"simple_quoted"
+],
+[
+"kw_filter",
+"multi_line",
+"parens_filter",
+"plain_filter",
+"quoted_filter"
+]
+],
+[
+"from django import template\nregister = template.Library()\n\ndef local_tag(parser, token): ...\ndef local_filter(value): ...\ndef tagged(parser, token): ...\ndef filtered(value): ...\ndef block_fn(): ...\nasync def async_tag(parser, token): ...\n\nregister.tag(\"direct_tag\", local_tag)\nregister.filter(\"direct_filter\", local_filter)\nregister.tag(\"direct_tag_other\", imported_callable)\nregister.tag(local_tag)\nregister.filter(local_filter)\nregister.tag_function(tagged)\nregister.tag_function(async_tag)\nregister.filter_function(filtered)\nregister.simple_tag(local_tag)\nregister.simple_tag(local_tag, name=\"simple_direct\")\nregister.simple_tag(local_tag, True, \"simple_positional\")\nregister.simple_block_tag(block_fn)\nregister.inclusion_tag(\"shop/card.html\", local_tag)\nregister.inclusion_tag(\"shop/card.html\", local_tag, name=\"incl_direct\")\nregister.inclusion_tag(\"shop/card.html\", local_tag, takes_context=True)\nregister.filter(\"only_name\")\nregister.tag(dynamic_tag)\nregister.tag_function(unknown_fn)\nregister.filter(name=some_name, filter_func=local_filter)",
+[
+"async_tag",
+"block_fn",
+"direct_tag",
+"direct_tag_other",
+"incl_direct",
+"local_tag",
+"simple_direct",
+"simple_positional",
+"tagged"
+],
+[
+"direct_filter",
+"filtered",
+"local_filter"
+]
+],
+[
+"# @register.filter\n# def commented(value): ...\n\"\"\"\n@register.filter\ndef in_string(value): ...\n\"\"\"\nother = Something()\n@other.filter\ndef other_filter(value): ...\n\n@register.filter(some_name)\ndef dynamic_positional(value): ...\n\n@register.filter(name=f\"prefix_{x}\")\ndef dynamic_keyword(value): ...\n\n@register.filter(name=\"\")\ndef empty_name(value): ...\n\n@register.inclusion_tag(\"tpl.html\", name=some_name)\ndef dynamic_inclusion(context): ...\n\n@register.inclusion_tag(\"tpl.html\", name=\"\")\ndef empty_inclusion(context): ...\n\n@register.register\ndef not_a_library_method(parser, token): ...",
+[],
+[]
+]
+]
+}

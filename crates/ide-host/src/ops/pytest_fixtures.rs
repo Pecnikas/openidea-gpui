@@ -667,7 +667,7 @@ pub(super) fn import_search(project: &Project) -> Vec<PathBuf> {
 }
 
 /// The `site-packages` of the project's interpreter: its virtualenv's, else its install prefix's.
-fn interpreter_site_packages(project: &Project) -> Vec<PathBuf> {
+pub(super) fn interpreter_site_packages(project: &Project) -> Vec<PathBuf> {
     let settings = project.settings.effective();
     let Some(python) = ide_sdk::apply::python_interpreter(&project.root, &settings) else { return Vec::new() };
     python_site_packages(&python)

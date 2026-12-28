@@ -29,7 +29,9 @@ Parameter info opens automatically after `(` and `,`; `⇥` / `⇧⇥` move betw
 
 **Cyclic Expand Word** completes the word at the caret from other words in the file and in open editors, without a language server. Press it again to cycle.
 
-Completion behaviour (case matching, auto-insert of a single suggestion, sorting, parentheses, when documentation shows) is in **Settings › Editor › General › Code Completion**. **Settings › Editor › General › Auto Import** controls imports on paste and adding unambiguous imports on the fly.
+Completion behaviour (case matching, auto-insert of a single suggestion, sorting, parentheses, when documentation shows) is in **Settings › Editor › General › Code Completion**. **Settings › Editor › General › Auto Import** controls imports on paste and adding unambiguous imports on the fly. For Python, **Show import popup** in **Settings › Editor › Code Completion** offers the import of the unresolved name at the caret in a hint above it (Alt+Enter), and **Preferred import style** says which statement comes first.
+
+In a Python file, invoking Basic completion again while the list is open adds the project's top-level classes, functions and variables; accepting one adds its import.
 
 Inside an ordinary Python string literal, typing a name after `{`, or invoking completion there, completes in-scope names as if the literal were an f-string. Accepting converts the literal to an f-string in one undo step, adding the `f` prefix (or `fr` / `fR` for raw strings) and the missing closing `}`; bytes literals (`b"..."`) and strings with a `.format()` call are left as they are.
 

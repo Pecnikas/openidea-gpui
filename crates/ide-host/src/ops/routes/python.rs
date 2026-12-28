@@ -35,6 +35,8 @@ struct Object {
     name: String,
     kind: Kind,
     prefix: Option<Span>,
+    /// What a blueprint calls itself.
+    title: Option<Span>,
 }
 
 /// `parent.register_blueprint(child, …)`, `parent.include_router(child, …)` or `parent.mount(path, child)`.
@@ -52,6 +54,9 @@ struct Decorator {
     path: Span,
     methods: Option<Span>,
     handler: String,
+    /// Where the handler's name is defined, when it is in this file.
+    defined: Option<usize>,
+    endpoint: Option<Span>,
     at: usize,
 }
 
@@ -230,8 +235,10 @@ impl<'a> File<'a> {
         let open = self.src.skip_space(value + callee.len());
         if self.src.bytes().get(open) == Some(&b'(') {
             let key = if kind == Kind::Blueprint { "url_prefix" } else { "prefix" };
-            let prefix = self.call(open).named(key);
-            self.objects.push(Object { name: name.to_owned(), kind, prefix });
+            let args = self.call(open);
+            let prefix = args.named(key);
+            let title = args.positional(0).or_else(|| args.named("name")).filter(|_| kind == Kind::Blueprint);
+            self.objects.push(Object { name: name.to_owned(), kind, prefix, title });
         }
     }
 
@@ -255,20 +262,32 @@ impl<'a> File<'a> {
             let b = self.src.bytes();
             !is_word(b[i - 1]) && b.get(i + 3).is_some_and(u8::is_ascii_whitespace)
         });
-        let handler = def.map_or("", |def| self.src.word(self.src.skip_space(def + 3), false));
+        let defined = def.map(|def| self.src.skip_space(def + 3));
+        let handler = defined.map_or("", |at| self.src.word(at, false));
         let decorator = Decorator {
             receiver: receiver.to_owned(),
             verb: verb.to_owned(),
             path,
             methods: args.named("methods"),
             handler: handler.to_owned(),
+            defined,
+            endpoint: args.named("endpoint"),
             at,
         };
         self.decorators.push(decorator);
     }
 
+    /// The name after the only `def` or `class` of it in the file.
+    fn definition(&self, name: &str) -> Option<usize> {
+        let mut all = self.src.words(name).filter(|&at| {
+            let line = self.src.code[..at].rfind('\n').map_or(0, |n| n + 1);
+            matches!(self.src.code[line..at].split_whitespace().last(), Some("def" | "class"))
+        });
+        all.next().filter(|_| !name.is_empty() && all.next().is_none())
+    }
+
     /// The calls of a method `name`: what is before the dot, and where its arguments open.
-    fn calls(&self, name: &str) -> Vec<(usize, usize)> {
+    pub fn calls(&self, name: &str) -> Vec<(usize, usize)> {
         let b = self.src.bytes();
         let call = |at: usize| {
             let open = self.src.skip_space(at + name.len());
@@ -289,14 +308,19 @@ impl<'a> File<'a> {
             let args = self.call(open);
             let Some(path) = args.positional(0).or_else(|| args.named("rule")) else { continue };
             let view = args.named("view_func").or_else(|| args.positional(2));
-            let view = view.map_or("", |r| self.src.word(r.start, true));
-            let view = view.strip_suffix(".as_view").unwrap_or(view);
+            let at = view.map_or(0, |r| r.start);
+            let whole = if at == 0 { "" } else { self.src.word(at, true) };
+            let view = whole.strip_suffix(".as_view").unwrap_or(whole);
+            // `Items.as_view("items")` names itself.
+            let named = (view.len() < whole.len()).then(|| self.call(at + whole.len()).positional(0)).flatten();
             rules.push(Decorator {
                 receiver: receiver(start, "add_url_rule"),
                 verb: "route".to_owned(),
                 path,
                 methods: args.named("methods"),
                 handler: view.rsplit('.').next().unwrap_or_default().to_owned(),
+                defined: Some(view).filter(|v| !v.contains('.')).and_then(|v| self.definition(v)),
+                endpoint: args.positional(1).or_else(|| args.named("endpoint")).or(named),
                 at: start,
             });
         }
@@ -488,6 +512,10 @@ impl<'f, 'a> Modules<'f, 'a> {
             }
         };
         self.values(owner, self.files[owner].classes.get(class)?.get(attribute)?.clone(), hops + 1)
+    }
+
+    pub fn strings(&self, file: usize, span: Span) -> Option<Vec<String>> {
+        self.values(file, span, 0)
     }
 
     pub fn string(&self, file: usize, span: Span) -> Option<String> {
@@ -685,10 +713,9 @@ fn prefixes(modules: &Modules, parents: &HashMap<Id, Vec<Parent>>, id: Id, seen:
     out
 }
 
-pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
-    let files = parse(sources);
-    let modules = Modules::new(&files);
-    let resolver = Resolver { modules: &modules, missing: RefCell::default() };
+/// What registers or mounts each object.
+fn parents(modules: &Modules, resolver: &Resolver) -> HashMap<Id, Vec<Parent>> {
+    let files = modules.files;
     let mut parents: HashMap<Id, Vec<Parent>> = HashMap::new();
     for (i, file) in files.iter().enumerate() {
         for r in &file.registrations {
@@ -704,6 +731,79 @@ pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
             parents.entry(child).or_default().push(Parent { id: parent, prefix });
         }
     }
+    parents
+}
+
+/// The names Flask knows a blueprint's endpoints under, those of the blueprints it is in before its own; one empty for
+/// an app, `None` when one is not known.
+fn namespaces(
+    modules: &Modules,
+    parents: &HashMap<Id, Vec<Parent>>,
+    id: Id,
+    seen: &mut Vec<Id>,
+) -> Option<Vec<String>> {
+    let object = &modules.files[id.0].objects[id.1];
+    let own = match object.kind {
+        Kind::Flask => return Some(vec![String::new()]),
+        Kind::Blueprint => modules.string(id.0, object.title.clone()?)?,
+        _ => return None,
+    };
+    seen.push(id);
+    let above = parents.get(&id).into_iter().flatten().filter(|p| !seen.contains(&p.id)).map(|p| p.id);
+    let above: Vec<Id> = above.collect();
+    let mut out = if above.is_empty() { vec![own.clone()] } else { Vec::new() };
+    for parent in above {
+        for space in namespaces(modules, parents, parent, seen)? {
+            let whole = if space.is_empty() { own.clone() } else { format!("{space}.{own}") };
+            if !out.contains(&whole) {
+                out.push(whole);
+            }
+        }
+    }
+    seen.pop();
+    Some(out)
+}
+
+/// A Flask endpoint by the name `url_for` knows it by, and where its view is.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FlaskEndpoint {
+    pub name: String,
+    pub path: PathBuf,
+    pub line: u32,
+    pub col: u32,
+}
+
+pub(super) fn flask_endpoints(sources: &[RouteSource]) -> Vec<FlaskEndpoint> {
+    let files = parse(sources);
+    let modules = Modules::new(&files);
+    let resolver = Resolver { modules: &modules, missing: RefCell::default() };
+    let parents = parents(&modules, &resolver);
+    let mut out: Vec<FlaskEndpoint> = Vec::new();
+    for (i, file) in files.iter().enumerate() {
+        for d in &file.decorators {
+            let Some(target) = resolver.resolve(i, &d.receiver) else { continue };
+            let Some(spaces) = namespaces(&modules, &parents, target, &mut Vec::new()) else { continue };
+            let given = d.endpoint.clone().filter(|span| file.src.code[file.src.trim(span.clone())] != *"None");
+            let own = given.map_or_else(|| Some(d.handler.clone()), |span| modules.string(i, span));
+            let Some(own) = own.filter(|name| !name.is_empty()) else { continue };
+            let (line, col) = file.src.position(d.defined.unwrap_or(d.at));
+            for space in spaces {
+                let name = if space.is_empty() { own.clone() } else { format!("{space}.{own}") };
+                let found = FlaskEndpoint { name, path: file.path.to_path_buf(), line, col };
+                if !out.contains(&found) {
+                    out.push(found);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
+    let files = parse(sources);
+    let modules = Modules::new(&files);
+    let resolver = Resolver { modules: &modules, missing: RefCell::default() };
+    let parents = parents(&modules, &resolver);
     let mut out = Vec::new();
     for (i, file) in files.iter().enumerate() {
         for d in &file.decorators {
@@ -740,6 +840,12 @@ pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     }
     out.extend(django::endpoints(&modules));
     out
+}
+
+/// The names of the Django URL patterns of a project.
+pub(super) fn url_names(sources: &[RouteSource]) -> django::UrlNames {
+    let files = parse(sources);
+    django::url_names(&Modules::new(&files))
 }
 
 /// A prefix and a rule with one `/` between them, as Flask and FastAPI join them.
@@ -790,6 +896,28 @@ mod tests {
 
     fn urls(files: &[(&str, &str)]) -> Vec<String> {
         endpoints(&sources(files)).into_iter().map(|e| e.url).collect()
+    }
+
+    #[test]
+    fn flask_endpoints_are_named_as_url_for_knows_them() {
+        let app = "from flask import Flask\nfrom .admin import bp\nfrom .views import Items\napp = Flask(__name__)\napp.register_blueprint(bp)\n@app.route('/')\n@app.route('/home')\ndef index(): ...\n@app.get('/x', endpoint='other')\ndef x(): ...\ndef late(): ...\napp.add_url_rule('/late', view_func=late)\napp.add_url_rule('/items', view_func=Items.as_view('items'))\n";
+        let admin = "from flask import Blueprint\nbp = Blueprint('admin', __name__)\ninner = Blueprint('inner', __name__)\nbp.register_blueprint(inner)\n@bp.route('/')\nasync def index(): ...\n@inner.route('/')\ndef deep(): ...\nother = Blueprint(NAME, __name__)\n@other.route('/')\ndef unknown(): ...\n";
+        let api = "from fastapi import FastAPI\napi = FastAPI()\n@api.get('/')\ndef root(): ...\n";
+        let found = flask_endpoints(&sources(&[("shop/app.py", app), ("shop/admin.py", admin), ("api.py", api)]));
+        let show = |e: &FlaskEndpoint| {
+            format!("{} {}:{}:{}", e.name, e.path.file_name().unwrap().to_string_lossy(), e.line + 1, e.col)
+        };
+        assert_eq!(
+            found.iter().map(show).collect::<Vec<_>>(),
+            [
+                "index app.py:8:4",
+                "other app.py:10:4",
+                "late app.py:11:4",
+                "items app.py:13:0",
+                "admin.index admin.py:6:10",
+                "admin.inner.deep admin.py:8:4",
+            ]
+        );
     }
 
     #[test]

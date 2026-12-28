@@ -142,6 +142,8 @@ pub enum IdeEvent {
     AndroidSdkChanged {
         root: crate::IpcPath,
     },
+    /// The packages of a Python interpreter changed: an install, an upgrade or a removal ended.
+    PythonPackagesChanged,
     /// The project's direnv environment (`.envrc`) could not be loaded, or a file it is read
     /// from changed and it can be reloaded.
     Direnv {

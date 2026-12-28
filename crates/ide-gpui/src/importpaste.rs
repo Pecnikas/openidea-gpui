@@ -32,11 +32,13 @@ pub struct Pasted {
     early: bool,
     slot: Slot,
     pub found: Vec<Fix>,
+    /// What was found imports one name from several places: one of them is chosen.
+    one_of: bool,
 }
 
 const NAME: &str = r"cannot find (?:name|namespace|type|value|function|macro|trait|module)|cannot be resolved|failed to resolve|unresolved (?:reference|name|type|symbol|import)|use of undeclared|undeclared (?:name|identifier)|undefined(?::| (?:name|variable))|not defined|unknown (?:identifier|symbol|type|name)|does not exist in (?:the )?current context|type or namespace name .+ could not be found";
 const CODE: &str = r"^(?:2304|2552|2503|reportUndefinedVariable|UNRESOLVED_REFERENCE|undeclared_var_use|E0405|E0412|E0422|E0425|E0432|E0433|CS0103|CS0246)$";
-const FIX: &str = r"^(?:(?:add|insert|update) (?:an? )?import\b|import\b|add .+ to (?:an? )?existing import\b)";
+const FIX: &str = r"^(?:(?:add|insert|update) (?:an? )?import\b|import\b|from\s+[\w.]+\s+import\b|add .+ to (?:an? )?existing import\b)";
 const USING: &str = r"^using (?:static )?[\w.]+;$";
 
 fn re(src: &'static str, cell: &'static std::sync::OnceLock<regex::Regex>, case: bool) -> &'static regex::Regex {
@@ -64,17 +66,20 @@ pub fn pasted_diagnostics(ranges: &[PosRange], items: &[ide_core::Diagnostic]) -
 
 /// The single import fix among `actions`, if exactly one exists.
 pub fn pasted_import(actions: &[CodeAction]) -> Option<&CodeAction> {
-    static A: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    static B: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let mut imports = actions.iter().filter(|a| {
-        a.disabled_reason.is_none()
-            && a.kind.as_deref().is_none_or(|k| k == "quickfix" || k.starts_with("quickfix."))
-            && (re(FIX, &A, true).is_match(&a.title) || re(USING, &B, false).is_match(&a.title))
-            && !a.title.to_lowercase().starts_with("import all")
-            && !a.title.to_lowercase().starts_with("import missing")
-    });
+    let mut imports = actions.iter().filter(|a| is_import(a));
     let one = imports.next()?;
     imports.next().is_none().then_some(one)
+}
+
+/// Whether the action is an enabled quick fix that adds one import.
+fn is_import(a: &CodeAction) -> bool {
+    static A: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    static B: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    a.disabled_reason.is_none()
+        && a.kind.as_deref().is_none_or(|k| k == "quickfix" || k.starts_with("quickfix."))
+        && (re(FIX, &A, true).is_match(&a.title) || re(USING, &B, false).is_match(&a.title))
+        && !a.title.to_lowercase().starts_with("import all")
+        && !a.title.to_lowercase().starts_with("import missing")
 }
 
 /// The actions that fix `problem`: all of them when the server names no problem, else those that name this one.
@@ -245,8 +250,16 @@ pub fn note(view: &mut DocView, ranges: Vec<(Range<usize>, String)>, cx: &mut Co
     }
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    view.pasted =
-        Some(Pasted { id, ranges, settle: 0, running: false, early: false, slot: Slot::default(), found: Vec::new() });
+    view.pasted = Some(Pasted {
+        id,
+        ranges,
+        settle: 0,
+        running: false,
+        early: false,
+        slot: Slot::default(),
+        found: Vec::new(),
+        one_of: false,
+    });
     cx.spawn(async move |this, cx| {
         cx.background_executor().timer(WAIT).await;
         this.update(cx, |this, _| {
@@ -388,6 +401,52 @@ fn import_title(name: &str, fix: &CodeAction) -> String {
     }
 }
 
+/// Every import the language server offers for the unresolved name of `problem`.
+pub async fn candidates(
+    host: &ide_host::Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    path: &Path,
+    problem: &ide_core::Diagnostic,
+) -> IdeResult<Vec<Fix>> {
+    let only = vec!["quickfix".into()];
+    let query = ide_host::ops::lsp::lsp_code_action_query(host, window, request, doc, problem.range, only).await?;
+    let mut found: Vec<Fix> = Vec::new();
+    for action in actions_for(&query.actions, problem).into_iter().filter(|a| is_import(a)) {
+        let mut fix = with_command_edit(action.clone(), path);
+        if fix.edit.is_none() {
+            fix = with_command_edit(ide_host::ops::lsp::lsp_resolve_code_action(host, window, doc, fix).await?, path);
+        }
+        if merge(path, &[&fix]).is_some() && !found.iter().any(|f| f.action.edit == fix.edit) {
+            found.push(Fix { title: fix.title.clone(), action: fix });
+        }
+    }
+    Ok(found)
+}
+
+/// Imports the name at `name`: at once when there is one way to, else by the list.
+pub fn choose(view: &mut DocView, name: Range<usize>, found: Vec<Fix>, cx: &mut Context<DocView>) {
+    let text = view.state.read(cx).text().slice(name.clone()).to_string();
+    let bounds = view.state.read(cx).range_to_bounds(&(name.start..name.start)).unwrap_or_default();
+    let single = found.len() == 1;
+    view.pasted = Some(Pasted {
+        id: 0,
+        ranges: vec![(name, text)],
+        settle: 0,
+        running: true,
+        early: false,
+        slot: Slot::default(),
+        found,
+        one_of: true,
+    });
+    if single {
+        return apply(view, &[0], cx);
+    }
+    let at = point(bounds.origin.x, bounds.origin.y + bounds.size.height);
+    view.menu = Some(crate::ctxmenu::Menu::Imports(at));
+}
+
 /// A later edit of the pasted text drops the pending import.
 pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     if view.pasted.is_some() && !current(view, cx) {
@@ -426,7 +485,7 @@ pub fn listed(view: &DocView) -> bool {
 pub fn titles(view: &DocView) -> Vec<String> {
     let Some(p) = &view.pasted else { return Vec::new() };
     let mut rows: Vec<String> = p.found.iter().map(|f| f.title.clone()).collect();
-    if rows.len() > 1 {
+    if rows.len() > 1 && !p.one_of {
         rows.push("Add All Imports".into());
     }
     rows
@@ -523,6 +582,8 @@ mod tests {
         let two = [action("Import `a::X`", (0, 0), "use a::X;\n"), action("Import `b::X`", (0, 0), "use b::X;\n")];
         assert!(pasted_import(&two).is_none());
         assert!(pasted_import(&[action("Import all missing", (0, 0), "x\n")]).is_none());
+        let named = [action("from os.path import join", (0, 0), "from os.path import join\n")];
+        assert!(pasted_import(&named).is_some(), "basedpyright names the statement it adds");
         assert!(pasted_import(&[action("using System.IO;", (0, 0), "using System.IO;\n")]).is_some());
     }
 

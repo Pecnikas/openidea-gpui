@@ -240,6 +240,7 @@ pub struct DocView {
     /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
     step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
+    pub import_hint: crate::importhint::ImportHint,
     /// The conversion callback owns the transition from the Java tab to the Kotlin tab.
     pub(crate) converting_to_kotlin: bool,
     pub hier: Option<crate::pullup::Dialog>,
@@ -274,6 +275,10 @@ pub struct DocView {
     pub pommodel: crate::pommodel::Check,
     pub javainspect: crate::javainspect::Check,
     pub configinspect: crate::configinspect::Check,
+    /// The checks of the Python inspections.
+    pub pyinspect: crate::pyinspect::Check,
+    /// The checks of a Django template.
+    pub django: crate::django::Check,
     pub cucumber: crate::cucumber::Check,
     pub text_inspections: crate::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -512,6 +517,8 @@ impl DocView {
                     let fix = crate::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
+                crate::pyinspect::Fixes::install(weak.clone(), &info.path, state);
+                crate::django::Fixes::install(weak.clone(), &language, state);
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
@@ -664,6 +671,16 @@ impl DocView {
         }
         if crate::pomdup::is_xml(&info.path) {
             for producer in std::iter::once(crate::pomdup::PRODUCER).chain(crate::pommodel::PRODUCERS) {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
+        if crate::pyinspect::applies(&info.path) {
+            for producer in crate::pyinspect::producers() {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
+        if crate::django::applies(&language) {
+            for producer in crate::django::PRODUCERS {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
@@ -822,6 +839,7 @@ impl DocView {
             save_steps: None,
             step_at: 0,
             pasted: None,
+            import_hint: Default::default(),
             converting_to_kotlin: false,
             hier: None,
             cpp: Default::default(),
@@ -858,6 +876,8 @@ impl DocView {
             pommodel: Default::default(),
             javainspect: Default::default(),
             configinspect: Default::default(),
+            pyinspect: Default::default(),
+            django: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
             snippet: None,
@@ -955,6 +975,8 @@ impl DocView {
         crate::pomdup::schedule(&mut this, true, cx);
         crate::javainspect::schedule(&mut this, true, cx);
         crate::configinspect::schedule(&mut this, true, cx);
+        crate::pyinspect::schedule(&mut this, true, cx);
+        crate::django::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -1194,6 +1216,7 @@ impl DocView {
         self.push_diags(cx);
         decor::stripe(self, cx);
         crate::importpaste::published(self, cx);
+        crate::importhint::schedule(self, cx);
     }
 
     /// Whether a problem the host reported at `line` still sits there: no edit since touched that line or changed the line count above it.
@@ -2880,6 +2903,8 @@ impl DocView {
         crate::pomdup::schedule(self, false, cx);
         crate::configinspect::schedule(self, false, cx);
         crate::javainspect::schedule(self, false, cx);
+        crate::pyinspect::schedule(self, false, cx);
+        crate::django::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         crate::textinspect::schedule(self, false, cx);
         let mut last = None;
@@ -3309,6 +3334,32 @@ impl DocView {
             s.dismiss_completion_overlay(cx);
             s.show_completions(window, cx);
         });
+    }
+
+    /// Completion asked for while its list is open, or after it found nothing: the list of a Python file then has the
+    /// project's names too.
+    fn complete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(provider) = self.provider.clone().filter(|_| self.language.as_str() == "python") else { return false };
+        let state = self.state.read(cx);
+        let word = crate::lsp::word_start(state.text(), state.cursor());
+        let open = state.completion_menu_state().open;
+        if !open && !provider.completed_nothing(state.text(), state.cursor()) {
+            provider.project_names.set(None);
+            return false;
+        }
+        if provider.project_names.get() == Some(word) {
+            return false;
+        }
+        provider.project_names.set(Some(word));
+        // The providers read this view.
+        let state = self.state.clone();
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |s, cx| {
+                s.dismiss_completion_overlay(cx);
+                s.show_completions(window, cx);
+            });
+        });
+        true
     }
 
     /// The code action list of alt-enter with the actions of `only` alone (Generate, Refactor items of the text menu).
@@ -3941,6 +3992,8 @@ impl DocView {
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::configinspect::on_event(self, event, cx);
+        crate::pyinspect::on_event(self, event, cx);
+        crate::django::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
@@ -4646,6 +4699,8 @@ impl Render for DocView {
         if self.quick.stale(at) {
             self.quick.follow_caret(at, &cx.weak_entity(), cx);
         }
+        crate::importhint::tick(self, window, cx);
+        let import_hint = crate::importhint::render(self, window, cx);
         let quick_doc = self.quick.view(&self.state.clone(), cx);
         let macro_popup = crate::macroexp::view(self, cx);
         let token_panel = crate::tokeninfo::view(self, cx);
@@ -4910,6 +4965,16 @@ impl Render for DocView {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action(cx.listener(|this, _: &ToggleCodeActions, w, cx| {
+                if this.focused(w, cx) && crate::importhint::accept(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_kit::component::input::ShowCompletions, w, cx| {
+                if this.focused(w, cx) && this.complete_again(w, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, action: &gpui_kit::base::input::Escape, w, cx| {
                 if !this.focused(w, cx) {
                     return;
@@ -5063,6 +5128,7 @@ impl Render for DocView {
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
+                                .children(import_hint)
                                 .children(quick_doc)
                                 .children(macro_popup)
                                 .children(token_panel)

@@ -1,23 +1,23 @@
 //! Create Virtual Environment (the "Generate new" side of `AddInterpreterDialog.tsx` of the web version): a
 //! tool among the installed ones (venv, uv, Poetry, Pipenv, conda), the base interpreter, the location and
 //! whether the base's packages are inherited. The host creates the environment through
-//! `sdk_python_create_venv`, its progress shows in the status bar tasks, and the new interpreter becomes the
+//! `sdk_python_create_venv` as a background task after the dialog has closed, and the new interpreter becomes the
 //! project interpreter.
 
 use crate::backend::Backend;
-use crate::python::Interpreters;
+use crate::python::{Interpreters, InterpretersEvent};
 use crate::theme;
-use futures::StreamExt as _;
-use futures::channel::mpsc::unbounded;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_core::error::ErrorKind;
 use ide_core::{IdeEvent, RequestId, TaskId};
 use ide_host::ops::{self, Channel};
 use ide_sdk::SdkKind;
 use ide_sdk::python::VenvTool;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 actions!(python, [CreateVirtualEnvironment]);
 
@@ -30,7 +30,7 @@ const TOOLS: [(VenvTool, &str, &str); 5] = [
     (VenvTool::Conda, "Conda", "conda"),
 ];
 
-/// How many output lines the dialog keeps.
+/// How many output lines a failure shows.
 const LOG_LINES: usize = 12;
 
 pub fn tool_label(tool: VenvTool) -> &'static str {
@@ -68,7 +68,7 @@ pub(crate) struct Offer {
     pub bases: Vec<(PathBuf, String)>,
 }
 
-pub(crate) async fn offer(host: &std::sync::Arc<ide_host::Host>, window: &str) -> ide_core::IdeResult<Offer> {
+pub(crate) async fn offer(host: &Arc<ide_host::Host>, window: &str) -> ide_core::IdeResult<Offer> {
     let search = ide_core::tool_path::search_path();
     let tools = TOOLS
         .iter()
@@ -91,8 +91,8 @@ pub(crate) async fn offer(host: &std::sync::Arc<ide_host::Host>, window: &str) -
 }
 
 pub enum VenvEvent {
-    /// The environment exists and its interpreter was made the project interpreter.
-    Created(PathBuf),
+    /// The environment is being created in the background.
+    Started,
 }
 
 pub struct VenvDialog {
@@ -105,11 +105,8 @@ pub struct VenvDialog {
     pub base: Option<PathBuf>,
     pub location: Entity<InputState>,
     pub inherit: bool,
-    pub log: Vec<String>,
     pub error: Option<String>,
-    request: Option<RequestId>,
     loading: Option<Task<()>>,
-    _events: Option<Task<()>>,
 }
 
 impl EventEmitter<VenvEvent> for VenvDialog {}
@@ -153,20 +150,13 @@ impl VenvDialog {
             base: None,
             location,
             inherit: false,
-            log: Vec::new(),
             error: None,
-            request: None,
             loading: Some(loading),
-            _events: None,
         }
     }
 
     pub fn loading(&self) -> bool {
         self.loading.is_some()
-    }
-
-    pub fn busy(&self) -> bool {
-        self.request.is_some()
     }
 
     pub fn set_tool(&mut self, tool: VenvTool, cx: &mut Context<Self>) {
@@ -194,90 +184,90 @@ impl VenvDialog {
         }
     }
 
-    /// Creates the environment; on success the new interpreter becomes the project interpreter and
-    /// [`VenvEvent::Created`] is emitted, on failure the tool's error and output stay in the dialog.
+    /// Starts creating the environment and emits [`VenvEvent::Started`]; the rest is up to [`create`].
     pub fn create(&mut self, cx: &mut Context<Self>) {
-        if self.busy() {
-            return;
-        }
         let Some(base) = self.base.clone() else {
             self.error = Some("Choose the base interpreter.".into());
             cx.notify();
             return;
         };
-        let (tool, inherit) = (self.tool, self.inherit && can_inherit(self.tool));
-        let location = if asks_location(tool) { self.location(cx) } else { self.root.clone() };
-        let request = RequestId::next();
-        self.request = Some(request);
-        self.error = None;
-        self.log.clear();
-        let (tx, mut rx) = unbounded::<String>();
-        let title = format!("Creating {} environment", tool_label(tool));
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let sink = host.window_sink(&w);
-            let id = TaskId::next();
-            let cancel_host = host.clone();
-            let _cancel = ide_core::task::on_cancel(id, move || cancel_host.cancel_request(request));
-            let progress = move |message: Option<String>, done: bool| IdeEvent::Task {
-                id,
-                title: title.clone(),
-                message,
-                fraction: None,
-                done,
-                cancellable: !done,
-            };
-            sink.emit(progress(None, false));
-            let (lines, task_sink, line_progress) = (tx.clone(), sink.clone(), progress.clone());
-            let channel = Channel::new(move |line: String| {
-                task_sink.emit(line_progress(Some(line.clone()), false));
-                lines.unbounded_send(line).ok();
-            });
-            let result =
-                ops::sdk::sdk_python_create_venv(&host, &w, tool, base, location, false, inherit, request, channel)
-                    .await;
-            sink.emit(progress(None, true));
-            result
-        });
-        self._events = Some(cx.spawn(async move |this, cx| {
-            while let Some(line) = rx.next().await {
-                let kept = this.update(cx, |this, cx| {
-                    this.log.push(line);
-                    let over = this.log.len().saturating_sub(LOG_LINES);
-                    this.log.drain(..over);
-                    cx.notify();
-                });
-                if kept.is_err() {
-                    return;
-                }
+        let new = NewVenv {
+            tool: self.tool,
+            base,
+            location: if asks_location(self.tool) { self.location(cx) } else { self.root.clone() },
+            inherit: self.inherit && can_inherit(self.tool),
+        };
+        create(&self.backend, self.root.clone(), new, &self.interpreters, cx);
+        cx.emit(VenvEvent::Started);
+    }
+}
+
+struct NewVenv {
+    tool: VenvTool,
+    base: PathBuf,
+    location: PathBuf,
+    inherit: bool,
+}
+
+/// Creates the environment as a background task that can be cancelled. Its interpreter becomes that of the project at
+/// `root`, if that is still the open one; a failure is told with the last lines the tool printed.
+fn create(backend: &Backend, root: PathBuf, new: NewVenv, interpreters: &Entity<Interpreters>, cx: &mut App) {
+    let NewVenv { tool, base, location, inherit } = new;
+    let request = RequestId::next();
+    let title = format!("Creating {} environment", tool_label(tool));
+    let log = Arc::new(Mutex::new(Vec::<String>::new()));
+    let printed = log.clone();
+    let task = backend.call_trusted(cx, move |host, w| async move {
+        let sink = host.window_sink(&w);
+        let id = TaskId::next();
+        let cancel_host = host.clone();
+        let _cancel = ide_core::task::on_cancel(id, move || cancel_host.cancel_request(request));
+        let progress = move |message: Option<String>, done: bool| IdeEvent::Task {
+            id,
+            title: title.clone(),
+            message,
+            fraction: None,
+            done,
+            cancellable: !done,
+        };
+        sink.emit(progress(None, false));
+        let (task_sink, line_progress) = (sink.clone(), progress.clone());
+        let channel = Channel::new(move |line: String| {
+            task_sink.emit(line_progress(Some(line.clone()), false));
+            if let Ok(mut log) = printed.lock() {
+                log.push(line);
+                let over = log.len().saturating_sub(LOG_LINES);
+                log.drain(..over);
             }
-        }));
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.request = None;
-                match result {
-                    Ok(sdk) => {
-                        let python = sdk.path.to_path_buf();
-                        this.interpreters.update(cx, |p, cx| p.select(python.clone(), cx));
-                        cx.emit(VenvEvent::Created(python));
-                    }
-                    Err(e) => this.error = Some(e.message),
+        });
+        let result =
+            ops::sdk::sdk_python_create_venv(&host, &w, tool, base, location, false, inherit, request, channel).await;
+        sink.emit(progress(None, true));
+        result
+    });
+    let interpreters = interpreters.downgrade();
+    cx.spawn(async move |cx| {
+        let result = task.await;
+        interpreters
+            .update(cx, |p, cx| match result {
+                Ok(sdk) if p.status().is_some_and(|s| s.root == root) => p.select(sdk.path.to_path_buf(), cx),
+                Ok(_) => {}
+                Err(e) if e.kind == ErrorKind::Cancelled => {}
+                Err(e) => {
+                    let lines = log.lock().map(|l| l.clone()).unwrap_or_default();
+                    cx.emit(InterpretersEvent::Failed(failure(&e.message, &lines)));
                 }
-                cx.notify();
             })
             .ok();
-        })
-        .detach();
-        cx.notify();
-    }
+    })
+    .detach();
+}
 
-    /// Stops a creation in progress.
-    pub fn cancel(&mut self, cx: &mut Context<Self>) {
-        if let Some(request) = self.request {
-            self.backend.host.cancel_request(request);
-        }
-        cx.notify();
-    }
+/// The error and the output it does not already quote.
+fn failure(error: &str, output: &[String]) -> String {
+    let rest = output.iter().filter(|line| !line.trim().is_empty() && !error.contains(line.trim()));
+    let lines = std::iter::once(format!("Cannot create the environment: {error}")).chain(rest.cloned());
+    lines.collect::<Vec<_>>().join("\n")
 }
 
 pub(crate) fn chip(id: String, label: String, on: bool, cx: &App) -> Stateful<Div> {
@@ -352,16 +342,6 @@ impl Render for VenvDialog {
                         ),
                 )
             })
-            .when(!self.log.is_empty(), |d| {
-                d.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .text_size(theme::metrics::fs_small())
-                        .text_color(p.fg_muted)
-                        .children(self.log.iter().map(|line| div().child(line.clone()))),
-                )
-            })
             .when_some(self.error.clone(), |d, error| {
                 d.child(div().debug_selector(|| "venv-error".into()).text_color(p.danger).child(error))
             })
@@ -372,6 +352,15 @@ impl Render for VenvDialog {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_failure_quotes_the_output_once() {
+        let output = ["Collecting".to_owned(), "No module named venv".to_owned()];
+        assert_eq!(
+            failure("exit code 1\nNo module named venv", &output),
+            "Cannot create the environment: exit code 1\nNo module named venv\nCollecting"
+        );
+    }
 
     #[test]
     fn a_lock_file_suggests_its_tool_when_it_is_installed() {

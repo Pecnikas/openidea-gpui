@@ -93,7 +93,7 @@ fn around<'t>(tree: &'t Tree, at: usize, kind: &str) -> Option<Node<'t>> {
 
 // Insert a documentation string stub.
 
-fn is_docstring(statement: Node, text: &str) -> bool {
+pub(super) fn is_docstring(statement: Node, text: &str) -> bool {
     if statement.kind() != "expression_statement" || statement.named_child_count() != 1 {
         return false;
     }
@@ -116,6 +116,21 @@ fn is_docstring(statement: Node, text: &str) -> bool {
         }
         _ => literal(expr),
     }
+}
+
+/// Whether the string `literal`, maybe in parentheses, is where a docstring is; with `value`, also one that Python takes
+/// for it, which an f-string is not.
+pub(super) fn documents(literal: Node, text: &str, value: bool) -> bool {
+    let mut statement = literal.parent();
+    while statement.is_some_and(|s| s.kind() == "parenthesized_expression") {
+        statement = statement.and_then(|s| s.parent());
+    }
+    let Some(statement) = statement.filter(|s| s.kind() == "expression_statement") else { return false };
+    let Some(body) = statement.parent() else { return false };
+    let owner = body.parent().map(|o| o.kind());
+    (!value || is_docstring(statement, text))
+        && (body.kind() == "module" || matches!(owner, Some("function_definition" | "class_definition")))
+        && first_statement(body) == Some(statement)
 }
 
 pub(super) fn first_statement(body: Node) -> Option<Node> {
@@ -578,17 +593,8 @@ fn convert_quotes(tree: &Tree, text: &str, caret: usize) -> Option<PythonIntenti
         .any(|n| n.kind() == "interpolation" && n.start_byte() < caret && caret < n.end_byte());
     let quote = quote_of(text, string).filter(|_| !in_field)?;
     let literal = string.parent().filter(|p| p.kind() == "concatenated_string").unwrap_or(string);
-    let mut statement = literal.parent();
-    while statement.is_some_and(|s| s.kind() == "parenthesized_expression") {
-        statement = statement.and_then(|s| s.parent());
-    }
-    if let Some(s) = statement.filter(|s| is_docstring(*s, text)) {
-        let body = s.parent()?;
-        let owner = body.parent().map(|o| o.kind());
-        let documents = body.kind() == "module" || matches!(owner, Some("function_definition" | "class_definition"));
-        if documents && first_statement(body) == Some(s) {
-            return None;
-        }
+    if documents(literal, text, true) {
+        return None;
     }
     let mut cursor = literal.walk();
     let mut parts: Vec<Node> = literal.named_children(&mut cursor).filter(|n| n.kind() == "string").collect();

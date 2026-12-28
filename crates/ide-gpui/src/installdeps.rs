@@ -152,6 +152,15 @@ fn nearest(path: Option<&Path>, asked: bool, root: &Path) -> Option<(PathBuf, Ma
     })
 }
 
+/// The install ended well: the type checkers and External Libraries read the packages again.
+fn packages_changed(backend: &crate::backend::Backend, cx: &mut App) {
+    let task = backend.call_trusted(cx, |host, w| async move {
+        ide_host::ops::sdk::python_packages_changed(&*host.project(&w)?).await;
+        Ok(())
+    });
+    task.detach();
+}
+
 /// Installs the dependencies of the manifest at `path`; without one, of the active file's nearest manifest.
 pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspace>) {
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
@@ -193,7 +202,15 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
             };
             this.show_tool(ToolId::Run, cx);
             let run = this.run_bar().read(cx).run().clone();
-            cx.defer(move |cx| run.update(cx, |r, cx| r.start_then(config, |r, _, cx| r.reload(cx), cx)));
+            let python = manifest == Manifest::Python;
+            let then =
+                move |r: &mut crate::run::Run, exit: Option<crate::run::Exit>, cx: &mut Context<crate::run::Run>| {
+                    r.reload(cx);
+                    if python && exit.is_some_and(|e| e.code == Some(0)) {
+                        packages_changed(&backend, cx);
+                    }
+                };
+            cx.defer(move |cx| run.update(cx, |r, cx| r.start_then(config, then, cx)));
         })
         .ok();
     })

@@ -827,6 +827,7 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
+                    crate::ops::django::files_changed(&root, &changed, &batch.removed);
                     phpstan.files_removed(batch.removed.iter());
                     swiftlint.files_removed(batch.removed.iter());
                     lsp.project_files_changed(batch.created.iter().chain(&batch.removed));

@@ -1,0 +1,95 @@
+//! `cases.json` holds the texts of the web version's inspection tests with what its inspections said of them:
+//! `[producer, options that are on, text, [[from, to, text after the fix or null], …]]`, in UTF-16 offsets.
+
+use crate::{LanguageId, PythonFix, Syntax};
+
+type Case = (String, Vec<String>, String, Vec<(usize, usize, Option<String>)>);
+
+fn fixed(text: &str, fix: &PythonFix) -> String {
+    let mut out = text.to_owned();
+    for (range, insert) in fix.edits.iter().rev() {
+        out.replace_range(range.clone(), insert);
+    }
+    out
+}
+
+/// Texts the two parsers read differently, each with the reason.
+const DIFFERENT: &[(&str, &str)] = &[
+    ("@property\n@a[0]\n@classmethod\ndef f(cls):\n    pass\n", "any expression is a decorator since Python 3.9"),
+    ("@property\n@classmethod\ndef f(cls):\n    x = (\n", "an open bracket takes the function with it"),
+    ("def f(x=[]):\n    return [\n", "an open bracket takes the function with it"),
+    (
+        "def f(a, b):\n    \"\"\"Doc.\n\n    :param a: x\n    \"\"\"\n    x = (\n",
+        "an open bracket takes the function with it",
+    ),
+];
+
+#[test]
+fn problems_and_fixes_are_those_of_the_web_version() {
+    let syntax = Syntax::new();
+    let cases: Vec<Case> = serde_json::from_str(include_str!("cases.json")).unwrap();
+    let mut wrong = Vec::new();
+    for (producer, options, text, expected) in &cases {
+        let found = syntax.python_problems(
+            &LanguageId::new("python"),
+            text,
+            "    ",
+            |p| p == producer,
+            |_, option| options.iter().any(|o| o == option),
+        );
+        let units = |at: usize| text[..at].encode_utf16().count();
+        let found: Vec<(usize, usize, Option<String>)> = found
+            .iter()
+            .map(|p| (units(p.bytes.start), units(p.bytes.end), p.fix.as_ref().map(|f| fixed(text, f))))
+            .collect();
+        if found != *expected && !DIFFERENT.iter().any(|(t, _)| t == text) {
+            wrong.push(format!("{producer} {options:?}\n{text}\n  expected {expected:?}\n  found    {found:?}\n"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+}
+
+fn suppressed(text: &str, producer: &str, at: &str) -> Vec<(String, String)> {
+    let at = text.find(at).unwrap();
+    let fixes = Syntax::new().python_suppressions(&LanguageId::new("python"), text, producer, at);
+    fixes.iter().map(|f| (f.title.clone(), fixed(text, f))).collect()
+}
+
+#[test]
+fn a_problem_is_suppressed_for_its_statement_function_and_class() {
+    let text = "class A:\n    @cached\n    def f(self):\n        x = 1 / 0\n";
+    let of = |title: &str, line: &str, indent: &str| {
+        let comment = format!("{indent}# noinspection PyDivisionByZero\n{indent}{line}");
+        (title.to_owned(), text.replacen(&format!("{indent}{line}"), &comment, 1))
+    };
+    let expected = [
+        of("Suppress for statement", "x = 1 / 0", "        "),
+        of("Suppress for function", "@cached", "    "),
+        of("Suppress for class", "class A", ""),
+    ];
+    let suppressed = suppressed(text, "python-division-by-zero", "1 / 0");
+    assert_eq!(suppressed, expected);
+    let problems = |text: &str| {
+        Syntax::new().python_problems(
+            &LanguageId::new("python"),
+            text,
+            "    ",
+            |p| p.contains("division"),
+            |_, _| false,
+        )
+    };
+    assert_eq!(problems(text).len(), 1);
+    for (title, text) in suppressed {
+        assert!(problems(&text).is_empty(), "{title}\n{text}");
+    }
+}
+
+#[test]
+fn an_id_joins_the_comment_that_is_there() {
+    let text = "# noinspection PyList\nx = 1 / 0\n";
+    let found = suppressed(text, "python-division-by-zero", "1 / 0");
+    assert_eq!(
+        found,
+        [("Suppress for statement".into(), "# noinspection PyList,PyDivisionByZero\nx = 1 / 0\n".into())]
+    );
+}

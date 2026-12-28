@@ -99,6 +99,18 @@ pub fn rig_fake_with(
     (rig, log)
 }
 
+/// For `rig_fake_with`: `.py` files are served by `fake_ls.py` too.
+pub fn fake_python(project: &std::path::Path) {
+    let script = toml_str(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/fake_ls.py"));
+    std::fs::write(
+        project.parent().unwrap().join("config/languages/python.toml"),
+        format!(
+            "id = \"python\"\nname = \"Python\"\nextensions = [\"py\"]\ntree-sitter = \"python\"\n\n[[language-servers]]\nname = \"fake-py\"\ncommand = \"python3\"\nargs = [{script}]\n"
+        ),
+    )
+    .unwrap();
+}
+
 impl Rig {
     pub fn asked(&self, method: &str) -> usize {
         asked_in(&self.dir.path().join("fake_ls.log"), method)

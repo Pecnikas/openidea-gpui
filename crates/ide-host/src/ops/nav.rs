@@ -12,7 +12,7 @@ use super::{blocking, library_files};
 use crate::Host;
 use crate::Project;
 use ide_command::command;
-use ide_core::{Diagnostic, DocId, IdeResult, IpcPath, LanguageId, Location, Pos, Range, RequestId};
+use ide_core::{Diagnostic, DocId, IdeResult, IpcPath, LanguageId, Location, Pos, Range, RequestId, SymbolKind};
 use ide_index::python_library::{PythonImportCandidate, PythonLibraries};
 use ide_index::{ExtensionCount, FileMatch, IndexStatus, SymbolFilter, SymbolMatch};
 use ide_language::{CSS_VARIABLE, FileReference, WebReference};
@@ -454,6 +454,49 @@ pub async fn nav_python_library_module(
 pub async fn nav_python_module(host: &Host, window: &str, path: IpcPath) -> IdeResult<Option<String>> {
     let project = host.project(window)?;
     blocking(move || Ok(importable_python_module(&project.root, &project.roots(), &PathBuf::from(path)))).await
+}
+
+/// A top-level name of another Python file of the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PythonProjectName {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The module to import it from.
+    pub module: String,
+}
+
+/// The project's top-level Python names that `query` matches, each once per module, without those of the file `path`.
+#[command(trust = always)]
+pub async fn nav_python_names(
+    host: &Host,
+    window: &str,
+    path: IpcPath,
+    query: String,
+) -> IdeResult<Vec<PythonProjectName>> {
+    const LIMIT: usize = 100;
+    let project = host.project(window)?;
+    blocking(move || {
+        let roots = project.roots();
+        let mut out: Vec<PythonProjectName> = Vec::new();
+        for m in project.index.find_symbols(&query, SymbolFilter::All, LIMIT) {
+            use SymbolKind::{Class, Constant, Enum, Function, Interface, Struct, Trait, TypeAlias, Variable};
+            let top = matches!(
+                m.kind,
+                Class | Interface | Trait | TypeAlias | Struct | Enum | Function | Variable | Constant
+            );
+            if !top || m.container.is_some() || m.path == path {
+                continue;
+            }
+            let Some(module) = importable_python_module(&project.root, &roots, Path::new(&m.path.0)) else { continue };
+            let found = PythonProjectName { name: m.name, kind: m.kind, module };
+            if !out.contains(&found) {
+                out.push(found);
+            }
+        }
+        Ok(out)
+    })
+    .await
 }
 
 const PYTHON_KEYWORDS: [&str; 35] = [
@@ -1004,6 +1047,7 @@ ide_command::domain!(
     nav_python_library_classes,
     nav_python_library_imports,
     nav_python_module,
+    nav_python_names,
     nav_python_library_module,
     nav_python_stubs,
     nav_resolve_module,

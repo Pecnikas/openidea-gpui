@@ -68,7 +68,7 @@ fn make(view: &mut DocView, change: Change, window: &mut Window, cx: &mut Contex
 /// Enter in the editor; false when nothing applies and it breaks the line as usual.
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let language = view.language.as_str();
-    if view.read_only || !matches!(language, "yaml" | "json" | "jsonc" | "python") {
+    if view.read_only || !matches!(language, "yaml" | "json" | "jsonc" | "python" | "django-html") {
         return false;
     }
     if view.state.read(cx).completion_menu_state().open {
@@ -81,6 +81,7 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     });
     let change = match language {
         "yaml" => smart_indent.then(|| yaml::enter(&text, caret)).flatten(),
+        "django-html" => smart_indent.then(|| crate::django::enter(&text, caret, &view.indent.unit())).flatten(),
         "python" => {
             let unit = python::Unit {
                 tabs: !view.indent.insert_spaces,

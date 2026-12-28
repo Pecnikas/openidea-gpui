@@ -389,7 +389,10 @@ impl NotebookView {
         cx: &mut Context<Self>,
     ) -> Entity<EditorState> {
         let code = cell.cell_type == "code";
-        let language = crate::syntax::grammar_of(&self.backend.host, if code { "python" } else { "markdown" });
+        let id = if code { "python" } else { "markdown" };
+        let language = crate::syntax::grammar_of(&self.backend.host, id);
+        // No text editor of the language may have been opened yet.
+        crate::indent::install_editing(&self.backend.host, id, &language, cx);
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(false)
