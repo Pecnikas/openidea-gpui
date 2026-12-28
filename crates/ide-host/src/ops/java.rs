@@ -1214,6 +1214,7 @@ pub async fn java_build_workspace(
     if let Some(id) = request {
         host.end_request(id);
     }
+    super::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
     result
 }
 
