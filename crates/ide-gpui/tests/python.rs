@@ -2734,9 +2734,8 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     let code = "import os\n\nOrdinary = 1\n";
     let models = "class OrderBook: ...\nclass Shelf:\n    class OrderInner: ...\n";
     let files: &[(&str, &[u8])] = &[("a.py", code.as_bytes()), ("shop/models.py", models.as_bytes())];
-    let mut rig = rig_with(cx, files);
+    let (mut rig, _) = common::rig_fake_with(cx, files, common::fake_python);
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    rig.trust();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let index = backend.host.project(&backend.window).unwrap();
     rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
@@ -2757,6 +2756,8 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.simulate_keystrokes("ctrl-space");
     rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
     assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
+    let at = labels(&state, &rig.cx).iter().position(|l| l == "OrderBook").unwrap();
+    (0..at).for_each(|_| rig.cx.simulate_keystrokes("down"));
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     let text = rig_text(&mut rig.cx, &view);
