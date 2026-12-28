@@ -8853,11 +8853,13 @@ async fn an_opencode_child_that_asks_or_ends_as_the_turn_does_finishes_the_task_
         agent.go.store(0, Ordering::Release);
         mgr.prompt(&id, text("hold"), false).await.unwrap();
         until(|| agent.prompts.lock().len() == 3).await;
+        let events = watch(&mgr);
         if asks {
             opencode_child_asks(&agent, "c1");
-            open_requests(&mgr, &id, 1).await;
+            // The request is listed before the user is told of it.
+            wait_for_attention(&events, AgentAttentionReason::Input).await;
+            events.lock().clear();
         }
-        let events = watch(&mgr);
         {
             // Between the end of the turn and the status it leaves.
             let _file = task.file.lock();
