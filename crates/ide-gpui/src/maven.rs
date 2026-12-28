@@ -52,6 +52,11 @@ pub fn effective_pom_of(path: &Path) -> Option<String> {
     Some(json["pom"].as_str()?.to_owned())
 }
 
+/// What an effective POM is called where the path of its document would show; None for other documents.
+pub fn effective_title(path: &Path) -> Option<String> {
+    effective_pom_of(path).map(|pom| format!("Effective POM ({pom})"))
+}
+
 /// The version of a dependency a newer one can be looked up for: not a range, a property or a snapshot.
 fn upgradable(d: &MavenDependency) -> Option<String> {
     let v = d.version.as_deref().filter(|v| !v.is_empty())?;
