@@ -8,7 +8,7 @@ sys.dont_write_bytecode = True
 import argparse, json, os, pathlib, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
-BIN = pathlib.Path(os.environ["BENCH_BIN"])  # main, rows, rows-trace, fork, xdrive, xframes
+BIN = pathlib.Path(os.environ["BENCH_BIN"])  # main, rows, rows-trace, park, fork, xdrive, xframes
 SOURCE = pathlib.Path(os.environ["BENCH_SOURCE"])  # the large Rust file
 
 FULL = {"KARYOFORGE_FULL_REDRAW": "1"}
@@ -19,6 +19,8 @@ VARIANTS = {
     # The app of this repository.
     "main": ("main", {}),
     "main+rows": ("rows", {}),
+    # main with only the parked X11 refresh timer (fork commit dfaa04da).
+    "main+park": ("park", {}),
     # Diagnostic build of the two: stage timers, the cache switched by an environment variable.
     "trace-main": ("rows-trace", {"KARYOFORGE_NO_ROW_CACHE": "1", "KARYOFORGE_TRACE_FRAME": "summary"}),
     "trace-main+rows": ("rows-trace", {"KARYOFORGE_TRACE_FRAME": "summary"}),

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs the timing matrix in interleaved order and appends to OUT. Runs already in OUT are skipped, so it can be
-stopped and started again. matrix.py OUT [REPS] [SIZE/CORES,...] [--variants A,B] [--groups A,B/C] [--trace]"""
+stopped and started again. matrix.py OUT [REPS] [SIZE/CORES,...] [--variants A,B] [--groups A,B/C] [--trace]
+[--env NAME=VALUE]"""
 import argparse, json, pathlib, subprocess, sys, time
 
 p = argparse.ArgumentParser()
@@ -10,6 +11,7 @@ p.add_argument("configs", nargs="?")
 p.add_argument("--variants")
 p.add_argument("--groups", help="scenarios of one process separated by commas, processes by slashes")
 p.add_argument("--trace", action="store_true", help="frame trace on; use another OUT than for the timing without it")
+p.add_argument("--env", action="append", default=[], help="for the app; use another OUT for each setting")
 a = p.parse_args()
 out, reps = a.out, a.reps
 HERE = pathlib.Path(__file__).resolve().parent
@@ -23,7 +25,7 @@ if a.variants:
     VARIANTS = a.variants.split(",")
 if a.groups:
     GROUPS = a.groups.split("/")
-TRACE = ["--env", "KARYOFORGE_TRACE_FRAME=summary"] if a.trace else []
+TRACE = [x for e in a.env + ["KARYOFORGE_TRACE_FRAME=summary"] * a.trace for x in ("--env", e)]
 
 
 def building():
