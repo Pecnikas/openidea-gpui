@@ -784,7 +784,11 @@ impl StatusBar {
             .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
         match file.filter(|f| self.backend.is_file(f)) {
             Some(file) => {
-                self.workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+                // The menu action and the tool windows call this from inside an update of the workspace.
+                let workspace = self.workspace.clone();
+                window.defer(cx, move |window, cx| {
+                    workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+                });
             }
             None => self.overlay.update(cx, |o, cx| {
                 o.notify(Level::Info, "The project has no settings file yet: choose an interpreter to create it.", cx)
