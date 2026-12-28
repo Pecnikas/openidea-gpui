@@ -227,6 +227,8 @@ pub struct DocView {
     load_changes: Option<Entity<crate::loadchanges::LoadChanges>>,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
+    /// The build file of a project that is not loaded (`unlinked.rs`).
+    pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     pub(crate) edits: u64,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
@@ -650,6 +652,8 @@ impl DocView {
         let events = backend.events.clone();
         let bundle = crate::bundler::is_gemfile(&info.path)
             .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
+        let unlinked = crate::unlinked::applies(&info.path)
+            .then(|| cx.new(|cx| crate::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx)));
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -723,6 +727,9 @@ impl DocView {
         if let Some(python) = interpreters.and_then(|p| p.upgrade()) {
             subscriptions.push(cx.observe(&python, |_, _, cx| cx.notify()));
         }
+        if let Some(u) = &unlinked {
+            subscriptions.push(cx.observe(u, |_, _, cx| cx.notify()));
+        }
         if let Some(b) = &bundle {
             subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
             subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
@@ -751,6 +758,7 @@ impl DocView {
             requirements,
             load_changes,
             bundle,
+            unlinked,
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
@@ -4703,6 +4711,7 @@ impl Render for DocView {
             .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
+            .children(self.unlinked.clone().and_then(|u| crate::unlinked::banner(&u, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)

@@ -308,6 +308,7 @@ pub mod unittests;
 pub mod unity;
 pub mod unitymodel;
 pub mod unitytree;
+pub mod unlinked;
 pub mod unwrap;
 pub mod valgrind;
 pub mod varname;
