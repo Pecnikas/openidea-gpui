@@ -77,7 +77,7 @@ fn changed(rig: &mut Rig) -> (Entity<Git>, PathBuf, Entity<CommitPanel>) {
     std::fs::write(dir.join("n.txt"), "new\n").unwrap();
     git_cli(&dir, &["add", "b.txt"]);
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
-    wait(rig, &git, "three changes", |g| g.changes.len() == 3);
+    wait(rig, &git, "three changes", |g| g.changes.len() == 3 && g.staged().len() == 1);
     let panel = panel(rig);
     rig.cx.run_until_parked();
     (git, dir, panel)
