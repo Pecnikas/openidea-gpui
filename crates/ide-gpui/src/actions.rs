@@ -16,7 +16,9 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
+use regex::Regex;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 actions!(
     edit,
@@ -1037,8 +1039,14 @@ fn paste_text(
     let smart = if force { None } else { crate::smartkeys::paste(view, &doc, &sels, text) };
     let whole = crate::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
     let block = whole.as_deref().filter(|_| reformat && !linewise).unwrap_or(text);
+    let at_column = || match sels.as_slice() {
+        [one] if reformat && !linewise && matches!(view.language.as_str(), "python" | "gdscript") => {
+            paste_at_column(&doc, one, text, &view.indent)
+        }
+        _ => None,
+    };
     let planned = || plan_paste(&doc, &sels, block, linewise, &mode, reformat, &view.indent, force);
-    let Some(out) = list.or(literal).or(smart).or_else(planned) else { return false };
+    let Some(out) = list.or(literal).or(smart).or_else(at_column).or_else(planned) else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -2568,6 +2576,25 @@ mod tests {
         let t = "one two three";
         let sels = [Sel { anchor: 8, head: 13 }, Sel { anchor: 0, head: 3 }];
         assert_eq!(selected_text(t, &sels), "one\nthree");
+    }
+
+    #[test]
+    fn a_paste_in_python_keeps_its_column_but_below_a_colon() {
+        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let pasted = |marked: &str, text: &str| {
+            let at = marked.find('|').unwrap();
+            let t = marked.replace('|', "");
+            splice(&t, &paste_at_column(&t, &caret(at), text, &indent).unwrap().edits)
+        };
+        let block = "def b():\n    return 2";
+        assert_eq!(pasted("def a():\n    return 1\n\n|\n", block), format!("def a():\n    return 1\n\n{block}\n"));
+        assert_eq!(
+            pasted("class A:\n    x = 1\n    |\n", block),
+            "class A:\n    x = 1\n    def b():\n        return 2\n"
+        );
+        for empty in ["class A:  # why\n|", "class A:  # why\n  |"] {
+            assert_eq!(pasted(empty, block), "class A:  # why\n    def b():\n        return 2");
+        }
     }
 
     #[test]
