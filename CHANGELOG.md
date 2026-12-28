@@ -21,7 +21,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - fish is a built-in language. CUDA files open as C++, `.t` files as Perl.
 - Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
 - Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
-- Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name.
+- Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name. Creating an environment can be cancelled, stub-only packages can be installed, and External Libraries refreshes after a package is installed.
 - Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
@@ -40,6 +40,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - CSV and TSV files over 512 MB open read-only, page by page.
 - Emmet, on by default: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP. Tab after a plain word in HTML text now makes a tag; Settings › Editor › General › Emmet changes the key or turns it off.
 - Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion.
+- Asking for completion a second time lists the names of a Python project with their imports. Notebook cells pair brackets and quotes.
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
 - The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
@@ -107,7 +108,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ### Fixed
 
-- The completion list opens when a plugin finishes loading while you type.
+- The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.
 - Autosave stays off after Keep My Version until you save the file yourself.
