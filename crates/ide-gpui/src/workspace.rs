@@ -419,6 +419,8 @@ pub struct ProjectState {
     pub trusted: bool,
     /// "Stay restricted" was chosen: the banner stays away, the project stays untrusted.
     pub banner_dismissed: bool,
+    /// The project of the workspace that keeps a trusted root restricted: the banner names it.
+    pub restricted_by: Option<PathBuf>,
     /// The root is a linked Git worktree: the window title names its branch.
     pub linked_worktree: bool,
 }
@@ -4534,6 +4536,8 @@ impl Workspace {
                 self.askpass.update(cx, |a, cx| a.done(*id, window, cx));
             }
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
+                self.update_restricted_by();
+                cx.notify();
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
@@ -5556,8 +5560,10 @@ impl Workspace {
                             name: info.name,
                             trusted: info.trusted,
                             banner_dismissed: false,
+                            restricted_by: None,
                             linked_worktree: is_linked_worktree(&root),
                         });
+                        this.update_restricted_by();
                         this.hidden = Default::default();
                         this.update_title(window, cx);
                         this.pull_requests().update(cx, |p, cx| p.reset(cx));
@@ -5732,7 +5738,8 @@ impl Workspace {
         let task = self.backend.call(cx, {
             let root = root.clone();
             move |host, w| async move {
-                ops::project::project_trust_set(&host, root, true, false).await?;
+                let restricting = host.trust.restricting_project(&root)?.unwrap_or(root);
+                ops::project::project_trust_set(&host, restricting, true, false).await?;
                 Ok(window_trusted(&host, &w))
             }
         });
@@ -5743,6 +5750,7 @@ impl Workspace {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
                         p.trusted = trusted;
                     }
+                    this.update_restricted_by();
                     if !trusted {
                         this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
@@ -5754,6 +5762,13 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    fn update_restricted_by(&mut self) {
+        if let Some(p) = &mut self.project {
+            let restricting = self.backend.host.trust.restricting_project(&p.root).ok().flatten();
+            p.restricted_by = restricting.filter(|by| *by != p.root);
+        }
     }
 
     /// The first open of a folder nobody decided about asks whether to trust it (`features/project-trust`).
@@ -5817,6 +5832,7 @@ impl Workspace {
                         p.trusted = trusted;
                         p.banner_dismissed = false;
                     }
+                    this.update_restricted_by();
                     if !trusted && decision != crate::trust::Decision::Restricted {
                         this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
@@ -6838,9 +6854,16 @@ impl Render for Workspace {
                 .border_1()
                 .border_color(p.feedback_warning_border)
                 .bg(p.feedback_warning)
-                .child(div().flex_1().child(crate::locale::text(
-                    "Restricted mode: running, debugging and building are off until you trust this project.",
-                )))
+                .child(div().flex_1().child(match &project.restricted_by {
+                    Some(by) => SharedString::from(crate::locale::message(
+                        "Restricted mode: running, debugging and building are off until you trust {project}.",
+                        "project",
+                        &by.display().to_string(),
+                    )),
+                    None => crate::locale::text(
+                        "Restricted mode: running, debugging and building are off until you trust this project.",
+                    ),
+                }))
                 .child(
                     Button::new("trust")
                         .primary()
