@@ -109,7 +109,7 @@ impl PhpProperty {
 }
 
 /// A method's head and the lines of its body.
-type Method = (String, Vec<String>);
+pub(super) type Method = (String, Vec<String>);
 
 impl PhpClass {
     fn lacks(&self, method: &str) -> bool {
@@ -132,6 +132,28 @@ impl PhpClass {
             .collect()
     }
 
+    /// The accessors asked for; `None` when the class has one of them or `p` can't have it.
+    pub(super) fn accessors(&self, p: &PhpProperty, getter: bool, setter: bool, fluent: bool) -> Option<Vec<Method>> {
+        if (getter && !self.lacks(&p.getter())) || (setter && (p.readonly || !self.lacks(&p.setter()))) {
+            return None;
+        }
+        let mut out = Vec::new();
+        if getter {
+            let ty = p.ty.as_ref().map(|ty| format!(": {ty}")).unwrap_or_default();
+            out.push((format!("public function {}(){ty}", p.getter()), vec![format!("return $this->{};", p.name)]));
+        }
+        if setter {
+            let assigned = format!("$this->{0} = ${0};", p.name);
+            let (result, body) = if fluent {
+                ("self", vec![assigned, String::new(), "return $this;".into()])
+            } else {
+                ("void", vec![assigned])
+            };
+            out.push((format!("public function {}({}): {result}", p.setter(), p.parameter()), body));
+        }
+        Some(out)
+    }
+
     fn offered(&self, what: PhpGenerator) -> impl Iterator<Item = &PhpProperty> {
         self.properties.iter().filter(move |p| match what {
             PhpGenerator::Constructor => !p.promoted,
@@ -143,7 +165,6 @@ impl PhpClass {
     }
 
     fn methods(&self, what: PhpGenerator, chosen: &[usize]) -> Vec<Method> {
-        let method = |head: String, body: String| (format!("public function {head}"), vec![body]);
         if what == PhpGenerator::MagicMethods {
             let free: Vec<Magic> = MAGIC_METHODS.into_iter().filter(|(name, ..)| self.lacks(name)).collect();
             let chosen = chosen.iter().filter_map(|i| free.get(*i));
@@ -163,16 +184,15 @@ impl PhpClass {
             return vec![(format!("public function __construct({})", parameters.join(", ")), body)];
         }
         let mut out: Vec<Method> = Vec::new();
-        let mut written = HashSet::new();
+        // `$first_name` and `$firstName` share their accessors: both go to the first, even if it is readonly and has
+        // no setter.
+        let mut taken = self.methods.clone();
         for p in chosen {
-            if what.getters() && self.lacks(&p.getter()) && written.insert(p.getter().to_ascii_lowercase()) {
-                let ty = p.ty.as_ref().map(|ty| format!(": {ty}")).unwrap_or_default();
-                out.push(method(format!("{}(){ty}", p.getter()), format!("return $this->{};", p.name)));
+            if taken.insert(p.getter().to_ascii_lowercase()) && what.getters() {
+                out.extend(self.accessors(p, true, false, false).unwrap_or_default());
             }
-            let set = what.setters() && !p.readonly && self.lacks(&p.setter());
-            if set && written.insert(p.setter().to_ascii_lowercase()) {
-                let head = format!("{}({}): void", p.setter(), p.parameter());
-                out.push(method(head, format!("$this->{0} = ${0};", p.name)));
+            if taken.insert(p.setter().to_ascii_lowercase()) && what.setters() && !p.readonly {
+                out.extend(self.accessors(p, false, true, false).unwrap_or_default());
             }
         }
         out
@@ -180,7 +200,7 @@ impl PhpClass {
 }
 
 /// The class or trait around the caret and its body; none in an anonymous class.
-fn class_node(tree: &Tree, at: usize) -> Option<(Node<'_>, Node<'_>)> {
+pub(super) fn class_node(tree: &Tree, at: usize) -> Option<(Node<'_>, Node<'_>)> {
     sides(tree, at).into_iter().rev().find_map(|node| {
         let class = ancestors(node).find(|n| {
             n.is_named()
@@ -199,7 +219,7 @@ fn class_node(tree: &Tree, at: usize) -> Option<(Node<'_>, Node<'_>)> {
     })
 }
 
-fn class_of(class: Node, body: Node, text: &str) -> PhpClass {
+pub(super) fn class_of(class: Node, body: Node, text: &str) -> PhpClass {
     let written = |node: Node| text[node.byte_range()].to_owned();
     let read_only = |node: Node| child_of_kind(node, "readonly_modifier").is_some();
     let property = |node: Node, variable: Node, promoted: bool| PhpProperty {
@@ -234,51 +254,65 @@ fn class_of(class: Node, body: Node, text: &str) -> PhpClass {
     PhpClass { properties: declared, methods }
 }
 
+/// Whether `member` was cut short, by the end of the text or by syntax the grammar does not know.
+fn unfinished(member: Node) -> bool {
+    std::iter::successors(Some(member), |n| n.child(n.child_count().checked_sub(1)? as u32))
+        .any(|n| n.is_error() || n.is_missing())
+}
+
 /// Where the blocks go: after the last member, or for a constructor after the last member in front of the first method
-/// and that method's comments.
-fn insertion(class: Node, body: Node, text: &str, blocks: &[Method], unit: &str, constructor: bool) -> Edit {
-    let indent_of = |at: usize| {
-        let line = &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..];
-        line[..line.len() - line.trim_start_matches([' ', '\t']).len()].to_owned()
-    };
-    let class_indent = indent_of(class.start_byte());
-    let members: Vec<Node> = all_children(body).into_iter().filter(Node::is_named).collect();
-    let one_line = class.start_position().row == body.end_position().row;
-    let indent = match members.first() {
-        Some(first) if !one_line => indent_of(first.start_byte()),
-        _ => format!("{class_indent}{unit}"),
-    };
+/// and that method's comments. What follows on the same line moves to a line of its own.
+pub(super) fn insertion(class: Node, body: Node, text: &str, blocks: &[Method], unit: &str, constructor: bool) -> Edit {
+    let before = |at: usize| &text[text[..at].rfind('\n').map_or(0, |i| i + 1)..at];
+    let after = |at: usize| &text[at..text[at..].find('\n').map_or(text.len(), |i| at + i)];
+    let class_line = before(class.start_byte());
+    let class_indent = &class_line[..class_line.len() - class_line.trim_start().len()];
+    // Some nodes take the line break behind them.
+    let end = |n: Node| n.start_byte() + text[n.byte_range()].trim_end().len();
+    let (open, close) = (body.start_byte() + 1, body.end_byte() - 1);
+    let members: Vec<Node> =
+        all_children(body).into_iter().filter(|n| n.start_byte() >= open && n.end_byte() <= close).collect();
+    let own_line = members.iter().find(|m| !m.is_error() && before(m.start_byte()).trim().is_empty());
+    let indent = own_line.map_or(format!("{class_indent}{unit}"), |m| before(m.start_byte()).to_owned());
     let written: Vec<String> = blocks
         .iter()
         .map(|(head, lines)| {
-            let lines: String = lines.iter().map(|l| format!("{indent}{unit}{l}\n")).collect();
+            let lines: String =
+                lines.iter().map(|l| if l.is_empty() { "\n".into() } else { format!("{indent}{unit}{l}\n") }).collect();
             format!("{indent}{head}\n{indent}{{\n{lines}{indent}}}")
         })
         .collect();
     let written = written.join("\n\n");
     let method = members.iter().position(|m| constructor && m.kind() == "method_declaration");
-    let mut before = &members[..method.unwrap_or(members.len())];
-    // A comment behind a property on its line belongs to that property.
-    while let (Some(_), Some((comment, rest))) = (method, before.split_last()) {
-        let line = text[..comment.start_byte()].rfind('\n').map_or(0, |i| i + 1);
-        if comment.kind() != "comment" || !text[line..comment.start_byte()].trim().is_empty() {
-            break;
+    let mut count = method.unwrap_or(members.len());
+    while let Some(member) = count.checked_sub(1).map(|i| members[i]) {
+        // The `;` in `function f() {};` is an error too, but stays with the method.
+        if !unfinished(member) || &text[member.byte_range()] == ";" {
+            let Some(below) = members.get(count).filter(|_| member.kind() == "comment") else { break };
+            // A comment that ends the line of a member belongs to it, unless it is the docblock of what the next
+            // line starts.
+            let docblock = text[member.byte_range()].starts_with("/**")
+                && below.kind() != "comment"
+                && text[end(member)..below.start_byte()].matches('\n').count() == 1;
+            let beside = !before(member.start_byte()).trim().is_empty() && after(end(member)).trim().is_empty();
+            if beside && !docblock {
+                break;
+            }
         }
-        before = rest;
+        count -= 1;
     }
-    if let Some(last) = before.last() {
-        let end = last.start_byte() + text[last.byte_range()].trim_end().len();
-        // On one line the closing brace gets a line of its own.
-        let tail = if one_line && method.is_none() { format!("\n{class_indent}") } else { String::new() };
-        let to = if tail.is_empty() { end } else { body.end_byte() - 1 };
-        return (end..to, format!("\n\n{written}{tail}"));
-    }
-    let (open, close) = (body.start_byte() + 1, body.end_byte() - 1);
-    if members.is_empty() && !text[open..close].contains('\n') {
-        (open..close, format!("\n{written}\n{class_indent}"))
-    } else {
-        (open..open, format!("\n{written}{}", if members.is_empty() { "" } else { "\n" }))
-    }
+    let last = count.checked_sub(1).map(|i| members[i]);
+    let from = last.map_or(open, end);
+    let rest = after(from);
+    let next = rest.trim_start();
+    let to = if next.is_empty() { from } else { from + rest.len() - next.len() };
+    let tail = match last {
+        _ if !next.is_empty() && to == close => format!("\n{class_indent}"),
+        _ if !next.is_empty() => format!("\n\n{indent}"),
+        None if !members.is_empty() => "\n".to_owned(),
+        _ => String::new(),
+    };
+    (from..to, format!("{}{written}{tail}", if last.is_some() { "\n\n" } else { "\n" }))
 }
 
 impl Syntax {
@@ -320,12 +354,18 @@ mod tests {
     }
 
     /// The text after `what` with the candidates `pick` accepts.
-    fn generated(marked: &str, what: PhpGenerator, pick: impl Fn(&str) -> bool) -> String {
+    fn written(marked: &str, what: PhpGenerator, pick: impl Fn(&str) -> bool) -> String {
         let (at, mut text) = (marked.find('|').unwrap(), marked.replacen('|', "", 1));
         let offered = class(marked).unwrap().candidates(what);
         let chosen: Vec<usize> = (0..offered.len()).filter(|i| pick(&offered[*i].0)).collect();
         let (range, new) = Syntax::new().php_generate(&text, at, what, &chosen, "    ").unwrap();
         text.replace_range(range, &new);
+        text
+    }
+
+    /// The same, in code that stays valid.
+    fn generated(marked: &str, what: PhpGenerator, pick: impl Fn(&str) -> bool) -> String {
+        let text = written(marked, what, pick);
         let mut parser = tree_sitter::Parser::new();
         parser.set_language(&tree_sitter_php::LANGUAGE_PHP.into()).unwrap();
         assert!(!parser.parse(&text, None).unwrap().root_node().has_error(), "{text}");
@@ -438,5 +478,68 @@ mod tests {
         assert!(text.contains("public function __clone(): void\n    {\n    }"));
         let text = all("<?php\nclass A\n{|\n}\n", MagicMethods);
         assert!(text.contains("function __construct()\n") && text.contains("function __destruct()\n"), "{text}");
+    }
+
+    #[test]
+    fn a_constructor_keeps_the_rest_of_the_class() {
+        let new = "    public function __construct()\n    {\n    }\n";
+        let new_x = "    public function __construct($x)\n    {\n        $this->x = $x;\n    }\n";
+        for (body, expected) in [
+            ("{ public function run() {} }", "{\n<new>\n    public function run() {} }"),
+            ("{ private $x; public function run() {} }", "{ private $x;\n\n<new x>\n    public function run() {} }"),
+            ("{ private $x; }", "{ private $x;\n\n<new x>}"),
+            ("{ /* todo */ }", "{ /* todo */\n\n<new>}"),
+            (
+                "{ private $x; /** Runs. */ function run() {} }",
+                "{ private $x;\n\n<new x>\n    /** Runs. */ function run() {} }",
+            ),
+            (
+                "{ private $x; /** Runs. */\n    function run() {}\n}",
+                "{ private $x;\n\n<new x>\n    /** Runs. */\n    function run() {}\n}",
+            ),
+            (
+                "{\n    private $x; /* count */\n    // Runs.\n    function run() {}\n}",
+                "{\n    private $x; /* count */\n\n<new x>    // Runs.\n    function run() {}\n}",
+            ),
+            (
+                "{\n    private $x; /** count */\n\n    function run() {}\n}",
+                "{\n    private $x; /** count */\n\n<new x>\n    function run() {}\n}",
+            ),
+            (
+                "{\n    private $x; /** count */\n    /** Runs. */\n    function run() {}\n}",
+                "{\n    private $x; /** count */\n\n<new x>    /** Runs. */\n    function run() {}\n}",
+            ),
+            (
+                "{\n    private $x;\n    /** @var int */\n    $\n}",
+                "{\n    private $x;\n\n<new x>    /** @var int */\n    $\n}",
+            ),
+            ("{ // note\n}", "{ // note\n\n<new>}"),
+            (
+                "{\n    private $x;\n    /** Runs. */\n    public function run()\n}",
+                "{\n    private $x;\n\n<new x>    /** Runs. */\n    public function run()\n}",
+            ),
+        ] {
+            let (marked, expected) =
+                (body.replacen('{', "{|", 1), expected.replace("<new>", new).replace("<new x>", new_x));
+            let text = written(&format!("<?php\nclass A {marked}\n"), Constructor, |_| true);
+            assert_eq!(text, format!("<?php\nclass A {expected}\n"), "{body}");
+        }
+    }
+
+    #[test]
+    fn accessors_go_behind_the_last_member() {
+        assert_eq!(
+            all("<?php\nif (true) {\n    class A {| private $x; function run() {} }\n}\n", Getters),
+            "<?php\nif (true) {\n    class A { private $x; function run() {}\n\n        public function getX()\n        {\n            return $this->x;\n        }\n    }\n}\n"
+        );
+        let stray = written("<?php\nclass A\n{|\n    private $x;\n    function run() {};\n}\n", Getters, |_| true);
+        assert!(stray.contains("function run() {};\n\n    public function getX()"), "{stray}");
+    }
+
+    #[test]
+    fn a_setter_is_not_written_beside_the_getter_of_another_property() {
+        let both = "<?php\nclass A\n{|\n    private readonly int $first_name;\n    private int $firstName;\n}\n";
+        let text = all(both, GettersAndSetters);
+        assert!(text.contains("return $this->first_name;") && !text.contains("setFirstName"), "{text}");
     }
 }
