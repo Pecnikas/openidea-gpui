@@ -133,6 +133,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Debugging C++ with CodeLLDB waits for the program to load, and Kotlin falls back to kotlin-debug-adapter.
 - Remote development sends small replies ahead of large ones.
 - Passwords are no longer offered for another host. A commit message stays with its project when you open another one, and Refresh saves unsaved edits first.
+- A damaged `run.toml` is no longer overwritten when run configurations are saved.
+- Plugins from Git URLs ask before they are installed.
 - Partial staging and patches work with unusual file names and folder prefixes.
 - A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
