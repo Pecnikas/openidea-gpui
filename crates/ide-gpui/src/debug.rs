@@ -1077,6 +1077,14 @@ impl Debugger {
                 let path = path.to_path_buf();
                 self.breakpoints.update(cx, |b, cx| b.refresh_states(path, cx));
             }
+            E::FunctionBreakpointChanged { index, name, verified, message } => {
+                let state = Verified { ok: *verified, message: message.clone() };
+                self.breakpoints.update(cx, |b, cx| b.function_judged(*index as usize, name, state, cx));
+            }
+            E::DataBreakpointChanged { index, data_id, verified, message } => {
+                let state = Verified { ok: *verified, message: message.clone() };
+                self.breakpoints.update(cx, |b, cx| b.watchpoint_judged(*index as usize, data_id, state, cx));
+            }
             E::Exited { code, signal } => {
                 let s = self.session_mut(id);
                 s.exit = Some(*code);

@@ -1026,6 +1026,25 @@ impl Breakpoints {
         .detach();
     }
 
+    /// The debugger set (or lost) a function breakpoint after it answered: java-debug sets one when its class loads.
+    /// `name` differs when the list was edited since it was sent.
+    pub fn function_judged(&mut self, index: usize, name: &str, state: Verified, cx: &mut Context<Self>) {
+        let entry = self.others.functions.get_mut(index).filter(|f| f.enabled && f.name == name);
+        if let Some(f) = entry.filter(|_| self.live && !self.muted) {
+            f.state = Some(state);
+            cx.notify();
+        }
+    }
+
+    /// The same for a watchpoint.
+    pub fn watchpoint_judged(&mut self, index: usize, data_id: &str, state: Verified, cx: &mut Context<Self>) {
+        let entry = self.others.watchpoints.get_mut(index).filter(|w| w.enabled && w.data_id == data_id);
+        if let Some(w) = entry.filter(|_| self.live && !self.muted) {
+            w.state = Some(state);
+            cx.notify();
+        }
+    }
+
     /// The host re-judged a file (`BreakpointsChanged`).
     pub fn refresh_states(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let at = path.clone();

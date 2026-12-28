@@ -2728,6 +2728,7 @@ fn resume_waits_until_the_adapter_has_the_removed_watchpoint(cx: &mut TestAppCon
 /// java-debug sets a method breakpoint when its class loads; an adapter without them never does.
 #[gpui_kit::test]
 fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
     let mut rig = rig(cx);
     rig.trust();
     let (dbg, bps) = (debugger(&mut rig), breakpoints(&mut rig));
@@ -2743,6 +2744,20 @@ fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut
     rig.until("the states", |cx| bps.read_with(cx, |b, _| watched(b).is_some()));
     bps.read_with(&rig.cx, |b, _| {
         assert_eq!((state(b), watched(b)), (Some((false, why("Method breakpoints"))), why("Field watchpoints")));
+    });
+
+    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
+    let method =
+        |name: &str, verified| E::FunctionBreakpointChanged { index: 0, name: name.into(), verified, message: None };
+    let field =
+        E::DataBreakpointChanged { index: 0, data_id: "com.acme.Order#sum".into(), verified: true, message: None };
+    dbg.update(&mut rig.cx, |d, cx| {
+        for event in [method("com.acme.Order#total", true), method("com.acme.Order#edited", false), field] {
+            d.deliver(session, &event, cx);
+        }
+    });
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!((state(b), watched(b)), (Some((true, None)), None), "not of the name before an edit");
     });
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
