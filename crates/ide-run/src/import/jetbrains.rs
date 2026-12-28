@@ -4,8 +4,9 @@
 //! than one place is taken from the first, in that order.
 //!
 //! Python, Django server, Django tests, pytest, npm, Jest, Vitest, Node.js, Shell Script,
-//! Application, JAR Application, Spring Boot, Go Application / Go Test, Flutter, Dockerfile and compound configurations become the
-//! matching kinds; other types are skipped with their type.
+//! Application, JAR Application, Spring Boot, Maven, Go Application / Go Test, Flutter,
+//! Dockerfile and compound configurations become the matching
+//! kinds; other types are skipped with their type.
 //! `$PROJECT_DIR$` (and `$MODULE_DIR$`, `$MODULE_WORKING_DIR$`, `$ModuleFileDir$`, `$ContentRoot$`,
 //! `$ProjectFileDir$`, all the project directory here) and `$USER_HOME$` are replaced; another
 //! path variable skips the configuration.
@@ -250,9 +251,14 @@ impl El {
         self.children.iter().filter(move |c| c.name == name)
     }
 
+    /// `<option name="KEY">`, a direct child, with a `value="…"` or elements in it.
+    fn option_el(&self, key: &str) -> Option<&El> {
+        self.children_named("option").find(|o| o.attr("name") == Some(key))
+    }
+
     /// `<option name="KEY" value="…"/>`, a direct child.
     fn option(&self, key: &str) -> Option<&str> {
-        self.children_named("option").find(|o| o.attr("name") == Some(key)).and_then(|o| o.attr("value"))
+        self.option_el(key).and_then(|o| o.attr("value"))
     }
 
     /// `<KEY value="…"/>` (the WebStorm types write their fields so).
@@ -311,6 +317,7 @@ const COMPOUND: &str = "CompoundRunConfigurationType";
 const APPLICATION: &str = "Application";
 const JAR_APPLICATION: &str = "JarApplication";
 const SPRING_BOOT: &str = "SpringBootApplicationConfigurationType";
+const MAVEN: &str = "MavenRunConfiguration";
 const GO_APPLICATION: &str = "GoApplicationRunConfiguration";
 const GO_TEST: &str = "GoTestRunConfiguration";
 const FLUTTER: &str = "FlutterRunConfigurationType";
@@ -512,6 +519,7 @@ impl Cx<'_> {
             APPLICATION => self.java_app(name, c, false, &mut ignored)?,
             JAR_APPLICATION => self.jar_app(name, c, &mut ignored)?,
             SPRING_BOOT => self.java_app(name, c, true, &mut ignored)?,
+            MAVEN => self.maven(name, c, &mut ignored)?,
             GO_APPLICATION => self.go_config(name, c, false, &mut ignored)?,
             GO_TEST => self.go_config(name, c, true, &mut ignored)?,
             FLUTTER => self.flutter(name, c)?,
@@ -1182,6 +1190,124 @@ impl Cx<'_> {
             }
         }
         Ok(rc)
+    }
+
+    // ------------------------------------------------------------- Maven
+
+    /// Goals, then the options IDEA adds for them (`MavenExternalParameters`), as one Maven command line.
+    fn maven(&self, name: &str, c: &El, ignored: &mut Vec<String>) -> Res<RunConfig> {
+        let settings = c.child("MavenSettings");
+        let part = |option: &str, name: &str| settings?.option_el(option)?.child(name);
+        let Some(params) = part("myRunnerParameters", "MavenRunnerParameters") else { return Err(SkipReason::Invalid) };
+        let mut args = self.option_list(params, "goals")?;
+        if args.is_empty() {
+            return Err(SkipReason::NothingToRun);
+        }
+        // Older versions keep the path of `pom.xml` itself as the working directory.
+        let dir = params.option("workingDirPath").map(|d| d.strip_suffix("/pom.xml").unwrap_or(d));
+        let (dir, cwd) = self.cwd(dir)?;
+        if let Some(pom) = self.text(params.option("pomFileName"))?.filter(|pom| pom != "pom.xml") {
+            args.extend(["-f".to_owned(), pom]);
+        }
+        let modules = self.option_list(params, "projectsCmdOptionValues")?;
+        if !modules.is_empty() {
+            args.extend(["-pl".to_owned(), modules.join(",")]);
+        }
+        args.extend(self.words(params.option("cmdOptions"))?);
+
+        let mut profiles = self.option_list(params, "profiles")?;
+        for (profile, enabled) in self.option_map(params, "profilesMap")? {
+            let profile = if enabled == "false" { format!("!{profile}") } else { profile };
+            if !profiles.contains(&profile) {
+                profiles.push(profile);
+            }
+        }
+        if !profiles.is_empty() {
+            args.extend(["-P".to_owned(), profiles.join(",")]);
+        }
+
+        let mut env = BTreeMap::new();
+        if let Some(runner) = part("myRunnerSettings", "MavenRunnerSettings") {
+            let properties = self.option_map(runner, "mavenProperties")?;
+            if runner.flag("skipTests") && !properties.iter().any(|(k, _)| k == "skipTests") {
+                args.push("-DskipTests=true".to_owned());
+            }
+            args.extend(properties.into_iter().map(|(k, v)| format!("-D{k}={v}")));
+            env.extend(self.option_map(runner, "environmentProperties")?);
+            // Of Maven's own JVM, not of the ones its plugins start.
+            if let Some(vm) = self.text(runner.option("vmOptions"))? {
+                env.entry("MAVEN_OPTS".to_owned())
+                    .and_modify(|opts: &mut String| *opts = format!("{opts} {vm}"))
+                    .or_insert(vm);
+            }
+            if runner.option("jreName").is_some_and(|jre| !jre.is_empty() && jre != "#USE_PROJECT_JDK") {
+                ignored.push("JRE".into());
+            }
+        }
+        if let Some(general) = part("myGeneralSettings", "MavenGeneralSettings") {
+            for (option, flag) in [
+                ("workOffline", "--offline"),
+                ("nonRecursive", "--non-recursive"),
+                ("printErrorStackTraces", "--errors"),
+                ("alwaysUpdateSnapshots", "--update-snapshots"),
+            ] {
+                if general.flag(option) {
+                    args.push(flag.to_owned());
+                }
+            }
+            let level = match general.option("outputLevel") {
+                Some("DEBUG") => Some("--debug"),
+                _ => None,
+            };
+            let failure = match general.option("failureBehavior") {
+                Some("FAST") => Some("--fail-fast"),
+                Some("AT_END") => Some("--fail-at-end"),
+                Some("NEVER") => Some("--fail-never"),
+                _ => None,
+            };
+            let checksum = match general.option("checksumPolicy") {
+                Some("FAIL") => Some("--strict-checksums"),
+                Some("WARN") => Some("--lax-checksums"),
+                _ => None,
+            };
+            args.extend([level, failure, checksum].into_iter().flatten().map(str::to_owned));
+            if let Some(threads) = self.text(general.option("threads"))? {
+                args.extend(["-T".to_owned(), threads]);
+            }
+            if let Some(file) = self.path(general.option("userSettingsFile"))? {
+                args.extend(["-s".to_owned(), path_from(self.root, file, &dir)]);
+            }
+            if let Some(repository) = self.path(general.option("localRepository"))? {
+                args.push(format!("-Dmaven.repo.local={repository}"));
+            }
+            if general.option("customMavenHome").is_some_and(|home| !home.is_empty()) {
+                ignored.push("Maven home".into());
+            }
+        }
+        let command = crate::detect::wrapper(&dir, "mvnw", "mvnw.cmd", "mvn");
+        let mut rc = config(name, "maven", command, args, None);
+        rc.cwd = cwd.map(Into::into);
+        rc.env.extend(env);
+        Ok(rc)
+    }
+
+    /// The values of `<option name="KEY"><list>` (or `<set>`)`<option value="…"/>…`.
+    fn option_list(&self, c: &El, key: &str) -> Res<Vec<String>> {
+        let items = c.option_el(key).into_iter().flat_map(|o| &o.children).flat_map(|l| l.children_named("option"));
+        items
+            .filter_map(|item| item.attr("value").map(str::trim).filter(|v| !v.is_empty()))
+            .map(|v| self.expand_with(v, Unknown::Keep))
+            .collect()
+    }
+
+    /// The entries of `<option name="KEY"><map><entry key="…" value="…"/>…`.
+    fn option_map(&self, c: &El, key: &str) -> Res<Vec<(String, String)>> {
+        let map = c.option_el(key).and_then(|o| o.child("map"));
+        let entries = map.into_iter().flat_map(|m| m.children_named("entry"));
+        entries
+            .filter_map(|e| Some((e.attr("key").filter(|k| !k.is_empty())?, e.attr("value"))))
+            .map(|(k, v)| Ok((k.to_owned(), self.expand_with(v.unwrap_or_default(), Unknown::Keep)?)))
+            .collect()
     }
 
     // ------------------------------------------------------------- Shell
