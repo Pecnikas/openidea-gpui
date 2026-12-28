@@ -87,7 +87,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let (language, unit) = (LanguageId::new(&v.language), v.indent.unit());
             let task = v.backend.call(cx, move |host, w| async move {
                 let profile = profile_of(&host.project(&w)?.settings.effective());
-                let style = IntentionStyle { unit, php_level: None };
+                let style = IntentionStyle { unit, ..Default::default() };
                 Ok(host.syntax().inspections(&language, &text, &style, |r| is_on(&profile, r.producer)))
             });
             (of, task)
@@ -195,7 +195,7 @@ impl CodeActionProvider for Fixes {
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
                     let profile = profile_of(&host.project(&w)?.settings.effective());
-                    let style = IntentionStyle { unit, php_level: None };
+                    let style = IntentionStyle { unit, ..Default::default() };
                     let syntax = host.syntax();
                     found.retain(|f| is_on(&profile, f.producer));
                     // Those with an action at the caret have it while their inspection is off, too.

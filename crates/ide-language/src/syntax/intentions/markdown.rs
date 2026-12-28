@@ -457,7 +457,7 @@ mod tests {
         let copied = |marked: &str| {
             let at = marked.find('¦').expect("a caret");
             let text = marked.replacen('¦', "", 1);
-            let style = crate::IntentionStyle { unit: "  ".into(), php_level: None };
+            let style = crate::IntentionStyle { unit: "  ".into(), ..Default::default() };
             let found = Syntax::new().intentions(&LanguageId::new("markdown"), &text, at..at, &style);
             found.into_iter().find_map(|i| i.copy)
         };

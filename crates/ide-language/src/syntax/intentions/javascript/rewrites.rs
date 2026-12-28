@@ -555,7 +555,7 @@ mod tests {
     fn run(lang: &str, marked: &str, title: &str) -> Option<String> {
         let caret = marked.find('¦').expect("a caret");
         let mut text = marked.replacen('¦', "", 1);
-        let style = IntentionStyle { unit: "  ".into(), php_level: None };
+        let style = IntentionStyle { unit: "  ".into(), ..Default::default() };
         let found = Syntax::new().intentions(&LanguageId::new(lang), &text, caret..caret, &style);
         let found = found.into_iter().find(|i| i.title.starts_with(title))?;
         found.edits.iter().rev().for_each(|(range, insert)| text.replace_range(range.clone(), insert));

@@ -146,9 +146,9 @@ pub mod cmd {
     pub const SOLUTION_PANE: usize = 104;
     pub const ADD_DOTNET_PROJECT: usize = 105;
     pub const OPEN_PROJECT_FILE: usize = 106;
-    pub const NEW_SOLUTION_FOLDER: usize = 108;
-    pub const RENAME_SOLUTION_FOLDER: usize = 109;
-    pub const REMOVE_SOLUTION_FOLDER: usize = 87;
+    pub const NEW_SOLUTION_FOLDER: usize = 75;
+    pub const RENAME_SOLUTION_FOLDER: usize = 76;
+    pub const REMOVE_SOLUTION_FOLDER: usize = 77;
     pub const UNMARK: usize = 82;
     pub const STICKY: usize = 83;
     pub const OPEN_PROJECT: usize = 84;

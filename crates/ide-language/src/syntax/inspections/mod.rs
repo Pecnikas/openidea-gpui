@@ -140,7 +140,7 @@ mod testing {
     /// the caret.
     pub fn check(lang: &str, producer: &str, text: &str) -> Vec<(String, String, Option<String>)> {
         thread_local!(static SYNTAX: Syntax = Syntax::new());
-        let style = IntentionStyle { unit: "  ".into(), php_level: None };
+        let style = IntentionStyle { unit: "  ".into(), ..Default::default() };
         let found = SYNTAX.with(|s| s.inspections(&LanguageId::new(lang), text, &style, |r| r.producer == producer));
         let after = |f: &Finding| {
             let fix = f.fixes.first()?;
