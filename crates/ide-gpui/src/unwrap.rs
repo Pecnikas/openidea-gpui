@@ -8,7 +8,9 @@ use crate::literals::{Kind, literal_at};
 use crate::prompt::Level;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle};
 use gpui_kit::*;
+use regex::Regex;
 use std::ops::Range;
+use std::sync::LazyLock;
 use tree_sitter::Node;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,7 +30,10 @@ impl Choice {
         let kept = self.retained.filter(|r| r.contains(&caret) || r.end == caret);
         let at = kept.map_or(0, |r| {
             // The same character of the same line: only indentation differs.
-            let solid = text[r.start..caret].chars().filter(|c| !c.is_whitespace()).count();
+            let count = |t: &str| t.chars().filter(|c| !c.is_whitespace()).count();
+            // The `(` that a value got comes before it.
+            let added = usize::from(count(&self.insert) > count(&text[r.clone()]) && self.insert.starts_with('('));
+            let solid = count(&text[r.start..caret]) + added;
             let mut left = solid;
             let ends = self.insert.char_indices().filter(|(_, c)| !c.is_whitespace());
             let start = self.insert.len() - self.insert.trim_start().len();
@@ -162,32 +167,162 @@ fn unwrap_body(text: &str, root: Node, body: Node, base: &str) -> (String, Optio
     (out.join("\n"), Some(retained))
 }
 
-fn choice(text: &str, root: Node, label: String, target: Range<usize>, body: Node) -> Choice {
-    let (first, last) = (line_start(text, target.start), line_end(text, target.end));
-    let base = &text[first..target.start];
-    if !base.trim().is_empty() || !text[target.end..last].trim().is_empty() {
-        // In the middle of a line (`} else if (…) {…}`) the branch stays a block with braces.
-        let range = body.byte_range();
-        return Choice {
-            label,
-            insert: text[range.clone()].to_owned(),
-            retained: Some(range),
-            range: target.clone(),
-            target,
-        };
+/// What the parent of a statement takes in its place: any statements, a single one or a block, or a value.
+#[derive(Clone, Copy, PartialEq)]
+enum Place {
+    List,
+    Body,
+    Value,
+}
+
+fn place(target: Node, kotlin: bool) -> Place {
+    let Some(parent) = target.parent() else { return Place::List };
+    let kind = parent.kind();
+    let control = is_statement(kind) || clause(kind).is_some() || matches!(kind, "do_while_statement" | "when_entry");
+    if control && field(target) != Some("condition") {
+        return Place::Body;
     }
-    let (insert, retained) = unwrap_body(text, root, body, base);
+    // Anywhere but in a list of statements a Kotlin `if` or `try` is a value.
+    let list = matches!(
+        kind,
+        "block" | "lambda_literal" | "source_file" | "labeled_expression" | "annotated_expression" | "ERROR"
+    );
+    let value = if kotlin { !list } else { field(target) == Some("value") };
+    if value { Place::Value } else { Place::List }
+}
+
+/// Kotlin nodes where a value needs no parentheses, whatever its operators are.
+fn is_whole_value(kind: &str) -> bool {
+    matches!(
+        kind,
+        "property_declaration"
+            | "assignment"
+            | "function_body"
+            | "return_expression"
+            | "throw_expression"
+            | "value_argument"
+            | "parenthesized_expression"
+    )
+}
+
+/// The loop whose header is all of `line`: the Kotlin grammar does not see its body on the next line.
+fn loop_header(line: &str) -> Option<&str> {
+    static LOOP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\w+@\s*)?(for|while)\s*\(").unwrap());
+    let found = LOOP.captures(line)?;
+    let open = found.get(0)?.end() - 1;
+    let mut depth = 0;
+    for (i, c) in line[open..].char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth == 1 => {
+                return line[open + i + 1..].trim().is_empty().then(|| found.get(1))?.map(|m| m.as_str());
+            }
+            ')' => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Whether all of `tail` is a comment that takes the rest of the line.
+fn is_trailing_comment(tail: &str) -> bool {
+    static COMMENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\s*(?://.*|/\*(?:[^*]|\*+[^*/])*\*+/\s*)$").unwrap());
+    COMMENT.is_match(tail)
+}
+
+/// `None` when the body can't take the place of the statement.
+fn choice(text: &str, root: Node, label: String, target: Node, body: Node, language: &str) -> Option<Choice> {
+    let node = target;
+    let target = node.byte_range();
+    let (first, last) = (line_start(text, target.start), line_end(text, target.end));
+    let indent =
+        &text[first..first + text[first..last].len() - text[first..last].trim_start_matches([' ', '\t']).len()];
+    let tail = &text[target.end..last];
+    let starts_line = text[first..target.start].trim().is_empty();
+    let whole_lines = starts_line && tail.trim().is_empty();
+    let raw = &text[body.byte_range()];
+    // In the middle of a line (`} else if (…) {…}`) the branch stays a block with braces.
+    let block = Choice {
+        label: label.clone(),
+        insert: raw.to_owned(),
+        retained: Some(body.byte_range()),
+        range: target.clone(),
+        target: target.clone(),
+    };
+    let inline = |insert: String, retained: Option<Range<usize>>| {
+        Some(Choice { label: label.clone(), insert, retained, range: target.clone(), target: target.clone() })
+    };
+    if raw.len() > 1 && raw.starts_with('{') && raw.ends_with('}') {
+        // In Kotlin braces that follow no keyword make a lambda, which nothing calls.
+        let kotlin = language == "kotlin";
+        let inner = raw[1..raw.len() - 1].trim();
+        let mut cursor = body.walk();
+        let mut statements = body.named_children(&mut cursor);
+        let statement = statements.next().filter(|s| text[s.byte_range()] == *inner && !s.kind().contains("comment"));
+        let declares = |n: &Node| n.kind().contains("declaration") || n.kind().contains("function");
+        let mut place = place(node, kotlin);
+        let above = (kotlin && place == Place::List && starts_line && first > 0)
+            .then(|| loop_header(&text[line_start(text, first - 1)..first - 1]))
+            .flatten();
+        if above.is_some() {
+            place = Place::Body;
+        }
+        match place {
+            Place::Value if kotlin => {
+                let value = statement.filter(|s| {
+                    let kind = s.kind();
+                    !kind.contains("assignment") && !kind.contains("declaration") && !kind.ends_with("_statement")
+                });
+                value?;
+                let (insert, retained) = unwrap_body(text, root, body, indent);
+                let value = insert.trim_start();
+                let word = value.chars().all(|c| c.is_alphanumeric() || c == '_');
+                let whole = word || node.parent().is_some_and(|p| is_whole_value(p.kind()));
+                return inline(if whole { value.to_owned() } else { format!("({value})") }, retained);
+            }
+            // Without braces only the first statement would belong to the loop or branch around, and an `else` after
+            // it could go to another `if`.
+            Place::Body => {
+                let alone = statement.is_some_and(|s| !is_statement(inner_kind(s)) && !declares(&s));
+                if !(alone && whole_lines) {
+                    // The `while (…)` line may also end a `do`, and what follows that is no block.
+                    return (above != Some("while")).then_some(block);
+                }
+            }
+            Place::Value if statement.is_none() || inner.ends_with(';') => return Some(block),
+            Place::List if kotlin && !whole_lines => {
+                let (insert, retained) = unwrap_body(text, root, body, indent);
+                // The rest of the line must not end up in a comment that ends the body.
+                let comment = insert.rsplit('\n').next().is_some_and(|l| l.contains("//"));
+                let more = comment && !tail.trim().is_empty() && !is_trailing_comment(tail);
+                let end = if more { format!("\n{indent}") } else { String::new() };
+                return inline(format!("{}{end}", insert.trim_start()), retained);
+            }
+            _ => {}
+        }
+    }
+    if !whole_lines {
+        return Some(block);
+    }
+    let (insert, retained) = unwrap_body(text, root, body, indent);
     // With an empty body the lines of the statement go.
     let range = match retained {
         None if last < text.len() => first..last + 1,
         None => first.saturating_sub(1)..last,
         Some(_) => first..last,
     };
-    Choice { label, target, retained, range, insert }
+    Some(Choice { label, target, retained, range, insert })
+}
+
+/// The kind of a statement; of the expression in an `expression_statement`, as Rust's `if` is.
+fn inner_kind(node: Node) -> &'static str {
+    let expression = (node.kind() == "expression_statement").then(|| node.named_child(0)).flatten();
+    expression.map_or(node.kind(), |n| n.kind())
 }
 
 /// The statements around `at` that can go, the innermost first.
-pub fn choices(text: &str, root: Node, at: usize) -> Vec<Choice> {
+pub fn choices(text: &str, root: Node, at: usize, language: &str) -> Vec<Choice> {
     let mut out: Vec<Choice> = Vec::new();
     let Some(mut child) = root.named_descendant_for_byte_range(at, at) else { return out };
     while let Some(node) = child.parent() {
@@ -203,18 +338,18 @@ pub fn choices(text: &str, root: Node, at: usize) -> Vec<Choice> {
             Some(_) => std::iter::successors(node.parent(), |n| n.parent()).find(statement),
             None => Some(node),
         };
-        let Some(target) = target.map(|t| t.byte_range()) else { continue };
+        let Some(target) = target else { continue };
         let label = match clause {
             Some(word) => word.to_owned(),
             None if field(body) == Some("alternative") => "else".to_owned(),
             None => {
                 let word: String =
-                    text[target.clone()].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '_').collect();
+                    text[target.byte_range()].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '_').collect();
                 if word.is_empty() { node.kind().split('_').next().unwrap_or_default().to_owned() } else { word }
             }
         };
-        if !out.iter().any(|c| c.target == target && c.label == label) {
-            out.push(choice(text, root, label, target, body));
+        if !out.iter().any(|c| c.target == target.byte_range() && c.label == label) {
+            out.extend(choice(text, root, label, target, body, language));
         }
     }
     out
@@ -229,7 +364,8 @@ pub fn run(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
         let s = view.state.read(cx);
         (s.text().to_string(), s.cursor())
     };
-    let found = crate::smartkeys::parsed(&view.language, &text, |root| Some(choices(&text, root, caret)));
+    let found =
+        crate::smartkeys::parsed(&view.language, &text, |root| Some(choices(&text, root, caret, &view.language)));
     let Some(mut found) = found else {
         return view.say(Level::Info, "Unwrap/Remove is not available for this language".into(), cx);
     };
@@ -297,7 +433,7 @@ mod tests {
         let at = marked.find('|').unwrap();
         let text = marked.replacen('|', "", 1);
         let found: Vec<Choice> =
-            crate::smartkeys::parsed(language, &text, |root| Some(choices(&text, root, at))).unwrap();
+            crate::smartkeys::parsed(language, &text, |root| Some(choices(&text, root, at, language))).unwrap();
         found
             .into_iter()
             .map(|c| {
@@ -387,5 +523,49 @@ mod tests {
             at("javascript", "if (x) {\n    s(`${\n      a\n    }\n  text`);\n    b|();\n}"),
             found(&[("if", "s(`${\n  a\n}\n  text`);\nb|();")])
         );
+    }
+
+    #[test]
+    fn a_loop_without_braces_keeps_all_of_the_body() {
+        for (body, left) in [
+            ("{\n      a|();\n      b();\n    }", "{\n      a|();\n      b();\n    }"),
+            ("{\n      if (r) a|();\n    }", "{\n      if (r) a|();\n    }"),
+            ("{\n      int i = a|();\n    }", "{\n      int i = a|();\n    }"),
+            ("{\n      a|();\n    }", "a|();"),
+        ] {
+            let around = |b: &str| format!("class A {{ void f() {{\n  for (T x : xs)\n    {b}\n  c();\n}} }}");
+            let got = at("java", &around(&format!("if (x) {body}")));
+            let choice = got.iter().find(|(label, new)| label == "if" && !new.contains("if (x)"));
+            assert_eq!(choice.map(|(_, new)| new.as_str()), Some(around(left).as_str()), "{body}");
+        }
+    }
+
+    #[test]
+    fn a_kotlin_body_becomes_no_lambda() {
+        for (from, to) in [
+            (
+                "fun f() {\n    if (x) {\n        a|()\n        b()\n    } // why\n}",
+                Some("fun f() {\n    a|()\n    b() // why\n}"),
+            ),
+            ("fun f() { xs.forEach { x -> if (x) { a|(); b() } } }", Some("fun f() { xs.forEach { x -> a|(); b() } }")),
+            ("fun f() {\nrun { if (x) {\n  a|() // why\n} }\n}", Some("fun f() {\nrun { a|() // why\n }\n}")),
+            ("val v = if (x) { a| + b } else { 0 }", Some("val v = a| + b")),
+            ("fun f() = if (x) { a| + b } else { 0 }", Some("fun f() = a| + b")),
+            ("val v = 2 * if (x) { a| + b } else { 0 }", Some("val v = 2 * (a| + b)")),
+            ("val v = if (x) { a|(); b } else { 0 }", None),
+            ("fun f() = if (x) { n| += 1 } else { n -= 1 }", None),
+            (
+                "fun f() {\nfor (x in f(xs))\n  if (x) {\n    a|()\n    b()\n  }\n}",
+                Some("fun f() {\nfor (x in f(xs))\n  {\n    a|()\n    b()\n  }\n}"),
+            ),
+            (
+                "fun f() {\nfor (x in xs) f(x)\n  if (x) {\n    a|()\n    b()\n  }\n}",
+                Some("fun f() {\nfor (x in xs) f(x)\n  a|()\n  b()\n}"),
+            ),
+        ] {
+            let got = at("kotlin", from);
+            let choice = got.iter().find(|(label, _)| label == "if").map(|(_, new)| new.as_str());
+            assert_eq!(choice, to, "{from}");
+        }
     }
 }
