@@ -1473,6 +1473,7 @@ mod tests {
             kotlin: None,
             test_tasks: None,
             android: false,
+            android_variant: None,
         }
     }
 
