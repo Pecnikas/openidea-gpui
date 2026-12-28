@@ -11,6 +11,8 @@ p.add_argument("--size", default="1920x1080")
 p.add_argument("--cores", type=int, default=4)
 a = p.parse_args()
 rows = [r for r in map(json.loads, open(a.out)) if r["size"] == a.size and r["cores"] == a.cores]
+for r in rows:
+    r["cpu_other_ms"] = r["cpu_ms"] - r["cpu_main_ms"] - r["cpu_llvmpipe_ms"]  # see tables.py
 top, _, bottom = a.metric.partition("/")
 value = {(r["variant"], r["scenario"], r["rep"]): sum(r[k] for k in top.split("+")) / (r[bottom] if bottom else 1) for r in rows}
 scenarios = list(dict.fromkeys(r["scenario"] for r in rows))

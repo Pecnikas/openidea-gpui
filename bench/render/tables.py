@@ -10,6 +10,8 @@ p.add_argument("--cores", type=int, default=4)
 p.add_argument("--variants")
 a = p.parse_args()
 rows = [json.loads(l) for l in open(a.out)]
+for r in rows:  # by difference from the process clock: the per-thread counters miss threads that ended during the run
+    r["cpu_other_ms"] = round(r["cpu_ms"] - r["cpu_main_ms"] - r["cpu_llvmpipe_ms"], 2)
 rows = [r for r in rows if r["size"] == a.size and r["cores"] == a.cores]
 bad = [r for r in rows if not r["settled"]]
 print(f"{a.size}, {a.cores} cores: {len(rows)} results, {len(bad)} not settled before the start")
