@@ -93,6 +93,9 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Plugin API 1.24 to 1.26: plugins can provide the merge editor, open links of their hosts, add gutter buttons and labels, and extend the menus of commits, changed files, Maven and Gradle.
 - Plugin pages show screenshots, and the marketplace sorts by downloads, name or date. The IDE asks before a plugin runs a tool that was installed after you allowed the plugin.
 - An agent can read the console output of a debug session and run Java programs and tests through MCP. A task's changes no longer include edits made before it or by another task.
+- Review an agent's edits in the editor: each change can be kept or undone, with a bar to go from change to change. Off by default, in Settings › Tools › Agents.
+- Comment on lines in the diff of a task's change, and send the selection or files to the agent's message. The output of commands Claude Code runs in the background can be read while they run.
+- Commit messages can be written by a provider's model directly. Copilot signs in on a GitHub Enterprise host, TRAE CLI is a built-in agent, agents you don't use can be hidden, and tasks sort by created or updated time.
 - Plugin API 1.27: plugins can call each other's APIs, check a rename, show notices above an editor, refresh inlay hints and read a folder you choose in their settings. The marketplace installs what a plugin requires together with it.
 - The IDE asks before a plugin runs a program that was replaced since you allowed it.
 
