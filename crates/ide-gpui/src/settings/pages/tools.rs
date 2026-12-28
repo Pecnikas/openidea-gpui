@@ -42,6 +42,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         .hint("Clicks and the wheel go to programs that ask for them; Shift keeps them for selection."),
                     Opt::toggle("terminal.copyOnSelection", "Copy to clipboard on selection"),
                     Opt::select(
+                        "terminal.completionPopup",
+                        "Show completion popup automatically",
+                        &[("parameters", "Only for parameters"), ("always", "Always"), ("never", "Never")],
+                    )
+                    .hint("In bash, zsh and fish with shell integration. Ctrl+Space opens it at any time."),
+                    Opt::select(
                         "terminal.cursorShape",
                         "Cursor shape",
                         &[("block", "Block"), ("underline", "Underline"), ("bar", "Vertical")],
