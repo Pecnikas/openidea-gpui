@@ -3007,14 +3007,14 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let key = crate::db::table_key(&source.id, &schema, &table);
-        let backend = self.backend.clone();
+        let (backend, overlay) = (self.backend.clone(), self.overlay.clone());
         let title = table.clone();
         self.editors.update(cx, |area, cx| {
             area.open_extra(
                 &key,
                 SharedString::from(title),
                 "db-table",
-                |cx| cx.new(|cx| crate::db::TableView::new(backend, source, schema, table, window, cx)).into(),
+                |cx| cx.new(|cx| crate::db::TableView::new(backend, overlay, source, schema, table, window, cx)).into(),
                 cx,
             )
         });

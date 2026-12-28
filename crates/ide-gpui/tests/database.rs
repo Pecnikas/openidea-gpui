@@ -1169,3 +1169,141 @@ fn the_status_bar_shows_the_path_of_the_table_in_front(cx: &mut TestAppContext) 
     click(&mut rig, "crumb-2", 1);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected.clone()), Some(Node::Table(id, "main".into(), "n".into())));
 }
+
+const MANY: [&str; 2] = [
+    "create table many(id integer primary key, v text)",
+    "with recursive i(n) as (select 1 union all select n + 1 from i where n < 12000) insert into many select n, 'v' || n from i",
+];
+
+#[gpui_kit::test]
+fn load_all_rows_reads_a_table_to_its_end_and_draws_only_what_is_in_view(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) = prepared(cx, &MANY);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "many");
+    assert_eq!(rows_of(&rig, &table).len(), 500);
+    // A row that waits for Submit stays below the ones that arrive.
+    click(&mut rig, "db-add-row", 1);
+
+    click(&mut rig, "db-table-all", 1);
+    loaded(&mut rig, &table);
+    let rows = rows_of(&rig, &table);
+    assert_eq!(rows.len(), 12_001);
+    assert_eq!((rows[4999][0].as_deref(), rows[5000][0].as_deref()), (Some("5000"), Some("5001")));
+    assert_eq!((rows[11_999][1].as_deref(), rows[12_000][1].as_deref()), (Some("v12000"), None));
+    assert!(on_screen(&mut rig, "db-cell-0-0") && !on_screen(&mut rig, "db-cell-6000-0"));
+
+    // The last rows are drawn once they are scrolled to, and can be edited.
+    table.update(&mut rig.cx, |t, cx| t.grid().update(cx, |g, cx| g.select(11_998, 1, false, cx)));
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.grid().update(cx, |g, cx| g.focus(window, cx))));
+    press(&mut rig, "down");
+    assert!(on_screen(&mut rig, "db-cell-11999-1") && !on_screen(&mut rig, "db-cell-0-0"));
+    press(&mut rig, "enter");
+    assert!(on_screen(&mut rig, "db-cell-editor"));
+    press(&mut rig, "escape");
+
+    // A reload keeps reading all of them; the button goes back to the first page.
+    click(&mut rig, "db-table-reload", 1);
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 12_001);
+    click(&mut rig, "db-table-all", 1);
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 501);
+}
+
+#[gpui_kit::test]
+fn load_all_rows_continues_a_query_and_never_runs_a_change_again(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &MANY);
+    run(&mut rig, &console, "select id from many order by id");
+    let count = |rig: &common::Rig| console.read_with(&rig.cx, |c, _| c.result().map(|r| (r.rows.len(), r.has_more)));
+    assert_eq!(count(&rig), Some((500, true)));
+    click(&mut rig, "db-console-all", 1);
+    let c = console.clone();
+    rig.until("all rows", |cx| c.read_with(cx, |c, _| !c.running));
+    assert_eq!(count(&rig), Some((12_000, false)));
+    assert!(!on_screen(&mut rig, "db-console-all"), "nothing is left to load");
+
+    run(&mut rig, &console, "delete from many where id > 10000 returning id");
+    assert_eq!(count(&rig), Some((500, true)));
+    click(&mut rig, "db-console-all", 1);
+    let c = console.clone();
+    rig.until("the refusal", |cx| c.read_with(cx, |c, _| !c.running));
+    assert!(console.read_with(&rig.cx, |c, _| c.error.as_ref().is_some_and(|e| e.contains("read-only"))));
+    assert_eq!(count(&rig), Some((500, true)), "the rows shown stay");
+    run(&mut rig, &console, "select count(*) from many");
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.result().unwrap().rows[0][0].clone()), Some("10000".into()));
+}
+
+#[gpui_kit::test]
+fn stop_cancels_a_filter_that_never_ends_and_keeps_the_rows(cx: &mut TestAppContext) {
+    use ide_gpui::db::Field;
+    let (mut rig, panel, _) = prepared(cx, &NUMBERS);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "n");
+    let endless = "v > (with recursive i(n) as (select 1 union all select n + 1 from i) select count(*) from i)";
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.set_filter(Field::Where, endless, window, cx)));
+    assert!(table.read_with(&rig.cx, |t, _| t.is_stoppable()));
+    click(&mut rig, "db-table-stop", 1);
+    assert!(table.read_with(&rig.cx, |t, _| !t.loading && t.error.is_none()));
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    // The database let go of the statement: the next one is answered.
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.set_filter(Field::Where, "v = 50", window, cx)));
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 1);
+}
+
+#[gpui_kit::test]
+fn auto_refresh_shows_rows_written_elsewhere_until_it_is_paused_or_a_load_fails(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (mut rig, panel, _) = prepared(cx, &NUMBERS);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "n");
+    let file = rig.project().join("app.db");
+    let write = |sql: &str| {
+        let out = std::process::Command::new("python3")
+            .args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(sys.argv[2]); c.commit()"])
+            .args([file.as_os_str(), sql.as_ref()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    let wait = |rig: &mut common::Rig, seconds: u64| {
+        rig.cx.executor().advance_clock(Duration::from_secs(seconds));
+        rig.cx.run_until_parked();
+        let t = table.clone();
+        rig.until("the rows", |cx| t.read_with(cx, |t, _| !t.loading));
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+
+    click(&mut rig, "db-auto-refresh", 1);
+    click(&mut rig, "db-auto-refresh-menu-1", 1);
+    assert_eq!(table.read_with(&rig.cx, |t, _| t.auto_refresh()), (5, false));
+    write("insert into n values (4, 7, 'd')");
+    wait(&mut rig, 4);
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    wait(&mut rig, 2);
+    assert_eq!(rows_of(&rig, &table).len(), 4);
+
+    // A value being typed is not taken away.
+    write("insert into n values (5, 8, 'e')");
+    click(&mut rig, "db-cell-0-2", 2);
+    wait(&mut rig, 6);
+    assert!(on_screen(&mut rig, "db-cell-editor"));
+    assert_eq!(rows_of(&rig, &table).len(), 4);
+    press(&mut rig, "escape");
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 5);
+
+    // Paused from the menu, then resumed; a load that fails pauses it as well.
+    click(&mut rig, "db-auto-refresh", 1);
+    click(&mut rig, "db-auto-refresh-menu-101", 1);
+    write("delete from n where id > 3");
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 5);
+    table.update(&mut rig.cx, |t, cx| t.set_auto_refresh(5, cx));
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    write("drop table n");
+    wait(&mut rig, 6);
+    assert!(table.read_with(&rig.cx, |t, _| t.error.is_some() && t.auto_refresh() == (5, true)));
+}

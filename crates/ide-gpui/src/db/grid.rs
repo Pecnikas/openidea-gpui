@@ -50,6 +50,8 @@ pub struct Grid {
     pub(super) anchor: Option<usize>,
     pub(super) editing: Option<(usize, usize, Entity<InputState>)>,
     pub editable: bool,
+    /// Its rows are being read or written: a cell of theirs is not edited meanwhile.
+    pub(super) busy: bool,
     focus: FocusHandle,
     scroll: ScrollHandle,
     /// The Table Coloring Options menu, where it opened.
@@ -88,6 +90,7 @@ impl Grid {
             anchor: None,
             editing: None,
             editable,
+            busy: false,
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
             coloring: None,
@@ -127,6 +130,24 @@ impl Grid {
 
     pub(super) fn backend(&self) -> &Backend {
         &self.backend
+    }
+
+    pub(super) fn menu_open(&self) -> bool {
+        self.menu.is_some() || self.coloring.is_some()
+    }
+
+    /// The rows to draw: those in view and some around them, as a result can hold very many.
+    fn drawn(&self, window: &Window) -> std::ops::Range<usize> {
+        const AROUND: usize = 20;
+        let height = match self.scroll.bounds().size.height {
+            // Not laid out yet.
+            h if h <= px(0.) => window.viewport_size().height,
+            h => h,
+        };
+        let count = (height / px(ROW)).ceil() as usize + 2 * AROUND;
+        let above = (-self.scroll.offset().y / px(ROW)).max(0.) as usize;
+        let from = above.saturating_sub(AROUND + 1).min(self.rows.len().saturating_sub(count));
+        from..(from + count).min(self.rows.len())
     }
 
     pub fn is_editing(&self) -> bool {
@@ -203,7 +224,11 @@ impl Grid {
 
     /// Starts editing cell (`row`, `col`): a text field over the cell with its value.
     pub fn edit(&mut self, row: usize, col: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.editable || row >= self.rows.len() || col >= self.columns.len() {
+        if !self.editable
+            || row >= self.rows.len()
+            || col >= self.columns.len()
+            || self.busy && row < self.first_added()
+        {
             return;
         }
         let value = self.rows[row][col].clone().unwrap_or_default();
@@ -412,6 +437,15 @@ impl Grid {
 
 /// An icon button of a grid's or the panel's toolbar.
 pub(super) fn tool_button(id: &'static str, icon: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
+    tool_button_labelled(id, icon, label, cx)
+}
+
+pub(super) fn tool_button_labelled(
+    id: &'static str,
+    icon: &'static str,
+    label: impl Into<SharedString>,
+    cx: &App,
+) -> Stateful<Div> {
     let p = *theme::palette(cx);
     div()
         .id(id)
@@ -428,7 +462,7 @@ pub(super) fn tool_button(id: &'static str, icon: &'static str, label: &'static 
 }
 
 impl Render for Grid {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.measured != Some(metrics::fs_ui()) {
             self.measure(cx);
         }
@@ -464,7 +498,10 @@ impl Render for Grid {
                 cell(*w).border_l_1().border_color(p.border).font_weight(FontWeight::SEMIBOLD).child(name.clone())
             }));
         let current_col = self.selected.map(|(_, c)| c);
-        let rows = self.rows.iter().enumerate().map(|(r, row)| {
+        let drawn = self.drawn(window);
+        let space = |rows: usize| div().flex_none().h(px(ROW * rows as f32));
+        let (above, below) = (space(drawn.start), space(self.rows.len() - drawn.end));
+        let rows = self.rows[drawn.clone()].iter().zip(drawn).map(|(row, r)| {
             let is_current = current.as_ref().is_some_and(|rows| rows.contains(&r));
             let stripe = striped && r % 2 == 1;
             div()
@@ -555,7 +592,9 @@ impl Render for Grid {
                     .flex_col()
                     .min_w_full()
                     .children((!self.columns.is_empty()).then_some(header))
-                    .children(rows),
+                    .child(above)
+                    .children(rows)
+                    .child(below),
             );
         let menu = self.coloring.map(|at| self.coloring_menu(at, cx)).or_else(|| self.cell_menu(cx));
         let panel = self.details.open.then(|| self.details_panel(cx));

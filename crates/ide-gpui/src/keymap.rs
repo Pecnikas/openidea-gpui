@@ -179,6 +179,8 @@ pub fn bind(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
         KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
+        KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbTable")),
+        KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbTable")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-insert", crate::db::AddRow, Some("DbGrid")),
         KeyBinding::new("cmd-n", crate::db::AddRow, Some("DbGrid")),
@@ -1060,7 +1062,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Export Conversation as Markdown\u{2026}",
         ),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
-        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Stop Query"),
+        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Cancel Running Statements"),
+        a::<crate::db::LoadAllRows>("Tools", "db.loadAllRows", "Load All Rows"),
+        a::<crate::db::AutoRefresh>("Tools", "db.autoRefresh", "Auto-Refresh"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
         a::<crate::db::AddRow>("Tools", "db.addRow", "Add Row"),
         a::<crate::db::DuplicateRows>("Tools", "db.duplicateRows", "Duplicate Row"),

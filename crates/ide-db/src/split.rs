@@ -2741,6 +2741,120 @@ fn mysql_dash_comment(next: Option<char>) -> bool {
     next.is_none_or(|c| c == ' ' || c.is_ascii_control())
 }
 
+/// Whether `/*!` or `/*M!`, whose contents a MySQL/MariaDB server runs as SQL, starts at `i`.
+fn executable_comment_start(chars: &[char], i: usize) -> bool {
+    chars.get(i) == Some(&'/')
+        && chars.get(i + 1) == Some(&'*')
+        && (chars.get(i + 2) == Some(&'!')
+            || (matches!(chars.get(i + 2), Some('M' | 'm')) && chars.get(i + 3) == Some(&'!')))
+}
+
+/// Refuses what a MySQL/MariaDB server runs but [`split`] reads as a comment or a literal:
+/// executable comments (`/*! … */`, `/*M! … */`), whose contents the server tokenizes as SQL,
+/// and `INTO OUTFILE` / `INTO DUMPFILE`, which write a file on the server. The client cannot
+/// switch the server's multi-statement handling off, so a statement handed to a MySQL/MariaDB
+/// read-only session must pass this first (with the default quote modes, see
+/// `mysql_quote_mode_unsupported` in `conn`).
+///
+/// Executable comments are refused wherever they appear outside a string or a quoted identifier,
+/// even inside a genuine comment: the conservative refusal cannot be bypassed if the comment
+/// rules of this guard and the server ever diverge.
+pub fn mysql_guard(sql: &str) -> IdeResult<()> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut state = State::Code;
+    // The last word outside quotes and comments, so `INTO /* … */ OUTFILE` is one clause.
+    let mut last = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if !matches!(state, State::Single | State::Double | State::Backtick) && executable_comment_start(&chars, i) {
+            return Err(IdeError::invalid(
+                "MySQL executable comments (/*! … */ and /*M! … */) are not allowed here: \
+                 the server runs their contents as SQL",
+            ));
+        }
+        match state {
+            State::Code => match c {
+                '\'' => state = State::Single,
+                '"' => state = State::Double,
+                '`' => state = State::Backtick,
+                '#' => state = State::LineComment,
+                '-' if next == Some('-') && mysql_dash_comment(chars.get(i + 2).copied()) => {
+                    state = State::LineComment;
+                    i += 1;
+                }
+                '/' if next == Some('*') => {
+                    state = State::BlockComment;
+                    i += 1;
+                }
+                c if c.is_alphanumeric() || c == '_' || c == '$' => {
+                    let start = i;
+                    while chars.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$') {
+                        i += 1;
+                    }
+                    let word: String = chars[start..i].iter().collect::<String>().to_ascii_uppercase();
+                    if matches!(word.as_str(), "OUTFILE" | "DUMPFILE") && last == "INTO" {
+                        return Err(IdeError::invalid(
+                            "MySQL INTO OUTFILE / INTO DUMPFILE is not allowed here: it writes a file on the server",
+                        ));
+                    }
+                    last = word;
+                    continue;
+                }
+                c if c.is_whitespace() => {}
+                _ => last.clear(),
+            },
+            State::Single => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '\'' {
+                    if next == Some('\'') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::Double => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '"' {
+                    if next == Some('"') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::Backtick => {
+                if c == '`' {
+                    if next == Some('`') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::LineComment => {
+                if c == '\n' {
+                    state = State::Code;
+                }
+            }
+            State::BlockComment => {
+                if c == '*' && next == Some('/') {
+                    state = State::Code;
+                    i += 1;
+                }
+            }
+            // MySQL quotes identifiers only with backticks.
+            State::Bracket => unreachable!("MySQL has no bracketed identifiers"),
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Unit {
     Sql,
@@ -3145,6 +3259,82 @@ fn utf16_slice<'a>(text: &'a str, from: u32, to: u32, cancel: Option<&Cancellati
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_executable_comments_are_refused_outside_literals() {
+        for sql in [
+            "SELECT 1 /*!50000 , 2 */",
+            "/*! START TRANSACTION READ WRITE; DELETE FROM t; */ SELECT 1",
+            "SELECT 1 /*M!100000 , 2 */",
+            "select 1 /*m! , 2 */",
+            // Also inside a genuine comment: the conservative refusal cannot be bypassed by a
+            // future difference between the guard's comment rules and the server's.
+            "SELECT 1 -- /*! hidden in a comment */",
+            "SELECT 1 # /*! hidden in a comment */",
+            "SELECT 1 /* /*! inside a block comment */",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("executable comments"), "{sql}: {}", error.message);
+        }
+        // The same text inside a literal or a quoted identifier is data, not code.
+        for sql in [
+            "SELECT '/*! DELETE FROM t */'",
+            "SELECT \"/*M! x */\", `/*! y */` FROM t",
+            "SELECT 'it''s /*! fine */'",
+            "SELECT 'a\\' /*! still text */'",
+        ] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+    }
+
+    #[test]
+    fn mysql_dash_comment_uses_mysqls_ascii_rule_like_the_splitter() {
+        // U+00A0 (NO-BREAK SPACE) and other Unicode spaces do not start a `--` comment on the
+        // server: `--` is two minus signs and the executable comment that follows is code.
+        for sql in [
+            "SELECT 1 --\u{00a0}/*! x */",
+            "SELECT 1 --\u{00a0}/*! FROM (SELECT 1 AS \u{00a0}) d; START TRANSACTION READ WRITE; DELETE FROM users; */",
+            "SELECT 1 --\u{00a0}/*! FROM (SELECT 1 AS \u{00a0}) d INTO OUTFILE '/tmp/x' */",
+            "SELECT 1 --\u{2003}/*M! DELETE FROM users */",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("executable comments"), "{sql}: {}", error.message);
+        }
+        // An ASCII space, tab or control character after `--` is a comment, as before.
+        for sql in ["SELECT 1 -- ordinary comment\n+ 1", "SELECT 1 --\tcomment\n+ 1", "SELECT 1 --\n+ 1"] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+        // `split` applies the same rule: the text after `--` is code (and the `;` there splits),
+        // so the guard is the layer that refuses the executable comment.
+        assert_eq!(
+            texts("SELECT 5 --\u{00a0} 1; SELECT 2", DbDriver::Mysql),
+            vec!["SELECT 5 --\u{00a0} 1", "SELECT 2"]
+        );
+        assert_eq!(texts("SELECT 5 -- 1; SELECT 2", DbDriver::Mysql), vec!["SELECT 5 -- 1; SELECT 2"]);
+    }
+
+    #[test]
+    fn mysql_into_outfile_is_refused_outside_literals_and_comments() {
+        for sql in [
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "SELECT * FROM t INTO DUMPFILE '/tmp/x'",
+            "SELECT * FROM t INTO/**/OUTFILE '/tmp/x'",
+            "SELECT * FROM t INTO /* c */\n OUTFILE '/tmp/x'",
+            "select * from t into outfile '/tmp/x'",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("INTO OUTFILE"), "{sql}: {}", error.message);
+        }
+        for sql in [
+            "SELECT 'INTO OUTFILE /tmp/x'",
+            "SELECT 1 AS outfile, 2 AS dumpfile FROM t",
+            "SELECT 1 /* INTO OUTFILE '/tmp/x' */",
+            "SELECT 1 -- INTO OUTFILE '/tmp/x'",
+            "SELECT @outfile FROM t",
+        ] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+    }
 
     #[test]
     fn clickhouse_session_settings_split_after_comments_and_quoted_values() {

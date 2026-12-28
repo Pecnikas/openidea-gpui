@@ -21,7 +21,9 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod allrows;
 mod assist;
+mod autorefresh;
 mod details;
 mod filter;
 mod grid;
@@ -46,6 +48,8 @@ actions!(
         ViewDatabase,
         ExecuteQuery,
         StopQuery,
+        LoadAllRows,
+        AutoRefresh,
         AddSqliteSource,
         AddRow,
         DuplicateRows,
@@ -122,13 +126,13 @@ pub fn outcome_line(outcome: &StatementOutcome) -> String {
     let plural = |n: usize| if n == 1 { "" } else { "s" };
     match r.affected {
         Some(n) if r.columns.is_empty() => format!("{n} row{} affected in {ms} ms", plural(n as usize)),
-        _ => format!(
-            "{}{} row{} retrieved in {ms} ms",
-            r.rows.len(),
-            if r.has_more { "+" } else { "" },
-            plural(r.rows.len())
-        ),
+        _ => retrieved_line(r),
     }
+}
+
+fn retrieved_line(r: &QueryResult) -> String {
+    let (n, ms) = (r.rows.len(), r.elapsed_ms.round() as u64);
+    format!("{n}{} row{} retrieved in {ms} ms", if r.has_more { "+" } else { "" }, if n == 1 { "" } else { "s" })
 }
 
 /// The statements a console runs: the selection's, or the one at the caret (UTF-8 offsets in, UTF-16 out).
@@ -176,6 +180,11 @@ pub struct Console {
     pub running: bool,
     /// The run Stop cancels.
     request: Option<RequestId>,
+    stopped: bool,
+    /// The cursor Load All Rows reads from, while it runs.
+    cursor: Option<String>,
+    /// Whether `result` is what Load All Rows read rather than what the run returned.
+    all: bool,
     grid: Entity<Grid>,
     result: Option<QueryResult>,
     /// The statement `result` came from: Export reads the cells it shows cut short again from it.
@@ -209,8 +218,12 @@ impl Console {
             this.stop();
             let id = this.source.id.clone();
             let console = console_key(&id);
+            let cursor = this.cursor.take();
             this.backend
                 .call_trusted(cx, move |host, w| async move {
+                    if let Some(cursor) = cursor {
+                        ops::db::db_release_cursor(&host, &w, cursor)?;
+                    }
                     ops::db::db_release_console(&host, &w, console, Some(id)).await
                 })
                 .detach();
@@ -224,6 +237,9 @@ impl Console {
             error: None,
             running: false,
             request: None,
+            stopped: false,
+            cursor: None,
+            all: false,
             grid,
             result: None,
             result_statement: None,
@@ -320,7 +336,7 @@ impl Console {
         let id = self.source.id.clone();
         let console = console_key(&id);
         let request = RequestId::next();
-        (self.running, self.request) = (true, Some(request));
+        (self.running, self.request, self.stopped) = (true, Some(request), false);
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_execute(
@@ -349,6 +365,7 @@ impl Console {
                         });
                         if let Some((r, statement)) = last {
                             (this.result, this.result_statement) = (Some(r.clone()), Some(statement.clone()));
+                            this.all = false;
                             this.grid.update(cx, |g, cx| g.set(Some(r), cx));
                         }
                         this.model_after(&outcomes, cx);
@@ -368,8 +385,9 @@ impl Console {
     }
 
     /// Stop: cancels the running statements in the database.
-    pub fn stop(&self) {
+    pub fn stop(&mut self) {
         if let Some(request) = self.request {
+            self.stopped = true;
             self.backend.host.cancel_request(request);
         }
     }
@@ -449,6 +467,14 @@ impl Console {
         })
     }
 
+    /// What the output says of `outcome`; Load All Rows counts the rows it read.
+    fn line_of(&self, outcome: &StatementOutcome) -> String {
+        match &self.result {
+            Some(r) if self.all && self.result_statement.as_ref() == Some(&outcome.statement) => retrieved_line(r),
+            _ => outcome_line(outcome),
+        }
+    }
+
     /// The statement the shown result came from.
     pub fn result_statement(&self) -> Option<&SqlStatement> {
         self.result_statement.as_ref()
@@ -488,12 +514,22 @@ impl Render for Console {
                     .on_click(cx.listener(|this, _, _, cx| this.execute(cx))),
             )
             .child(
-                grid::tool_button("db-console-stop", "stop", "Stop", cx)
+                grid::tool_button("db-console-stop", "stop", "Cancel Running Statements", cx)
                     .when(self.request.is_none(), |d| d.opacity(0.4).cursor_default())
                     .on_click(cx.listener(|this, _, _, _| this.stop())),
             )
             .child(div().text_color(p.fg_muted).child(self.source.name.clone()))
             .child(div().flex_1())
+            .when(self.can_load_all(), |d| {
+                d.child(
+                    Button::new("db-console-all")
+                        .debug_selector(|| "db-console-all".into())
+                        .small()
+                        .ghost()
+                        .label(locale::text("Load All Rows"))
+                        .on_click(cx.listener(|this, _, _, cx| this.load_all(cx))),
+                )
+            })
             .child(Grid::coloring_button(&self.grid, "db-console-coloring", cx))
             .child(Grid::details_button(&self.grid, "db-console-details", cx))
             .child(
@@ -542,7 +578,9 @@ impl Render for Console {
             .children(self.outcomes.iter().map(|o| {
                 let first = o.statement.text.lines().next().unwrap_or_default().to_owned();
                 div().flex().flex_row().gap_2().child(div().text_color(p.fg_secondary).child(first)).child(
-                    div().text_color(if o.error.is_some() { p.danger } else { p.fg_muted }).child(outcome_line(o)),
+                    div()
+                        .text_color(if o.error.is_some() { p.danger } else { p.fg_muted })
+                        .child(self.line_of(o)),
                 )
             }));
         div()
@@ -551,6 +589,7 @@ impl Render for Console {
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &ExecuteQuery, _, cx| this.execute(cx)))
             .on_action(cx.listener(|this, _: &StopQuery, _, _| this.stop()))
+            .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.load_all(cx)))
             .on_action(cx.listener(|this, _: &ExpandColumnList, window, cx| this.expand_columns(window, cx)))
             .size_full()
             .flex()
@@ -580,8 +619,22 @@ impl Render for Console {
 
 pub struct TableView {
     backend: Backend,
+    overlay: Entity<Overlay>,
     nav: relations::Navigation,
     refresh: u64,
+    /// The request that loads the rows, which Stop cancels.
+    request: Option<RequestId>,
+    /// The cursor Load All Rows reads from, while it runs.
+    cursor: Option<String>,
+    /// Every row is read, not only the first page.
+    pub all: bool,
+    /// `all` of the load the shown rows came from.
+    shown_all: bool,
+    /// The parts of the current load that arrived.
+    chunks: usize,
+    /// The cell edits on their way to the database.
+    writing: usize,
+    auto: autorefresh::AutoRefresh,
     pub source: DataSource,
     pub schema: String,
     pub table: String,
@@ -602,6 +655,7 @@ pub struct TableView {
 impl TableView {
     pub fn new(
         backend: Backend,
+        overlay: Entity<Overlay>,
         source: DataSource,
         schema: String,
         table: String,
@@ -623,6 +677,7 @@ impl TableView {
         })
         .detach();
         cx.observe(&grid, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|this, cx| this.abandon(cx)).detach();
         let root = backend.host.project(&backend.window).map(|p| p.root.display().to_string()).unwrap_or_default();
         let name = format!("{root} {}", table_key(&source.id, &schema, &table));
         let filter = filter::Filter::new(&backend, name, window, cx);
@@ -632,7 +687,15 @@ impl TableView {
             parked: Vec::new(),
             nav: Default::default(),
             refresh: 0,
+            request: None,
+            cursor: None,
+            all: false,
+            shown_all: false,
+            chunks: 0,
+            writing: 0,
+            auto: Default::default(),
             backend,
+            overlay,
             source,
             schema,
             table,
@@ -658,50 +721,6 @@ impl TableView {
         } else {
             self.column = Some(column);
         }
-    }
-
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let id = self.source.id.clone();
-        let relations::Destination { name: (schema, table), key } = self.target();
-        self.loading = true;
-        self.deleting = None;
-        self.refresh += 1;
-        let refresh = self.refresh;
-        self.metadata(false, cx);
-        self.error = None;
-        let (filter, sort) = if self.nav.current.is_none() { self.filter.applied.clone() } else { Default::default() };
-        let filter = Some(filter).filter(|f| !f.is_empty());
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            if !key.is_empty() {
-                let db = host.project(&w)?.db.clone();
-                return db.related_page(&id, &schema, &table, &key, PAGE).await;
-            }
-            ops::db::db_table_page(&host, &w, RequestId::next(), id, schema, table, filter, sort, 0, PAGE).await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if this.refresh != refresh {
-                    return;
-                }
-                this.loading = false;
-                match result {
-                    Ok(page) => {
-                        this.show(&page.result, cx);
-                        this.page = Some(page);
-                        this.error = None;
-                        this.remember_filter(cx);
-                        if let Some(column) = this.column.take() {
-                            this.grid.update(cx, |g, cx| g.reveal_column(&column, cx));
-                        }
-                    }
-                    Err(e) => this.error = Some(e.message),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// The row's key: its primary key columns, or every column when the table has none.
@@ -815,9 +834,11 @@ impl TableView {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_apply_edits(&host, &w, id, schema, table, vec![edit]).await
         });
+        self.writing += 1;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                this.writing -= 1;
                 if let Err(e) = result {
                     this.error = Some(e.message);
                     this.reload(cx);
@@ -853,6 +874,7 @@ impl TableView {
 
 impl Render for TableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.auto.shown = true;
         let p = *theme::palette(cx);
         let count = self.page.as_ref().map(|pg| {
             let r = &pg.result;
@@ -879,6 +901,12 @@ impl Render for TableView {
                         this.reload(cx)
                     })),
             )
+            .child(self.auto_refresh_button(cx))
+            .child(
+                grid::tool_button("db-table-stop", "stop", "Cancel Running Statements", cx)
+                    .when(!self.is_stoppable(), |d| d.opacity(0.4).cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+            )
             .child(
                 grid::tool_button("db-add-row", "plus", "Add Row", cx)
                     .when(!self.writable(), |d| d.opacity(0.4).cursor_default())
@@ -897,6 +925,17 @@ impl Render for TableView {
             }))
             .children(self.pending_buttons(cx))
             .child(div().flex_1())
+            .when(self.can_load_all(), |d| {
+                let label = if self.all { "First {count} Rows" } else { "Load All Rows" };
+                d.child(
+                    Button::new("db-table-all")
+                        .debug_selector(|| "db-table-all".into())
+                        .small()
+                        .ghost()
+                        .label(locale::message(label, "count", &PAGE.to_string()))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
+                )
+            })
             .child(Grid::coloring_button(&self.grid, "db-table-coloring", cx))
             .child(Grid::details_button(&self.grid, "db-table-details", cx))
             .child(
@@ -924,6 +963,12 @@ impl Render for TableView {
             .on_action(cx.listener(|this, _: &AddRow, window, cx| this.add_row(window, cx)))
             .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| this.duplicate_rows(window, cx)))
             .on_action(cx.listener(|this, _: &SubmitChanges, _, cx| this.submit(cx)))
+            .on_action(cx.listener(|this, _: &StopQuery, _, cx| this.stop(cx)))
+            .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.toggle_all(cx)))
+            .on_action(cx.listener(|this, _: &AutoRefresh, _, cx| {
+                let at = this.grid.read(cx).view().origin;
+                this.open_auto_refresh(at, cx)
+            }))
             .flex()
             .flex_col()
             .bg(p.island)
@@ -943,6 +988,10 @@ impl Render for TableView {
             } else {
                 self.grid.clone().into_any_element()
             }))
+            .when(self.page.is_none() && !self.loading && self.error.is_none(), |d| {
+                d.child(div().debug_selector(|| "db-table-cancelled".into()).p_2().text_color(p.fg_muted).child(locale::text("Cancelled")))
+            })
+            .children(self.auto_refresh_menu(cx))
             .children(self.history_menu(cx))
             .children(self.related_menu(cx))
     }
