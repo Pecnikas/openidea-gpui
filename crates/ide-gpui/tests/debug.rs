@@ -561,11 +561,10 @@ fn run_to_cursor_stops_at_the_cursor_line(cx: &mut TestAppContext) {
     });
     let vars = dbg.read_with(&rig.cx, |d, _| d.variable_rows());
     assert_eq!(vars.iter().find(|v| v.1 == "total").map(|v| v.2.as_str()), Some("20"), "{vars:?}");
-    use gpui_kit::component::WindowExt as _;
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "alt-F8 opens the Evaluate dialog");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
     rig.cx.simulate_input("total");
     rig.cx.simulate_keystrokes("enter");
     let d = dbg.clone();
@@ -1018,7 +1017,6 @@ fn up_and_down_in_the_console_field_walk_the_typed_expressions(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt as _;
     let mut rig = rig(cx);
     rig.trust();
     let file = write_project(&rig);
@@ -1028,11 +1026,11 @@ fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppCon
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "alt-F8 opens the Evaluate dialog");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
     rig.cx.simulate_input("total");
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "Enter runs the expression, the dialog stays");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "Enter runs the expression, the box stays");
 }
 
 #[gpui_kit::test]
@@ -2670,7 +2668,6 @@ fn order_frame(command: &str, _: &serde_json::Value) -> serde_json::Value {
 
 #[gpui_kit::test]
 fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt as _;
     let mut rig = rig(cx);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
@@ -2708,12 +2705,12 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
     open(&mut rig, "order");
     while asked.try_recv().is_ok() {}
     click(&mut rig, "dbg-menu-7");
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some());
     rig.cx.simulate_keystrokes("enter");
     rig.until("the evaluation", |_| {
         asked.try_iter().any(|(command, args)| command == "evaluate" && args["expression"] == "this.order")
     });
-    rig.cx.update(|window, cx| window.close_dialog(cx));
+    rig.cx.simulate_keystrokes("escape");
     rig.cx.run_until_parked();
 
     // The selected watch moves with its shortcut, and stops at the end of the list.
@@ -3176,4 +3173,80 @@ fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(c
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
     assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("total: <")));
+}
+
+static EVALUATE_SOURCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// At line 4 of the project's file, where every expression is an object with one field.
+fn evaluate_frame(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    match command {
+        "evaluate" => json!({"result": "Order@1", "variablesReference": 90}),
+        "variables" if args["variablesReference"] == 90 => {
+            json!({"variables": [{"name": "id", "value": "7", "variablesReference": 0}]})
+        }
+        "stackTrace" => {
+            let source = json!({"name": "main.rs", "path": EVALUATE_SOURCE.get().unwrap()});
+            json!({"stackFrames": [{"id": 12, "name": "main", "line": 4, "column": 1, "source": source}], "totalFrames": 1})
+        }
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn the_ide_stays_usable_beside_the_evaluate_box(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = write_project(&rig);
+    EVALUATE_SOURCE.set(file.clone()).unwrap();
+    open(&mut rig, &file);
+    let dbg = debugger(&mut rig);
+    let _asked = common::dap::scripted(&mut rig, evaluate_frame);
+    rig.until("the frame", |cx| dbg.read_with(cx, |d, _| d.location().is_some()));
+    rig.cx.simulate_keystrokes("alt-f8");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("total + 1");
+    let field = dbg.read_with(&rig.cx, |d, cx| d.evaluate_box().unwrap().read(cx).field().clone());
+    let coloured = |rig: &Rig| {
+        let input = field.read_with(&rig.cx, |f, _| f.input().clone());
+        input.read_with(&rig.cx, |s, _| s.decorations().iter().any(|d| d.range == (8..9)))
+    };
+    assert!(coloured(&rig), "the number has its colour of Rust");
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the result", |cx| dbg.read_with(cx, |d, _| d.eval_rows().len() == 1));
+
+    // The editor behind it takes the focus and what is typed.
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.run_until_parked();
+    let row = state.read_with(&rig.cx, |s, _| s.row_bounds(0).unwrap());
+    rig.cx.simulate_click(point(row.left() + px(200.), row.center().y), Modifiers::none());
+    rig.cx.simulate_input("// typed ");
+    assert!(state.read_with(&rig.cx, |s, _| s.text().to_string().contains("// typed ")));
+    let shown = at(&mut rig, "evaluate-box");
+
+    // Its title drags it.
+    let title = at(&mut rig, "evaluate-title").center();
+    rig.cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::none());
+    for by in [px(20.), px(60.)] {
+        rig.cx.simulate_mouse_move(title + point(by, by), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx.simulate_mouse_up(title + point(px(60.), px(60.)), MouseButton::Left, Modifiers::none());
+    assert_eq!(at(&mut rig, "evaluate-box").origin, shown.origin + point(px(60.), px(60.)));
+
+    // The program went on: the result stays, and its fields of the last stop are not read any more.
+    let id = dbg.read_with(&rig.cx, |d, _| d.active()).unwrap();
+    let going = E::Continued { thread_id: 1, all_threads_continued: true };
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(id, &going, cx)));
+    rig.cx.run_until_parked();
+    let rows = dbg.read_with(&rig.cx, |d, _| d.eval_rows());
+    assert_eq!((rows.len(), rows[0].4), (1, false), "{rows:?}");
+
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("evaluate-box").is_none(), "it closes with the last session");
 }

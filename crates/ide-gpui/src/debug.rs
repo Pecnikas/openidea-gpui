@@ -43,6 +43,7 @@ use std::sync::Arc;
 mod coroutines;
 mod dotnettests;
 mod edit;
+mod evaluate;
 mod gotarget;
 mod inline;
 mod jvm;
@@ -53,6 +54,8 @@ mod snapshot;
 mod streams;
 mod typesource;
 mod xcode;
+
+pub use evaluate::{EvaluateBox, open_evaluate};
 pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
 
 const RESTRICTED: &str = "Debugging is off in restricted mode. Trust the project to debug.";
@@ -498,8 +501,8 @@ pub struct Debugger {
     device: Option<crate::run::devices::Chosen>,
     /// A tab of the Debug window somebody asked for; the panel takes it on its next frame.
     tab_request: Option<DebugTab>,
-    /// The result tree of the Evaluate dialog.
-    eval: Option<Node>,
+    evaluate_box: Option<Entity<EvaluateBox>>,
+    evaluation: evaluate::Evaluation,
     menu: Option<(Point<Pixels>, DbgMenu)>,
     heap: Memory,
     snapshots: snapshot::Snapshots,
@@ -737,7 +740,8 @@ impl Debugger {
             device: None,
             report: None,
             tab_request: None,
-            eval: None,
+            evaluate_box: None,
+            evaluation: Default::default(),
             menu: None,
             heap: Memory::default(),
             snapshots: Default::default(),
@@ -1459,71 +1463,6 @@ impl Debugger {
             .ok();
         })
         .detach();
-        cx.notify();
-    }
-
-    /// Evaluates for the Evaluate dialog: the result is a tree that opens like the variables.
-    pub fn evaluate_tree(&mut self, expr: String, cx: &mut Context<Self>) {
-        let (Some(id), expr) = (self.active, expr.trim().to_owned()) else { return };
-        let frame = self.frame_id();
-        self.remember(false, &expr);
-        let (asked, context) = (expr.clone(), self.eval_context(id));
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_evaluate_in(&host, id, frame, asked, context).await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.eval = Some(match result {
-                    Ok(v) => Node { name: expr, ..Node::from(v) },
-                    Err(e) => Node::text(&expr, e.message),
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    pub fn eval_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
-        self.eval.as_ref().map_or_else(Vec::new, |n| {
-            flatten(std::slice::from_ref(n), &Default::default())
-                .into_iter()
-                .map(|(p, d, n)| {
-                    let value = self.current().map_or_else(|| n.value.clone(), |s| s.labelled(n));
-                    (p, d, n.name.clone(), value, n.reference > 0, n.open)
-                })
-                .collect()
-        })
-    }
-
-    pub fn toggle_eval(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let Some(root) = self.eval.as_mut() else { return };
-        let Some(node) = node_at(std::slice::from_mut(root), &path) else { return };
-        node.open = !node.open;
-        if node.open && node.children.is_none() && node.reference > 0 {
-            let reference = node.reference;
-            let task = self.backend.call_trusted(cx, move |host, _| async move {
-                ops::debug::debug_variables(&host, id, reference).await
-            });
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                this.update(cx, |this, cx| {
-                    if let Some(root) = this.eval.as_mut()
-                        && let Some(node) = node_at(std::slice::from_mut(root), &path)
-                    {
-                        node.children = Some(match result {
-                            Ok(vars) => vars.into_iter().map(Node::from).collect(),
-                            Err(e) => vec![Node::text("error", e.message)],
-                        });
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        }
         cx.notify();
     }
 
@@ -3573,65 +3512,6 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
         let on_ok = move |_: &ClickEvent, window: &mut Window, cx: &mut App| !field.read(cx).typing(window, cx);
         dialog.title("Breakpoints").w(px(560.)).on_ok(on_ok).child(body.clone())
     });
-}
-
-/// Alt-F8: an expression field with history and completion, and the result as a tree. It opens with `seed`, else with
-/// the expression of the selected variable or watch when the Debug window has the focus.
-pub fn open_evaluate(debugger: Entity<Debugger>, seed: Option<String>, window: &mut Window, cx: &mut App) {
-    let seed = seed.or_else(|| {
-        let d = debugger.read(cx);
-        d.panel_focus.as_ref().filter(|f| f.contains_focused(window, cx))?;
-        let watch = d.selected_watch.map(DbgMenu::Watch);
-        d.menu_expression(&watch.or_else(|| d.selected_var.clone().map(DbgMenu::Variable))?)
-    });
-    debugger.update(cx, |d, _| d.eval = None);
-    let field = cx.new(|cx| ExprField::new("Expression", false, false, debugger.clone(), window, cx));
-    if let Some(seed) = seed {
-        field.update(cx, |f, cx| f.set_text(&seed, window, cx));
-    }
-    let target = debugger.clone();
-    cx.subscribe(&field, move |_, event: &ExprEvent, cx| {
-        if let ExprEvent::Submit(text) = event {
-            target.update(cx, |d, cx| d.evaluate_tree(text.clone(), cx));
-        }
-    })
-    .detach();
-    let focus = field.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let theme = cx.theme().clone();
-        let rows = debugger.read(cx).eval_rows().into_iter().enumerate().map(
-            |(i, (path, depth, name, value, expandable, open))| {
-                let debugger = debugger.clone();
-                div()
-                    .id(("eval-row", i))
-                    .pl(px(8. + 12. * depth as f32))
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.list_hover))
-                    .child(div().w(px(10.)).child(if !expandable {
-                        ""
-                    } else if open {
-                        "\u{25be}"
-                    } else {
-                        "\u{25b8}"
-                    }))
-                    .child(div().child(name))
-                    .child(div().flex_1().text_color(theme.muted_foreground).child(value))
-                    .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_eval(path.clone(), cx)))
-            },
-        );
-        dialog.title("Evaluate").w(px(560.)).on_ok(|_, _, _| false).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(field.clone())
-                .child(div().id("eval-tree").min_h(px(120.)).max_h(px(320.)).overflow_y_scroll().children(rows)),
-        )
-    });
-    window.defer(cx, move |window, cx| focus.update(cx, |f, cx| f.input().update(cx, |s, cx| s.focus(window, cx))));
 }
 
 /// Breakpoint dots and the band of the line the session stands at, for one file.
