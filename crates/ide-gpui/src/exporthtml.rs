@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 
 actions!(export_html, [ExportToHtml]);
 
-const OPTIONS_KEY: &str = "export-html";
+pub(crate) const OPTIONS_KEY: &str = "export-html";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

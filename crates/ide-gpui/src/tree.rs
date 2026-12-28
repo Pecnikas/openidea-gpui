@@ -156,6 +156,7 @@ pub mod cmd {
     pub const NEW_CRATE: usize = 102;
     pub const GO_PLAYGROUND: usize = 103;
     pub const NEW_BUNDLE: usize = 107;
+    pub const EXPORT_HTML: usize = 108;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
@@ -3298,6 +3299,7 @@ impl Tree {
                 .when(!sel.is_empty() && self.bookmarks.is_some()),
             MenuRow::Sep,
             MenuRow::item(BESIDE, "Open in Right Split").when(file),
+            MenuRow::item(EXPORT_HTML, "Export to HTML\u{2026}").when(!sel.is_empty()),
             MenuRow::Sub {
                 label: "Open In".into(),
                 rows: vec![
@@ -3703,6 +3705,10 @@ impl Tree {
                     cx.emit(TreeEvent::InFile(path, which));
                 }
             }
+            EXPORT_HTML => {
+                let paths: Vec<PathBuf> = paths.into_iter().filter(|p| !p.starts_with(libraries_node())).collect();
+                self.export_pages(paths, window, cx);
+            }
             GO_PLAYGROUND => {
                 if let [path] = paths.as_slice() {
                     crate::goplayground::share_file(&self.backend, path.clone(), self.overlay.clone(), window, cx);
@@ -4029,6 +4035,16 @@ impl Tree {
             ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Export to HTML… of these files and folders.
+    pub fn export_pages(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<crate::exportpages::ExportPagesDialog>> {
+        (!paths.is_empty()).then(|| crate::exportpages::open(&self.backend, self.overlay.clone(), paths, window, cx))
     }
 
     pub fn find_usages(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

@@ -74,6 +74,7 @@ pub mod envdialog;
 pub mod evcxr;
 pub mod everywhere;
 pub mod exporthtml;
+pub mod exportpages;
 pub mod exprfield;
 pub mod exttools;
 pub mod fieldchooser;
