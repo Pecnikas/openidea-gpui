@@ -49,12 +49,17 @@ fn escaped(s: &str) -> String {
     crate::exporthtml::escaped(s)
 }
 
-/// The page for `text` of the Markdown file `file`, to be saved as `page`. Reads the images of the file.
-pub fn export(text: &str, file: &Path, page: &Path, look: &Look) -> Exported {
+/// `text` as GitHub reads it.
+pub(crate) fn parse(text: &str) -> Node {
     let mut options = markdown::ParseOptions::gfm();
     options.constructs.frontmatter = true;
-    let tree = markdown::to_mdast(text, &options)
-        .unwrap_or_else(|_| Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }));
+    markdown::to_mdast(text, &options)
+        .unwrap_or_else(|_| Node::Root(markdown::mdast::Root { children: Vec::new(), position: None }))
+}
+
+/// The page for `text` of the Markdown file `file`, to be saved as `page`. Reads the images of the file.
+pub fn export(text: &str, file: &Path, page: &Path, look: &Look) -> Exported {
+    let tree = parse(text);
     let mut out = Render::new(file, page, look);
     out.collect(&tree);
     out.nodes(tree.children().map_or(&[], Vec::as_slice), false);

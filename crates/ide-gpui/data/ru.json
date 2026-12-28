@@ -3600,6 +3600,8 @@
   "Python: Use parentheses instead of backslashes for breaking lines": "Python: переносить строки скобками, а не обратной косой чертой",
   "Remove column": "Удалить столбец",
   "Remove row": "Удалить строку",
+  "Convert to reference link": "Преобразовать в ссылку-сноску",
+  "Convert to inline link": "Преобразовать во встроенную ссылку",
   "Outdated table of contents": "Устаревшее оглавление",
   "The table of contents does not match the headings of the file": "Оглавление не соответствует заголовкам файла",
   "Missing space after header marker": "Нет пробела после маркера заголовка",
