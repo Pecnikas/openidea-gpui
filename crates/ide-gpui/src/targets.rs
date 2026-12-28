@@ -698,7 +698,7 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
         text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_owned());
     let qualify = |c: &str| package.as_ref().map_or_else(|| c.to_owned(), |p| format!("{p}.{c}"));
     let (mut out, mut class, mut pending) = (Vec::new(), None::<(String, u32)>, false);
-    let mut suite_at = None;
+    let mut suites: Vec<(String, u32)> = Vec::new();
     for (row, raw) in text.lines().enumerate() {
         let line = code_only(raw);
         let t = line.trim();
@@ -717,7 +717,8 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
             &["public", "private", "protected", "internal", "abstract", "final", "open", "static", "data", "sealed"],
         );
         if let Some(name) = decl.strip_prefix("class ").or_else(|| decl.strip_prefix("object ")).and_then(ident) {
-            if class.is_none() {
+            // A nested class takes the name of its outer one; the next top-level class starts over.
+            if class.is_none() || !raw.starts_with([' ', '\t']) {
                 class = Some((qualify(name), row));
             }
             continue;
@@ -730,7 +731,9 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
         if let Some(m) = method {
             if pending {
                 let (c, at) = class.clone().unwrap_or_default();
-                suite_at.get_or_insert((c.clone(), at));
+                if suites.last().is_none_or(|(last, _)| *last != c) {
+                    suites.push((c.clone(), at));
+                }
                 let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
                 out.push(Target { row, kind: Kind::Test, name: format!("{simple}.{m}"), path: vec![c, m.into()] });
             } else if m == "main" && (kotlin && t.starts_with("fun main") || t.contains("static void main")) {
@@ -746,11 +749,12 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
             pending = false;
         }
     }
-    if let Some((c, at)) = suite_at {
+    let suites = suites.into_iter().map(|(c, at)| {
         let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
-        out.insert(0, Target { row: at, kind: Kind::Suite, name: simple, path: vec![c] });
-        out.sort_by_key(|t| t.row);
-    }
+        Target { row: at, kind: Kind::Suite, name: simple, path: vec![c] }
+    });
+    out.splice(0..0, suites);
+    out.sort_by_key(|t| t.row);
     out
 }
 
@@ -3631,6 +3635,9 @@ class OrderSpec : BehaviorSpec({
         assert_eq!(run("build.gradle"), ["com.acme.CalcSpec", "com.acme.CalcSpec.max of #a, v1*5"]);
         assert_eq!(run("pom.xml"), ["-Dtest=com.acme.CalcSpec", "-Dtest=com.acme.CalcSpec#max of #a? v1.5"]);
         assert!(has_language(Path::new(rel)));
+        // The JUnit class below is another one.
+        let junit: Vec<_> = find(rel, text).into_iter().skip(2).map(|t| (t.row, t.path.join("#"))).collect();
+        assert_eq!(junit, [(6, "com.acme.CalcTest".to_owned()), (8, "com.acme.CalcTest#adds".to_owned())]);
     }
 
     #[test]
