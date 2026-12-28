@@ -481,7 +481,8 @@ mod tests {
 
 #[cfg(test)]
 mod linked_worktree_tests {
-    use super::{discover_jvm, is_linked_worktree};
+    use super::{discover_jvm, is_linked_worktree, node_workspace_members, pnpm_packages};
+    use std::path::PathBuf;
 
     /// Fabricates the gitdir wiring of a linked worktree the way Git writes it: the worktree's
     /// `.git` file points at `<main>/.git/worktrees/<name>`, whose `commondir` names
