@@ -139,6 +139,7 @@ pub mod j2k;
 pub mod javadebug;
 pub mod javadlg;
 pub mod javadoc;
+pub mod javadoctemplate;
 pub mod javainspect;
 pub mod javaintent;
 pub mod javamove;

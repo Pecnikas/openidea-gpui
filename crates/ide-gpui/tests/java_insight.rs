@@ -321,6 +321,21 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn the_javadoc_templates_decide_what_a_comment_opener_writes(cx: &mut TestAppContext) {
+    let text = "class A {\n    /**\n    int f(int a) { return a; }\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);
+    let config = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.clone());
+    std::fs::create_dir_all(&config).unwrap();
+    let templates = r##"{"code": {"JavaDoc Method": ["$COMMENT_PREFIX @author Ann", "#foreach($p in $PARAMS)", "@param $p", "#end"]}}"##;
+    std::fs::write(config.join(ide_gpui::newfile::SETTINGS_FILE), templates).unwrap();
+    let view = open_at(&mut rig, "A.java", "/**");
+    rig.cx.simulate_keystrokes("end enter");
+    rig.cx.run_until_parked();
+    let written = "/**\n     * \n     * @author Ann\n     * @param a\n     */";
+    assert_eq!(text_of(&rig, &view), text.replace("/**", written));
+}
+
+#[gpui_kit::test]
 fn a_java_inspection_marks_and_fixes_without_the_server(cx: &mut TestAppContext) {
     let text = "class A {\n    static public void f(boolean a) {\n        for (; a; ) {}\n    }\n}\n";
     let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);

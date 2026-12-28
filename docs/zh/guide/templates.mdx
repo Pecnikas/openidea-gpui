@@ -85,6 +85,9 @@ items.for         →  for (var item : items) { … }
 
 ## 文件模板
 
+**Edit File Templates…**（查找操作）会打开 `file-templates.json`。`includes` 保存文件模板插入的文本（如 **File Header**），`code` 保存 **JavaDoc** 模板，决定在 Java 声明上方输入 `/**` 后按 Enter 生成的注释：`JavaDoc Class`、`JavaDoc Constructor`、`JavaDoc Field`、`JavaDoc Method` 和 `JavaDoc Overriding Method`。文本可以是字符串，也可以是由各行组成的列表。要加入自己的标签，添加类似 `$COMMENT_PREFIX @author $USER` 的行即可。
+
+
 要复用整个文件，请打开该文件并选择 **文件 › 将文件另存为模板…**。对话框会预填文件名和扩展名，并显示编辑器当前文本（包括尚未保存的更改）。可以编辑 **名称**、**扩展名** 或 **模板正文**，然后选择 **保存**。
 
 此操作与 **工具 › 另存为实时模板…** 不同：后者将选中内容保存为可通过缩写展开的代码片段。**将文件另存为模板…** 始终写入全局 **默认** 方案，即使 **设置 › 编辑器 › 文件和代码模板** 当前显示的是 **项目** 方案。保存后可在该设置页选择 **默认** 方案编辑模板。**项目** 方案独立保存，首次选择时会从 **默认** 方案复制。
