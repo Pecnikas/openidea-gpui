@@ -128,6 +128,59 @@ fn working_python(path: &Path) {
     );
 }
 
+/// A fake interpreter that counts each run in `counter`, then runs `body`.
+#[cfg(unix)]
+fn counting_python(path: &Path, counter: &Path, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::write(path, format!("#!/bin/sh\necho run >> '{}'\n{body}", counter.display())).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+#[cfg(unix)]
+fn a_venvs_interpreter_is_probed_once_while_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let python = fake_venv(tmp.path(), ".venv");
+    let counter = tmp.path().join("runs");
+    counting_python(&python, &counter, "[ \"$1\" = '-I' ] && [ \"$2\" = '-c' ] || exit 1\necho 3.12.1\n");
+    let first = crate::python_interpreter_sdk(&python, None).unwrap();
+    let second = crate::python_interpreter_sdk(&python, None).unwrap();
+    assert_eq!(first.version.as_deref(), Some("3.12.1"));
+    assert_eq!(second.version, first.version);
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 1);
+}
+
+#[test]
+#[cfg(unix)]
+fn rewriting_an_interpreter_invalidates_its_cached_probe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let python = tmp.path().join("python");
+    let counter = tmp.path().join("runs");
+    let strict = "[ \"$1\" = '-I' ] && [ \"$2\" = '-c' ] || exit 1\n";
+    counting_python(&python, &counter, &format!("{strict}echo 3.12.1\n"));
+    assert_eq!(crate::python_interpreter_sdk(&python, None).unwrap().version.as_deref(), Some("3.12.1"));
+    // A longer script changes the file's length fingerprint even if the clock did not move.
+    counting_python(&python, &counter, &format!("{strict}echo 3.13.0\n# upgraded\n"));
+    assert_eq!(crate::python_interpreter_sdk(&python, None).unwrap().version.as_deref(), Some("3.13.0"));
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 2);
+}
+
+#[test]
+#[cfg(unix)]
+fn rewriting_a_venvs_pyvenv_cfg_invalidates_its_cached_probe() {
+    let tmp = tempfile::tempdir().unwrap();
+    let python = fake_venv(tmp.path(), ".venv");
+    let counter = tmp.path().join("runs");
+    // Only pyvenv.cfg names the version, so the cached answer follows the file.
+    counting_python(&python, &counter, "exit 1\n");
+    let first = crate::discover::python_sdk(&python, "venv", None).unwrap();
+    assert_eq!(first.version.as_deref(), Some("3.12.1"));
+    std::fs::write(tmp.path().join(".venv/pyvenv.cfg"), "version = 3.11.0\n# rebuilt\n").unwrap();
+    let second = crate::discover::python_sdk(&python, "venv", None).unwrap();
+    assert_eq!(second.version.as_deref(), Some("3.11.0"));
+    assert_eq!(std::fs::read_to_string(&counter).unwrap().lines().count(), 2);
+}
+
 #[test]
 #[cfg(unix)]
 fn picked_venv_folders_and_executables_are_validated_without_resolving_symlinks() {
@@ -2829,6 +2882,28 @@ fn python_library_paths_are_parsed_and_deduplicated() {
     let roots = crate::libraries::library_roots([paths, vec![tmp.path().join("gone")]].concat());
     assert_eq!(roots.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["python3.12", "site-packages"]);
     assert!(crate::libraries::parse_python_paths("not json").is_empty());
+}
+
+#[test]
+fn python_probe_version_ignores_other_output_and_needs_a_version_line() {
+    let stdlib = r#"["/usr/lib/python3.12", null]"#;
+    let sys_path = r#"["/usr/lib/python3.12/site-packages"]"#;
+    let out = format!("Python 2.7.18\nwarning: something\n{stdlib}\n{sys_path}\nPython 3.12.3\n");
+    assert_eq!(crate::libraries::python_probe_version(&out).as_deref(), Some("3.12.3"));
+    assert_eq!(
+        crate::libraries::python_library_paths(&out, &[]),
+        [
+            std::path::PathBuf::from("/usr/lib/python3.12"),
+            std::path::PathBuf::from("/usr/lib/python3.12/site-packages"),
+        ]
+    );
+    // A later line that is not a version does not shadow the probe's own line.
+    let noisy = format!("{stdlib}\n{sys_path}\nPython 3.12.3\nPython model loaded\n");
+    assert_eq!(crate::libraries::python_probe_version(&noisy).as_deref(), Some("3.12.3"));
+    // Missing or malformed version lines make the caller fall back to `--version`.
+    for out in [format!("{stdlib}\n{sys_path}\n"), "Python \nPython 3.12\nPython 3.12.3rc1\n".to_owned()] {
+        assert_eq!(crate::libraries::python_probe_version(&out), None, "{out:?}");
+    }
 }
 
 #[test]
