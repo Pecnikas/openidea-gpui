@@ -1139,6 +1139,7 @@ fn sql_edits(
 
 /// The edits of the formatter that handles the document; `None` when it doesn't run
 /// (formatting on save is off for it). `whole` is set when the edits go together even where they reach past the range.
+#[allow(clippy::too_many_arguments)]
 async fn provider_edits(
     host: &Host,
     window: &str,

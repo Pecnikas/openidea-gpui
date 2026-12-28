@@ -175,7 +175,7 @@ fn serve_events() -> (u16, std::sync::mpsc::Sender<&'static str>) {
     let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
     std::thread::spawn(move || {
         let (mut stream, _) = listener.accept().unwrap();
-        stream.read(&mut [0u8; 4096]).unwrap();
+        assert!(stream.read(&mut [0u8; 4096]).unwrap() > 0);
         let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
         stream.write_all(head.as_bytes()).ok();
         for event in rx {

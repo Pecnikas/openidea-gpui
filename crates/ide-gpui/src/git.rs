@@ -583,7 +583,7 @@ impl Git {
                 run(g, cx)
             }
         };
-        editors.update(cx, |a, cx| a.save_all_then(move |_, cx| git.update(cx, |g, cx| run(g, cx)), cx));
+        editors.update(cx, |a, cx| a.save_all_then(move |_, cx| git.update(cx, run), cx));
     }
 
     pub fn init_repository(&mut self, cx: &mut Context<Self>) {
