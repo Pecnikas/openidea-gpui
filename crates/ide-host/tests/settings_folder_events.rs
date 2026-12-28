@@ -1,6 +1,6 @@
 //! What the IDE writes to the project's `.openidea` folder, as the windows showing the project hear of it.
 
-use crate::common;
+mod common;
 
 use ide_core::IdeEvent;
 use ide_host::{Host, ops};
