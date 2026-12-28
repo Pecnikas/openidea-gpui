@@ -2869,6 +2869,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.join_last_transactions();
     }
 
+    /// OpenIDEA: whether Redo has something to redo, which any edit would drop.
+    pub fn can_redo(&self) -> bool {
+        self.undo_manager.can_redo()
+    }
+
     /// OpenIDEA: moves the top undo step to the redo stack (or back) without replaying it, for a change that was
     /// undone or redone elsewhere (a refactoring over several files).
     pub fn skip_history_step(&mut self, redo: bool) {

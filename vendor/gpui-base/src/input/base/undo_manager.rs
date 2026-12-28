@@ -356,6 +356,10 @@ impl UndoManager {
     }
 
     /// OpenIDEA: the last two undo steps become one.
+    pub(super) fn can_redo(&self) -> bool {
+        !self.redo_transactions.is_empty()
+    }
+
     pub(super) fn join_last_transactions(&mut self) {
         self.commit_all_transactions();
         if self.undo_transactions.len() < 2 {

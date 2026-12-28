@@ -108,6 +108,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ### Fixed
 
+- Strip trailing spaces on save and Ensure every saved file ends with a line break (Settings › System Settings › Files) did nothing. They now work, on by default: only lines you changed lose their trailing spaces, and `.editorconfig` wins.
 - The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.

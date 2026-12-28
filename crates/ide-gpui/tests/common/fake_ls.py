@@ -228,7 +228,7 @@ def handle(req):
         row = params["range"]["start"]["line"] if "range" in params else 0
         line = lines_of(uri)[row]
         reply(req, [] if line.startswith("LET") else [
-            {"range": {"start": {"line": row, "character": 0}, "end": {"line": row, "character": 3}}, "newText": "LET"}])
+            {"range": {"start": {"line": row, "character": 0}, "end": {"line": row, "character": 3}}, "newText": os.environ.get("FAKE_LS_FORMAT", "LET")}])
     elif method == "textDocument/onTypeFormatting":
         # The typed character gets a "!" behind it. With a `.slow_ontype` file next to the log the answer is held
         # until the client cancels the request, then sent late.

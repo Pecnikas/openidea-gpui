@@ -91,6 +91,7 @@ struct DocumentPatch<'a> {
     applied: &'a [AppliedChange],
     edits: &'a [ByteEdit],
     workspace_edit: bool,
+    from_disk: bool,
 }
 
 /// Registry of open documents keyed by path, with ref-counting so split
@@ -1280,7 +1281,14 @@ impl Documents {
             self.patched(
                 doc,
                 st,
-                DocumentPatch { base_version, changes: set, applied: &applied, edits: &bytes, workspace_edit: false },
+                DocumentPatch {
+                    base_version,
+                    changes: set,
+                    applied: &applied,
+                    edits: &bytes,
+                    workspace_edit: false,
+                    from_disk: false,
+                },
             );
             self.set_dirty(doc, st, true);
             Ok(st.doc.version())
@@ -1330,6 +1338,7 @@ impl Documents {
                     applied: &applied,
                     edits: &bytes,
                     workspace_edit: background,
+                    from_disk: false,
                 },
             );
             self.set_dirty(doc, st, true);
@@ -1346,6 +1355,7 @@ impl Documents {
             changes: patch.changes.changes,
             workspace_edit: patch.workspace_edit
                 || self.workspace_edit_active.load(std::sync::atomic::Ordering::Relaxed),
+            from_disk: patch.from_disk,
         });
     }
 
@@ -1366,7 +1376,14 @@ impl Documents {
         self.patched(
             doc,
             st,
-            DocumentPatch { base_version, changes: set, applied: &applied, edits: &edits, workspace_edit: false },
+            DocumentPatch {
+                base_version,
+                changes: set,
+                applied: &applied,
+                edits: &edits,
+                workspace_edit: false,
+                from_disk: origin == EditOrigin::Disk,
+            },
         );
         Ok(true)
     }
@@ -1681,8 +1698,13 @@ impl Documents {
     }
 
     /// Full snapshot for resync after `OutOfSync`.
+    /// Its `.editorconfig` properties are those of now, not of when the file was opened.
     pub fn snapshot(&self, doc: DocId) -> IdeResult<DocumentInfo> {
-        self.with_doc(doc, |st| Ok(Self::info(doc, st)))
+        let mut info = self.with_doc(doc, |st| Ok(Self::info(doc, st)))?;
+        if info.uri.is_none() {
+            info.editorconfig = self.editorconfig_for(&info.path, &self.file_defaults());
+        }
+        Ok(info)
     }
 
     /// Text, version and language only (cheaper than [`Documents::snapshot`]).

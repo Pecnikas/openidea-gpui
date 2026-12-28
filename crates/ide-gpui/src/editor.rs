@@ -243,6 +243,12 @@ pub struct DocView {
     pub tidy_due: bool,
     /// The actions on save still to run before the file is written; `None` when no save is under way.
     save_steps: Option<Vec<SaveStep>>,
+    /// The text the file was read with: Strip Trailing Spaces leaves the lines that are still as they were there.
+    read_text: gpui_kit::component::input::Rope,
+    /// The last save left spaces because a caret was on their line: Save cleans them although nothing is unsaved.
+    spaces_left: bool,
+    /// The other views of this document, whose carets a save must not disturb either.
+    sibling_views: Vec<WeakEntity<DocView>>,
     /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
     step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
@@ -832,6 +838,7 @@ impl DocView {
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let last_text = state.read(cx).text().clone();
+        let read_text = last_text.clone();
         let mut this = Self {
             fields: None,
             blame,
@@ -861,6 +868,9 @@ impl DocView {
             edits_at_save: 0,
             tidy_due: false,
             save_steps: None,
+            read_text,
+            spaces_left: false,
+            sibling_views: Vec::new(),
             step_at: 0,
             pasted: None,
             import_hint: Default::default(),
@@ -1044,6 +1054,7 @@ impl DocView {
             version,
             changes: changes.changes,
             workspace_edit: false,
+            from_disk: false,
         });
         if self.state.read(cx).is_composing() || !self.held.is_empty() {
             self.held.push(event);
@@ -2508,6 +2519,8 @@ impl DocView {
     pub(crate) fn watch_sibling(&mut self, other: &Entity<DocView>, cx: &App) {
         self.siblings.retain(|s| s.strong_count() > 0);
         self.siblings.push(Rc::downgrade(&other.read(cx).unsent));
+        self.sibling_views.retain(|v| v.upgrade().is_some());
+        self.sibling_views.push(other.downgrade());
     }
 
     /// Sends what waits for the siblings to be acknowledged: a save, a reload.
@@ -3222,6 +3235,54 @@ impl DocView {
         self.pump(cx);
         self.release_held(window, cx);
         cx.notify();
+    }
+
+    /// The text when the save under way may clean it.
+    fn cleanable(&self, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        // An edit of its own would end what is going on: an input method's composition, the tab stops of a snippet,
+        // and in a save nobody asked for, Redo and the undo of a refactoring.
+        let busy = state.is_composing() || self.snippet.is_some() || self.rename_active();
+        let automatic = self.save_auto && (state.can_redo() || self.refactoring() || self.conflict.is_some());
+        let unsaved = self.backend_dirty || self.gone || self.spaces_left && !self.save_auto;
+        if self.read_only || self.save_idle || busy || automatic || !unsaved {
+            return None;
+        }
+        Some(self.text(cx)).filter(|text| crate::saveclean::may_clean(text))
+    }
+
+    /// Takes the spaces out before the file is written; `true` when the text changed. The carets keep their place, and
+    /// the change is undone together with the edit before it.
+    fn clean(&mut self, found: &crate::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let text = self.text(cx);
+        let ends = |state: &EditorState| {
+            crate::actions::selections(state).into_iter().flat_map(|s| [s.anchor, s.head]).collect::<Vec<_>>()
+        };
+        let mut carets = ends(self.state.read(cx));
+        for view in self.sibling_views.iter().filter_map(|v| v.upgrade()) {
+            carets.extend(ends(view.read(cx).state.read(cx)));
+        }
+        let (edits, left) = crate::saveclean::plan(found, &text, &carets, self.save_auto);
+        self.spaces_left = left;
+        if edits.is_empty() {
+            return false;
+        }
+        let refactored = self.refactor.is_some();
+        // Not typing: the pause after which a Rust file is saved does not start again.
+        self.idle_skip = true;
+        let before = self.edits;
+        self.state.update(cx, |state, cx| {
+            let land = |at| crate::saveclean::caret_after(&edits, at);
+            let sels = crate::actions::selections(state)
+                .into_iter()
+                .map(|s| crate::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
+                .collect();
+            crate::actions::apply(state, crate::actions::Out { edits, sels }, window, cx);
+            if !refactored {
+                state.join_history_steps();
+            }
+        });
+        self.edits == before && *self.state.read(cx).text() != text.as_str()
     }
 
     fn save_started(&mut self, cx: &mut Context<Self>) {
@@ -4310,7 +4371,9 @@ impl DocView {
 
     fn apply_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::Ide(IdeEvent::DocPatched { doc, base_version, version, changes, .. }) if *doc == self.doc => {
+            BackendEvent::Ide(IdeEvent::DocPatched { doc, base_version, version, changes, from_disk, .. })
+                if *doc == self.doc =>
+            {
                 let quiet = self.quiet.iter().position(|v| v == version).map(|i| self.quiet.remove(i)).is_some();
                 let replaces =
                     self.sync.patch(*base_version, *version, ide_core::ChangeSet { changes: changes.clone() });
@@ -4324,6 +4387,9 @@ impl DocView {
                     });
                 } else {
                     self.show(replaces, window, cx);
+                }
+                if *from_disk {
+                    self.read_text = self.state.read(cx).text().clone();
                 }
             }
             BackendEvent::Ide(IdeEvent::DocDirty { doc, dirty, .. }) if *doc == self.doc => {
@@ -4445,8 +4511,19 @@ impl DocView {
                     }
                 }
             }
+            BackendEvent::SaveClean { doc, found } if *doc == self.doc && self.owner.is_none() => {
+                self.saving = false;
+                // The text typed meanwhile is cleaned by the next save.
+                if self.edits == self.step_at && self.clean(found, window, cx) {
+                    cx.notify();
+                    return;
+                }
+            }
             BackendEvent::Reloaded { doc, result } if *doc == self.doc && self.owner.is_none() => match result {
-                Ok(()) => self.base = Some(recovery::hash(&self.text(cx))),
+                Ok(()) => {
+                    self.base = Some(recovery::hash(&self.text(cx)));
+                    self.read_text = self.state.read(cx).text().clone();
+                }
                 Err(e) => cx.emit(DocEvent::SaveFailed(e.message.clone())),
             },
             _ => return,
@@ -4491,7 +4568,10 @@ impl DocView {
         self.state.update(cx, |state, cx| {
             let selection = state.selected_range();
             let (mut start, mut end) = (selection.start, selection.end);
+            let end_of_text = state.text().len();
             let shift = |p: usize, r: &Replace| match p {
+                // The line break a save adds to the last line leaves the caret there.
+                p if p == r.start && r.start == end_of_text && r.text == "\n" => p,
                 p if p >= r.end => p + r.text.len() - (r.end - r.start),
                 p if p > r.start => r.start + r.text.len(),
                 p => p,
@@ -4549,6 +4629,7 @@ impl DocView {
         } else {
             self.doc = info.id;
             self.backend_dirty = info.dirty;
+            self.read_text = gpui_kit::component::input::Rope::from(info.text.as_str());
             let replaces = self.sync.reopened(&info.text, info.version, keep);
             self.show(replaces, window, cx);
         }
@@ -4628,6 +4709,8 @@ impl DocView {
                     (SaveStep::Source("source.fixAll", 0), cleanup),
                     (SaveStep::Source("source.fixAll", 1), cleanup),
                     (SaveStep::Reformat, settings.editor.format_on_save),
+                    // Last: what the others and the formatters of servers and plugins wrote is cleaned too.
+                    (SaveStep::Clean, true),
                 ];
                 wanted
                     .into_iter()
@@ -4635,8 +4718,22 @@ impl DocView {
                     .map(|(step, _)| step)
                     .collect()
             });
-            if !steps.is_empty() {
-                let step = steps.remove(0);
+            let mut next = (!steps.is_empty()).then(|| steps.remove(0));
+            if next == Some(SaveStep::Clean) {
+                next = None;
+                if let Some(text) = self.cleanable(cx) {
+                    self.saving = true;
+                    self.step_at = self.edits;
+                    let base = self.read_text.clone();
+                    let (language, path) = (self.language.clone(), self.path.clone());
+                    self.backend.call_ordered(move |host, w| async move {
+                        let found = save_cleaning(&host, &w, doc, base, text, language, path).await;
+                        BackendEvent::SaveClean { doc, found: found.unwrap_or_default() }
+                    });
+                    return;
+                }
+            }
+            if let Some(step) = next {
                 self.saving = true;
                 self.step_at = self.edits;
                 let format = self.format_indent;
@@ -5325,6 +5422,8 @@ pub(crate) enum SaveStep {
     /// The first source action of this kind (or below it) of the n-th server that offers one.
     Source(&'static str, usize),
     Reformat,
+    /// Settings › Files: trailing spaces and the last line break ([`crate::saveclean`]).
+    Clean,
 }
 
 /// TypeScript and JavaScript: their Optimize Imports removes unused imports first, as the web version does.
@@ -5429,7 +5528,28 @@ pub(crate) async fn save_step(
             };
             ide_host::ops::lsp::lsp_format(host, window, doc, None, options).await.map(plain)
         }
+        SaveStep::Clean => Ok(plain(Vec::new())),
     }
+}
+
+/// What the save of `text` cleans, by the settings and the `.editorconfig` of now.
+async fn save_cleaning(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    base: gpui_kit::component::input::Rope,
+    text: String,
+    language: String,
+    path: PathBuf,
+) -> ide_core::IdeResult<crate::saveclean::Cleaning> {
+    let info = ops::doc::doc_snapshot(host, window, doc).await?;
+    let settings = crate::backend::effective_settings(host, window);
+    let rules = crate::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
+    host.blocking(move || {
+        let extension = path.extension().unwrap_or_default().to_string_lossy();
+        Ok(crate::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
+    })
+    .await
 }
 
 /// Adds the rows `top..=bottom` to the touched rows, joining the parts it overlaps or adjoins.

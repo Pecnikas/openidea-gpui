@@ -195,6 +195,10 @@ pub enum IdeEvent {
         #[serde(default)]
         #[specta(optional)]
         workspace_edit: bool,
+        /// The text comes from the file (another program wrote it, a merge was resolved), not from an edit.
+        #[serde(default)]
+        #[specta(optional)]
+        from_disk: bool,
     },
     /// A document's dirty flag changed (saved / modified externally).
     DocDirty {
