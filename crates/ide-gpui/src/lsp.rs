@@ -2128,12 +2128,13 @@ impl Provider {
             }
             if let Some(segment) = java {
                 let found = crate::xmljava::targets(&host, &w, path, segment).await;
-                if !found.as_ref().is_ok_and(|f| f.is_empty()) {
+                if found.as_ref().is_ok_and(|f| !f.is_empty()) {
                     return found;
                 }
-                // A name that is nowhere is left to the XML server, if there is one, and to the links.
+                // A name that is nowhere, or that couldn't be looked up, is left to the XML server, if there is one,
+                // and to the links.
                 let server = ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, GotoKind::Definition).await;
-                return Ok(server.unwrap_or_default());
+                return if server.as_ref().is_ok_and(|s| !s.is_empty()) { server } else { found };
             }
             if let Some(request) = request {
                 return crate::httpnav::definitions(&host, &w, &request).await;

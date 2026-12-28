@@ -8,8 +8,12 @@ use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::gradle::GradlePanel;
 use std::time::Duration;
 
-/// Notes each reload in `runs`, and takes until `hold` is gone.
-const GRADLEW: &str = "#!/bin/sh\necho run >> runs\nwhile [ -e hold ]; do sleep 0.05; done\n";
+/// Notes each reload in `runs`, takes until `hold` is gone, and reports the root project.
+const GRADLEW: &str = r#"#!/bin/sh
+echo run >> runs
+while [ -e hold ]; do sleep 0.05; done
+printf '@openidea-model\t{"path":":","dir":"%s"}\n' "$(pwd -P)"
+"#;
 
 fn rig_gradle(cx: &mut TestAppContext) -> (Rig, Entity<GradlePanel>) {
     let mut rig = rig_with(cx, &[("settings.gradle", b"rootProject.name = 'shop'\n"), ("build.gradle", b"\n")]);

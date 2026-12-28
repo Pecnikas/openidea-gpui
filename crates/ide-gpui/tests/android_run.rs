@@ -43,7 +43,8 @@ fn lock() -> MutexGuard<'static, ()> {
 }
 
 /// A Gradle wrapper that logs its arguments and leaves the debug APK where the Android Gradle plugin does.
-const GRADLEW: &[u8] = b"echo \"$*\" >> gradle-calls
+const GRADLEW: &[u8] = b"#!/bin/sh
+echo \"$*\" >> gradle-calls
 mkdir -p app/build/outputs/apk/debug
 echo apk > app/build/outputs/apk/debug/app-debug.apk
 echo 'BUILD SUCCESSFUL in 1s'
@@ -590,6 +591,7 @@ fn a_wrong_pairing_code_keeps_the_dialog_open_and_the_right_one_closes_it(cx: &m
 fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
     let _guard = lock();
     let mut rig = project(cx);
+    ide_core::script::make_executable(&rig.project().join("gradlew"));
     detected(&mut rig);
     let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
     rig.until("the Gradle build", move |cx| gradle.read_with(cx, |p, _| !p.models().is_empty()));
