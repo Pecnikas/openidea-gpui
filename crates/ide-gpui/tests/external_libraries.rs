@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Rig, rig_with};
+use common::{Rig, rig_java, rig_with};
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use std::io::Write;
 use std::path::Path;
@@ -129,18 +129,6 @@ fn select_opened_file_shows_a_library_class_in_its_jar(cx: &mut TestAppContext) 
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&missing, window, cx)));
     rig.cx.run_until_parked();
     assert_ne!(tree.read_with(&rig.cx, |t, _| t.selected().map(Path::to_path_buf)), Some(missing));
-}
-
-/// A trusted project whose Java server is the fake one, named java-analyzer, with `env` in its environment.
-fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])], env: &str) -> (Rig, std::path::PathBuf) {
-    common::rig_fake_with(cx, files, |project| {
-        let languages = project.parent().unwrap().join("config/languages");
-        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
-        let java = fake.replace("id = \"fake\"", "id = \"java\"").replace("[\"fk\"]", "[\"java\"]");
-        let java = java.replace("name = \"fake-ls\"", "name = \"java-analyzer\"");
-        let java = java.replace("FAKE_LS_LOG", &format!("{env}, FAKE_LS_LOG"));
-        std::fs::write(languages.join("java.toml"), java).unwrap();
-    })
 }
 
 /// The build file names no version: the BOM sets it, and the Java server knows it after its import.

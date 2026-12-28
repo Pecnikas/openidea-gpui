@@ -4814,6 +4814,117 @@ impl LspManager {
         Ok(out)
     }
 
+    /// Whether a running Java server serves one of `paths`.
+    pub fn has_java_server(&self, paths: &[PathBuf]) -> bool {
+        !self.java_targets(paths.iter()).is_empty()
+    }
+
+    fn java_targets<'a>(&self, paths: impl Iterator<Item = &'a PathBuf>) -> Vec<Target> {
+        let java = LanguageId::new("java");
+        let mut targets: Vec<Target> = Vec::new();
+        for s in paths.flat_map(|path| self.servers_for(&java, path)) {
+            if !targets.iter().any(|t| t.server.id == s.id)
+                && let Some(run) = s.running()
+            {
+                targets.push(Target::new(s, run));
+            }
+        }
+        targets
+    }
+
+    /// The edits a move would make for Java files and folders that are copied instead (`copies`: from → to, before
+    /// the copy). A copy doesn't wait for a server to start: only the running ones are asked.
+    ///
+    /// `texts` is what the copy of each Java file will have. Edits are positions in the text the server has, and a
+    /// server may read a file on disk differently, so each file is open there with that very text for the request.
+    /// Fails when an editor has it open with another one.
+    pub async fn java_copy_edits(
+        &self,
+        copies: &[(PathBuf, PathBuf)],
+        texts: &[(PathBuf, String)],
+    ) -> IdeResult<FileRenameEdits> {
+        let java = LanguageId::new("java");
+        let kinds: Vec<(PathBuf, PathBuf, bool)> =
+            copies.iter().map(|(from, to)| (from.clone(), to.clone(), from.is_dir())).collect();
+        let unsure = |path: &Path| {
+            IdeError::invalid(format!(
+                "{} has unsaved changes or is open in another way than as this Java file",
+                path.display()
+            ))
+        };
+        let mut out = FileRenameEdits::default();
+        for t in &self.java_targets(copies.iter().map(|(from, _)| from)) {
+            let Some(params) = Self::file_op_params(t, "willRename", &kinds) else { continue };
+            if !t.caps().open_close {
+                return Err(IdeError::invalid(format!("{} doesn't take the text of files", t.server.name)));
+            }
+            let mut opened = scope::TransientFiles::empty(self, t);
+            let mut versions = Vec::with_capacity(texts.len());
+            for (path, text) in texts {
+                let version = self.served_version(t, path, text).ok_or_else(|| unsure(path))?;
+                if version.is_none() && !opened.hold_alone(path, &java, text) {
+                    return Err(unsure(path));
+                }
+                versions.push(version);
+            }
+            let edit = self.copy_edit(t, params).await?;
+            for ((path, text), version) in texts.iter().zip(&versions) {
+                // An editor may have opened, changed or closed the file meanwhile.
+                let taken = version.is_none() && !t.server.suppresses_diagnostics(path);
+                if taken || self.served_version(t, path, text).as_ref() != Some(version) {
+                    return Err(IdeError::invalid(format!("{} was changed meanwhile", path.display())));
+                }
+            }
+            out.servers.push(t.server.name.clone());
+            out.edit.files.extend(edit.files);
+        }
+        Ok(out)
+    }
+
+    /// `workspace/willRenameFiles` with `params`, asked again while the server still takes in a file change and
+    /// withdraws its answer (`ContentModified`).
+    async fn copy_edit(&self, t: &Target, params: Value) -> IdeResult<WorkspaceEdit> {
+        let start = std::time::Instant::now();
+        let mut attempt = 0;
+        loop {
+            let left = DEFAULT_TIMEOUT.saturating_sub(start.elapsed());
+            let r: IdeResult<Option<lsp::WorkspaceEdit>> =
+                self.call(t, "workspace/willRenameFiles", params.clone(), None, left).await;
+            match r {
+                Err(e) if e.kind == ErrorKind::Cancelled => {
+                    attempt += 1;
+                    if attempt >= RENAME_ATTEMPTS || start.elapsed() + RENAME_RETRY_DELAY >= DEFAULT_TIMEOUT {
+                        return Err(IdeError::invalid(format!(
+                            "{} was still analysing a change and withdrew its answer",
+                            t.server.name
+                        )));
+                    }
+                    tokio::time::sleep(RENAME_RETRY_DELAY).await;
+                }
+                r => {
+                    return Ok(r?.map(|edit| convert::workspace_edit(&self.conv(t.enc()), edit)).unwrap_or_default());
+                }
+            }
+        }
+    }
+
+    /// The document and version at which an editor has `path` open on `t` with exactly `text`,
+    /// `Some(None)` when no editor has it open. `None`: open with another text, on another server
+    /// or through a link, or `t` was restarted.
+    fn served_version(&self, t: &Target, path: &Path, text: &str) -> Option<Option<(DocId, i32)>> {
+        t.server.running().filter(|run| run.generation == t.run.generation)?;
+        let docs = self.docs.lock();
+        let mut version = None;
+        for (id, d) in docs.iter().filter(|(_, d)| d.path == path || d.canonical == path) {
+            let served = d.servers.iter().any(|a| a.server.id == t.server.id && a.opened_gen == Some(t.run.generation));
+            if d.path != path || !served || d.text.as_str() != text {
+                return None;
+            }
+            version = Some((*id, d.version));
+        }
+        Some(version)
+    }
+
     /// Tells running servers that files or folders moved (`moves`: from → to, after the move).
     pub fn did_rename_files(&self, moves: &[(PathBuf, PathBuf)]) {
         if !moves.is_empty() {

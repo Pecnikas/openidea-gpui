@@ -4134,10 +4134,9 @@ impl Tree {
                     ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
                     Ok(found.errors)
                 } else {
-                    for (from, to) in moves {
-                        ops::fs::fs_copy(&host, &w, from, to).await?;
-                    }
-                    Ok(Vec::new())
+                    let list = moves.into_iter().map(|(f, t)| ide_core::FileMove { from: f.into(), to: t.into() });
+                    let failed = ops::refactor::refactor_copy_files(&host, &w, list.collect()).await?;
+                    failed.into_iter().flatten().next().map_or(Ok(Vec::new()), Err)
                 }
             }
         });

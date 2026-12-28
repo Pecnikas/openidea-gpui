@@ -1321,3 +1321,28 @@ fn an_empty_folder_loses_its_arrow_once_it_is_read_and_gets_it_back_with_a_file(
     let tree = rig.tree();
     rig.until("the arrow", |r| tree.read_with(&r.cx, |t, _| !t.reads_empty(&empty)));
 }
+
+/// A copied Java file takes the package of its new folder; the original keeps its own.
+#[gpui_kit::test]
+fn a_copied_java_file_takes_the_package_of_its_folder(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("A.java", b"package a;\nclass A {}\n"), ("b/keep.txt", b"")];
+    let (mut rig, log) = common::rig_java(cx, files, "FAKE_LS_PACKAGE = 'b'");
+    let (source, target) = (rig.project().join("A.java"), rig.project().join("b/A.java"));
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(source.clone(), None, window, cx)));
+    rig.until_clocked("the server to have the file", |_| common::asked_in(&log, "textDocument/didOpen") > 0);
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| {
+            t.select(source.clone(), cx);
+            t.run_command(17, window, cx);
+        });
+    });
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the destination field");
+    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("b".to_owned(), window, cx)));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("OK", window, cx)));
+    rig.until("the copy with its package", |_| {
+        std::fs::read_to_string(&target).is_ok_and(|text| text == "package b;\nclass A {}\n")
+    });
+    assert_eq!(std::fs::read_to_string(&source).unwrap(), "package a;\nclass A {}\n");
+}
