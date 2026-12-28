@@ -41,6 +41,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod coroutines;
+mod deadlocks;
 mod dotnettests;
 mod edit;
 mod evaluate;

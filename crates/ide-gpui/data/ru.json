@@ -351,6 +351,7 @@
   "Copy to Clipboard": "Копировать в буфер обмена",
   "Copy JSON Pointer": "Копировать JSON Pointer",
   "crash or stacktrace": "crash или stacktrace",
+  "Deadlock: {threads}": "Взаимная блокировка: {threads}",
   "Destination": "Куда",
   "Evaluate": "Вычисление",
   "Extract Type Alias": "Выделить псевдоним типа",

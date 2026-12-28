@@ -400,8 +400,25 @@ fn thread_dump_of_a_real_jvm_lists_every_thread_with_its_stack(cx: &mut TestAppC
     assert!(rig.cx.debug_bounds("dump-similar-0").is_some());
     click(&mut rig, "dump-merge");
 
+    // Threads that wait for each other's static initializer: the JVM does not report them.
+    let init = |name: &str, of: &str, other: &str| {
+        format!(
+            "\"{name}\" #1\n   java.lang.Thread.State: RUNNABLE\n\tat {of}.<clinit>(A.java:1)\n\t- waiting on the Class initialization monitor for {other}\n\n"
+        )
+    };
+    let mut result = first.clone();
+    let JvmThreadsResult::Ready { dump } = &mut result else { unreachable!() };
+    dump.text = ["\"idle\" #3\n\n".to_owned(), init("a", "x.A", "x.B"), init("b", "x.B", "x.A")].concat();
+    dump.virtual_json = None;
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.dump_taken(Ok(result), cx)));
+    rig.cx.run_until_parked();
+    assert_eq!(rows(&rig).1, Some(0));
+    click(&mut rig, "dump-deadlock-0");
+    assert_eq!(rows(&rig).1, Some(1), "the deadlock's first thread is shown");
+
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.dump_taken(Ok(first), cx)));
     rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("dump-deadlock-0").is_none());
     click(&mut rig, "dump-copy");
     let copied = rig.cx.read_from_clipboard().and_then(|c: ClipboardItem| c.text()).unwrap_or_default();
     assert!(copied.contains("Full thread dump") && copied.contains("\"worker\""));
