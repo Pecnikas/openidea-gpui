@@ -73,6 +73,7 @@ The selected profile filters what the editor, the Problems tool window and Inspe
 These commands are in the **Code** menu:
 
 - **Code › Inspect Code…** runs the language servers' diagnostics over a scope and lists the results in the **Inspection Results** tool window, grouped by severity, inspection and file. The scope can be the whole project, a module or directory, the current file, the uncommitted files or a custom scope. Files whose language has no server are skipped.
+- **Run Inspection by Name** does what Inspect Code does, but shows the problems of one inspection only. The list has what the language servers have reported so far. Its last row, **File mask…** (`*.py, !*.min.js`), limits the run to matching file names: only those files are inspected and counted, and rerunning the inspection repeats the mask.
 - **Code › Analyze Code › Inspect Current File** does the same for the open file.
 - **Code › Code Cleanup…** applies the language servers' automatic fixes, optimizes imports and reformats over a scope, file by file, and saves the files. Above 100 files it asks first. It can be cancelled from the background tasks popup.
 - **Reformat Code** (`⌥⌘L` / `Ctrl+Alt+L`, or the context menu) on a directory or on several files in the Project view opens the **Reformat Code** dialog: include subdirectories, optimize imports, a file mask (`*.sh, *.py`) and **Only VCS changed text**. The files are reformatted and saved the same way; files without a formatter are skipped and listed in the result. A single file is reformatted at once.
@@ -108,4 +109,4 @@ The commit dialog can run **Analyze code** and **Check TODO** on the changed fil
 
 - Inspections come from language servers and a few built-in checks. There is no large set of IDE-side inspections like IntelliJ IDEA's; what you see depends on the servers configured for the language.
 - Exported inspection profiles use OpenIDEA's JSON format rather than JetBrains XML, so profiles exported from IntelliJ IDEA or PyCharm cannot be imported directly.
-- Inspect Code and Code Cleanup skip files with no language server.
+- Inspect Code, Run Inspection by Name and Code Cleanup skip files with no language server.

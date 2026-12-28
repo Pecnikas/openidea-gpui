@@ -101,3 +101,39 @@ fn code_cleanup_applies_the_safe_fixes_as_one_undo_step(cx: &mut TestAppContext)
     let v = view.clone();
     wait_for(&mut rig, "the undo", |r| v.read_with(&r.cx, |v, cx| v.text(cx)) == "let value = 1;\n");
 }
+
+/// Run Inspection by Name with a file mask: only the files with matching names are inspected, again by Rerun.
+#[gpui_kit::test]
+fn an_inspection_by_name_takes_a_file_mask(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("src/a.fk", A.as_bytes()), ("src/b.fk", B.as_bytes()), ("notes.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    inspect(&mut rig, Scope::Project);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::inspect::choose_by_name(w, window, cx)));
+    let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
+    let labels = |rig: &Rig| {
+        quick.read_with(&rig.cx, |q, _| {
+            q.items().iter().map(|i| (i.label.clone(), i.detail.clone())).collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(labels(&rig), [("fake(E0425)".into(), String::new()), ("File mask\u{2026}".into(), String::new())]);
+    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("*.FK, !a.*");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(labels(&rig)[1].1, "*.FK, !a.*", "the list is back and shows the mask");
+    rig.cx.simulate_keystrokes("enter");
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.inspection());
+    for again in [false, true] {
+        if again {
+            panel.update(&mut rig.cx, |p, cx| p.rerun(cx));
+        }
+        wait_for(&mut rig, "the masked run", |r| {
+            panel.read_with(&r.cx, |p, _| !p.running() && p.summary().is_some_and(|s| s.files == 1))
+        });
+        let summary = panel.read_with(&rig.cx, |p, _| p.summary().cloned().unwrap());
+        assert_eq!((summary.problems, summary.skipped), (1, 0));
+        let title = panel.read_with(&rig.cx, |p, _| p.title().to_owned());
+        assert_eq!(title, "fake(E0425) in Project 'project' (*.FK, !a.*)");
+    }
+}

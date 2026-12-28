@@ -4079,5 +4079,7 @@
   "Make '{0}'": "Сделать «{0}»",
   "Expand collection": "Развернуть коллекцию",
   "Expand all collections inside": "Развернуть все вложенные коллекции",
-  "Inline collection": "Свернуть коллекцию в строку"
+  "Inline collection": "Свернуть коллекцию в строку",
+  "File mask": "Маска файлов",
+  "Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.": "Имена проверяемых файлов, например *.py, !*.min.js. Пусто — все файлы."
 }
