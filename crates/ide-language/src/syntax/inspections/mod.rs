@@ -175,9 +175,9 @@ mod tests {
         };
         let all = vec![finding(0..30), finding(5..10), finding(12..14)];
         let at = |range| findings_at(all.clone(), &range).into_iter().map(|f| f.range).collect::<Vec<_>>();
-        assert_eq!(at(7..7), [5..10]);
-        assert_eq!(at(20..20), [0..30]);
-        assert_eq!(at(0..30), [0..30]);
+        assert_eq!(at(7..7), vec![Range { start: 5, end: 10 }]);
+        assert_eq!(at(20..20), vec![Range { start: 0, end: 30 }]);
+        assert_eq!(at(0..30), vec![Range { start: 0, end: 30 }]);
         assert_eq!(at(4..15), [5..10, 12..14]);
         assert!(at(31..40).is_empty());
     }

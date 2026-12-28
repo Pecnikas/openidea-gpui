@@ -1580,7 +1580,7 @@ async fn fish() {
     let call = at(NOTE, CALL, "notes_path");
     let declaration = at(NOTES_PATH, "function notes_path", "notes_path");
     let number = at(NOTE, "set -l number 1", "number");
-    let smoke = Smoke::open("fish", "fish-app", &[], Duration::from_secs(60)).await;
+    let smoke = Smoke::open("fish", "fish-app", &[], Duration::from_secs(60));
     smoke.definition(call, declaration).await;
     // fish-lsp 1.1.5 finds the usages of a function only in its own file.
     smoke.references(number, &[NOTE]).await;
@@ -1592,7 +1592,8 @@ async fn fish() {
     smoke.format(typed(NOTE, CALL, "    set   -l  pair a   b"), Indent::Spaces(4), "    set -l pair a b").await;
     smoke.outline(NOTE, &["note"]).await;
     smoke.rename(number, "index", &[NOTE]).await;
-    smoke.shutdown().await;
+    let shutdown = smoke.host.project(WINDOW).unwrap().lsp.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), shutdown.shutdown_all()).await;
 }
 
 const RUBY: Checks = Checks {

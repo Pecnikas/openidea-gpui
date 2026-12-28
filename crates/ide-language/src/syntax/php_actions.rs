@@ -11,7 +11,7 @@ pub(super) fn find(tree: &Tree, text: &str, at: usize, style: &IntentionStyle) -
     let sides = sides(tree, at);
     let level: Option<f32> = style.php_level.as_deref().and_then(|l| l.parse().ok());
     let mut out = property_actions(tree, text, at, &style.unit, level);
-    out.extend(list_syntax(&sides, text, at, level.is_some_and(|l| l < 7.1)));
+    out.extend(list_syntax(&sides, at, level.is_some_and(|l| l < 7.1)));
     out.extend(concatenation(&sides, text, at).or_else(|| interpolation(&sides, text, at)));
     out
 }
@@ -30,7 +30,7 @@ fn list_tokens(node: Node) -> Option<(Option<Node>, Node, Node)> {
 }
 
 /// Converts `node` and the patterns in it.
-fn convert_list(node: Node, text: &str, short: bool, edits: &mut Vec<Edit>) -> Option<()> {
+fn convert_list(node: Node, short: bool, edits: &mut Vec<Edit>) -> Option<()> {
     let (keyword, open, close) = list_tokens(node)?;
     match keyword {
         Some(keyword) if short => {
@@ -48,13 +48,13 @@ fn convert_list(node: Node, text: &str, short: bool, edits: &mut Vec<Edit>) -> O
     for child in all_children(node) {
         let nested = if child.kind() == "by_ref" { child.named_child(0) } else { Some(child) };
         if let Some(nested) = nested.filter(|n| n.kind() == "list_literal") {
-            convert_list(nested, text, short, edits)?;
+            convert_list(nested, short, edits)?;
         }
     }
     Some(())
 }
 
-fn list_syntax(sides: &[Node], text: &str, at: usize, no_short: bool) -> Option<Intention> {
+fn list_syntax(sides: &[Node], at: usize, no_short: bool) -> Option<Intention> {
     let list = sides.iter().find_map(|side| {
         let list = ancestors(*side).find(|n| matches!(n.kind(), "list_literal" | "array_creation_expression"))?;
         let (_, open, _) = list_tokens(list)?;
@@ -68,7 +68,7 @@ fn list_syntax(sides: &[Node], text: &str, at: usize, no_short: bool) -> Option<
         return None;
     }
     let mut edits = Vec::new();
-    convert_list(list, text, short, &mut edits)?;
+    convert_list(list, short, &mut edits)?;
     let title = if short { "Convert to short list syntax" } else { "Convert to traditional list syntax" };
     Some(rewrite(title, edits, at))
 }
@@ -392,12 +392,12 @@ fn visibility_edit(node: Node, text: &str, to: &str) -> Option<Edit> {
 }
 
 /// The type of the default value, for a property that declares none.
-fn value_type(node: Node, element: Node, text: &str) -> Option<&'static str> {
+fn value_type(node: Node, element: Node) -> Option<&'static str> {
     let several = all_children(node).iter().filter(|n| n.kind() == "property_element").count() != 1;
     if several || node.child_by_field_name("type").is_some() {
         return None;
     }
-    let value = element.child_by_field_name("default_value")?;
+    let value = element.child_by_field_name("default_value").filter(|v| !v.is_missing())?;
     Some(match value.kind() {
         "string" | "encapsed_string" | "heredoc" | "nowdoc" => "string",
         "integer" => "int",
@@ -406,7 +406,6 @@ fn value_type(node: Node, element: Node, text: &str) -> Option<&'static str> {
         "array_creation_expression" => "array",
         _ => return None,
     })
-    .filter(|_| !slice(text, value).is_empty())
 }
 
 fn property_actions(tree: &Tree, text: &str, at: usize, unit: &str, level: Option<f32>) -> Vec<Intention> {
@@ -418,7 +417,7 @@ fn property_actions(tree: &Tree, text: &str, at: usize, unit: &str, level: Optio
     };
     let declared: PhpClass = class_of(class, body, text);
     let Some(property): Option<&PhpProperty> = declared.properties.iter().find(|p| p.name == name) else { return out };
-    if let Some(ty) = value_type(node, element, text).filter(|_| level.is_none_or(|l| l >= 7.4)) {
+    if let Some(ty) = value_type(node, element).filter(|_| level.is_none_or(|l| l >= 7.4)) {
         let edit = (element.start_byte()..element.start_byte(), format!("{ty} "));
         out.push(rewrite(format!("Add '{ty}' as the property's type"), vec![edit], at));
     }
