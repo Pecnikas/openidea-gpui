@@ -4436,7 +4436,7 @@ impl Render for DebugPanel {
             .border_color(theme.border)
             .child(self.tool(
                 "dbg-rerun",
-                "rerun",
+                "restart-debug",
                 tip("Rerun", &RerunDebug, cx),
                 can_rerun,
                 false,
