@@ -321,6 +321,36 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
 }
 
 #[gpui_kit::test]
+fn a_java_inspection_marks_and_fixes_without_the_server(cx: &mut TestAppContext) {
+    let text = "class A {\n    static public void f(boolean a) {\n        for (; a; ) {}\n    }\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);
+    let view = open_at(&mut rig, "A.java", "for (");
+    let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+    let marked = |rig: &mut Rig, wanted: &[&str]| {
+        rig.until(&format!("{wanted:?}"), |cx| {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            ws.read_with(cx, |w, cx| {
+                let found = w.intel().read(cx).diagnostics_for(&path);
+                let own = found.iter().filter(|d| d.source.as_deref() == Some("Java"));
+                own.map(|d| d.message.clone()).collect::<Vec<_>>() == wanted
+            })
+        });
+    };
+    marked(&mut rig, &["'for' loop may be replaced by a 'while' loop"]);
+    context_action(&mut rig, &view, "Replace with 'while'");
+    let text = text.replace("for (; a; )", "while (a)");
+    assert_eq!(text_of(&rig, &view), text);
+    marked(&mut rig, &[]);
+    // Not marked, and offered.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(1, 6), window, cx)
+    });
+    context_action(&mut rig, &view, "Sort modifiers");
+    assert_eq!(text_of(&rig, &view), text.replace("static public", "public static"));
+}
+
+#[gpui_kit::test]
 fn a_dependency_is_typed_with_completion_and_an_artifact_brings_its_group_and_version(cx: &mut TestAppContext) {
     let pom =
         |dependencies: &str| format!("<project>\n  <dependencies>\n{dependencies}  </dependencies>\n</project>\n");

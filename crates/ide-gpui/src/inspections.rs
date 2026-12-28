@@ -162,6 +162,55 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Error),
     ),
     builtin(
+        "builtin:java-unnecessary-label-on-break-statement",
+        crate::javainspect::BREAK_LABEL,
+        "Unnecessary label on 'break' statement",
+        "Java",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:java-for-loop-replaceable-by-while",
+        crate::javainspect::FOR_AS_WHILE,
+        "'for' loop may be replaced by 'while' loop",
+        "Java",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:java-unnecessary-block-statement",
+        crate::javainspect::CODE_BLOCK,
+        "Unnecessary code block",
+        "Java",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
+        "builtin:java-multiple-variables-in-declaration",
+        crate::javainspect::MULTIPLE_VARIABLES,
+        "Multiple variables in one declaration",
+        "Java",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
+        "builtin:java-default-not-last-case-in-switch",
+        crate::javainspect::DEFAULT_NOT_LAST,
+        "'default' not last case in 'switch'",
+        "Java",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:java-text-label-in-switch-statement",
+        crate::javainspect::TEXT_LABEL,
+        "Text label in 'switch' statement",
+        "Java",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:java-missorted-modifiers",
+        crate::javainspect::MODIFIERS,
+        "Missorted modifiers",
+        "Java",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
         "builtin:cucumber-undefined-step",
         crate::cucumber::PRODUCER,
         "Undefined step",
@@ -177,6 +226,11 @@ fn by_producer(producer: &str) -> Option<&'static Builtin> {
 /// Inspection id of everything `producer` reports.
 pub fn producer_id(producer: &str) -> String {
     by_producer(producer).map_or_else(|| format!("lsp:{producer}"), |b| b.id.to_owned())
+}
+
+/// The level of what `producer` reports when the profile sets none.
+pub fn default_level(producer: &str) -> Option<InspectionLevel> {
+    by_producer(producer).and_then(|b| b.level)
 }
 
 /// Whether inspection `id` is on when the profile does not say.

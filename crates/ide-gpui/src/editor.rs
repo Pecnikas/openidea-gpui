@@ -267,6 +267,7 @@ pub struct DocView {
     pub editorconfig: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
     pub pommodel: crate::pommodel::Check,
+    pub javainspect: crate::javainspect::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
@@ -522,7 +523,14 @@ impl DocView {
         }
         if provider.is_some() && crate::javaintent::applies(&info.path) {
             let strings = crate::javaintent::Strings { backend: backend.clone(), view: cx.weak_entity() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(strings)));
+            let fixes = crate::javainspect::Fix { backend: backend.clone(), view: cx.weak_entity() };
+            state.update(cx, |state, _| {
+                state.lsp_mut().code_action_providers.push(Rc::new(strings));
+                state.lsp_mut().code_action_providers.push(Rc::new(fixes));
+            });
+            for producer in crate::javainspect::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
         }
         if provider.is_some() && !info.read_only && crate::cssintent::applies(&language) {
             let intentions = crate::cssintent::Intentions { language: language.to_string() };
@@ -800,6 +808,7 @@ impl DocView {
             editorconfig: None,
             pomdup: Default::default(),
             pommodel: Default::default(),
+            javainspect: Default::default(),
             cucumber: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
@@ -892,6 +901,7 @@ impl DocView {
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
+        crate::javainspect::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
@@ -2741,6 +2751,7 @@ impl DocView {
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
+        crate::javainspect::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
@@ -3668,6 +3679,7 @@ impl DocView {
         }
         if matches!(event, BackendEvent::Ide(IdeEvent::SettingsChanged { .. })) {
             self.plugin_marks.ask_again();
+            crate::javainspect::schedule(self, false, cx);
             let settings = self.backend.effective();
             self.features = theme::code_features(settings.editor.ligatures);
             let (known, editorconfig, detected) = &self.format_inputs;
