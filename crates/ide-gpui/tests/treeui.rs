@@ -973,26 +973,31 @@ fn a_file_preview_keeps_typing_in_tree_search_and_arrows_cycle_only_matches(cx: 
 #[gpui_kit::test]
 fn file_nesting_tracks_new_and_removed_parents_and_reveal_selects_the_real_child(cx: &mut TestAppContext) {
     use ide_gpui::tree::cmd::FILE_NESTING;
-    let mut rig = rig_with(cx, |root| std::fs::write(root.join("app.js.map"), "unchanged").unwrap());
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        std::fs::write(root.join("app.js.map"), "unchanged").unwrap();
+    });
     let child = rig.project.join("app.js.map");
     let parent = rig.project.join("app.js");
     let depth = |r: &Rig| r.tree().read_with(&r.cx, |t, _| t.visible_depth(&child));
-    run_command(&mut rig, FILE_NESTING);
     assert_eq!(depth(&rig), Some(1));
     std::fs::write(&parent, "file").unwrap();
-    rig.until("nested after create", |r| depth(r) == Some(2));
+    rig.until("nested after create", |r| depth(r).is_none());
     let tree = rig.tree();
     tree.update(&mut rig.cx, |t, cx| t.select(parent.clone(), cx));
     rig.focus_tree();
+    rig.cx.simulate_keystrokes("right");
+    assert_eq!(depth(&rig), Some(2));
     rig.cx.simulate_keystrokes("left");
     assert_eq!(depth(&rig), None);
 
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&child, window, cx)));
     assert_eq!(rig.selection(), ["app.js.map"]);
+    assert_eq!(depth(&rig), Some(2));
     run_command(&mut rig, FILE_NESTING);
     assert_eq!(depth(&rig), Some(1));
     run_command(&mut rig, FILE_NESTING);
-    assert_eq!(depth(&rig), Some(2));
+    assert_eq!(depth(&rig), Some(2), "the selected file stays in sight");
     std::fs::remove_file(&parent).unwrap();
     rig.until("orphan after delete", |r| depth(r) == Some(1));
     assert_eq!(std::fs::read_to_string(&child).unwrap(), "unchanged");
@@ -1058,6 +1063,67 @@ fn nesting_rules_of_the_previous_version_stay_when_the_user_had_them(cx: &mut Te
         let found = shown_rules(&mut rig);
         assert!(found.starts_with(shown), "{nesting} {rules}: {found}");
     }
+}
+
+#[gpui_kit::test]
+fn typing_in_the_tree_finds_the_files_of_closed_groups(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        for name in ["app.js", "app.js.map", "app.ts", "lib.js", "lib.min.js"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+    });
+    let all = ["sub", "a.txt", "app.ts", "b.txt", "bee.txt", "lib.js"];
+    assert_eq!(rig.visible(), all);
+    rig.focus_tree();
+    rig.cx.simulate_keystrokes("m i n");
+    assert_eq!(rig.selection(), ["lib.min.js"]);
+    assert_eq!(rig.visible(), ["sub", "a.txt", "app.ts", "b.txt", "bee.txt", "lib.js", "lib.min.js"]);
+    rig.click("tree-collapse");
+    assert_eq!(rig.visible(), all);
+
+    // The arrows walk the matches, those in closed groups included.
+    let (tree, first) = (rig.tree(), rig.project.join("a.txt"));
+    tree.update(&mut rig.cx, |t, cx| t.select(first, cx));
+    rig.focus_tree();
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.simulate_keystrokes("a p p");
+    assert_eq!(rig.selection(), ["app.ts"]);
+    for name in ["app.js", "app.js.map", "app.ts"] {
+        rig.cx.simulate_keystrokes("down");
+        assert_eq!(rig.selection(), [name]);
+    }
+    rig.cx.simulate_keystrokes("up");
+    assert_eq!(rig.selection(), ["app.js.map"]);
+}
+
+#[gpui_kit::test]
+fn a_new_file_that_nests_opens_its_group(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        std::fs::write(root.join("sub/app.ts"), "").unwrap();
+        std::fs::write(root.join("sub/app.js"), "").unwrap();
+    });
+    let depth = |r: &Rig, name: &str| {
+        let path = r.project.join(name);
+        r.tree().read_with(&r.cx, |t, _| t.visible_depth(&path))
+    };
+    rig.click("tree-row-0");
+    rig.until("sub open", |r| depth(r, "sub/app.ts") == Some(2));
+    assert_eq!(depth(&rig, "sub/app.js"), None);
+    right_click(&mut rig, "tree-row-0");
+    let new = rig.bounds("tree-menu-sub-0").center();
+    rig.cx.simulate_mouse_move(new, None, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.click("tree-menu-0-0");
+    for _ in 0..40 {
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    rig.cx.simulate_input("app.d.ts");
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the new file", |r| depth(r, "sub/app.d.ts") == Some(3));
+    assert_eq!(rig.selection(), ["app.d.ts"]);
 }
 
 #[gpui_kit::test]
