@@ -94,7 +94,10 @@ impl ParamsDialog {
         self.console
             .update(cx, |c, cx| {
                 c.param_values.extend(values);
-                c.run_checked(statements, cx)
+                c.run_checked(statements, cx);
+                // Enter reaches the dialog after the field: the keys go back once both have closed it.
+                let editor = c.editor.clone();
+                window.defer(cx, move |window, cx| editor.update(cx, |e, cx| e.focus(window, cx)));
             })
             .ok();
     }
@@ -118,7 +121,8 @@ impl Render for ParamsDialog {
                         .child(Input::new(field).font_family(theme::CODE_FONT)),
                 )
         });
-        div().id("db-params").flex().flex_col().gap_2().max_h(px(360.)).overflow_y_scroll().children(rows).child(
+        // The padding keeps the focus ring of the fields inside the clipped area.
+        div().id("db-params").flex().flex_col().gap_2().p_1().max_h(px(360.)).overflow_y_scroll().children(rows).child(
             div()
                 .text_size(metrics::fs_small())
                 .text_color(p.fg_muted)

@@ -3,7 +3,7 @@
 mod common;
 
 use common::rig_with;
-use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::db::{Console, DatabasePanel, TableView};
 use ide_gpui::workspace::ToolId;
 
@@ -1406,6 +1406,8 @@ fn a_statement_with_parameters_asks_for_their_values_and_remembers_them(cx: &mut
     assert!(!on_screen(&mut rig, "db-param-0"));
     assert_eq!(console.read_with(&rig.cx, |c, _| c.error.clone()), None);
     assert_eq!(names(&rig), some(&["Ann", "Bob"]));
+    let editor = console.read_with(&rig.cx, |c, _| c.editor().clone());
+    assert!(rig.cx.update(|window, cx| editor.focus_handle(cx).is_focused(window)), "the keys are back in the console");
 
     // The values come back; an empty one is NULL.
     run(&mut rig, &console, "select :name");
