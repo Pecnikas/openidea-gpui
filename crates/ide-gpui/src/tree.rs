@@ -197,7 +197,10 @@ struct Options {
     file_details: bool,
     compact: bool,
     flatten_packages: bool,
-    nesting: bool,
+    /// Not stored until the user turns File Nesting on or off. The previous version stored `false` with any option of
+    /// the view, which is taken as off: it cannot be told from a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nesting: Option<bool>,
     /// Not stored while they are the default ones, which later versions may extend.
     #[serde(skip_serializing_if = "Option::is_none")]
     nesting_rules: Option<nesting::Rules>,
@@ -221,7 +224,7 @@ impl Default for Options {
             file_details: false,
             compact: true,
             flatten_packages: false,
-            nesting: false,
+            nesting: None,
             nesting_rules: None,
             pane: None,
             unity_meta_warnings: true,
@@ -759,6 +762,8 @@ pub struct Tree {
     compact: bool,
     flatten: bool,
     nesting: bool,
+    /// The user turned File Nesting on or off; otherwise it is at its default.
+    nesting_chosen: bool,
     nested_parents: HashSet<PathBuf>,
     /// The parents whose nested files are shown; the others are closed.
     open_parents: HashSet<PathBuf>,
@@ -950,8 +955,9 @@ impl Tree {
             file_details: o.file_details,
             compact: o.compact,
             flatten: o.flatten_packages,
-            nesting: o.nesting,
-            nesting_rules: rules_of(o.nesting, o.nesting_rules),
+            nesting: o.nesting.unwrap_or(true),
+            nesting_chosen: o.nesting.is_some(),
+            nesting_rules: rules_of(o.nesting == Some(true), o.nesting_rules),
             panes: panes::Panes::new(o.pane),
             solution: solution::Pane::default(),
             unity: None,
@@ -4055,7 +4061,7 @@ impl Tree {
             FLATTEN => self.flatten = !self.flatten,
             UNITY_META => self.unity_meta_warnings = !self.unity_meta_warnings,
             FILE_NESTING => {
-                self.nesting = !self.nesting;
+                (self.nesting, self.nesting_chosen) = (!self.nesting, true);
                 self.open_parents.clear();
             }
             NESTING_RULES => {
@@ -4115,7 +4121,7 @@ impl Tree {
             file_details: self.file_details,
             compact: self.compact,
             flatten_packages: self.flatten,
-            nesting: self.nesting,
+            nesting: self.nesting_chosen.then_some(self.nesting),
             nesting_rules: Some(self.nesting_rules.clone()).filter(|r| *r != nesting::defaults()),
             pane: self.panes.chosen.clone(),
             unity_meta_warnings: self.unity_meta_warnings,
@@ -4251,7 +4257,7 @@ impl Tree {
         };
         self.nesting_rules = if generated { nesting::with_generated(&rules) } else { rules };
         self.open_parents.clear();
-        self.nesting = true;
+        (self.nesting, self.nesting_chosen) = (true, true);
         self.save_options();
         self.rebuild();
         cx.notify();

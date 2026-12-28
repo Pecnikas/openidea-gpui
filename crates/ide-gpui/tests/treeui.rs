@@ -1126,6 +1126,36 @@ fn a_new_file_that_nests_opens_its_group(cx: &mut TestAppContext) {
     assert_eq!(rig.selection(), ["app.d.ts"]);
 }
 
+/// File Nesting is on until the user says otherwise; a value in the saved state, also of the previous version, counts
+/// as their word.
+#[gpui_kit::test]
+fn file_nesting_is_on_unless_it_was_switched_off(cx: &mut TestAppContext) {
+    let compiled = |root: &std::path::Path| {
+        std::fs::write(root.join("app.ts"), "").unwrap();
+        std::fs::write(root.join("app.js"), "").unwrap();
+    };
+    let nested = |r: &Rig| !r.visible().contains(&"app.js".to_owned());
+    let mut fresh = rig_with(cx, compiled);
+    assert!(nested(&fresh));
+    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_DETAILS);
+    assert!(stored_tree(&fresh).get("nesting").is_none(), "another option does not make it a choice");
+    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_NESTING);
+    assert!(!nested(&fresh));
+    assert_eq!(stored_tree(&fresh)["nesting"], false);
+
+    for (state, wanted) in [
+        (serde_json::json!({ "nesting": false, "nesting_rules": [[".js", ".js.map"], [".css", ".css.map"]] }), false),
+        (serde_json::json!({ "nesting": true, "nesting_rules": [[".ts", ".js"]] }), true),
+        (serde_json::json!({ "sort": "Type" }), true),
+    ] {
+        let rig = rig_with(cx, |root| {
+            compiled(root);
+            tree_state(root, state.clone());
+        });
+        assert_eq!(nested(&rig), wanted, "{state}");
+    }
+}
+
 #[gpui_kit::test]
 fn rename_can_retry_incomplete_import_updates_before_moving(cx: &mut TestAppContext) {
     let (mut rig, log) = common::rig_fake(cx, &[("rename-retry.fk", b"value\n"), ("main.fk", b"use rename-retry\n")]);
