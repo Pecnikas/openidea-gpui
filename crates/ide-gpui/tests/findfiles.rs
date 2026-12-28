@@ -532,3 +532,31 @@ fn a_popup_row_names_the_function_its_match_is_in(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("search-function-2").is_some(), "the row shows it");
     assert!(rig.cx.debug_bounds("search-function-1").is_none(), "a match outside any function has none");
 }
+
+#[gpui_kit::test]
+fn results_follow_the_edits_of_an_open_file_and_replace_there(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"head\nold needle\nneedle two\n")]);
+    rig.trust();
+    let file = rig.project().join("a.txt");
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let w = ws.clone();
+    rig.until("the editor", move |cx| w.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let panel = replacing(&mut rig, "needle", "pin", 1);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.toggle_exclude(1, cx)));
+
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.simulate_input("x\ny\n");
+    let lines = |cx: &gpui_kit::VisualTestContext| {
+        panel.read_with(cx, |p, _| p.groups()[0].hits.iter().map(|h| h.line).collect::<Vec<_>>())
+    };
+    rig.until("the moved results", |cx| lines(cx) == [3, 4]);
+    confirm_replace(&mut rig, &panel, "Replaced 1 ");
+    let v = view.clone();
+    rig.until("the replacement", |cx| v.read_with(cx, |v, cx| v.text(cx)) == "x\ny\nhead\nold needle\npin two\n");
+}

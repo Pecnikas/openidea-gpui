@@ -6,7 +6,7 @@ use crate::prompt::{Choice, Level, Overlay, Prompt};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Rope, RopeExt as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -40,6 +40,80 @@ impl Hit {
     fn starts(&self) -> impl Iterator<Item = Pos> + '_ {
         self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0))
     }
+}
+
+/// How the text of an open file changed.
+#[derive(Clone, Debug)]
+pub enum TextMove {
+    /// `edit` in the coordinates of the old text, and the lines of the new one it starts and ends on.
+    Edit { edit: TextEdit, first: String, last: String },
+    /// Another text in place of the old one: where each old line is now.
+    Lines(std::rc::Rc<Vec<Option<u32>>>),
+}
+
+impl TextMove {
+    /// `removed` was replaced with `after[start..end]` (bytes).
+    pub fn edit(after: &Rope, start: usize, removed: &str, end: usize) -> Self {
+        let utf16 = |text: &str| text.encode_utf16().count() as u32;
+        let (from, to) = (after.offset_to_point(start), after.offset_to_point(end));
+        let col = utf16(&after.slice(after.line_start_offset(from.row)..start).to_string());
+        let at = Pos::new(from.row as u32, col);
+        let lines = removed.matches('\n').count() as u32;
+        let last = utf16(removed.rsplit('\n').next().unwrap_or_default());
+        let old_end = Pos::new(at.line + lines, if lines == 0 { col + last } else { last });
+        let new_text = after.slice(start..end).to_string();
+        let line = |row| after.slice_line(row).to_string().trim_end_matches(['\r', '\n']).to_owned();
+        Self::Edit {
+            edit: TextEdit { range: ide_core::Range::new(at, old_end), new_text },
+            first: line(from.row),
+            last: line(to.row),
+        }
+    }
+
+    pub fn replaced(old: &str, new: &str) -> Self {
+        Self::Lines(crate::breakpoints::carried_rows(old, new).into())
+    }
+
+    /// Moves `hit` with its code. One inside the replaced text keeps what was found: a replace leaves it alone then.
+    fn apply(&self, hit: &mut Hit) {
+        let (edit, first, last) = match self {
+            Self::Lines(rows) => {
+                hit.line = rows.get(hit.line as usize).copied().flatten().unwrap_or(hit.line);
+                return;
+            }
+            Self::Edit { edit, first, last } => (edit, first, last),
+        };
+        let (start, end) = (edit.range.start, edit.range.end);
+        if hit.line < start.line {
+            return;
+        }
+        let added = edit.new_text.matches('\n').count() as u32;
+        if hit.line > end.line {
+            hit.line = hit.line + added - (end.line - start.line);
+            return;
+        }
+        let at = |col| Pos::new(hit.line, hit.offset + col);
+        let after = |(a, _): (u32, u32)| at(a) >= end;
+        let before = |(_, b): (u32, u32)| at(b) <= start;
+        if hit.offset > 0 || hit.rest.is_some() || !hit.ranges.iter().all(|r| after(*r) || before(*r)) {
+            // Its line, as far as it is still there.
+            hit.line = start.line + if hit.line == end.line && end.line > start.line { added } else { 0 };
+            return;
+        }
+        // The line can have been split between two matches: the list keeps one row, at the first of them.
+        let one = std::slice::from_ref(edit);
+        let starts = hit.ranges.iter().map(|&(a, b)| (moved_pos(at(a), one), b - a));
+        let placed: Vec<_> = starts.filter_map(|(at, len)| Some((at?, len))).collect();
+        let Some(&(place, _)) = placed.first() else { return };
+        hit.line = place.line;
+        hit.ranges = placed.iter().filter(|(p, _)| p.line == place.line).map(|(p, l)| (p.col, p.col + l)).collect();
+        hit.text = if place.line == start.line { first.clone() } else { last.clone() };
+    }
+}
+
+/// Where `pos` of a text is after `edits` of it; `None` inside replaced text. See [`moved`].
+fn moved_pos(pos: Pos, edits: &[TextEdit]) -> Option<Pos> {
+    moved(&HashSet::from([pos]), edits).into_iter().next()
 }
 
 /// Where `positions` of a text are after `edits` of it (disjoint, in document order, in the original coordinates).
@@ -1043,6 +1117,28 @@ impl SearchPanel {
             })
             .ok();
         }));
+        cx.notify();
+    }
+
+    /// The text of `path` changed in an editor: its results stay on their code, in every tab.
+    pub fn follow_edit(&mut self, path: &Path, by: &TextMove, cx: &mut Context<Self>) {
+        let mut followed = false;
+        for group in self.tabs.iter_mut().flat_map(|t| &mut t.results.groups).chain(&mut self.groups) {
+            if group.path == path {
+                group.hits.iter_mut().for_each(|hit| by.apply(hit));
+                followed = true;
+            }
+        }
+        if !followed {
+            return;
+        }
+        if matches!(self.rows.get(self.selected), Some(Row::Hit(g, _)) if self.groups[*g].path == path) {
+            // The preview reads the host's text, which has the edit a moment later.
+            self.preview_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                this.update(cx, |this, cx| this.load_preview(cx)).ok();
+            }));
+        }
         cx.notify();
     }
 
@@ -2081,5 +2177,37 @@ mod tests {
         assert_eq!(name(9, 1), None);
         assert_eq!(name(11, 4), Some("one"));
         assert_eq!(name(11, 12), Some("two"));
+    }
+
+    #[test]
+    fn a_result_moves_with_the_edits_of_its_file() {
+        let hit = || Hit {
+            line: 2,
+            text: "a é needle, needle".into(),
+            ranges: vec![(4, 10), (12, 18)],
+            offset: 0,
+            access: None,
+            rest: None,
+        };
+        let old = "one\ntwo\na é needle, needle\nend\n";
+        let after = |from: &str, with: &str| {
+            let start = old.find(from).unwrap();
+            let new = Rope::from(old.replacen(from, with, 1).as_str());
+            let mut hit = hit();
+            TextMove::edit(&new, start, from, start + with.len()).apply(&mut hit);
+            (hit.line, hit.text, hit.ranges)
+        };
+        let same = |line| (line, hit().text, hit().ranges);
+        assert_eq!(after("one\n", "one\nnew\nlines\n"), same(4), "lines added above");
+        assert_eq!(after("one\ntwo\n", ""), same(0), "lines removed above");
+        assert_eq!(after("end", "x\ny"), same(2), "an edit below");
+        assert_eq!(after("é", "éé"), (2, "a éé needle, needle".into(), vec![(5, 11), (13, 19)]), "typed before it");
+        assert_eq!(after("two\na", "b"), (1, "b é needle, needle".into(), vec![(4, 10), (12, 18)]), "lines joined");
+        assert_eq!(after("a é", "a\n é"), (3, " é needle, needle".into(), vec![(3, 9), (11, 17)]), "the line split");
+        assert_eq!(after("needle,", "pin,"), same(2), "a changed match keeps what was found");
+
+        let mut hit = hit();
+        TextMove::replaced(old, &format!("head\n{old}")).apply(&mut hit);
+        assert_eq!(hit.line, 3, "a reload moves it line by line");
     }
 }

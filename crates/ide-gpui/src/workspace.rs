@@ -1318,6 +1318,12 @@ impl Workspace {
                     AreaEvent::UrlRequest(url) => this.generate_url_request(url, window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::LargeTable(path) => this.large_table_pending = Some(path.clone()),
+                    AreaEvent::TextMoved(path, by) => {
+                        let popup = this.find_popup.read(cx).panel().clone();
+                        for panel in [this.search_panel.clone(), popup] {
+                            panel.update(cx, |p, cx| p.follow_edit(path, by, cx));
+                        }
+                    }
                     AreaEvent::Edited { path, base_version, version, changes } => {
                         this.plugin_document_changed(path, *base_version, *version, changes, cx)
                     }

@@ -54,6 +54,8 @@ use std::time::{Duration, Instant};
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
 
 pub enum DocEvent {
+    /// The text changed: lists of places in the file follow.
+    TextMoved(crate::search::TextMove),
     ShowDiff(PathBuf),
     /// The sources of a library class were found: open them at `Pos` and close the class tab (`from`).
     OpenSources {
@@ -2704,6 +2706,7 @@ impl DocView {
                 let new = self.text(cx);
                 self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
                 self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                cx.emit(DocEvent::TextMoved(crate::search::TextMove::replaced(&old, &new)));
             }
             None => {
                 if self.breakpoints.read(cx).has_lost(&path, self.state.read(cx).text().len()) {
@@ -2772,6 +2775,9 @@ impl DocView {
             if replaced.is_none() {
                 breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
                 bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+                let removed = self.sync.byte_slice(edit.start_byte..edit.old_end_byte).unwrap_or_default();
+                let by = crate::search::TextMove::edit(after, edit.start_byte, &removed, edit.new_end_byte);
+                cx.emit(DocEvent::TextMoved(by));
             }
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
@@ -5108,6 +5114,8 @@ pub enum AreaEvent {
     Assembly(PathBuf),
     /// A CSV or TSV file too large to edit: it opens as a read-only table.
     LargeTable(PathBuf),
+    /// The text of an open file changed: lists of places in it follow.
+    TextMoved(PathBuf, crate::search::TextMove),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -6828,6 +6836,7 @@ impl EditorArea {
 
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            DocEvent::TextMoved(by) => cx.emit(AreaEvent::TextMoved(view.read(cx).path.clone(), by.clone())),
             DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
             DocEvent::SavedAs(path) | DocEvent::Converted(path) => {
                 self.remove(view, window, cx);
