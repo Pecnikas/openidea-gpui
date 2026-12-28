@@ -48,7 +48,7 @@ impl Fixture {
                 })
             }
         });
-        let host = Host::new(config).shared();
+        let host = Arc::new(Host::new(config));
         host.trust.decide(&root, true, false).unwrap();
         for window in WINDOWS {
             let project = host.open_project(window, &root).unwrap();

@@ -74,12 +74,13 @@ impl Global for Servers {}
 
 fn load(draft: &Entity<Draft>, cx: &mut App) {
     let backend = draft.read(cx).backend().clone();
-    let task = backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w).await });
+    let names = SERVERS.iter().map(|&s| s.to_owned()).collect();
+    let task = backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, Some(names)).await });
     cx.spawn(async move |cx| {
         let tools = task.await.unwrap_or_default();
         cx.update(|cx| {
             let state = cx.default_global::<Servers>();
-            state.tools = tools.into_iter().filter(|t| SERVERS.contains(&t.name.as_str())).collect();
+            state.tools = tools;
             cx.refresh_windows();
         });
     })

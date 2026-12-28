@@ -46,6 +46,24 @@ fn a_right_click_on_the_text_opens_the_app_menu_and_paste_runs_from_it(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn show_context_menu_opens_it_at_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"ab\ncd\n")]);
+    let view = open(&mut rig, "a.txt");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_selected_range(4..4, cx);
+            s.focus_handle(cx).focus(window, cx);
+        })
+    });
+    rig.cx.dispatch_action(ide_gpui::actions::ShowContextMenu);
+    let menu = shown(&mut rig, "editor-menu-0").expect("the menu");
+    let line = state.read_with(&rig.cx, |s, _| s.row_bounds(1).unwrap());
+    assert!(menu.top() >= line.bottom(), "under the line of the caret");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.selected_range()), 4..4);
+}
+
+#[gpui_kit::test]
 fn keys_the_menu_does_not_handle_do_not_edit_the_text_behind_it(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"ab\ncd\n")]);
     let view = open(&mut rig, "a.txt");

@@ -499,3 +499,38 @@ fn last_edit_location_walks_back_until_the_caret_moves(cx: &mut TestAppContext) 
     go(&mut rig, 20);
     assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string().matches("xword").count()), 2, "nothing is deleted");
 }
+
+/// Close Tab in a dialog closes the dialog, not the tab behind it.
+#[gpui_kit::test]
+fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let ws = rig.ws.clone();
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let tabs = |cx: &gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, _| w.editors().clone()).read_with(cx, |a, _| a.tabs().len())
+    };
+    rig.until("the tab", |cx| tabs(cx) == 1);
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.manage_trusted_locations(window, cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("trusted-locations").is_some());
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("trusted-locations").is_none());
+    assert_eq!(tabs(&rig.cx), 1);
+
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let choices = vec![ide_gpui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::prompt::Prompt { title: "Sure?".into(), body: String::new(), input: None, choices };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.cx.run_until_parked();
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)), None);
+    assert_eq!(tabs(&rig.cx), 1);
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.until("the tab closed", |cx| tabs(cx) == 0);
+}

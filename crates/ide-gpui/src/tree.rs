@@ -1030,14 +1030,22 @@ impl Tree {
         holders.max_by_key(|r| r.path.len()).is_some_and(|r| r.kind == RootKind::Excluded).then_some(path)
     }
 
-    /// The archives under External Libraries, as the folders their entries are listed in.
+    /// The library archives, in the order of the libraries.
     pub fn library_archives(&self) -> Vec<PathBuf> {
-        let archives = self.libs.iter().flatten().filter(|(_, dir)| !dir).map(|(path, _)| path);
-        let archives = archives.filter(|p| ide_vfs::is_archive_file(p)).map(|p| ide_vfs::archive_root(p));
+        self.library_folders().into_iter().filter(|p| ide_vfs::split_archive_path(p).is_some()).collect()
+    }
+
+    /// The folders and archives under External Libraries, an archive as the folder its entries are listed in.
+    pub fn library_folders(&self) -> Vec<PathBuf> {
+        let libs = self.libs.iter().flatten().filter_map(|(path, dir)| {
+            if *dir { Some(path.clone()) } else { ide_vfs::is_archive_file(path).then(|| ide_vfs::archive_root(path)) }
+        });
         // Several roots of an SDK are packages of one archive.
-        let sdks = self.sdks.iter().flatten().flat_map(|g| &g.roots);
-        let sdks = sdks.filter_map(|r| ide_vfs::split_archive_path(&r.path)).map(|(a, _)| ide_vfs::archive_root(&a));
-        archives.chain(sdks.collect::<std::collections::BTreeSet<_>>()).collect()
+        let sdks = self.sdks.iter().flatten().flat_map(|g| &g.roots).map(|r| {
+            ide_vfs::split_archive_path(&r.path)
+                .map_or_else(|| r.path.to_path_buf(), |(a, _)| ide_vfs::archive_root(&a))
+        });
+        libs.chain(sdks.collect::<std::collections::BTreeSet<_>>()).collect()
     }
 
     /// The name and the path (home as `~`) the root row shows.
@@ -3043,12 +3051,14 @@ impl Tree {
         let task = self.backend.call(cx, {
             let paths = paths.clone();
             move |host, w| async move {
+                let errors = ops::fs::fs_delete_files(&host, &w, paths.clone(), permanently).await?;
                 let mut gone = Vec::new();
                 let mut failures = Vec::new();
-                for path in paths {
-                    match ops::fs::fs_delete(&host, &w, path.clone(), Some(permanently)).await {
-                        Ok(()) => gone.push(path),
-                        Err(e) => failures.push((path, e)),
+                for (path, error) in paths.into_iter().zip(errors) {
+                    match error {
+                        None => gone.push(path),
+                        Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                        Some(e) => failures.push((path, e)),
                     }
                 }
                 Ok((gone, failures))
@@ -3060,7 +3070,7 @@ impl Tree {
             let (refused, failures): (Vec<_>, Vec<_>) = failures.into_iter().partition(|(_, e)| no_trash(e));
             // What the Trash refused is still there, and stays selected.
             this.selected = refused.first().map(|(path, _)| path.clone());
-            for path in &gone {
+            for path in gone.iter() {
                 editors.update(cx, |a, cx| a.forget_under(path, window, cx));
             }
             for parent in paths.iter().filter_map(|p| p.parent()).collect::<std::collections::BTreeSet<_>>() {
@@ -3295,8 +3305,12 @@ impl Tree {
                 }))
                 .collect(),
             },
-            MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}").hint("\u{2318}\u{232B}").when(!sel.is_empty()),
-            MenuRow::item(DELETE, "Delete\u{2026}").hint("\u{232B}").when(!sel.is_empty()),
+            MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}")
+                .hint(if cfg!(target_os = "macos") { "\u{2318}\u{232B}" } else { "Alt+Delete" })
+                .when(!sel.is_empty()),
+            MenuRow::item(DELETE, "Delete\u{2026}")
+                .hint(if cfg!(target_os = "macos") { "\u{232B}" } else { "Delete" })
+                .when(!sel.is_empty()),
             MenuRow::Sep,
             MenuRow::item(REFORMAT, "Reformat Code").hint("\u{2325}\u{2318}L").when(file),
             MenuRow::item(OPTIMIZE_IMPORTS, "Optimize Imports").hint("\u{2303}\u{2325}O").when(file),
@@ -3310,7 +3324,7 @@ impl Tree {
             MenuRow::Sub {
                 label: "Open In".into(),
                 rows: vec![
-                    MenuRow::item(FINDER, "Finder").when(single && !self.backend.is_remote()),
+                    MenuRow::item(FINDER, crate::ctxmenu::FILE_MANAGER).when(single && !self.backend.is_remote()),
                     MenuRow::item(ASSOCIATED_APP, "Associated Application").when(file && !self.backend.is_remote()),
                     MenuRow::item(TERMINAL, "Terminal").when(single),
                 ]
@@ -3546,6 +3560,15 @@ impl Tree {
         dir.starts_with(root)
             && self.backend.is_file(&dir.join("go.mod"))
             && !crate::modules::go_work_uses(&work).iter().any(|u| crate::modules::join_clean(root, u) == *dir)
+    }
+
+    /// The menu of a right-click, on the selected row.
+    fn menu_at_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.current() else { return };
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (list, y) = (handle.bounds(), handle.offset().y + metrics::row() * (row as f32 + 0.5));
+        let at = point(list.center().x, list.top() + y.clamp(px(0.), list.size.height));
+        self.open_menu(Pop::Item(at), cx);
     }
 
     fn open_menu(&mut self, menu: Pop, cx: &mut Context<Self>) {
@@ -3942,28 +3965,19 @@ impl Tree {
             NESTING_RULES => {
                 let input = self.nesting_rules.iter().map(|(p, c)| format!("{p}={c}")).collect::<Vec<_>>().join(", ");
                 let tree = cx.weak_entity();
+                let generated = tree.clone();
                 let prompt = Prompt {
                     title: "File Nesting Rules".into(),
                     body: "Enter parent=child suffixes separated by commas, for example .js=.js.map, .ts=.js".into(),
                     input: Some(input),
                     choices: vec![
                         Choice::new("Save", move |typed, _, cx| {
-                            tree.update(cx, |t, cx| {
-                                let Some(rules) = nesting::parse(typed.as_deref().unwrap_or_default()) else {
-                                    return t
-                                        .overlay
-                                        .update(cx, |o, cx| o.notify(Level::Error, "Invalid file nesting rules", cx));
-                                };
-                                t.nesting_rules = rules;
-                                t.folded_files.clear();
-                                t.nesting = true;
-                                t.save_options();
-                                t.rebuild();
-                                cx.notify();
-                            })
-                            .ok();
+                            tree.update(cx, |t, cx| t.set_nesting_rules(typed, false, cx)).ok();
                         })
                         .primary(),
+                        Choice::new("Add Compiled and Minified Files", move |typed, _, cx| {
+                            generated.update(cx, |t, cx| t.set_nesting_rules(typed, true, cx)).ok();
+                        }),
                         Choice::cancel(),
                     ],
                 };
@@ -4133,6 +4147,19 @@ impl Tree {
         }
     }
 
+    /// Nests files by the rules `typed`; `generated` adds those for compiled and minified files.
+    fn set_nesting_rules(&mut self, typed: Option<String>, generated: bool, cx: &mut Context<Self>) {
+        let Some(rules) = nesting::parse(typed.as_deref().unwrap_or_default()) else {
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Error, "Invalid file nesting rules", cx));
+        };
+        self.nesting_rules = if generated { nesting::with_generated(&rules) } else { rules };
+        self.folded_files.clear();
+        self.nesting = true;
+        self.save_options();
+        self.rebuild();
+        cx.notify();
+    }
+
     fn transfer(&mut self, paths: Vec<PathBuf>, dir: PathBuf, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.deny_write(&dir, cx) {
             return;
@@ -4156,21 +4183,27 @@ impl Tree {
             return;
         }
         let task = self.backend.call(cx, {
-            let moves = moves.clone();
             move |host, w| async move {
+                let list: Vec<_> = moves
+                    .iter()
+                    .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
+                    .collect();
                 if cut {
-                    let list: Vec<_> = moves
-                        .iter()
-                        .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
-                        .collect();
                     let request = ide_core::RequestId::next();
                     let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
                     ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
-                    Ok(found.errors)
+                    Ok((moves, found.errors))
                 } else {
-                    let list = moves.into_iter().map(|(f, t)| ide_core::FileMove { from: f.into(), to: t.into() });
-                    let failed = ops::refactor::refactor_copy_files(&host, &w, list.collect()).await?;
-                    failed.into_iter().flatten().next().map_or(Ok(Vec::new()), Err)
+                    let failed = ops::refactor::refactor_copy_files(&host, &w, list).await?;
+                    let (mut copied, mut errors) = (Vec::new(), Vec::new());
+                    for (paths, error) in moves.into_iter().zip(failed) {
+                        match error {
+                            None => copied.push(paths),
+                            Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                            Some(e) => errors.push(e.message),
+                        }
+                    }
+                    Ok((copied, errors))
                 }
             }
         });
@@ -4178,8 +4211,10 @@ impl Tree {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok(errors) => {
-                    if !errors.is_empty() {
+                Ok((moves, errors)) => {
+                    if !errors.is_empty() && !cut {
+                        this.overlay.update(cx, |o, cx| o.notify(Level::Error, errors.join("\n"), cx));
+                    } else if !errors.is_empty() {
                         let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
                         this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
                     }
@@ -4192,7 +4227,7 @@ impl Tree {
                         }
                     }
                     this.load(dir, window, cx);
-                    if !cut {
+                    if !cut && !moves.is_empty() {
                         cx.emit(TreeEvent::Created(moves.into_iter().map(|(_, to)| to).collect()));
                     }
                 }
@@ -4555,6 +4590,7 @@ impl Render for Tree {
             .key_context("Tree")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::open_selected))
+            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_selection(cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_selected(window, cx)))
             .on_action(cx.listener(|this, _: &gpui_kit::base::input::Undo, window, cx| {
                 if this.renamed.is_some() {

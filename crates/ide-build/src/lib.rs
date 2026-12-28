@@ -224,7 +224,8 @@ pub fn gradle_source_roots(
     settings: &ide_core::settings::GradleSettings,
     variants: &std::collections::BTreeMap<String, String>,
 ) -> Vec<(PathBuf, gradle::ReportedRoot, PathBuf)> {
-    gradle::reported_source_roots(&reported_gradle_projects(root, cache_dir, settings), variants)
+    let builds = reported_gradle_builds(root, cache_dir, settings);
+    gradle::reported_source_roots(builds.iter().flat_map(|b| b.projects.iter()), variants)
 }
 
 /// The projects every linked Gradle build reported at its last sync.
@@ -298,12 +299,16 @@ pub fn android_modules(
 }
 
 /// Source, resource and build folders of the last sbt sync of every linked build,
-/// with the folder of the project reporting each; all absolute.
+/// with the folder of the project reporting each; all absolute. The folder is searched for builds
+/// only when one was synced: every Find in Files asks for them.
 pub fn sbt_source_roots(
     root: &Path,
     cache_dir: &Path,
     settings: &ide_core::settings::SbtSettings,
 ) -> Vec<(PathBuf, gradle::ReportedRoot, PathBuf)> {
+    if !sbt::cache_dir(cache_dir, "").is_dir() {
+        return Vec::new();
+    }
     let reported = sbt::load_linked(root, settings)
         .iter()
         .flat_map(|b| sync::reported_sbt_projects(&sbt::cache_dir(cache_dir, &b.dir)).as_ref().clone())

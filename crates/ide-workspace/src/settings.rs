@@ -117,6 +117,10 @@ const USER_ONLY: &[&[&str]] = &[
     &["keymap"],
     &["keymapOverrides"],
     &["customKeymaps"],
+    // Abbreviations go with the shortcuts.
+    &["actionAbbreviations"],
+    // A project must not let the IDE connect again.
+    &["general", "blockBackgroundRequests"],
     &["agentSecurity", "allowedCommands"],
     &["agents", "defaults"],
     &["agents", "customModels"],
@@ -596,6 +600,24 @@ fn json_to_toml(value: &Json) -> IdeResult<toml_edit::Value> {
 /// Sets (or removes, for `None`) a dotted key in a TOML document. A new
 /// `map_entry` object becomes a `[languageServers.ruff]` table rather than an
 /// inline table under an explicit `[languageServers]` header.
+/// The `keymap` entry of the file once `value` is chosen here: only this system's keymap changes.
+/// A single id, which applied to every system, stays the one of the others.
+fn keymap_per_os(existing: Option<&Item>, value: Json) -> Json {
+    use ide_core::settings::{HOST_KEYMAP_OS, KEYMAP_OS};
+    let mut ids = serde_json::Map::new();
+    if let Some(all) = existing.and_then(Item::as_str) {
+        ids.extend(KEYMAP_OS.map(|os| (os.to_owned(), all.into())));
+    } else if let Some(table) = existing.and_then(Item::as_table_like) {
+        ids.extend(table.iter().filter_map(|(os, id)| Some((os.to_owned(), id.as_str()?.into()))));
+    }
+    if value.is_null() {
+        ids.remove(HOST_KEYMAP_OS);
+    } else {
+        ids.insert(HOST_KEYMAP_OS.to_owned(), value);
+    }
+    if ids.is_empty() { Json::Null } else { Json::Object(ids) }
+}
+
 fn set_in_document(doc: &mut DocumentMut, segments: &[&str], value: Option<toml_edit::Value>, map_entry: bool) {
     let (last, parents) = segments.split_last().expect("non-empty key");
     let mut table: &mut dyn TableLike = doc.as_table_mut();
@@ -837,6 +859,7 @@ impl SettingsStore {
         let mut doc: DocumentMut = text
             .parse()
             .map_err(|e| IdeError::invalid(format!("{} is not valid TOML; fix it first: {e}", file.display())))?;
+        let value = if segments == ["keymap"] { keymap_per_os(doc.get("keymap"), value) } else { value };
         let new_value = if value.is_null() { None } else { Some(json_to_toml(&value)?) };
         set_in_document(&mut doc, segments, new_value, map_entry);
         let new_text = doc.to_string();
@@ -1119,7 +1142,8 @@ const JETBRAINS_LISTED_DIRS: [&str; 9] = [
 fn read_jetbrains_folder(dir: &Path) -> IdeResult<JetBrainsSettings> {
     use std::io::Read;
     let real_dir = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.is_dir());
-    if !real_dir(dir) || !real_dir(&dir.join("options")) {
+    // The folder itself can be a link: IDE settings moved to another drive.
+    if !dir.is_dir() || !real_dir(&dir.join("options")) {
         return Err(IdeError::invalid("not a JetBrains settings folder"));
     }
     let mut entries = Vec::new();
@@ -1689,6 +1713,32 @@ mod tests {
     }
 
     #[test]
+    fn action_abbreviations_round_trip_globally_and_reject_project_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let cfg = tmp.path().join("cfg");
+        let proj = tmp.path().join("proj");
+        let store = SettingsStore::load(&cfg, Some(&proj));
+        assert!(store.effective().action_abbreviations.is_empty());
+
+        store
+            .set(SettingsScope::Global, "actionAbbreviations", json!({"file.save": ["sv"], "vcs.commit": ["cm", "ci"]}))
+            .unwrap();
+
+        let reloaded = SettingsStore::load(&cfg, Some(&proj));
+        assert_eq!(reloaded.effective().action_abbreviations["file.save"], vec!["sv"]);
+        assert_eq!(reloaded.effective().action_abbreviations["vcs.commit"], vec!["cm", "ci"]);
+
+        assert!(reloaded.set(SettingsScope::Project, "actionAbbreviations", json!({"file.save": ["evil"]})).is_err());
+
+        // Even if hand-edited into a project settings file, project abbreviations must not override global ones.
+        std::fs::create_dir_all(proj.join(".openidea")).unwrap();
+        std::fs::write(proj.join(".openidea/settings.toml"), "[actionAbbreviations]\n\"file.save\" = [\"evil\"]\n")
+            .unwrap();
+        let loaded_with_proj = SettingsStore::load(&cfg, Some(&proj));
+        assert_eq!(loaded_with_proj.effective().action_abbreviations["file.save"], vec!["sv"]);
+    }
+
+    #[test]
     fn map_entry_named_by_a_path_is_written_under_its_table() {
         let tmp = tempfile::tempdir().unwrap();
         let cfg = tmp.path().join("cfg");
@@ -2244,6 +2294,9 @@ mod tests {
         let read = read_jetbrains_settings(&config).unwrap();
         assert!(read.entries.is_empty());
         assert!(read.files.is_empty());
+        // The settings folder itself can be one.
+        symlink(&config, tmp.path().join("linked")).unwrap();
+        assert!(read_jetbrains_settings(&tmp.path().join("linked")).is_ok());
 
         // A plugin folder whose lib/ is a link.
         std::fs::remove_file(config.join("plugins")).unwrap();
@@ -2963,5 +3016,50 @@ editor.tabSize = 8"#,
         assert_eq!(settings.keymap_overrides.keys().collect::<Vec<_>>(), ["file.save"]);
         assert!(settings.custom_keymaps.is_empty());
         assert!(store.set_map_entry(SettingsScope::Project, "keymapOverrides", "file.save", json!(["E"])).is_err());
+    }
+
+    #[test]
+    fn choosing_a_keymap_changes_only_this_system() {
+        use ide_core::settings::{HOST_KEYMAP_OS, KEYMAP_OS};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(PROJECT_FILE);
+        let [other, third] = KEYMAP_OS.into_iter().filter(|os| *os != HOST_KEYMAP_OS).collect::<Vec<_>>()[..] else {
+            unreachable!()
+        };
+        let choose = |text: &str, value: Json| {
+            std::fs::write(&file, text).unwrap();
+            let store = SettingsStore::load(dir.path(), None);
+            let settings = store.set(SettingsScope::Global, "keymap", value).unwrap();
+            assert_eq!(SettingsStore::load(dir.path(), None).effective().keymap, settings.keymap);
+            (settings.keymap, store.global_layer().unwrap()["keymap"].clone())
+        };
+        let default = Settings::default().keymap;
+
+        // Nothing chosen before: the other systems keep their defaults.
+        assert_eq!(
+            choose("", "custom.a".into()),
+            ("custom.a".into(), serde_json::json!({ HOST_KEYMAP_OS: "custom.a" }))
+        );
+        // One id for every system stays the keymap of the others.
+        assert_eq!(
+            choose("keymap = \"custom.old\"\n", "custom.a".into()),
+            (
+                "custom.a".into(),
+                serde_json::json!({ HOST_KEYMAP_OS: "custom.a", other: "custom.old", third: "custom.old" })
+            )
+        );
+        // Another system's entry stays.
+        let per_os = format!("keymap = {{ {other} = \"custom.b\" }}\n");
+        assert_eq!(
+            choose(&per_os, "custom.a".into()),
+            ("custom.a".into(), serde_json::json!({ HOST_KEYMAP_OS: "custom.a", other: "custom.b" }))
+        );
+        assert_eq!(choose(&per_os, Json::Null), (default, serde_json::json!({ other: "custom.b" })));
+        // Also when written as a TOML section.
+        let section = format!("[keymap]\n{other} = \"custom.b\"\n\n[editor]\nfontSize = 15\n");
+        assert_eq!(
+            choose(&section, "custom.a".into()).1,
+            serde_json::json!({ HOST_KEYMAP_OS: "custom.a", other: "custom.b" })
+        );
     }
 }

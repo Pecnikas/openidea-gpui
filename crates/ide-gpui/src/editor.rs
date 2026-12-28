@@ -54,6 +54,8 @@ use std::time::{Duration, Instant};
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
 
 pub enum DocEvent {
+    /// The text changed: lists of places in the file follow.
+    TextMoved(crate::search::TextMove),
     ShowDiff(PathBuf),
     /// The sources of a library class were found: open them at `Pos` and close the class tab (`from`).
     OpenSources {
@@ -225,6 +227,8 @@ pub struct DocView {
     load_changes: Option<Entity<crate::loadchanges::LoadChanges>>,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
+    /// The build file of a project that is not loaded (`unlinked.rs`).
+    pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     pub(crate) edits: u64,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
@@ -422,6 +426,18 @@ pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx:
 }
 
 impl DocView {
+    /// The menu of a right-click, at the caret; at the top of the text when the caret is scrolled away.
+    fn menu_at_caret(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let caret = state.cursor();
+        let rows = state.visible_row_range().unwrap_or_default();
+        let first = state.row_bounds(rows.start).map(|b| b.bottom_left());
+        let Some(at) = state.range_to_bounds(&(caret..caret)).map(|b| b.bottom_left()).or(first) else { return };
+        self.state.update(cx, |state, cx| state.clear_hover_state(cx));
+        self.menu = Some(crate::ctxmenu::Menu::Text(at));
+        cx.notify();
+    }
+
     /// The `\u{2026}` chip of a folded block, in the colour of the current theme.
     fn fold_chip(state: &Entity<EditorState>, tints: &decor::FoldTints, cx: &mut App) {
         let (chip, tints) = (theme::palette(cx).fold_placeholder, tints.clone());
@@ -683,6 +699,8 @@ impl DocView {
         let events = backend.events.clone();
         let bundle = crate::bundler::is_gemfile(&info.path)
             .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
+        let unlinked = crate::unlinked::applies(&info.path)
+            .then(|| cx.new(|cx| crate::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx)));
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -765,6 +783,9 @@ impl DocView {
         if let Some(python) = interpreters.and_then(|p| p.upgrade()) {
             subscriptions.push(cx.observe(&python, |_, _, cx| cx.notify()));
         }
+        if let Some(u) = &unlinked {
+            subscriptions.push(cx.observe(u, |_, _, cx| cx.notify()));
+        }
         if let Some(b) = &bundle {
             subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
             subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
@@ -794,6 +815,7 @@ impl DocView {
             requirements,
             load_changes,
             bundle,
+            unlinked,
             edits: 0,
             edits_at_save: 0,
             tidy_due: false,
@@ -2553,7 +2575,7 @@ impl DocView {
     }
 
     /// `goto` for a list that shows its rows in the editor: the keyboard stays where it is.
-    fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
+    pub(crate) fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let at = lsp::offset_of(state.text(), pos);
             state.set_selected_range(at..at, cx);
@@ -2831,6 +2853,7 @@ impl DocView {
                 let new = self.text(cx);
                 self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
                 self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                cx.emit(DocEvent::TextMoved(crate::search::TextMove::replaced(&old, &new)));
                 let texts = std::rc::Rc::new((old, new));
                 self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Replaced(path, texts)));
             }
@@ -2914,6 +2937,9 @@ impl DocView {
                     new_text: after.slice(edit.start_byte..edit.new_end_byte).to_string(),
                 };
                 self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Edited(path.clone(), change)));
+                let removed = self.sync.byte_slice(edit.start_byte..edit.old_end_byte).unwrap_or_default();
+                let by = crate::search::TextMove::edit(after, edit.start_byte, &removed, edit.new_end_byte);
+                cx.emit(DocEvent::TextMoved(by));
             }
             before = after.clone();
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
@@ -4677,6 +4703,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::blame::ToggleAnnotate, _, cx| {
                 this.blame.update(cx, |b, cx| b.toggle_annotate(cx))
             }))
+            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_caret(cx)))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
             .on_action(cx.listener(|this, _: &crate::usagesettings::FindUsagesSettings, window, cx| {
@@ -4990,6 +5017,7 @@ impl Render for DocView {
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
             .children(crate::blame::banner(&self.blame.clone(), cx))
+            .children(self.unlinked.clone().and_then(|u| crate::unlinked::banner(&u, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)
@@ -5401,6 +5429,8 @@ pub enum AreaEvent {
     Assembly(PathBuf),
     /// A CSV or TSV file too large to edit: it opens as a read-only table.
     LargeTable(PathBuf),
+    /// The text of an open file changed: lists of places in it follow.
+    TextMoved(PathBuf, crate::search::TextMove),
     /// The host accepted an edit of the document.
     Edited {
         path: PathBuf,
@@ -6773,6 +6803,18 @@ impl EditorArea {
         token
     }
 
+    /// As [`Self::claim_doc`]; a document only the viewer wanted has no tab until it is opened or keeps unsaved text.
+    pub(crate) fn claim_hidden(&mut self, tab: &Entity<DocView>, cx: &mut Context<Self>) -> std::rc::Rc<()> {
+        let token = self.claim_doc(tab);
+        if self.diff_opened.contains(tab) {
+            for id in self.groups.iter().map(|g| g.id).collect::<Vec<_>>() {
+                self.detach(tab, id);
+            }
+            self.changed(cx);
+        }
+        token
+    }
+
     /// A second view of the document of `tab` for a diff viewer; `None` when the document moved on meanwhile.
     pub fn diff_sibling(
         &mut self,
@@ -7161,6 +7203,7 @@ impl EditorArea {
 
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
+            DocEvent::TextMoved(by) => cx.emit(AreaEvent::TextMoved(view.read(cx).path.clone(), by.clone())),
             DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
             DocEvent::SavedAs(path) | DocEvent::Converted(path) => {
                 self.remove(view, window, cx);
@@ -7995,7 +8038,7 @@ impl EditorArea {
             hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::workspace::ReopenClosedTab, cx)
                 .when(!self.closed.is_empty()),
             Row::Sep,
-            Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
+            Row::item(REVEAL, crate::ctxmenu::REVEAL).when(!self.services.backend.is_remote()),
             Row::Sep,
             Row::item(BOOKMARK_TABS, "Bookmark Open Tabs\u{2026}"),
         ]);

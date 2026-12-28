@@ -601,20 +601,17 @@ pub async fn refactor_copy_files(host: &Host, window: &str, copies: Vec<FileMove
         Some(project) => copy_edits(project, &copies, None).await,
         None => Ok(CopyEdits::default()),
     };
-    let sink = host.window_sink(window);
-    blocking(move || {
-        let failed: Vec<_> = copies.iter().map(|c| ide_workspace::file_ops::copy(&c.from, &c.to).err()).collect();
-        let Some(project) = project else { return Ok(failed) };
-        // The edits expect all of them in the new place.
-        if failed.iter().all(Option::is_none) {
+    let failed = super::fs::fs_copy_files(host, window, copies).await?;
+    // The edits expect all of them in the new place.
+    if project.is_some() && failed.iter().all(Option::is_none) {
+        let sink = host.window_sink(window);
+        blocking(move || {
             update_copies(edit, &sink);
-        }
-        for (copy, _) in copies.iter().zip(&failed).filter(|(_, error)| error.is_none()) {
-            super::fs::notify_vcs_of_created_file(&project, &copy.to);
-        }
-        Ok(failed)
-    })
-    .await
+            Ok(())
+        })
+        .await?;
+    }
+    Ok(failed)
 }
 
 /// Undoes a file move: moves back and reverts the reference updates.

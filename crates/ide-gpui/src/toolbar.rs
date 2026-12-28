@@ -63,9 +63,35 @@ pub fn toggle(saved: Option<&MainToolbarSettings>, id: &str) -> MainToolbarSetti
     l
 }
 
-/// The widget ids to draw in one zone: the ones the title bar has, in the saved order.
-pub fn known<'a>(zone: &'a [String]) -> impl Iterator<Item = &'static str> + 'a {
-    zone.iter().filter_map(|id| WIDGETS.iter().find(|w| w.0 == id).map(|w| w.0))
+/// `separator:1`, `separator:2`…: a line between two entries.
+const SEPARATOR: &str = "separator:";
+
+pub fn is_separator(id: &str) -> bool {
+    id.starts_with(SEPARATOR)
+}
+
+/// Puts a separator into group `z`, after index `after` or at the end; its id is one `l` does not have yet.
+pub fn add_separator(l: &MainToolbarSettings, z: usize, after: Option<usize>) -> MainToolbarSettings {
+    let id = (1..).map(|n| format!("{SEPARATOR}{n}")).find(|id| !shown(l, id)).unwrap_or_default();
+    add_entry(l, &id, z, after)
+}
+
+/// What one zone draws, `None` for a separator: the entries `show` has something for, in the saved order, without
+/// separators at the ends or next to another one.
+pub fn drawn<T>(zone: &[String], mut show: impl FnMut(&str) -> Option<T>) -> Vec<Option<T>> {
+    let mut out = Vec::new();
+    let mut pending = false;
+    for id in zone {
+        if is_separator(id) {
+            pending = !out.is_empty();
+        } else if let Some(widget) = show(id) {
+            if std::mem::take(&mut pending) {
+                out.push(None);
+            }
+            out.push(Some(widget));
+        }
+    }
+    out
 }
 
 /// The three groups of the title bar, as the Customize Main Toolbar dialog lists them.
@@ -110,7 +136,7 @@ pub fn remove_entry(l: &MainToolbarSettings, at: (usize, usize)) -> MainToolbarS
         return out;
     }
     let id = zone_mut(&mut out, at.0).remove(at.1);
-    if !id.starts_with(ACTION) && !out.hidden.contains(&id) {
+    if !id.starts_with(ACTION) && !is_separator(&id) && !out.hidden.contains(&id) {
         out.hidden.push(id);
     }
     out
@@ -135,6 +161,9 @@ pub fn addable(l: &MainToolbarSettings) -> Vec<&'static str> {
 }
 
 pub fn label(id: &str) -> &'static str {
+    if is_separator(id) {
+        return "Separator";
+    }
     WIDGETS.iter().find(|w| w.0 == id).map_or("", |w| w.1)
 }
 
@@ -167,7 +196,27 @@ mod tests {
     fn unknown_ids_are_ignored() {
         assert_eq!(toggle(None, "nope"), layout(None));
         let saved = MainToolbarSettings { left: ids(&["nope", PROJECT]), ..Default::default() };
-        assert_eq!(known(&layout(Some(&saved)).left).collect::<Vec<_>>(), [PROJECT, VCS]);
+        let show = |id: &str| WIDGETS.iter().find(|w| w.0 == id).map(|w| w.0);
+        assert_eq!(drawn(&layout(Some(&saved)).left, show), [Some(PROJECT), Some(VCS)]);
+    }
+
+    #[test]
+    fn separators_have_ids_of_their_own_and_leave_no_trace_when_removed() {
+        let one = add_separator(&layout(None), 0, Some(0));
+        let two = add_separator(&one, 2, None);
+        assert_eq!(two.left, ids(&[PROJECT, "separator:1", VCS]));
+        assert_eq!(two.right, ids(&[BUILD, RUN, SEARCH, "separator:2"]));
+        assert_eq!(layout(Some(&two)), two, "a saved separator is kept");
+        let off = remove_entry(&two, (0, 1));
+        assert!(off.hidden.is_empty());
+        assert_eq!(add_separator(&off, 0, None).left, ids(&[PROJECT, VCS, "separator:1"]));
+    }
+
+    #[test]
+    fn a_separator_that_separates_nothing_is_not_drawn() {
+        let zone = ids(&["separator:1", "a", "separator:2", "gone", "separator:3", "b", "separator:4"]);
+        let show = |id: &str| (id != "gone").then(|| id.to_owned());
+        assert_eq!(drawn(&zone, show), [Some("a".to_owned()), None, Some("b".to_owned())]);
     }
 
     #[test]

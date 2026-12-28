@@ -106,3 +106,17 @@ fn the_keyboard_selects_moves_removes_and_adds_entries(cx: &mut TestAppContext) 
     rig.cx.simulate_keystrokes("cmd-n enter");
     assert_eq!(left(&rig).len(), 2);
 }
+
+#[gpui_kit::test]
+fn a_separator_is_a_line_between_two_entries(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    assert!(rig.cx.debug_bounds("title-separator").is_none());
+    open_dialog(&mut rig);
+    click(&mut rig, "toolbar-entry-2-1");
+    click(&mut rig, "toolbar-separator");
+    click(&mut rig, "toolbar-ok");
+    assert_eq!(right_zone(&mut rig), [toolbar::BUILD, toolbar::RUN, "separator:1", toolbar::SEARCH]);
+    let line = rig.cx.debug_bounds("title-separator").expect("the line");
+    let build = rig.cx.debug_bounds("title-build").expect("Build Project");
+    assert!(line.left() > build.right() && line.right() < rig.cx.debug_bounds("title-gear").unwrap().left());
+}

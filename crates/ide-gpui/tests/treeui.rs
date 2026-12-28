@@ -217,6 +217,18 @@ fn the_context_menu_and_the_new_popup_work(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn show_context_menu_opens_the_menu_of_the_selected_row(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.click("tree-row-2");
+    rig.focus_tree();
+    rig.cx.dispatch_action(ide_gpui::actions::ShowContextMenu);
+    rig.cx.run_until_parked();
+    assert_eq!(rig.selection(), ["b.txt"]);
+    rig.click("tree-menu-10");
+    assert_eq!(rig.prompt().as_deref(), Some("Delete b.txt?"));
+}
+
+#[gpui_kit::test]
 fn an_item_of_a_submenu_runs_and_a_click_outside_closes_the_menu(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let file = rig.project.join("a.txt");

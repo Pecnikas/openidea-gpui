@@ -234,3 +234,48 @@ fn the_editing_and_font_size_ids_of_idea_name_actions_of_the_keymap() {
         assert!(actions.iter().any(|a| Some(a.id) == id), "Editor{idea}: {id:?}");
     }
 }
+
+#[gpui_kit::test]
+fn an_abbreviation_finds_its_action_first_in_search_everywhere(cx: &mut TestAppContext) {
+    use ide_gpui::everywhere::{Sec, Tab};
+    let (mut rig, draft, _) = setup(cx);
+    let d = draft.clone();
+    let (window, view) = rig.cx.update(|_, cx| {
+        gpui_kit::open_window(gpui_kit::WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| KeymapView::new(d, window, cx))
+        })
+        .unwrap()
+    });
+    {
+        let mut page = gpui_kit::VisualTestContext::from_window(window, &rig.cx);
+        view.update_in(&mut page, |v, window, cx| v.abbreviate("navigate.gotoLine", window, cx));
+        page.run_until_parked();
+        page.simulate_input("zq");
+        page.simulate_keystrokes("enter");
+        page.run_until_parked();
+        assert!(page.debug_bounds("keymap-code-navigate.gotoLine-0").is_some(), "the row shows it");
+    }
+    apply(&mut rig, &draft);
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(text.contains("\"navigate.gotoLine\" = [\"zq\"]"), "{text}");
+
+    let first = |rig: &mut common::Rig, query: &str| {
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.search_everywhere(Tab::Actions, window, cx)));
+        rig.cx.run_until_parked();
+        rig.cx.simulate_input(query);
+        rig.cx.run_until_parked();
+        let found = rig.ws.read_with(&rig.cx, |w, cx| {
+            let e = w.everywhere().read(cx);
+            e.entries(Sec::Actions).first().map(|e| (e.action, e.detail.clone()))
+        });
+        rig.cx.simulate_keystrokes("escape");
+        found
+    };
+    let own = (Some(GoToLine.name()), "zq".to_owned());
+    assert_eq!(first(&mut rig, "zq"), Some(own.clone()));
+    assert_ne!(first(&mut rig, "ZQ"), Some(own.clone()), "the case counts");
+
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.remove_abbreviation("navigate.gotoLine", "zq", cx)));
+    apply(&mut rig, &draft);
+    assert_ne!(first(&mut rig, "zq"), Some(own));
+}

@@ -42,6 +42,7 @@ pub mod replace;
 #[doc(hidden)]
 pub mod script;
 pub mod settings;
+pub mod subtrees;
 pub mod task;
 pub mod text;
 pub mod tool_path;
@@ -56,5 +57,6 @@ pub use event::{EventSink, IdeEvent, NullSink, SharedSink};
 pub use ids::*;
 pub use ipc_bytes::IpcBytes;
 pub use ipc_path::IpcPath;
+pub use subtrees::Subtrees;
 pub use text::*;
 pub use tokio_util::sync::CancellationToken;

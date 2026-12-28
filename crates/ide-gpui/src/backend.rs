@@ -327,6 +327,7 @@ impl Backend {
     }
 
     pub fn init(cx: &mut App, dirs: Dirs) -> IdeResult<()> {
+        crate::typedlayout::init(cx);
         let runtime = Arc::new(
             tokio::runtime::Builder::new_multi_thread()
                 .worker_threads(4)

@@ -35,7 +35,7 @@ fn a_missing_server_offers_its_install_and_a_missing_jdk_offers_the_download(cx:
     let listed = Rc::new(RefCell::new(None));
     let sink = listed.clone();
     rig.cx.update(|_, cx| {
-        let task = backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w).await });
+        let task = backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, None).await });
         cx.spawn(async move |_| *sink.borrow_mut() = Some(task.await)).detach();
     });
     rig.until("the tool list", |_| listed.borrow().is_some());

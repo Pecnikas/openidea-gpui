@@ -237,3 +237,38 @@ fn the_limits_of_a_dev_container_change_and_come_back_with_it(cx: &mut TestAppCo
     click(&mut rig, "limits-cancel".into());
     closed(&mut rig);
 }
+
+/// Needs no Docker: the log is given to the panel.
+#[gpui_kit::test]
+fn find_in_log_counts_steps_and_gives_the_keyboard_back(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Services, window, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.services_panel());
+    let line = |text: &str| ide_docker::DockerLogLine { stderr: false, text: text.into() };
+    panel.update(&mut rig.cx, |p, cx| {
+        p.selected = Some(ide_gpui::services::Node::Container("c".into()));
+        p.log = Some(("c".into(), vec![line("start"), line("Error: one"), line("an error, an error")]));
+        cx.notify();
+    });
+    click(&mut rig, "svc-log-search".into());
+    rig.cx.simulate_input("error");
+    let status = |rig: &common::Rig| panel.read_with(&rig.cx, |p, _| p.log_find_status());
+    assert_eq!(status(&rig).as_deref(), Some("1/3"));
+    assert!(!panel.read_with(&rig.cx, |p, _| p.follow_end), "the log stays at the match");
+    rig.cx.simulate_keystrokes("enter enter");
+    assert_eq!(status(&rig).as_deref(), Some("3/3"));
+    rig.cx.simulate_keystrokes("shift-enter");
+    assert_eq!(status(&rig).as_deref(), Some("2/3"));
+    click(&mut rig, "svc-log-case".into());
+    assert_eq!(status(&rig).as_deref(), Some("1/2"));
+
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(status(&rig), None);
+    assert!(rig.cx.debug_bounds("svc-log-find").is_none());
+    rig.cx.simulate_keystrokes("cmd-f");
+    rig.cx.run_until_parked();
+    assert_eq!(status(&rig).as_deref(), Some("1/2"), "the log had the keyboard; the query and the option stay");
+}

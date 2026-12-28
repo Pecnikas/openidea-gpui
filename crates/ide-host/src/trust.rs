@@ -103,13 +103,26 @@ impl TrustStore {
         res
     }
 
+    /// Whether the project at `path` is trusted: by its own decision, else by the nearest folder
+    /// around it that is a trusted location or a restricted project.
     pub fn trusted(&self, path: &Path) -> IdeResult<bool> {
         let root = project_folder(path)?;
         let decisions = self.decisions()?;
-        Ok(!decisions.restricted.contains(&root)
-            && (decisions.projects.contains(&root)
-                || decisions.locations.iter().any(|p| root.starts_with(p))
-                || self.inherited.lock().contains(&root)))
+        if decisions.restricted.contains(&root) {
+            return Ok(false);
+        }
+        if decisions.projects.contains(&root) || self.inherited.lock().contains(&root) {
+            return Ok(true);
+        }
+        for folder in root.ancestors() {
+            if decisions.restricted.iter().any(|p| p == folder) {
+                return Ok(false);
+            }
+            if decisions.locations.iter().any(|p| p == folder) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Nearest trusted root enclosing `path` (`projects`, `inherited`, then `locations`),
@@ -134,20 +147,29 @@ impl TrustStore {
         Ok(None)
     }
 
+    /// Whether the window of `root` may run things, which decides for all of its projects. A project
+    /// attached to another one has to be trusted itself. Trusting a workspace folder covers the
+    /// projects in it, except one the user put in Restricted Mode.
     pub fn window_trusted(&self, root: &Path) -> IdeResult<bool> {
+        Ok(self.restricting_project(root)?.is_none())
+    }
+
+    /// The project that keeps the window of `root` restricted (see [`Self::window_trusted`]): `root` itself before
+    /// the projects of its workspace.
+    pub fn restricting_project(&self, root: &Path) -> IdeResult<Option<PathBuf>> {
         if !self.trusted(root)? {
-            return Ok(false);
+            return Ok(Some(root.to_path_buf()));
         }
-        if let Some(workspace) = ide_workspace::workspace::Workspace::load(root)?
-            && !workspace.is_container(root)
-        {
+        if let Some(workspace) = ide_workspace::workspace::Workspace::load(root)? {
+            let container = workspace.is_container(root);
             for member in workspace.projects.iter().filter(|p| *p != root && p.exists()) {
-                if !self.trusted(member)? {
-                    return Ok(false);
+                let status = self.status(member)?;
+                if !status.trusted && (!container || status.decided) {
+                    return Ok(Some(member.clone()));
                 }
             }
         }
-        Ok(true)
+        Ok(None)
     }
 
     /// Trusts `path` for this process without recording a decision (see [`TRUSTED_ROOT_ENV`]).
@@ -331,8 +353,8 @@ impl crate::Host {
             let trusted = self.trust.window_trusted(&project.root).unwrap_or(false);
             let roots = project.content_roots();
             let previous = project.trusted.swap(trusted, std::sync::atomic::Ordering::AcqRel);
-            // Notify workspace windows when an attached-only member's trust changes, even if the
-            // container window's own `window_trusted` boolean did not flip.
+            // Notify workspace windows when a member's trust changes, even if the window's own
+            // `window_trusted` boolean did not flip.
             let mut member_trust_changed = false;
             if let Ok(Some(workspace)) = Self::in_place(|| ide_workspace::workspace::Workspace::load(&project.root)) {
                 let mut known = project.member_trust.write();
@@ -523,5 +545,23 @@ mod tests {
         assert_eq!(store.remote_decision(r#"[{"kind":"ssh","config":"box"},"/srv/other"]"#).unwrap(), None);
         store.decide_remote(here, false).unwrap();
         assert_eq!(load().remote_decision(here).unwrap(), Some(false));
+    }
+
+    #[test]
+    fn a_folder_inside_a_restricted_project_is_not_covered_by_a_location_around_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(tmp.path()).unwrap();
+        let store = super::TrustStore::load(&base.join("config"), &base.join("data"));
+        let (work, app) = (base.join("work"), base.join("work/app"));
+        let api = app.join("services/api");
+        std::fs::create_dir_all(&api).unwrap();
+        store.decide(&work.join("app"), true, true).unwrap();
+        assert!(store.trusted(&api).unwrap());
+        store.decide(&app, false, false).unwrap();
+        let status = store.status(&api).unwrap();
+        assert!(!status.trusted && !status.decided, "asks for a decision of its own");
+        store.decide(&api, true, false).unwrap();
+        assert!(store.trusted(&api).unwrap());
+        assert!(!store.trusted(&app).unwrap());
     }
 }

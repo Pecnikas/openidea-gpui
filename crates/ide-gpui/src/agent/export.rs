@@ -337,7 +337,8 @@ impl AgentPanel {
                 cx.spawn(async move |this, cx| {
                     let Ok(Ok(Some(path))) = asked.await else { return };
                     let target = path.clone();
-                    let written = cx.background_spawn(async move { std::fs::write(target, text) }).await;
+                    let written =
+                        cx.background_spawn(async move { ide_vfs::replace_file_bytes(&target, text.as_bytes()) }).await;
                     this.update(cx, |this, cx| {
                         let (level, text) = match written {
                             Ok(()) => {
@@ -345,7 +346,7 @@ impl AgentPanel {
                                 (Level::Info, crate::locale::message("Conversation exported to {path}", "path", &path))
                             }
                             Err(e) => {
-                                let e = e.to_string();
+                                let e = e.message;
                                 (Level::Error, crate::locale::message("Cannot export the conversation: {e}", "e", &e))
                             }
                         };

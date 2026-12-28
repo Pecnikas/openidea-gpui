@@ -376,7 +376,9 @@ impl Render for DraggedTab {
 /// A setting the listed configurations are resolved with; `settings.toml` is the file edited by hand.
 fn toolchain_setting(key: &str) -> bool {
     let under = |root: &str| key == root || key.strip_prefix(root).is_some_and(|rest| rest.starts_with('.'));
-    key.is_empty() || key == "settings.toml" || ["languages", "cmake", "toolchains"].into_iter().any(under)
+    key.is_empty()
+        || key == "settings.toml"
+        || ["languages", "cmake", "toolchains", "projectStructure.linkedProjects"].into_iter().any(under)
 }
 
 impl Run {

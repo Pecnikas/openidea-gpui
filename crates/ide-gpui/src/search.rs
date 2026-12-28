@@ -1,12 +1,13 @@
 //! Find and replace in files; also lists the references the editor asks for.
 
 use crate::backend::Backend;
+use crate::findpreview::{FindPreview, Place};
 use crate::lsp::{self, Intel, IntelEvent};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Rope, RopeExt as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,7 +31,7 @@ pub struct Hit {
     /// UTF-16 column ranges in `text`.
     pub ranges: Vec<(u32, u32)>,
     pub offset: u32,
-    /// Where each match starts in the file now, once the file was edited after the search.
+    /// Where each match starts in the file now, once an edit made `ranges` of `text` no longer say it.
     moved: Option<Vec<Pos>>,
     pub access: Option<ReferenceAccess>,
     /// Checksum of what the last match has after `text`; the replace compares it with the file.
@@ -44,9 +45,10 @@ impl Hit {
         self.moved.clone().unwrap_or_else(found)
     }
 
-    fn follow(&mut self, change: &Change) {
-        let now: Vec<Pos> = self.starts().into_iter().map(|at| change.follow(at)).collect();
-        if now != self.starts() {
+    /// Keeps the match on its code, and its row on the text of the line as long as the match is still there.
+    fn follow(&mut self, by: &TextMove) {
+        let now: Vec<Pos> = self.starts().into_iter().map(|at| by.follow(at)).collect();
+        if !by.apply(self) || self.moved.is_some() {
             self.line = now.first().map_or(self.line, |at| at.line);
             self.moved = Some(now);
         }
@@ -89,6 +91,91 @@ impl<'a> Change<'a> {
             Self::Rows(rows) => Pos::new(rows.get(at.line as usize).copied().flatten().unwrap_or(at.line), at.col),
         }
     }
+}
+
+/// How the text of an open file changed.
+#[derive(Clone, Debug)]
+pub enum TextMove {
+    /// `edit` in the coordinates of the old text, and the lines of the new one it starts and ends on.
+    Edit { edit: TextEdit, first: String, last: String },
+    /// Another text in place of the old one: where each old line is now.
+    Lines(std::rc::Rc<Vec<Option<u32>>>),
+}
+
+impl TextMove {
+    /// `removed` was replaced with `after[start..end]` (bytes).
+    pub fn edit(after: &Rope, start: usize, removed: &str, end: usize) -> Self {
+        let utf16 = |text: &str| text.encode_utf16().count() as u32;
+        let (from, to) = (after.offset_to_point(start), after.offset_to_point(end));
+        let col = utf16(&after.slice(after.line_start_offset(from.row)..start).to_string());
+        let at = Pos::new(from.row as u32, col);
+        let lines = removed.matches('\n').count() as u32;
+        let last = utf16(removed.rsplit('\n').next().unwrap_or_default());
+        let old_end = Pos::new(at.line + lines, if lines == 0 { col + last } else { last });
+        let new_text = after.slice(start..end).to_string();
+        let line = |row| after.slice_line(row).to_string().trim_end_matches(['\r', '\n']).to_owned();
+        Self::Edit {
+            edit: TextEdit { range: ide_core::Range::new(at, old_end), new_text },
+            first: line(from.row),
+            last: line(to.row),
+        }
+    }
+
+    pub fn replaced(old: &str, new: &str) -> Self {
+        Self::Lines(crate::breakpoints::carried_rows(old, new).into())
+    }
+
+    /// Where `at` is now, see [`Change::follow`].
+    fn follow(&self, at: Pos) -> Pos {
+        match self {
+            Self::Edit { edit, .. } => Change::Edit(edit).follow(at),
+            Self::Lines(rows) => Pos::new(rows.get(at.line as usize).copied().flatten().unwrap_or(at.line), at.col),
+        }
+    }
+
+    /// Moves `hit` with its code. One inside the replaced text keeps what was found: a replace leaves it alone then.
+    /// Whether its ranges still say where the matches are.
+    fn apply(&self, hit: &mut Hit) -> bool {
+        let (edit, first, last) = match self {
+            Self::Lines(rows) => {
+                hit.line = rows.get(hit.line as usize).copied().flatten().unwrap_or(hit.line);
+                return true;
+            }
+            Self::Edit { edit, first, last } => (edit, first, last),
+        };
+        let (start, end) = (edit.range.start, edit.range.end);
+        if hit.line < start.line {
+            return true;
+        }
+        let added = edit.new_text.matches('\n').count() as u32;
+        if hit.line > end.line {
+            hit.line = hit.line + added - (end.line - start.line);
+            return true;
+        }
+        let at = |col| Pos::new(hit.line, hit.offset + col);
+        let after = |(a, _): (u32, u32)| at(a) >= end;
+        let before = |(_, b): (u32, u32)| at(b) <= start;
+        let cut = hit.offset > 0 || hit.rest.is_some() || hit.moved.is_some();
+        if cut || !hit.ranges.iter().all(|r| after(*r) || before(*r)) {
+            // Its line, as far as it is still there.
+            hit.line = start.line + if hit.line == end.line && end.line > start.line { added } else { 0 };
+            return false;
+        }
+        // The line can have been split between two matches: the list keeps one row, at the first of them.
+        let one = std::slice::from_ref(edit);
+        let starts = hit.ranges.iter().map(|&(a, b)| (moved_pos(at(a), one), b - a));
+        let placed: Vec<_> = starts.filter_map(|(at, len)| Some((at?, len))).collect();
+        let Some(&(place, _)) = placed.first() else { return true };
+        hit.line = place.line;
+        hit.ranges = placed.iter().filter(|(p, _)| p.line == place.line).map(|(p, l)| (p.col, p.col + l)).collect();
+        hit.text = if place.line == start.line { first.clone() } else { last.clone() };
+        true
+    }
+}
+
+/// Where `pos` of a text is after `edits` of it; `None` inside replaced text. See [`moved`].
+fn moved_pos(pos: Pos, edits: &[TextEdit]) -> Option<Pos> {
+    moved(&HashSet::from([pos]), edits).into_iter().next()
 }
 
 /// Where `positions` of a text are after `edits` of it (disjoint, in document order, in the original coordinates).
@@ -355,6 +442,8 @@ pub struct SearchPanel {
     active: Option<PathBuf>,
     open_files: Vec<PathBuf>,
     preview: Option<Preview>,
+    /// The editor shown in place of the copy in `preview` as soon as it is ready.
+    editor_preview: Option<Entity<FindPreview>>,
     preview_task: Option<Task<()>>,
     /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
     functions: HashMap<PathBuf, Vec<FunctionExtent>>,
@@ -482,6 +571,7 @@ impl SearchPanel {
             active: None,
             open_files: Vec::new(),
             preview: None,
+            editor_preview: None,
             preview_task: None,
             functions: HashMap::new(),
             functions_asked: HashSet::new(),
@@ -498,26 +588,22 @@ impl SearchPanel {
         }
     }
 
-    /// Keeps the results in `path`, of every tab, on the code they were found at.
+    /// Keeps where the usages in `path` were asked for, of every tab, and its functions on their code; `follow_edit`
+    /// moves the results.
     fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> Change<'a>, cx: &mut Context<Self>) {
         let mut origins: Vec<&mut Pos> = Vec::new();
-        let mut groups: Vec<&mut Group> = Vec::new();
-        let kept = self.tabs.iter_mut().map(|t| (&mut t.results.origin, &mut t.results.groups));
-        for (origin, found) in kept.chain([(&mut self.origin, &mut self.groups)]) {
+        for origin in self.tabs.iter_mut().map(|t| &mut t.results.origin).chain([&mut self.origin]) {
             origins.extend(origin.as_mut().filter(|o| o.0 == path).map(|o| &mut o.1));
-            groups.extend(found.iter_mut().filter(|g| g.path == path));
         }
-        if origins.is_empty() && groups.is_empty() {
+        let functions = self.functions.get_mut(path);
+        if origins.is_empty() && functions.is_none() {
             return;
         }
         let change = change();
         for at in &mut origins {
             **at = change.follow(**at);
         }
-        for hit in groups.iter_mut().flat_map(|g| &mut g.hits) {
-            hit.follow(&change);
-        }
-        for f in self.functions.get_mut(path).into_iter().flatten() {
+        for f in functions.into_iter().flatten() {
             f.range = ide_core::Range::new(change.follow(f.range.start), change.follow(f.range.end));
         }
         cx.notify();
@@ -571,6 +657,12 @@ impl SearchPanel {
         cx.notify();
     }
 
+    /// Starts with `text` as the query.
+    pub fn seed(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |q, cx| q.set_value(text, window, cx));
+        self.changed(window, cx);
+    }
+
     pub fn set_popup(&mut self, popup: bool) {
         self.popup = popup;
     }
@@ -614,6 +706,34 @@ impl SearchPanel {
 
     pub fn preview_lines(&self) -> Vec<String> {
         self.preview.as_ref().map(|p| p.lines.clone()).unwrap_or_default()
+    }
+
+    /// The editors whose documents the preview shares.
+    pub fn set_editors(&mut self, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) {
+        let preview = cx.new(|_| FindPreview::new(editors));
+        cx.observe(&preview, |_, _, cx| cx.notify()).detach();
+        self.editor_preview = Some(preview);
+    }
+
+    pub fn editor_preview(&self) -> Option<&Entity<FindPreview>> {
+        self.editor_preview.as_ref()
+    }
+
+    /// The selected match, for the editor of the preview.
+    fn preview_place(&self) -> Option<Place> {
+        let Some(Row::Hit(g, h)) = self.rows.get(self.selected).copied() else { return None };
+        let (group, hit) = (&self.groups[g], &self.groups[g].hits[h]);
+        let ranges = hit.ranges.iter().map(|&(a, b)| (hit.offset + a, hit.offset + b)).collect();
+        Some(Place { path: group.path.clone(), line: hit.line, ranges })
+    }
+
+    /// Opens the source at the caret of the preview.
+    fn open_from_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.preview_place().map(|p| p.path) else { return };
+        let Some(view) = self.editor_preview.as_ref().and_then(|p| p.read(cx).view(&path).cloned()) else { return };
+        let [_, at] = view.read(cx).selection_ends(cx);
+        self.intel.update(cx, |i, cx| i.open(path, Some(at), cx));
+        cx.emit(PanelEvent::Opened);
     }
 
     /// The hits the usages window lists now, as (file, line).
@@ -882,6 +1002,14 @@ impl SearchPanel {
         self.running = false;
         self.reading_usages = false;
         self.usages_later = None;
+    }
+
+    /// The popup closed: nothing runs or stays open for it.
+    pub fn closed(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        if let Some(preview) = &self.editor_preview {
+            preview.update(cx, |p, cx| p.clear(cx));
+        }
     }
 
     /// Starts a search; one still running is cancelled first.
@@ -1221,6 +1349,31 @@ impl SearchPanel {
         }
     }
 
+    /// The text of `path` changed in an editor: its results stay on their code, in every tab.
+    pub fn follow_edit(&mut self, path: &Path, by: &TextMove, cx: &mut Context<Self>) {
+        let mut followed = false;
+        for group in self.tabs.iter_mut().flat_map(|t| &mut t.results.groups).chain(&mut self.groups) {
+            if group.path == path {
+                group.hits.iter_mut().for_each(|hit| hit.follow(by));
+                followed = true;
+            }
+        }
+        if !followed {
+            return;
+        }
+        if let (Some(preview), Some(place)) = (&self.editor_preview, self.preview_place()) {
+            preview.update(cx, |p, _| p.moved(place));
+        }
+        if matches!(self.rows.get(self.selected), Some(Row::Hit(g, _)) if self.groups[*g].path == path) {
+            // The preview reads the host's text, which has the edit a moment later.
+            self.preview_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                this.update(cx, |this, cx| this.load_preview(cx)).ok();
+            }));
+        }
+        cx.notify();
+    }
+
     fn place(&self, g: usize, h: usize) -> (PathBuf, Pos) {
         let hit = &self.groups[g].hits[h];
         let at = hit.starts().first().copied().unwrap_or(Pos::new(hit.line, hit.offset));
@@ -1402,9 +1555,9 @@ impl SearchPanel {
         let asked = cx.prompt_for_new_path(&dir.unwrap_or_else(|_| std::env::temp_dir()), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let written = cx.background_spawn(async move { std::fs::write(path, text) }).await;
+            let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             if let Err(e) = written {
-                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.to_string());
+                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.message);
                 this.update(cx, |this, cx| this.overlay.update(cx, |o, cx| o.notify(Level::Error, text, cx))).ok();
             }
         })
@@ -1986,7 +2139,33 @@ impl SearchPanel {
         self.preview.as_ref().map(|p| p.styles.clone()).unwrap_or_default()
     }
 
-    fn preview_pane(&self, cx: &App) -> Option<Stateful<Div>> {
+    fn preview_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let pane = |cx: &App| {
+            div()
+                .id("search-preview")
+                .debug_selector(|| "search-preview".to_owned())
+                .h(px(160.))
+                .min_h(px(40.))
+                .flex_shrink(1.)
+                .border_t_1()
+                .border_color(cx.theme().border)
+        };
+        let place = self.preview_place();
+        if let Some(preview) = &self.editor_preview {
+            let view = preview.update(cx, |p, cx| {
+                let Some(place) = place else {
+                    p.clear(cx);
+                    return None;
+                };
+                let path = place.path.clone();
+                p.show(place, window, cx);
+                p.view(&path).cloned()
+            });
+            if let Some(view) = view {
+                let open = cx.listener(|this, _: &ResultOpen, _, cx| this.open_from_preview(cx));
+                return Some(pane(cx).overflow_hidden().on_action(open).child(view));
+            }
+        }
         let p = self.preview.as_ref()?;
         let theme = cx.theme();
         let lines = p.lines.iter().zip(&p.styles).enumerate().map(|(n, (text, styles))| {
@@ -2010,20 +2189,13 @@ impl SearchPanel {
                 )
         });
         Some(
-            div()
-                .id("search-preview")
-                .debug_selector(|| "search-preview".to_owned())
-                .h(px(160.))
-                .min_h(px(40.))
-                .flex_shrink(1.)
+            pane(cx)
                 .flex()
                 .flex_col()
                 .font_family(theme.mono_font_family.clone())
                 .overflow_x_hidden()
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll)
-                .border_t_1()
-                .border_color(theme.border)
                 .children(lines),
         )
     }
@@ -2067,7 +2239,7 @@ impl Render for SearchPanel {
             self.controls(cx).into_any_element()
         };
         let tabs = self.tab_strip(cx);
-        let preview = self.preview_pane(cx);
+        let preview = self.preview_pane(window, cx);
         let marking = self.replacing || !(self.popup || self.title.is_some());
         let popup = self.popup;
         let list = uniform_list(
@@ -2272,5 +2444,52 @@ mod tests {
         assert_eq!(name(9, 1), None);
         assert_eq!(name(11, 4), Some("one"));
         assert_eq!(name(11, 12), Some("two"));
+    }
+
+    #[test]
+    fn a_result_moves_with_the_edits_of_its_file() {
+        let found = || Hit {
+            line: 2,
+            text: "a é needle, needle".into(),
+            ranges: vec![(4, 10), (12, 18)],
+            offset: 0,
+            moved: None,
+            access: None,
+            rest: None,
+        };
+        let old = "one\ntwo\na é needle, needle\nend\n";
+        let after = |from: &str, with: &str| {
+            let start = old.find(from).unwrap();
+            let new = Rope::from(old.replacen(from, with, 1).as_str());
+            let mut hit = found();
+            TextMove::edit(&new, start, from, start + with.len()).apply(&mut hit);
+            (hit.line, hit.text, hit.ranges)
+        };
+        let same = |line| (line, found().text, found().ranges);
+        assert_eq!(after("one\n", "one\nnew\nlines\n"), same(4), "lines added above");
+        assert_eq!(after("one\ntwo\n", ""), same(0), "lines removed above");
+        assert_eq!(after("end", "x\ny"), same(2), "an edit below");
+        assert_eq!(after("é", "éé"), (2, "a éé needle, needle".into(), vec![(5, 11), (13, 19)]), "typed before it");
+        assert_eq!(after("two\na", "b"), (1, "b é needle, needle".into(), vec![(4, 10), (12, 18)]), "lines joined");
+        assert_eq!(after("a é", "a\n é"), (3, " é needle, needle".into(), vec![(3, 9), (11, 17)]), "the line split");
+        assert_eq!(after("needle,", "pin,"), same(2), "a changed match keeps what was found");
+
+        let mut hit = found();
+        TextMove::replaced(old, &format!("head\n{old}")).apply(&mut hit);
+        assert_eq!(hit.line, 3, "a reload moves it line by line");
+
+        // Once a match changed, its row keeps what was found, and the place goes on following the code.
+        let follow = |hit: &mut Hit, old: &str, from: &str, with: &str| {
+            let start = old.find(from).unwrap();
+            let new = old.replacen(from, with, 1);
+            hit.follow(&TextMove::edit(&Rope::from(new.as_str()), start, from, start + with.len()));
+            new
+        };
+        let mut hit = found();
+        let new = follow(&mut hit, old, "needle,", "pin,");
+        let new = follow(&mut hit, &new, "a é", "é");
+        follow(&mut hit, &new, "one", "zero\none");
+        assert_eq!((hit.line, hit.text.as_str()), (3, "a é needle, needle"));
+        assert_eq!(hit.starts(), [Pos::new(3, 2), Pos::new(3, 7)]);
     }
 }

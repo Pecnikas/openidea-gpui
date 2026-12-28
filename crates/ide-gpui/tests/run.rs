@@ -2385,3 +2385,51 @@ fn the_console_menu_compares_the_output_with_the_clipboard(cx: &mut TestAppConte
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| !v.read(cx).text().contains("two")))
     });
 }
+
+#[gpui_kit::test]
+fn a_project_detection_does_not_reach_is_loaded_or_skipped_from_its_build_file(cx: &mut TestAppContext) {
+    let package = br#"{"scripts":{"start":"ng serve"}}"#;
+    let (web, deep) = ("src/main/resources/webapp/package.json", "a/b/c/d/tool/package.json");
+    let mut rig = common::rig_with(cx, &[("package.json", package), (web, package), (deep, package)]);
+    rig.trust();
+    let open = |rig: &mut common::Rig, name: &str| {
+        let file = rig.project().join(name);
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+        let ws = rig.ws.clone();
+        let mut view = None;
+        rig.until("the editor", |cx| {
+            view = ws.read_with(cx, |w, cx| w.active_editor(cx)).filter(|v| v.read_with(cx, |v, _| v.path == file));
+            view.is_some()
+        });
+        view.unwrap()
+    };
+    let offered = |v: &Entity<ide_gpui::editor::DocView>, cx: &mut gpui_kit::VisualTestContext| {
+        v.read_with(cx, |v, cx| v.unlinked.as_ref().unwrap().read(cx).offered().map(str::to_owned))
+    };
+    let click = |rig: &mut common::Rig, name: &'static str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let at = rig.cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+        rig.cx.simulate_click(at, gpui_kit::Modifiers::none());
+    };
+
+    let view = open(&mut rig, web);
+    rig.until("the offer", |cx| offered(&view, cx).as_deref() == Some("src/main/resources/webapp"));
+    click(&mut rig, "unlinked-load");
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.until_clocked("its script among the configurations", |cx| {
+        run.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == "npm:src/main/resources/webapp:start"))
+    });
+    assert_eq!(offered(&view, &mut rig.cx), None);
+
+    let view = open(&mut rig, deep);
+    rig.until("the offer", |cx| offered(&view, cx).is_some());
+    click(&mut rig, "unlinked-skip");
+    rig.cx.run_until_parked();
+    assert_eq!(offered(&view, &mut rig.cx), None);
+    assert!(rig.cx.debug_bounds("unlinked-banner").is_none());
+
+    let view = open(&mut rig, "package.json");
+    rig.settle(std::time::Duration::from_millis(300));
+    assert_eq!(offered(&view, &mut rig.cx), None, "loaded already");
+}

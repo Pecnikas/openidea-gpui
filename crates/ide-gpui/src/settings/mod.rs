@@ -13,7 +13,7 @@ pub mod pages;
 pub mod rows;
 pub mod spec;
 
-pub use dialog::{SettingsView, current as dialog_view};
+pub use dialog::{SettingsView, buttons_top, current as dialog_view};
 pub use spec::{Opt, PageScope, PageSpec, Section, groups};
 
 use crate::backend::Backend;

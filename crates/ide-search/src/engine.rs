@@ -6,20 +6,35 @@ use crate::mask::FileMask;
 use crate::pattern::ScopePattern;
 use crate::query::{Compiled, line_terminator};
 use crate::{
-    FileMatches, LineMatch, LiteralRange, Literals, PathFilter, SearchContext, SearchScope, SearchSummary, TextSource,
+    FileMatches, LineMatch, LiteralRange, Literals, PathFilter, SearchContext, SearchPriority, SearchScope,
+    SearchSummary, TextSource,
 };
 use grep_regex::RegexMatcher;
 use grep_searcher::{BinaryDetection, Searcher, SearcherBuilder, Sink, SinkMatch};
 use ide_core::{CancellationToken, IdeError, IdeResult};
+use ide_vfs::{Folder, WalkRules};
 use ignore::{WalkBuilder, WalkState};
+use std::borrow::Cow;
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::io::{self, Read};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 pub(crate) const DEFAULT_MAX_MATCHES: u32 = 10_000;
+/// Default worker thread count when `available_parallelism` is unavailable.
+const DEFAULT_THREADS: usize = 4;
+/// Upper bound on concurrent search worker threads.
+const MAX_THREADS: usize = 12;
+/// Maximum cumulative relative-path bytes buffered in the deferred non-priority wave before
+/// switching to a bounded-memory second walk for non-priority files.
+const MAX_DEFERRED_BYTES: usize = 32 * 1024 * 1024;
+/// Stack buffer limit for ASCII lowercasing of relative paths in [`VisitedSet`].
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+const MAX_STACK_REL_LEN: usize = 256;
 /// How many matched lines a sink handles between cancellation-token checks
 /// (reads from disk check on every buffer refill).
 const CANCEL_CHECK_LINES: u32 = 256;
@@ -47,6 +62,7 @@ pub(crate) struct Request<'a> {
     /// Files longer than this are not searched.
     pub max_file_bytes: Option<u64>,
     pub text: TextSource<'a>,
+    pub priority: Option<SearchPriority<'a>>,
     pub cancel: &'a CancellationToken,
     pub on_file: &'a (dyn Fn(FileMatches) + Sync),
 }
@@ -118,6 +134,7 @@ struct Ctx<'a> {
     context: SearchContext,
     literals: Option<Literals<'a>>,
     max_file_bytes: Option<u64>,
+    skip_known_binary: bool,
     text: TextSource<'a>,
     on_file: &'a (dyn Fn(FileMatches) + Sync),
     ctl: Control<'a>,
@@ -126,6 +143,7 @@ struct Ctx<'a> {
 pub(crate) fn run(req: Request<'_>) -> IdeResult<SearchSummary> {
     let started = Instant::now();
     let roots = roots(req.root, req.scope)?;
+    let skip_known_binary = !matches!(req.scope, SearchScope::Files { .. }) && !req.mask.has_include();
     let ctx = Ctx {
         root: req.root,
         mask: &req.mask,
@@ -134,6 +152,7 @@ pub(crate) fn run(req: Request<'_>) -> IdeResult<SearchSummary> {
         context: req.context,
         literals: if req.context == SearchContext::Any { None } else { req.literals },
         max_file_bytes: req.max_file_bytes,
+        skip_known_binary,
         text: req.text,
         on_file: req.on_file,
         ctl: Control {
@@ -163,24 +182,190 @@ pub(crate) fn run(req: Request<'_>) -> IdeResult<SearchSummary> {
 
     if !ctx.ctl.should_stop() {
         let read_parent_ignore_files = reads_parent_ignore_files(req.scope, &on_disk);
-        walk_files(
-            &on_disk,
-            req.ignore_rules,
-            read_parent_ignore_files,
-            &|path| ctx.mask.has_directory_exclusions() && ctx.mask.excludes_dir(&rel_path(ctx.root, path)),
-            || {
+        let priority = (!matches!(req.scope, SearchScope::Files { .. })).then_some(req.priority).flatten();
+        let mut visited = VisitedSet::new(ctx.root);
+        let scope_root = on_disk.first().filter(|r| r.file_name() != Some(OsStr::new(".git")));
+        let searches_folder = req.ignore_rules && !matches!(req.scope, SearchScope::Files { .. });
+        let rules = scope_root.filter(|_| searches_folder).map(|start| {
+            let project = priority.as_ref().and_then(|p| p.project_root).unwrap_or(req.root);
+            let nested_roots = priority.as_ref().map_or(&[][..], |p| p.nested_roots);
+            walk_rules(project, start, read_parent_ignore_files, nested_roots)
+        });
+
+        // Wave 0: open editor buffers within the scope (already in memory).
+        if let Some(priority) = &priority
+            && !priority.open_files.is_empty()
+            && let Some(scope_root) = scope_root
+        {
+            let mut validator = DirValidator::new(scope_root, rules.clone());
+            let mut searcher = searcher_builder.build();
+            for path in priority.open_files {
+                if ctx.ctl.should_stop() {
+                    break;
+                }
+                let Some(rel_to_scope) = safe_rel_to_scope(scope_root, path) else { continue };
+                if ide_vfs::is_archive_file(path) {
+                    continue;
+                }
+                let normalized = if path.starts_with(scope_root) {
+                    Cow::Borrowed(path.as_path())
+                } else {
+                    Cow::Owned(scope_root.join(&rel_to_scope))
+                };
+                if ctx.skip_known_binary
+                    && crate::binary::is_known_binary_file(&normalized)
+                    && (ctx.text.overlay)(&normalized).is_none()
+                {
+                    continue;
+                }
+                let rel = rel_path(ctx.root, &normalized);
+                if !ctx.accepts(&rel, &normalized) || visited.contains_rel(&rel) {
+                    continue;
+                }
+                let parent_rel = rel_to_scope.parent().unwrap_or_else(|| Path::new(""));
+                if !validator.dir_allowed(parent_rel) {
+                    continue;
+                }
+                // Only prioritize real non-symlink files on disk, matching `walk_files`.
+                if !std::fs::symlink_metadata(&normalized).is_ok_and(|m| m.file_type().is_file()) {
+                    continue;
+                }
+                visited.insert_rel(&rel);
+                ctx.search_accepted_file(&normalized, rel, matcher, &mut searcher);
+            }
+        }
+
+        // Wave 1: pre-discovered priority files (e.g. source code from the project index),
+        // searched in parallel without waiting for a full directory walk. Ancestor symlink/ignore
+        // checks and leaf regular-file checks run inside the parallel workers so Wave 1 streams
+        // immediately without serial disk I/O upfront.
+        if !ctx.ctl.should_stop()
+            && !ctx.mask.has_include()
+            && let Some(priority) = &priority
+            && !priority.indexed_priority_files.is_empty()
+            && let Some(scope_root) = scope_root
+        {
+            let mut wave1: Vec<(Cow<'_, Path>, PathBuf, String)> =
+                Vec::with_capacity(priority.indexed_priority_files.len());
+            for path in priority.indexed_priority_files {
+                if ctx.ctl.should_stop() {
+                    break;
+                }
+                let Some(rel_to_scope) = safe_rel_to_scope(scope_root, path) else { continue };
+                if ide_vfs::is_archive_file(path) {
+                    continue;
+                }
+                let normalized = if path.starts_with(scope_root) {
+                    Cow::Borrowed(path.as_path())
+                } else {
+                    Cow::Owned(scope_root.join(&rel_to_scope))
+                };
+                if ctx.skip_known_binary
+                    && crate::binary::is_known_binary_file(&normalized)
+                    && (ctx.text.overlay)(&normalized).is_none()
+                {
+                    continue;
+                }
+                let rel = rel_path(ctx.root, &normalized);
+                if !ctx.accepts(&rel, &normalized) || visited.contains_rel(&rel) {
+                    continue;
+                }
+                visited.insert_rel(&rel);
+                wave1.push((normalized, rel_to_scope, rel));
+            }
+            search_wave1_parallel(&ctx, scope_root, rules.as_ref(), &wave1, matcher, &searcher_builder);
+        }
+
+        // Wave 2: full directory walk for everything not yet searched. When `defer_non_priority`
+        // is set (and no positive include mask is configured), search high-priority files
+        // immediately during the walk and defer others (up to `MAX_DEFERRED_BYTES`) to a final
+        // parallel pass so code still streams first. If the buffer cap is exceeded, fall back to
+        // a bounded-memory walk of non-priority files after the priority pass completes.
+        if !ctx.ctl.should_stop() {
+            let defer_non_priority =
+                priority.as_ref().and_then(|p| if !ctx.mask.has_include() { p.defer_non_priority } else { None });
+            let deferred = Mutex::new(Vec::<String>::new());
+            let deferred_bytes = AtomicUsize::new(0);
+            let deferred_overflowed = AtomicBool::new(false);
+            let visited = &visited;
+            let skip_dir = |path: &Path| {
+                ctx.ctl.should_stop()
+                    || ctx.mask.has_directory_exclusions() && ctx.mask.excludes_dir(&rel_path(ctx.root, path))
+            };
+            walk_files(&on_disk, req.ignore_rules, read_parent_ignore_files, rules.as_ref(), &skip_dir, || {
                 let mut searcher = searcher_builder.build();
                 let matcher = matcher.clone();
                 let ctx = &ctx;
+                let deferred_bytes = &deferred_bytes;
+                let deferred_overflowed = &deferred_overflowed;
+                let mut local_deferred =
+                    DeferGuard { local: Vec::new(), shared: &deferred, ctl: &ctx.ctl, overflowed: deferred_overflowed };
                 Box::new(move |path| {
                     if ctx.ctl.should_stop() {
                         return WalkState::Quit;
                     }
-                    ctx.search_file(path, &matcher, &mut searcher);
+                    if ctx.skip_known_binary && crate::binary::is_known_binary_file(path) {
+                        return WalkState::Continue;
+                    }
+                    let rel = rel_path(ctx.root, path);
+                    if !visited.is_empty() && visited.contains_rel(&rel) {
+                        return WalkState::Continue;
+                    }
+                    if !ctx.accepts(&rel, path) {
+                        return WalkState::Continue;
+                    }
+                    if let Some(is_priority) = defer_non_priority
+                        && !is_priority(path)
+                    {
+                        if !deferred_overflowed.load(Relaxed) {
+                            let bytes = rel.len();
+                            let prev = deferred_bytes.fetch_add(bytes, Relaxed);
+                            if prev.saturating_add(bytes) <= MAX_DEFERRED_BYTES {
+                                local_deferred.local.push(rel);
+                            } else {
+                                deferred_overflowed.store(true, Relaxed);
+                                local_deferred.local.clear();
+                            }
+                        }
+                        return WalkState::Continue;
+                    }
+                    ctx.search_accepted_file(path, rel, &matcher, &mut searcher);
                     if ctx.ctl.stopped() { WalkState::Quit } else { WalkState::Continue }
                 })
-            },
-        );
+            });
+            if let Some(is_priority) = defer_non_priority
+                && !ctx.ctl.should_stop()
+            {
+                if deferred_overflowed.load(Relaxed) {
+                    drop(deferred);
+                    // Bounded-memory pass for non-priority files: every `is_priority` file and
+                    // every `visited` file was already searched above.
+                    walk_files(&on_disk, req.ignore_rules, read_parent_ignore_files, rules.as_ref(), &skip_dir, || {
+                        let mut searcher = searcher_builder.build();
+                        let matcher = matcher.clone();
+                        let ctx = &ctx;
+                        Box::new(move |path| {
+                            if ctx.ctl.should_stop() {
+                                return WalkState::Quit;
+                            }
+                            if (ctx.skip_known_binary && crate::binary::is_known_binary_file(path)) || is_priority(path)
+                            {
+                                return WalkState::Continue;
+                            }
+                            let rel = rel_path(ctx.root, path);
+                            if (!visited.is_empty() && visited.contains_rel(&rel)) || !ctx.accepts(&rel, path) {
+                                return WalkState::Continue;
+                            }
+                            ctx.search_accepted_file(path, rel, &matcher, &mut searcher);
+                            if ctx.ctl.stopped() { WalkState::Quit } else { WalkState::Continue }
+                        })
+                    });
+                } else {
+                    let deferred = deferred.into_inner().unwrap_or_else(|e| e.into_inner());
+                    search_deferred_parallel(&ctx, &deferred, matcher, &searcher_builder);
+                }
+            }
+        }
     }
 
     let cancelled = ctx.ctl.cancelled.load(Relaxed) || req.cancel.is_cancelled();
@@ -253,6 +438,282 @@ fn ignored_by_ancestors(dir: &Path) -> bool {
         .any(|entry| entry.path() == dir)
 }
 
+/// Compares two path components, case-insensitively on Windows and macOS to match filesystem
+/// and [`FileMask`] semantics.
+fn components_eq(a: Component<'_>, b: Component<'_>) -> bool {
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    {
+        if let (Some(a), Some(b)) = (a.as_os_str().to_str(), b.as_os_str().to_str())
+            && (a.eq_ignore_ascii_case(b) || a.to_lowercase() == b.to_lowercase())
+        {
+            return true;
+        }
+    }
+    a == b
+}
+
+/// Strips `scope_root` from `path` and rejects `.git` (both as `scope_root` and as any descendant
+/// component), empty relative paths, and non-normal components (`..`, `.`, prefixes).
+fn safe_rel_to_scope(scope_root: &Path, path: &Path) -> Option<PathBuf> {
+    if scope_root.file_name() == Some(OsStr::new(".git")) {
+        return None;
+    }
+    let mut scope_comps = scope_root.components();
+    let mut path_comps = path.components();
+    for sc in &mut scope_comps {
+        let pc = path_comps.next()?;
+        if !components_eq(sc, pc) {
+            return None;
+        }
+    }
+    let mut rel = PathBuf::new();
+    for comp in path_comps {
+        match comp {
+            Component::Normal(name) if name != ".git" => rel.push(name),
+            _ => return None,
+        }
+    }
+    (!rel.as_os_str().is_empty()).then_some(rel)
+}
+
+/// Deduplicates files across search waves by `/`-separated project-relative path. An open document
+/// may be spelled in another case than the file on disk, so on Windows and macOS paths differing
+/// only in case are the same when they name one file: a case-sensitive folder (WSL, a
+/// case-sensitive volume) can hold both `Foo.c` and `foo.c`.
+struct VisitedSet<'a> {
+    root: &'a Path,
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    spellings: HashMap<String, Vec<String>>,
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    rels: HashSet<String>,
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+impl<'a> VisitedSet<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self { root, spellings: HashMap::new() }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.spellings.is_empty()
+    }
+
+    fn insert_rel(&mut self, rel: &str) {
+        self.spellings.entry(rel.to_lowercase()).or_default().push(rel.to_owned());
+    }
+
+    fn contains_rel(&self, rel: &str) -> bool {
+        if rel.len() <= MAX_STACK_REL_LEN && rel.is_ascii() {
+            let mut buf = [0u8; MAX_STACK_REL_LEN];
+            for (dst, &src) in buf.iter_mut().zip(rel.as_bytes()) {
+                *dst = src.to_ascii_lowercase();
+            }
+            let lower = std::str::from_utf8(&buf[..rel.len()]).unwrap_or_default();
+            return self.names_one_of(rel, self.spellings.get(lower));
+        }
+        self.names_one_of(rel, self.spellings.get(&rel.to_lowercase()))
+    }
+
+    fn names_one_of(&self, rel: &str, spellings: Option<&Vec<String>>) -> bool {
+        let Some(spellings) = spellings else { return false };
+        if spellings.iter().any(|s| s == rel) {
+            return true;
+        }
+        let real = |rel: &str| dunce::canonicalize(self.root.join(rel)).ok();
+        let file = real(rel);
+        file.is_some() && spellings.iter().any(|s| real(s) == file)
+    }
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+impl<'a> VisitedSet<'a> {
+    fn new(root: &'a Path) -> Self {
+        Self { root, rels: HashSet::new() }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.rels.is_empty()
+    }
+
+    fn insert_rel(&mut self, rel: &str) {
+        let _ = self.root;
+        self.rels.insert(rel.to_owned());
+    }
+
+    fn contains_rel(&self, rel: &str) -> bool {
+        self.rels.contains(rel)
+    }
+}
+
+/// The rules of a [`walk_files`] from `start`, a folder of `project`.
+pub(crate) fn walk_rules(
+    project: &Path,
+    start: &Path,
+    read_parent_ignore_files: bool,
+    nested_roots: &[PathBuf],
+) -> WalkRules {
+    if read_parent_ignore_files { WalkRules::new(project, start, nested_roots) } else { WalkRules::below(start) }
+}
+
+/// Validates ancestor directories of Wave 0 / Wave 1 paths against symlinked folders and ignore
+/// rules, reusing one [`WalkRules`] and caching each unique directory once.
+struct DirValidator<'a> {
+    scope_root: &'a Path,
+    rules: Option<WalkRules>,
+    /// Whether each consists of real folders only, and whether the walk lists it.
+    cache: HashMap<PathBuf, (bool, bool)>,
+}
+
+impl<'a> DirValidator<'a> {
+    fn new(scope_root: &'a Path, rules: Option<WalkRules>) -> Self {
+        Self { scope_root, rules, cache: HashMap::new() }
+    }
+
+    /// Whether `rel_dir` (relative to `scope_root`, normal components only) consists solely of
+    /// real non-symlink directories and is not left out by ignore files.
+    fn dir_allowed(&mut self, rel_dir: &Path) -> bool {
+        self.check(rel_dir).1
+    }
+
+    fn check(&mut self, rel_dir: &Path) -> (bool, bool) {
+        if rel_dir.as_os_str().is_empty() {
+            return (true, true);
+        }
+        if let Some(&known) = self.cache.get(rel_dir) {
+            return known;
+        }
+        let full = self.scope_root.join(rel_dir);
+        let is_real = rel_dir.parent().is_none_or(|p| self.check(p).0)
+            && std::fs::symlink_metadata(&full).is_ok_and(|m| m.file_type().is_dir());
+        let answer = (is_real, is_real && self.rules.as_mut().is_none_or(|rules| rules.shows(&full)));
+        self.cache.insert(rel_dir.to_path_buf(), answer);
+        answer
+    }
+}
+
+/// Flushes a walker thread's deferred relative paths into the shared list once the walk finishes.
+struct DeferGuard<'a> {
+    local: Vec<String>,
+    shared: &'a Mutex<Vec<String>>,
+    ctl: &'a Control<'a>,
+    overflowed: &'a AtomicBool,
+}
+
+impl Drop for DeferGuard<'_> {
+    fn drop(&mut self) {
+        if !self.local.is_empty() && !self.ctl.stopped() && !self.overflowed.load(Relaxed) {
+            self.shared.lock().unwrap_or_else(|e| e.into_inner()).append(&mut self.local);
+        }
+    }
+}
+
+/// Searches Wave 1 pre-discovered priority files in parallel, validating ancestor directories
+/// (symlinks & ignore rules) and leaf file types inside the worker threads.
+fn search_wave1_parallel(
+    ctx: &Ctx<'_>,
+    scope_root: &Path,
+    rules: Option<&WalkRules>,
+    items: &[(Cow<'_, Path>, PathBuf, String)],
+    matcher: &RegexMatcher,
+    searcher_builder: &SearcherBuilder,
+) {
+    if items.is_empty() || ctx.ctl.should_stop() {
+        return;
+    }
+    let threads =
+        std::thread::available_parallelism().map_or(DEFAULT_THREADS, |n| n.get()).min(MAX_THREADS).min(items.len());
+    let run_one = |validator: &mut DirValidator<'_>,
+                   path: &Path,
+                   rel_to_scope: &Path,
+                   rel: &str,
+                   matcher: &RegexMatcher,
+                   searcher: &mut Searcher| {
+        let parent_rel = rel_to_scope.parent().unwrap_or_else(|| Path::new(""));
+        if !validator.dir_allowed(parent_rel) {
+            return;
+        }
+        if !std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
+            return;
+        }
+        ctx.search_accepted_file(path, rel.to_owned(), matcher, searcher);
+    };
+    if threads <= 1 {
+        let mut validator = DirValidator::new(scope_root, rules.cloned());
+        let mut searcher = searcher_builder.build();
+        for (path, rel_to_scope, rel) in items {
+            if ctx.ctl.should_stop() {
+                break;
+            }
+            run_one(&mut validator, path, rel_to_scope, rel, matcher, &mut searcher);
+        }
+        return;
+    }
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let next = &next;
+            let worker_rules = rules.cloned();
+            s.spawn(move || {
+                let mut validator = DirValidator::new(scope_root, worker_rules);
+                let mut searcher = searcher_builder.build();
+                let matcher = matcher.clone();
+                loop {
+                    if ctx.ctl.should_stop() {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Relaxed);
+                    let Some((path, rel_to_scope, rel)) = items.get(i) else { break };
+                    run_one(&mut validator, path, rel_to_scope, rel, &matcher, &mut searcher);
+                }
+            });
+        }
+    });
+}
+
+/// Searches already-filtered deferred relative paths in parallel, stopping on cancel or match limit.
+fn search_deferred_parallel(
+    ctx: &Ctx<'_>,
+    rels: &[String],
+    matcher: &RegexMatcher,
+    searcher_builder: &SearcherBuilder,
+) {
+    if rels.is_empty() || ctx.ctl.should_stop() {
+        return;
+    }
+    let threads =
+        std::thread::available_parallelism().map_or(DEFAULT_THREADS, |n| n.get()).min(MAX_THREADS).min(rels.len());
+    if threads <= 1 {
+        let mut searcher = searcher_builder.build();
+        for rel in rels {
+            if ctx.ctl.should_stop() {
+                break;
+            }
+            let path = ctx.root.join(rel);
+            ctx.search_accepted_file(&path, rel.clone(), matcher, &mut searcher);
+        }
+        return;
+    }
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let next = &next;
+            s.spawn(move || {
+                let mut searcher = searcher_builder.build();
+                let matcher = matcher.clone();
+                loop {
+                    if ctx.ctl.should_stop() {
+                        break;
+                    }
+                    let i = next.fetch_add(1, Relaxed);
+                    let Some(rel) = rels.get(i) else { break };
+                    let path = ctx.root.join(rel);
+                    ctx.search_accepted_file(&path, rel.clone(), &matcher, &mut searcher);
+                }
+            });
+        }
+    });
+}
+
 /// A per-thread file visitor of [`walk_files`].
 pub(crate) type VisitFile<'s> = Box<dyn FnMut(&Path) -> WalkState + Send + 's>;
 
@@ -262,15 +723,19 @@ pub(crate) type VisitFile<'s> = Box<dyn FnMut(&Path) -> WalkState + Send + 's>;
 /// them, while ignored files elsewhere (`.env`) and hidden files and folders
 /// (`.github`, `.eslintrc`) are visited. `.git`, symlinks and archives (jar,
 /// zip: browsed, not searched) are never visited. Without `ignore_rules` the
-/// ignored directories are visited too.
+/// ignored directories are visited too. `rules` are those of the only root; where rules above the
+/// project matter, they decide instead of the walker, which can't tell a repository from a folder.
 pub(crate) fn walk_files<'s>(
     roots: &[PathBuf],
     ignore_rules: bool,
     read_parent_ignore_files: bool,
+    rules: Option<&WalkRules>,
     skip_dir: &'s (dyn Fn(&Path) -> bool + Sync),
     mut visitor: impl FnMut() -> VisitFile<'s> + Send,
 ) {
     let Some((first, rest)) = roots.split_first() else { return };
+    let rules = rules.filter(|rules| ignore_rules && rules.has_outer());
+    let ignore_rules = ignore_rules && rules.is_none();
     let mut walk = WalkBuilder::new(first);
     for path in rest {
         walk.add(path);
@@ -283,10 +748,11 @@ pub(crate) fn walk_files<'s>(
         .parents(ignore_rules && read_parent_ignore_files)
         .require_git(ide_core::ignored::inside_git_repo(first))
         .follow_links(false)
-        .threads(std::thread::available_parallelism().map_or(4, |n| n.get()).min(12))
+        .threads(std::thread::available_parallelism().map_or(DEFAULT_THREADS, |n| n.get()).min(MAX_THREADS))
         .filter_entry(|e| e.file_name() != ".git");
     walk.build_parallel().run(|| {
         let mut visit = visitor();
+        let mut rules = rules.cloned();
         Box::new(move |entry| {
             let entry = match entry {
                 Ok(entry) => entry,
@@ -299,6 +765,11 @@ pub(crate) fn walk_files<'s>(
             if file_type.is_dir() {
                 if skip_dir(entry.path()) {
                     return WalkState::Skip;
+                }
+                match rules.as_mut().map(|rules| rules.folder(entry.path())) {
+                    Some(Folder::Closed) => return WalkState::Skip,
+                    Some(Folder::Through) => return WalkState::Continue,
+                    Some(Folder::Shown(_)) | None => {}
                 }
                 // The walker drops ignored files unseen, so the files of every walked
                 // directory come from listing it; the walker only picks the directories.
@@ -365,14 +836,24 @@ pub(crate) fn rel_path(root: &Path, path: &Path) -> String {
 }
 
 impl Ctx<'_> {
+    fn accepts(&self, rel: &str, path: &Path) -> bool {
+        self.mask.matches(rel)
+            && self.pattern.is_none_or(|p| p.matches(rel))
+            && self.filter.is_none_or(|keep| keep(rel, path))
+    }
+
     fn search_file(&self, path: &Path, matcher: &RegexMatcher, searcher: &mut Searcher) {
-        let rel = rel_path(self.root, path);
-        if !self.mask.matches(&rel)
-            || self.pattern.is_some_and(|p| !p.matches(&rel))
-            || self.filter.is_some_and(|keep| !keep(&rel))
-        {
+        if self.skip_known_binary && crate::binary::is_known_binary_file(path) && (self.text.overlay)(path).is_none() {
             return;
         }
+        let rel = rel_path(self.root, path);
+        if !self.accepts(&rel, path) {
+            return;
+        }
+        self.search_accepted_file(path, rel, matcher, searcher);
+    }
+
+    fn search_accepted_file(&self, path: &Path, rel: String, matcher: &RegexMatcher, searcher: &mut Searcher) {
         if self.max_file_bytes.is_some_and(|max| std::fs::metadata(path).is_ok_and(|meta| meta.len() > max)) {
             return;
         }
@@ -381,6 +862,8 @@ impl Ctx<'_> {
         // whose text is past the longest the parser takes has none, so it is not read for them.
         let in_context = match self.literals {
             Some(literals) => 'context: {
+                // The searcher counts its offsets from after the file's byte order mark.
+                let mut mark = 0;
                 let text = match (self.text.overlay)(path) {
                     Some(text) => text,
                     None => {
@@ -396,7 +879,10 @@ impl Ctx<'_> {
                         }
                         match std::fs::read(path) {
                             Ok(bytes) => match String::from_utf8(bytes) {
-                                Ok(text) => text,
+                                Ok(text) => {
+                                    mark = text.len() - without_bom(&text).len();
+                                    text
+                                }
                                 // Binary content has nothing to classify.
                                 Err(e) => {
                                     match ide_vfs::decode_text(e.as_bytes(), (self.text.fallback)(path).as_deref()) {
@@ -409,7 +895,7 @@ impl Ctx<'_> {
                         }
                     }
                 };
-                let ranges = literals(path, &text);
+                let ranges = literals(path, &text[mark..]);
                 if ranges.is_none() && self.context.needs_literals() {
                     return;
                 }
@@ -887,6 +1373,22 @@ mod tests {
         probe.is_utf8()
     }
 
+    /// A case-sensitive folder (WSL, a case-sensitive volume) can hold both `Foo.c` and `foo.c`.
+    #[test]
+    fn paths_differing_in_case_are_one_file_only_when_the_disk_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("Foo.c"), "").unwrap();
+        let one_file = tmp.path().join("foo.c").exists();
+        if !one_file {
+            std::fs::write(tmp.path().join("foo.c"), "").unwrap();
+        }
+        let mut visited = super::VisitedSet::new(tmp.path());
+        visited.insert_rel("Foo.c");
+        assert!(visited.contains_rel("Foo.c"));
+        assert_eq!(visited.contains_rel("foo.c"), one_file);
+        assert!(!visited.contains_rel("bar.c"));
+    }
+
     #[test]
     fn checks_utf8_across_read_boundaries() {
         let utf8 = "a中文😀b".as_bytes();
@@ -921,7 +1423,7 @@ mod walk_tests {
         std::fs::write(root.join("edge/device/src/main.go"), "hit").unwrap();
         let mask = FileMask::new(&[], &["**/build/**".into()]).unwrap();
         let seen = Mutex::new(Vec::new());
-        walk_files(&[root.to_path_buf()], true, true, &|path| mask.excludes_dir(&rel_path(root, path)), || {
+        walk_files(&[root.to_path_buf()], true, true, None, &|path| mask.excludes_dir(&rel_path(root, path)), || {
             let seen = &seen;
             Box::new(move |path| {
                 // No file-level mask here: a visit means the walker entered the subtree.
@@ -935,6 +1437,7 @@ mod walk_tests {
             &[root.join("edge/device/build/deep")],
             true,
             false,
+            None,
             &|path| mask.excludes_dir(&rel_path(root, path)),
             || {
                 let seen = &seen;

@@ -22,7 +22,7 @@ mod syntax;
 pub mod ui_toolkit;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
-pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
+pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};
 pub use syntax::CsharpType;
 pub use syntax::moved;
 pub use syntax::{

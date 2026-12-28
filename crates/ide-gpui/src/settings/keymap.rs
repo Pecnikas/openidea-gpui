@@ -16,7 +16,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::settings::QuickList;
 use serde_json::Value as Json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 /// The settings key of the overrides.
@@ -46,9 +46,30 @@ fn translated_label(entry: &KeymapAction) -> SharedString {
     crate::locale::text(&entry.label)
 }
 
+pub(crate) fn macro_id(id: u64) -> String {
+    format!("{MACRO_PREFIX}{id}")
+}
+
+pub(crate) fn quick_list_id(id: &str) -> String {
+    format!("{}{id}", quicklists::PREFIX)
+}
+
+/// The setting with the short codes that find an action in Search Everywhere: action id → codes.
+const ABBREVIATIONS: &str = "actionAbbreviations";
+
+/// The ids of the actions `code` was given to, whose case counts.
+pub(crate) fn abbreviated(code: &str, cx: &App) -> HashSet<String> {
+    let code = code.trim();
+    let Some(settings) = crate::backend::Backend::settings(cx).filter(|_| !code.is_empty()) else {
+        return HashSet::new();
+    };
+    let given = settings.action_abbreviations.into_iter();
+    given.filter(|(_, codes)| codes.iter().any(|c| c == code)).map(|(id, _)| id).collect()
+}
+
 fn macro_entry(id: u64, title: &str) -> KeymapAction {
     KeymapAction {
-        id: format!("{MACRO_PREFIX}{id}"),
+        id: macro_id(id),
         label: format!("Play Macro · {title}"),
         group: "Macros",
         action: Box::new(crate::recorder::NamedMacro { id, delete: false }),
@@ -57,7 +78,7 @@ fn macro_entry(id: u64, title: &str) -> KeymapAction {
 
 fn quick_list_entry(id: &str, name: &str) -> KeymapAction {
     KeymapAction {
-        id: format!("{}{id}", quicklists::PREFIX),
+        id: quick_list_id(id),
         label: name.to_owned(),
         group: "Quick Lists",
         action: Box::new(quicklists::ShowQuickList { id: id.to_owned() }),
@@ -552,7 +573,7 @@ pub(super) fn page(cx: &App) -> PageSpec {
         .section(Section::plain(vec![Opt::select_owned("keymap", "Keymap", presets.chain(custom).collect())]))
         .section(Section::plain(vec![Opt::custom(
             "Shortcuts",
-            &["assign shortcut", "reset to default", "conflict"],
+            &["assign shortcut", "reset to default", "conflict", "abbreviation"],
             |draft, _, window, cx| {
                 let view = window.use_keyed_state("settings-keymap-view", cx, |window, cx| {
                     KeymapView::new(draft.clone(), window, cx)
@@ -577,6 +598,9 @@ pub struct KeymapView {
     recording: Option<String>,
     conflict: Option<Conflict>,
     recorder: FocusHandle,
+    /// The action whose new abbreviation is being typed.
+    abbreviating: Option<String>,
+    code: Entity<InputState>,
     _subs: Vec<Subscription>,
 }
 
@@ -584,6 +608,7 @@ impl KeymapView {
     pub fn new(draft: Entity<Draft>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let filter =
             cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Filter by name or shortcut")));
+        let code = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Abbreviation")));
         let me = cx.entity().downgrade();
         let intercept = cx.intercept_keystrokes(move |event, window, cx| {
             let Some(me) = me.upgrade() else { return };
@@ -603,6 +628,11 @@ impl KeymapView {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(&code, window, |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::PressEnter { .. } => this.add_abbreviation(window, cx),
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            }),
             intercept,
         ];
         Self {
@@ -615,6 +645,8 @@ impl KeymapView {
             recording: None,
             conflict: None,
             recorder: cx.focus_handle(),
+            abbreviating: None,
+            code,
             _subs: subs,
         }
     }
@@ -677,6 +709,7 @@ impl KeymapView {
     /// Starts recording a shortcut for `id`.
     pub fn record(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = Some(id.to_owned());
+        self.abbreviating = None;
         self.conflict = None;
         window.focus(&self.recorder, cx);
         cx.notify();
@@ -764,7 +797,59 @@ impl KeymapView {
         self.store(overrides, cx);
     }
 
-    fn matches(entry: &KeymapAction, keys: &[String], query: &str) -> bool {
+    fn abbreviations(&self, cx: &App) -> Overrides {
+        parse(&self.draft.read(cx).get(ABBREVIATIONS, PageScope::Global))
+    }
+
+    fn store_abbreviations(&self, all: Overrides, cx: &mut Context<Self>) {
+        let value = serde_json::to_value(all).unwrap_or_default();
+        self.draft.update(cx, |d, cx| d.set(ABBREVIATIONS, value, PageScope::Global, cx));
+    }
+
+    /// Asks for a new abbreviation of `id` in its row.
+    pub fn abbreviate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = None;
+        self.abbreviating = Some(id.to_owned());
+        self.code.update(cx, |code, cx| {
+            code.set_value("", window, cx);
+            code.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// The typed abbreviation, unless the action has it already.
+    fn new_abbreviation(&self, cx: &App) -> Result<(String, String), bool> {
+        let id = self.abbreviating.clone().ok_or(false)?;
+        let code = self.code.read(cx).value().trim().to_owned();
+        let taken = self.abbreviations(cx).get(&id).is_some_and(|codes| codes.contains(&code));
+        if code.is_empty() || taken { Err(taken) } else { Ok((id, code)) }
+    }
+
+    fn add_abbreviation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok((id, code)) = self.new_abbreviation(cx) else { return };
+        let mut all = self.abbreviations(cx);
+        all.entry(id).or_default().push(code);
+        self.store_abbreviations(all, cx);
+        self.end_abbreviating(window, cx);
+    }
+
+    fn end_abbreviating(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.abbreviating.take().is_some() {
+            self.filter.update(cx, |f, cx| f.focus(window, cx));
+            cx.notify();
+        }
+    }
+
+    pub fn remove_abbreviation(&mut self, id: &str, code: &str, cx: &mut Context<Self>) {
+        let mut all = self.abbreviations(cx);
+        if let Some(codes) = all.get_mut(id) {
+            codes.retain(|c| c != code);
+        }
+        all.retain(|_, codes| !codes.is_empty());
+        self.store_abbreviations(all, cx);
+    }
+
+    fn matches(entry: &KeymapAction, keys: &[String], codes: &[String], query: &str) -> bool {
         if query.is_empty() {
             return true;
         }
@@ -774,19 +859,54 @@ impl KeymapView {
             || crate::locale::text(entry.group).to_lowercase().contains(&q)
             || entry.id.to_lowercase().contains(&q)
             || entry.group.to_lowercase().contains(&q)
+            || codes.iter().any(|c| c.to_lowercase().contains(&q))
             || keys
                 .iter()
                 .any(|k| k.to_lowercase().contains(&q) || display(k).to_lowercase().contains(&q) || same_keys(k, query))
     }
 
-    fn row(&self, entry: &KeymapAction, keys: Vec<String>, modified: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        entry: &KeymapAction,
+        keys: Vec<String>,
+        codes: Vec<String>,
+        modified: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let theme = cx.theme();
         let p = theme::palette(cx);
         let id = &entry.id;
         let row_id = format!("keymap-row-{id}");
         let add = id.clone();
         let reset = id.clone();
+        let abbreviate = id.clone();
         let recording = self.recording.as_ref() == Some(id);
+        let abbreviating = self.abbreviating.as_ref() == Some(id);
+        let taken = abbreviating && matches!(self.new_abbreviation(cx), Err(true));
+        let codes = codes.into_iter().enumerate().map(|(i, code)| {
+            let (row, id) = (format!("keymap-code-{id}-{i}"), id.clone());
+            div()
+                .debug_selector(move || row)
+                .flex()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .rounded_sm()
+                .border_1()
+                .border_color(theme.border)
+                .text_size(metrics::fs_small())
+                .child(code.clone())
+                .child(
+                    Button::new(SharedString::from(format!("keymap-code-remove-{id}-{i}")))
+                        .icon(gpui_kit::component::IconName::Close)
+                        .xsmall()
+                        .ghost()
+                        .tooltip(crate::locale::message("Remove abbreviation {code}", "code", &code))
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_abbreviation(&id, &code, cx))),
+                )
+                .into_any_element()
+        });
+        let codes: Vec<_> = codes.collect();
         let chips = keys.into_iter().enumerate().map(|(i, key)| {
             let id = id.clone();
             let label = display(&key);
@@ -829,24 +949,59 @@ impl KeymapView {
                             .child(crate::locale::text(entry.group)),
                     ),
             )
-            .child(div().flex().flex_1().flex_wrap().gap_1().children(chips).when(recording, |d| {
-                d.child(
-                    div()
-                        .track_focus(&self.recorder)
-                        .px_1()
-                        .rounded_sm()
-                        .border_1()
-                        .border_color(theme.ring)
-                        .text_size(metrics::fs_small())
-                        .child(crate::locale::text("Press a shortcut\u{2026}")),
-                )
-            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .flex_wrap()
+                    .gap_1()
+                    .children(chips)
+                    .children(codes)
+                    .when(abbreviating, |d| {
+                        d.child(
+                            div()
+                                .w(px(140.))
+                                .on_action(cx.listener(|this, _: &gpui_kit::base::actions::Cancel, window, cx| {
+                                    this.end_abbreviating(window, cx)
+                                }))
+                                .child(Input::new(&self.code).xsmall()),
+                        )
+                        .when(taken, |d| {
+                            d.child(
+                                div()
+                                    .text_size(metrics::fs_small())
+                                    .text_color(theme.danger)
+                                    .child(crate::locale::text("The action already has this abbreviation")),
+                            )
+                        })
+                    })
+                    .when(recording, |d| {
+                        d.child(
+                            div()
+                                .track_focus(&self.recorder)
+                                .px_1()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(theme.ring)
+                                .text_size(metrics::fs_small())
+                                .child(crate::locale::text("Press a shortcut\u{2026}")),
+                        )
+                    }),
+            )
             .child(
                 Button::new(SharedString::from(format!("keymap-add-{id}")))
                     .label(crate::locale::text("Add Shortcut"))
                     .xsmall()
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| this.record(&add, window, cx))),
+            )
+            .child(
+                Button::new(SharedString::from(format!("keymap-abbreviate-{id}")))
+                    .icon(gpui_kit::component::IconName::CaseSensitive)
+                    .xsmall()
+                    .ghost()
+                    .tooltip(crate::locale::text("Add Abbreviation"))
+                    .on_click(cx.listener(move |this, _, window, cx| this.abbreviate(&abbreviate, window, cx))),
             )
             .child(
                 Button::new(SharedString::from(format!("keymap-reset-{id}")))
@@ -917,26 +1072,28 @@ impl Render for KeymapView {
         let overrides = self.overrides(cx);
         let base = self.base(cx);
         let query = self.filter.read(cx).value().trim().to_owned();
-        let rows: Vec<(usize, Vec<String>, bool)> = self
+        let abbreviations = self.abbreviations(cx);
+        let rows: Vec<(usize, Vec<String>, Vec<String>, bool)> = self
             .actions
             .iter()
             .enumerate()
             .filter_map(|(i, a)| {
                 let keys = keys_of(a, &overrides, &base, cx);
-                Self::matches(a, &keys, &query).then(|| (i, keys, overrides.contains_key(&a.id)))
+                let codes = abbreviations.get(&a.id).cloned().unwrap_or_default();
+                Self::matches(a, &keys, &codes, &query).then(|| (i, keys, codes, overrides.contains_key(&a.id)))
             })
             .collect();
         let count = rows.len();
         let rows: Vec<AnyElement> = rows
             .into_iter()
-            .map(|(i, keys, modified)| {
+            .map(|(i, keys, codes, modified)| {
                 let entry = KeymapAction {
                     id: self.actions[i].id.clone(),
                     label: self.actions[i].label.clone(),
                     group: self.actions[i].group,
                     action: self.actions[i].action.boxed_clone(),
                 };
-                self.row(&entry, keys, modified, cx)
+                self.row(&entry, keys, codes, modified, cx)
             })
             .collect();
         let conflict = self.conflict_prompt(cx);

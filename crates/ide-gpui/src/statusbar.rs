@@ -1524,7 +1524,7 @@ impl StatusBar {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().child(t.title.clone()))
+                            .child(div().child(crate::locale::text(&t.title)))
                             .children(
                                 t.message
                                     .clone()

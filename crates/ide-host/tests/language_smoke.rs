@@ -1580,7 +1580,7 @@ async fn fish() {
     let call = at(NOTE, CALL, "notes_path");
     let declaration = at(NOTES_PATH, "function notes_path", "notes_path");
     let number = at(NOTE, "set -l number 1", "number");
-    let smoke = Smoke::open("fish", "fish-app", &[], Duration::from_secs(60)).await;
+    let smoke = Smoke::open("fish", "fish-app", &[], Duration::from_secs(60));
     smoke.definition(call, declaration).await;
     // fish-lsp 1.1.5 finds the usages of a function only in its own file.
     smoke.references(number, &[NOTE]).await;

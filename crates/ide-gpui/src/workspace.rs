@@ -419,6 +419,8 @@ pub struct ProjectState {
     pub trusted: bool,
     /// "Stay restricted" was chosen: the banner stays away, the project stays untrusted.
     pub banner_dismissed: bool,
+    /// The project of the workspace that keeps a trusted root restricted: the banner names it.
+    pub restricted_by: Option<PathBuf>,
     /// The root is a linked Git worktree: the window title names its branch.
     pub linked_worktree: bool,
 }
@@ -711,6 +713,9 @@ impl Workspace {
         });
         let search_panel = cx.new(|cx| SearchPanel::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
         let find_popup = cx.new(|cx| FindPopup::new(overlay.clone(), backend.clone(), intel.clone(), window, cx));
+        for panel in [search_panel.clone(), find_popup.read(cx).panel().clone()] {
+            panel.update(cx, |p, cx| p.set_editors(editors.clone(), cx));
+        }
         let chooser = cx.new(|cx| crate::chooser::Chooser::new(window, cx));
         let database = cx.new(|cx| crate::db::DatabasePanel::new(backend.clone(), overlay.clone(), cx));
         let remote_host = cx.new(|cx| crate::deploy::RemoteHostPanel::new(backend.clone(), cx));
@@ -1166,6 +1171,9 @@ impl Workspace {
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&everywhere, window, |this, _, event: &crate::everywhere::TogglePlugin, window, cx| {
+                this.toggle_plugin(&event.0, window, cx)
+            }),
             cx.observe(&find_popup, |_, _, cx| cx.notify()),
             cx.subscribe_in(&find_popup, window, |this, popup, _: &PopupEvent, window, cx| {
                 let from = popup.read(cx).panel().clone();
@@ -1291,6 +1299,12 @@ impl Workspace {
                     AreaEvent::UrlRequest(url) => this.generate_url_request(url, window, cx),
                     AreaEvent::Assembly(path) => this.assembly_pending = Some(path.clone()),
                     AreaEvent::LargeTable(path) => this.large_table_pending = Some(path.clone()),
+                    AreaEvent::TextMoved(path, by) => {
+                        let popup = this.find_popup.read(cx).panel().clone();
+                        for panel in [this.search_panel.clone(), popup] {
+                            panel.update(cx, |p, cx| p.follow_edit(path, by, cx));
+                        }
+                    }
                     AreaEvent::Edited { path, base_version, version, changes } => {
                         this.plugin_document_changed(path, *base_version, *version, changes, cx)
                     }
@@ -3870,12 +3884,37 @@ impl Workspace {
         &self.find_popup
     }
 
+    /// The one line of text a search starts from: selected in an agent's reply or another text of the window, else in
+    /// the focused editor, else in the active one.
+    fn selected_line(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        const MAX_QUERY: usize = 200;
+        let query = |text: &str| {
+            let text = text.trim();
+            (!text.is_empty() && text.len() <= MAX_QUERY && !text.contains(['\r', '\n'])).then(|| text.to_owned())
+        };
+        let shown = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if !shown.trim().is_empty() {
+            return query(&shown);
+        }
+        let area = self.editors.read(cx);
+        let mut views = area.views().into_iter().chain(area.diff_views());
+        let focused = views.find(|v| v.read(cx).state.read(cx).focus_handle(cx).contains_focused(window, cx));
+        let view = focused.or_else(|| self.active_editor(cx))?;
+        let state = view.read(cx).state.read(cx);
+        let range = state.selected_range();
+        (range.len() <= MAX_QUERY).then(|| query(&state.text().slice(range).to_string())).flatten()
+    }
+
     pub fn find_in_files(&mut self, replacing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_line(window, cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let open: Vec<PathBuf> = self.editors.read(cx).tabs().iter().map(|v| v.read(cx).path.clone()).collect();
         let excluded = self.tree.read(cx).excluded_folder(window, cx);
         self.find_popup.update(cx, |p, cx| {
             p.show(replacing, active, open, window, cx);
+            if let Some(text) = selected {
+                p.panel().clone().update(cx, |panel, cx| panel.seed(text, window, cx));
+            }
             if let Some(dir) = excluded {
                 p.panel().clone().update(cx, |panel, cx| panel.search_in(&dir, window, cx));
             }
@@ -3883,16 +3922,27 @@ impl Workspace {
     }
 
     pub fn search_everywhere(&mut self, tab: crate::everywhere::Tab, window: &mut Window, cx: &mut Context<Self>) {
+        // It would open behind the question.
+        if self.overlay.read(cx).title().is_some() {
+            return;
+        }
         self.publish_plugin_facts(cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
-        let libraries = self.tree.read(cx).library_archives();
+        let libraries = self.tree.read(cx).library_folders();
+        let selected = self.selected_line(window, cx);
         self.everywhere.update(cx, |e, cx| {
             e.set_libraries(libraries);
-            e.show(tab, active, window, cx)
+            e.show(tab, active, window, cx);
+            if let Some(text) = selected {
+                e.seed(text, window, cx);
+            }
         });
     }
 
     pub fn quick_open(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.read(cx).title().is_some() {
+            return;
+        }
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
     }
@@ -4631,6 +4681,8 @@ impl Workspace {
                 self.askpass.update(cx, |a, cx| a.done(*id, window, cx));
             }
             BackendEvent::Ide(IdeEvent::ProjectTrustChanged { root, trusted }) => {
+                self.update_restricted_by();
+                cx.notify();
                 if let Some(p) = self.project.as_mut().filter(|p| p.root == **root) {
                     p.trusted = *trusted;
                     crate::mcp::set_ready(&self.backend, *trusted, cx).detach();
@@ -5502,7 +5554,7 @@ impl Workspace {
             let page = target.clone();
             let written = cx.background_spawn(async move {
                 let made = crate::mdexport::export(&text, &file, &page, &look);
-                std::fs::write(&page, made.html).map(|()| made.missing)
+                ide_vfs::replace_file_bytes(&page, made.html.as_bytes()).map(|()| made.missing)
             });
             let written = written.await;
             this.update(cx, |this, cx| {
@@ -5519,7 +5571,7 @@ impl Workspace {
                         this.notify(level, text, cx);
                     }
                     Err(e) => {
-                        let text = crate::locale::message("Cannot export to HTML: {e}", "e", &e.to_string());
+                        let text = crate::locale::message("Cannot export to HTML: {e}", "e", &e.message);
                         this.notify(Level::Error, text, cx);
                     }
                 }
@@ -5653,8 +5705,10 @@ impl Workspace {
                             name: info.name,
                             trusted: info.trusted,
                             banner_dismissed: false,
+                            restricted_by: None,
                             linked_worktree: is_linked_worktree(&root),
                         });
+                        this.update_restricted_by();
                         this.hidden = Default::default();
                         this.update_title(window, cx);
                         this.pull_requests().update(cx, |p, cx| p.reset(cx));
@@ -5831,7 +5885,8 @@ impl Workspace {
         let task = self.backend.call(cx, {
             let root = root.clone();
             move |host, w| async move {
-                ops::project::project_trust_set(&host, root, true, false).await?;
+                let restricting = host.trust.restricting_project(&root)?.unwrap_or(root);
+                ops::project::project_trust_set(&host, restricting, true, false).await?;
                 Ok(window_trusted(&host, &w))
             }
         });
@@ -5842,6 +5897,7 @@ impl Workspace {
                     if let Some(p) = this.project.as_mut().filter(|p| p.root == root) {
                         p.trusted = trusted;
                     }
+                    this.update_restricted_by();
                     if !trusted {
                         this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
@@ -5853,6 +5909,13 @@ impl Workspace {
             .ok();
         })
         .detach();
+    }
+
+    fn update_restricted_by(&mut self) {
+        if let Some(p) = &mut self.project {
+            let restricting = self.backend.host.trust.restricting_project(&p.root).ok().flatten();
+            p.restricted_by = restricting.filter(|by| *by != p.root);
+        }
     }
 
     /// The first open of a folder nobody decided about asks whether to trust it (`features/project-trust`).
@@ -5916,6 +5979,7 @@ impl Workspace {
                         p.trusted = trusted;
                         p.banner_dismissed = false;
                     }
+                    this.update_restricted_by();
                     if !trusted && decision != crate::trust::Decision::Restricted {
                         this.notify(Level::Warning, STILL_RESTRICTED, cx);
                     }
@@ -6062,6 +6126,59 @@ impl Workspace {
     }
 
     /// Reads the plugins' commands and theme again, and the Plugins page's list.
+    /// Turns `plugin` on or off as the Plugins page does; asks first when plugins that are on need it.
+    fn toggle_plugin(&mut self, plugin: &ide_host::plugins::PluginInfo, window: &mut Window, cx: &mut Context<Self>) {
+        let needing: Vec<_> = plugin.dependents.iter().filter(|d| d.enabled).map(|d| d.name.as_str()).collect();
+        if !plugin.enabled || needing.is_empty() {
+            return self.set_plugin_enabled(plugin, !plugin.enabled, window, cx);
+        }
+        let (me, target) = (cx.weak_entity(), plugin.clone());
+        let disable = Choice::new("Disable", move |_, window, cx| {
+            me.update(cx, |this, cx| this.set_plugin_enabled(&target, false, window, cx)).ok();
+        });
+        let prompt = Prompt {
+            title: crate::locale::text("Disable plugin").to_string(),
+            body: crate::locale::messages(
+                "These plugins need {plugin} and stop while it is disabled: {plugins}. Disable it anyway?",
+                &[("plugin", &plugin.name), ("plugins", &needing.join(", "))],
+            ),
+            input: None,
+            choices: vec![disable.primary(), Choice::cancel()],
+        };
+        self.everywhere.update(cx, |e, cx| e.close(window, cx));
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    fn set_plugin_enabled(
+        &mut self,
+        plugin: &ide_host::plugins::PluginInfo,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.backend.plugins() else { return };
+        let key = self.backend.plugin_project().map(|root| ide_host::plugins::local_project_key(&root));
+        let (id, own) = (plugin.id.clone(), plugin.project_override.is_some());
+        let task = cx.background_spawn(async move {
+            match key.as_deref() {
+                Some(key) if own => host.set_enabled_for_project(&id, key, Some(enabled), false),
+                key => host.set_enabled_in_scope(&id, enabled, key),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if let Err(e) = done {
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
+                }
+                this.refresh_plugins(cx);
+                this.everywhere.update(cx, |e, cx| e.plugins_changed(window, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
         if let Some(plugins) = self.backend.plugins() {
             crate::plugins::refresh(&self.backend, &plugins, cx);
@@ -7006,9 +7123,16 @@ impl Render for Workspace {
                 .border_1()
                 .border_color(p.feedback_warning_border)
                 .bg(p.feedback_warning)
-                .child(div().flex_1().child(crate::locale::text(
-                    "Restricted mode: running, debugging and building are off until you trust this project.",
-                )))
+                .child(div().flex_1().child(match &project.restricted_by {
+                    Some(by) => SharedString::from(crate::locale::message(
+                        "Restricted mode: running, debugging and building are off until you trust {project}.",
+                        "project",
+                        &by.display().to_string(),
+                    )),
+                    None => crate::locale::text(
+                        "Restricted mode: running, debugging and building are off until you trust this project.",
+                    ),
+                }))
                 .child(
                     Button::new("trust")
                         .primary()
@@ -7026,8 +7150,16 @@ impl Render for Workspace {
         let lost = self.remote_banner(cx);
         let setting = cx.global::<theme::Setting>().clone();
         let layout = toolbar::layout(setting.main_toolbar.as_ref());
+        let border = theme::palette(cx).border;
+        let separator = || {
+            let line = div().debug_selector(|| "title-separator".into()).w(px(1.)).h(px(16.)).mx(px(4.)).bg(border);
+            line.into_any_element()
+        };
         let zone = |ids: &[String], cx: &mut Context<Self>| -> Vec<AnyElement> {
-            toolbar::known(ids).filter_map(|id| self.title_widget(id, cx)).collect()
+            toolbar::drawn(ids, |id| self.title_widget(id, cx))
+                .into_iter()
+                .map(|widget| widget.unwrap_or_else(separator))
+                .collect()
         };
         let mut row = div().flex().flex_row().items_center().size_full().gap(px(4.)).px(px(10.));
         if setting.show_main_toolbar {

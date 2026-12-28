@@ -2997,7 +2997,7 @@ impl TestPanel {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let info = crate::testexport::Info { name: &name, cwd: &cwd, date: crate::testexport::date(secs) };
             let body = crate::testexport::render(format, &feed.lock().unwrap().results, &info);
-            std::fs::write(path, body).ok();
+            ide_vfs::replace_file_bytes(&path, body.as_bytes()).ok();
         })
         .detach();
     }

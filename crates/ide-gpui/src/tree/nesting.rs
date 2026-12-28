@@ -5,7 +5,7 @@ use std::collections::HashMap;
 pub type Rules = Vec<(String, String)>;
 
 pub fn parse(input: &str) -> Option<Rules> {
-    let valid = |s: &str| s.len() > 1 && s.starts_with('.') && !s.contains(['/', '\\', '=', ' ']);
+    let valid = |s: &str| s.len() > 1 && s.starts_with(['.', '_']) && !s.contains(['/', '\\', '=', ' ']);
     input
         .split(',')
         .map(|item| {
@@ -14,6 +14,31 @@ pub fn parse(input: &str) -> Option<Rules> {
             (valid(p) && !p.contains('*') && valid(c) && p != c).then(|| (p.into(), c.into()))
         })
         .collect()
+}
+
+/// What TypeScript, Sass / Less and minifiers write next to a source file. In order: a source file takes its whole
+/// output before the output's own files nest under a script, and a minified file goes under its script before it can
+/// take its own source map.
+const GENERATED: &[(&str, &[&str])] = &[
+    (".go", &["_test.go"]),
+    (".tsx", &[".test.tsx", ".jsx", ".jsx.map", ".js", ".js.map", ".d.ts", ".d.ts.map", ".min.js", ".min.js.map"]),
+    (".ts", &[".js", ".js.map", ".d.ts", ".d.ts.map", ".min.js", ".min.js.map"]),
+    (".mts", &[".mjs", ".mjs.map", ".d.mts", ".d.mts.map"]),
+    (".cts", &[".cjs", ".cjs.map", ".d.cts", ".d.cts.map"]),
+    (".js", &[".min.js", ".min.js.map", ".js.map", ".d.ts", ".d.ts.map"]),
+    (".scss", &[".css", ".css.map", ".min.css", ".min.css.map"]),
+    (".sass", &[".css", ".css.map", ".min.css", ".min.css.map"]),
+    (".less", &[".css", ".css.map", ".min.css", ".min.css.map"]),
+    (".css", &[".min.css", ".min.css.map", ".css.map"]),
+];
+
+/// The rules for compiled and minified files, then those of `rules` that are not among them.
+pub fn with_generated(rules: &Rules) -> Rules {
+    let pairs = GENERATED.iter().flat_map(|(p, list)| list.iter().map(|c| ((*p).to_owned(), (*c).to_owned())));
+    let mut out: Rules = pairs.collect();
+    let own: Rules = rules.iter().filter(|r| !out.contains(r)).cloned().collect();
+    out.extend(own);
+    out
 }
 
 /// What can be left of `name` without the child suffix, longest first. A `*` in it matches any characters, so it can start
@@ -74,6 +99,20 @@ mod tests {
         assert_eq!(order(&names, &rules), [(1, 0), (2, 0), (3, 1), (0, 2), (4, 0)]);
         assert_eq!(order(&names[..3], &rules), [(0, 0), (1, 0), (2, 0)]);
         assert_eq!(order(&names, &vec![]), [(0, 0), (1, 0), (2, 0), (3, 0), (4, 0)]);
+    }
+    #[test]
+    fn compiled_and_minified_files_nest_under_their_source() {
+        let rules = with_generated(&parse(".js=.js.map, .proto=.pb").unwrap());
+        assert_eq!(rules.iter().filter(|r| r.0 == ".js" && r.1 == ".js.map").count(), 1);
+        assert_eq!(rules.last().unwrap().0, ".proto", "the user's own rules stay");
+        let text = rules.iter().map(|(p, c)| format!("{p}={c}")).collect::<Vec<_>>().join(", ");
+        assert_eq!(parse(&text).as_ref(), Some(&rules), "the dialog can save them");
+        let names =
+            ["app.d.ts", "app.js", "app.js.map", "app.min.js", "app.ts", "lib.js", "lib.min.js", "lib.min.js.map"];
+        let nested = [(4, 0), (0, 1), (1, 1), (2, 1), (3, 1), (5, 0), (6, 1), (7, 1)];
+        assert_eq!(order(&names.map(Some), &rules), nested);
+        assert_eq!(order(&["a.css", "a.css.map", "a.scss"].map(Some), &rules), [(2, 0), (0, 1), (1, 1)]);
+        assert_eq!(order(&["m.go", "m_test.go"].map(Some), &rules), [(0, 0), (1, 1)]);
     }
     #[test]
     fn a_star_in_the_child_suffix_matches_any_characters() {
