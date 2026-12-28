@@ -363,6 +363,8 @@ struct Session {
     waits: (u64, BTreeMap<i64, &'static str>),
     /// The stop `threads` were listed at; also read by a wait-reason lookup under way, which ends when it moves on.
     threads_stop: u64,
+    /// The last stop whose threads were asked for.
+    threads_asked: u64,
     current_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
     edit_pending: bool,
     /// Labels of JVM objects, by object id.
@@ -398,6 +400,7 @@ impl Session {
             stops: 0,
             waits: (0, BTreeMap::new()),
             threads_stop: 0,
+            threads_asked: 0,
             current_stop: Default::default(),
             edit_pending: false,
             marks: BTreeMap::new(),
@@ -1142,41 +1145,66 @@ impl Debugger {
     fn fetch_stack(&mut self, id: DebugSessionId, thread: i64, cx: &mut Context<Self>) {
         let epoch = self.session_mut(id).epoch;
         let task = self.backend.call_trusted(cx, move |host, _| async move {
-            let threads = ops::debug::debug_threads(&host, id).await.unwrap_or_default();
-            let frames = ops::debug::debug_stack_trace(&host, id, thread, None).await?;
-            Ok((threads, frames))
+            ops::debug::debug_stack_trace(&host, id, thread, None).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok((threads, frames)) => this.got_stack(id, epoch, threads, frames, cx),
-                Err(e) => this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message)),
+                Ok(frames) => this.got_stack(id, epoch, frames, cx),
+                Err(e) => {
+                    this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message));
+                    this.fetch_threads(id, epoch, cx);
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    fn got_stack(
-        &mut self,
-        id: DebugSessionId,
-        epoch: u64,
-        threads: Vec<ThreadInfo>,
-        frames: Vec<StackFrame>,
-        cx: &mut Context<Self>,
-    ) {
+    fn got_stack(&mut self, id: DebugSessionId, epoch: u64, frames: Vec<StackFrame>, cx: &mut Context<Self>) {
         let s = self.session_mut(id);
         if s.epoch != epoch {
             return;
         }
-        s.threads = threads;
-        s.threads_stop = s.stops;
         let core = s.config.as_ref().and_then(|c| c.extras.params.get("goKind")).is_some_and(|k| k == "core");
         let reason = s.stopped.as_ref().map_or("", |(_, reason, _)| reason.as_str());
         let crashed = s.adapter == "delve" && (matches!(reason, "panic" | "exception") || core);
         let first = first_frame(&frames, crashed);
         s.frames = frames;
+        // The variables of the frame come before the thread list, except where there are none to wait for.
+        let shown = s.frames.get(first).is_some_and(|f| !ide_dap::coroutines::is_async_frame(f.id));
+        if !shown || self.active != Some(id) {
+            self.fetch_threads(id, epoch, cx);
+        }
         self.select_frame(first, cx);
+    }
+
+    /// Lists the threads of a stop, once: an adapter may answer one request at a time and ask the program for the name
+    /// of each thread, which takes seconds over a slow connection, so the frame and its variables are read first. A
+    /// stop the user has moved on from (`epoch`) leaves the list to the next one.
+    fn fetch_threads(&mut self, id: DebugSessionId, epoch: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else { return };
+        let read = s.scopes[..local_scopes(&s.scopes)].iter().all(|n| n.children.is_some() || n.reference <= 0);
+        if s.epoch != epoch || s.running || !read || s.threads_asked == s.stops {
+            return;
+        }
+        s.threads_asked = s.stops;
+        let stop = s.stops;
+        let task =
+            self.backend.call_trusted(cx, move |host, _| async move { ops::debug::debug_threads(&host, id).await });
+        cx.spawn(async move |this, cx| {
+            let threads = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                let Some(s) = this.sessions.iter_mut().find(|s| s.id == id) else { return };
+                if s.stops == stop {
+                    s.threads = threads;
+                    s.threads_stop = stop;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn select_frame(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1247,6 +1275,7 @@ impl Debugger {
                 for scope in 0..local_scopes(&s.scopes) {
                     this.toggle_node(vec![scope], cx);
                 }
+                this.fetch_threads(id, epoch, cx);
                 cx.notify();
             })
             .ok();
@@ -1416,6 +1445,7 @@ impl Debugger {
                         }
                         node.children = Some(children);
                     }
+                    this.fetch_threads(id, epoch, cx);
                     this.sync_values(cx);
                     cx.notify();
                 })

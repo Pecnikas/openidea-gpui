@@ -2667,6 +2667,19 @@ fn order_frame(command: &str, _: &serde_json::Value) -> serde_json::Value {
 }
 
 #[gpui_kit::test]
+fn the_frame_and_variables_of_a_stop_are_read_before_its_threads(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    let asked = common::dap::scripted(&mut rig, order_frame);
+    rig.until("the threads", |cx| dbg.read_with(cx, |d, _| !d.threads().is_empty()));
+    assert!(dbg.read_with(&rig.cx, |d, _| row(d, "x").is_some()));
+    let of_stop = ["stackTrace", "scopes", "variables", "threads"];
+    let order: Vec<String> = asked.try_iter().map(|(c, _)| c).filter(|c| of_stop.contains(&c.as_str())).collect();
+    assert_eq!(order, of_stop);
+}
+
+#[gpui_kit::test]
 fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
