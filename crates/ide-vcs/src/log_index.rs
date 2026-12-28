@@ -564,9 +564,7 @@ pub(crate) fn subject(message: &gix::bstr::BStr) -> String {
     paragraph.join(" ").trim_start().to_owned()
 }
 
-/// Drops tables an older version wrote, so outdated summaries don't stay on disk.
-/// The branch order of the graph's colours, as `refKindRank` in the frontend's `graph.ts`: the main
-/// branch of `origin`, other remote branches, the local main branch, other local branches.
+/// The branch order of the graph's colours: the main branch of `origin`, other remote branches, the local main branch, other local branches.
 fn colour_rank(name: &str, remote: bool) -> u8 {
     match (remote, name) {
         (true, "origin/main" | "origin/master") => 0,
@@ -576,6 +574,7 @@ fn colour_rank(name: &str, remote: bool) -> u8 {
     }
 }
 
+/// Drops tables an older version wrote, so outdated summaries don't stay on disk.
 fn drop_stale_tables(db: &Database) {
     let Ok(txn) = db.begin_write() else { return };
     let mut dropped = false;
