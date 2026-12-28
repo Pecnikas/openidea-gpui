@@ -2741,6 +2741,8 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     // New Automation…: a manual one, in the project's own checkout.
     click(a.cx(), "agent-automations-new");
     a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    // They move the form's buttons when they come in, so a click before that can miss.
+    a.wait("the agent's settings", |p| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().catalog.is_some());
     rig::refresh(a.cx());
     click(a.cx(), "agent-automation-form-name");
     a.cx().simulate_input("Echo check");
@@ -2749,7 +2751,6 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     click(a.cx(), "agent-automation-form-schedule-manual");
     click(a.cx(), "agent-automation-form-local");
     // The agent's model and effort are offered; its approval mode is not (Unattended permissions sets it).
-    a.wait("the agent's settings", |p| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().catalog.is_some());
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-automation-form-config-model"));
     assert!(rig::shown(a.cx(), "agent-automation-form-config-effort"));
