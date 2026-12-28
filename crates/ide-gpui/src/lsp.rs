@@ -342,6 +342,9 @@ pub struct Provider {
     applying: Slot,
     /// Insert Live Template (cmd-J): the next list holds the templates only.
     pub templates_only: Cell<bool>,
+    /// Completion was asked for again while the list was open, for the word that starts here: a Python file then lists
+    /// the project's top-level names too.
+    pub project_names: Cell<Option<usize>>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
     /// What the list being filled was limited to, for the providers asked after the first one.
@@ -380,6 +383,12 @@ struct Listed {
 }
 
 impl Provider {
+    /// Whether completion was asked for at `offset` of `text` and found nothing.
+    pub fn completed_nothing(&self, text: &Rope, offset: usize) -> bool {
+        let listed = self.listed.borrow();
+        listed.items.is_empty() && listed.offset == offset && listed.text.as_ref().is_some_and(|t| t == text)
+    }
+
     /// Cancels the request of the code action slot, which a refactoring card is waiting for.
     pub fn cancel_action(&self) {
         self.action.cancel(&self.backend.host);
@@ -514,6 +523,7 @@ impl Provider {
             resolving: Slot::default(),
             applying: Slot::default(),
             templates_only: Cell::new(false),
+            project_names: Cell::new(None),
             only: Cell::new(None),
             limited: Cell::new(None),
             refusal: Default::default(),
@@ -702,7 +712,7 @@ pub fn identifier_end(text: &Rope, offset: usize) -> usize {
             .sum::<usize>()
 }
 
-fn word_start(text: &Rope, offset: usize) -> usize {
+pub fn word_start(text: &Rope, offset: usize) -> usize {
     let len: usize =
         text.chars_at(offset).reversed().take_while(|c| c.is_alphanumeric() || *c == '_').map(char::len_utf8).sum();
     offset - len
@@ -907,6 +917,44 @@ fn named_item(name: &str, description: &str, text: &Rope, offset: usize) -> Comp
         server: ide_core::ServerId(0),
         distance: None,
     }
+}
+
+/// The project's top-level Python names that match the word typed at `word`, each with the import it needs.
+async fn project_names(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    word: Range<usize>,
+) -> ide_core::IdeResult<Vec<CompletionItem>> {
+    use ide_core::SymbolKind;
+    use ide_lsp::types::CompletionKind;
+    let query = text[word.clone()].to_owned();
+    let found = ide_host::ops::nav::nav_python_names(host, window, path.into(), query).await?;
+    let edits = tokio::task::spawn_blocking(move || {
+        let names: Vec<_> = found.iter().map(|f| (f.name.clone(), f.module.clone())).collect();
+        let edits = ide_language::Syntax::new().python_imports_for(&text, word.start, &names);
+        let rope = Rope::from(text);
+        let item = |(f, edit): (&ide_host::ops::nav::PythonProjectName, Option<(usize, String)>)| {
+            let (at, new_text) = edit?;
+            let at = pos_at(&rope, at);
+            let kind = match f.kind {
+                SymbolKind::Function => CompletionKind::Function,
+                SymbolKind::Variable => CompletionKind::Variable,
+                SymbolKind::Constant => CompletionKind::Constant,
+                SymbolKind::Interface | SymbolKind::Trait => CompletionKind::Interface,
+                _ => CompletionKind::Class,
+            };
+            let range = ide_core::Range { start: at, end: at };
+            Some(CompletionItem {
+                kind: Some(kind),
+                additional_edits: vec![ide_core::TextEdit { range, new_text }],
+                ..named_item(&f.name, &f.module, &rope, word.end)
+            })
+        };
+        found.iter().zip(edits).filter_map(item).collect()
+    });
+    Ok(edits.await.unwrap_or_default())
 }
 
 /// Whether the caret at `offset` is outside strings and comments, as the web's `inCommentOrString` tells: the byte
@@ -1433,6 +1481,17 @@ impl CompletionProvider for Provider {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
             })
         });
+        let word = word_start(&text, offset);
+        if self.project_names.get().is_some_and(|start| start != word) {
+            self.project_names.set(None);
+        }
+        let wanted = self.python && !only_templates && word < offset && self.project_names.get().is_some();
+        let project_names = self.view.upgrade().filter(|_| wanted).map(|v| {
+            let (path, whole) = (v.read(cx).path.clone(), text.to_string());
+            self.ask(&Slot::default(), text.len(), cx, move |host, w, _, _| async move {
+                project_names(&host, &w, path, whole, word..offset).await
+            })
+        });
         let sass = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
             let language = &v.read(cx).language;
             matches!(language.as_str(), "scss" | "vue" | "svelte")
@@ -1501,6 +1560,10 @@ impl CompletionProvider for Provider {
             if let Some(task) = named {
                 fixtures.extend(task.await.unwrap_or_default());
             }
+            let project_names = match project_names {
+                Some(task) => task.await.unwrap_or_default(),
+                None => Vec::new(),
+            };
             let (sass_from, sass) = match sass {
                 Some((from, task)) => (from, task.await.unwrap_or_default()),
                 None => (offset, Vec::new()),
@@ -1510,12 +1573,14 @@ impl CompletionProvider for Provider {
                 Err(e)
                     if rows.is_empty()
                         && fixtures.is_empty()
+                        && project_names.is_empty()
                         && sass.is_empty()
                         && own_rows.is_none()
                         && aliases.is_none()
                         && elements.is_none()
                         && http.is_none() =>
                 {
+                    *listed_cell.borrow_mut() = Listed { text: Some(text), offset, items: Vec::new() };
                     return Err(e);
                 }
                 Err(_) => ide_lsp::types::CompletionList { is_incomplete: false, items: Vec::new() },
@@ -1544,6 +1609,15 @@ impl CompletionProvider for Provider {
                 (50 + n - i as i32, text.slice(from..offset).to_string(), item)
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
+            // The server lists some of them itself, from the same module.
+            let listed = |i: &CompletionItem| {
+                all.iter().any(|(_, _, o)| {
+                    o.label == i.label
+                        && (o.additional_edits == i.additional_edits || o.label_description == i.label_description)
+                })
+            };
+            let extra: Vec<_> = project_names.into_iter().filter(|i| !listed(i)).collect();
+            all.extend(extra.into_iter().map(|i| (0, typed.clone(), i)));
             if let Some((range, found)) = &own_rows {
                 let typed = text.slice(range.start..offset).to_string();
                 all.extend(found.iter().map(|i| (60, typed.clone(), compose_item(i, &text, range.clone()))));

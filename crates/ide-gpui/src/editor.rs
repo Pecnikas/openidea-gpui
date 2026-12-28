@@ -3167,6 +3167,32 @@ impl DocView {
         });
     }
 
+    /// Completion asked for while its list is open, or after it found nothing: the list of a Python file then has the
+    /// project's names too.
+    fn complete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(provider) = self.provider.clone().filter(|_| self.language.as_str() == "python") else { return false };
+        let state = self.state.read(cx);
+        let word = crate::lsp::word_start(state.text(), state.cursor());
+        let open = state.completion_menu_state().open;
+        if !open && !provider.completed_nothing(state.text(), state.cursor()) {
+            provider.project_names.set(None);
+            return false;
+        }
+        if provider.project_names.get() == Some(word) {
+            return false;
+        }
+        provider.project_names.set(Some(word));
+        // The providers read this view.
+        let state = self.state.clone();
+        window.defer(cx, move |window, cx| {
+            state.update(cx, |s, cx| {
+                s.dismiss_completion_overlay(cx);
+                s.show_completions(window, cx);
+            });
+        });
+        true
+    }
+
     /// The code action list of alt-enter with the actions of `only` alone (Generate, Refactor items of the text menu).
     fn actions_only(&mut self, only: Only, window: &mut Window, cx: &mut Context<Self>) {
         let handle = self.state.read(cx).focus_handle(cx);
@@ -4623,6 +4649,11 @@ impl Render for DocView {
             }))
             .capture_action(cx.listener(|this, _: &ToggleCodeActions, w, cx| {
                 if this.focused(w, cx) && crate::importhint::accept(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &gpui_kit::component::input::ShowCompletions, w, cx| {
+                if this.focused(w, cx) && this.complete_again(w, cx) {
                     cx.stop_propagation();
                 }
             }))

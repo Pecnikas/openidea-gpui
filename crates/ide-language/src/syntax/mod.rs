@@ -37,6 +37,7 @@ mod php_rewrites;
 #[cfg(test)]
 mod php_rewrites_tests;
 mod property_keys;
+mod python_add_import;
 mod python_annotations;
 mod python_conversions;
 #[cfg(test)]

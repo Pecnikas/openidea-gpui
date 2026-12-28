@@ -2676,3 +2676,37 @@ fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
     let text = rig_text(&mut rig.cx, &view);
     assert_eq!(text, code.replace("    \n", "    Parameters\n    ----------\n    \n"));
 }
+
+#[gpui_kit::test]
+fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppContext) {
+    let code = "import os\n\nOrdinary = 1\n";
+    let models = "class OrderBook: ...\nclass Shelf:\n    class OrderInner: ...\n";
+    let files: &[(&str, &[u8])] = &[("a.py", code.as_bytes()), ("shop/models.py", models.as_bytes())];
+    let mut rig = rig_with(cx, files);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap();
+    rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(code.len()..code.len(), cx));
+    rig.cx.simulate_input("Ord");
+    let labels = |state: &Entity<gpui_kit::component::input::EditorState>, cx: &gpui_kit::VisualTestContext| {
+        state.read_with(cx, |s, _| {
+            s.completion_menu_state().items.iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+        })
+    };
+    rig.cx.run_until_parked();
+    assert!(!labels(&state, &rig.cx).contains(&"OrderBook".to_owned()));
+    rig.cx.simulate_keystrokes("ctrl-space");
+    rig.until("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
+    rig.cx.simulate_keystrokes("ctrl-space");
+    rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
+    assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    let text = rig_text(&mut rig.cx, &view);
+    assert_eq!(text, "import os\nfrom shop.models import OrderBook\n\nOrdinary = 1\nOrderBook");
+}
