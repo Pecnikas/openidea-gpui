@@ -129,6 +129,9 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries. So do modules that only repackage their dependencies with the shade plugin.
 - The Java and Python language servers say when they run out of memory; the Java one restarts.
 - Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
+- Run configurations reload after an edit of `run.local.toml`, every CMake build preset can be selected, and bracketed pnpm workspace lists are read. Surefire failures no longer land in the test before them.
+- Debugging C++ with CodeLLDB waits for the program to load, and Kotlin falls back to kotlin-debug-adapter.
+- Remote development sends small replies ahead of large ones.
 - Partial staging and patches work with unusual file names and folder prefixes.
 - A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
