@@ -2430,6 +2430,7 @@ impl Render for LogPanel {
                 .items_center()
                 .justify_end()
                 .px_2()
+                .py_1()
                 .border_b_1()
                 .border_color(cx.theme().border)
                 .child(button)

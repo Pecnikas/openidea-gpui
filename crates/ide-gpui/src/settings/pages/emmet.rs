@@ -61,7 +61,15 @@ fn view(draft: &Entity<Draft>, cx: &App) -> impl IntoElement + use<> {
         .flex_col()
         .gap_2()
         .child(switch("emmet-on", "Enable Emmet", options.enabled, |o, on| o.enabled = on))
-        .child(div().flex().items_center().gap_2().child(tr("Expand abbreviation with")).child(keys))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .child(div().text_size(metrics::fs_small()).child(tr("Expand abbreviation with")))
+                .child(keys),
+        )
+        .child(hint(tr("For example, ul>li*3 in a markup file or m10 in a stylesheet rule.")))
         .child(
             switch("emmet-unknown", "Enable Emmet for unknown CSS properties", options.expand_unknown, |o, on| {
                 o.expand_unknown = on
@@ -69,5 +77,4 @@ fn view(draft: &Entity<Draft>, cx: &App) -> impl IntoElement + use<> {
             .disabled(!options.enabled),
         )
         .child(hint(tr("CSS properties Emmet does not know expand as written instead of being ignored.")))
-        .child(hint(tr("For example, ul>li*3 in a markup file or m10 in a stylesheet rule.")))
 }

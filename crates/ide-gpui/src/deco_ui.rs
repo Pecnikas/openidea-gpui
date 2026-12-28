@@ -748,11 +748,16 @@ pub fn crumbs(view: &DocView, root: Option<&Path>, cx: &App) -> Vec<Crumb> {
             node: None,
         });
     }
-    let parts: Vec<String> =
-        relative.unwrap_or(&view.path).components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect();
+    let parts: Vec<String> = match crate::maven::effective_title(&view.path) {
+        Some(title) => vec![title],
+        None => {
+            let path = relative.unwrap_or(&view.path);
+            path.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect()
+        }
+    };
     let last = parts.len().saturating_sub(1);
     for (i, label) in parts.into_iter().enumerate() {
-        let icon = if i == last { icons::file_icon_name(&label) } else { "folder" };
+        let icon = if i == last { icons::file_icon_name(&view.name()) } else { "folder" };
         out.push(Crumb { label, icon, at: None, node: None });
     }
     let row = view.cursor(cx).line;

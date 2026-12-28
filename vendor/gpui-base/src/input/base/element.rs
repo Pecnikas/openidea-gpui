@@ -4335,6 +4335,15 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                         // Paint background to cover any existing text
                         let bg_bounds = Bounds::new(p, size(first_line.width + px(4.), line_height));
                         window.paint_quad(fill(bg_bounds, editor_background));
+                        // OpenIDEA: the row keeps the colour it has under the rest of its text.
+                        let row_color = line_backgrounds
+                            .iter()
+                            .find(|&&(y, ..)| y == cursor_row_y)
+                            .map(|&(.., color)| color)
+                            .or(active_fill.and(active_line_color));
+                        if let Some(color) = row_color {
+                            window.paint_quad(fill(bg_bounds, color));
+                        }
 
                         // Paint first line completion text
                         _ = first_line.paint(p, line_height, text_align, None, window, cx);
@@ -5044,6 +5053,46 @@ mod tests {
             let layout = editor.read(cx).last_layout.clone().unwrap();
             let (numbers_x, _) = gutter_column(&layout, true, GutterColumn::LineNumbers);
             assert!((numbers_x - layout.gutter_icon_width).abs() < px(0.01));
+        });
+    }
+
+    // OpenIDEA
+    #[gpui::test]
+    fn an_inline_completion_keeps_the_color_of_its_row(cx: &mut TestAppContext) {
+        let (editor, window) = decoration_editor(cx, "one\ntwo", false);
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        cx.update(|window, cx| {
+            editor.update(cx, |state, cx| {
+                state.create_line_decorations_collection(Bands::new(false), cx);
+                state.focus(window, cx);
+                state.set_cursor_position(lsp_types::Position::new(0, 3), window, cx);
+                state.extras.inline_completion.item = Some(lsp_types::InlineCompletionItem {
+                    insert_text: "ghost".into(),
+                    filter_text: None,
+                    range: None,
+                    command: None,
+                    insert_text_format: None,
+                });
+                cx.notify();
+            });
+            window.draw(cx).clear(cx);
+
+            let red = gpui::Background::from(gpui::red());
+            let quads = window.painted_quads();
+            let band = editor.read(cx).row_bounds(0).unwrap().scale(window.scale_factor());
+            // The suggestion's own cover: a part of the row, painted over its band.
+            let covers: Vec<_> = quads
+                .iter()
+                .filter(|quad| {
+                    quad.bounds.top() == band.top()
+                        && quad.bounds.size.height == band.size.height
+                        && quad.bounds.size.width < band.size.width
+                        && quad.bounds.left() > band.left()
+                })
+                .map(|quad| quad.background)
+                .collect();
+            assert!(covers.len() >= 2, "the suggestion is painted: {quads:?}");
+            assert_eq!(covers.last(), Some(&red), "the row's colour lies on top of the cover");
         });
     }
 

@@ -1685,7 +1685,7 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .h(px(4.))
         .flex_none()
         .rounded(px(2.))
-        .bg(p.border)
+        .bg(p.border_strong)
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 

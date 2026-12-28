@@ -92,9 +92,12 @@ fn the_windows_and_dialogs_are_made_at_their_first_use(cx: &mut gpui_kit::TestAp
         rig.cx.run_until_parked();
     }
     assert_eq!(panel(&mut rig), first, "hiding keeps it");
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(Pipelines, cx)));
+    assert_eq!(made(&mut rig), (0, true, true));
+    assert!(rig.cx.debug_bounds("gitlab-pipelines-empty").is_some());
 
     let accounts = dialog(&mut rig);
-    assert_eq!(made(&mut rig), (1, true, false), "only the dialog asked for");
+    assert_eq!(made(&mut rig), (1, true, true), "only the dialog asked for");
     assert_eq!(dialog(&mut rig).entity_id(), accounts.entity_id());
 }
 

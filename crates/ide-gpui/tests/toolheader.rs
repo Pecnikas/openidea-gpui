@@ -102,3 +102,30 @@ fn fields_and_buttons_have_the_colour_of_controls_in_every_theme(cx: &mut TestAp
         });
     }
 }
+
+#[gpui_kit::test]
+fn a_click_that_opens_a_menu_leaves_no_tooltip_over_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let more = rig.cx.debug_bounds("stripe-more").expect("the More Tool Windows button").center();
+    let hover = |rig: &mut common::Rig, at| {
+        rig.cx.simulate_mouse_move(at, None, Modifiers::none());
+        rig.cx.run_until_parked();
+    };
+    let shown = |rig: &mut common::Rig| {
+        rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds("tooltip").is_some()
+    };
+    hover(&mut rig, more);
+    assert!(shown(&mut rig), "the button has a tooltip");
+    hover(&mut rig, more + point(px(400.), px(0.)));
+    assert!(!shown(&mut rig));
+    // Clicked before the tooltip's delay is over.
+    hover(&mut rig, more);
+    rig.cx.simulate_click(more, Modifiers::default());
+    rig.cx.run_until_parked();
+    let row = ToolId::ALL.iter().position(|&id| id == ToolId::Bookmarks).unwrap();
+    let row = Box::leak(format!("stripe-more-menu-{row}").into_boxed_str());
+    assert!(rig.cx.debug_bounds(row).is_some(), "the menu is open");
+    assert!(!shown(&mut rig), "no tooltip covers the menu");
+}
