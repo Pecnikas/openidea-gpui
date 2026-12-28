@@ -1308,7 +1308,7 @@ impl storage::Host for StoreData {
         if let Err(e) = self.require(Capability::Storage) {
             return Ok(Err(e));
         }
-        Ok(self.host.storage_get(&key).map_err(to_wit))
+        Ok(self.lookup(|this| this.host.storage_get(&key)).map_err(to_wit))
     }
 
     fn set(&mut self, key: String, value: String) -> Fallible<()> {
@@ -1329,7 +1329,7 @@ impl storage::Host for StoreData {
         if let Err(e) = self.require(Capability::Storage) {
             return Ok(Err(e));
         }
-        Ok(self.host.storage_keys(&prefix).map_err(to_wit))
+        Ok(self.lookup(|this| this.host.storage_keys(&prefix)).map_err(to_wit))
     }
 }
 
@@ -1343,8 +1343,7 @@ impl workspace::Host for StoreData {
     }
 
     fn project_of(&mut self, path: String) -> wasmtime::Result<Option<Resource<ProjectRes>>> {
-        self.host
-            .project_of(Path::new(&path))
+        self.lookup(|this| this.host.project_of(Path::new(&path)))
             .map(|root| {
                 let generation = self.host.project_generation(&root).unwrap_or(0);
                 self.push(ProjectRes { root, generation })
@@ -1367,7 +1366,7 @@ impl workspace::Host for StoreData {
             return Ok(Err(e));
         }
         let mut out = Vec::new();
-        for root in self.host.projects() {
+        for root in self.lookup(|this| this.host.projects()) {
             let generation = self.host.project_generation(&root).unwrap_or(0);
             out.push(self.push(ProjectRes { root, generation })?);
         }
@@ -1427,17 +1426,19 @@ impl workspace::HostProject for StoreData {
             return Ok(Err(e));
         }
         let root = self.table.get(&this)?.root.clone();
-        let real = match self.resolve_in_project(&root, &path) {
-            Ok(real) => real,
-            Err(e) => {
-                let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
-                return Ok(Err(e));
+        Ok(self.lookup(|this| {
+            let real = match this.resolve_in_project(&root, &path) {
+                Ok(real) => real,
+                Err(e) => {
+                    let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
+                    return Err(e);
+                }
+            };
+            if let Some(text) = this.host.buffer_text(&real) {
+                return Ok(text);
             }
-        };
-        if let Some(text) = self.host.buffer_text(&real) {
-            return Ok(Ok(text));
-        }
-        Ok(sandbox::read_text(&real).map_err(wit::Error::Failed))
+            sandbox::read_text(&real).map_err(wit::Error::Failed)
+        }))
     }
 
     fn read_bytes(&mut self, this: Resource<ProjectRes>, path: String) -> Fallible<Vec<u8>> {
@@ -1445,15 +1446,17 @@ impl workspace::HostProject for StoreData {
             return Ok(Err(e));
         }
         let root = self.table.get(&this)?.root.clone();
-        let real = match self.resolve_in_project(&root, &path) {
-            Ok(real) => real,
-            Err(e) => {
-                let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
-                return Ok(Err(e));
-            }
-        };
-        // The bytes on disk: an unsaved text buffer does not apply, binary files are the point.
-        Ok(sandbox::read_bytes(&real).map_err(wit::Error::Failed))
+        Ok(self.lookup(|this| {
+            let real = match this.resolve_in_project(&root, &path) {
+                Ok(real) => real,
+                Err(e) => {
+                    let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
+                    return Err(e);
+                }
+            };
+            // The bytes on disk: an unsaved text buffer does not apply, binary files are the point.
+            sandbox::read_bytes(&real).map_err(wit::Error::Failed)
+        }))
     }
 
     fn exists(&mut self, this: Resource<ProjectRes>, path: String) -> Fallible<bool> {
@@ -1461,22 +1464,20 @@ impl workspace::HostProject for StoreData {
             return Ok(Err(e));
         }
         let root = self.table.get(&this)?.root.clone();
-        match self.inside_project(&root, &path) {
-            Err(e) => Ok(Err(wit::Error::Invalid(e))),
-            Ok(false) => {
-                Ok(Err(wit::Error::Invalid(format!("{path}: access outside the project root is not allowed"))))
-            }
+        Ok(self.lookup(|this| match this.inside_project(&root, &path) {
+            Err(e) => Err(wit::Error::Invalid(e)),
+            Ok(false) => Err(wit::Error::Invalid(format!("{path}: access outside the project root is not allowed"))),
             Ok(true) => {
                 let requested = Path::new(&path);
                 let joined =
                     |root: &Path| if requested.is_absolute() { requested.to_path_buf() } else { root.join(requested) };
                 let mut exists = joined(&root).exists();
                 if !exists && !requested.is_absolute() {
-                    exists = self.host.member_roots(&root).iter().any(|root| joined(root).exists());
+                    exists = this.host.member_roots(&root).iter().any(|root| joined(root).exists());
                 }
-                Ok(Ok(exists))
+                Ok(exists)
             }
-        }
+        }))
     }
 
     fn stat(&mut self, this: Resource<ProjectRes>, path: String) -> Fallible<workspace::FileStat> {
@@ -1484,14 +1485,16 @@ impl workspace::HostProject for StoreData {
             return Ok(Err(e));
         }
         let root = self.table.get(&this)?.root.clone();
-        let real = match self.resolve_in_project(&root, &path) {
-            Ok(real) => real,
-            Err(e) => {
-                let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
-                return Ok(Err(e));
-            }
-        };
-        Ok(file_stat(&real, &path))
+        Ok(self.lookup(|this| {
+            let real = match this.resolve_in_project(&root, &path) {
+                Ok(real) => real,
+                Err(e) => {
+                    let e = if e.ends_with("no such file") { wit::Error::NotFound(e) } else { wit::Error::Invalid(e) };
+                    return Err(e);
+                }
+            };
+            file_stat(&real, &path)
+        }))
     }
 
     fn find_files(&mut self, this: Resource<ProjectRes>, glob: String, limit: u32) -> Fallible<Vec<String>> {
@@ -3696,7 +3699,7 @@ impl views::Host for StoreData {
 impl settings::Host for StoreData {
     fn get(&mut self, key: String) -> wasmtime::Result<Option<String>> {
         let root = if self.invocation.global_settings { None } else { self.invocation.workspace_root.clone() };
-        Ok(self.host.setting(root.as_deref(), &clip(key, 128)))
+        Ok(self.lookup(|this| this.host.setting(root.as_deref(), &clip(key, 128))))
     }
 
     fn open(&mut self, page: Option<String>) -> Fallible<()> {
@@ -3758,69 +3761,66 @@ impl From<sandbox::Refusal> for wit::Error {
 /// `fs.write:<path>` grants.
 impl fs::Host for StoreData {
     fn plugin_dir(&mut self) -> Fallible<String> {
-        Ok(self.host.plugin_dir().map(|dir| to_ipc(&dir)).map_err(to_wit))
+        Ok(self.lookup(|this| this.host.plugin_dir()).map(|dir| to_ipc(&dir)).map_err(to_wit))
     }
 
     fn read_file(&mut self, path: String) -> Fallible<String> {
-        let real = match self.granted_file(&path) {
-            Ok(real) => real,
-            Err(e) => return Ok(Err(e)),
-        };
-        Ok(self.host.read_text_file(&real, sandbox::MAX_READ_BYTES as usize).map_err(to_wit))
+        Ok(self.lookup(|this| {
+            let real = this.granted_file(&path)?;
+            this.host.read_text_file(&real, sandbox::MAX_READ_BYTES as usize).map_err(to_wit)
+        }))
     }
 
     fn read_bytes(&mut self, path: String) -> Fallible<Vec<u8>> {
         use std::io::Read;
-        let real = match self.granted_file(&path) {
-            Ok(real) => real,
-            Err(e) => return Ok(Err(e)),
-        };
-        let max = sandbox::MAX_READ_BYTES;
-        let read = std::fs::File::open(&real).and_then(|file| {
-            let mut bytes = Vec::new();
-            // One byte over: a file that grew past the limit is refused, not truncated.
-            file.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
-        });
-        Ok(match read {
-            Ok(bytes) if bytes.len() as u64 > max => {
-                Err(wit::Error::Invalid(format!("{path}: larger than {} MiB", max >> 20)))
+        Ok(self.lookup(|this| {
+            let real = this.granted_file(&path)?;
+            let max = sandbox::MAX_READ_BYTES;
+            let read = std::fs::File::open(&real).and_then(|file| {
+                let mut bytes = Vec::new();
+                // One byte over: a file that grew past the limit is refused, not truncated.
+                file.take(max + 1).read_to_end(&mut bytes).map(|_| bytes)
+            });
+            match read {
+                Ok(bytes) if bytes.len() as u64 > max => {
+                    Err(wit::Error::Invalid(format!("{path}: larger than {} MiB", max >> 20)))
+                }
+                Ok(bytes) => Ok(bytes),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    Err(wit::Error::NotFound(format!("{path}: no such file")))
+                }
+                Err(e) => Err(wit::Error::Failed(format!("{path}: {e}"))),
             }
-            Ok(bytes) => Ok(bytes),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                Err(wit::Error::NotFound(format!("{path}: no such file")))
-            }
-            Err(e) => Err(wit::Error::Failed(format!("{path}: {e}"))),
-        })
+        }))
     }
 
     fn stat(&mut self, path: String) -> Fallible<workspace::FileStat> {
-        Ok(self.granted_file(&path).and_then(|real| file_stat(&real, &path)))
+        Ok(self.lookup(|this| this.granted_file(&path).and_then(|real| file_stat(&real, &path))))
     }
 
     fn read_range(&mut self, path: String, offset: u64, max: u32) -> Fallible<fs::ByteRange> {
         use std::io::{Error, ErrorKind, Read, Seek, SeekFrom};
 
-        let real = match self.granted_file(&path) {
-            Ok(real) => real,
-            Err(e) => return Ok(Err(e)),
-        };
-        let read = std::fs::metadata(&real).and_then(|meta| {
-            if !meta.is_file() {
-                return Err(Error::new(ErrorKind::InvalidInput, "not a file"));
-            }
-            let mut file = std::fs::File::open(real)?;
-            let size = file.metadata()?.len();
-            let offset = offset.min(size);
-            let len = u64::from(max).min(sandbox::MAX_READ_BYTES).min(size - offset);
-            file.seek(SeekFrom::Start(offset))?;
-            let mut data = Vec::with_capacity(len as usize);
-            file.take(len).read_to_end(&mut data)?;
-            Ok(fs::ByteRange { offset, data, size })
-        });
-        Ok(read.map_err(|e| match e.kind() {
-            ErrorKind::InvalidInput => wit::Error::Invalid(format!("{path}: {e}")),
-            ErrorKind::NotFound => wit::Error::NotFound(format!("{path}: no such file")),
-            _ => wit::Error::Failed(format!("{path}: {e}")),
+        Ok(self.lookup(|this| {
+            let real = this.granted_file(&path)?;
+            let read = std::fs::metadata(&real).and_then(|meta| {
+                if !meta.is_file() {
+                    return Err(Error::new(ErrorKind::InvalidInput, "not a file"));
+                }
+                let mut file = std::fs::File::open(real)?;
+                let size = file.metadata()?.len();
+                let offset = offset.min(size);
+                let len = u64::from(max).min(sandbox::MAX_READ_BYTES).min(size - offset);
+                file.seek(SeekFrom::Start(offset))?;
+                let mut data = Vec::with_capacity(len as usize);
+                file.take(len).read_to_end(&mut data)?;
+                Ok(fs::ByteRange { offset, data, size })
+            });
+            read.map_err(|e| match e.kind() {
+                ErrorKind::InvalidInput => wit::Error::Invalid(format!("{path}: {e}")),
+                ErrorKind::NotFound => wit::Error::NotFound(format!("{path}: no such file")),
+                _ => wit::Error::Failed(format!("{path}: {e}")),
+            })
         }))
     }
 
