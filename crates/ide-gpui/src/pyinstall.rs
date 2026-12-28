@@ -13,9 +13,15 @@ use ide_host::ops::Channel;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-/// basedpyright / Pyright, ty, Pyrefly (and its former name for it).
-const MISSING_IMPORT_CODES: [&str; 5] =
-    ["reportMissingImports", "reportMissingModuleSource", "unresolved-import", "missing-import", "import-error"];
+/// basedpyright / Pyright, ty, Pyrefly (without the package, without its source, and a former name).
+const MISSING_IMPORT_CODES: [&str; 6] = [
+    "reportMissingImports",
+    "reportMissingModuleSource",
+    "unresolved-import",
+    "missing-import",
+    "missing-source-for-stubs",
+    "import-error",
+];
 
 /// Import names whose distribution is called something else. Dotted names are parts of a package several projects
 /// share; an empty distribution is such a package itself, whose other parts can't be told.
@@ -367,6 +373,8 @@ mod tests {
         assert_eq!(named("import requests as r", "Cannot resolve `requests.api`").as_deref(), Some("requests.api"));
         assert_eq!(named(".models", "Import \".models\" could not be resolved"), None);
         assert_eq!(named("", "Import \"..x\" could not be resolved"), None);
+        let stubs = "Stubs for `requests` are bundled with Pyrefly but the source files for the package are not found.";
+        assert_eq!(missing_module(Some("missing-source-for-stubs"), "", stubs).as_deref(), Some("requests"));
         assert_eq!(missing_module(Some("reportUndefinedVariable"), "yaml", ""), None);
         assert_eq!(missing_module(None, "yaml", ""), None);
     }
