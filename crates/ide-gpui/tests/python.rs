@@ -12,7 +12,7 @@ mod common;
 
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
-use common::{Rig, rig_prepared};
+use common::{Rig, rig_prepared, rig_with};
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::debug::Debugger;
 use ide_gpui::editor::DocView;
@@ -1165,7 +1165,15 @@ fn a_failing_creation_tells_the_tools_error_and_keeps_the_interpreter(cx: &mut T
     });
     rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_some()), "the dialog stays open");
+    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_none()), "the dialog makes way for the task");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the tool's own words", move |cx| {
+        overlay.read_with(cx, |o, _| {
+            o.notice().is_some_and(|(level, text)| {
+                *level == ide_gpui::prompt::Level::Error && text.contains("No module named venv")
+            })
+        })
+    });
     assert!(!root.join(".openidea/settings.toml").exists(), "no interpreter was chosen");
     let p = interpreters(&rig);
     assert_eq!(
@@ -1714,7 +1722,6 @@ fn version_of(rig: &Rig, panel: &Entity<ide_gpui::pypackages::PackagesPanel>, na
     })
 }
 
-/// Runs `op` on `requirement` in the panel and waits for the list after it.
 /// An environment whose pip runs the shell script `pip`, with `$log` a file beside the interpreter.
 #[cfg(unix)]
 fn venv_with_pip(dir: &Path, pip: &str) -> PathBuf {
@@ -1789,6 +1796,7 @@ fn installing_a_package_refreshes_the_external_libraries(cx: &mut TestAppContext
     assert_eq!(loads(&rig), before + 1);
 }
 
+/// Runs `op` on `requirement` in the panel and waits for the list after it.
 fn package_job(
     rig: &mut Rig,
     panel: &Entity<ide_gpui::pypackages::PackagesPanel>,
@@ -2637,4 +2645,34 @@ fn a_refused_python_move_says_why_and_escape_returns_to_the_editor(cx: &mut Test
     assert!(view.read_with(&rig.cx, |v, _| v.moving.is_none()));
     let focused = rig.cx.update(|window, cx| view.read(cx).state.read(cx).focus_handle(cx).is_focused(window));
     assert!(focused);
+}
+
+#[gpui_kit::test]
+fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
+    let code = "def f(a):\n    \"\"\"Does it.\n\n    \n    \"\"\"\n    return a\n";
+    let mut rig = rig_with(cx, &[("a.py", code.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "editor.docstringFormat".into(),
+        "\"numpy\"".into(),
+    )
+    .unwrap();
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let at = code.find("    \n").unwrap() + 4;
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(at..at, cx));
+    rig.cx.simulate_input("Par");
+    rig.until("the section", |cx| {
+        state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "Parameters"))
+    });
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    let text = rig_text(&mut rig.cx, &view);
+    assert_eq!(text, code.replace("    \n", "    Parameters\n    ----------\n    \n"));
 }

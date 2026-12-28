@@ -43,6 +43,7 @@ mod python_conversions;
 mod python_conversions_tests;
 mod python_docs;
 mod python_docstring;
+mod python_docstring_tags;
 mod python_exports;
 mod python_facts;
 mod python_fixtures;

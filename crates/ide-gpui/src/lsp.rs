@@ -1277,6 +1277,19 @@ impl CompletionProvider for Provider {
             let v = v.read(cx);
             crate::langcomments::complete(&v.backend.host, &v.language, &text, offset)
         });
+        // The tags of a Python docstring.
+        let ids = ids.or_else(|| {
+            let v = self.view.upgrade().filter(|_| self.python && !only_templates)?.read(cx);
+            let settings = v.backend.effective();
+            let format = settings.editor.docstring_format.as_str();
+            let whole = text.to_string();
+            let (range, tags) =
+                v.backend.host.syntax().python_docstring_tags(&whole, offset, format, &v.indent.unit())?;
+            // Spaces alone do not open the list, only a request for it does.
+            let wanted = !range.is_empty() || explicit;
+            let item = |(tag, insert): (&str, String)| crate::compose::Item { label: tag.into(), insert, detail: "" };
+            wanted.then(|| (range, tags.into_iter().map(item).collect()))
+        });
         // A server has nothing to say there.
         let in_id = ids.is_some();
         let own_rows = ids.or(own_rows);
@@ -1657,9 +1670,11 @@ impl CompletionProvider for Provider {
         if self.pom.get() && matches!(new_text, "<" | "-") {
             return true;
         }
-        // The names and filters of a template.
+        // `@param` in a docstring, the names and filters of a template.
         let language = || self.view.upgrade().map(|v| v.read(cx).language.clone()).unwrap_or_default();
-        if matches!(new_text, "'" | "\"" | "''" | "\"\"" | "/" | "|") && crate::django::applies(&language()) {
+        if self.python && new_text == "@"
+            || matches!(new_text, "'" | "\"" | "''" | "\"\"" | "/" | "|") && crate::django::applies(&language())
+        {
             return true;
         }
         matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
