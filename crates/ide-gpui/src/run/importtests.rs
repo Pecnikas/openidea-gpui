@@ -222,7 +222,10 @@ mod tests {
         assert_eq!(names(&runs), (tabs, vec![]));
         let empty = write("empty.xml", "<testsuite name='Empty' tests='0'/>");
         let others = [a, empty.clone(), reports.join("gone.xml"), write("testng.xml", "<suite/>")];
-        assert_eq!(names(&others), (vec![("a.xml".into(), 1)], vec!["gone.xml".into(), "testng.xml".into()]));
+        assert_eq!(
+            names(&others),
+            (vec![("surefire-reports".into(), 1)], vec!["gone.xml".into(), "testng.xml".into()])
+        );
         assert_eq!(names(&[empty]), (vec![], vec!["empty.xml".to_owned()]));
     }
 }

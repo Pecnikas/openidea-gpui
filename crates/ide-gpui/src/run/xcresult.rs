@@ -157,7 +157,9 @@ mod tests {
     use crate::testtree::{Results, rerun_failed};
     #[test]
     fn xcresult_builds_the_tree_and_reruns_the_failed_identifier() {
-        let events = parse(include_str!("../../tests/fixtures/xcresult-tests.json")).unwrap();
+        let values = r#"XCTAssertEqual failed: (\"4\") is not equal to (\"5\")"#;
+        let report = include_str!("../../tests/fixtures/xcresult-tests.json").replace("XCTAssertEqual failed", values);
+        let events = parse(&report).unwrap();
         assert!(events.iter().any(
             |e| matches!(e,Event::Location{target,..} if target.path=="CartTests.swift" && target.line==Some(14))
         ));
