@@ -316,6 +316,7 @@
   "Compare with '{current}'": "Сравнить с «{current}»",
   "Compare with Clipboard": "Сравнить с буфером обмена",
   "Compiler › Kotlin Compiler": "Компилятор Kotlin",
+  "Basic Completion": "Базовое автодополнение",
   "Completion": "Автодополнение",
   "Configuration": "Конфигурация",
   "Configurations": "Конфигурации",
