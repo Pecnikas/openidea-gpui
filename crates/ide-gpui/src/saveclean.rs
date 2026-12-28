@@ -178,7 +178,7 @@ impl Content {
         let read = |language: &str, text: &str| {
             crate::literals::SYNTAX.with_parsed(&ide_core::LanguageId::new(language), text, &|| false, |p| {
                 let mut found = Vec::new();
-                strings(p.tree.root_node(), &mut found);
+                strings(p.tree.root_node(), text, &mut found);
                 (found, p.tree.root_node().has_error())
             })
         };
@@ -246,7 +246,7 @@ fn scripts(language: &str, text: &str) -> Vec<Range<usize>> {
 }
 
 /// The parts of `node` that are the value of a string, the code inside it left out.
-fn strings(node: Node<'_>, found: &mut Vec<Range<usize>>) {
+fn strings(node: Node<'_>, text: &str, found: &mut Vec<Range<usize>>) {
     let kind = node.kind();
     let code = kind.starts_with("interpolat") && !kind.contains("string")
         || matches!(
@@ -268,13 +268,13 @@ fn strings(node: Node<'_>, found: &mut Vec<Range<usize>>) {
         ]
         .iter()
         .any(|k| kind.to_ascii_lowercase().contains(k)));
-    if value && node.start_position().row == node.end_position().row {
+    if value && kind != "block_scalar" && node.start_position().row == node.end_position().row {
         return;
     }
     let mut cursor = node.walk();
     if !value {
         for child in node.children(&mut cursor) {
-            strings(child, found);
+            strings(child, text, found);
         }
         return;
     }
@@ -284,10 +284,15 @@ fn strings(node: Node<'_>, found: &mut Vec<Range<usize>>) {
     code_in(node, &mut inner);
     for part in inner {
         found.push(at..part.start_byte());
-        strings(part, found);
+        strings(part, text, found);
         at = part.end_byte();
     }
-    found.push(at..node.end_byte());
+    let mut end = node.end_byte();
+    // YAML's tree leaves out the spaces of the last line of a block, which are part of its value.
+    if kind == "block_scalar" && !text[..end].ends_with('\n') {
+        end += text[end..].find('\n').unwrap_or(text.len() - end);
+    }
+    found.push(at..end);
 }
 
 /// The interpolated code of the string `node`, in order.

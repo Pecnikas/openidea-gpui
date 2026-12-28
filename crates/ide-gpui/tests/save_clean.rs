@@ -263,7 +263,7 @@ fn the_caret_of_the_other_view_of_the_file_stays_too(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\nthree")]);
     let first = open(&mut rig, "a.txt");
     let second = split(&mut rig, &first);
-    edit(&mut rig, &first, 3, "  \nnew  ", 0);
+    edit(&mut rig, &first, 3, "  \nnew  ", 12);
     let s = second.clone();
     rig.until("the text in the second view", |cx| s.read_with(cx, |v, cx| v.text(cx)).starts_with("one  \nnew  \n"));
     select(&mut rig, &second, 11..11);

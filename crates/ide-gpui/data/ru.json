@@ -722,7 +722,6 @@
   "File name patterns": "Шаблоны имён файлов",
   "File Nesting": "Вложенность файлов",
   "File Nesting Rules": "Правила вложенности файлов",
-  "File Nesting Rules…": "Правила вложенности файлов…",
   "Invalid file nesting rules": "Неверные правила вложенности файлов",
   "One parent suffix per line, its child suffixes separated by semicolons, for example .ts=.js; .js.map": "По одному родительскому суффиксу в строке, дочерние суффиксы через точку с запятой, например .ts=.js; .js.map",
   "File not found": "Файл не найден",
