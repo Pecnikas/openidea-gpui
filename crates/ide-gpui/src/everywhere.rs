@@ -122,13 +122,14 @@ pub fn split_command(query: &str) -> Option<(Tab, &str)> {
     TABS.iter().find(|(_, label)| label.eq_ignore_ascii_case(word)).map(|(tab, _)| (*tab, tail))
 }
 
-/// `/` or `/fi` lists the scope commands that start with the typed word (the All tab has none).
-/// `src/` in All or Files looks for folders only: the name to look for. A lone `/` lists the commands.
+/// `src/` (on Windows also `src\\`) in All or Files looks for folders only: the name to look for. A lone `/` lists the
+/// commands.
 pub fn directories(tab: Tab, query: &str) -> Option<&str> {
-    let name = query.trim().strip_suffix('/')?;
+    let name = query.trim().strip_suffix(std::path::is_separator)?;
     (matches!(tab, Tab::All | Tab::Files) && !name.is_empty()).then_some(name)
 }
 
+/// `/` or `/fi` lists the scope commands that start with the typed word (the All tab has none).
 pub fn command_list(query: &str) -> Vec<(String, &'static str)> {
     let Some(word) = query.strip_prefix('/').filter(|w| !w.contains(char::is_whitespace)) else { return Vec::new() };
     let word = word.to_lowercase();
@@ -659,6 +660,15 @@ impl Everywhere {
         self.open = true;
         self.focus_pending = true;
         self.input.update(cx, |i, cx| i.set_value("", window, cx));
+        self.query_changed(window, cx);
+    }
+
+    /// Starts with `text`, selected so that typing replaces it.
+    pub fn seed(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| {
+            i.set_value(text, window, cx);
+            i.select_all(window, cx);
+        });
         self.query_changed(window, cx);
     }
 

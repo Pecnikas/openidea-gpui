@@ -3784,12 +3784,37 @@ impl Workspace {
         &self.find_popup
     }
 
+    /// The one line of text a search starts from: selected in an agent's reply or another text of the window, else in
+    /// the focused editor, else in the active one.
+    fn selected_line(&self, window: &mut Window, cx: &mut App) -> Option<String> {
+        const MAX_QUERY: usize = 200;
+        let query = |text: &str| {
+            let text = text.trim();
+            (!text.is_empty() && text.len() <= MAX_QUERY && !text.contains(['\r', '\n'])).then(|| text.to_owned())
+        };
+        let shown = gpui_kit::base::TextSelection::selected_text(window, cx);
+        if !shown.trim().is_empty() {
+            return query(&shown);
+        }
+        let area = self.editors.read(cx);
+        let mut views = area.views().into_iter().chain(area.diff_views());
+        let focused = views.find(|v| v.read(cx).state.read(cx).focus_handle(cx).contains_focused(window, cx));
+        let view = focused.or_else(|| self.active_editor(cx))?;
+        let state = view.read(cx).state.read(cx);
+        let range = state.selected_range();
+        (range.len() <= MAX_QUERY).then(|| query(&state.text().slice(range).to_string())).flatten()
+    }
+
     pub fn find_in_files(&mut self, replacing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected_line(window, cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let open: Vec<PathBuf> = self.editors.read(cx).tabs().iter().map(|v| v.read(cx).path.clone()).collect();
         let excluded = self.tree.read(cx).excluded_folder(window, cx);
         self.find_popup.update(cx, |p, cx| {
             p.show(replacing, active, open, window, cx);
+            if let Some(text) = selected {
+                p.panel().clone().update(cx, |panel, cx| panel.seed(text, window, cx));
+            }
             if let Some(dir) = excluded {
                 p.panel().clone().update(cx, |panel, cx| panel.search_in(&dir, window, cx));
             }
@@ -3800,9 +3825,13 @@ impl Workspace {
         self.publish_plugin_facts(cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let libraries = self.tree.read(cx).library_folders();
+        let selected = self.selected_line(window, cx);
         self.everywhere.update(cx, |e, cx| {
             e.set_libraries(libraries);
-            e.show(tab, active, window, cx)
+            e.show(tab, active, window, cx);
+            if let Some(text) = selected {
+                e.seed(text, window, cx);
+            }
         });
     }
 

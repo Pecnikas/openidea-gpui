@@ -380,3 +380,42 @@ fn files_with_non_project_items_list_the_files_of_library_folders(cx: &mut TestA
         })
     });
 }
+
+#[gpui_kit::test]
+fn a_search_starts_with_the_one_line_selected_in_the_editor(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"say needle here\nmore\n")]);
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+    let state = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
+    let mut query = |range: std::ops::Range<usize>| {
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(range, cx);
+        });
+        let e = show(&mut rig);
+        let everywhere = e.read_with(&rig.cx, |e, cx| e.input().read(cx).value().to_string());
+        rig.cx.simulate_input("z");
+        let typed = e.read_with(&rig.cx, |e, cx| e.input().read(cx).value().to_string());
+        assert_eq!(typed, "z", "typing replaces it");
+        rig.cx.update(|window, cx| e.update(cx, |e, cx| e.close(window, cx)));
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.find_in_files(false, window, cx)));
+        rig.cx.run_until_parked();
+        let popup = rig.ws.read_with(&rig.cx, |w, _| w.find_popup().clone());
+        let panel = popup.read_with(&rig.cx, |p, _| p.panel().clone());
+        let find = panel.read_with(&rig.cx, |p, cx| p.query_input().read(cx).value().to_string());
+        rig.cx.update(|window, cx| popup.update(cx, |p, cx| p.close(window, cx)));
+        (everywhere, find)
+    };
+    assert_eq!(query(4..10), ("needle".into(), "needle".into()));
+    assert_eq!(query(4..18), (String::new(), "needle".into()), "two lines are no query");
+}
+
+#[test]
+fn a_query_that_ends_with_a_separator_looks_for_folders() {
+    use ide_gpui::everywhere::directories;
+    assert_eq!(directories(Tab::All, "src/"), Some("src"));
+    assert_eq!(directories(Tab::Files, "src\\"), cfg!(windows).then_some("src"));
+}
