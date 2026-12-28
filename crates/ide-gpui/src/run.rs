@@ -2355,7 +2355,7 @@ impl Run {
                         Ok(attached) => {
                             if replay {
                                 view.update(cx, |v, cx| v.reset(cx));
-                                attached.buffered.into_iter().for_each(|chunk| output(chunk));
+                                crate::term::replayed(attached.buffered).into_iter().for_each(|chunk| output(chunk));
                             }
                             attached.info.running
                         }

@@ -6,6 +6,9 @@
 
 pub mod completion;
 mod images;
+mod replay;
+
+pub use replay::{replayed, without_queries};
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ctxpop;
@@ -2305,7 +2308,7 @@ impl TermPanel {
                 this.update(cx, |this, cx| match result {
                     Ok(attached) => {
                         view.update(cx, |v, cx| v.reset(cx));
-                        sink.try_send(attached.buffered);
+                        sink.try_send(without_queries(&attached.buffered).into_owned());
                         let mut gate = live.lock().unwrap();
                         ready.try_iter().for_each(|chunk| sink.try_send(chunk));
                         *gate = None;
