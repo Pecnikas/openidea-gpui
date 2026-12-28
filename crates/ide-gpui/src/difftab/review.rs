@@ -445,7 +445,7 @@ impl DiffTab {
 }
 
 /// The lines of a thread on several.
-fn thread_lines(thread: &ReviewThread) -> Option<SharedString> {
+fn thread_lines(thread: &ReviewThread) -> Option<String> {
     let (from, to) = thread.start.zip(thread.line).filter(|(from, to)| from < to)?;
     Some(crate::locale::messages("Lines {from}\u{2013}{to}", &[("from", &from.to_string()), ("to", &to.to_string())]))
 }

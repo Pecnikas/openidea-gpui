@@ -351,7 +351,7 @@ impl AgentPanel {
         let now = now_ms();
         let several = task.background.len() + usize::from(ended.is_some()) > 1;
         let open = !several || self.background_open;
-        let listed: Vec<_> = ended.map(|o| &o.background).into_iter().chain(&task.background).collect();
+        let listed: Vec<_> = ended.map(|o| &o.background).into_iter().chain(task.background.iter()).collect();
         let rows = listed.into_iter().filter(|_| open).map(|b| {
             let runs = ended.is_none_or(|o| o.background.id != b.id);
             let shown = opened.filter(|o| o.background.id == b.id);

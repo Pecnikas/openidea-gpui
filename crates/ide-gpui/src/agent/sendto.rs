@@ -5,7 +5,7 @@ use super::{AgentPanel, SendToAgent};
 use crate::editor::DocView;
 use crate::theme::{self, metrics};
 use crate::workspace::{ToolId, Workspace};
-use gpui_kit::component::input::RopeExt as _;
+use gpui_kit::component::input::{Rope, RopeExt as _};
 use gpui_kit::*;
 use std::ops::Range;
 use std::path::{Path, PathBuf};

@@ -361,6 +361,7 @@
   "Extract Type Alias": "Выделить псевдоним типа",
   "Field": "Поле",
   "Finished": "Завершено",
+  "Hide Until the Next Message": "Скрыть до следующего сообщения",
   "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной, в режимах, где файлы меняются без запроса, а команды требуют подтверждения.",
   "Keep Agent Change": "Оставить правку агента",
   "Keep Agent Changes in File": "Оставить правки агента в файле",

@@ -3290,6 +3290,11 @@ fn changed_files_show_in_the_session_and_go_back_or_into_the_project_at_once(cx:
     a.turn("edit b.txt newer");
     a.wait("both files", |p| p.strip.len() == 2);
     assert!(!rig::shown(a.cx(), "agent-strip-accept"), "a local task has nothing to accept");
+    click(a.cx(), "agent-strip-hide");
+    assert!(!rig::shown(a.cx(), "agent-strip"), "hidden until the next message");
+    a.turn("Thanks");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-strip"));
     click(a.cx(), "agent-strip-toggle");
     click(a.cx(), "agent-strip-file-1");
     let ws = a.rig.ws.clone();

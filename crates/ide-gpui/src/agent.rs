@@ -360,6 +360,8 @@ pub struct AgentPanel {
     /// The files the shown task changed since it started, listed above the composer, and which ask they answer.
     pub strip: Vec<ide_agent::AgentChange>,
     pub strip_open: bool,
+    /// How many messages a task had when its strip was hidden.
+    strip_hidden: HashMap<String, usize>,
     strip_asked: u64,
     /// The agent display settings in effect, and where their menu is open.
     pub display: ide_core::settings::AgentSettings,
@@ -585,6 +587,7 @@ impl AgentPanel {
             previews_open: HashSet::new(),
             strip: Vec::new(),
             strip_open: false,
+            strip_hidden: HashMap::new(),
             strip_asked: 0,
             view_menu: None,
             folded_live: HashSet::new(),
@@ -856,6 +859,7 @@ impl AgentPanel {
                 self.utf16_len.retain(|(t, _), _| *t != id);
                 self.news.remove(&id);
                 self.discard_diff_comments(&id, cx);
+                self.strip_hidden.remove(&id);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
                 }

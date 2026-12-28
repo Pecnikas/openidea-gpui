@@ -10,7 +10,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_agent::{AgentChange, AgentChangesView, AgentEntry, AgentTurnSummary, Isolation};
+use ide_agent::{AgentChange, AgentChangesView, AgentEntry, AgentTask, AgentTurnSummary, Isolation};
 use ide_host::ops;
 use std::collections::BTreeSet;
 
@@ -59,6 +59,25 @@ impl AgentPanel {
             .ok();
         })
         .detach();
+    }
+
+    /// How many messages the shown task's conversation holds.
+    fn messages(&self) -> Option<usize> {
+        let entries = self.entries.get(self.selected.as_ref()?)?;
+        Some(entries.iter().filter(|e| matches!(e, AgentEntry::User { .. })).count())
+    }
+
+    /// The user is done with what a local task changed: the strip comes back with the next message.
+    fn strip_is_hidden(&self, task: &AgentTask) -> bool {
+        task.isolation == Isolation::Local
+            && self.strip_hidden.get(&task.id).is_some_and(|at| self.messages().is_none_or(|now| now == *at))
+    }
+
+    pub fn hide_strip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(task), Some(messages)) = (self.selected.clone(), self.messages()) else { return };
+        self.strip_hidden.insert(task, messages);
+        self.composer.update(cx, |c, cx| c.focus(window, cx));
+        cx.notify();
     }
 
     /// The files the strip lists, by relative path.
@@ -128,7 +147,7 @@ impl AgentPanel {
     /// The strip above the composer; nothing while the task changed no file or its Changes view is open.
     pub(super) fn changes_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let task = self.selected.as_deref().and_then(|id| self.task(id))?;
-        if self.strip.is_empty() || self.changes.is_some() {
+        if self.strip.is_empty() || self.changes.is_some() || self.strip_is_hidden(task) {
             return None;
         }
         let p = *theme::palette(cx);
@@ -206,6 +225,12 @@ impl AgentPanel {
                                         this.ask_roll_back(task, AgentChangesView::SinceStart, paths, window, cx)
                                     })),
                             )
+                            .when(!worktree, |d| {
+                                d.child(
+                                    icon_button("agent-strip-hide", "close", "Hide Until the Next Message", cx)
+                                        .on_click(cx.listener(|this, _, window, cx| this.hide_strip(window, cx))),
+                                )
+                            })
                         }),
                 )
                 .when(open, |d| {
