@@ -123,7 +123,9 @@ impl Grid {
     /// The selected cells of the current column.
     fn selected_cells(&self) -> impl Iterator<Item = Option<&str>> {
         let col = self.selected.map_or(0, |(_, c)| c);
-        self.selected_rows().into_iter().flatten().filter_map(move |r| Some(self.rows.get(r)?.get(col)?.as_deref()))
+        self.selected_rows().into_iter().flatten().filter_map(move |r| {
+            Some(self.rows.get(r)?.get(col)?.as_deref().map(|v| self.shown(col, v)))
+        })
     }
 
     pub(super) fn details_panel(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -182,7 +184,7 @@ impl Grid {
             (None, _) => div().p_2().text_color(p.fg_muted).child(locale::text("Select a cell")).into_any_element(),
             (Some((r, col)), Tab::Record) => div()
                 .children(self.columns.iter().enumerate().map(|(c, name)| {
-                    line(name.clone().into(), shown(self.rows[r][c].as_deref()).truncate().into_any_element())
+                    line(name.clone().into(), shown(self.rows[r][c].as_deref().map(|v| self.shown(c, v))).truncate().into_any_element())
                         .id(("db-record", c))
                         .debug_selector(move || format!("db-record-{c}"))
                         .when(c == col, |d| d.bg(p.selected))
@@ -195,7 +197,7 @@ impl Grid {
             (Some((r, c)), Tab::Value) => div()
                 .p_2()
                 .debug_selector(|| "db-value".into())
-                .child(shown(self.rows[r][c].as_deref()))
+                .child(shown(self.rows[r][c].as_deref().map(|v| self.shown(c, v))))
                 .when(self.is_cut((r, c)), |d| {
                     d.child(
                         div()

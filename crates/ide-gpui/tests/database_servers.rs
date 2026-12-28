@@ -313,7 +313,37 @@ fn postgresql(cx: &mut TestAppContext) {
     let left = "select count(*) from pg_stat_activity where state = 'active' and query like 'select pg_sleep(60)%'";
     assert_eq!(client.value(left), "0", "nothing keeps running in the server");
     partitions(&mut client);
+    booleans(&mut client);
     client.run(&format!("drop schema {SCHEMA} cascade"));
+}
+
+/// A boolean reads as a word in the grid, a copy and CSV; SQL has the stored letter, and so has what an edit writes.
+fn booleans(client: &mut Client) {
+    client.run(&format!("create table {SCHEMA}.bools (id int primary key, flag bool)"));
+    client.run(&format!("insert into {SCHEMA}.bools values (1, true), (2, false), (3, null)"));
+    let table = client.open("bools");
+    let csv = |c: &Client| table.read_with(&c.rig.cx, |t, _| t.csv().unwrap());
+    assert_eq!(csv(client), "id,flag\n1,true\n2,false\n3,\n");
+    let grid = table.read_with(&client.rig.cx, |t, _| t.grid().clone());
+    client.rig.cx.update(|window, cx| {
+        grid.update(cx, |g, cx| {
+            g.select(0, 1, false, cx);
+            g.focus(window, cx);
+        })
+    });
+    let secondary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    press(&mut client.rig, &format!("{secondary}-c"));
+    assert_eq!(client.rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("true"));
+    press(&mut client.rig, "shift-down");
+    press(&mut client.rig, &format!("{secondary}-c"));
+    assert_eq!(client.rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1\ttrue\n2\tfalse"));
+    client.type_into(&table, 0, 1, "false");
+    assert_eq!(client.rows(&table)[0][1].as_deref(), Some("f"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while client.value(&format!("select flag from {SCHEMA}.bools where id = 1")) != "f" {
+        assert!(Instant::now() < end, "the edit reaches the table: {:?}", client.error(&table));
+    }
+    assert_eq!(client.error(&table), None);
 }
 
 /// The partitions of a table are in a folder under it, and revealing one opens the folders above it.

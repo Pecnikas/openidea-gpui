@@ -118,8 +118,10 @@ impl Grid {
     /// Puts `rows`, the values of the selected ones, on the clipboard.
     pub(super) fn copy_rows(&self, what: CopyAs, rows: &[Vec<Option<String>>], cx: &mut Context<Self>) {
         let text = match (what, rows, self.selected) {
-            (CopyAs::Text, [row], Some((_, c))) => row.get(c).cloned().flatten().unwrap_or_default(),
-            (CopyAs::Text, ..) => tsv(rows),
+            (CopyAs::Text, [row], Some((_, c))) => {
+                row.get(c).and_then(|v| v.as_deref()).map(|v| self.shown(c, v)).unwrap_or_default().to_owned()
+            }
+            (CopyAs::Text, ..) => tsv(&booleans::shown_rows(self.driver, &self.types, rows)),
             (CopyAs::Inserts, ..) => {
                 let Some(target) = &self.target else { return };
                 let binary: Vec<String> = self
@@ -160,7 +162,7 @@ impl Grid {
         };
         for (c, column) in self.columns.iter().enumerate() {
             if let Some(value) = values.get(column) {
-                self.rows[row][c] = value.clone();
+                self.rows[row][c] = value.clone().map(|v| self.written(c, v));
                 self.unset.remove(&(row, c));
             }
         }

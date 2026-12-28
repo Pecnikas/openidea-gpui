@@ -128,6 +128,16 @@ impl Grid {
         cx.notify();
     }
 
+    /// A value of column `col` as the grid shows it.
+    pub(super) fn shown<'a>(&self, col: usize, value: &'a str) -> &'a str {
+        booleans::shown(self.driver, self.types.get(col).map_or("", String::as_str), value)
+    }
+
+    /// The stored form of `value`, typed into column `col`.
+    pub(super) fn written(&self, col: usize, value: String) -> String {
+        booleans::written(self.driver, self.types.get(col).map_or("", String::as_str), value)
+    }
+
     pub(super) fn backend(&self) -> &Backend {
         &self.backend
     }
@@ -231,7 +241,7 @@ impl Grid {
         {
             return;
         }
-        let value = self.rows[row][col].clone().unwrap_or_default();
+        let value = self.rows[row][col].as_deref().map(|v| self.shown(col, v).to_owned()).unwrap_or_default();
         let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
         cx.subscribe_in(&input, window, move |this, input, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => {
@@ -256,6 +266,7 @@ impl Grid {
     pub fn commit(&mut self, value: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
         let Some((row, col, _)) = self.editing.take() else { return };
         window.focus(&self.focus, cx);
+        let value = value.map(|v| self.written(col, v));
         if row >= self.first_added() {
             self.rows[row][col] = value;
             self.unset.remove(&(row, col));
@@ -293,8 +304,10 @@ impl Grid {
             s.chars().take(LONGEST).map(&mut of).sum::<Pixels>()
         };
         let widths = self.columns.iter().enumerate().map(|(c, name)| {
-            let shown =
-                |v: &Option<String>| v.as_deref().unwrap_or("<null>").lines().next().unwrap_or_default().to_owned();
+            let shown = |v: &Option<String>| {
+                let text = v.as_deref().map_or("<null>", |v| self.shown(c, v));
+                text.lines().next().unwrap_or_default().to_owned()
+            };
             let cells = self.rows.iter().take(SAMPLE).map(|r| width(&shown(&r[c]))).fold(px(0.), Pixels::max);
             // The cell's padding and border, and a little air.
             (width(name).max(cells) + px(24.)).ceil().clamp(px(56.), px(420.))
@@ -538,7 +551,9 @@ impl Render for Grid {
                             .child(Input::new(input).small().w_full())
                             .into_any_element(),
                         None => base
-                            .when_some(value.as_ref(), |d, v| d.child(v.lines().next().unwrap_or_default().to_owned()))
+                            .when_some(value.as_ref(), |d, v| {
+                                d.child(self.shown(c, v).lines().next().unwrap_or_default().to_owned())
+                            })
                             .when(value.is_none(), |d| {
                                 let what = if self.is_unset((r, c)) { "<default>" } else { "<null>" };
                                 d.text_color(p.fg_muted).child(what)

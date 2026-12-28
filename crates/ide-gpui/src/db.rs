@@ -24,6 +24,7 @@ use std::rc::Rc;
 mod allrows;
 mod assist;
 mod autorefresh;
+mod booleans;
 mod details;
 mod filter;
 mod grid;
@@ -100,6 +101,13 @@ pub fn to_csv(columns: &[String], rows: &[Vec<Option<String>>]) -> String {
         line(row.iter().map(|c| csv_field(c.as_deref())).collect(), &mut out);
     }
     out
+}
+
+/// The rows of `result` as CSV, as the grid shows them.
+fn result_csv(driver: DbDriver, result: &QueryResult) -> String {
+    let columns: Vec<String> = result.columns.iter().map(|c| c.name.clone()).collect();
+    let types: Vec<String> = result.columns.iter().map(|c| c.type_name.clone()).collect();
+    to_csv(&columns, &booleans::shown_rows(driver, &types, &result.rows))
 }
 
 /// A data source for the SQLite file `path`; `taken` are the ids in use.
@@ -406,8 +414,8 @@ impl Console {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(r) => {
-                    let columns: Vec<String> = r.columns.iter().map(|c| c.name.clone()).collect();
-                    export(to_csv(&columns, &r.rows), name, &this.backend, window, cx)
+                    let csv = result_csv(this.source.driver, &r);
+                    export(csv, name, &this.backend, window, cx)
                 }
                 Err(e) => {
                     this.error = Some(format!("Export failed: {}", e.message));
@@ -481,8 +489,7 @@ impl Console {
     }
 
     pub fn csv(&self) -> Option<String> {
-        let r = self.result.as_ref()?;
-        Some(to_csv(&r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), &r.rows))
+        Some(result_csv(self.source.driver, self.result.as_ref()?))
     }
 }
 
@@ -868,8 +875,7 @@ impl TableView {
     }
 
     pub fn csv(&self) -> Option<String> {
-        let r = &self.page.as_ref()?.result;
-        Some(to_csv(&r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), &r.rows))
+        Some(result_csv(self.source.driver, &self.page.as_ref()?.result))
     }
 }
 
