@@ -37,3 +37,29 @@ fn alt_enter_on_a_string_replaces_its_quotes(cx: &mut TestAppContext) {
     assert_eq!(text, "<?php\n$a = \"say \\\"hi\\\"\";\n");
     assert_eq!(&text[cursor..=cursor], "i", "the caret stays in front of the same character");
 }
+
+#[gpui_kit::test]
+fn the_keywords_no_server_lists_are_completed_where_they_fit(cx: &mut TestAppContext) {
+    let source = "<?php\ntry { a(); } \n";
+    let mut rig = rig_with(cx, &[("a.php", source.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.php");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let caret = source.len() - 1;
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_selected_range(caret..caret, cx);
+        s.focus(window, cx);
+    });
+    rig.cx.simulate_input("fin");
+    let s = state.clone();
+    rig.until_clocked("finally", move |cx| {
+        s.read_with(cx, |s, _| {
+            let menu = s.completion_menu_state();
+            menu.open && menu.items.iter().any(|i| i.label == "finally")
+        })
+    });
+}

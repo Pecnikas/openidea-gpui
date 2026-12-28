@@ -34,6 +34,7 @@ mod php_align;
 mod php_generate;
 mod php_quotes;
 mod php_rewrites;
+mod php_keywords;
 #[cfg(test)]
 mod php_rewrites_tests;
 mod property_keys;

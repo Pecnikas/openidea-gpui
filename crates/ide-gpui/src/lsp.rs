@@ -1395,6 +1395,13 @@ impl CompletionProvider for Provider {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
             })
         });
+        // Phoxite leaves out the keywords that go on with a `switch`, a `try` or an expression.
+        let keywords = self
+            .view
+            .upgrade()
+            .filter(|v| !only_templates && v.read(cx).language == "php")
+            .map(|_| (self.backend.host.syntax(), text.to_string()))
+            .map(|(syntax, text)| cx.background_spawn(async move { syntax.php_continuing_keywords(&text, offset) }));
         let sass = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
             let language = &v.read(cx).language;
             matches!(language.as_str(), "scss" | "vue" | "svelte")
@@ -1464,10 +1471,15 @@ impl CompletionProvider for Provider {
                 Some((from, task)) => (from, task.await.unwrap_or_default()),
                 None => (offset, Vec::new()),
             };
+            let keywords = match keywords {
+                Some(task) => task.await,
+                None => Vec::new(),
+            };
             let mut list = match asked {
                 Ok(list) => list,
                 Err(e)
                     if rows.is_empty()
+                        && keywords.is_empty()
                         && fixtures.is_empty()
                         && sass.is_empty()
                         && own_rows.is_none()
@@ -1484,6 +1496,14 @@ impl CompletionProvider for Provider {
             list.items
                 .retain(|i| i.kind != Some(ide_lsp::types::CompletionKind::Snippet) || !own.contains(i.label.as_str()));
             without_duplicates(&mut list.items);
+            let is_keyword = |i: &CompletionItem| i.kind == Some(ide_lsp::types::CompletionKind::Keyword);
+            for keyword in keywords {
+                if !list.items.iter().any(|i| is_keyword(i) && i.label == keyword) {
+                    let item = named_item(keyword, "", &text, offset);
+                    let kind = Some(ide_lsp::types::CompletionKind::Keyword);
+                    list.items.push(CompletionItem { kind, ..item });
+                }
+            }
             let word = word_start(&text, offset);
             let typed = if own_order { String::new() } else { text.slice(word..offset).to_string() };
             // An item replacing more than the word (`kotlinx-coroutines-c` in a coordinate) is matched on all of it.
@@ -2301,6 +2321,15 @@ impl Provider {
     }
 }
 
+/// Usages for the Search window, as in [`IntelEvent::References`].
+#[derive(Clone)]
+pub struct UsageList {
+    pub title: String,
+    pub places: Vec<(PathBuf, ide_core::Range)>,
+    pub origin: (PathBuf, Pos),
+    pub access: Vec<Option<ide_lsp::types::ReferenceAccess>>,
+}
+
 pub enum IntelEvent {
     /// The project\'s Cucumber steps or step definitions changed.
     Cucumber,
@@ -2321,18 +2350,13 @@ pub enum IntelEvent {
     References(
         String,
         Vec<(PathBuf, ide_core::Range)>,
-/// Usages for the Search window, as in [`IntelEvent::References`].
-#[derive(Clone)]
-pub struct UsageList {
-    pub title: String,
-    pub places: Vec<(PathBuf, ide_core::Range)>,
-    pub origin: (PathBuf, Pos),
-    pub access: Vec<Option<ide_lsp::types::ReferenceAccess>>,
-}
-
         Option<(PathBuf, Pos)>,
         Vec<Option<ide_lsp::types::ReferenceAccess>>,
     ),
+    /// A longer list of the usages the request is still searching for.
+    MoreReferences(RequestId, UsageList),
+    /// The search for usages is over: all of them, or `None` when it failed or was cancelled.
+    ReferencesDone(RequestId, Option<UsageList>),
     /// Asks the editor of the file to list the usages at the place again.
     Usages(PathBuf, Pos),
     /// Opens the file at the place and lists its code actions, as alt-enter does.
@@ -2353,10 +2377,6 @@ pub struct UsageList {
         message: Option<String>,
     },
 }
-    /// A longer list of the usages the request is still searching for.
-    MoreReferences(RequestId, UsageList),
-    /// The search for usages is over: all of them, or `None` when it failed or was cancelled.
-    ReferencesDone(RequestId, Option<UsageList>),
 
 impl EventEmitter<IntelEvent> for Intel {}
 
@@ -2624,6 +2644,15 @@ impl Intel {
         cx.emit(IntelEvent::Show(ToolId::Search));
     }
 
+    /// The usages found so far by `request`, whose first ones open the Search window.
+    pub fn some_references(&mut self, request: RequestId, first: bool, found: UsageList, cx: &mut Context<Self>) {
+        if first {
+            let UsageList { title, places, origin, access } = found.clone();
+            self.references_classified(title, places, Some(origin), access, cx);
+        }
+        cx.emit(IntelEvent::MoreReferences(request, found));
+    }
+
     pub fn pick_items(&mut self, title: &str, items: Vec<crate::quick::Item>, cx: &mut Context<Self>) {
         cx.emit(IntelEvent::PickItems(title.to_owned(), items));
     }
@@ -2644,15 +2673,6 @@ pub fn pick_item(label: &str, path: &Path, pos: Pos) -> crate::quick::Item {
         label: line.clone().unwrap_or_else(|| label.to_owned()),
         detail: if line.is_some() { format!("{name}:{}", pos.line + 1) } else { String::new() },
         path: path.to_path_buf(),
-    /// The usages found so far by `request`, whose first ones open the Search window.
-    pub fn some_references(&mut self, request: RequestId, first: bool, found: UsageList, cx: &mut Context<Self>) {
-        if first {
-            let UsageList { title, places, origin, access } = found.clone();
-            self.references_classified(title, places, Some(origin), access, cx);
-        }
-        cx.emit(IntelEvent::MoreReferences(request, found));
-    }
-
         pos: Some(pos),
         find: None,
         run: None,
