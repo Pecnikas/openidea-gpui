@@ -2004,15 +2004,20 @@ impl Run {
             .detach();
             return;
         }
-        if !crate::javarun::needs_resolve(&config) {
+        let classpath = crate::javarun::needs_resolve(&config);
+        let covered = job.coverage.is_some();
+        // The classes of a JAR are read once the steps before the launch have built it.
+        if !classpath && !(covered && config.kind == "jar-application") {
             return self.ready(config, job, cx);
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
-        let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let config = match crate::javarun::resolve(&host, &w, &root, config).await? {
-                Ok(resolved) => resolved.config,
-                Err(why) => return Ok(Err(why)),
+            let config = match classpath {
+                true => match crate::javarun::resolve(&host, &w, &root, config).await? {
+                    Ok(resolved) => resolved.config,
+                    Err(why) => return Ok(Err(why)),
+                },
+                false => config,
             };
             if !covered {
                 return Ok(Ok((config, None)));
