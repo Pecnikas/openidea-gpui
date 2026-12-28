@@ -73,7 +73,7 @@ pub struct Connected {
 
 #[derive(Clone)]
 pub enum Target {
-    Ssh(ssh::Target),
+    Ssh(Box<ssh::Target>),
     Container(PathBuf),
     Wsl(wsl::Target),
 }

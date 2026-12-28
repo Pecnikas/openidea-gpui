@@ -6,7 +6,7 @@ use ide_core::{IdeError, IdeResult};
 use ide_host::Host;
 use ide_jsonrpc::Peer;
 use ide_ssh::shell::quote;
-use ide_ssh::{RemoteFs, Session, SshTarget};
+use ide_ssh::{RemoteFs, Session};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -40,6 +40,8 @@ pub fn aliases(text: &str) -> BTreeSet<String> {
 #[derive(Clone)]
 pub struct Target {
     config: SshConfiguration,
+    /// The configuration `config` was made from, which its proxy's password is kept for; empty for a typed host.
+    saved_as: String,
     secret: Option<String>,
     pub path: String,
 }
@@ -72,9 +74,10 @@ impl Target {
             config.auth = SshAuth::OpenSsh;
         }
         static NEXT: AtomicU64 = AtomicU64::new(0);
-        config.id = format!("remote:{}:{}", NEXT.fetch_add(1, Ordering::Relaxed), config.label());
+        let id = format!("remote:{}:{}", NEXT.fetch_add(1, Ordering::Relaxed), config.label());
+        let saved_as = std::mem::replace(&mut config.id, id);
         let secret = (!secret.is_empty()).then_some(secret).or(saved);
-        Ok(Self { config, path: path.trim().to_owned(), secret })
+        Ok(Self { config, saved_as, path: path.trim().to_owned(), secret })
     }
 
     pub fn uses_password(&self) -> bool {
@@ -94,12 +97,12 @@ impl Target {
     }
 
     pub async fn test(self, host: &Host) -> IdeResult<String> {
-        ide_host::ops::ssh::ssh_test(host, self.config, self.secret).await
+        host.ssh.test(&self.config, &self.saved_as, self.secret, None).await
     }
 
     pub async fn prepare(&self, host: &Host) -> IdeResult<Prepared> {
         let session =
-            Arc::new(host.ssh.connect(&self.id(), &SshTarget::from(&self.config), self.secret.as_deref()).await?);
+            Arc::new(host.ssh.connect_config(&self.config, &self.saved_as, self.secret.as_deref(), None).await?);
         let sftp = session.sftp().await?;
         let path = self.path.strip_prefix("~/").unwrap_or(&self.path);
         let drive = ide_ssh::windows::drive_path(path);
@@ -365,6 +368,7 @@ pub(super) fn parse_ports(output: &str) -> BTreeSet<u16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ide_ssh::SshTarget;
 
     #[test]
     fn concrete_aliases_and_listener_addresses() {
@@ -429,6 +433,7 @@ mod tests {
             user: "dev".into(),
             auth: SshAuth::Password,
             key_file: String::new(),
+            proxy: Default::default(),
         };
         let files = ide_ssh::SshFiles { known_hosts: tmp.path().join("known_hosts"), config: None };
         let session = match Session::connect(&target, Some("secret"), &files).await {
@@ -445,6 +450,78 @@ mod tests {
         assert!(speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION)));
         assert!(!speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION + 1)));
         assert!(!speaks_protocol("openidea-server 0.2.0"));
+    }
+
+    fn host(base: &std::path::Path) -> Host {
+        let mut host = Host::new(ide_host::HostConfig {
+            config_dir: base.join("config"),
+            data_dir: base.join("data"),
+            local_data_dir: base.join("data"),
+            languages: Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
+            syntax: Arc::default(),
+            sink_for: Box::new(|_| Arc::new(ide_core::NullSink)),
+            owner: |w| w,
+            runtime: tokio::runtime::Handle::current(),
+            project_environment: false,
+        });
+        host.ssh = Arc::new(ide_ssh::SshManager::with_files(
+            base.join("secrets"),
+            ide_ssh::SshFiles { known_hosts: base.join("known_hosts"), config: None },
+        ));
+        host
+    }
+
+    /// A configuration's proxy is used for remote development too, with the password kept for that configuration.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn remote_development_connects_through_the_proxy_of_the_configuration() {
+        use ide_core::remote_settings::{SshProxy, SshProxyKind};
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("project")).unwrap();
+        let ssh_port = ide_ssh::testing::sshd(tmp.path().into(), Arc::new(|_| ("Linux".into(), 0))).await;
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let proxy_port = proxy.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut client, _)) = proxy.accept().await {
+                let mut head = Vec::new();
+                while !head.ends_with(b"\r\n\r\n") {
+                    head.push(client.read_u8().await.unwrap());
+                }
+                let head = String::from_utf8(head).unwrap();
+                // base64 of `me:pw`; only the proxy knows the host.
+                if !head.starts_with("CONNECT ssh.example.test:22 ") || !head.contains("Basic bWU6cHc=\r\n") {
+                    client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await.unwrap();
+                    continue;
+                }
+                let mut server = tokio::net::TcpStream::connect(("127.0.0.1", ssh_port)).await.unwrap();
+                client.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+                tokio::spawn(async move { tokio::io::copy_bidirectional(&mut client, &mut server).await });
+            }
+        });
+        let host = host(tmp.path());
+        host.ssh.set_configs(vec![SshConfiguration {
+            id: "p".into(),
+            host: "ssh.example.test".into(),
+            user: "dev".into(),
+            auth: SshAuth::Password,
+            proxy: SshProxy {
+                kind: SshProxyKind::Http,
+                host: "127.0.0.1".into(),
+                port: Some(proxy_port),
+                login: "me".into(),
+            },
+            ..Default::default()
+        }]);
+        host.ssh.set_secret("p", Some("secret".into()), false).unwrap();
+        let target = Target::new(&host, "dev@ssh.example.test", "/project", true, String::new()).unwrap();
+        let refused = target.clone().test(&host).await.unwrap_err();
+        assert!(refused.message.ends_with("the login or password was rejected"), "{refused}");
+        host.ssh.set_secret("ssh-proxy:p", Some("pw".into()), false).unwrap();
+        let unknown = target.clone().test(&host).await.unwrap_err();
+        assert!(unknown.message.starts_with("Unknown SSH host key for "), "{unknown}");
+        host.ssh.trust_host(&target.id()).await.unwrap();
+        assert!(target.clone().test(&host).await.unwrap().contains("Linux"));
+        assert_eq!(target.prepare(&host).await.unwrap().root, "/project");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -469,21 +546,7 @@ mod tests {
             }),
         )
         .await;
-        let mut host = Host::new(ide_host::HostConfig {
-            config_dir: base.join("config"),
-            data_dir: base.join("data"),
-            local_data_dir: base.join("data"),
-            languages: Arc::new(ide_language::LanguageRegistry::load(None).unwrap()),
-            syntax: Arc::default(),
-            sink_for: Box::new(|_| Arc::new(ide_core::NullSink)),
-            owner: |w| w,
-            runtime: tokio::runtime::Handle::current(),
-            project_environment: false,
-        });
-        host.ssh = Arc::new(ide_ssh::SshManager::with_files(
-            base.join("secrets"),
-            ide_ssh::SshFiles { known_hosts: base.join("known_hosts"), config: None },
-        ));
+        let host = host(base);
         host.ssh.set_configs(vec![
             SshConfiguration { id: "p".into(), host: "box".into(), auth: SshAuth::Password, ..Default::default() },
             SshConfiguration { id: "k".into(), host: "other".into(), auth: SshAuth::KeyPair, ..Default::default() },

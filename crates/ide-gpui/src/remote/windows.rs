@@ -274,6 +274,7 @@ mod tests {
             user: "dev".into(),
             auth: SshAuth::Password,
             key_file: String::new(),
+            proxy: Default::default(),
         };
         let files = ide_ssh::SshFiles { known_hosts: tmp.path().join("known_hosts"), config: None };
         let session = match Session::connect(&target, Some("secret"), &files).await {
