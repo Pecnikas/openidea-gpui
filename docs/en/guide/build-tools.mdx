@@ -52,6 +52,8 @@ Toolbar:
 
 Profile checkboxes in the tree apply to every Maven run as well.
 
+Right-click a Maven project (or its `pom.xml`) and choose **Show Effective POM** to open the resolved POM from the last sync as a read-only XML editor tab (also available via Find Action).
+
 ### Reloading after changes
 
 When you edit a POM in the editor, the tool window shows **Build files changed since the last reload** with a **Load Maven Changes** button. When build files change outside the editor (a `git pull`, another tool), the Maven project reloads on its own.
@@ -114,7 +116,7 @@ In the `<dependencies>` of a `pom.xml`, typing `<` offers a whole `<dependency>`
 - version conflicts (**Show conflicts only**), as a tree or a list;
 - every path that brings a library in, with **Jump to Source** to the declaration.
 
-For Maven, **Exclude** adds an `<exclusion>` to the POM and reloads.
+For Maven, **Exclude** adds an `<exclusion>` to the POM and reloads. Right-click any dependency row and choose **Update to Latest Version** to check Maven Central and update the version in the POM that declares it (or add/update `<dependencyManagement>` for a transitive dependency), then reload the project.
 
 ## .NET
 

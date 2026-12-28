@@ -138,6 +138,7 @@ pub mod cmd {
     pub const SYNC_REQUIREMENTS: usize = 63;
     pub const INSTALL_DEPENDENCIES: usize = 80;
     pub const ADD_MAVEN: usize = 81;
+    pub const EFFECTIVE_POM: usize = 87;
     pub const UNITY_META: usize = 85;
     /// `DOTNET + i`: the `i`-th of `dotnetcmds::COMMANDS`.
     pub const DOTNET: usize = 110;
@@ -3369,6 +3370,12 @@ impl Tree {
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
             rows.splice(at..at, [MenuRow::item(ADD_MAVEN, "Add as Maven Project"), MenuRow::Sep]);
         }
+        let in_maven = |p: &PathBuf| self.maven.as_ref().is_some_and(|m| m.read(cx).project_of(p).is_some());
+        if single && sel.first().is_some_and(in_maven) {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(at..at, [MenuRow::item(EFFECTIVE_POM, "Show Effective POM"), MenuRow::Sep]);
+        }
         let go_file = file && sel.first().is_some_and(|p| p.extension().is_some_and(|e| e == "go"));
         if go_file {
             let at =
@@ -3868,6 +3875,14 @@ impl Tree {
                     if let Some(pom) = m.addable(path) {
                         m.set_linked(&pom, true, cx);
                     }
+                });
+            }
+            EFFECTIVE_POM => {
+                let Some((maven, path)) = self.maven.clone().zip(paths.first()) else { return };
+                let project = maven.read(cx).project_of(path);
+                // It asks the workspace which file is edited.
+                window.defer(cx, move |window, cx| {
+                    maven.update(cx, |m, cx| m.show_effective_pom(project, window, cx));
                 });
             }
             OPEN_PROJECT => {

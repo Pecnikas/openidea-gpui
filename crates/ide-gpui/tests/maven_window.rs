@@ -223,6 +223,45 @@ fn a_reload_shows_what_maven_printed(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("sync-output").is_some());
 }
 
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut TestAppContext) {
+    let (mut rig, panel) = rig_maven(cx);
+    let wrapper = rig.project().join("mvnw");
+    let module = |artifact: &str, version: &str| {
+        format!(
+            "<project><groupId>demo</groupId><artifactId>{artifact}</artifactId><version>{version}</version></project>"
+        )
+    };
+    let maven_says = |version: &str| {
+        let poms = format!("<projects>{}{}</projects>", module("shop", "1"), module("app", version));
+        let script = format!(
+            "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in *effective-pom-0.xml) printf '%s' '{poms}' > \"${{a#*=}}\";; esac; done\n"
+        );
+        std::fs::write(&wrapper, script).unwrap();
+        ide_core::script::make_executable(&wrapper);
+    };
+    maven_says("1");
+    let reload = |rig: &mut common::Rig| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
+        rig.until("the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
+    };
+    reload(&mut rig);
+    let pom = rig.project().join("app/pom.xml");
+    let app = panel.read_with(&rig.cx, |p, _| p.project_of(&pom));
+    assert!(app.is_some());
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.show_effective_pom(app, window, cx)));
+    let ws = rig.ws.clone();
+    let shown = |cx: &gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).map(|v| (v.read(cx).tab_name(), v.read(cx).text(cx))))
+    };
+    let of = |version: &str| Some(("Effective POM (app/pom.xml)".to_owned(), module("app", version) + "\n"));
+    rig.until("the effective POM", |cx| shown(cx) == of("1"));
+    maven_says("2");
+    reload(&mut rig);
+    rig.until("the new effective POM", |cx| shown(cx) == of("2"));
+}
+
 #[gpui_kit::test]
 fn a_separate_pom_is_added_from_the_tree_and_unlinked_again(cx: &mut TestAppContext) {
     let tool: &[u8] = b"<project><modelVersion>4.0.0</modelVersion><groupId>demo</groupId>

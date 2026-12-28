@@ -1209,6 +1209,9 @@ pub async fn lsp_virtual_document(host: &Host, window: &str, uri: String) -> Ide
     if uri.starts_with("git-revision:") {
         return crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await;
     }
+    if uri.starts_with("effective-pom:") {
+        return crate::ops::build::effective_pom_virtual_document(host, window, &uri).await;
+    }
     host.project(window)?.lsp.virtual_document(&uri).await
 }
 

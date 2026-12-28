@@ -2235,6 +2235,9 @@ impl DocView {
 
     /// What its tab is called: as a plugin names it, else the file's name.
     pub fn tab_name(&self) -> String {
+        if let Some(pom) = crate::maven::effective_pom_of(&self.path) {
+            return format!("Effective POM ({pom})");
+        }
         self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
     }
 

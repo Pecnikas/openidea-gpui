@@ -6620,6 +6620,11 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::inspect::RunInspectionByName, window, cx| {
                 crate::inspect::choose_by_name(this, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &crate::maven::ShowEffectivePom, window, cx| {
+                let maven = this.maven.clone();
+                // It asks the workspace for the edited file.
+                window.defer(cx, move |window, cx| maven.update(cx, |m, cx| m.show_effective_pom(None, window, cx)));
+            }))
             .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
                 crate::bytecode::show(this, window, cx)
             }))

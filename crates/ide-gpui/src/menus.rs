@@ -1038,6 +1038,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
         MenuItem::action("Show Bytecode", crate::bytecode::ShowBytecode),
+        MenuItem::action("Show Effective POM", crate::maven::ShowEffectivePom),
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
     ];

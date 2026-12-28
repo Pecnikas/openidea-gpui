@@ -22,7 +22,42 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-actions!(maven, [ReloadMaven, ToggleMavenOffline, ToggleMavenSkipTests, ToggleMavenBasicPhases, OpenMavenSettingsXml]);
+actions!(
+    maven,
+    [
+        ReloadMaven,
+        ToggleMavenOffline,
+        ToggleMavenSkipTests,
+        ToggleMavenBasicPhases,
+        OpenMavenSettingsXml,
+        ShowEffectivePom
+    ]
+);
+
+const EFFECTIVE: &str = "effective-pom:";
+
+/// The document with the effective POM of the project whose POM is `pom`, as the host reads it.
+fn effective_uri(pom: &str) -> String {
+    let json = serde_json::json!({ "pom": pom }).to_string();
+    let hex: String = json.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("{EFFECTIVE}{hex}/effective-pom.xml")
+}
+
+/// The POM whose effective one `path` shows.
+pub fn effective_pom_of(path: &Path) -> Option<String> {
+    let hex = path.to_str()?.strip_prefix(EFFECTIVE)?.split('/').next()?;
+    let byte = |i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect::<Option<_>>()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(json["pom"].as_str()?.to_owned())
+}
+
+/// The version of a dependency a newer one can be looked up for: not a range, a property or a snapshot.
+fn upgradable(d: &MavenDependency) -> Option<String> {
+    let v = d.version.as_deref().filter(|v| !v.is_empty())?;
+    let fixed = !v.starts_with("${") && !v.contains(',') && !matches!(v, "LATEST" | "RELEASE");
+    (fixed && !v.ends_with("-SNAPSHOT")).then(|| v.to_owned())
+}
 
 const LIFECYCLE: [&str; 9] = ["clean", "validate", "compile", "test", "package", "verify", "install", "site", "deploy"];
 
@@ -136,6 +171,9 @@ pub enum Node {
         project: usize,
         /// The module's own dependency that brings this one in.
         direct: ArtifactKey,
+        artifact: ArtifactKey,
+        /// Its version, when a newer one can be looked up.
+        version: Option<String>,
         coordinates: String,
     },
     Run {
@@ -294,7 +332,13 @@ impl Tree<'_> {
             let direct = direct.cloned().unwrap_or_else(|| ArtifactKey::new(&d.group_id, &d.artifact_id));
             let label = coordinates(d);
             let key = format!("{parent}/{}:{}:{n}", d.group_id, d.artifact_id);
-            let node = Node::Dependency { project, direct: direct.clone(), coordinates: label.clone() };
+            let node = Node::Dependency {
+                project,
+                direct: direct.clone(),
+                artifact: ArtifactKey::new(&d.group_id, &d.artifact_id),
+                version: upgradable(d),
+                coordinates: label.clone(),
+            };
             let children = d.children.iter().any(|c| c.resolved());
             let open = self.push(&key, depth, node, &label, "folder-library", children);
             if !matches!(d.scope.as_str(), "" | "compile") {
@@ -473,6 +517,8 @@ const MENU_JUMP: usize = 5;
 const MENU_COPY: usize = 6;
 const MENU_BASIC: usize = 7;
 const MENU_UNLINK: usize = 8;
+const MENU_UPDATE: usize = 9;
+const MENU_EFFECTIVE: usize = 10;
 
 impl MavenPanel {
     pub fn new(
@@ -605,6 +651,12 @@ impl MavenPanel {
             self.open.extend(m.projects.iter().filter(|p| !p.aggregated).map(project_key));
         }
         self.publish_stale(cx);
+    }
+
+    /// The project in the model whose POM is `path`.
+    pub fn project_of(&self, path: &Path) -> Option<usize> {
+        let (root, model) = (self.root.as_ref()?, self.model.as_ref()?);
+        model.projects.iter().position(|p| root.join(&p.pom) == path)
     }
 
     /// The POM that Add as Maven Project on `path`, a `pom.xml`, a `pom-*.xml` or a folder with a `pom.xml`, adds: one the
@@ -906,6 +958,56 @@ impl MavenPanel {
         }
     }
 
+    /// Show Effective POM: of `project`, else of the one whose POM is being edited, else of the first. It is what the
+    /// last reload read.
+    pub fn show_effective_pom(&mut self, project: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(model), Some(ws)) = (&self.model, self.workspace.upgrade()) else { return };
+        let edited = ws.read(cx).active_editor(cx).map(|v| v.read(cx).path.clone());
+        let of_file = || self.project_of(edited.as_deref()?);
+        let Some(project) = model.projects.get(project.or_else(of_file).unwrap_or(0)) else { return };
+        let uri = PathBuf::from(effective_uri(&project.pom));
+        ws.update(cx, |w, cx| w.open_file(uri, None, window, cx));
+    }
+
+    /// Update to Latest Version: writes the newest release of the dependency of the row where its version is declared,
+    /// or manages it when another dependency brings it in, and reloads.
+    pub fn update_dependency(&mut self, key: &str, cx: &mut Context<Self>) {
+        let node = self.rows(cx).into_iter().find(|r| r.key == key).map(|r| r.node);
+        let Some(Node::Dependency { project, artifact, version: Some(version), .. }) = node else { return };
+        let Some(pom) = self.model.as_ref().and_then(|m| m.projects.get(project)).map(|p| p.pom.clone()) else {
+            return;
+        };
+        let what = artifact.to_string();
+        let (group, name) = (artifact.group_id, artifact.artifact_id);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let id = RequestId::next();
+            ops::dependencies::maven_update_dependency_version(&host, &w, pom, group, name, version, id).await
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            this.update(cx, |this, cx| {
+                use crate::locale::{message, messages};
+                let (level, text) = match &done {
+                    Ok(Some(latest)) => {
+                        let values = [("dependency", what.as_str()), ("version", latest.as_str())];
+                        (Level::Info, messages("Updated {dependency} to {version}", &values))
+                    }
+                    Ok(None) => (Level::Info, message("No newer version for {dependency}", "dependency", &what)),
+                    Err(e) => {
+                        let text = message("Cannot update {dependency}", "dependency", &what);
+                        (Level::Error, format!("{text}: {}", e.message))
+                    }
+                };
+                this.workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
+                if matches!(done, Ok(Some(_))) {
+                    this.reload(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Jump to Source: the `<dependency>` element that brings the dependency of the row in.
     pub fn jump_to_dependency(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Node::Dependency { project, direct, .. }) =
@@ -964,6 +1066,8 @@ impl MavenPanel {
             (MENU_RELOAD, _) => self.reload(cx),
             (MENU_SETTINGS, _) => self.open_settings_xml(window, cx),
             (MENU_UNLINK, Some(Node::Project(i))) => self.ask_unlink(i, window, cx),
+            (MENU_EFFECTIVE, Some(Node::Project(i))) => self.show_effective_pom(Some(i), window, cx),
+            (MENU_UPDATE, _) => self.update_dependency(&key, cx),
             (MENU_JUMP, _) => self.jump_to_dependency(&key, window, cx),
             (MENU_COPY, Some(Node::Dependency { coordinates, .. })) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(coordinates))
@@ -1025,6 +1129,7 @@ impl MavenPanel {
             }
             Node::Project(_) => vec![
                 R::item(MENU_OPEN, "Open pom.xml"),
+                R::item(MENU_EFFECTIVE, "Show Effective POM"),
                 R::item(MENU_SETTINGS, "Open settings.xml"),
                 R::Sep,
                 R::item(MENU_RELOAD, "Reload All Maven Projects"),
@@ -1033,8 +1138,13 @@ impl MavenPanel {
             Node::Folder(_) if key.ends_with(":lifecycle") => {
                 vec![R::item(MENU_BASIC, "Show Basic Phases Only").active(self.options.basic_phases)]
             }
-            Node::Dependency { .. } => {
-                vec![R::item(MENU_JUMP, "Jump to Source"), R::item(MENU_COPY, "Copy Coordinates")]
+            Node::Dependency { version, .. } => {
+                let mut rows = vec![R::item(MENU_JUMP, "Jump to Source")];
+                if version.is_some() {
+                    rows.push(R::item(MENU_UPDATE, "Update to Latest Version"));
+                }
+                rows.push(R::item(MENU_COPY, "Copy Coordinates"));
+                rows
             }
             _ => Vec::new(),
         }
