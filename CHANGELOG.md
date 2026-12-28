@@ -38,8 +38,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Vim mode in the commit message, more of `.ideavimrc`, and the input method is off outside Insert.
 - Notebooks: split and merge cells, run the cells above or below.
 - CSV and TSV files over 512 MB open read-only, page by page.
-- Emmet: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP.
-- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them.
+- Emmet, on by default: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP. Tab after a plain word in HTML text now makes a tag; Settings › Editor › General › Emmet changes the key or turns it off.
+- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion.
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
 - The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
@@ -85,7 +85,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Database: add, duplicate and paste rows, copy rows as SQL INSERT, and Stop ends the running statement.
 - Services: pull an image, Exec, Scale and Create Container.
 - Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
-- Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page.
+- Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page. `.sql` files are formatted by the IDE and no longer through sqls.
 
 ### AI agents and plugins
 

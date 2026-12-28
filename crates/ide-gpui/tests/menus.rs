@@ -29,7 +29,7 @@ fn every_area_has_a_menu() {
         ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"].iter().all(|n| items("Edit").contains(&n.to_string()))
     );
     let view = items("View");
-    assert_eq!(view.len(), 56);
+    assert_eq!(view.len(), 57);
     for name in [
         "Android Preview",
         "Project",
@@ -39,6 +39,7 @@ fn every_area_has_a_menu() {
         "IRB Console",
         "Rust Console",
         "Restart Rust Console",
+        "Show Effective POM",
         "Logcat",
         "npm Scripts",
         "Endpoints",
