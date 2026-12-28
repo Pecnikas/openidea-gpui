@@ -4,6 +4,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::icons;
+use crate::loadchanges::LoadTool;
 use crate::plugins::buildtools::{self, BuildNode};
 use crate::prompt::Level;
 use crate::theme::{self, metrics};
@@ -405,6 +406,14 @@ fn is_build_file(path: &Path) -> bool {
         || path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == ".mvn"))
 }
 
+/// The files the synced `model` was read from: its POMs, and the option files beside them.
+fn pom_files<'a>(model: &'a MavenModel, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+    let poms = model.projects.iter().map(|p| root.join(&p.pom));
+    let dirs = std::iter::once(root.to_path_buf()).chain(model.projects.iter().map(|p| root.join(&p.dir)));
+    let options = |dir: PathBuf| ["maven.config", "jvm.config", "extensions.xml"].map(|n| dir.join(".mvn").join(n));
+    poms.chain(dirs.flat_map(options))
+}
+
 const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -448,6 +457,8 @@ pub struct MavenPanel {
     error: Option<String>,
     output: Entity<crate::syncoutput::SyncOutput>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
+    /// Reloads that ended: a model read before the last one is out of date.
+    reloads: usize,
     menu: Option<(String, Point<Pixels>)>,
     focus: FocusHandle,
     _events: Subscription,
@@ -473,7 +484,7 @@ impl MavenPanel {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
-                if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p)) =>
+                if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p) || this.is_pom(p)) =>
             {
                 this.load(cx)
             }
@@ -495,6 +506,7 @@ impl MavenPanel {
             error: None,
             output,
             load_changes,
+            reloads: 0,
             menu: None,
             focus: cx.focus_handle(),
             _events: events,
@@ -552,19 +564,31 @@ impl MavenPanel {
         rows(model, configs, root, &self.open, &self.options)
     }
 
+    /// A POM of the model, whatever its name: a `<module>` can name any XML file.
+    fn is_pom(&self, path: &Path) -> bool {
+        let (Some(root), Some(model)) = (&self.root, &self.model) else { return false };
+        path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+            && model.projects.iter().any(|p| root.join(&p.pom) == path)
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         if self.root.is_none() {
             return;
         }
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
+        let reloads = self.reloads;
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
+                if this.reloads != reloads {
+                    return this.load(cx);
+                }
                 match found {
                     Ok(model) => this.set_model(model, cx),
                     Err(e) if this.model.is_none() => this.error = Some(e.message),
                     Err(_) => {}
                 }
+                this.load_changes.update(cx, |c, cx| c.checked(LoadTool::Maven, cx));
                 this.loaded = true;
                 cx.notify();
             })
@@ -658,11 +682,22 @@ impl MavenPanel {
         let Some(root) = &self.root else { return };
         let stale = self.model.as_ref().filter(|m| m.stale && m.synced_at.is_some() && !self.is_syncing());
         let poms = stale.into_iter().flat_map(|m| &m.projects).map(|p| (root.join(&p.pom), None)).collect();
-        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Maven, poms, cx));
+        let synced = self.model.as_ref().filter(|m| m.synced_at.is_some() && !self.is_syncing());
+        let read = synced.into_iter().flat_map(|m| pom_files(m, root)).map(|f| (f, None)).collect();
+        self.load_changes.update(cx, |c, cx| {
+            c.set(LoadTool::Maven, poms, cx);
+            c.read_from(LoadTool::Maven, read, cx);
+        });
     }
 
     /// Reload All Maven Projects: Maven reads the effective POMs and the dependencies again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Maven, None);
+        let workspace = self.workspace.clone();
+        crate::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
+    }
+
+    fn reload_saved(&mut self, cx: &mut Context<Self>) {
         if self.is_syncing() {
             return;
         }
@@ -701,6 +736,7 @@ impl MavenPanel {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.sync = Sync::Idle;
+                this.reloads += 1;
                 let cancelled = result.as_ref().is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                 match result {
                     Ok(model) => this.set_model(model, cx),

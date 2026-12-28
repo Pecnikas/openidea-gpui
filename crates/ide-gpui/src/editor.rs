@@ -45,7 +45,7 @@ use ide_core::{DocId, FileEdit, IdeEvent, Pos, Severity, WorkspaceEdit};
 use ide_host::ops;
 use ide_workspace::DocumentInfo;
 use std::cell::Cell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -710,7 +710,16 @@ impl DocView {
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
         ];
         let load_changes = crate::loadchanges::applies(&info.path).then_some(load_changes);
-        subscriptions.extend(load_changes.as_ref().map(|l| cx.observe(l, |_, _, cx| cx.notify())));
+        if let Some(l) = &load_changes {
+            subscriptions.push(cx.observe(l, |_, _, cx| cx.notify()));
+            subscriptions.push(cx.observe_self(|this, cx| {
+                let path = this.is_dirty().then(|| this.path.clone());
+                let (view, Some(changes)) = (cx.entity_id(), this.load_changes.clone()) else { return };
+                changes.update(cx, |c, cx| c.set_unsaved(view, path.as_deref(), cx));
+            }));
+            let (view, changes) = (cx.entity_id(), l.clone());
+            subscriptions.push(cx.on_release(move |_, cx| changes.update(cx, |c, cx| c.set_unsaved(view, None, cx))));
+        }
         if let Some(r) = &requirements {
             subscriptions.push(
                 cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
@@ -3925,6 +3934,9 @@ impl DocView {
                         if let Some(b) = &self.bundle {
                             b.update(cx, |b, cx| b.recheck(cx));
                         }
+                        if let Some(changes) = self.load_changes.clone() {
+                            changes.update(cx, |c, cx| c.saved(&self.path, cx));
+                        }
                         cx.emit(DocEvent::Saved);
                     }
                     Err(e) => {
@@ -6951,6 +6963,35 @@ impl EditorArea {
         for view in self.to_save(cx) {
             view.update(cx, |v, cx| v.autosave(cx));
         }
+    }
+
+    /// Saves these files alone, as an automatic save; `false` when one was not written.
+    pub fn save_files(&mut self, paths: &HashSet<PathBuf>, cx: &mut Context<Self>) -> Task<bool> {
+        let views = self.to_save(cx).into_iter().filter(|v| paths.contains(&v.read(cx).path));
+        let mut saves = Vec::new();
+        for view in views.collect::<Vec<_>>() {
+            let (done, saved) = futures::channel::oneshot::channel();
+            let mut done = Some(done);
+            let events = cx.subscribe(&view, move |_, view, event: &DocEvent, cx| {
+                let written = match event {
+                    DocEvent::Saved => !view.read(cx).is_dirty(),
+                    DocEvent::SaveFailed(_) | DocEvent::SaveRefused => false,
+                    _ => return,
+                };
+                if let Some(done) = done.take() {
+                    done.send(written).ok();
+                }
+            });
+            saves.push((saved, events));
+            view.update(cx, |v, cx| v.autosave(cx));
+        }
+        cx.spawn(async move |_, _| {
+            let mut ok = true;
+            for (saved, _events) in saves {
+                ok &= saved.await.unwrap_or(false);
+            }
+            ok
+        })
     }
 
     pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {

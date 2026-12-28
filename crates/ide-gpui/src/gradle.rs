@@ -5,6 +5,7 @@
 
 use crate::backend::Backend;
 use crate::icons;
+use crate::loadchanges::LoadTool;
 use crate::plugins::buildtools::{self, BuildNode};
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
@@ -146,6 +147,7 @@ fn is_build_file(path: &Path) -> bool {
     name.ends_with(".gradle")
         || name.ends_with(".gradle.kts")
         || name == "gradle.properties"
+        || name == "gradle-wrapper.properties"
         || (parent("gradle") && name.ends_with(".versions.toml"))
 }
 
@@ -153,6 +155,18 @@ fn is_build_file(path: &Path) -> bool {
 fn build_scripts(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
     let settings = ["settings.gradle", "settings.gradle.kts"].map(|name| Path::new(&model.dir).join(name));
     settings.into_iter().chain(model.projects.iter().filter_map(|p| p.build_file.as_ref()).map(PathBuf::from))
+}
+
+/// Every file of the build a sync reads: its scripts, properties and version catalog, and those of its nested builds.
+fn build_inputs(model: &GradleModel) -> impl Iterator<Item = PathBuf> {
+    let wrapper = "gradle/wrapper/gradle-wrapper.properties";
+    let catalog = format!("gradle/{}", crate::loadchanges::CATALOG);
+    let own = ["gradle.properties", wrapper, &catalog].map(|name| Path::new(&model.dir).join(name));
+    let nested = model.projects.iter().filter(|p| p.build.as_ref() == Some(&p.path));
+    let nested = nested.flat_map(|p| {
+        ["settings.gradle", "settings.gradle.kts", "gradle.properties"].map(|name| Path::new(&p.dir).join(name))
+    });
+    build_scripts(model).chain(own).chain(nested)
 }
 
 fn root_project(model: &GradleModel) -> Option<usize> {
@@ -511,6 +525,8 @@ pub struct GradlePanel {
     error: Option<String>,
     output: Entity<crate::syncoutput::SyncOutput>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
+    /// Reloads that ended: a model read before the last one is out of date.
+    reloads: usize,
     menu: Option<(String, Point<Pixels>)>,
     focus: FocusHandle,
     _events: Subscription,
@@ -558,6 +574,7 @@ impl GradlePanel {
             error: None,
             output,
             load_changes,
+            reloads: 0,
             menu: None,
             focus: cx.focus_handle(),
             _events: events,
@@ -636,14 +653,19 @@ impl GradlePanel {
             return;
         }
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
+        let reloads = self.reloads;
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
+                if this.reloads != reloads {
+                    return this.load(cx);
+                }
                 match found {
                     Ok(model) => this.set_model(model, cx),
                     Err(e) if this.models.is_empty() => this.error = Some(e.message),
                     Err(_) => {}
                 }
+                this.load_changes.update(cx, |c, cx| c.checked(LoadTool::Gradle, cx));
                 this.loaded = true;
                 cx.notify();
             })
@@ -658,7 +680,15 @@ impl GradlePanel {
         let idle = !self.is_syncing();
         let stale = self.models.iter().filter(|m| idle && m.stale && m.synced_at.is_some());
         let files = stale.flat_map(|m| build_scripts(m).map(|f| (root.join(f), Some(m.dir.clone())))).collect();
-        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Gradle, files, cx));
+        let mut synced: Vec<_> = self.models.iter().filter(|m| idle && m.synced_at.is_some()).collect();
+        // A build inside the folder of another keeps its own files.
+        synced.sort_by_key(|m| m.dir.len());
+        let read =
+            synced.into_iter().flat_map(|m| build_inputs(m).map(|f| (root.join(f), Some(m.dir.clone())))).collect();
+        self.load_changes.update(cx, |c, cx| {
+            c.set(LoadTool::Gradle, files, cx);
+            c.read_from(LoadTool::Gradle, read, cx);
+        });
     }
 
     fn set_model(&mut self, model: BuildModel, cx: &mut Context<Self>) {
@@ -685,6 +715,13 @@ impl GradlePanel {
 
     /// Reload Gradle Project: Gradle reads the builds again (`gradle.reload`); `build_dir` limits it to one build.
     pub fn reload(&mut self, build_dir: Option<String>, cx: &mut Context<Self>) {
+        let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Gradle, build_dir.as_deref());
+        let workspace = self.workspace.clone();
+        let reload = move |this: &mut Self, cx: &mut Context<Self>| this.reload_saved(build_dir, cx);
+        crate::loadchanges::save_then(self, &workspace, unsaved, reload, cx);
+    }
+
+    fn reload_saved(&mut self, build_dir: Option<String>, cx: &mut Context<Self>) {
         if self.is_syncing() {
             return;
         }
@@ -725,6 +762,7 @@ impl GradlePanel {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.sync = Sync::Idle;
+                this.reloads += 1;
                 let cancelled = result.as_ref().is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                 match result {
                     Ok(model) => {

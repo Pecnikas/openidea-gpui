@@ -118,6 +118,40 @@ fn a_changed_pom_offers_to_load_the_changes(cx: &mut TestAppContext) {
     assert_eq!(*asked.borrow(), [LoadTool::Maven]);
 }
 
+/// A `<module>` can name a file.
+#[gpui_kit::test]
+fn a_pom_under_another_name_is_a_build_file_too(cx: &mut TestAppContext) {
+    let tool = |artifact: &str| {
+        format!(
+            "<project><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>{artifact}</artifactId>\
+             <version>1</version></project>\n"
+        )
+    };
+    let top = String::from_utf8(FILES[0].1.to_vec()).unwrap();
+    let top = top.replace("<module>app</module>", "<module>app</module><module>tool/build.xml</module>");
+    let before = tool("before");
+    let files = [("pom.xml", top.as_bytes()), FILES[1], ("tool/build.xml", before.as_bytes())];
+    let mut rig = rig_with(cx, &files);
+    rig.trust();
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
+    let listed = |cx: &gpui_kit::VisualTestContext, artifact: &str| {
+        let of = |m: &ide_build::MavenModel| m.projects.iter().any(|p| p.artifact_id == artifact);
+        panel.read_with(cx, |p, _| p.model().is_some_and(of))
+    };
+    rig.until("the module", |cx| listed(cx, "before"));
+    let pom = rig.project().join("tool/build.xml");
+    std::fs::write(&pom, tool("after")).unwrap();
+    rig.until("the changed module", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        listed(cx, "after")
+    });
+
+    let changes = rig.ws.read_with(&rig.cx, |w, _| w.load_changes().clone());
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(pom.clone(), None, window, cx)));
+    changes.update(&mut rig.cx, |c, cx| c.set(LoadTool::Maven, [(pom, None)].into(), cx));
+    rig.until("the banner", |cx| cx.debug_bounds("load-changes-banner").is_some());
+}
+
 #[gpui_kit::test]
 fn a_module_entry_leads_to_the_pom_of_the_module(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_maven(cx);
