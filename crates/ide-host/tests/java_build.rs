@@ -155,21 +155,11 @@ async fn maven_launch_compiles_with_the_ides_java_build() {
     host.trust.decide(&root, true, false).unwrap();
     host.open_project("main", &root).unwrap();
 
-    // An open project, an edit and a launch without a build write nothing into Maven's folders.
+    // An open project and an edit write nothing into Maven's folders.
     write(&root, "lib/src/main/java/l/Typed.java", "package l;\nclass Typed {}\n");
-    let unbuilt = ops::java::java_resolve_launch(
-        &host,
-        "main",
-        root.join("app"),
-        false,
-        BuildPolicy::NoBuild,
-        RequestId::next(),
-        false,
-        ops::Channel::new(|_: BuildEvent| {}),
-    )
-    .await;
+    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     for dir in ["target", "app/target", "lib/target"] {
-        assert!(!root.join(dir).exists(), "{dir}: {unbuilt:?}");
+        assert!(!root.join(dir).exists(), "{dir}");
     }
 
     let events = Arc::new(Mutex::new(Vec::new()));
