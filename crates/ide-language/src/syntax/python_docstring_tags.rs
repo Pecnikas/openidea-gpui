@@ -70,6 +70,9 @@ fn is_typed(c: char) -> bool {
     !c.is_whitespace()
 }
 
+/// A tag or section title, and the text it inserts.
+pub type DocstringTag = (&'static str, String);
+
 impl Syntax {
     /// What may follow at the start of the line at `at` in the docstring `format`: the bytes typed of it, and the name
     /// and text of each. `unit` is one step of indentation.
@@ -79,7 +82,7 @@ impl Syntax {
         at: usize,
         format: &str,
         unit: &str,
-    ) -> Option<(Range<usize>, Vec<(&'static str, String)>)> {
+    ) -> Option<(Range<usize>, Vec<DocstringTag>)> {
         let tags = match format {
             "rest" => REST,
             "epytext" => EPYTEXT,

@@ -26,15 +26,19 @@ fn structure_problems_are_those_of_the_web_version() {
     assert!(wrong.is_empty(), "{} of {}:\n{}", wrong.len(), rows.len(), wrong.join("\n\n"));
 }
 
+type Found = (usize, usize, usize, usize);
+type Mark = (String, usize, usize);
+type UrlCase = (String, Vec<String>, Vec<String>, Vec<Mark>);
+
 /// `references.json`: what the web version found, offsets in UTF-16. It reported no name outside a namespace while
 /// any namespace was open; here only the open one is spared.
 #[derive(serde::Deserialize)]
 struct References {
     /// Text, caret, `[from, to, line, column]` of the name and its declaration.
-    navigation: Vec<(String, usize, Option<(usize, usize, usize, usize)>)>,
-    partials: Vec<(String, Vec<(String, usize, usize)>)>,
+    navigation: Vec<(String, usize, Option<Found>)>,
+    partials: Vec<(String, Vec<Mark>)>,
     /// Text, known names, namespaces with unknown names, missing names.
-    urls: Vec<(String, Vec<String>, Vec<String>, Vec<(String, usize, usize)>)>,
+    urls: Vec<UrlCase>,
     /// Source, tags, filters.
     libraries: Vec<(String, Vec<String>, Vec<String>)>,
 }

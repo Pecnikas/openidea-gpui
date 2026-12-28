@@ -296,7 +296,10 @@ fn docstring<'a>(source: &Source<'a>, function: Node<'a>) -> Option<(Node<'a>, L
     let body = function.child_by_field_name("body")?;
     let statement = children(body).into_iter().next().filter(|s| !s.has_error())?;
     let string = operands(statement).into_iter().next().filter(|n| n.kind() == "string")?;
-    Some((string, literal(source.of(string))?)).filter(|_| documents(string, source.text, true))
+    if !documents(string, source.text, true) {
+        return None;
+    }
+    Some((string, literal(source.of(string))?))
 }
 
 pub(super) fn parameters(source: &Source, out: &mut Vec<Found>) {

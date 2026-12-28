@@ -129,9 +129,7 @@ fn assigned_on_receiver(class: Node, name: &str, text: &str) -> bool {
 
 /// The `()` after the name at `usage` in `object.name()`.
 fn parentheses(tree: &Tree, text: &str, usage: &Range<usize>) -> Option<Range<usize>> {
-    if text.get(usage.clone()).is_none() {
-        return None;
-    }
+    text.get(usage.clone())?;
     let name = tree.root_node().descendant_for_byte_range(usage.start, usage.end)?;
     let member =
         name.parent().filter(|p| p.kind() == "attribute" && p.child_by_field_name("attribute") == Some(name))?;

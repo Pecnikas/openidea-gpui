@@ -124,9 +124,9 @@ pub(super) fn names<'p>(text: &str, element: &Element, word: usize, project: &'p
     let mut urls = project.urls.iter().filter(|u| u.name == name);
     let Some(expected) = urls.next().and_then(|u| u.arguments.as_ref()) else { return Vec::new() };
     let rest = &element.arguments()[1..];
-    let before = rest.iter().filter(|w| w.bytes.end <= word);
+    let mut before = rest.iter().filter(|w| w.bytes.end <= word);
     let is = |w: &Word, sign| &text[w.bytes.clone()] == sign;
-    if before.last().is_some_and(|w| is(w, "as")) || rest.iter().any(|w| is(w, "as") && w.bytes.end <= word) {
+    if before.next_back().is_some_and(|w| is(w, "as")) || rest.iter().any(|w| is(w, "as") && w.bytes.end <= word) {
         return Vec::new();
     }
     let given: Vec<&str> = rest.windows(2).filter(|w| is(&w[1], "=")).map(|w| &text[w[0].bytes.clone()]).collect();

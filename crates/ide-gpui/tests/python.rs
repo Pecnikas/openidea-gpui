@@ -1743,7 +1743,10 @@ fn venv_with_pip(dir: &Path, pip: &str) -> PathBuf {
 fn a_package_list_no_longer_wanted_stops(cx: &mut TestAppContext) {
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
     let mut rig = rig_prepared(cx, files, false, |project| {
-        venv_with_pip(&project.join(".venv"), "case \"$*\" in *' list --format'*) echo $$ >> \"$log\"; exec sleep 600 ;; esac");
+        venv_with_pip(
+            &project.join(".venv"),
+            "case \"$*\" in *' list --format'*) echo $$ >> \"$log\"; exec sleep 600 ;; esac",
+        );
     });
     rig.trust();
     let log = rig.project().join(".venv/bin/python.log");
