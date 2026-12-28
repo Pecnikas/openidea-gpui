@@ -55,6 +55,9 @@ mod python_top_imports;
 mod rearrange;
 mod rewrites;
 mod rst;
+mod ruby_blocks;
+#[cfg(test)]
+mod ruby_blocks_tests;
 mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
