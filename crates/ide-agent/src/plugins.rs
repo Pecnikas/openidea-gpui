@@ -5998,7 +5998,10 @@ mod tests {
         }
 
         let shells = tmp.path().join("shells");
-        write(&shells.join("plugin.json"), r#"{"name":"s","lspServers":{"x":{"bash":"./a.sh","powershell":"./a.ps1"}}}"#);
+        write(
+            &shells.join("plugin.json"),
+            r#"{"name":"s","lspServers":{"x":{"bash":"./a.sh","powershell":"./a.ps1"}}}"#,
+        );
         for caps in preview_and_installed(&shells) {
             assert_eq!(caps.lsp_commands, ["x: bash ./a.sh", "x: powershell ./a.ps1"]);
         }
@@ -6657,74 +6660,74 @@ mod tests {
                 && plugin.scope == McpScope::Workspace
         }));
     }
-}
 
-#[test]
-fn remote_preview_pins_the_commit_root_tree_not_the_commit_sha() {
-    // Real GitHub serves `/git/trees/{commit_sha}` with `sha` set to the requested
-    // commit SHA, so a preview that records that value as the tree SHA can never
-    // satisfy install's `git_commit_tree_sha` comparison. The fake models that
-    // quirk with a commit whose SHA differs from its root tree.
-    let tmp = tempfile::tempdir().unwrap();
-    let home = tmp.path().join("home");
-    let ws = tmp.path().join("ws");
-    std::fs::create_dir_all(&home).unwrap();
-    std::fs::create_dir_all(&ws).unwrap();
+    #[test]
+    fn remote_preview_pins_the_commit_root_tree_not_the_commit_sha() {
+        // Real GitHub serves `/git/trees/{commit_sha}` with `sha` set to the requested
+        // commit SHA, so a preview that records that value as the tree SHA can never
+        // satisfy install's `git_commit_tree_sha` comparison. The fake models that
+        // quirk with a commit whose SHA differs from its root tree.
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let ws = tmp.path().join("ws");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&ws).unwrap();
 
-    let tree_v1 = "1111111111111111111111111111111111111111";
-    let commit_v1 = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111";
-    let mkt_json = br#"{"name":"acme-mkt","owner":{"name":"Acme"},"plugins":[{"name":"cloud-ops","source":"./plugins/cloud-ops","description":"Cloud toolkit","version":"1.0.0"}]}"#;
-    let plug_json = br#"{"name":"cloud-ops","version":"1.0.0","description":"Cloud toolkit"}"#;
-    let gh = FakeGitHub::new(
-        &[
-            (".claude-plugin/marketplace.json", mkt_json, "100644"),
-            ("plugins/cloud-ops/.claude-plugin/plugin.json", plug_json, "100644"),
-        ],
-        tree_v1,
-    );
-    let mut gh = gh;
-    gh.commit_shas.insert("main".into(), commit_v1.to_owned());
-    gh.commit_trees.insert(commit_v1.to_owned(), tree_v1.to_owned());
+        let tree_v1 = "1111111111111111111111111111111111111111";
+        let commit_v1 = "aaaa1111aaaa1111aaaa1111aaaa1111aaaa1111";
+        let mkt_json = br#"{"name":"acme-mkt","owner":{"name":"Acme"},"plugins":[{"name":"cloud-ops","source":"./plugins/cloud-ops","description":"Cloud toolkit","version":"1.0.0"}]}"#;
+        let plug_json = br#"{"name":"cloud-ops","version":"1.0.0","description":"Cloud toolkit"}"#;
+        let gh = FakeGitHub::new(
+            &[
+                (".claude-plugin/marketplace.json", mkt_json, "100644"),
+                ("plugins/cloud-ops/.claude-plugin/plugin.json", plug_json, "100644"),
+            ],
+            tree_v1,
+        );
+        let mut gh = gh;
+        gh.commit_shas.insert("main".into(), commit_v1.to_owned());
+        gh.commit_trees.insert(commit_v1.to_owned(), tree_v1.to_owned());
 
-    let cancel = CancellationToken::new();
-    let preview = preview_plugin(
-        &gh,
-        "acme/plugins",
-        Some("plugins/cloud-ops"),
-        Some("acme-mkt"),
-        Some(&home),
-        Some(&ws),
-        &cancel,
-    )
-    .unwrap();
-    assert_eq!(preview.commit_sha.as_deref(), Some(commit_v1));
-    assert_eq!(
-        preview.tree_sha.as_deref(),
-        Some(tree_v1),
-        "preview must pin the commit's root tree, not the commit SHA"
-    );
+        let cancel = CancellationToken::new();
+        let preview = preview_plugin(
+            &gh,
+            "acme/plugins",
+            Some("plugins/cloud-ops"),
+            Some("acme-mkt"),
+            Some(&home),
+            Some(&ws),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(preview.commit_sha.as_deref(), Some(commit_v1));
+        assert_eq!(
+            preview.tree_sha.as_deref(),
+            Some(tree_v1),
+            "preview must pin the commit's root tree, not the commit SHA"
+        );
 
-    let req = InstallAgentPluginRequest {
-        source_kind: "github".into(),
-        owner: Some("acme".into()),
-        repo: Some("plugins".into()),
-        git_ref: preview.git_ref.clone(),
-        tree_sha: preview.tree_sha.clone(),
-        commit_sha: preview.commit_sha.clone(),
-        subpath: "plugins/cloud-ops".into(),
-        local_path: None,
-        marketplace: Some("acme-mkt".into()),
-        marketplace_source: preview.marketplace_source.clone(),
-        scope: McpScope::User,
-        harness: "claude".into(),
-        approve_capabilities: false,
-        approved_capability_hash: None,
-        confirm_warnings: true,
-        overwrite: false,
-    };
-    install_plugin(&gh, &req, Some(&home), Some(&ws), &cancel).unwrap_or_else(|e| {
-        panic!("install must succeed with the previewed values; got {e}");
-    });
+        let req = InstallAgentPluginRequest {
+            source_kind: "github".into(),
+            owner: Some("acme".into()),
+            repo: Some("plugins".into()),
+            git_ref: preview.git_ref.clone(),
+            tree_sha: preview.tree_sha.clone(),
+            commit_sha: preview.commit_sha.clone(),
+            subpath: "plugins/cloud-ops".into(),
+            local_path: None,
+            marketplace: Some("acme-mkt".into()),
+            marketplace_source: preview.marketplace_source.clone(),
+            scope: McpScope::User,
+            harness: "claude".into(),
+            approve_capabilities: false,
+            approved_capability_hash: None,
+            confirm_warnings: true,
+            overwrite: false,
+        };
+        install_plugin(&gh, &req, Some(&home), Some(&ws), &cancel).unwrap_or_else(|e| {
+            panic!("install must succeed with the previewed values; got {e}");
+        });
+    }
 }
 
 #[test]

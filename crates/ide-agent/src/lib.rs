@@ -4153,7 +4153,8 @@ impl AgentManager {
                 let task = self.task(id)?;
                 let at = task.base();
                 let (before, touched) = task.attribution();
-                read_changes(&self.shared, move || at.changes(&before, touched.as_deref())).await
+                let saved = task.saved_dir();
+                read_changes(&self.shared, move || at.changes(&before, saved.as_deref(), touched.as_deref())).await
             })
             .await
     }
@@ -4167,8 +4168,9 @@ impl AgentManager {
                 let task = self.task(id)?;
                 let at = task.base();
                 let (before, touched) = task.attribution();
+                let saved = task.saved_dir();
                 read_changes(&self.shared, move || {
-                    let mut grouped = at.grouped_changes(&before)?;
+                    let mut grouped = at.grouped_changes(&before, saved.as_deref(), touched.as_deref())?;
                     grouped.uncommitted = worktree::made_by_task(grouped.uncommitted, touched.as_deref());
                     Ok(grouped)
                 })
@@ -4208,11 +4210,19 @@ impl AgentManager {
             return vcs(&self.shared, move || worktree::turn_text(&cwd, &path, &turn, &dir)).await;
         }
         let at = task.base();
+        let (before, _) = task.attribution();
+        let saved = task.saved_dir();
         vcs(&self.shared, move || {
             let rev = match view {
                 AgentChangesView::Group => worktree::head_commit(at.cwd())?,
                 _ => at.rev()?,
             };
+            if view == AgentChangesView::SinceStart
+                && let Some(text) =
+                    worktree::text_at_task_start(at.cwd(), &path, rev.as_deref(), &before, saved.as_deref())?
+            {
+                return Ok(text);
+            }
             match rev {
                 Some(rev) => worktree::file_at(at.cwd(), &path, &rev),
                 None => Ok(None),
@@ -4350,8 +4360,13 @@ impl AgentManager {
         let cwd = at.cwd().to_path_buf();
         let (restamped, restored) = vcs(&self.shared, move || {
             let (changes, rev) = match view {
-                AgentChangesView::Group => (at.grouped_changes(&before)?.uncommitted, worktree::head_commit(at.cwd())?),
-                AgentChangesView::SinceStart | AgentChangesView::LastTurn => (at.changes(&before, None)?, at.rev()?),
+                AgentChangesView::Group => (
+                    at.grouped_changes(&before, saved.as_deref(), touched.as_deref())?.uncommitted,
+                    worktree::head_commit(at.cwd())?,
+                ),
+                AgentChangesView::SinceStart | AgentChangesView::LastTurn => {
+                    (at.changes(&before, saved.as_deref(), touched.as_deref())?, at.rev()?)
+                }
             };
             let changes = worktree::made_by_task(changes, touched.as_deref());
             let selected = changes.iter().filter(|c| rel_paths.as_ref().is_none_or(|p| p.contains(&c.rel_path)));
@@ -4905,6 +4920,11 @@ impl Task {
     fn attribution(&self) -> (Arc<Snapshot>, Option<Arc<BTreeSet<String>>>) {
         let s = self.state.lock();
         (s.before.clone(), s.touched.clone())
+    }
+
+    /// Where the copies of the files already changed as the task started are kept.
+    fn saved_dir(&self) -> Option<PathBuf> {
+        self.state.lock().saved.as_ref().map(|name| self.shared.paths.store_dir.join(name))
     }
 
     /// Where the copies of the files already changed as the turns started are kept.
