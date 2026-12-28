@@ -47,6 +47,7 @@ mod python_exports;
 mod python_facts;
 mod python_fixtures;
 mod python_imports;
+mod python_inspections;
 mod python_intentions;
 mod python_models;
 mod python_property;
@@ -120,6 +121,7 @@ pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
     resolve_fixture, visible_fixtures,
 };
+pub use python_inspections::{PYTHON_INSPECTIONS, PythonFix, PythonInspection, PythonProblem};
 pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,

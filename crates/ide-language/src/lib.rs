@@ -41,8 +41,8 @@ pub use syntax::{
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{
-    DocstringStyle, PythonFile, PythonImport, PythonMethod, cargo_specification, python_doc_url, python_docstring,
-    python_import_of,
+    DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, StructLayout};

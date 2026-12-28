@@ -266,6 +266,8 @@ pub struct DocView {
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
+    /// The checks of the Python inspections.
+    pub pyinspect: crate::pyinspect::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
@@ -485,6 +487,7 @@ impl DocView {
                 provider.install(state);
                 Hints::install(provider, hints.answer(), state);
                 crate::pomdup::Fix::install(weak.clone(), &info.path, state);
+                crate::pyinspect::Fixes::install(weak.clone(), &info.path, state);
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
                 if crate::depupdates::applies(&info.path) {
                     crate::depupdates::Fix::install(weak, state);
@@ -618,6 +621,11 @@ impl DocView {
         }
         if crate::pomdup::is_xml(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
+        }
+        if crate::pyinspect::applies(&info.path) {
+            for producer in crate::pyinspect::producers() {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
         }
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
@@ -787,6 +795,7 @@ impl DocView {
             workflow_needs: None,
             editorconfig: None,
             pomdup: Default::default(),
+            pyinspect: Default::default(),
             cucumber: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
@@ -879,6 +888,7 @@ impl DocView {
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
+        crate::pyinspect::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
@@ -2725,6 +2735,7 @@ impl DocView {
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
+        crate::pyinspect::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
@@ -3634,6 +3645,7 @@ impl DocView {
         crate::pydantic::on_event(self, event, cx);
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
+        crate::pyinspect::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event

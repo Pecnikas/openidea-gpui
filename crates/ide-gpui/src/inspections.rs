@@ -18,6 +18,8 @@ pub struct Builtin {
     pub group: &'static str,
     pub level: Option<InspectionLevel>,
     pub enabled: bool,
+    /// Its own options: key, label, whether it is on when the profile does not say.
+    pub options: &'static [(&'static str, &'static str, bool)],
 }
 
 const fn builtin(
@@ -27,7 +29,11 @@ const fn builtin(
     group: &'static str,
     level: Option<InspectionLevel>,
 ) -> Builtin {
-    Builtin { id, producer, name, group, level, enabled: true }
+    Builtin { id, producer, name, group, level, enabled: true, options: &[] }
+}
+
+const fn python(id: &'static str, producer: &'static str, name: &'static str, level: InspectionLevel) -> Builtin {
+    builtin(id, producer, name, "Python", Some(level))
 }
 
 pub const BUILTINS: &[Builtin] = &[
@@ -126,6 +132,125 @@ pub const BUILTINS: &[Builtin] = &[
         "Gherkin",
         Some(InspectionLevel::Warning),
     ),
+    Builtin {
+        options: &[("ignoreComparisonToZero", "Ignore comparison to zero", true)],
+        ..python(
+            "builtin:python-simplify-boolean-check",
+            "python-simplify-boolean-check",
+            "Redundant boolean variable check",
+            InspectionLevel::WeakWarning,
+        )
+    },
+    python(
+        "builtin:python-assignment-to-loop-or-with-parameter",
+        "python-assignment-to-loop-or-with-parameter",
+        "Assignments to 'for' loop or 'with' statement parameter",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-single-quoted-docstring",
+        "python-single-quoted-docstring",
+        "Single quoted docstring",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-shadowing-names",
+        "python-shadowing-names",
+        "Shadowing names from outer scopes",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-unnecessary-backslash",
+        "python-unnecessary-backslash",
+        "Redundant backslash",
+        InspectionLevel::Warning,
+    ),
+    python(
+        "builtin:python-method-first-arg-assignment",
+        "python-method-first-arg-assignment",
+        "Reassigning the first argument of a method",
+        InspectionLevel::Warning,
+    ),
+    Builtin {
+        options: &[("ignoreConstantInTheMiddle", "Ignore statements with a constant in the middle", false)],
+        ..python(
+            "builtin:python-chained-comparisons",
+            "python-chained-comparisons",
+            "Too complex chained comparisons",
+            InspectionLevel::WeakWarning,
+        )
+    },
+    Builtin {
+        options: &[
+            ("myIgnorePercOperator", "Ignore argument of % operator", false),
+            ("myIgnoreTupleInReturn", "Ignore tuples", false),
+            ("myIgnoreEmptyBaseClasses", "Ignore empty lists of base classes", false),
+        ],
+        ..python(
+            "builtin:python-redundant-parentheses",
+            "python-redundant-parentheses",
+            "Redundant parentheses",
+            InspectionLevel::WeakWarning,
+        )
+    },
+    python(
+        "builtin:python-comparison-with-none",
+        "python-comparison-with-none",
+        "Using equality operators to compare with None",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-list-creation",
+        "python-list-creation",
+        "List initialization can be replaced with a literal",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-incorrect-docstring",
+        "python-incorrect-docstring",
+        "Incorrect docstring",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-nested-decorators",
+        "python-nested-decorators",
+        "Problematic nesting of decorators",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-dict-creation",
+        "python-dict-creation",
+        "Dictionary initialization can be replaced with a literal",
+        InspectionLevel::WeakWarning,
+    ),
+    python(
+        "builtin:python-shadowing-builtins",
+        "python-shadowing-builtins",
+        "Shadowing built-in names",
+        InspectionLevel::WeakWarning,
+    ),
+    Builtin {
+        enabled: false,
+        ..python(
+            "builtin:python-augment-assignment",
+            "python-augment-assignment",
+            "Assignment can be replaced with augmented assignment",
+            InspectionLevel::WeakWarning,
+        )
+    },
+    python(
+        "builtin:python-decorator-outside-class",
+        "python-decorator-outside-class",
+        "Class-specific decorator is used outside the class",
+        InspectionLevel::Warning,
+    ),
+    python(
+        "builtin:python-default-argument",
+        "python-default-argument",
+        "The default argument is mutable",
+        InspectionLevel::Warning,
+    ),
+    python("builtin:python-division-by-zero", "python-division-by-zero", "Division by zero", InspectionLevel::Warning),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {
@@ -140,6 +265,13 @@ pub fn producer_id(producer: &str) -> String {
 /// Whether inspection `id` is on when the profile does not say.
 pub fn enabled_by_default(id: &str) -> bool {
     BUILTINS.iter().find(|b| b.id == id).is_none_or(|b| b.enabled)
+}
+
+/// Whether the option `key` of what `producer` reports is on.
+pub fn option(profile: &Profile, producer: &str, key: &str) -> bool {
+    let Some(builtin) = by_producer(producer) else { return false };
+    let own = profile.get(builtin.id).and_then(|o| o.options.as_ref()?.get(key).copied());
+    own.unwrap_or_else(|| builtin.options.iter().any(|(k, _, on)| *k == key && *on))
 }
 
 /// The editor severity a highlighting level is shown with.

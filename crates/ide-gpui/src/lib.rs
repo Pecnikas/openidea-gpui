@@ -227,6 +227,7 @@ pub mod pullup;
 pub mod pyconsole;
 pub mod pydantic;
 pub mod pydoc;
+pub mod pyinspect;
 pub mod pyinstall;
 pub mod pyintent;
 pub mod pymove;
