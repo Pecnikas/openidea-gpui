@@ -31,6 +31,7 @@ pub(crate) mod lines;
 mod literals;
 pub mod markup;
 mod outline;
+mod php_actions;
 mod php_align;
 mod php_generate;
 mod php_quotes;

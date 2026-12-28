@@ -23,6 +23,7 @@ pub(super) fn rewrites(tree: &Tree, text: &str, at: usize, style: &IntentionStyl
         out.extend(promote_property(&sides, text, at, &style.unit));
     }
     out.extend(invert_if(&sides, text, at));
+    out.extend(super::php_actions::find(tree, text, at, style));
     out
 }
 
@@ -51,12 +52,12 @@ fn short_array(sides: &[Node], text: &str, at: usize) -> Option<Intention> {
         let [keyword, open, _] = traditional_array(node)?;
         (keyword.start_byte() <= at && at <= open.end_byte()).then_some(node)
     })?;
-    let mut edits = Vec::new();
     Some(rewrite("Convert to short array syntax", short_array_edits(literal, text), at))
 }
 
 /// Writes `literal` and the `array(…)` in it with brackets.
 pub(super) fn short_array_edits(literal: Node, text: &str) -> Vec<Edit> {
+    let mut edits = Vec::new();
     each(literal, &mut |n| {
         if let Some([keyword, open, close]) = traditional_array(n) {
             // A comment may stand between the keyword and the parenthesis.
