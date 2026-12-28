@@ -17,6 +17,7 @@ pub mod diagnostics_store;
 mod direnv;
 pub mod environment;
 mod formatter;
+pub use formatter::sql_style;
 pub mod github_auth;
 pub mod gitlab;
 mod go_signature;

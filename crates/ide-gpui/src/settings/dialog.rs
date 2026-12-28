@@ -289,7 +289,10 @@ pub fn split_pairs(text: &str) -> Json {
 fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> SettingItem {
     let get = |key: &SharedString| {
         let (draft, key) = (draft.clone(), key.clone());
-        move |cx: &App| draft.read(cx).get(&key, scope)
+        move |cx: &App| match draft.read(cx).get(&key, scope) {
+            Json::Null => default_of(&key),
+            value => value,
+        }
     };
     let put = |key: &SharedString| {
         let (draft, key) = (draft.clone(), key.clone());
@@ -397,7 +400,8 @@ fn default_of(key: &str) -> Json {
     thread_local! {
         static DEFAULTS: Json = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
     }
-    DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null))
+    let default = DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null));
+    if default.is_null() { super::pages::code_style::unset(key) } else { default }
 }
 
 impl Render for SettingsView {

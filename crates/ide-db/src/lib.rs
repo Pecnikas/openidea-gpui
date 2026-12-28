@@ -15,6 +15,7 @@ mod route;
 mod tunnel_approval;
 pub use jdbc::{DbJdbcDriver, jdbc_driver_classes};
 pub mod conn;
+pub mod format;
 pub mod history;
 mod mongo;
 mod oracle;

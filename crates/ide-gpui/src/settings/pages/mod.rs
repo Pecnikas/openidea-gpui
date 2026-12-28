@@ -7,7 +7,7 @@ pub mod android;
 mod appearance;
 mod build;
 pub mod cmake;
-mod code_style;
+pub(super) mod code_style;
 pub mod dotnet;
 mod editor;
 pub mod files;

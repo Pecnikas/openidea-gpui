@@ -591,6 +591,7 @@ impl Render for Console {
             .on_action(cx.listener(|this, _: &StopQuery, _, _| this.stop()))
             .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.load_all(cx)))
             .on_action(cx.listener(|this, _: &ExpandColumnList, window, cx| this.expand_columns(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.reformat(window, cx)))
             .size_full()
             .flex()
             .flex_col()

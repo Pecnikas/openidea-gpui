@@ -3,12 +3,24 @@
 
 use super::*;
 use gpui_kit::component::input::{InlayHint, InputHitArea};
-use ide_db::{CompletionModel, assist};
+use ide_db::{CompletionModel, assist, format};
 
 /// Whether `sql` can change which tables and columns there are.
 fn changes_schema(sql: &str) -> bool {
     let first = sql.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
     !matches!(first.as_str(), "select" | "with" | "insert" | "update" | "delete" | "values" | "explain" | "show")
+}
+
+/// The byte of `text` its UTF-16 offset `offset` is at.
+fn byte_at(text: &str, offset: u32) -> usize {
+    let mut units = 0;
+    text.char_indices()
+        .find(|(_, c)| {
+            let found = units >= offset;
+            units += c.len_utf16() as u32;
+            found
+        })
+        .map_or(text.len(), |(i, _)| i)
 }
 
 impl Console {
@@ -99,6 +111,21 @@ impl Console {
             .ok();
         })
         .detach();
+    }
+
+    /// Reformat Code: lays out the statements of the selection, or all of them, as Code Style › SQL says.
+    pub fn reformat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let editor = self.editor.read(cx);
+        let (text, selected) = (editor.value(), editor.selected_range());
+        let range = (!selected.is_empty()).then(|| utf16(&text, selected.start)..utf16(&text, selected.end));
+        let style = ide_host::sql_style(&self.backend.effective(), 4);
+        let edits: Vec<_> = format::format(&text, format::Dialect::of(&self.source), range, &style)
+            .into_iter()
+            .map(|e| (byte_at(&text, e.from)..byte_at(&text, e.to), e.insert))
+            .collect();
+        if !edits.is_empty() {
+            self.editor.update(cx, |e, cx| e.replace_text_in_ranges(&edits, window, cx));
+        }
     }
 
     /// Columns dropped from the tree are written where the pointer is, or at the caret beside the text.
