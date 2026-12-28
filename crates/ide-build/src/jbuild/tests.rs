@@ -2517,7 +2517,7 @@ fn a_project_linked_from_outside_the_root_gets_no_build_state() {
     assert_eq!(model::reactor_dir(cache, ""), base.join("_root"));
     assert_eq!(model::reactor_dir(cache, "a/b"), base.join("a/b"));
     let elsewhere = tempfile::tempdir().unwrap();
-    let core = ide_core::canonicalize(elsewhere.path()).unwrap().join("core").to_string_lossy().replace('\\', "/");
+    let core = dunce::canonicalize(elsewhere.path()).unwrap().join("core").to_string_lossy().replace('\\', "/");
     let outside = [core.as_str(), "../core", "../other"].map(|dir| model::reactor_dir(cache, dir));
     for dir in &outside {
         assert_eq!(dir.parent(), Some(base.join("_linked").as_path()));
