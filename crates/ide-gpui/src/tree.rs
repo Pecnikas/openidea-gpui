@@ -3542,6 +3542,15 @@ impl Tree {
             && !crate::modules::go_work_uses(&work).iter().any(|u| crate::modules::join_clean(root, u) == *dir)
     }
 
+    /// The menu of a right-click, on the selected row.
+    fn menu_at_selection(&mut self, cx: &mut Context<Self>) {
+        let Some(row) = self.current() else { return };
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let (list, y) = (handle.bounds(), handle.offset().y + metrics::row() * (row as f32 + 0.5));
+        let at = point(list.center().x, list.top() + y.clamp(px(0.), list.size.height));
+        self.open_menu(Pop::Item(at), cx);
+    }
+
     fn open_menu(&mut self, menu: Pop, cx: &mut Context<Self>) {
         self.crate_workspace = self.cargo_workspace_here();
         self.runnable = match (&menu, self.selection().as_slice(), &self.root) {
@@ -4528,6 +4537,7 @@ impl Render for Tree {
             .key_context("Tree")
             .track_focus(&self.focus)
             .on_action(cx.listener(Self::open_selected))
+            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_selection(cx)))
             .on_action(cx.listener(|this, _: &Rename, window, cx| this.rename_selected(window, cx)))
             .on_action(cx.listener(|this, _: &gpui_kit::base::input::Undo, window, cx| {
                 if this.renamed.is_some() {

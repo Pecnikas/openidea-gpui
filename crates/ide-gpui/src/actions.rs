@@ -24,6 +24,7 @@ actions!(
         ReformatChangedText,
         CompareWithClipboard,
         CompareFiles,
+        ShowContextMenu,
         DuplicateLine,
         DeleteLine,
         MoveLineUp,

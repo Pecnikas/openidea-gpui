@@ -419,6 +419,18 @@ pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx:
 }
 
 impl DocView {
+    /// The menu of a right-click, at the caret; at the top of the text when the caret is scrolled away.
+    fn menu_at_caret(&mut self, cx: &mut Context<Self>) {
+        let state = self.state.read(cx);
+        let caret = state.cursor();
+        let rows = state.visible_row_range().unwrap_or_default();
+        let first = state.row_bounds(rows.start).map(|b| b.bottom_left());
+        let Some(at) = state.range_to_bounds(&(caret..caret)).map(|b| b.bottom_left()).or(first) else { return };
+        self.state.update(cx, |state, cx| state.clear_hover_state(cx));
+        self.menu = Some(crate::ctxmenu::Menu::Text(at));
+        cx.notify();
+    }
+
     /// The `\u{2026}` chip of a folded block, in the colour of the current theme.
     fn fold_chip(state: &Entity<EditorState>, tints: &decor::FoldTints, cx: &mut App) {
         let (chip, tints) = (theme::palette(cx).fold_placeholder, tints.clone());
@@ -4405,6 +4417,7 @@ impl Render for DocView {
             .on_action(cx.listener(|this, _: &crate::blame::ToggleAnnotate, _, cx| {
                 this.blame.update(cx, |b, cx| b.toggle_annotate(cx))
             }))
+            .on_action(cx.listener(|this, _: &crate::actions::ShowContextMenu, _, cx| this.menu_at_caret(cx)))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
             .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {

@@ -805,6 +805,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::recorder::PlayLastMacro>("Macros", "macros.last", "Play Last Macro"),
         a::<crate::recorder::NameLastMacro>("Macros", "macros.name", "Name Last Macro…"),
         a::<CompareFiles>("File", "file.compare", "Compare Files…"),
+        a::<ShowContextMenu>("Edit", "edit.showContextMenu", "Show Context Menu"),
         a::<CompareWithClipboard>("Edit", "compare.withClipboard", "Compare with Clipboard"),
         a::<ReformatWithPrettier>("Code", "code.reformatWithPrettier", "Reformat with Prettier"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
