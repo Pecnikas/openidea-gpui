@@ -50,7 +50,15 @@ pub fn target(path: &Path, text: &str, offset: usize) -> Option<(Range<usize>, T
         return None;
     }
     let value = value.as_str();
-    let Some(local) = value.strip_prefix("./") else { return Some((range, Target::Url(url(value)?))) };
+    if !value.starts_with("./") {
+        return Some((range, Target::Url(url(value)?)));
+    }
+    local_file(path, value).map(|f| (range, Target::File(f)))
+}
+
+/// The file a local `uses:` (`./path`) in the file at `path` stands for.
+pub fn local_file(path: &Path, uses: &str) -> Option<PathBuf> {
+    let local = uses.strip_prefix("./")?;
     let root = match workflow_root(path) {
         Some(root) => root,
         None => path.ancestors().skip(1).find(|dir| dir.join(".git").exists())?,
@@ -59,7 +67,7 @@ pub fn target(path: &Path, text: &str, offset: usize) -> Option<(Range<usize>, T
     // In the runner's order: the first one is the action.
     let itself = is_yaml(&place).then(|| place.clone());
     let files = itself.into_iter().chain(["action.yml", "action.yaml", "Dockerfile"].map(|name| place.join(name)));
-    files.into_iter().find(|f| f.is_file()).map(|f| (range, Target::File(f)))
+    files.into_iter().find(|f| f.is_file())
 }
 
 fn url(value: &str) -> Option<String> {

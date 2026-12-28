@@ -1318,12 +1318,10 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).language == "http")
             .and_then(|_| crate::httpedit::complete(&text.to_string(), offset, explicit));
-        let expression = self
-            .view
-            .upgrade()
-            .filter(|_| !only_templates)
-            .and_then(|v| crate::workflowexpr::file(&v.read(cx).path))
-            .map(|file| (file, text.clone()));
+        let expression = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let path = &v.read(cx).path;
+            Some((crate::workflowexpr::file(path)?, path.clone(), text.clone()))
+        });
         // The rest of an answer whose first items are on screen.
         let arrived = match self.remainder.take() {
             Remainder::Arrived(asked, at, list) if at == offset && asked == text => Some(list),
@@ -1360,10 +1358,15 @@ impl CompletionProvider for Provider {
                     let items = items.unwrap_or_default();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
-                if let Some((file, rope)) = expression {
+                if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
+                    let documents = host.project(&w)?.documents.clone();
                     let found = tokio::task::spawn_blocking(move || {
-                        crate::workflowexpr::complete(&whole, offset, file, explicit)
+                        let read = |uses: &str| {
+                            let used = crate::workflows::local_file(&path, uses)?;
+                            documents.text_of(&used).or_else(|| std::fs::read_to_string(used).ok())
+                        };
+                        crate::workflowexpr::complete(&whole, offset, file, explicit, &read)
                     });
                     if let Ok(Some(found)) = found.await {
                         let range = found.range;
@@ -1871,7 +1874,20 @@ impl Provider {
         if !crate::workflows::applies(&path) {
             return None;
         }
-        let (origin, target) = crate::workflows::target(&path, &text.to_string(), offset)?;
+        let lsp_range =
+            |r: Range<usize>| lsp_types::Range::new(text.offset_to_position(r.start), text.offset_to_position(r.end));
+        let whole = text.to_string();
+        let Some((origin, target)) = crate::workflows::target(&path, &whole, offset) else {
+            let (origin, target) = crate::workflowexpr::declaration(&whole, offset, crate::workflowexpr::file(&path)?)?;
+            let range = ide_core::Range { start: pos_at(text, target.start), end: pos_at(text, target.end) };
+            *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
+            return Some(lsp_types::LocationLink {
+                origin_selection_range: Some(lsp_range(origin)),
+                target_uri: uri_of(&path)?,
+                target_range: lsp_range(target.clone()),
+                target_selection_range: lsp_range(target),
+            });
+        };
         let target_uri = match target {
             crate::workflows::Target::Url(url) => {
                 self.definitions.borrow_mut().clear();
@@ -1883,10 +1899,9 @@ impl Provider {
                 uri_of(&file)?
             }
         };
-        let origin = lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
         let start = lsp_types::Range::default();
         Some(lsp_types::LocationLink {
-            origin_selection_range: Some(origin),
+            origin_selection_range: Some(lsp_range(origin)),
             target_uri,
             target_range: start,
             target_selection_range: start,
