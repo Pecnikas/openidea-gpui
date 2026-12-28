@@ -50,7 +50,7 @@ fn anchor(text: &Rope, selected: Range<usize>, reversed: bool) -> Option<usize> 
 
 impl AgentPanel {
     /// Adds `text` after what the message holds and gives the message the keyboard; nothing is sent.
-    fn append(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn append(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |c, cx| {
             let held = c.value();
             let gap = if held.is_empty() || held.ends_with(char::is_whitespace) { "" } else { " " };

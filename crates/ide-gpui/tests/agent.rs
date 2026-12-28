@@ -3699,3 +3699,88 @@ fn a_running_subagent_shows_its_task_model_and_context(cx: &mut TestAppContext) 
     assert_eq!(text.facts[0].0, "Haiku 5.5");
     assert_eq!(text.facts.last().unwrap(), &("150k/200k (75%)".to_owned(), 75));
 }
+
+/// Comments on the lines of a change wait for the user, who adds them to a message; nothing loses them unasked.
+#[gpui_kit::test]
+fn comments_on_a_change_go_into_one_message(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+    use ide_agent::AgentChangesView::SinceStart;
+    let mut a = agent_rig(cx, &[("a.txt", b"one\ntwo\n")], true);
+    a.turn("edit a.txt changed");
+    let ws = a.rig.ws.clone();
+    let overlay = ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let open = |a: &mut AgentRig| {
+        let old = ws.read_with(&a.rig.cx, |w, cx| w.editors().read(cx).diff_tab().map(|d| d.0));
+        a.cx().update(|window, cx| {
+            ws.read(cx).agent_panel().update(cx, |p, cx| p.review_changes(SinceStart, window, cx))
+        });
+        a.wait("the changes", |p| p.changes.as_ref().is_some_and(|c| !c.files.is_empty()));
+        a.update(|p, _, cx| {
+            let file = p.changes.as_ref().unwrap().files[0].clone();
+            p.open_file_diff(&file, SinceStart, cx);
+        });
+        let mut tab = None;
+        rig::until(a.cx(), "the diff", |cx| {
+            tab = ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().map(|d| d.0));
+            tab.is_some() && tab != old
+        });
+        tab.unwrap()
+    };
+    let comments = |a: &AgentRig| a.read(|p, _| p.diff_comments(p.selected.as_deref().unwrap()));
+    let write = |a: &mut AgentRig, tab: &Entity<ide_gpui::difftab::DiffTab>, line: usize, text: &str| {
+        tab.update(a.cx(), |t, cx| {
+            let at = DiffLinePosition::new(t.name().to_owned(), DiffSide::Modified, line);
+            t.start_comment(at, cx)
+        });
+        rig::refresh(a.cx());
+        let field = tab.read_with(&a.rig.cx, |t, _| t.review_input(None)).expect("the field");
+        field.update_in(a.cx(), |i, window, cx| i.set_value(text.to_owned(), window, cx));
+    };
+    let post = |a: &mut AgentRig, tab: &Entity<ide_gpui::difftab::DiffTab>, id: Option<u64>| {
+        tab.update_in(a.cx(), |t, window, cx| t.post_review(id, window, cx));
+        a.cx().run_until_parked();
+        rig::refresh(a.cx());
+    };
+
+    let tab = open(&mut a);
+    write(&mut a, &tab, 1, "why?");
+    assert!(tab.read_with(&a.rig.cx, |t, cx| t.has_unsent_comment(cx)));
+    post(&mut a, &tab, None);
+    let id = comments(&a)[0].id;
+    assert!(rig::shown(a.cx(), "agent-diff-comments"));
+
+    // Changed in place, then found again in the file that got lines above.
+    click(a.cx(), &format!("review-edit-{id}"));
+    let field = tab.read_with(&a.rig.cx, |t, _| t.review_input(Some(id))).expect("the comment's field");
+    assert_eq!(field.read_with(&a.rig.cx, |i, _| i.value().to_string()), "why?");
+    field.update_in(a.cx(), |i, window, cx| i.set_value("why so?", window, cx));
+    post(&mut a, &tab, Some(id));
+    assert_eq!(comments(&a)[0].body, "why so?");
+    let file = a.rig.project().join("a.txt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("above\n{text}")).unwrap();
+    let tab = open(&mut a);
+    assert_eq!((comments(&a)[0].start, comments(&a)[0].end), (2, 2));
+
+    // Another can be taken back.
+    write(&mut a, &tab, 1, "no");
+    post(&mut a, &tab, None);
+    let second = comments(&a)[1].id;
+    click(a.cx(), &format!("review-remove-{second}"));
+    a.cx().run_until_parked();
+    assert_eq!(comments(&a).len(), 1);
+
+    // Closing the window would lose the comment: it asks, and Cancel keeps both.
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.close_window(window, cx)));
+    assert!(overlay.read_with(&a.rig.cx, |o, _| o.is_open()));
+    overlay.update_in(a.cx(), |o, window, cx| o.choose("Cancel", window, cx));
+    assert_eq!(comments(&a).len(), 1);
+
+    let sent = a.received("session/prompt").len();
+    a.type_text("Please look");
+    click(a.cx(), "agent-diff-comments-add");
+    assert_eq!(a.composer_text().trim_end(), "Please look \n\n@a.txt:2 why so?");
+    assert_eq!(a.received("session/prompt").len(), sent, "the user sends it");
+    assert!(comments(&a).is_empty() && !rig::shown(a.cx(), "agent-diff-comments"));
+    assert!(tab.read_with(&a.rig.cx, |t, _| t.review().unwrap().threads().is_empty()));
+}

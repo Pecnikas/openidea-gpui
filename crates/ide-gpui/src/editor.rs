@@ -5941,6 +5941,16 @@ impl EditorArea {
         }
     }
 
+    /// The diffs open in the groups.
+    pub fn diffs(&self) -> impl Iterator<Item = &Entity<DiffTab>> {
+        self.groups.iter().filter_map(|g| g.diff.as_ref())
+    }
+
+    /// The diff of the focused group, which the next one replaces.
+    pub fn shown_diff(&self) -> Option<&Entity<DiffTab>> {
+        self.cur().diff.as_ref()
+    }
+
     /// Shows `tab` as the diff tab of the focused group, in place of the one it had.
     pub fn open_diff(&mut self, tab: Entity<DiffTab>, cx: &mut Context<Self>) {
         let g = self.cur_mut();

@@ -587,6 +587,25 @@ pub struct Workspace {
     pub(crate) presented_count: u64,
 }
 
+/// Asks before `then` loses review comments that no message has.
+fn discard_comments(then: impl FnOnce(&mut Window, &mut App) + 'static) -> Prompt {
+    let then = std::cell::RefCell::new(Some(then));
+    Prompt {
+        title: crate::locale::text("Discard the review comments?").into(),
+        body: "They were not added to a message.".into(),
+        input: None,
+        choices: vec![
+            Choice::new("Discard", move |_, window, cx| {
+                if let Some(then) = then.borrow_mut().take() {
+                    window.defer(cx, then);
+                }
+            })
+            .danger(),
+            Choice::cancel(),
+        ],
+    }
+}
+
 impl Workspace {
     pub fn gfx(&mut self) -> &mut crate::gfx::Quiet {
         &mut self.gfx
@@ -3591,6 +3610,44 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
+    /// A task's change with its review comments; a comment being written in the diff it replaces is asked about.
+    fn open_agent_diff(
+        &mut self,
+        path: PathBuf,
+        sides: (String, String),
+        names: (String, String),
+        of: crate::agent::diffcomments::DiffOf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.weak_entity();
+        let open = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |w, cx| {
+                let (git, weak) = (w.git(cx), cx.weak_entity());
+                let (at, texts) = (path.clone(), sides.clone());
+                let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, at, texts, names, cx));
+                crate::agent::diffcomments::attach(&tab, &w.agent_panel(), of, path, sides, cx);
+                w.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+            })
+            .ok();
+        };
+        let written = self.editors.read(cx).shown_diff().is_some_and(|d| d.read(cx).has_unsent_comment(cx));
+        if !written {
+            return window.defer(cx, open);
+        }
+        self.overlay.update(cx, |o, cx| o.ask(discard_comments(open), window, cx));
+    }
+
+    /// Whether closing loses review comments on an agent's changes, or one being written in a diff.
+    fn has_unsent_comments(&self, cx: &App) -> bool {
+        self.agent_panel().read(cx).has_diff_comments()
+            || self
+                .editors
+                .read(cx)
+                .diffs()
+                .any(|d| d.read(cx).agent_diff.is_some() && d.read(cx).has_unsent_comment(cx))
+    }
+
     /// Opens the diff viewer of `chain[at]` between revisions `from` and `to`; the tab steps through the chain.
     pub fn open_revs_diff(
         &mut self,
@@ -3869,7 +3926,10 @@ impl Workspace {
                 cx.notify();
             }
             E::Working(working) => self.reviews.update(cx, |q, cx| q.set_working(*working, cx)),
-            E::OpenDiff { path, sides, names } => self.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx),
+            E::OpenDiff { path, sides, names, of } => {
+                self.open_agent_diff(path.clone(), sides.clone(), names.clone(), of.clone(), window, cx)
+            }
+            E::DiffComments => {}
             E::Recovered { interrupted, resumed } => self.agent_recovered(interrupted.clone(), resumed.clone(), cx),
             E::PickTurn { panel, task, turns } => {
                 let items = turns.iter().map(|(_, text)| crate::chooser::Item::new(text.as_str())).collect();
@@ -4697,6 +4757,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_unsent_comments(cx) {
+            let this = cx.weak_entity();
+            let go_on = move |window: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.guard_files(then, window, cx)).ok();
+            };
+            return self.overlay.update(cx, |o, cx| o.ask(discard_comments(go_on), window, cx));
+        }
+        self.guard_files(then, window, cx);
+    }
+
+    fn guard_files(
+        &mut self,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dirty = self.editors.read(cx).unsaved(cx);
         if dirty == 0 {
             return window.defer(cx, then);
@@ -4759,7 +4835,10 @@ impl Workspace {
 
     fn ask_next(mut queue: VecDeque<(AnyWindowHandle, WeakEntity<Workspace>)>, cx: &mut App) {
         while let Some((handle, ws)) = queue.pop_front() {
-            if ws.read_with(cx, |w, cx| w.editors.read(cx).unsaved(cx) == 0).unwrap_or(true) {
+            if ws
+                .read_with(cx, |w, cx| w.editors.read(cx).unsaved(cx) == 0 && !w.has_unsent_comments(cx))
+                .unwrap_or(true)
+            {
                 continue;
             }
             handle
@@ -5193,7 +5272,8 @@ impl Workspace {
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.save_session(cx);
-        if self.editors.read(cx).unsaved(cx) == 0 && self.server_on_close(cx).is_none() {
+        if self.editors.read(cx).unsaved(cx) == 0 && self.server_on_close(cx).is_none() && !self.has_unsent_comments(cx)
+        {
             return true;
         }
         self.close_window(window, cx);

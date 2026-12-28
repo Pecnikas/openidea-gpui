@@ -11,6 +11,7 @@ pub mod bgoutput;
 pub mod changes;
 mod compose;
 pub mod composer;
+pub mod diffcomments;
 mod dropin;
 pub mod export;
 mod external;
@@ -104,7 +105,9 @@ pub enum AgentPanelEvent {
     /// The badge count or the running / waiting tasks changed.
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
-    OpenDiff { path: PathBuf, sides: (String, String), names: (String, String) },
+    OpenDiff { path: PathBuf, sides: (String, String), names: (String, String), of: diffcomments::DiffOf },
+    /// The review comments on the tasks' changes are not what they were.
+    DiffComments,
     /// Show the task in an editor tab.
     OpenInEditor { task: String },
     /// Offer the turns of a conversation (their entries and first lines) to go to.
@@ -299,6 +302,9 @@ pub struct AgentPanel {
     pub find: Option<Find>,
     _links: Task<()>,
     overlay: Entity<crate::prompt::Overlay>,
+    /// Review comments on the tasks' changes that no message has yet.
+    diff_comments: Vec<diffcomments::DiffComment>,
+    next_diff_comment: u64,
     /// The task list's filter.
     pub search: Entity<InputState>,
     pub show_archived: bool,
@@ -544,6 +550,8 @@ impl AgentPanel {
             links,
             find: None,
             overlay,
+            diff_comments: Vec::new(),
+            next_diff_comment: 0,
             search,
             show_archived: false,
             marked_unread: HashSet::new(),
@@ -847,6 +855,7 @@ impl AgentPanel {
                 self.loading.remove(&id);
                 self.utf16_len.retain(|(t, _), _| *t != id);
                 self.news.remove(&id);
+                self.discard_diff_comments(&id, cx);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
                 }
@@ -2694,9 +2703,13 @@ impl Render for AgentPanel {
             }))
             .map(|d| match self.review_view(cx) {
                 Some(review) => d.child(review),
-                None => {
-                    d.child(body).children(self.pinned_permission(cx)).children(search).children(picker).child(composer)
-                }
+                None => d
+                    .child(body)
+                    .children(self.pinned_permission(cx))
+                    .children(self.diff_comments_row(cx))
+                    .children(search)
+                    .children(picker)
+                    .child(composer),
             })
     }
 }
