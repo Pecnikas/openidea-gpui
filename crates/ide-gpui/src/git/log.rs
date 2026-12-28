@@ -111,6 +111,9 @@ enum FilterKind {
     Date,
 }
 
+/// Ids of the upload entries in the menu of a commit's files, after those of plugins.
+const UPLOAD: usize = 1 << 20;
+
 enum Menu {
     Branch(Box<Branch>, Point<Pixels>),
     PickedBranches(Point<Pixels>),
@@ -118,8 +121,8 @@ enum Menu {
     Containing(Point<Pixels>),
     Filter(FilterKind, Point<Pixels>),
     Commit(String, Point<Pixels>),
-    /// The picked changed files of a commit that still exist in it.
-    Files(Vec<PathBuf>, Point<Pixels>),
+    /// The picked changed files of a commit that still exist in it, and the commit.
+    Files(Vec<PathBuf>, String, Point<Pixels>),
     Sort(Point<Pixels>),
     View(Point<Pixels>),
     Column(Col, Point<Pixels>),
@@ -1938,8 +1941,10 @@ impl LogPanel {
                                         });
                                     }
                                     let backend = &this.git.read(cx).backend;
-                                    if !ui::changes_menu(ui::LOG_CHANGES, &picked, backend, cx).is_empty() {
-                                        this.menu = Some(Menu::Files(picked, e.position));
+                                    if !ui::changes_menu(ui::LOG_CHANGES, &picked, backend, cx).is_empty()
+                                        || !this.upload_servers(&picked, cx).is_empty()
+                                    {
+                                        this.menu = Some(Menu::Files(picked, id.clone(), e.position));
                                     }
                                     cx.notify();
                                 })
@@ -2039,6 +2044,19 @@ impl LogPanel {
                     .child(file_list),
             )
             .child(self.containing(&c.id, cx))
+    }
+
+    /// The deployment servers a commit's `files` can be uploaded to, the default one first.
+    fn upload_servers(&self, files: &[PathBuf], cx: &App) -> Vec<ide_core::remote_settings::DeploymentServer> {
+        let Some(workspace) = self.workspace.upgrade().filter(|_| !files.is_empty()) else { return Vec::new() };
+        let workspace = workspace.read(cx);
+        if !workspace.project().is_some_and(|p| files.iter().all(|f| f.starts_with(&p.root))) {
+            return Vec::new();
+        }
+        let settings = workspace.deployment_settings();
+        let mut servers = settings.servers;
+        servers.sort_by_key(|s| s.id != settings.default_server);
+        servers
     }
 
     fn open_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -2192,11 +2210,28 @@ impl LogPanel {
                 };
                 Some(ctxpop::menu("git-column-menu", *at, &rows, pick, close, cx).into_any_element())
             }
-            Menu::Files(files, at) => {
+            Menu::Files(files, commit, at) => {
                 let entries = ui::changes_menu(ui::LOG_CHANGES, files, &self.git.read(cx).backend, cx);
-                let rows = ui::rows(&entries, 0);
-                let files = files.clone();
+                let mut rows = ui::rows(&entries, 0);
+                let servers = self.upload_servers(files, cx);
+                rows.extend(servers.iter().enumerate().map(|(i, server)| {
+                    Row::data(UPLOAD + i, crate::locale::message("Upload to {server}", "server", &server.name))
+                }));
+                let (files, commit, workspace) = (files.clone(), commit.clone(), self.workspace.clone());
                 let pick = move |id: usize| -> ctxpop::Pick {
+                    if let Some(server) = id.checked_sub(UPLOAD).and_then(|i| servers.get(i)).cloned() {
+                        let (me, files, commit, workspace) =
+                            (me.clone(), files.clone(), commit.clone(), workspace.clone());
+                        return Box::new(move |_, window, cx| {
+                            me.update(cx, |t, cx| {
+                                t.menu = None;
+                                cx.notify();
+                            })
+                            .ok();
+                            let (server, files, commit) = (server.clone(), files.clone(), commit.clone());
+                            workspace.update(cx, |w, cx| w.upload_to(server, files, Some(commit), window, cx)).ok();
+                        });
+                    }
                     let (me, run) = (me.clone(), entries[id].action(None, &files));
                     Box::new(move |_, window, cx| {
                         me.update(cx, |t, cx| {

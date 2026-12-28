@@ -214,3 +214,38 @@ fn many_servers_are_filtered_by_name_or_group(cx: &mut TestAppContext) {
     rig.cx.simulate_input("prod");
     assert!(shows(&mut rig, "rh-server-db") && !shows(&mut rig, "rh-server-web"), "a group's name finds its servers");
 }
+
+#[gpui_kit::test]
+fn a_file_of_a_commit_is_uploaded_as_it_was_there(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("index.html", b"<p>\n")]);
+    rig.trust();
+    let deployed = rig.dir.path().join("deployed");
+    std::fs::create_dir_all(&deployed).unwrap();
+    let dir = rig.project();
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.init_repository(cx)));
+    let g = git.clone();
+    rig.until("init", |cx| g.read_with(cx, |g, _| g.busy.is_none() && g.repo == ide_gpui::git::RepoState::Repo));
+    common::git_cli(&dir, &["add", "index.html"]);
+    let who = ["-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"];
+    common::git_cli(&dir, &[&who[..], &["commit", "-m", "first"]].concat());
+    let commit = common::git_cli(&dir, &["rev-parse", "HEAD"]).trim().to_owned();
+    std::fs::write(dir.join("index.html"), "<p>changed\n").unwrap();
+    set(&mut rig, "deployment.servers", [server("web", &deployed)]);
+
+    rig.cx.update(|_, cx| {
+        rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Git, cx));
+        git.update(cx, |g, cx| g.load_log(true, cx));
+    });
+    let g = git.clone();
+    rig.until("the log", |cx| g.read_with(cx, |g, _| g.log.len() == 1));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.log_panel());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick(commit, false, false, cx)));
+    let g = git.clone();
+    rig.until("its files", |cx| g.read_with(cx, |g, _| !g.commit_files.is_empty()));
+    right_click(&mut rig, "git-details-file-0");
+    click(&mut rig, &format!("git-files-menu-{}", 1 << 20));
+    let sent = deployed.join("index.html");
+    rig.until("the upload", |_| sent.exists());
+    assert_eq!(std::fs::read_to_string(sent).unwrap(), "<p>\n", "not the text on disk");
+}

@@ -1803,6 +1803,7 @@
   "Updating {name} failed": "Не удалось обновить {name}",
   "Upload": "Отправить",
   "Upload to Default Server": "Загрузить на основной сервер",
+  "Upload to {server}": "Загрузить на {server}",
   "URL": "URL",
   "URL:": "URL:",
   "Usages Detected": "Найдены использования",
