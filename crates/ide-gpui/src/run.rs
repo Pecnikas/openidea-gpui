@@ -62,6 +62,8 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     )
     .unwrap()
 });
+/// The `SettingsChanged` key of an edited `run.local.toml`, which Git ignores: `FsChanged` leaves it out.
+const LOCAL_CONFIGS: &str = "run.local";
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 /// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -400,6 +402,9 @@ impl Run {
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
                 if key.starts_with("languages.swift") && this.has_xcode() {
                     this.load_ios(cx);
+                }
+                if key == LOCAL_CONFIGS {
+                    this.schedule_reload(cx);
                 }
                 if !this.cmake_settings_changed(cx) && toolchain_setting(key) {
                     this.reload(cx);

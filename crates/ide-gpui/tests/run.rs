@@ -2385,3 +2385,20 @@ fn the_console_menu_compares_the_output_with_the_clipboard(cx: &mut TestAppConte
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| !v.read(cx).text().contains("two")))
     });
 }
+
+/// Git ignores `run.local.toml`: no file change tells of an edit made outside the IDE or by another window.
+#[gpui_kit::test]
+fn an_edit_of_the_local_run_configurations_reloads_the_list(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[(".openidea/.gitignore", b"run.local.toml\n"), (".openidea/run.local.toml", b"suppressed-ids = []\n")];
+    let mut rig = common::rig_with(cx, files);
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(rig.project()).status().unwrap();
+    assert!(init.success());
+    rig.trust();
+    let run = run(&rig);
+    rig.until("the configurations", |cx| run.read_with(cx, |r, _| r.loaded()));
+    let local = rig.project().join(".openidea/run.local.toml");
+    let text = "[[configurations]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"shell\"\ncommand = \"true\"\n";
+    std::fs::write(local, text).unwrap();
+    rig.until_clocked("the edited list", |cx| run.read_with(cx, |r, _| r.configs().iter().any(|c| c.name == "Mine")));
+}
