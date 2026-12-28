@@ -104,6 +104,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 - Enter in the "Other" answer to an agent starts a new line; Ctrl+Enter (Cmd+Enter on macOS) sends it.
 - Coverage follows the file in the editor. Child debug sessions are grouped under their parent.
+- Java: Build, Run and Debug write the classes of Maven modules to `target/classes` and `target/test-classes` instead of the IDE's cache, so Spring Boot DevTools and an external Tomcat see them. Opening a project or typing writes nothing there. A module whose folder is shared, a symbolic link, read-only or tracked by Git keeps its classes in the cache.
 - Databases, the plugin runtime, the MCP server's status, Logcat and GitLab start when they are first used. Large projects use less memory for the index and are searched with fewer pauses.
 
 ### Fixed
