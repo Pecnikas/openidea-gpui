@@ -3695,7 +3695,7 @@ impl DocView {
             title: "Surround with Emmet".into(),
             body,
             input: Some(typed),
-            choices: vec![Choice::cancel(), ok.primary()],
+            choices: vec![ok.primary(), Choice::cancel()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -3738,7 +3738,7 @@ impl DocView {
             title: "Update Tag with Emmet".into(),
             body: format!("{ask} section.card#main[data-x=1]"),
             input: Some(String::new()),
-            choices: vec![Choice::cancel(), ok.primary()],
+            choices: vec![ok.primary(), Choice::cancel()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
