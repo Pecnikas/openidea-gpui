@@ -1177,6 +1177,7 @@ pub fn has_language(path: &Path) -> bool {
                 | "rb"
                 | "java"
                 | "groovy"
+                | "scala"
                 | "kt"
                 | "kts"
                 | "cs"
@@ -1303,6 +1304,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
         Some("java") => jvm(text, false),
+        Some("scala") => crate::scala::targets(text),
         Some("groovy") => {
             let mut found = crate::spock::targets(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
@@ -2218,7 +2220,8 @@ pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
 fn gradle_test_task(module: &Path, file: &Path) -> Option<String> {
     let mut parts = file.strip_prefix(module).ok()?.iter().map(|p| p.to_string_lossy());
     let (src, set, language) = (parts.next()?, parts.next()?, parts.next()?);
-    if src != "src" || matches!(&*set, "main" | "test") || !matches!(&*language, "java" | "kotlin" | "groovy") {
+    if src != "src" || matches!(&*set, "main" | "test") || !matches!(&*language, "java" | "kotlin" | "groovy" | "scala")
+    {
         return None;
     }
     let script =
@@ -2266,7 +2269,16 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     }
     let mut command_override = None::<String>;
     let mut env = std::collections::BTreeMap::new();
-    let mut ruby_root = None::<PathBuf>;
+    let mut own_root = None::<PathBuf>;
+    let mut sbt = None;
+    if rel.ends_with(".scala") {
+        let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+        let text = text.or(saved.as_deref())?;
+        sbt = crate::scala::sbt_run(target, file, rel, text).transpose().ok()?;
+        if sbt.is_none() && !crate::scala::selectable(target, text) {
+            return None;
+        }
+    }
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
         match Path::new(rel).extension().map_or(Some(""), |e| e.to_str())? {
             "rs" if is_loose(file) => return loose_config(target, file, rel),
@@ -2341,11 +2353,17 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "rb" | "" | "rake" => {
                 let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
-                ruby_root = Some(root);
+                own_root = Some(root);
                 command_override = Some(command);
                 (kind, "ruby", args, test, None)
             }
-            "java" | "groovy" | "kt" | "kts" => {
+            "scala" if sbt.is_some() => {
+                let (root, task) = sbt?;
+                command_override = Some(ide_build::sbt::launcher(&root));
+                own_root = Some(root);
+                ("sbt", "sbt", vec![task], true, None)
+            }
+            "java" | "groovy" | "scala" | "kt" | "kts" => {
                 let Some(root) = build_root(file) else {
                     let standalone = !rel.ends_with(".java")
                         && !rel.ends_with(".gradle.kts")
@@ -2441,7 +2459,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         kind: kind.into(),
         command: command_override.unwrap_or_else(|| command.into()),
         args,
-        cwd: ruby_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
+        cwd: own_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
         env,
         detected: false,
         is_test: test,

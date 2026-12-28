@@ -133,7 +133,8 @@ pub fn build_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn launcher(dir: &Path) -> String {
+/// The sbt script of the build in `dir`, else the `sbt` on the PATH.
+pub fn launcher(dir: &Path) -> String {
     for script in ["sbt", "sbtx"] {
         if !cfg!(windows) && dir.join(script).is_file() {
             return format!("./{script}");

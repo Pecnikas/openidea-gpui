@@ -258,6 +258,7 @@ pub mod sanitizers;
 pub mod sassmembers;
 pub mod sbt;
 pub mod sbttest;
+pub mod scala;
 pub mod schemafix;
 pub mod scratch;
 pub mod search;
