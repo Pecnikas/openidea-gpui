@@ -44,6 +44,8 @@ pub struct Func {
     pub receiver: Option<Name>,
     pub literal: bool,
     pub params: Vec<VarId>,
+    /// The last parameter takes any number of arguments: `paths ...string`.
+    pub variadic: bool,
     pub results: Vec<Option<TypeRef>>,
     pub returns: Vec<Vec<ExprId>>,
 }
@@ -51,6 +53,8 @@ pub struct Func {
 pub struct Call {
     pub callee: ExprId,
     pub args: Vec<ExprId>,
+    /// The last argument is a list handed on whole: `register(mux, paths...)`.
+    pub spread: bool,
     pub offset: usize,
     /// The function the call is made in; none for the value of a package variable.
     pub within: Option<FuncId>,
@@ -89,8 +93,11 @@ pub enum Expr {
     Func(FuncId),
     /// One of the results of a call.
     Result(ExprId, usize),
-    /// An element of a collection being ranged over.
-    Element(ExprId),
+    /// An element of a collection being ranged over, or its index or key.
+    Element {
+        of: ExprId,
+        index: bool,
+    },
     Call(Call),
 }
 
@@ -435,7 +442,10 @@ impl<'p, 't> Reader<'p, 't> {
             let variable = self.variable(ty, Vec::new());
             self.declare(scope, name, variable);
         }
-        let params = self.read_parameters(node.child_by_field_name("parameters"));
+        let list = node.child_by_field_name("parameters");
+        self.program.funcs[func].variadic =
+            list.is_some_and(|list| children(list).iter().any(|n| n.kind() == "variadic_parameter_declaration"));
+        let params = self.read_parameters(list);
         for (index, (name, ty)) in params.into_iter().enumerate() {
             let variable = self.variable(ty, Vec::new());
             self.program.vars[variable].param = Some((func, index));
@@ -560,8 +570,10 @@ impl<'p, 't> Reader<'p, 't> {
             "range_clause" => {
                 let of = node.child_by_field_name("right").map_or(UNKNOWN, |right| self.read_expr(right, scope));
                 if children(node).iter().any(|c| c.kind() == ":=") {
-                    for name in node.child_by_field_name("left").map(named).unwrap_or_default() {
-                        let element = self.add(Expr::Element(of));
+                    for (i, name) in
+                        node.child_by_field_name("left").map(named).unwrap_or_default().into_iter().enumerate()
+                    {
+                        let element = self.add(Expr::Element { of, index: i == 0 });
                         let variable = self.variable(None, vec![element]);
                         self.declare(scope, self.name_of(name), variable);
                     }
@@ -680,7 +692,9 @@ impl<'p, 't> Reader<'p, 't> {
                 };
                 self.add(expr)
             }
-            "parenthesized_expression" => named(node).first().map_or(UNKNOWN, |inner| self.read_expr(*inner, scope)),
+            "parenthesized_expression" | "variadic_argument" => {
+                named(node).first().map_or(UNKNOWN, |inner| self.read_expr(*inner, scope))
+            }
             "unary_expression" => {
                 let Some(operand) = node.child_by_field_name("operand") else { return UNKNOWN };
                 let value = self.read_expr(operand, scope);
@@ -748,10 +762,11 @@ impl<'p, 't> Reader<'p, 't> {
         }
         let expr = self.read_expr(callee, scope);
         let args = self.read_list(Some(list), scope);
+        let spread = children(list).iter().any(|n| matches!(n.kind(), "..." | "variadic_argument"));
         // The member's own position: a chain has one route on each of its lines.
         let member = (callee.kind() == "selector_expression").then(|| callee.child_by_field_name("field")).flatten();
         let offset = member.unwrap_or(node).start_byte();
-        let call = self.add(Expr::Call(Call { callee: expr, args, offset, within: self.within, next: None }));
+        let call = self.add(Expr::Call(Call { callee: expr, args, spread, offset, within: self.within, next: None }));
         if let Expr::Member { of, .. } = self.program.exprs[expr]
             && let Expr::Call(before) = &mut self.program.exprs[of]
         {
