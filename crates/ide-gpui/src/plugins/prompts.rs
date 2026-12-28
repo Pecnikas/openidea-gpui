@@ -3,7 +3,7 @@
 //! unanswered counts as dismissed ([`Reply`]), and a call that gave up takes its question away.
 
 use crate::chooser::{Item, Page, Picked};
-use crate::plugins::ui;
+use crate::plugins::{PackageSet, ui};
 use crate::prompt::{Choice, Level, Prompt as Question};
 use crate::workspace::Workspace;
 use futures::FutureExt as _;
@@ -76,7 +76,7 @@ pub struct Prompts {
     /// The plugin, the question's id and the question.
     queue: VecDeque<(String, String, Prompt)>,
     /// Packages to ask about installing, after the question on screen.
-    installs: VecDeque<(PathBuf, InstallPreview)>,
+    installs: VecDeque<PackageSet>,
     /// The APIs of other plugins that running plugins ask to call, each question on its own.
     apis: VecDeque<ApiQuestion>,
     asking: Option<(String, Weak<()>)>,
@@ -120,7 +120,13 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.plugin_prompts.installs.push_back((path, preview));
+        let set = PackageSet { root: preview.id.clone(), packages: vec![(path, preview)], optional: Vec::new() };
+        self.ask_install_set(set, window, cx);
+    }
+
+    /// The same for packages that install together.
+    pub(crate) fn ask_install_set(&mut self, set: PackageSet, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugin_prompts.installs.push_back(set);
         self.next_plugin_prompt(window, cx);
     }
 
@@ -146,8 +152,12 @@ impl Workspace {
         {
             return;
         }
-        if let Some((path, preview)) = self.plugin_prompts.installs.pop_front() {
-            return self.confirm_install(path, preview, window, cx);
+        if let Some(mut set) = self.plugin_prompts.installs.pop_front() {
+            if set.packages.len() == 1 && set.optional.is_empty() {
+                let (path, preview) = set.packages.remove(0);
+                return self.confirm_install(path, preview, window, cx);
+            }
+            return self.confirm_install_set(set, window, cx);
         }
         if let Some(question) = self.plugin_prompts.apis.pop_front() {
             return self.ask_api(question, window, cx);

@@ -5950,6 +5950,7 @@ impl Workspace {
         if self.plugins_subscription.as_ref().is_none_or(|(id, _)| *id != page.entity_id()) {
             let subscription = cx.subscribe_in(&page, window, |this, _, event, window, cx| match event {
                 crate::plugins::PluginsEvent::Install(path) => this.install_plugin(path.clone(), window, cx),
+                crate::plugins::PluginsEvent::InstallSet(set) => this.ask_install_set(set.clone(), window, cx),
                 crate::plugins::PluginsEvent::Changed => this.refresh_plugins(cx),
                 crate::plugins::PluginsEvent::Pick { theme } => this.pick_plugin_source(*theme, window, cx),
                 crate::plugins::PluginsEvent::Review(plugin) => this.review_plugin(plugin, window, cx),
@@ -6058,6 +6059,80 @@ impl Workspace {
             ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Asks about packages that install together; the plugins the chosen one can use are a choice of their own.
+    pub(crate) fn confirm_install_set(
+        &mut self,
+        set: crate::plugins::PackageSet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((_, chosen)) = set.packages.iter().find(|(_, p)| p.id == set.root) else { return };
+        let title = crate::locale::messages(
+            "Install {name} {version}?",
+            &[("name", &chosen.name), ("version", &chosen.version)],
+        );
+        let body = crate::plugins::set_text(&set);
+        let (me, more) = (cx.weak_entity(), cx.weak_entity());
+        let (root, optional) = (set.root.clone(), set.optional.iter().map(|o| o.id.clone()).collect::<Vec<_>>());
+        let mut choices = vec![
+            Choice::new("Install", move |_, _, cx| {
+                me.update(cx, |this, cx| this.finish_install_set(set, cx)).ok();
+            })
+            .primary(),
+        ];
+        if !optional.is_empty() {
+            choices.push(Choice::new("Install with Optional Plugins", move |_, _, cx| {
+                more.update(cx, |this, cx| {
+                    if let Some(page) = this.plugins_page(cx) {
+                        page.update(cx, |p, cx| p.install_market_with(&root, optional, cx));
+                    }
+                })
+                .ok();
+            }));
+        }
+        choices.push(Choice::cancel());
+        let prompt = Prompt { title, body, input: None, choices };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    fn finish_install_set(&mut self, set: crate::plugins::PackageSet, cx: &mut Context<Self>) {
+        let Some(plugins) = self.backend.plugins() else { return };
+        let root = set.root;
+        let packages: Vec<_> = set
+            .packages
+            .into_iter()
+            .map(|(path, preview)| ide_host::plugins::ConsentedPackage {
+                path: path.into(),
+                consent: crate::plugins::consent_in_set(&preview),
+            })
+            .collect();
+        let task = cx.background_spawn(async move { plugins.install_set(&packages) });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                match result {
+                    Ok(infos) => {
+                        let (chosen, along): (Vec<_>, Vec<_>) = infos.iter().partition(|i| i.id == root);
+                        let named = |list: &[&ide_host::plugins::PluginInfo]| {
+                            list.iter().map(|i| format!("{} {}", i.name, i.version)).collect::<Vec<_>>().join(", ")
+                        };
+                        let mut text = format!("Installed {}", named(&chosen));
+                        if !along.is_empty() {
+                            let along = named(&along);
+                            text += "\n";
+                            text += &crate::locale::message("Installed with it: {along}", "along", &along);
+                        }
+                        this.notify(Level::Info, text, cx)
+                    }
+                    Err(e) => this.notify(Level::Error, format!("Could not install the plugin: {}", e.message), cx),
+                }
+                this.refresh_plugins(cx);
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn finish_install(&mut self, path: PathBuf, consent: ide_host::plugins::Consent, cx: &mut Context<Self>) {

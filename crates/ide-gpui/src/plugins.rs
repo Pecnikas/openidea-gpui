@@ -34,6 +34,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
 use ide_extension::Risk;
+use ide_extension::install_set::{InstallItem, InstallProblem};
 use ide_host::Host;
 use ide_host::plugins::{
     ActiveTheme, CommandDecl, Consent, InstallPreview, MarketPlugin, PackageFile, PluginEvent, PluginHost, PluginInfo,
@@ -256,6 +257,17 @@ pub fn consent_for(preview: &InstallPreview) -> Consent {
         signer_change: preview.signer_changed,
         package: (!preview.digest.is_empty()).then(|| preview.digest.clone()),
     }
+}
+
+/// The consent for one plugin of a set. The question names only what an update gains, so what the user refused before
+/// stays refused.
+pub fn consent_in_set(preview: &InstallPreview) -> Consent {
+    let mut consent = consent_for(preview);
+    if preview.replaces.is_some() {
+        let granted = |id: &String| preview.capabilities.iter().any(|c| c.id == *id && c.granted);
+        consent.optional.retain(|id| granted(id) || preview.gained.contains(id));
+    }
+    consent
 }
 
 /// The consent to run an installed plugin as it is; its optional capabilities as in [`consent_for`].
@@ -636,7 +648,97 @@ fn suggestions(backend: &Backend, market: &[MarketPlugin]) -> BTreeMap<String, S
     missing.filter_map(|m| Some((m.entry.id.clone(), m.entry.suggest.iter().find(has)?.clone()))).collect()
 }
 
+/// Packages of the marketplace that install together: the plugin the user chose and those it needs, dependencies first.
+#[derive(Clone)]
+pub struct PackageSet {
+    pub root: String,
+    pub packages: Vec<(PathBuf, InstallPreview)>,
+    /// Plugins the chosen one can use and that would come along if asked for.
+    pub optional: Vec<InstallItem>,
+}
+
+/// Downloads `id` and what it requires, with the plugins of `optional` that it can use.
+fn download_set(plugins: &PluginHost, id: &str, optional: &[String]) -> IdeResult<PackageSet> {
+    let mut set = plugins.market_install_set(id, optional)?;
+    if let Some(problem) = &set.problem {
+        let nothing = crate::locale::text("Nothing was installed.");
+        return Err(IdeError::invalid(format!("{} {nothing}", problem_text(problem))));
+    }
+    set.optional.retain(|item| !optional.contains(&item.id));
+    let packages = set.plugins.iter().map(|item| {
+        let path = plugins.download_market_version(&item.id, Some(&item.version))?;
+        let preview = plugins.preview_install(&path)?;
+        Ok((path, preview))
+    });
+    Ok(PackageSet { root: id.to_owned(), packages: packages.collect::<IdeResult<_>>()?, optional: set.optional })
+}
+
+/// Why a plugin can't be installed with what it needs.
+fn problem_text(problem: &InstallProblem) -> String {
+    use crate::locale::{messages, text};
+    match problem {
+        InstallProblem::Missing { need } => messages(
+            "{by} requires {requirement}, which is not in the marketplace.",
+            &[("by", &need.by), ("requirement", &need.requirement)],
+        ),
+        InstallProblem::Version { need, found, installed } => messages(
+            if *installed {
+                "{by} requires {requirement}, but version {found} is installed and no newer version fits."
+            } else {
+                "{by} requires {requirement}, but the marketplace has version {found}."
+            },
+            &[("by", &need.by), ("requirement", &need.requirement), ("found", found)],
+        ),
+        InstallProblem::Engine { need, version } => messages(
+            "{by} requires {requirement}. Version {version} needs a newer OpenIDEA.",
+            &[("by", &need.by), ("requirement", &need.requirement), ("version", version)],
+        ),
+        InstallProblem::Conflict { id, needs } => match needs.as_slice() {
+            [a, b, ..] => messages(
+                "No version suits both plugins: {a} requires {wantsA}, and {b} requires {wantsB}.",
+                &[("a", &a.by), ("wantsA", &a.requirement), ("b", &b.by), ("wantsB", &b.requirement)],
+            ),
+            _ => id.clone(),
+        },
+        InstallProblem::Cycle { ring } => messages(
+            "These plugins require each other, so none of them can start: {ring}.",
+            &[("ring", &ring.join(" \u{2192} "))],
+        ),
+        InstallProblem::TooMany => text("It requires too many other plugins.").to_string(),
+    }
+}
+
+/// What the question before several plugins install together says: each with its own permissions.
+pub fn set_text(set: &PackageSet) -> String {
+    use crate::locale::text;
+    let mut parts = Vec::new();
+    if set.packages.len() > 1 {
+        parts.push(text("These plugins are installed together. Each one asks for its own permissions.").to_string());
+    }
+    // The chosen plugin installs last and is read first.
+    for (_, preview) in set.packages.iter().rev() {
+        let mut shown = preview.clone();
+        let updates = shown.replaces.is_some();
+        if updates {
+            shown.capabilities.retain(|c| shown.gained.contains(&c.id));
+        }
+        let mut body = consent_text(&shown);
+        if updates && shown.capabilities.is_empty() {
+            let none = if shown.has_code { "It asks for no permissions." } else { "It holds no code." };
+            body = body.replace(none, &text("No new permissions."));
+        }
+        parts.push(format!("{} {}\n{body}", preview.name, preview.version));
+    }
+    if !set.optional.is_empty() {
+        let names: Vec<_> = set.optional.iter().map(|o| format!("\u{2022} {} {}", o.name, o.version)).collect();
+        parts.push(format!("{}\n{}", text("Optional plugins it can use"), names.join("\n")));
+    }
+    parts.join("\n\n")
+}
+
 pub enum PluginsEvent {
+    /// Ask about installing these packages together, then install them.
+    InstallSet(PackageSet),
     /// Ask about installing the package at this path, then install it.
     Install(PathBuf),
     /// The installed plugins changed: commands and themes are read again.
@@ -846,19 +948,27 @@ impl PluginsPage {
         use_theme(&self.backend, plugin, theme, cx);
     }
 
-    /// Downloads a marketplace plugin, then asks about installing it.
+    /// Downloads a marketplace plugin and the plugins it requires, then asks about installing them.
     pub fn install_market(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.install_market_with(id, Vec::new(), cx);
+    }
+
+    /// [`Self::install_market`] with the plugins of `optional`, which `id` can use.
+    pub fn install_market_with(&mut self, id: &str, optional: Vec<String>, cx: &mut Context<Self>) {
         let Some(plugins) = self.backend.plugins() else { return };
         self.busy.insert(id.to_owned());
         cx.notify();
         let (id, owned) = (id.to_owned(), id.to_owned());
-        let task = cx.background_spawn(async move { plugins.download_market_plugin(&owned) });
+        let task = cx.background_spawn(async move { download_set(&plugins, &owned, &optional) });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.busy.remove(&id);
                 match result {
-                    Ok(path) => cx.emit(PluginsEvent::Install(path)),
+                    Ok(mut set) if set.packages.len() == 1 && set.optional.is_empty() => {
+                        cx.emit(PluginsEvent::Install(set.packages.remove(0).0))
+                    }
+                    Ok(set) => cx.emit(PluginsEvent::InstallSet(set)),
                     Err(e) => this.error = Some(e.message),
                 }
                 cx.notify();
