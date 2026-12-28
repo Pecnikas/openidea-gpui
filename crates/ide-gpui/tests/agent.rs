@@ -1182,6 +1182,13 @@ fn the_working_row_meters_limits_and_background_tasks_show_what_the_agent_does(c
     });
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), &format!("agent-time-{last}")));
+    // Once the turn itself has ended, it names the subagents that go on.
+    let ended = |a: &mut AgentRig, ended: bool| {
+        a.update(|p, _, _| p.tasks.iter_mut().find(|t| t.id == task).unwrap().turn_ended = ended)
+    };
+    ended(&mut a, true);
+    assert!(a.read(|p, _| p.working_text()).unwrap().starts_with("Running a subagent\u{2026}"));
+    ended(&mut a, false);
     release();
     a.settled("the slow turn");
     assert_eq!(a.read(|p, _| p.working_text()), None);

@@ -106,7 +106,7 @@ pub fn operations(task: &AgentTask, reply: &ReplyTurn, prompt: &AgentEntry, turn
     }
 }
 
-/// Whether the task's own turn runs or waits; not when only a subagent left at work waits for an answer.
+/// Whether the task's own turn runs or waits; not when only subagents still work or wait for an answer.
 fn in_turn(task: &AgentTask) -> bool {
     busy(task) && !task.turn_ended
 }
