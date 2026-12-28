@@ -1,23 +1,16 @@
 #!/usr/bin/env python3
 """Runs the timing matrix in interleaved order and appends to OUT. Runs already in OUT are skipped, so it can be
-stopped and started again. matrix.py OUT [REPS]"""
+stopped and started again. matrix.py OUT [REPS] [SIZE/CORES,...]"""
 import json, pathlib, subprocess, sys, time
 
 out, reps = pathlib.Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 5
 HERE = pathlib.Path(__file__).resolve().parent
-PLAIN, HINTS = "scroll,scrollbar,resize,typing", "scroll-hints,completion"
-# The idle scenario does not touch the row cache or scroll copies; only these variants differ in it.
-PLAN = {
-    "main": ["idle," + PLAIN, HINTS],
-    "main+rows": [PLAIN, HINTS],
-    "fork-full": ["idle," + PLAIN, HINTS],
-    "fork-clip": ["idle," + PLAIN, HINTS],
-    "fork-clip-scroll": [PLAIN, HINTS],
-    "fork-clip-scroll-x11": ["idle," + PLAIN, HINTS],
-    "fork-full-norows": ["scroll,typing", "scroll-hints"],
-    "fork-full-layout": ["scroll,typing", "scroll-hints"],
-}
-CONFIGS = [("1280x800", 2), ("1920x1080", 2), ("1280x800", 4), ("1920x1080", 4)]
+GROUPS = ["idle,scroll,scrollbar,resize,typing", "scroll-hints,completion"]
+VARIANTS = ["main", "main+rows", "fork-full-norows", "fork-full-layout", "fork-full", "fork-clip", "fork-clip-scroll",
+            "fork-clip-scroll-x11"]
+CONFIGS = [("1920x1080", 4), ("1280x800", 4), ("1920x1080", 2), ("1280x800", 2)]
+if len(sys.argv) > 3:
+    CONFIGS = [c for c in CONFIGS if f"{c[0]}/{c[1]}" in sys.argv[3].split(",")]
 
 
 def building():
@@ -30,12 +23,10 @@ def done():
 
 
 jobs = []
-for rep in range(reps):
-    for c, (size, cores) in enumerate(CONFIGS):
-        names = list(PLAN)
-        turn = (rep * 3 + c) % len(names)  # another variant goes first each time
-        names = names[turn:] + names[:turn]
-        jobs += [(v, size, cores, rep, group) for v in names for group in PLAN[v]]
+for size, cores in CONFIGS:
+    for rep in range(reps):
+        turn = rep * 3 % len(VARIANTS)  # another variant goes first in each round
+        jobs += [(v, size, cores, rep, group) for v in VARIANTS[turn:] + VARIANTS[:turn] for group in GROUPS]
 have = done()
 todo = [(*j[:4], s) for j in jobs if (s := ",".join(x for x in j[4].split(",") if (*j[:4], x) not in have))]
 print(f"{len(todo)} of {len(jobs)} processes to run", flush=True)
