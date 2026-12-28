@@ -34,6 +34,25 @@ fn zoom_changes_the_row_height_of_open_editors(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn the_line_height_can_be_a_multiple_of_the_font_height(cx: &mut TestAppContext) {
+    use ide_gpui::theme::{Setting, set_setting};
+    let mut rig = rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
+    let view = open(&mut rig, "a.rs", 1);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let mut height = |line_spacing: f32, size: f32| {
+        let mut setting = Setting { line_spacing, ..Setting::default() };
+        setting.code_font.1 = size;
+        rig.cx.update(|_, cx| set_setting(setting, false, cx));
+        rig.cx.run_until_parked();
+        f32::from(state.read_with(&rig.cx, |s, _| s.line_height()).unwrap())
+    };
+    assert_eq!(height(0., 13.), 22., "the usual line height stays without the setting");
+    let (one, two, large) = (height(1., 20.), height(2., 20.), height(2., 40.));
+    assert!((two - 2. * one).abs() <= 2., "{one} -> {two}");
+    assert!((large - 2. * two).abs() <= 2., "it follows the font size: {two} -> {large}");
+}
+
+#[gpui_kit::test]
 fn a_settings_change_moves_soft_wrap_of_open_editors(cx: &mut TestAppContext) {
     let long = format!("{}\n", "word ".repeat(400));
     let mut rig = rig_with(cx, &[("a.md", long.as_bytes())]);

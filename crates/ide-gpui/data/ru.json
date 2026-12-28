@@ -907,6 +907,7 @@
   "Leave": "Оставить",
   "Library": "Библиотека",
   "Line height": "Высота строки",
+  "A multiple of the font height; it follows the font, its size and the zoom. 0 is automatic.": "Кратно высоте шрифта; меняется вместе со шрифтом, его размером и масштабом. 0 — автоматически.",
   "Line numbers": "Номера строк",
   "Live Templates": "Живые шаблоны",
   "Loading versions": "Загрузка версий",

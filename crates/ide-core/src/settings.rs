@@ -1600,6 +1600,9 @@ pub struct EditorSettings {
     #[specta(type = u8)]
     pub max_code_insight_file_size_mb: u8,
     pub line_height: f32,
+    /// Line height as a multiple of the font's own height, as in IntelliJ IDEA; it follows the font, its size and the
+    /// editor zoom. `0`: the usual distance for the font size.
+    pub line_spacing: f32,
     pub tab_size: u32,
     pub insert_spaces: bool,
     pub soft_wrap: bool,
@@ -1673,6 +1676,7 @@ impl Default for EditorSettings {
             font_size: 13.0,
             max_code_insight_file_size_mb: DEFAULT_CODE_INSIGHT_LIMIT_MB,
             line_height: 22.0,
+            line_spacing: 0.0,
             tab_size: 4,
             insert_spaces: true,
             soft_wrap: true,
