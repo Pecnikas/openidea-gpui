@@ -309,7 +309,7 @@ fn restored_text_is_not_written_until_the_user_saves(cx: &mut TestAppContext) {
         let recovery = base.join("data/recovery");
         std::fs::create_dir_all(&recovery).unwrap();
         std::fs::write(recovery.join("old.lock"), "").unwrap();
-        let root = project.canonicalize().unwrap();
+        let root = dunce::canonicalize(project).unwrap();
         let entry = ide_gpui::recovery::Entry {
             path: root.join("a.rs"),
             root,
