@@ -876,9 +876,14 @@ impl Handler for FakeAgent {
                     return Ok(json!({"stopReason": "end_turn"}));
                 }
                 if text == "wait" {
-                    // Works until cancelled or the client closes the connection.
+                    // Works until cancelled or the client closes the connection; a test that fails before
+                    // that is reported at the deadline and does not hang.
                     let peer = self.latest();
-                    while !peer.is_closed() && !self.calls.lock().iter().any(|c| c == "session/cancel") {
+                    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                    while !peer.is_closed()
+                        && !self.calls.lock().iter().any(|c| c == "session/cancel")
+                        && std::time::Instant::now() < deadline
+                    {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                     return Ok(json!({"stopReason": "cancelled"}));
@@ -3427,7 +3432,8 @@ async fn a_steered_message_waits_until_the_agent_takes_it() {
     assert_eq!(saved.pointer("/task/steering/0/id").and_then(Value::as_str), Some(held[0].id.as_str()));
 
     agent.latest().notify("_openidea/steer_taken", json!({ "sessionId": "s1", "id": held[0].id })).unwrap();
-    until(|| waiting(&mgr, &id).is_empty()).await;
+    // The message leaves the waiting ones just before it joins the conversation.
+    until(|| waiting(&mgr, &id).is_empty() && !steered_entries(&mgr, &id).is_empty()).await;
     assert_eq!(steered_entries(&mgr, &id), ["also this"]);
     assert!(queued_texts(&mgr, &id).is_empty());
     mgr.cancel(&id, None).unwrap();
@@ -3478,7 +3484,8 @@ async fn send_now_on_a_waiting_message_asks_the_agent_to_take_it_at_once() {
     assert_eq!(waiting(&mgr, &id), held);
     assert!(mgr.unqueue(&id, &held[0].id).is_err(), "a waiting message can't be taken back");
     agent.latest().notify("_openidea/steer_taken", json!({ "sessionId": "s1", "id": held[0].id })).unwrap();
-    until(|| waiting(&mgr, &id).is_empty()).await;
+    // The message leaves the waiting ones just before it joins the conversation.
+    until(|| waiting(&mgr, &id).is_empty() && !steered_entries(&mgr, &id).is_empty()).await;
     assert_eq!(steered_entries(&mgr, &id), ["also this"]);
     mgr.cancel(&id, None).unwrap();
     wait_for(&mgr, &id, AgentStatus::Ready).await;
