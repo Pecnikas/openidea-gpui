@@ -128,6 +128,19 @@ fn the_subversion_menu_updates_ignores_locks_and_branches(cx: &mut TestAppContex
     rig.until("the merge", |_| at.join("b.txt").is_file());
     wait(&mut rig, &git, "the merge to end", |_| true);
     assert!(svn(&at, &["status"]).contains("b.txt"));
+
+    // Switch goes back to trunk; a name that is no branch says so and changes nothing.
+    svn(&at, &["revert", "-q", "-R", "."]);
+    std::fs::remove_file(at.join("b.txt")).ok();
+    run(&mut rig, cmd::SVN_SWITCH, vec![dir.clone()]);
+    answer(&mut rig, "nowhere", "Switch");
+    wait(&mut rig, &git, "the refusal", |g| g.output.contains("nowhere"));
+    assert_eq!(svn(&at, &["info", "--show-item", "url"]).trim(), want);
+    run(&mut rig, cmd::SVN_SWITCH, vec![dir]);
+    answer(&mut rig, "trunk", "Switch");
+    let trunk = format!("{url}/trunk");
+    rig.until("the switch", |_| svn(&at, &["info", "--show-item", "url"]).trim() == trunk);
+    assert!(at.join("b.txt").is_file());
 }
 
 #[gpui_kit::test]

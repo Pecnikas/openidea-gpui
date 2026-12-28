@@ -104,6 +104,7 @@ actions!(
         SvnProperties,
         SvnCreateLine,
         SvnMergeFrom,
+        SvnSwitch,
         SvnRelocate,
         SvnCleanup,
         SvnIncoming,
@@ -877,6 +878,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnProperties, SVN_PROPERTIES);
     svn!(SvnCreateLine, SVN_LINE);
     svn!(SvnMergeFrom, SVN_MERGE);
+    svn!(SvnSwitch, SVN_SWITCH);
     svn!(SvnRelocate, SVN_RELOCATE);
     svn!(SvnCleanup, SVN_CLEANUP);
     let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
@@ -1566,6 +1568,7 @@ pub fn menus() -> Vec<Menu> {
                         MenuItem::action("Unlock\u{2026}", SvnUnlock),
                         MenuItem::action("Properties", SvnProperties),
                         MenuItem::action("Create Branch or Tag\u{2026}", SvnCreateLine),
+                        MenuItem::action("Switch\u{2026}", SvnSwitch),
                         MenuItem::action("Merge From\u{2026}", SvnMergeFrom),
                         MenuItem::action("Relocate\u{2026}", SvnRelocate),
                         MenuItem::action("Cleanup", SvnCleanup),
