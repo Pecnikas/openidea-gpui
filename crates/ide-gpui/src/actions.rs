@@ -504,13 +504,86 @@ pub fn toggle_line_comment(t: &str, sels: &[Sel], token: &str) -> Option<Out> {
     Some(Out { edits, sels: out })
 }
 
+/// Opens a comment again after a `*/` in it. The second slash tells it from a comment of the user's.
+const REOPEN: &str = "/*/";
+
+/// Languages whose `/* */` ends at the first `*/`. In Rust, Kotlin, Swift, Scala and Dart comments nest.
+fn has_flat_comments(language: &str) -> bool {
+    !matches!(language, "rust" | "kotlin" | "swift" | "scala" | "dart")
+}
+
+fn is_slash_pair(open: &str) -> bool {
+    matches!(open, "/*" | "{/*")
+}
+
+fn is_markup_pair(open: &str) -> bool {
+    open == "<!--"
+}
+
+/// The length of the reopening at the start of `text`, also after the space gofmt adds between two comments.
+fn reopened(text: &str) -> Option<usize> {
+    let rest = text.trim_start_matches([' ', '\t']);
+    rest.starts_with(REOPEN).then(|| text.len() - rest.len() + REOPEN.len())
+}
+
+/// `body` as it goes into a comment of `open` so that all of it is commented out. A `*/` inside, of a comment or in a
+/// string, would end the comment, so a new one opens right after it. Markup comments can't do that in XML: their
+/// tokens are escaped, as in IDEA.
+fn nest_comments(body: &str, open: &str, flat: bool) -> String {
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("<!--|-->|&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+    if is_markup_pair(open) {
+        let escape = |m: &regex::Captures| match &m[0] {
+            "<!--" => "&lt;!&ndash;".to_owned(),
+            "-->" => "&ndash;&gt;".to_owned(),
+            token => format!("&amp;{}", &token[1..]),
+        };
+        return TOKEN.replace_all(body, escape).into_owned();
+    }
+    if is_slash_pair(open) && flat { body.replace("*/", &format!("*/{REOPEN}")) } else { body.to_owned() }
+}
+
+/// Takes `nest_comments` back; `None` when `body`, the text between two tokens, is not one comment.
+fn unnest_comments(body: &str, open: &str, flat: bool) -> Option<String> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new("&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+    if is_markup_pair(open) {
+        let unescape = |m: &regex::Captures| match &m[0] {
+            "&lt;!&ndash;" => "<!--".to_owned(),
+            "&ndash;&gt;" => "-->".to_owned(),
+            token => format!("&{}", &token[5..]),
+        };
+        return (!body.contains("-->")).then(|| TOKEN.replace_all(body, unescape).into_owned());
+    }
+    if !is_slash_pair(open) {
+        return Some(body.to_owned());
+    }
+    let (mut out, mut rest) = (String::new(), body);
+    if flat {
+        while let Some(close) = rest.find("*/") {
+            out.push_str(&rest[..close + 2]);
+            rest = &rest[close + 2..];
+            rest = &rest[reopened(rest)?..];
+        }
+        return Some(out + rest);
+    }
+    let mut depth = 0;
+    while let Some(at) = rest.find("*/").into_iter().chain(rest.find("/*")).min() {
+        depth += if rest[at..].starts_with("/*") { 1 } else { -1 };
+        if depth < 0 {
+            return None;
+        }
+        rest = &rest[at + 2..];
+    }
+    Some(body.to_owned())
+}
+
 /// cmd-alt-/: wraps the selection in the block comment pair, or unwraps it when it is wrapped.
-pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str) -> Option<Out> {
-    toggle_block_comments(t, sels.iter().map(|&s| (s, (open, close))).collect())
+pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str, flat: bool) -> Option<Out> {
+    toggle_block_comments(t, sels.iter().map(|&s| (s, (open, close))).collect(), flat)
 }
 
 /// [`toggle_block_comment`] where each selection has a pair of its own.
-fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>) -> Option<Out> {
+fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>, flat: bool) -> Option<Out> {
     sels.sort_by_key(|(s, _)| (s.range().start, s.range().end));
     let mut edits = Vec::new();
     let mut out = Vec::new();
@@ -533,19 +606,26 @@ fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>) -> Option<
             out.push(Sel::caret((r.start as isize + added) as usize + open.len() + 1));
             added += (open.len() + close.len() + 2) as isize;
         } else if inner.starts_with(open) && inner.ends_with(close) && inner.len() >= open.len() + close.len() {
-            let body = inner[open.len()..inner.len() - close.len()]
-                .strip_prefix(' ')
-                .unwrap_or(&inner[open.len()..inner.len() - close.len()]);
+            let commented = &inner[open.len()..inner.len() - close.len()];
+            let body = commented.strip_prefix(' ').unwrap_or(commented);
             let body = body.strip_suffix(' ').unwrap_or(body);
             let start = (r.start as isize + added) as usize;
-            edits.push((r.clone(), body.to_owned()));
+            // Two comments side by side: without their outer tokens the code between them would be commented out.
+            let Some(body) = unnest_comments(body, open, flat) else {
+                out.push(Sel { anchor: start, head: start + inner.len() });
+                continue;
+            };
+            // The end token goes, and with it the need to open the comment around this one again.
+            let more = if is_slash_pair(open) && flat { reopened(&t[r.end..]).unwrap_or(0) } else { 0 };
             out.push(Sel { anchor: start, head: start + body.len() });
-            added += body.len() as isize - r.len() as isize;
+            added += body.len() as isize - (r.len() + more) as isize;
+            edits.push((r.start..r.end + more, body));
         } else {
             let start = (r.start as isize + added) as usize + o.len();
-            edits.push((r.clone(), format!("{o}{inner}{c}")));
-            out.push(Sel { anchor: start, head: start + inner.len() });
-            added += (o.len() + c.len()) as isize;
+            let body = nest_comments(inner, open, flat);
+            out.push(Sel { anchor: start, head: start + body.len() });
+            added += (o.len() + body.len() + c.len()) as isize - r.len() as isize;
+            edits.push((r, format!("{o}{body}{c}")));
         }
     }
     (!edits.is_empty()).then_some(Out { edits, sels: out })
@@ -1360,13 +1440,13 @@ fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out>
         if children.contains(&true) || block {
             let pairs =
                 ranges.into_iter().zip(children).map(|(s, child)| (s, if child { CHILD } else { ("/*", "*/") }));
-            return toggle_block_comments(text, pairs.collect());
+            return toggle_block_comments(text, pairs.collect(), true);
         }
     }
     let language = if in_cfml_script(text, sels, language) { "cfscript" } else { language };
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
-        (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
+        (_, Some((open, close))) => toggle_block_comment(text, sels, open, close, has_flat_comments(language)),
         (Some(line), None) => toggle_line_comment(text, sels, line),
         _ => None,
     }
@@ -2283,12 +2363,54 @@ mod tests {
     #[test]
     fn block_comment_wraps_and_unwraps() {
         let t = "x = a + b";
-        let o = toggle_block_comment(t, &[Sel { anchor: 4, head: 9 }], "/*", "*/").unwrap();
+        let o = toggle_block_comment(t, &[Sel { anchor: 4, head: 9 }], "/*", "*/", true).unwrap();
         assert_eq!(run(t, &o), "x = /* a + b */");
         assert_eq!(o.sels, vec![Sel { anchor: 7, head: 12 }]);
         let t2 = run(t, &o);
-        let o = toggle_block_comment(&t2, &[Sel { anchor: 4, head: t2.len() }], "/*", "*/").unwrap();
+        let o = toggle_block_comment(&t2, &[Sel { anchor: 4, head: t2.len() }], "/*", "*/", true).unwrap();
         assert_eq!(run(&t2, &o), t);
+    }
+
+    #[test]
+    fn a_block_comment_takes_in_the_comments_of_its_text() {
+        // `¦` on both ends of the selection, or once for a caret.
+        let toggle = |language: &str, text: &str, block: bool| {
+            let at: Vec<usize> = text.match_indices('¦').enumerate().map(|(n, (i, m))| i - n * m.len()).collect();
+            let plain = text.replace('¦', "");
+            let out = comment(&plain, &[Sel { anchor: at[0], head: *at.last().unwrap() }], language, block);
+            out.map_or((plain.clone(), Vec::new()), |o| (run(&plain, &o), o.sels))
+        };
+        for (language, block, text, expected) in [
+            ("css", false, "a {\n  ¦color: red; /* x */\n}", "a {\n  /* color: red; /* x *//*/ */\n}"),
+            ("html", false, "  ¦<p>a</p> <!-- x -->", "  <!-- <p>a</p> &lt;!&ndash; x &ndash;&gt; -->"),
+            ("java", true, "int a = ¦1 /* x */ + 2¦;", "int a = /* 1 /* x *//*/ + 2 */;"),
+            ("java", true, "f(¦a /* x *//* y */ + c¦);", "f(/* a /* x *//*//* y *//*/ + c */);"),
+            ("java", true, "¦f(\"**/a\")¦", "/* f(\"**//*/a\") */"),
+            ("rust", true, "f(¦a /* x */ + b¦);", "f(/* a /* x */ + b */);"),
+            (
+                "typescriptreact",
+                true,
+                "const a = <p>¦<b/>{/* x */}<i/>¦</p>;",
+                "const a = <p>{/* <b/>{/* x *//*/}<i/> */}</p>;",
+            ),
+            ("html", true, "¦<a>Next &ndash;&gt;</a>¦", "<!-- <a>Next &amp;ndash;&gt;</a> -->"),
+            ("html", true, "¦<i/><!--[if !IE]><!-->¦", "<!-- <i/>&lt;!&ndash;[if !IE]>&lt;!&ndash;> -->"),
+        ] {
+            let (commented, sels) = toggle(language, text, block);
+            assert_eq!(commented, expected, "{language}: {text}");
+            let undone = comment(&commented, &sels, language, true).unwrap();
+            assert_eq!(run(&commented, &undone), text.replace('¦', ""), "{language}: {text}");
+        }
+        for (language, text) in [
+            ("java", "/* a *//* b */"),
+            ("java", "/* a */ live(); /* b */"),
+            ("kotlin", "/* a */ live() /* b */"),
+            ("html", "<!-- a &ndash;&gt; --> <b>live</b> <!-- y -->"),
+        ] {
+            assert_eq!(toggle(language, &format!("¦{text}¦"), true).0, text, "separate comments stay apart");
+        }
+        assert_eq!(toggle("java", "/* a /* ¦x¦ *//*/ + c */", true).0, "/* a x + c */");
+        assert_eq!(toggle("java", "¦/* a /* x */ /*/ + c */¦", true).0, "a /* x */ + c");
     }
 
     #[test]
