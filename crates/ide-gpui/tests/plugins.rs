@@ -348,7 +348,7 @@ fn market_of(
         let src = dir.join(&id);
         std::fs::create_dir_all(&src).unwrap();
         let manifest = format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
         );
         let depends: Vec<_> = needs
             .iter()

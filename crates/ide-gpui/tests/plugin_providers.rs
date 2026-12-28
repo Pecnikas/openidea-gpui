@@ -314,8 +314,11 @@ fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &m
     assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)).as_deref(), Some("Rename route"));
     let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).unwrap();
     let verdict = overlay.clone();
-    let mut typed = |rig: &mut Rig, name: &'static str, wanted: (&'static str, bool)| {
-        rig.cx.update(|window, cx| input.update(cx, |i, cx| i.set_value(name, window, cx)));
+    let typed = |rig: &mut Rig, name: &'static str, wanted: (&'static str, bool)| {
+        let all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+        rig.cx.simulate_keystrokes(all);
+        rig.cx.simulate_input(name);
+        assert_eq!(input.read_with(&rig.cx, |i, _| i.value().to_string()), name);
         rig.until_clocked("the verdict", |cx| {
             verdict.read_with(cx, |o, cx| o.verdict(cx)) == Some((wanted.0.to_owned(), wanted.1))
         });
