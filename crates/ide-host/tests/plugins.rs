@@ -8447,6 +8447,8 @@ fn api14_command_requests_preserve_window_result_and_reject_cycles() {
 fn api14_settings_and_input_events_use_other_and_capture_the_editor() {
     let f = fixture(Limits::default());
     f.install(&sample("api14"));
+    // The first plugin wakes the pump of an empty host; the events below have to do it themselves.
+    assert!(f.host.event_wake().wait(Duration::ZERO));
     use ide_plugin::WorkbenchEvent as E;
     f.host.post_events(Some("main"), vec![E::SettingsChanged(Vec::new())]);
     f.workspace
@@ -8505,6 +8507,8 @@ fn api14_settings_and_input_events_use_other_and_capture_the_editor() {
 fn input_mode_changed_does_not_wake_or_activate_unsubscribed_plugins() {
     let f = fixture(Limits::default());
     f.install(&sample("checkstyle"));
+    // The first plugin wakes the pump of an empty host; the events below have to do it themselves.
+    assert!(f.host.event_wake().wait(Duration::ZERO));
     use ide_plugin::WorkbenchEvent as E;
     let path = to_ipc(&f.project.join("src/Main.java"));
     let mode = || E::InputModeChanged(ide_plugin::InputMode { path: path.clone(), mode: "normal".into(), sub: None });
