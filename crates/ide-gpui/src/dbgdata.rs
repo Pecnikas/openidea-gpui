@@ -274,7 +274,11 @@ pub fn dollar_names(path: &Path) -> bool {
 
 /// The text after the end of a line of code: `name: value` of up to four known locals (`inlineValuesFor`).
 pub fn inline_values(line: &str, dollar: bool, locals: &[(String, String)]) -> Option<String> {
-    let parts: Vec<String> = identifiers(line, dollar)
+    values_of(&identifiers(line, dollar), locals)
+}
+
+fn values_of(names: &[String], locals: &[(String, String)]) -> Option<String> {
+    let parts: Vec<String> = names
         .iter()
         .filter_map(|id| locals.iter().find(|(n, _)| n == id))
         .take(INLINE_PER_LINE)
@@ -288,13 +292,27 @@ pub fn inline_watch(expression: &str, value: &str) -> String {
     format!("  {}: {}", one_line(expression, INLINE_WIDTH), one_line(value, INLINE_WIDTH))
 }
 
-/// The inline values of the 60 lines up to and including the execution line `at` (0-based) of `text`.
-pub fn inline_lines(text: &str, at: usize, dollar: bool, locals: &[(String, String)]) -> Vec<(u32, String)> {
+/// The inline values of the 60 lines up to and including the execution line `at` (0-based) of the `text` of the file
+/// at `path`.
+pub fn inline_lines(text: &str, at: usize, path: &Path, locals: &[(String, String)]) -> Vec<(u32, String)> {
+    let dollar = dollar_names(path);
+    let captured = match path.extension().is_some_and(|e| e == "rs") {
+        true if !locals.is_empty() => crate::rustformat::captured(text),
+        _ => Vec::new(),
+    };
     text.split('\n')
         .enumerate()
         .take(at + 1)
         .skip(at.saturating_sub(INLINE_SPAN))
-        .filter_map(|(i, line)| Some((i as u32, inline_values(line, dollar, locals)?)))
+        .filter_map(|(i, line)| {
+            let mut names = identifiers(line, dollar);
+            for (_, name) in captured.iter().filter(|(at, _)| *at == i) {
+                if !names.contains(name) {
+                    names.push(name.clone());
+                }
+            }
+            Some((i as u32, values_of(&names, locals)?))
+        })
         .collect()
 }
 
@@ -591,6 +609,15 @@ mod tests {
     }
 
     #[test]
+    fn a_rust_format_string_shows_the_variables_it_names() {
+        let locals = [("name".to_owned(), "1".to_owned()), ("e".to_owned(), "4".to_owned())];
+        let text = "fn f() {\n  println!(\"{name} {e:?}\");\n}";
+        let shown = |path: &str| inline_lines(text, 1, Path::new(path), &locals);
+        assert_eq!(shown("/p/main.rs"), [(1, "  name: 1  e: 4".to_owned())]);
+        assert_eq!(shown("/p/main.js"), []);
+    }
+
+    #[test]
     fn inline_values_follow_the_web_limits() {
         let locals: Vec<(String, String)> =
             ["a", "b", "c", "d", "e"].iter().map(|n| ((*n).to_owned(), format!("{n}\nv"))).collect();
@@ -600,7 +627,10 @@ mod tests {
         let long = [("n".to_owned(), "x".repeat(60))];
         assert_eq!(inline_values("n", false, &long).unwrap().chars().count(), 2 + 3 + 40);
         let text = "a\nb\nc\nd";
-        assert_eq!(inline_lines(text, 2, false, &locals).iter().map(|l| l.0).collect::<Vec<_>>(), [0, 1, 2]);
+        assert_eq!(
+            inline_lines(text, 2, Path::new("a.js"), &locals).iter().map(|l| l.0).collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
     }
 
     #[test]

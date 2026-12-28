@@ -68,6 +68,8 @@ pub struct Dump {
     pub threads: Vec<DumpThread>,
     pub selected: usize,
     pub note: Option<String>,
+    /// The threads of each deadlock, each waiting for the next and the last for the first.
+    pub deadlocks: Vec<Vec<usize>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -765,7 +767,8 @@ impl Debugger {
         };
         let threads = parse_dump(&text);
         let selected = threads.iter().position(|t| t.name == "main").unwrap_or(0);
-        self.dump = Some(Dump { text, threads, selected, note });
+        let deadlocks = super::deadlocks::deadlocks(&threads);
+        self.dump = Some(Dump { text, threads, selected, note, deadlocks });
         self.show_tab(DebugTab::Dump, cx);
     }
 
@@ -1159,7 +1162,17 @@ impl DebugPanel {
                             .child(text),
                     )
                 })
-                .child(div().flex_1().min_w_0().truncate().text_color(theme.muted_foreground).child(t.state.clone()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_color(match dump.deadlocks.iter().flatten().any(|d| row.contains(d)) {
+                            true => theme.danger,
+                            false => theme.muted_foreground,
+                        })
+                        .child(t.state.clone()),
+                )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     window.focus(&this.dump_focus, cx);
                     debugger.update(cx, |d, cx| d.select_dump_thread(i, cx));
@@ -1186,6 +1199,22 @@ impl DebugPanel {
                 }
                 None => row,
             }
+        });
+        let deadlocks = dump.deadlocks.iter().enumerate().map(|(n, cycle)| {
+            let first = cycle[0];
+            let names: Vec<&str> = cycle.iter().chain([&first]).map(|i| dump.threads[*i].name.as_str()).collect();
+            let names = names.join(" \u{2192} ");
+            let debugger = self.debugger.clone();
+            div()
+                .id(("dump-deadlock", n))
+                .debug_selector(move || format!("dump-deadlock-{n}"))
+                .px_2()
+                .truncate()
+                .cursor_pointer()
+                .text_color(theme.danger)
+                .hover(|d| d.underline())
+                .child(crate::locale::message("Deadlock: {threads}", "threads", &names))
+                .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.select_dump_thread(first, cx)))
         });
         let close = self.debugger.clone();
         let count = dump.threads.len();
@@ -1245,6 +1274,7 @@ impl DebugPanel {
                         ),
                     ),
             )
+            .children(deadlocks)
             .child(
                 div()
                     .flex_1()

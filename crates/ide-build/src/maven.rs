@@ -1879,8 +1879,10 @@ pub fn pom_name_ok(path: &str) -> bool {
 /// user linked in the opened folder.
 pub fn internal_pom_dirs(root: &Path, linked: &[String]) -> Vec<PathBuf> {
     let base = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let linked: Vec<String> =
+        linked.iter().filter(|pom| crate::may_be_inside(&base, &base.join(pom.trim()))).cloned().collect();
     let mut out = Vec::new();
-    for pom in linked_poms(root, linked) {
+    for pom in linked_poms(root, &linked) {
         let Some(dir) = pom.parent() else { continue };
         if dir.starts_with(&base) && !out.iter().any(|have| have == dir) {
             out.push(dir.to_path_buf());

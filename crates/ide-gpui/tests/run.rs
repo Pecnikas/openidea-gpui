@@ -365,7 +365,7 @@ fn a_test_opens_its_source_once_the_scan_has_found_it(cx: &mut TestAppContext) {
     rig.trust();
     let run = run(&rig);
     let path = rig.project().join("report.xml");
-    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     show_run(&mut rig);
     wait_text(&mut rig, &run, 0, "expected 3");
 
@@ -421,7 +421,7 @@ fn an_imported_report_shows_its_tests_in_a_tab_that_cannot_run(cx: &mut TestAppC
     let run = run(&rig);
     let import = |rig: &mut common::Rig, file: &str| {
         let path = rig.project().join(file);
-        run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+        run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     };
     import(&mut rig, "report.xml");
     let r = run.clone();
@@ -476,7 +476,7 @@ fn a_failed_assertion_opens_its_values_side_by_side(cx: &mut TestAppContext) {
     rig.trust();
     let run = run(&rig);
     let path = rig.project().join("report.xml");
-    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     let r = run.clone();
     rig.until("the tab", |cx| r.read_with(cx, |r, _| r.tab_count() == 1));
     show_run(&mut rig);
@@ -2384,4 +2384,21 @@ fn the_console_menu_compares_the_output_with_the_clipboard(cx: &mut TestAppConte
     rig.until("the output cleared", |cx| {
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| !v.read(cx).text().contains("two")))
     });
+}
+
+/// Git ignores `run.local.toml`: no file change tells of an edit made outside the IDE or by another window.
+#[gpui_kit::test]
+fn an_edit_of_the_local_run_configurations_reloads_the_list(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[(".openidea/.gitignore", b"run.local.toml\n"), (".openidea/run.local.toml", b"suppressed-ids = []\n")];
+    let mut rig = common::rig_with(cx, files);
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(rig.project()).status().unwrap();
+    assert!(init.success());
+    rig.trust();
+    let run = run(&rig);
+    rig.until("the configurations", |cx| run.read_with(cx, |r, _| r.loaded()));
+    let local = rig.project().join(".openidea/run.local.toml");
+    let text = "[[configurations]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"shell\"\ncommand = \"true\"\n";
+    std::fs::write(local, text).unwrap();
+    rig.until_clocked("the edited list", |cx| run.read_with(cx, |r, _| r.configs().iter().any(|c| c.name == "Mine")));
 }

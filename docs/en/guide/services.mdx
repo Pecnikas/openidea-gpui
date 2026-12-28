@@ -165,6 +165,7 @@ Automatic upload runs only in trusted projects. Failed automatic transfers are r
 The actions work on the selection in the Project view, or on the file in the active editor:
 
 - **Upload to Default Server**, **Upload to…**, **Download from Default Server**, **Download from…**
+- In the Git log, the context menu of a commit's changed files uploads them to a server as they were in that commit, whatever the working tree has now.
 - **Sync with Deployed to…**: opens a comparison window listing files that are only local, only remote, newer on one side, different or identical. Compare by **Size and Timestamp** or **Binary Content**, pick an operation per file (upload, download, delete, skip; `Space` cycles it), preview and edit the diff, then **Synchronize Selected** or **Synchronize All**.
 - **Compare with Deployed Version** and **Compare with Deployed Version on…**: open the diff of the file and its copy on the default or a chosen server.
 - **Delete from Server**

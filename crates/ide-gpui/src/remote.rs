@@ -245,7 +245,7 @@ impl ConnectWindow {
             self.secret.read(cx).value().to_string(),
         );
         match target {
-            Ok(target) => self.attempt(Target::Ssh(target), action, window, cx),
+            Ok(target) => self.attempt(Target::Ssh(Box::new(target)), action, window, cx),
             Err(e) => {
                 self.status = e.message;
                 cx.notify();

@@ -272,9 +272,7 @@ impl Render for BreakpointsDialog {
         });
         let empty = self.breakpoints.read(cx).all().next().is_none();
         let state_note = |state: Option<&crate::breakpoints::Verified>| {
-            state
-                .filter(|s| !s.ok)
-                .map(|s| s.message.clone().unwrap_or_else(|| crate::locale::text("Not verified").to_string()))
+            state.filter(|s| !s.ok).map(|s| crate::locale::text(s.message.as_deref().unwrap_or("Not verified")))
         };
         let functions: Vec<AnyElement> = self
             .breakpoints

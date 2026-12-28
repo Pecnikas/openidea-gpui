@@ -718,3 +718,44 @@ fn a_stack_frame_in_a_message_opens_its_source(cx: &mut TestAppContext) {
         })
     });
 }
+
+#[gpui_kit::test]
+fn the_filter_completes_its_keys_and_the_values_of_the_log(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
+    let tag = panel.read_with(&rig.cx, |p, _| p.lines()[1].tag.clone());
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.focus_filter(window, cx)));
+    rig.cx.run_until_parked();
+    let text = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.filter_text(cx));
+
+    rig.cx.simulate_input("ta");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("logcat-suggestion-0").is_some(), "the key is suggested");
+    rig.cx.simulate_keystrokes("tab");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), "tag:");
+    let first = panel.read_with(&rig.cx, |p, _| p.suggestions()[0].clone());
+    assert_eq!(first.label, tag, "the tag of the last line first");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), format!("tag:{} ", first.insert));
+    assert!(rig.cx.debug_bounds("logcat-completion").is_none());
+
+    // Arrows pick a row, Escape closes the list and keeps the text.
+    rig.cx.simulate_input("p");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.run_until_parked();
+    assert!(text(&rig).ends_with(" pid:"), "{}", text(&rig));
+    rig.cx.simulate_keystrokes("ctrl-space escape");
+    rig.cx.simulate_input("7 l");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("logcat-completion").is_none());
+    assert!(text(&rig).ends_with(" pid:7 l"), "{}", text(&rig));
+}

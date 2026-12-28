@@ -62,6 +62,8 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     )
     .unwrap()
 });
+/// The `SettingsChanged` key of an edited `run.local.toml`, which Git ignores: `FsChanged` leaves it out.
+const LOCAL_CONFIGS: &str = "run.local";
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 /// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -400,6 +402,9 @@ impl Run {
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
                 if key.starts_with("languages.swift") && this.has_xcode() {
                     this.load_ios(cx);
+                }
+                if key == LOCAL_CONFIGS {
+                    this.schedule_reload(cx);
                 }
                 if !this.cmake_settings_changed(cx) && toolchain_setting(key) {
                     this.reload(cx);
@@ -1999,15 +2004,20 @@ impl Run {
             .detach();
             return;
         }
-        if !crate::javarun::needs_resolve(&config) {
+        let classpath = crate::javarun::needs_resolve(&config);
+        let covered = job.coverage.is_some();
+        // The classes of a JAR are read once the steps before the launch have built it.
+        if !classpath && !(covered && config.kind == "jar-application") {
             return self.ready(config, job, cx);
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
-        let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let config = match crate::javarun::resolve(&host, &w, &root, config).await? {
-                Ok(resolved) => resolved.config,
-                Err(why) => return Ok(Err(why)),
+            let config = match classpath {
+                true => match crate::javarun::resolve(&host, &w, &root, config).await? {
+                    Ok(resolved) => resolved.config,
+                    Err(why) => return Ok(Err(why)),
+                },
+                false => config,
             };
             if !covered {
                 return Ok(Ok((config, None)));
@@ -2350,7 +2360,7 @@ impl Run {
                         Ok(attached) => {
                             if replay {
                                 view.update(cx, |v, cx| v.reset(cx));
-                                attached.buffered.into_iter().for_each(|chunk| output(chunk));
+                                crate::term::replayed(attached.buffered).into_iter().for_each(|chunk| output(chunk));
                             }
                             attached.info.running
                         }
@@ -3088,7 +3098,9 @@ fn open_link_with(
     let target = match link {
         Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
-        Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
+        Link::Class { name, logged, .. } => {
+            return crate::loggerlinks::open((name, logged), focus, workspace, window, backend, cx);
+        }
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
             return;
