@@ -360,8 +360,9 @@ impl Render for ShareDialog {
                 .child(div().flex_1().child(field))
         };
         let sharing = self.sharing.is_some();
-        div()
-            .id("gitlab-share-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield(div().id("gitlab-share-scrim"), close)
             .absolute()
             .size_full()
             .flex()

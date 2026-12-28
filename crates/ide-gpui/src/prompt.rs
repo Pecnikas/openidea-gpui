@@ -677,6 +677,8 @@ impl Render for Overlay {
             }
             b.on_click(cx.listener(move |this, _, window, cx| this.choose(label, window, cx)))
         });
+        let this = cx.entity();
+        let dismiss = move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.dismiss(window, cx));
         // The overlay is the last child of a column: without its own place it has no height below everything else.
         div()
             .absolute()
@@ -686,8 +688,7 @@ impl Render for Overlay {
             .child(stack)
             .children(log)
             .child(
-                div()
-                    .id("prompt-scrim")
+                crate::dialog::shield(div().id("prompt-scrim"), dismiss)
                     .absolute()
                     .size_full()
                     .flex()
@@ -696,7 +697,6 @@ impl Render for Overlay {
                     .bg(p.scrim)
                     .track_focus(&self.focus)
                     .occlude()
-                    .on_action(cx.listener(|this, _: &crate::workspace::CloseTab, window, cx| this.dismiss(window, cx)))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let single = this.prompt.as_ref().is_some_and(|p| p.choices.len() == 1);
                         match event.keystroke.key.as_str() {

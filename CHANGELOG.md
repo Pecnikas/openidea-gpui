@@ -53,6 +53,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
+- A dialog blocks the shortcuts of the window beneath it.
 
 ### Git and version control
 

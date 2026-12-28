@@ -463,8 +463,9 @@ impl Render for SyncDialog {
                         ),
                 ),
         };
-        div()
-            .id("sync-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield(div().id("sync-scrim"), close)
             .absolute()
             .size_full()
             .flex()

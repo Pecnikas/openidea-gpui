@@ -32,9 +32,12 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::*;
 
-/// The editor text field, without the single-line fields of dialogs and search boxes.
-pub const EDITOR: &str = "Input && mode == editor";
-const WS: &str = "Workspace";
+/// The editor text field, without the single-line fields of dialogs and search boxes. A dialog over the workspace
+/// (`dialog::shield`) turns these and the workspace's off: they would act on the file beneath it.
+pub const EDITOR: &str = "Input && mode == editor && !Modal";
+pub const WS: &str = "Workspace && !Modal";
+/// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
+const ALWAYS: &str = "Workspace";
 const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
 
 /// The Windows and Linux shortcuts for actions whose macOS shortcut uses Command (Super there), as
@@ -62,6 +65,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("shift-f11", crate::bookmarks::ShowBookmarks, ws),
         KeyBinding::new("ctrl-\\", SplitRight, ws),
         KeyBinding::new("ctrl-alt-l", FormatDocument, ws),
+        KeyBinding::new("ctrl-alt-l", FormatDocument, Some("MergeEditor")),
         KeyBinding::new("ctrl-alt-shift-l", crate::reformat::ReformatFile, ws),
         KeyBinding::new("ctrl-alt-shift-p", ReformatWithPrettier, ws),
         KeyBinding::new("ctrl-alt-shift-i", crate::agent::NewTask, ws),
@@ -151,11 +155,11 @@ pub fn bind(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-s", SaveAll, ws),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-w", CloseTab, ws),
+        KeyBinding::new("ctrl-w", CloseTab, Some(ALWAYS)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f", FindInFile, ed),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-shift-f", FindInFiles, Some("Input")),
+        KeyBinding::new("ctrl-shift-f", FindInFiles, Some("Input && !Modal")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-shift-f", FindInFiles, ws),
         #[cfg(not(target_os = "macos"))]
@@ -294,12 +298,12 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-right", NextTab, ws),
         KeyBinding::new("ctrl-left", PrevTab, ws),
         // window.next, window.previous; toolwindow.hideAll, maximize
-        KeyBinding::new("cmd-alt-`", crate::wintabs::NextProjectWindow, ws),
-        KeyBinding::new("cmd-alt-shift-`", crate::wintabs::PreviousProjectWindow, ws),
+        KeyBinding::new("cmd-alt-`", crate::wintabs::NextProjectWindow, Some(ALWAYS)),
+        KeyBinding::new("cmd-alt-shift-`", crate::wintabs::PreviousProjectWindow, Some(ALWAYS)),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-alt-]", crate::wintabs::NextProjectWindow, ws),
+        KeyBinding::new("ctrl-alt-]", crate::wintabs::NextProjectWindow, Some(ALWAYS)),
         #[cfg(not(target_os = "macos"))]
-        KeyBinding::new("ctrl-alt-[", crate::wintabs::PreviousProjectWindow, ws),
+        KeyBinding::new("ctrl-alt-[", crate::wintabs::PreviousProjectWindow, Some(ALWAYS)),
         KeyBinding::new("cmd-shift-f12", crate::wintabs::HideAllToolWindows, ws),
         KeyBinding::new("cmd-shift-'", crate::wintabs::MaximizeToolWindow, ws),
         // editor.splitRight, nextSplitter, prevSplitter
@@ -312,9 +316,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl->", crate::viewopts::IncreaseFontSize, ws),
         KeyBinding::new("ctrl-<", crate::viewopts::DecreaseFontSize, ws),
         // view.zoomIn, view.zoomOut, view.resetZoom
-        KeyBinding::new("ctrl-alt-=", crate::viewopts::ZoomIdeIn, ws),
-        KeyBinding::new("ctrl-alt--", crate::viewopts::ZoomIdeOut, ws),
-        KeyBinding::new("ctrl-alt-0", crate::viewopts::ZoomIdeReset, ws),
+        KeyBinding::new("ctrl-alt-=", crate::viewopts::ZoomIdeIn, Some(ALWAYS)),
+        KeyBinding::new("ctrl-alt--", crate::viewopts::ZoomIdeOut, Some(ALWAYS)),
+        KeyBinding::new("ctrl-alt-0", crate::viewopts::ZoomIdeReset, Some(ALWAYS)),
         // find.inFile (kit), find.replaceInFile, find.next / previous, find.inPath, find.usages
         KeyBinding::new("cmd-f", FindInFile, ed),
         KeyBinding::new("cmd-r", ReplaceInFile, ed),
@@ -324,10 +328,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-end", MoveToEnd, Some("Input")),
         KeyBinding::new("cmd-shift-home", SelectToStart, Some("Input")),
         KeyBinding::new("cmd-shift-end", SelectToEnd, Some("Input")),
-        KeyBinding::new("cmd-shift-f", FindInFiles, Some("Input")),
+        KeyBinding::new("cmd-shift-f", FindInFiles, Some("Input && !Modal")),
         KeyBinding::new("cmd-shift-f", FindInFiles, ws),
         KeyBinding::new("cmd-shift-r", crate::find_popup::ReplaceInFiles, ws),
-        KeyBinding::new("cmd-shift-r", crate::find_popup::ReplaceInFiles, Some("Input")),
+        KeyBinding::new("cmd-shift-r", crate::find_popup::ReplaceInFiles, Some("Input && !Modal")),
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
@@ -348,6 +352,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("f10", crate::lsp::SwitchHeaderSource, ed),
         // code.reformat, code.reformatWithPrettier, code.optimizeImports
         KeyBinding::new("cmd-alt-l", FormatDocument, ws),
+        KeyBinding::new("cmd-alt-l", FormatDocument, Some("MergeEditor")),
         KeyBinding::new("cmd-alt-shift-l", crate::reformat::ReformatFile, ws),
         KeyBinding::new("cmd-alt-shift-p", ReformatWithPrettier, ws),
         KeyBinding::new("ctrl-alt-o", OptimizeImports, ws),
@@ -423,7 +428,7 @@ pub fn bind(cx: &mut App) {
         // file.save, file.openProject, editor.closeTab
         KeyBinding::new("cmd-s", SaveAll, ws),
         KeyBinding::new("cmd-shift-alt-o", OpenFolder, ws),
-        KeyBinding::new("cmd-w", CloseTab, ws),
+        KeyBinding::new("cmd-w", CloseTab, Some(ALWAYS)),
         // navigate.gotoTest takes ⇧⌘T as in IntelliJ; editor.reopenClosedTab moves to ⌥⇧⌘T.
         KeyBinding::new("cmd-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("cmd-alt-shift-t", ReopenClosedTab, ws),
@@ -432,7 +437,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-shift-h", crate::inspect::ConfigureCurrentFile, ws),
         KeyBinding::new("cmd-alt-shift-i", crate::inspect::RunInspectionByName, ws),
         KeyBinding::new("alt-enter", crate::inspect::InspectionQuickFixes, Some("InspectionResults")),
-        KeyBinding::new("cmd-q", Quit, ws),
+        KeyBinding::new("cmd-q", Quit, Some(ALWAYS)),
         // toolwindow.project, find, commit, run, debug, problems, git, terminal
         KeyBinding::new("cmd-1", ViewProject, ws),
         KeyBinding::new("cmd-3", ViewFind, ws),

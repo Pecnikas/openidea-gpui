@@ -5,6 +5,24 @@ use crate::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+/// Makes `scrim` a barrier for the keyboard: under the key context `Modal` the shortcuts of the workspace and of the
+/// editor beneath are off, Close Tab calls `close`, and Shift or Ctrl twice open nothing.
+pub fn shield<E: InteractiveElement>(scrim: E, close: impl Fn(&mut Window, &mut App) + 'static) -> E {
+    shield_in("Modal", scrim, close)
+}
+
+/// [`shield`] for a dialog with shortcuts of its own; `context` names `Modal` too.
+pub fn shield_in<E: InteractiveElement>(
+    context: &'static str,
+    scrim: E,
+    close: impl Fn(&mut Window, &mut App) + 'static,
+) -> E {
+    scrim
+        .key_context(context)
+        .on_action(move |_: &crate::workspace::CloseTab, window, cx| close(window, cx))
+        .on_modifiers_changed(|_, _, cx| cx.stop_propagation())
+}
+
 /// Lays `body` and `buttons` out as a dialog of `width` on a scrim. Escape, Close Tab and a click on the scrim call `close`.
 #[allow(clippy::too_many_arguments)]
 pub fn modal(
@@ -21,8 +39,7 @@ pub fn modal(
     let close = std::rc::Rc::new(close);
     let on_key = close.clone();
     let on_shortcut = close.clone();
-    div()
-        .id(id)
+    shield(div().id(id), move |window, cx| on_shortcut(window, cx))
         .debug_selector(move || id.to_string())
         .absolute()
         .top_0()
@@ -34,7 +51,6 @@ pub fn modal(
         .bg(p.scrim)
         .occlude()
         .track_focus(focus)
-        .on_action(move |_: &crate::workspace::CloseTab, window, cx| on_shortcut(window, cx))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();

@@ -1049,8 +1049,9 @@ impl Render for ConflictsDialog {
                 .disabled(busy || self.selected.is_none())
                 .on_click(cx.listener(move |this, _, _, cx| this.accept(side, cx)))
         };
-        div()
-            .id("conflicts-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield_in("MergeEditor Modal", div().id("conflicts-scrim"), close)
             .absolute()
             .size_full()
             .flex()
@@ -1058,7 +1059,6 @@ impl Render for ConflictsDialog {
             .justify_center()
             .bg(p.scrim)
             .track_focus(&self.focus)
-            .key_context("MergeEditor")
             .occlude()
             .on_action(cx.listener(|this, _: &NextChange, window, cx| this.step(true, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousChange, window, cx| this.step(false, window, cx)))

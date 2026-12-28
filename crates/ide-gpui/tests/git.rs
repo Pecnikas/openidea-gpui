@@ -689,6 +689,75 @@ fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppCo
     assert!(panel.read_with(&rig.cx, |p, _| p.menu_open()));
 }
 
+/// A shortcut of the workspace does nothing while a dialog is over it.
+#[gpui_kit::test]
+fn shortcuts_do_not_reach_the_workspace_under_a_dialog(cx: &mut TestAppContext) {
+    use ide_gpui::prompt::{Choice, Prompt};
+    use ide_gpui::workspace::ToolId;
+    let mut rig = rig(cx);
+    conflicted_repo(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let push = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    let ws = rig.ws.clone();
+    type Open = fn(
+        &mut ide_gpui::workspace::Workspace,
+        &mut gpui_kit::Window,
+        &mut gpui_kit::Context<ide_gpui::workspace::Workspace>,
+    );
+    let ask = |input: Option<String>| Prompt {
+        title: "Question".into(),
+        body: String::new(),
+        input,
+        choices: vec![Choice::cancel()],
+    };
+    let dialogs: [(&str, Open); 4] = [
+        ("Trusted Locations", |w, window, cx| w.manage_trusted_locations(window, cx)),
+        ("New Project", |w, window, cx| w.new_project(window, cx)),
+        ("Conflicts", |w, window, cx| w.conflicts().clone().update(cx, |d, cx| d.show(window, cx))),
+        ("Settings", |_, window, cx| window.dispatch_action(Box::new(ide_gpui::settings::OpenSettings), cx)),
+    ];
+    let quiet = |rig: &mut Rig, name: &str| {
+        rig.cx.run_until_parked();
+        let tools = rig.ws.read_with(&rig.cx, |w, _| w.shown_tools());
+        rig.cx.simulate_keystrokes("cmd-shift-k cmd-0 cmd-1");
+        // Shift twice: Search Everywhere.
+        for _ in 0..2 {
+            rig.cx.simulate_modifiers_change(Modifiers::shift());
+            rig.cx.simulate_modifiers_change(Modifiers::none());
+        }
+        rig.cx.run_until_parked();
+        assert_eq!(push.read_with(&rig.cx, |d, _| d.mode()), None, "Push opened under {name}");
+        assert_eq!(rig.ws.read_with(&rig.cx, |w, _| w.shown_tools()), tools, "a tool window moved under {name}");
+        let everywhere = rig.ws.read_with(&rig.cx, |w, cx| w.everywhere().read(cx).is_open());
+        assert!(!everywhere, "Search Everywhere opened over {name}");
+        rig.cx.simulate_keystrokes("escape");
+        rig.cx.run_until_parked();
+    };
+    for input in [None, Some("name".to_owned())] {
+        let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(ask(input), window, cx)));
+        quiet(&mut rig, "a question");
+        assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+    }
+    for (name, open) in dialogs {
+        rig.cx.update(|window, cx| {
+            let focus = ws.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            ws.update(cx, |w, cx| open(w, window, cx));
+        });
+        quiet(&mut rig, name);
+    }
+    // With the dialogs gone the shortcuts work again.
+    rig.cx.update(|window, cx| {
+        let focus = ws.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    rig.cx.simulate_keystrokes("cmd-0");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.shown_tools().contains(&ToolId::Commit)));
+    rig.cx.simulate_keystrokes("cmd-shift-k");
+    rig.until("the Push dialog", |cx| push.read_with(cx, |d, _| d.mode().is_some()));
+}
+
 fn click(rig: &mut Rig, selector: &'static str) {
     rig.cx.run_until_parked();
     let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();
