@@ -67,13 +67,30 @@ impl PluginMark {
         self.action.as_ref()
     }
 
+    /// Whether a line marker of `plugin` in this icon has a place to go to.
+    fn leads_for(&self, plugin: &str) -> bool {
+        self.answered.iter().any(|(s, m)| *s == Source::Provider && m.plugin_id == plugin && m.target.is_some())
+    }
+
+    /// Whether the plugin's own line marker already leads to `to`: its index points at the name only.
+    fn led_to(&self, plugin: &str, to: &ide_core::Location) -> bool {
+        self.answered.iter().filter(|(s, m)| *s == Source::Provider && m.plugin_id == plugin).any(|(_, m)| {
+            m.target.as_ref().is_some_and(|t| {
+                t.path == to.path
+                    && t.range.start.line <= to.range.end.line
+                    && to.range.start.line <= t.range.end.line
+            })
+        })
+    }
+
     /// The distinct places the icon leads to, with what the plugin says of each.
     pub fn places(&self) -> Vec<(String, PathBuf, Pos)> {
         let mut out: Vec<(String, PathBuf, Pos)> = Vec::new();
-        for (_, m) in &self.answered {
+        for (source, m) in &self.answered {
             let Some(to) = &m.target else { continue };
             let (path, at) = (to.path.to_path_buf(), to.range.start);
-            if !out.iter().any(|(_, p, a)| (p, a) == (&path, &at)) {
+            let known = *source == Source::Index && self.led_to(&m.plugin_id, to);
+            if !known && !out.iter().any(|(_, p, a)| (p, a) == (&path, &at)) {
                 let label = match m.tooltip.is_empty() {
                     true => format!("{}:{}", path.display(), at.line + 1),
                     false => m.tooltip.clone(),
@@ -102,7 +119,17 @@ impl PluginMark {
 /// `markers` as icons, sorted by row: one per line and look. A name the app has no icon for draws the usual arrow.
 fn placed(markers: Vec<(Source, LineMarkerInfo)>, lines: usize) -> Vec<Mark> {
     let mut out: Vec<(u32, PluginMark)> = Vec::new();
-    for (source, m) in markers.into_iter().filter(|(_, m)| (m.line as usize) < lines) {
+    let (own, indexed): (Vec<_>, Vec<_>) =
+        markers.into_iter().filter(|(_, m)| (m.line as usize) < lines).partition(|(s, _)| *s == Source::Provider);
+    for (source, m) in own.into_iter().chain(indexed) {
+        // The icon that leads somewhere takes over what the same plugin's index knows about its line.
+        let own = (source == Source::Index).then(|| {
+            out.iter_mut().find(|(row, mark)| *row == m.line && mark.leads_for(&m.plugin_id)).map(|(_, mark)| mark)
+        });
+        if let Some(mark) = own.flatten() {
+            mark.answered.push((source, m));
+            continue;
+        }
         let icon = m.icon.clone().unwrap_or_else(|| "navigate".to_owned());
         match out.iter_mut().find(|(row, mark)| *row == m.line && mark.icon == icon) {
             Some((_, mark)) if mark.answered.contains(&(source, m.clone())) => {}
@@ -442,6 +469,24 @@ mod tests {
         assert_eq!(marks.iter().map(|m| m.row).collect::<Vec<_>>(), [1, 4]);
         assert_eq!(of(&marks[1]).places().len(), 2);
         assert_eq!(of(&marks[1]).tooltip(), "Mapper\nQuery\nAgain");
+    }
+
+    #[test]
+    fn a_plugin_with_a_line_marker_and_an_index_gets_one_icon_on_a_line() {
+        let own = (Source::Provider, marker("a", 1, Some("run"), "Statement", Some(("/p/A.xml", 1))));
+        let index = |plugin, path| (Source::Index, marker(plugin, 1, None, "", Some((path, 1))));
+        let all = vec![index("a", "/p/A.xml"), index("a", "/p/B.xml"), index("b", "/p/C.xml"), own.clone()];
+        let marks = placed(all, 9);
+        assert_eq!(marks.len(), 2, "the other plugin keeps its own: {marks:?}");
+        let paths = |mark| of(mark).places().into_iter().map(|(_, p, _)| p).collect::<Vec<_>>();
+        assert_eq!(paths(&marks[0]), [PathBuf::from("/p/A.xml"), "/p/B.xml".into()]);
+        assert_eq!(paths(&marks[1]), [PathBuf::from("/p/C.xml")]);
+        // Without its provider the index shows on its own again.
+        let left = placed(kept(&marks, |s, _| s == Source::Index), 9);
+        assert_eq!((left.len(), of(&left[0]).places().len()), (1, 3));
+
+        let nowhere = (Source::Provider, marker("a", 1, Some("run"), "Hint", None));
+        assert_eq!(placed(vec![nowhere, index("a", "/p/A.xml")], 9).len(), 2, "an icon without a place takes none");
     }
 
     #[test]
