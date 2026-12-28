@@ -90,10 +90,14 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             )),
         PageSpec::new("tools.agents", groups::TOOLS, "Agents")
             .order(16)
-            .keywords(&["agent", "idle", "timeout", "claude", "codex", "copilot", "mcp", "tools"])
+            .keywords(&["agent", "idle", "timeout", "review", "claude", "codex", "copilot", "mcp", "tools"])
             .section(Section::plain(vec![
                 Opt::int("agents.idleReleaseMinutes", "Stop idle resumable agents after (minutes)", 0, 1440)
                     .hint("A stopped agent resumes with your next message. 0 keeps idle agents running."),
+                Opt::toggle("agents.reviewEdits", "Review edits in the editor").hint(
+                    "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking \
+                     but ask before commands.",
+                ),
             ]))
             .section(Section::new(
                 "IDE tools for agents (MCP)",

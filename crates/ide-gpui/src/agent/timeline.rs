@@ -111,21 +111,23 @@ fn link_segment(text: &str, exists: &mut impl FnMut(&str) -> bool, out: &mut Str
         let end = rest.find(|c: char| !(path_char(c) || c == ':')).unwrap_or(rest.len());
         let token = &rest[..end];
         // `#L10-L20` and `#L10C3`, as a repository link names lines, are written `:10-20` and `:10:3`.
-        let hash = HASH_LINES.find(&rest[end..]).filter(|_| !token.contains(':'));
+        let hash = HASH_LINES.find(&rest[end..]).filter(|_| split_position(token).1.is_none());
         let end = hash.map_or(end, |m| end + m.end());
         let written = &rest[..end];
         let token = match hash {
-            Some(m) => format!("{token}:{}", m.as_str().replace(['#', 'L'], "").replace('C', ":")),
+            Some(m) => format!("{token}:{}", hash_position(m.as_str())),
             None => token.to_owned(),
         };
         let token = token.as_str();
         // Inside a Markdown link's text or destination: leave it.
         let in_link = out.ends_with('[') || out.ends_with("](") || rest[end..].starts_with("](");
         match (!in_link).then(|| file_reference(token)).flatten() {
-            Some(len) if exists(&token[..token.find(':').unwrap_or(token.len()).min(len)]) => {
+            Some(len) if exists(split_position(&token[..len]).0) => {
                 let linked = &token[..len];
-                let shown = if hash.is_some() { written } else { linked };
-                out.push_str(&format!("[{shown}]({FILE_LINK}{linked})"));
+                // A backslash escapes what follows it in Markdown.
+                let shown = if hash.is_some() { written } else { linked }.replace('\\', "\\\\");
+                let target = linked.replace('\\', if drive(linked) { "/" } else { "\\\\" });
+                out.push_str(&format!("[{shown}]({FILE_LINK}{target})"));
                 out.push_str(&token[len..]);
             }
             _ => out.push_str(written),
@@ -137,6 +139,11 @@ fn link_segment(text: &str, exists: &mut impl FnMut(&str) -> bool, out: &mut Str
 static HASH_LINES: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^#L[0-9]+(?:C[0-9]+)?(?:-L?[0-9]+(?:C[0-9]+)?)?\b").expect("line fragment"));
 
+/// `#L10C3-L20` as `10:3-20`.
+fn hash_position(hash: &str) -> String {
+    hash.replace(['#', 'L'], "").replace('C', ":")
+}
+
 fn path_char(c: char) -> bool {
     c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\')
 }
@@ -145,10 +152,7 @@ fn path_char(c: char) -> bool {
 /// `:line` after it. Trailing sentence punctuation is not part of it.
 fn file_reference(token: &str) -> Option<usize> {
     let token = token.trim_end_matches(['.', ':', ',']);
-    let (path, position) = match token.split_once(':') {
-        Some((path, position)) => (path, Some(position)),
-        None => (token, None),
-    };
+    let (path, position) = split_position(token);
     let position_ok = position.is_none_or(|p| position_start(p).is_some());
     let name = path.rsplit(['/', '\\']).next()?;
     let (stem, ext) = name.rsplit_once('.')?;
@@ -158,11 +162,55 @@ fn file_reference(token: &str) -> Option<usize> {
     (position_ok && ext_ok && anchored && !path.starts_with("//") && !path.contains("://")).then_some(token.len())
 }
 
+/// Whether `path` starts with a Windows drive: `C:\` or `C:/`.
+fn drive(path: &str) -> bool {
+    matches!(path.as_bytes(), [letter, b':', b'\\' | b'/', ..] if letter.is_ascii_alphabetic())
+}
+
+/// `path:position` in its two parts; the colon of a drive is the path's.
+fn split_position(token: &str) -> (&str, Option<&str>) {
+    let from = if drive(token) { 2 } else { 0 };
+    match token[from..].find(':') {
+        Some(at) => (&token[..from + at], Some(&token[from + at + 1..])),
+        None => (token, None),
+    }
+}
+
 /// The path and 1-based line (and column) of a link `linkify` made.
 pub fn parse_file_link(url: &str) -> Option<(String, Option<u32>, Option<u32>)> {
-    let target = url.strip_prefix(FILE_LINK)?;
-    let (path, position) = target.split_once(':').unwrap_or((target, ""));
-    let (line, column) = position_start(position).map_or((None, None), |(line, column)| (Some(line), column));
+    let (path, position) = split_position(url.strip_prefix(FILE_LINK)?);
+    let (line, column) =
+        position_start(position.unwrap_or_default()).map_or((None, None), |(line, column)| (Some(line), column));
+    Some((path.to_owned(), line, column))
+}
+
+/// The path and 1-based line (and column) a link written by the agent names: a path, or a `file://` address of this
+/// computer, then `:10:3`, `#L10` or `#L10C3`. `None` for any other address, and for one that names another host.
+pub fn file_href(href: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    let local = match href.get(..7) {
+        Some(scheme) if scheme.eq_ignore_ascii_case("file://") => {
+            let rest = &href[7..];
+            let host = rest.find('/')?;
+            (host == 0 || rest[..host].eq_ignore_ascii_case("localhost")).then(|| &rest[host..])?
+        }
+        _ => href,
+    };
+    let (path, fragment) = local.split_at(local.find('#').unwrap_or(local.len()));
+    let decoded = crate::detekt::percent_decode(path);
+    // `file:///C:/src` names a drive.
+    let decoded = decoded.strip_prefix('/').filter(|path| drive(path)).unwrap_or(&decoded);
+    let (path, position) = split_position(decoded);
+    if path.is_empty() || path.starts_with("//") || path.starts_with("\\\\") || path.contains(char::is_control) {
+        return None;
+    }
+    let position = match position {
+        Some(position) => position.to_owned(),
+        None => HASH_LINES.find(fragment).map(|m| hash_position(m.as_str())).unwrap_or_default(),
+    };
+    let (line, column) = match position.is_empty() {
+        true => (None, None),
+        false => position_start(&position).map(|(line, column)| (Some(line), column))?,
+    };
     Some((path.to_owned(), line, column))
 }
 
@@ -332,6 +380,38 @@ mod tests {
         assert_eq!(parse_file_link("https://example.com"), None);
         assert_eq!(parse_file_link("openidea-file:a/b.rs:10-20"), Some(("a/b.rs".into(), Some(10), None)));
         assert_eq!(parse_file_link("openidea-file:a/b.rs:10:3-20:5"), Some(("a/b.rs".into(), Some(10), Some(3))));
+    }
+
+    #[test]
+    fn links_windows_paths() {
+        let link = |text: &str| linkify(text, &mut |path| path == r"C:\src\a.py");
+        assert_eq!(link(r"in C:\src\a.py."), r"in [C:\\src\\a.py](openidea-file:C:/src/a.py).");
+        assert_eq!(link(r"C:\src\a.py:3:5"), r"[C:\\src\\a.py:3:5](openidea-file:C:/src/a.py:3:5)");
+        assert_eq!(link(r"C:\src\a.py#L10-L20"), r"[C:\\src\\a.py#L10-L20](openidea-file:C:/src/a.py:10-20)");
+        assert_eq!(parse_file_link("openidea-file:C:/src/a.py:3:5"), Some(("C:/src/a.py".into(), Some(3), Some(5))));
+        assert_eq!(parse_file_link("openidea-file:C:/src/a.py"), Some(("C:/src/a.py".into(), None, None)));
+    }
+
+    #[test]
+    fn links_of_the_agent_name_files_of_this_computer_only() {
+        let at = |path: &str, line, column| Some((path.to_owned(), line, column));
+        assert_eq!(file_href("file:///w/my%20file.rs#L10C3"), at("/w/my file.rs", Some(10), Some(3)));
+        assert_eq!(file_href("file://localhost/w/a.rs:7"), at("/w/a.rs", Some(7), None));
+        assert_eq!(file_href("file:///C:/src/a.py:3"), at("C:/src/a.py", Some(3), None));
+        assert_eq!(file_href("src/main.rs:3:5"), at("src/main.rs", Some(3), Some(5)));
+        assert_eq!(file_href("src/main.rs#details"), at("src/main.rs", None, None));
+        for other in [
+            "file://server/share/a.rs",
+            "file:////server/share/a.rs",
+            "//server/a.rs",
+            "https://example.org/a.rs",
+            "mailto:a@example.org",
+            "javascript:alert(1)",
+            "#section",
+            "",
+        ] {
+            assert_eq!(file_href(other), None, "{other}");
+        }
     }
 
     #[test]

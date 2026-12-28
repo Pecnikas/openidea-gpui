@@ -162,6 +162,10 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "is_false")]
     #[specta(optional)]
     pub turn_ended: bool,
+    /// This task was imported from an external session.
+    #[serde(default)]
+    #[specta(optional)]
+    pub imported: bool,
     /// Next prompts the agent suggests (`prompt_suggestions_update`); gone once a turn starts, never saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_suggestions: Box<Vec<String>>,
@@ -270,6 +274,20 @@ pub struct AgentBackgroundTask {
     pub description: String,
     /// When the client first saw it (ms since the epoch).
     pub started_ms: f64,
+    /// The agent writes its output to a file, which `agent_background_output` reads.
+    #[serde(default)]
+    pub has_output: bool,
+}
+
+/// What a background task has printed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentBackgroundOutput {
+    pub text: String,
+    /// Where the next read goes on (a byte offset in the output).
+    pub end: f64,
+    /// `text` is the last part of the output and replaces what was read before.
+    pub reset: bool,
 }
 
 /// An API request the agent is about to retry.
@@ -699,6 +717,18 @@ pub struct AgentCompaction {
     pub stopped: bool,
 }
 
+/// How full a subagent's context window is, as its agent reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentSubagentContext {
+    /// Tokens in its context window, as its latest request counted them.
+    pub used: u32,
+    /// Size of its model's context window, when known.
+    #[serde(default)]
+    #[specta(optional)]
+    pub size: Option<u32>,
+}
+
 /// One item of a task's conversation.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
@@ -806,6 +836,14 @@ pub enum AgentEntry {
         tools: u32,
         /// Title of its latest tool call.
         activity: Option<String>,
+        /// The model it runs on, as its agent reports it.
+        #[serde(default)]
+        #[specta(optional)]
+        model: Option<String>,
+        /// Its context use, as its agent reports it.
+        #[serde(default)]
+        #[specta(optional)]
+        context: Option<AgentSubagentContext>,
         started_ms: f64,
         /// When it last stopped working; `None` while it works.
         ended_ms: Option<f64>,
@@ -1131,6 +1169,14 @@ pub struct AgentModelCatalog {
 #[derive(Clone, Debug, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentEvent {
+    Review {
+        files: Vec<crate::review::AgentReviewFile>,
+        /// The queue is full: from here on files the agent changes are left out of it. Said once
+        /// until the turns under way end.
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[specta(optional)]
+        left_out: bool,
+    },
     /// A task was created or its metadata changed.
     Task {
         task: Box<AgentTask>,

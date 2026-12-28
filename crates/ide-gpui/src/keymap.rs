@@ -114,6 +114,8 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-f6", RefactorSignature, ed),
         KeyBinding::new("alt-delete", RefactorSafeDelete, ed),
         KeyBinding::new("ctrl-alt-shift-k", ConvertJavaToKotlin, ed),
+        KeyBinding::new("alt-shift-k", crate::agent::review::KeepAgentChange, ed),
+        KeyBinding::new("alt-shift-s", crate::agent::review::KeepAgentFile, ed),
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
         KeyBinding::new("ctrl-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
@@ -334,6 +336,10 @@ pub fn bind(cx: &mut App) {
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
+        // agents.review.*
+        KeyBinding::new("alt-shift-pagedown", crate::agent::review::NextAgentChange, ws),
+        KeyBinding::new("alt-shift-pageup", crate::agent::review::PreviousAgentChange, ws),
+        KeyBinding::new("alt-shift-backspace", crate::agent::review::UndoAgentChange, ed),
         // navigate.superMethod, navigate.relatedSymbol, navigate.headerSource
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
         // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
@@ -678,6 +684,8 @@ pub fn bind(cx: &mut App) {
         "ctrl-shift-7",
         "ctrl-shift-8",
         "ctrl-shift-9",
+        "alt-shift-pagedown",
+        "alt-shift-pageup",
     ] {
         cx.bind_keys([KeyBinding::new(key, NoAction, Some("Terminal"))]);
     }
@@ -1092,6 +1100,27 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "agents.exportMarkdown",
             "Export Conversation as Markdown\u{2026}",
         ),
+        a::<crate::agent::review::NextAgentChange>("Tools", "agents.review.nextChange", "Next Agent Change"),
+        a::<crate::agent::review::PreviousAgentChange>(
+            "Tools",
+            "agents.review.previousChange",
+            "Previous Agent Change",
+        ),
+        a::<crate::agent::review::NextAgentFile>("Tools", "agents.review.nextFile", "Next File with Agent Changes"),
+        a::<crate::agent::review::PreviousAgentFile>(
+            "Tools",
+            "agents.review.previousFile",
+            "Previous File with Agent Changes",
+        ),
+        a::<crate::agent::review::UndoAgentChange>("Tools", "agents.review.undoChange", "Undo Agent Change"),
+        a::<crate::agent::review::KeepAgentChange>("Tools", "agents.review.keepChange", "Keep Agent Change"),
+        a::<crate::agent::review::KeepAgentFile>("Tools", "agents.review.keepFile", "Keep Agent Changes in File"),
+        a::<crate::agent::review::KeepAllAgentChanges>("Tools", "agents.review.keepAll", "Keep All Agent Changes"),
+        a::<crate::agent::review::UndoAgentFile>("Tools", "agents.review.undoFile", "Undo Agent Changes in File"),
+        a::<crate::agent::review::UndoAllAgentChanges>("Tools", "agents.review.undoAll", "Undo All Agent Changes"),
+        a::<crate::agent::SendToAgent>("Tools", "agents.sendToAgent", "Send to Agent"),
+        a::<crate::agent::SortTasksByCreated>("Tools", "agents.sortByCreated", "Sort Agent Tasks by Creation Time"),
+        a::<crate::agent::SortTasksByUpdated>("Tools", "agents.sortByUpdated", "Sort Agent Tasks by Last Updated"),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
         a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Cancel Running Statements"),
         a::<crate::db::LoadAllRows>("Tools", "db.loadAllRows", "Load All Rows"),

@@ -701,6 +701,9 @@ impl PullRequestsPanel {
             let (endpoint, body) = match post {
                 // No thread here is given as one that can be resolved.
                 ReviewPost::Resolve { .. } => return Task::ready(Err(IdeError::invalid("resolving a thread"))),
+                ReviewPost::Edit { .. } | ReviewPost::Remove { .. } => {
+                    return Task::ready(Err(IdeError::invalid("changing a comment")));
+                }
                 ReviewPost::Reply { to, body } => {
                     (format!("repos/{repo}/pulls/{number}/comments/{to}/replies"), serde_json::json!({ "body": body }))
                 }

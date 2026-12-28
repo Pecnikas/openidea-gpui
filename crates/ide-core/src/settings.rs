@@ -153,6 +153,15 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = NewTaskApprovals)]
     pub new_task_approvals: NewTaskApprovals,
+    /// Highlight an agent's edits in the editor, to undo them piece by piece, in the modes
+    /// that edit files without asking but ask before commands. User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = bool)]
+    pub review_edits: bool,
+    /// List tasks by their last activity instead of when they were created.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = bool)]
+    pub sort_tasks_by_updated: bool,
     /// How long an in-flight turn hit by a transient network outage waits and probes for
     /// connectivity before degrading to a manual Resume prompt.
     #[serde(deserialize_with = "or_default")]
@@ -180,6 +189,11 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = BTreeMap<String, Vec<String>>)]
     pub custom_models: BTreeMap<String, Vec<String>>,
+    /// Agents left out where one is chosen for new work; tasks they already have keep them.
+    /// User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = Vec<String>)]
+    pub hidden_providers: Vec<String>,
     /// MCP servers passed to coding agents in `session/new`, `session/load` and `session/fork`,
     /// keyed by server name (`[agents.mcpServers.<name>]`).
     #[serde(deserialize_with = "or_default")]
@@ -231,12 +245,15 @@ impl Default for AgentSettings {
             while_running: WhileRunning::Queue,
             attach_open_file: false,
             new_task_approvals: NewTaskApprovals::Bypass,
+            review_edits: false,
+            sort_tasks_by_updated: false,
             network_retry_window: NetworkRetryWindow::Hour1,
             resume_interrupted: ResumeInterruptedPolicy::Ask,
             confirm_terminate_on_close: true,
             idle_release_minutes: DEFAULT_AGENT_IDLE_RELEASE_MINUTES,
             defaults: BTreeMap::new(),
             custom_models: BTreeMap::new(),
+            hidden_providers: Vec::new(),
             mcp_servers: BTreeMap::new(),
             skills: BTreeMap::new(),
             memory: AgentMemorySettings::default(),

@@ -8,6 +8,7 @@ mod appearance;
 mod build;
 pub mod cmake;
 pub(super) mod code_style;
+pub mod commit_agent;
 pub mod dotnet;
 mod editor;
 pub mod emmet;

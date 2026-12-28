@@ -4334,7 +4334,12 @@ end
     #[test]
     fn the_run_point_at_a_line_is_the_innermost_declaration_around_it() {
         let text = "package acme;\nimport org.junit.jupiter.api.Test;\nclass CartTest {\n  @Test\n  void adds() {\n    // }\n    go();\n  }\n\n  int helper;\n}\n";
-        let (file, rel) = (Path::new("/p/src/test/java/acme/CartTest.java"), "src/test/java/acme/CartTest.java");
+        let rel = "src/test/java/acme/CartTest.java";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("pom.xml"), "<project/>").unwrap();
+        let file = &dir.path().join(rel);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
         let names = |at| run_points(file, rel, text, at).into_iter().map(|p| (p.row, p.name)).collect::<Vec<_>>();
         let (class, method) = ((2, "CartTest".to_owned()), (4, "CartTest.adds".to_owned()));
         assert_eq!(names(None), [class.clone(), method.clone()]);

@@ -94,6 +94,7 @@ pub struct Services {
     pub recovery: Recovery,
     pub requirements: Entity<crate::requirements::Requirements>,
     pub load_changes: Entity<crate::loadchanges::LoadChanges>,
+    pub reviews: Entity<crate::agent::review::Queue>,
 }
 
 type QuitHook = Rc<dyn Fn(&mut App)>;
@@ -459,6 +460,7 @@ pub struct Workspace {
     maven: Entity<crate::maven::MavenPanel>,
     sbt: Entity<crate::sbt::SbtPanel>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
+    reviews: Entity<crate::agent::review::Queue>,
     term: Entity<TermPanel>,
     detached_terminal: Option<AnyWindowHandle>,
     pub(crate) overlay: Entity<Overlay>,
@@ -612,6 +614,25 @@ impl GitLabDialogs {
     }
 }
 
+/// Asks before `then` loses review comments that no message has.
+fn discard_comments(then: impl FnOnce(&mut Window, &mut App) + 'static) -> Prompt {
+    let then = std::cell::RefCell::new(Some(then));
+    Prompt {
+        title: crate::locale::text("Discard the review comments?").into(),
+        body: "They were not added to a message.".into(),
+        input: None,
+        choices: vec![
+            Choice::new("Discard", move |_, window, cx| {
+                if let Some(then) = then.borrow_mut().take() {
+                    window.defer(cx, then);
+                }
+            })
+            .danger(),
+            Choice::cancel(),
+        ],
+    }
+}
+
 impl Workspace {
     pub fn gfx(&mut self) -> &mut crate::gfx::Quiet {
         &mut self.gfx
@@ -635,6 +656,7 @@ impl Workspace {
         crate::settingsync::startup(&backend, cx);
         crate::viewopts::restore_editor_zoom(&backend);
         let load_changes = cx.new(|_| crate::loadchanges::LoadChanges::default());
+        let reviews = cx.new(|cx| crate::agent::review::Queue::new(backend.clone(), cx));
         let services = Services {
             backend: backend.clone(),
             intel: intel.clone(),
@@ -644,6 +666,7 @@ impl Workspace {
             recovery: Recovery::new(backend.store.clone()),
             requirements: cx.new(|cx| crate::requirements::Requirements::new(backend.clone(), intel.clone(), cx)),
             load_changes: load_changes.clone(),
+            reviews: reviews.clone(),
         };
         let recovery = services.recovery.clone();
         let weak = cx.entity().downgrade();
@@ -946,6 +969,7 @@ impl Workspace {
                     });
                 }
                 TreeEvent::OpenProject(dir) => this.open_project(dir.clone(), None, window, cx),
+                TreeEvent::SendToAgent(paths) => this.send_to_agent(Some(paths.clone()), window, cx),
                 TreeEvent::Terminal(dir) => {
                     this.show_tool(ToolId::Terminal, cx);
                     let dir = dir.clone();
@@ -1215,6 +1239,7 @@ impl Workspace {
                     cx.notify()
                 }
             }),
+            cx.subscribe_in(&reviews, window, |this, _, event, window, cx| this.review_event(event, window, cx)),
             cx.subscribe(&load_changes, |this, _, event: &crate::loadchanges::LoadRequested, cx| match event.0 {
                 crate::loadchanges::LoadTool::Maven => this.maven.update(cx, |m, cx| m.reload(cx)),
                 crate::loadchanges::LoadTool::Sbt => this.sbt.update(cx, |s, cx| s.reload(cx)),
@@ -1363,8 +1388,8 @@ impl Workspace {
                         this.tree.update(cx, |t, cx| t.find_usages(path, window, cx));
                     }
                     AreaEvent::Created(path) => this.git_created(vec![path.clone()], true, window, cx),
-                    AreaEvent::RenameAgentTask(task) => {
-                        this.agent_panel().update(cx, |a, cx| a.rename(task, window, cx));
+                    AreaEvent::AgentTaskCommand(task, command) => {
+                        this.agent_panel().update(cx, |a, cx| a.task_command(task, *command, window, cx));
                     }
                     AreaEvent::Changed => this.schedule_session_save(cx),
                     AreaEvent::UndoFileMove(_) => {}
@@ -1414,6 +1439,7 @@ impl Workspace {
             maven,
             sbt,
             load_changes,
+            reviews,
             term,
             detached_terminal: None,
             side_split: cx.new(|_| ResizableState::default()),
@@ -1620,6 +1646,10 @@ impl Workspace {
 
     pub fn maven(&self) -> &Entity<crate::maven::MavenPanel> {
         &self.maven
+    }
+
+    pub fn reviews(&self) -> &Entity<crate::agent::review::Queue> {
+        &self.reviews
     }
 
     pub fn load_changes(&self) -> &Entity<crate::loadchanges::LoadChanges> {
@@ -3691,6 +3721,44 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
+    /// A task's change with its review comments; a comment being written in the diff it replaces is asked about.
+    fn open_agent_diff(
+        &mut self,
+        path: PathBuf,
+        sides: (String, String),
+        names: (String, String),
+        of: crate::agent::diffcomments::DiffOf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let me = cx.weak_entity();
+        let open = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |w, cx| {
+                let (git, weak) = (w.git(cx), cx.weak_entity());
+                let (at, texts) = (path.clone(), sides.clone());
+                let tab = cx.new(|cx| crate::difftab::DiffTab::texts(git, weak, at, texts, names, cx));
+                crate::agent::diffcomments::attach(&tab, &w.agent_panel(), of, path, sides, cx);
+                w.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+            })
+            .ok();
+        };
+        let written = self.editors.read(cx).shown_diff().is_some_and(|d| d.read(cx).has_unsent_comment(cx));
+        if !written {
+            return window.defer(cx, open);
+        }
+        self.overlay.update(cx, |o, cx| o.ask(discard_comments(open), window, cx));
+    }
+
+    /// Whether closing loses review comments on an agent's changes, or one being written in a diff.
+    fn has_unsent_comments(&self, cx: &App) -> bool {
+        self.agent_panel().read(cx).has_diff_comments()
+            || self
+                .editors
+                .read(cx)
+                .diffs()
+                .any(|d| d.read(cx).agent_diff.is_some() && d.read(cx).has_unsent_comment(cx))
+    }
+
     /// Opens the diff viewer of `chain[at]` between revisions `from` and `to`; the tab steps through the chain.
     pub fn open_revs_diff(
         &mut self,
@@ -3999,7 +4067,16 @@ impl Workspace {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
             }
             E::Counts => cx.notify(),
-            E::OpenDiff { path, sides, names } => self.open_texts_diff(path.clone(), sides.clone(), names.clone(), cx),
+            E::Connected => self.reviews.update(cx, |q, cx| q.load(cx)),
+            E::Review { files, left_out } => {
+                self.reviews.update(cx, |q, cx| q.receive(files.clone(), *left_out, cx));
+                cx.notify();
+            }
+            E::Working(working) => self.reviews.update(cx, |q, cx| q.set_working(*working, cx)),
+            E::OpenDiff { path, sides, names, of } => {
+                self.open_agent_diff(path.clone(), sides.clone(), names.clone(), of.clone(), window, cx)
+            }
+            E::DiffComments => {}
             E::Recovered { interrupted, resumed } => self.agent_recovered(interrupted.clone(), resumed.clone(), cx),
             E::PickTurn { panel, task, turns } => {
                 let items = turns.iter().map(|(_, text)| crate::chooser::Item::new(text.as_str())).collect();
@@ -4026,10 +4103,10 @@ impl Workspace {
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
             }
-            E::SignIn { agent, name } => {
+            E::SignIn { agent, name, enterprise_host } => {
                 self.open_tool(ToolId::Terminal, window, cx);
-                let (agent, name) = (agent.clone(), name.clone());
-                self.in_terminal_window(window, cx, move |t, window, cx| t.sign_in_tab(agent, &name, window, cx));
+                let (agent, name, host) = (agent.clone(), name.clone(), enterprise_host.clone());
+                self.in_terminal_window(window, cx, move |t, window, cx| t.sign_in_tab(agent, &name, host, window, cx));
             }
         }
     }
@@ -4832,6 +4909,22 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.has_unsent_comments(cx) {
+            let this = cx.weak_entity();
+            let go_on = move |window: &mut Window, cx: &mut App| {
+                this.update(cx, |this, cx| this.guard_files(then, window, cx)).ok();
+            };
+            return self.overlay.update(cx, |o, cx| o.ask(discard_comments(go_on), window, cx));
+        }
+        self.guard_files(then, window, cx);
+    }
+
+    fn guard_files(
+        &mut self,
+        then: impl FnOnce(&mut Window, &mut App) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let dirty = self.editors.read(cx).unsaved(cx);
         if dirty == 0 {
             return window.defer(cx, then);
@@ -4894,7 +4987,10 @@ impl Workspace {
 
     fn ask_next(mut queue: VecDeque<(AnyWindowHandle, WeakEntity<Workspace>)>, cx: &mut App) {
         while let Some((handle, ws)) = queue.pop_front() {
-            if ws.read_with(cx, |w, cx| w.editors.read(cx).unsaved(cx) == 0).unwrap_or(true) {
+            if ws
+                .read_with(cx, |w, cx| w.editors.read(cx).unsaved(cx) == 0 && !w.has_unsent_comments(cx))
+                .unwrap_or(true)
+            {
                 continue;
             }
             handle
@@ -5328,7 +5424,8 @@ impl Workspace {
 
     fn should_close(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.save_session(cx);
-        if self.editors.read(cx).unsaved(cx) == 0 && self.server_on_close(cx).is_none() {
+        if self.editors.read(cx).unsaved(cx) == 0 && self.server_on_close(cx).is_none() && !self.has_unsent_comments(cx)
+        {
             return true;
         }
         self.close_window(window, cx);

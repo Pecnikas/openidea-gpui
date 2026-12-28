@@ -225,6 +225,10 @@ pub struct DocView {
     pub requirements: Option<Entity<crate::requirements::Requirements>>,
     /// A Maven or Gradle build file: whether it changed since the last reload.
     load_changes: Option<Entity<crate::loadchanges::LoadChanges>>,
+    /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
+    pub(crate) reviews: Entity<crate::agent::review::Queue>,
+    pub review: crate::agent::review::Review,
+    pub send: crate::agent::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
     /// The build file of a project that is not loaded (`unlinked.rs`).
@@ -466,8 +470,17 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let Services { backend, intel, breakpoints, bookmarks, debugger, recovery, requirements, load_changes } =
-            services;
+        let Services {
+            backend,
+            intel,
+            breakpoints,
+            bookmarks,
+            debugger,
+            recovery,
+            requirements,
+            load_changes,
+            reviews,
+        } = services;
         let plain = info.too_large || info.large;
         bookmarks.update(cx, |b, cx| b.settle_text(&info.path, || info.text.to_string(), cx));
         let language = info.language.0.clone();
@@ -698,11 +711,11 @@ impl DocView {
         let mut decor = state.update(cx, Decor::new);
         Self::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::rainbow::Look::of(&settings);
+        let agent_button = settings.editor.appearance.agent_selection_button;
         let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
         let lens = Lens::default();
-        if provider.is_some() {
-            state.update(cx, |state, cx| lens.install(state, cx));
-        }
+        let review = crate::agent::review::Review::default();
+        state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
             debug::install_gutter(
                 state,
@@ -793,6 +806,7 @@ impl DocView {
             let (view, changes) = (cx.entity_id(), l.clone());
             subscriptions.push(cx.on_release(move |_, cx| changes.update(cx, |c, cx| c.set_unsaved(view, None, cx))));
         }
+        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::agent::review::hunks::refresh(this, cx)));
         if let Some(r) = &requirements {
             subscriptions.push(
                 cx.subscribe(r, |this, _, _: &crate::requirements::RequirementsEvent, cx| this.check_requirements(cx)),
@@ -834,6 +848,9 @@ impl DocView {
             library: None,
             requirements,
             load_changes,
+            reviews,
+            review,
+            send: crate::agent::sendto::Button::new(agent_button),
             bundle,
             unlinked,
             edits: 0,
@@ -969,6 +986,7 @@ impl DocView {
         this.refresh_diags(cx);
         this.load_plugin_marks(cx);
         decor::open(&mut this, cx);
+        crate::agent::review::hunks::refresh(&mut this, cx);
         crate::depupdates::schedule(&mut this, true, cx);
         crate::pydantic::schedule(&mut this, true, cx);
         crate::csharpunused::schedule(&mut this, cx);
@@ -2280,6 +2298,10 @@ impl DocView {
             cx.stop_propagation();
             return;
         }
+        if event.button == MouseButton::Left && crate::agent::review::click(self, event.position, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if event.button == MouseButton::Left && lens::click(self, event.position, window, cx) {
             cx.stop_propagation();
             return;
@@ -2651,6 +2673,15 @@ impl DocView {
         self.reveal_pending = true;
     }
 
+    /// Shows the caret where it was just put, and gives the editor the keyboard.
+    pub(crate) fn show_caret(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, reveal_caret);
+        self.focus_pending = true;
+        self.jumped = true;
+        self.reveal_pending = true;
+        cx.notify();
+    }
+
     /// `goto` for a list that shows its rows in the editor: the keyboard stays where it is.
     pub(crate) fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
@@ -2741,6 +2772,19 @@ impl DocView {
         self.save_started(cx);
         self.save_auto = true;
         self.save_idle = true;
+        self.save_wanted = true;
+        self.sync.retry();
+        self.pump(cx);
+    }
+
+    /// An automatic save that leaves the text as it is: no action on save runs.
+    pub(crate) fn save_as_it_is(&mut self, cx: &mut Context<Self>) {
+        if let Some(owner) = self.owner.as_ref().and_then(|o| o.upgrade()) {
+            return owner.update(cx, |v, cx| v.save_as_it_is(cx));
+        }
+        self.save_started(cx);
+        self.save_auto = !self.save_wanted || self.save_auto;
+        self.save_idle = !self.save_wanted || self.save_idle;
         self.save_wanted = true;
         self.sync.retry();
         self.pump(cx);
@@ -3004,6 +3048,7 @@ impl DocView {
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
             if replaced.is_none() {
                 breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
@@ -4088,6 +4133,7 @@ impl DocView {
                 self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
             }
             self.decor.look = crate::rainbow::Look::of(&settings);
+            self.send.on = settings.editor.appearance.agent_selection_button;
             crate::rainbow::set_look(self.decor.look, cx);
             cx.notify();
         }
@@ -4789,6 +4835,10 @@ impl Render for DocView {
         crate::plugins::decorations::tick(self, cx);
         crate::vim::tick(self, window, cx);
         lens::tick(self, cx);
+        crate::agent::review::hunks::tick(self, window, cx);
+        crate::agent::sendto::tick(self, window, cx);
+        let send = crate::agent::sendto::room(self, cx);
+        self.blame.update(cx, |b, _| b.room = send);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
         let crumbs = deco_ui::breadcrumbs(self, cx);
@@ -5126,6 +5176,7 @@ impl Render for DocView {
                     }
                 }
             }))
+            .children(crate::agent::review::banner(self, cx))
             .children(note)
             .children(
                 (self.path.file_name().is_some_and(|p| p == "pubspec.yaml")
@@ -5198,6 +5249,8 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
+                                .child(crate::agent::review::draw(self, cx))
+                                .children(crate::agent::sendto::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -5433,7 +5486,7 @@ fn through_moves(old: &str, new: &str, moves: &[ide_core::LineMove], at: usize) 
 
 /// Where `at` lands once `ranges` (sorted, in the text before them) are applied: moved by the edits before it,
 /// at the end of the new text of an edit around it.
-fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
+pub(crate) fn shift_through(ranges: &[(std::ops::Range<usize>, String)], at: usize) -> usize {
     let mut delta = 0isize;
     for (r, text) in ranges {
         if r.end <= at {
@@ -5611,7 +5664,8 @@ pub enum AreaEvent {
     /// Save As wrote this file.
     Created(PathBuf),
     /// Rename… on the tab of this agent task.
-    RenameAgentTask(String),
+    /// A command of the task's menu, by its number there.
+    AgentTaskCommand(String, usize),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -6077,6 +6131,10 @@ impl EditorArea {
         }
     }
 
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
+    }
+
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.update(cx, |v, _| v.root = root.clone());
@@ -6352,6 +6410,16 @@ impl EditorArea {
             g.diff_doc = doc;
             cx.notify();
         }
+    }
+
+    /// The diffs open in the groups.
+    pub fn diffs(&self) -> impl Iterator<Item = &Entity<DiffTab>> {
+        self.groups.iter().filter_map(|g| g.diff.as_ref())
+    }
+
+    /// The diff of the focused group, which the next one replaces.
+    pub fn shown_diff(&self) -> Option<&Entity<DiffTab>> {
+        self.cur().diff.as_ref()
     }
 
     /// Shows `tab` as the diff tab of the focused group, in place of the one it had.
@@ -8360,10 +8428,11 @@ impl EditorArea {
     }
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
-        const RENAME: usize = 1;
         let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::workspace::CloseTab, cx)];
-        if crate::agent::tab::tab_task(&key).is_some() {
-            rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
+        let panel = self.extra(&key).and_then(|view| view.downcast::<crate::agent::AgentPanel>().ok());
+        if let Some(task) = panel.map(|p| p.read(cx).tab_menu_rows()).filter(|rows| !rows.is_empty()) {
+            rows.push(Row::Sep);
+            rows.extend(task);
         }
         let (pick, close) = (cx.entity(), cx.entity());
         ctxpop::menu(
@@ -8376,7 +8445,7 @@ impl EditorArea {
                     area.update(cx, |a, cx| {
                         a.menu = None;
                         match crate::agent::tab::tab_task(&key) {
-                            Some(task) if id == RENAME => cx.emit(AreaEvent::RenameAgentTask(task.to_owned())),
+                            Some(task) if id != cmd::CLOSE => cx.emit(AreaEvent::AgentTaskCommand(task.to_owned(), id)),
                             _ => a.close_extra_asking(&key, window, cx),
                         }
                         cx.notify();

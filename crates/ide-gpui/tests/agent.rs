@@ -10,8 +10,8 @@ mod common;
 mod rig;
 
 use gpui_kit::{
-    AppContext as _, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowOptions, point,
-    px,
+    App, AppContext as _, Entity, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    WindowOptions, point, px,
 };
 use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
 use ide_core::settings::AgentSkillMode;
@@ -234,6 +234,14 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
     };
     let probe = opened.clone();
     until(a.cx(), "README.md at line 2", |cx| probe(cx) == Some(("README.md".into(), 1)));
+    // The agent's own link to a local file opens it too; one to another host opens nothing.
+    let main = a.task().unwrap().cwd.0.join("src/main.rs").to_string_lossy().replace('\\', "/");
+    a.update(|p, _, cx| {
+        p.open_link(&format!("file://server/{main}"), cx);
+        p.open_link(&format!("file:///{}#L1", main.trim_start_matches('/')), cx);
+    });
+    let probe = opened.clone();
+    until(a.cx(), "src/main.rs", |cx| probe(cx) == Some(("main.rs".into(), 0)));
 
     // A tool call's output is folded until clicked; the diff row of an edit opens the file.
     a.send("Say hi");
@@ -408,6 +416,23 @@ fn the_task_list_filters_groups_and_changes_tasks(cx: &mut TestAppContext) {
     rig::right_click(a.cx(), &format!("agent-task-{second}"));
     click(a.cx(), "agent-task-menu-5");
     a.wait("unarchived", |p| p.task(&second).is_some_and(|t| t.status != AgentStatus::Archived));
+
+    // Sort By lists the tasks by their last activity instead of their creation, and back.
+    a.update(|p, _, cx| p.select(Some(first.clone()), cx));
+    a.turn("echo later");
+    a.update(|p, _, cx| p.select(None, cx));
+    let above = |p: &AgentPanel, cx: &App| {
+        let order = p.listed(cx);
+        order.iter().position(|t| *t == first) < order.iter().position(|t| *t == second)
+    };
+    assert!(!a.read(above), "the older task is below");
+    click(a.cx(), "agent-sort");
+    click(a.cx(), "agent-sort-menu-1");
+    a.wait("the last used task on top", |p| p.display.sort_tasks_by_updated);
+    assert!(a.read(above));
+    a.cx().dispatch_action(ide_gpui::agent::SortTasksByCreated);
+    a.wait("the newest task on top", |p| !p.display.sort_tasks_by_updated);
+    assert!(!a.read(above));
 
     // The keyboard: Down walks the list, F2 renames, Delete asks and deletes.
     click(a.cx(), &format!("agent-task-{fork}"));
@@ -1087,6 +1112,12 @@ fn replies_are_copied_quoted_regenerated_forked_and_rolled_back(cx: &mut TestApp
     click(a.cx(), &format!("agent-quote-{first}"));
     assert_eq!(a.composer_text(), "> You said: one\n\n");
     a.type_text("");
+    // So can the user's own message.
+    let own = index_of(&a, |e| matches!(e, AgentEntry::User { text, .. } if text == "echo one"));
+    rig::hover(a.cx(), &format!("agent-entry-{own}"));
+    click(a.cx(), &format!("agent-quote-{own}"));
+    assert_eq!(a.composer_text(), "> echo one\n\n");
+    a.type_text("");
 
     // Regenerate drops the latest turn and sends its message again.
     let prompts = a.received("session/prompt").len();
@@ -1661,6 +1692,7 @@ fn claude_transcript(
 #[gpui_kit::test]
 fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let ws = a.rig.ws.clone();
     let config = a.rig.dir.path().join("claude-config");
     // As the host spells the project: `std` gives a `\\?\` path on Windows, which names another transcript folder.
     let root = dunce::canonicalize(a.rig.project()).unwrap();
@@ -1707,6 +1739,26 @@ fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
                 e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "Fix the parser please"))
                     && replies(e).iter().any(|r| r == "The parser is fixed.")
             })
+    });
+
+    // What the session's own app adds later comes with Refresh, until the task goes on here.
+    let imported = a.task().unwrap().id;
+    let refresh = |a: &mut AgentRig| {
+        let id = imported.clone();
+        a.cx().update(|window, cx| ws.read(cx).agent_panel().update(cx, |p, cx| p.task_command(&id, 12, window, cx)));
+    };
+    let more = [
+        serde_json::json!({"type": "user", "uuid": "u2", "parentUuid": "a1", "sessionId": older,
+            "message": {"role": "user", "content": "And the lexer"}}),
+        serde_json::json!({"type": "assistant", "uuid": "a2", "parentUuid": "u2", "sessionId": older,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "The lexer too."}]}}),
+    ];
+    let text = std::fs::read_to_string(&old_file).unwrap() + &more.map(|l| format!("{l}\n")).concat();
+    std::fs::write(&old_file, text).unwrap();
+    assert!(a.read(|p, _| p.can_refresh(p.task(&imported).unwrap())));
+    refresh(&mut a);
+    a.wait("the new answer", |p| {
+        p.entries.get(&imported).is_some_and(|e| replies(e) == ["The parser is fixed.", "The lexer too."])
     });
 
     // The imported session leaves the list; Fork copies the other one into a new task.
@@ -1796,6 +1848,12 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     click(a.cx(), "extra-tab-menu-1");
     a.answer(Some("Named in the tab"), "Rename");
     a.wait("the new title", |p| p.task(&task).is_some_and(|t| t.title == "Named in the tab"));
+    // It offers the rest of the task's menu too.
+    rig::right_click(a.cx(), &format!("extra-tab-{key}"));
+    click(a.cx(), "extra-tab-menu-10");
+    until(a.cx(), "the copied session id", |cx| {
+        cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| t == "scripted-1")
+    });
 
     // A message sent from the tab streams in both places, and the dot shows the running turn.
     let release = hold_turn(&a);
@@ -2031,7 +2089,58 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
         });
         let title = term.read_with(&a.rig.cx, |t, _| t.tab_title(t.active_tab()).map(str::to_owned));
         assert_eq!(title.as_deref(), Some("Sign In: Codex"));
+
+        // Copilot asks for a GitHub Enterprise host first, and signs in there.
+        let search = a.read(|p, _| p.agents.as_ref().unwrap().search.clone());
+        a.cx().update(|window, cx| search.update(cx, |s, cx| s.set_value("copilot", window, cx)));
+        rig::refresh(a.cx());
+        configure(&mut a, "copilot");
+        click(a.cx(), "agent-agents-details-command");
+        a.cx().simulate_input(&fake.display().to_string());
+        click(a.cx(), "agent-agents-details-apply");
+        a.wait("installed Copilot", |p| p.providers.iter().any(|q| q.id == "copilot" && q.installed && q.can_sign_in));
+        a.update(|p, window, cx| p.agent_sign_in("copilot", window, cx));
+        a.answer(Some("Example.ghe.com"), "Continue");
+        let t = term.clone();
+        until(a.cx(), "the sign-in on the host", |cx| {
+            t.read_with(cx, |t, cx| {
+                t.active_view()
+                    .is_some_and(|v| v.read(cx).text().contains("signing in with login --host https://example.ghe.com"))
+            })
+        });
     }
+}
+
+/// Hiding an agent in the settings takes it out of the pickers and out of new tasks; showing it offers it again.
+#[gpui_kit::test]
+fn a_hidden_agent_is_not_offered_for_new_tasks(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    let task = a.new_task("echo before");
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    let shown = |a: &mut AgentRig| {
+        click(a.cx(), "agent-provider");
+        let shown = rig::shown(a.cx(), "agent-provider-scripted");
+        click(a.cx(), "agent-provider");
+        shown
+    };
+    assert!(shown(&mut a));
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("scripted");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-visibility-scripted");
+    a.wait("another agent for new tasks", |p| !p.offers("scripted") && p.provider.as_deref() != Some("scripted"));
+    click(a.cx(), "agent-settings");
+    assert!(!shown(&mut a));
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    a.turn("echo still here");
+
+    a.update(|p, _, cx| p.agent_set_hidden("scripted", false, cx));
+    a.wait("the agent offered again", |p| p.offers("scripted"));
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    assert!(shown(&mut a));
 }
 
 /// Opens Configure of agent `id`. The providers and the installs come in on their own and move the page's buttons, so a
@@ -3001,6 +3110,95 @@ fn generate_commit_message_fills_the_message_box_and_leaves_no_task(cx: &mut Tes
     assert_eq!(sessions.last().unwrap()["params"]["_meta"]["openidea"]["ephemeral"], true, "{sessions:?}");
 }
 
+/// With a provider's model chosen in Settings › Version Control › Commit, the changes go to that model in one request:
+/// no agent session and no task.
+#[gpui_kit::test]
+fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppContext) {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let head: Vec<String> =
+                reader.by_ref().lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let length = |l: &String| l.to_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok();
+            let mut body = vec![0; head.iter().find_map(length).unwrap_or(0)];
+            reader.read_exact(&mut body).unwrap();
+            seen.send((head[0].clone(), String::from_utf8(body).unwrap())).ok();
+            let body = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Describe the notes"}]}"#;
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).ok();
+        }
+    });
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    std::fs::write(a.rig.project().join("README.md"), "# demo\n\nMore notes.\n").unwrap();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let saved = a.cx().update(|_, cx| {
+        backend.call(cx, move |host, w| async move {
+            let mut catalog = ide_host::ops::agent::agent_model_services(&host, &w).await?;
+            catalog.services.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "s1", "name": "Gateway", "preset": "custom", "baseUrl": url, "protocol": "anthropic",
+                    "models": [{"id": "small", "protocol": "anthropic", "enabled": true}], "openaiPath": "",
+                    "anthropicPath": "", "geminiPath": "", "timeoutSeconds": 12, "apiKey": "sk-test-only",
+                    "hasKey": false,
+                }))
+                .unwrap(),
+            );
+            ide_host::ops::agent::agent_set_model_services(&host, &w, catalog).await.map(drop)
+        })
+    });
+    saved.detach();
+
+    // The page offers the provider's model.
+    use ide_gpui::settings::pages::{cmake::current, commit_agent::CommitAgentRow};
+    let offered = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let row = current::<CommitAgentRow>(cx)?;
+            row.read(cx).choices(cx).into_iter().find(|c| c.0 == "Gateway \u{b7} small").map(|c| (row, c))
+        })
+    };
+    let b = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let mut found = None;
+    until(a.cx(), "the saved provider in the settings", |cx| {
+        if found.is_none() {
+            let b = b.clone();
+            cx.update(|window, cx| ide_gpui::settings::open(b, Some("vcs.commit"), window, cx));
+            cx.run_until_parked();
+            found = offered(cx);
+        }
+        found.is_some()
+    });
+    let (_, choice) = found.unwrap();
+    assert_eq!((choice.1.as_str(), choice.2.as_str()), ("service:s1", "anthropic:small"));
+    let host = b.host.clone();
+    let project = host.project(&b.window).unwrap();
+    use ide_workspace::SettingsScope::Global;
+    project.settings.set(Global, "vcs.commit.agent", choice.1.into()).unwrap();
+    project.settings.set(Global, "vcs.commit.agentModel", choice.2.into()).unwrap();
+
+    let ws = a.rig.ws.clone();
+    let git = ws.read_with(a.cx(), |w, cx| w.git_bar().read(cx).git().clone());
+    a.cx().update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    let probe = git.clone();
+    until(a.cx(), "the change", |cx| probe.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Commit, window, cx)));
+    let commit = ws.read_with(a.cx(), |w, _| w.commit_panel());
+    rig::refresh(a.cx());
+    let sessions = a.received("session/new").len();
+    a.cx().update(|window, cx| commit.update(cx, |p, cx| p.generate_message(window, cx)));
+    let message = |cx: &VisualTestContext| commit.read_with(cx, |p, cx| p.message().read(cx).value().to_string());
+    until(a.cx(), "the model's message", |cx| !message(cx).is_empty());
+    assert_eq!(message(a.cx()), "Describe the notes");
+    let (line, body) = requests.recv().unwrap();
+    assert!(line.starts_with("POST /v1/messages") && body.contains("+More notes."), "{line} {body}");
+    assert_eq!(a.received("session/new").len(), sessions, "no agent session");
+    assert!(a.read(|p, _| p.tasks.is_empty()));
+}
+
 #[gpui_kit::test]
 fn provider_history_pages_keep_the_oldest_selection_across_a_failed_import(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[], false);
@@ -3255,6 +3453,11 @@ fn changed_files_show_in_the_session_and_go_back_or_into_the_project_at_once(cx:
     a.turn("edit b.txt newer");
     a.wait("both files", |p| p.strip.len() == 2);
     assert!(!rig::shown(a.cx(), "agent-strip-accept"), "a local task has nothing to accept");
+    click(a.cx(), "agent-strip-hide");
+    assert!(!rig::shown(a.cx(), "agent-strip"), "hidden until the next message");
+    a.turn("echo Thanks");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-strip"));
     click(a.cx(), "agent-strip-toggle");
     click(a.cx(), "agent-strip-file-1");
     let ws = a.rig.ws.clone();
@@ -3613,4 +3816,193 @@ fn copied_text_is_pasted_from_history_into_the_composer(cx: &mut TestAppContext)
     a.cx().run_until_parked();
     assert_eq!(a.composer_text(), "firstfirst");
     assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
+}
+
+/// The output of a background command opens below its row, follows what is added and stays when the command ends.
+#[gpui_kit::test]
+fn a_background_commands_output_is_followed_until_it_is_closed(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    let output = a.rig.dir.path().join("bg1.output");
+    std::fs::write(&output, "\u{1b}[32mready\u{1b}[0m\n").unwrap();
+    a.turn(&format!("output {}", output.display()));
+    let task = a.task().unwrap().id;
+    a.wait("the background command", |p| p.task(&task).is_some_and(|t| t.background.iter().any(|b| b.has_output)));
+    rig::refresh(a.cx());
+    assert!(!rig::shown(a.cx(), "agent-background-output"));
+    click(a.cx(), "agent-background-output-bg1");
+    let read = |a: &mut AgentRig, want: &str| {
+        let executor = a.cx().executor();
+        let panel = a.panel.clone();
+        rig::until(a.cx(), want, |cx| {
+            executor.advance_clock(std::time::Duration::from_millis(500));
+            panel.read_with(cx, |p, _| p.output.as_ref().is_some_and(|o| o.text().ends_with(want)))
+        });
+    };
+    read(&mut a, "ready\u{1b}[0m\n");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-background-output"));
+    std::fs::write(&output, "\u{1b}[32mready\u{1b}[0m\nrebuilt\n").unwrap();
+    read(&mut a, "ready\u{1b}[0m\nrebuilt\n");
+
+    click(a.cx(), "agent-background-stop-bg1");
+    a.wait("the stopped command", |p| p.task(&task).is_some_and(|t| t.background.is_empty()));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-background-output"), "it stays readable");
+    assert!(!rig::shown(a.cx(), "agent-background-stop-bg1"));
+    click(a.cx(), "agent-background-output-bg1");
+    rig::refresh(a.cx());
+    assert!(!rig::shown(a.cx(), "agent-background"));
+}
+
+/// Send to Agent puts the selection, or the files of the Project view, in the message; nothing is sent.
+#[gpui_kit::test]
+fn the_selection_goes_to_the_message_as_a_reference(cx: &mut TestAppContext) {
+    use ide_workspace::SettingsScope::Global;
+    let mut a = agent_rig(cx, &[("src/a.txt", b"one\ntwo\nthree\n"), ("b.txt", b"b\n")], true);
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let button = |on: &str| {
+        let key = "editor.appearance.agentSelectionButton".to_owned();
+        ide_host::ops::project::settings_set(&backend.host, &backend.window, Global, key, on.into()).unwrap();
+    };
+    a.type_text("look at");
+    let (ws, file) = (a.rig.ws.clone(), a.rig.project().join("src/a.txt"));
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let mut view = None;
+    rig::until(a.cx(), "the editor", |cx| {
+        view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some()
+    });
+    let view = view.unwrap();
+    let select = |a: &mut AgentRig, range: std::ops::Range<usize>| {
+        view.update_in(a.cx(), |v, window, cx| {
+            v.state.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_selected_range(range, cx)
+            })
+        });
+        for _ in 0..3 {
+            a.cx().executor().advance_clock(std::time::Duration::from_millis(400));
+            rig::refresh(a.cx());
+        }
+    };
+    select(&mut a, 0..8);
+    assert!(!rig::shown(a.cx(), "agent-send-selection"), "off until it is turned on");
+    button("true");
+    let v = view.clone();
+    rig::until(a.cx(), "the setting", |cx| v.read_with(cx, |v, _| v.send.on));
+    select(&mut a, 0..0);
+    assert!(!rig::shown(a.cx(), "agent-send-selection"));
+    select(&mut a, 0..8);
+    click(a.cx(), "agent-send-selection");
+    assert_eq!(a.composer_text(), "look at @src/a.txt:1-2 ");
+    assert!(a.received("session/prompt").is_empty());
+    let project = a.rig.project();
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.send_to_agent(Some(vec![project.join("b.txt")]), window, cx)));
+    assert_eq!(a.composer_text(), "look at @src/a.txt:1-2 @b.txt ");
+}
+
+/// A subagent's row names what it was asked to do, its type, its model and how full it is.
+#[gpui_kit::test]
+fn a_running_subagent_shows_its_task_model_and_context(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    a.turn("helper");
+    let found = |a: &AgentRig| a.entries().iter().position(|e| matches!(e, AgentEntry::Subagent { .. }));
+    a.wait("the subagent", |p| {
+        let entries = p.selected.as_ref().and_then(|t| p.entries.get(t));
+        entries.is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::Subagent { .. })))
+    });
+    let index = found(&a).unwrap();
+    rig::refresh(a.cx());
+    for part in ["name", "facts"] {
+        assert!(rig::shown(a.cx(), &format!("agent-subagent-{part}-{index}")), "{part}");
+    }
+    let text = ide_gpui::agent::status::subagent_text(&a.entries()[index], 0.);
+    assert_eq!((text.name.as_str(), text.kind.as_deref()), ("Find the callers", Some("Explore")));
+    assert_eq!(text.facts[0].0, "Haiku 5.5");
+    assert_eq!(text.facts.last().unwrap(), &("150k/200k (75%)".to_owned(), 75));
+}
+
+/// Comments on the lines of a change wait for the user, who adds them to a message; nothing loses them unasked.
+#[gpui_kit::test]
+fn comments_on_a_change_go_into_one_message(cx: &mut TestAppContext) {
+    use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+    use ide_agent::AgentChangesView::SinceStart;
+    let mut a = agent_rig(cx, &[("a.txt", b"one\ntwo\n")], true);
+    a.turn("edit a.txt changed");
+    let ws = a.rig.ws.clone();
+    let overlay = ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let open = |a: &mut AgentRig| {
+        let old = ws.read_with(&a.rig.cx, |w, cx| w.editors().read(cx).diff_tab().map(|d| d.0));
+        a.cx().update(|window, cx| {
+            ws.read(cx).agent_panel().update(cx, |p, cx| p.review_changes(SinceStart, window, cx))
+        });
+        a.wait("the changes", |p| p.changes.as_ref().is_some_and(|c| !c.files.is_empty()));
+        a.update(|p, _, cx| {
+            let file = p.changes.as_ref().unwrap().files[0].clone();
+            p.open_file_diff(&file, SinceStart, cx);
+        });
+        let mut tab = None;
+        rig::until(a.cx(), "the diff", |cx| {
+            tab = ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().map(|d| d.0));
+            tab.is_some() && tab != old
+        });
+        tab.unwrap()
+    };
+    let comments = |a: &AgentRig| a.read(|p, _| p.diff_comments(p.selected.as_deref().unwrap()));
+    let write = |a: &mut AgentRig, tab: &Entity<ide_gpui::difftab::DiffTab>, line: usize, text: &str| {
+        tab.update(a.cx(), |t, cx| {
+            let at = DiffLinePosition::new(t.name().to_owned(), DiffSide::Modified, line);
+            t.start_comment(at, cx)
+        });
+        rig::refresh(a.cx());
+        let field = tab.read_with(&a.rig.cx, |t, _| t.review_input(None)).expect("the field");
+        field.update_in(a.cx(), |i, window, cx| i.set_value(text.to_owned(), window, cx));
+    };
+    let post = |a: &mut AgentRig, tab: &Entity<ide_gpui::difftab::DiffTab>, id: Option<u64>| {
+        tab.update_in(a.cx(), |t, window, cx| t.post_review(id, window, cx));
+        a.cx().run_until_parked();
+        rig::refresh(a.cx());
+    };
+
+    let tab = open(&mut a);
+    write(&mut a, &tab, 1, "why?");
+    assert!(tab.read_with(&a.rig.cx, |t, cx| t.has_unsent_comment(cx)));
+    post(&mut a, &tab, None);
+    let id = comments(&a)[0].id;
+    assert!(rig::shown(a.cx(), "agent-diff-comments"));
+
+    // Changed in place, then found again in the file that got lines above.
+    click(a.cx(), &format!("review-edit-{id}"));
+    let field = tab.read_with(&a.rig.cx, |t, _| t.review_input(Some(id))).expect("the comment's field");
+    assert_eq!(field.read_with(&a.rig.cx, |i, _| i.value().to_string()), "why?");
+    field.update_in(a.cx(), |i, window, cx| i.set_value("why so?", window, cx));
+    post(&mut a, &tab, Some(id));
+    assert_eq!(comments(&a)[0].body, "why so?");
+    let file = a.rig.project().join("a.txt");
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("above\n{text}")).unwrap();
+    let tab = open(&mut a);
+    assert_eq!((comments(&a)[0].start, comments(&a)[0].end), (2, 2));
+
+    // Another can be taken back.
+    write(&mut a, &tab, 1, "no");
+    post(&mut a, &tab, None);
+    let second = comments(&a)[1].id;
+    click(a.cx(), &format!("review-remove-{second}"));
+    a.cx().run_until_parked();
+    assert_eq!(comments(&a).len(), 1);
+
+    // Closing the window would lose the comment: it asks, and Cancel keeps both.
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.close_window(window, cx)));
+    assert!(overlay.read_with(&a.rig.cx, |o, _| o.is_open()));
+    overlay.update_in(a.cx(), |o, window, cx| o.choose("Cancel", window, cx));
+    assert_eq!(comments(&a).len(), 1);
+
+    let sent = a.received("session/prompt").len();
+    a.type_text("Please look");
+    click(a.cx(), "agent-diff-comments-add");
+    assert_eq!(a.composer_text().trim_end(), "Please look \n\n@a.txt:2 why so?");
+    assert_eq!(a.received("session/prompt").len(), sent, "the user sends it");
+    assert!(comments(&a).is_empty() && !rig::shown(a.cx(), "agent-diff-comments"));
+    assert!(tab.read_with(&a.rig.cx, |t, _| t.review().unwrap().threads().is_empty()));
 }

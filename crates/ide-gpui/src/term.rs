@@ -2429,7 +2429,14 @@ impl TermPanel {
     }
 
     /// A tab running agent `id`'s sign-in (`agent_login_spawn`), titled after its `name`.
-    pub fn sign_in_tab(&mut self, id: String, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn sign_in_tab(
+        &mut self,
+        id: String,
+        name: &str,
+        enterprise_host: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // The panel catches up with the project when it first draws, closing its tabs: catch up first, so this one stays.
         self.sync_project(window, cx);
         let backend = self.backend.clone();
@@ -2441,7 +2448,7 @@ impl TermPanel {
                         sink.send(data);
                     }
                 });
-                ops::agent::agent_login_spawn(&host, &w, id, cols, rows, channel).await
+                ops::agent::agent_login_spawn(&host, &w, id, cols, rows, enterprise_host, channel).await
             })
         });
         self.open_tab(Some(format!("Sign In: {name}")), spawn, window, cx);

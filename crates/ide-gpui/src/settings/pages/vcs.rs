@@ -34,6 +34,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
                 "commit checks",
                 "todo",
                 "clear message",
+                "generate commit message",
             ])
             .project_scope()
             .section(Section::plain(vec![
@@ -41,6 +42,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     .hint("The Sign-off option of the Commit window starts checked."),
                 Opt::toggle("vcs.commit.clearInitialMessage", "Clear initial commit message")
                     .hint("Off, the message just committed stays in the Commit window for the next commit."),
+                super::commit_agent::opt(),
             ]))
             .section(Section::new(
                 "Commit Message Inspections",

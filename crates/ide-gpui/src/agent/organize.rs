@@ -87,15 +87,15 @@ pub fn display_title(task: &AgentTask) -> &str {
     run.unwrap_or(&task.title)
 }
 
-/// The non-empty sections of `tasks` that match `query`: active ones newest first, archived ones by last change,
+/// The non-empty sections of `tasks` that match `query`: active ones newest first (`by_updated`: by last change), archived ones by last change,
 /// automated runs that work first, then by last change.
-pub fn sections<'a>(tasks: &'a [AgentTask], query: &str) -> Vec<(Group, Vec<&'a AgentTask>)> {
+pub fn sections<'a>(tasks: &'a [AgentTask], query: &str, by_updated: bool) -> Vec<(Group, Vec<&'a AgentTask>)> {
     Group::ALL
         .into_iter()
         .map(|group| {
             let mut members: Vec<&AgentTask> =
                 tasks.iter().filter(|t| section_of(t) == group && matches(t, query)).collect();
-            if group == Group::Archived {
+            if group == Group::Archived || by_updated && group != Group::Automated {
                 members.sort_by(|a, b| b.updated_ms.total_cmp(&a.updated_ms));
             } else if group == Group::Automated {
                 members.sort_by(|a, b| group_of(a).cmp(&group_of(b)).then(b.updated_ms.total_cmp(&a.updated_ms)));
@@ -177,7 +177,7 @@ mod tests {
             task("c", "New ready", AgentStatus::Ready, 3.),
             task("d", "Gone", AgentStatus::Archived, 4.),
         ];
-        let shown: Vec<_> = sections(&tasks, "")
+        let shown: Vec<_> = sections(&tasks, "", false)
             .into_iter()
             .map(|(g, m)| (g, m.iter().map(|t| t.id.as_str()).collect::<Vec<_>>()))
             .collect();
@@ -185,6 +185,13 @@ mod tests {
             shown,
             [(Group::NeedsInput, vec!["b"]), (Group::Ready, vec!["c", "a"]), (Group::Archived, vec!["d"])]
         );
+        let mut tasks = tasks;
+        tasks[0].updated_ms = 9.;
+        let ready = |by_updated| {
+            let sections = sections(&tasks, "", by_updated);
+            sections[1].1.iter().map(|t| t.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!((ready(false), ready(true)), (vec!["c".into(), "a".into()], vec!["a".into(), "c".into()]));
     }
 
     #[test]
@@ -204,7 +211,7 @@ mod tests {
             run("asks", "Triage (#5)", AgentStatus::NeedsInput, 2.),
             task("own", "Mine", AgentStatus::Ready, 1.),
         ];
-        let shown: Vec<_> = sections(&tasks, "")
+        let shown: Vec<_> = sections(&tasks, "", false)
             .into_iter()
             .map(|(g, m)| (g, m.iter().map(|t| t.id.as_str()).collect::<Vec<_>>()))
             .collect();

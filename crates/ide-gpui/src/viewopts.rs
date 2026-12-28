@@ -159,8 +159,8 @@ pub fn own(state: &Entity<EditorState>, on: [bool; 2], window: &mut Window, cx: 
 }
 
 /// Soft wrap and whitespace of the editor, as last applied.
-pub fn shown(state: &Entity<EditorState>, cx: &mut App) -> [bool; 2] {
-    cx.default_global::<Touched>().shown.get(&state.entity_id()).copied().unwrap_or_default()
+pub fn shown(state: &Entity<EditorState>, cx: &App) -> [bool; 2] {
+    cx.try_global::<Touched>().and_then(|t| t.shown.get(&state.entity_id()).copied()).unwrap_or_default()
 }
 
 /// Keeps the View and Git menu check marks in step with the focused editor: soft wrap, whitespace, inline blame,

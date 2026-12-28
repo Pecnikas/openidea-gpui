@@ -151,6 +151,7 @@ impl AgentPanel {
     /// Opens a changed file of the shown task in a diff, its left side as `view` compares it.
     pub fn open_file_diff(&mut self, file: &AgentChange, view: AgentChangesView, cx: &mut Context<Self>) {
         let Some(task) = self.selected.clone() else { return };
+        let of = super::diffcomments::DiffOf::new(task.clone(), file, view);
         let path = file.path.0.clone();
         let base = base_path(file);
         let deleted = file.kind == ChangeKind::Deleted;
@@ -162,7 +163,7 @@ impl AgentPanel {
         });
         self.after(
             call,
-            move |_, sides, cx| cx.emit(AgentPanelEvent::OpenDiff { path, sides, names: side_names(view) }),
+            move |_, sides, cx| cx.emit(AgentPanelEvent::OpenDiff { path, sides, names: side_names(view), of }),
             cx,
         );
     }
