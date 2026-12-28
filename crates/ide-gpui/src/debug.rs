@@ -1111,10 +1111,7 @@ impl Debugger {
         if let Some(stop) = s.stop_run {
             stop(cx);
         }
-        self.ended.push(id);
-        if self.ended.len() > 64 {
-            self.ended.remove(0);
-        }
+        self.forget(id);
         self.finished = Some(Finished { name: s.name, config: s.config, code: s.exit, console: s.console });
         if self.active == Some(id) {
             self.activate(self.sessions.first().map(|s| s.id));
@@ -1123,6 +1120,14 @@ impl Debugger {
         self.breakpoints.update(cx, |b, cx| b.set_live(live, cx));
         if !live && self.backend.effective().debugger.hide_on_termination {
             self.hide_window(cx);
+        }
+    }
+
+    /// What `id` still reports no longer opens a session for it.
+    fn forget(&mut self, id: DebugSessionId) {
+        self.ended.push(id);
+        if self.ended.len() > 64 {
+            self.ended.remove(0);
         }
     }
 
@@ -3210,7 +3215,10 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let Ok(live) = task.await else { return };
             this.update(cx, |this, cx| {
-                this.sessions.retain(|s| live.iter().any(|l| l.id == s.id));
+                let (kept, gone) =
+                    std::mem::take(&mut this.sessions).into_iter().partition(|s| live.iter().any(|l| l.id == s.id));
+                this.sessions = kept;
+                gone.iter().for_each(|s: &Session| this.forget(s.id));
                 if this.active.is_none_or(|a| !this.sessions.iter().any(|s| s.id == a)) {
                     this.active = this.sessions.first().map(|s| s.id);
                 }

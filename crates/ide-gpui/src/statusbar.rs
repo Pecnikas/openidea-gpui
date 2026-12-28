@@ -270,6 +270,7 @@ struct Task {
     fraction: Option<f32>,
     done: bool,
     cancellable: bool,
+    cancelling: bool,
     shown: bool,
     /// The id a plugin's task has with the plugin host.
     plugin: Option<String>,
@@ -361,6 +362,7 @@ impl StatusBar {
                         fraction: *fraction,
                         done: *done,
                         cancellable: *cancellable,
+                        cancelling: false,
                         shown: false,
                         plugin: None,
                     },
@@ -577,7 +579,7 @@ impl StatusBar {
         let id = task.id;
         let done = task.done;
         match self.tasks.iter_mut().find(|t| t.id == id) {
-            Some(t) => *t = Task { shown: t.shown, ..task },
+            Some(t) => *t = Task { shown: t.shown, cancelling: t.cancelling, ..task },
             None if !done => {
                 self.tasks.push(task);
                 cx.spawn(async move |this, cx| {
@@ -618,13 +620,16 @@ impl StatusBar {
         self.plugins.list()
     }
 
-    pub fn cancel_first_task(&self) {
-        if let Some(task) = self.tasks.first() {
-            self.cancel_task(task.id);
+    pub fn cancel_first_task(&mut self) {
+        if let Some(id) = self.tasks.first().map(|t| t.id) {
+            self.cancel_task(id);
         }
     }
 
-    fn cancel_task(&self, id: TaskId) {
+    fn cancel_task(&mut self, id: TaskId) {
+        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
+            task.cancelling = true;
+        }
         match self.tasks.iter().find(|t| t.id == id).and_then(|t| t.plugin.as_ref()) {
             Some(task) => {
                 if let Some(host) = self.backend.plugins() {
@@ -652,6 +657,7 @@ impl StatusBar {
                 fraction: None,
                 done: false,
                 cancellable: *cancellable,
+                cancelling: false,
                 shown: false,
                 plugin: Some(task_id.clone()),
             },
@@ -883,8 +889,11 @@ impl StatusBar {
                 let running: Vec<_> = self.tasks.iter().filter(|t| t.shown && !t.done).collect();
                 let current = running.last().copied().or(self.tasks.iter().rfind(|t| t.shown))?;
                 let more = running.len().saturating_sub(1);
-                let title =
-                    if self.index_pause(current, None) == Some(true) { "Indexing paused" } else { &current.title };
+                let title = match self.index_pause(current, None) {
+                    Some(true) => "Indexing paused",
+                    _ if current.cancelling => "Cancelling\u{2026}",
+                    _ => &current.title,
+                };
                 Some(if more > 0 { format!("{title} +{more}") } else { title.to_string() })
             }
             Item::Caret => v.map(|v| {
@@ -1528,8 +1537,9 @@ impl StatusBar {
                             .gap(px(2.))
                             .child(div().child(crate::locale::text(&t.title)))
                             .children(
-                                t.message
-                                    .clone()
+                                t.cancelling
+                                    .then(|| crate::locale::text("Cancelling\u{2026}"))
+                                    .or_else(|| t.message.clone().map(Into::into))
                                     .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
@@ -1556,15 +1566,24 @@ impl StatusBar {
                                                 }
                                             }))
                                     }))
-                                    .when(t.cancellable && !t.done, |d| {
+                                    .when(t.cancellable && !t.cancelling && !t.done, |d| {
                                         d.child(
                                             div()
                                                 .id(SharedString::from(format!("task-cancel-{id:?}")))
                                                 .debug_selector(move || format!("task-cancel-{id:?}"))
+                                                .size(metrics::ICON_STRIPE)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(metrics::TAB_RADIUS)
+                                                .hover(|d| d.bg(p.hover))
                                                 .cursor_pointer()
                                                 .child(icons::icon("stop", px(14.), cx))
                                                 .tooltip(theme::tooltip("Cancel"))
-                                                .on_click(cx.listener(move |this, _, _, _| this.cancel_task(id))),
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cancel_task(id);
+                                                    cx.notify();
+                                                })),
                                         )
                                     }),
                             )
@@ -1685,7 +1704,7 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .h(px(4.))
         .flex_none()
         .rounded(px(2.))
-        .bg(p.border)
+        .bg(p.border_strong)
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 

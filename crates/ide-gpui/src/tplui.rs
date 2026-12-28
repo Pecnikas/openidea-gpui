@@ -29,7 +29,7 @@ pub fn view(popup: &Surround, me: &Entity<DocView>, cx: &App) -> AnyElement {
                 Some((m, _)) => format!("{m}  {}", e.label),
                 None => format!("   {}", e.label),
             };
-            let row = Row::item(i, label);
+            let row = Row::item(i, label).led();
             if e.description.is_empty() { row } else { row.hint(&e.description) }
         })
         .collect();

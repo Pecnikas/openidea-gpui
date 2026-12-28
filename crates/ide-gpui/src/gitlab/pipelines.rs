@@ -5,6 +5,7 @@
 use super::{GitLab, ago, duration, status_icon, status_label};
 use crate::prompt::{Choice, Overlay, Prompt};
 use crate::theme::{self, metrics};
+use crate::workspace::ToolId;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Selectable as _;
 use gpui_kit::component::Sizable as _;
@@ -750,15 +751,7 @@ impl Render for PipelinesPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         if self.gitlab.read(cx).link.is_none() {
-            return div()
-                .track_focus(&self.focus)
-                .size_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(p.fg_muted)
-                .child("No GitLab account serves this project's remotes.")
-                .into_any_element();
+            return super::no_account(ToolId::Pipelines, &self.gitlab, &self.focus, cx);
         }
         let rows: Vec<AnyElement> =
             self.pipelines.clone().iter().enumerate().map(|(i, pl)| self.pipeline_row(i, pl, cx)).collect();

@@ -219,8 +219,8 @@ fn the_chosen_accessors_go_into_the_impl_generate_was_invoked_in(cx: &mut TestAp
     assert!(second.starts_with("\n    fn tags(&self) -> &") && !after.contains("fn title"), "{after}");
     assert!(after.contains("impl Book {\n    fn pages(&self) -> u32 {\n        self.pages\n    }\n}\n"), "{after}");
 
-    list_at(&mut rig, &view, 12, 0, "generate", "Generate `new`");
-    pick(&mut rig, &view, "Generate `new`");
+    list_at(&mut rig, &view, 12, 0, "generate", "Generate new");
+    pick(&mut rig, &view, "Generate new");
     rig.until_clocked("the constructor", |cx| text(cx).contains("fn new("));
     let after = text(&rig.cx);
     let second = after.rsplit("impl Book {").next().unwrap();

@@ -611,7 +611,7 @@ impl Render for PropertiesDialog {
                     .overflow_y_scroll()
                     .rounded(metrics::control_radius())
                     .border_1()
-                    .border_color(p.border)
+                    .border_color(p.border_popup)
                     .when(rows.is_empty() && !self.loading, |d| {
                         d.child(div().p_2().text_color(p.fg_muted).child(locale::text("No properties")))
                     })

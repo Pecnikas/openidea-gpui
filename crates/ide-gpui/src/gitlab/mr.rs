@@ -6,6 +6,7 @@ use super::review::{Changed, Review};
 use super::{GitLab, ago, status_icon, status_label};
 use crate::git::Git;
 use crate::theme::{self, metrics};
+use crate::workspace::ToolId;
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::IndexPath;
 use gpui_kit::component::Selectable as _;
@@ -846,33 +847,8 @@ impl Focusable for MrPanel {
 impl Render for MrPanel {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
-        let g = self.gitlab.read(cx);
-        if g.link.is_none() {
-            let text = if !g.loaded {
-                "Loading\u{2026}"
-            } else if g.list.accounts.is_empty() {
-                "Add a GitLab account to see the merge requests of this project."
-            } else {
-                "No GitLab account serves this project's remotes."
-            };
-            return div()
-                .debug_selector(|| "gitlab-mr-empty".to_owned())
-                .track_focus(&self.focus)
-                .size_full()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(8.))
-                .text_color(p.fg_muted)
-                .child(text)
-                .child(
-                    Button::new("gitlab-mr-accounts")
-                        .small()
-                        .label("GitLab Accounts\u{2026}")
-                        .on_click(|_, window, cx| window.dispatch_action(Box::new(super::ShowAccounts), cx)),
-                )
-                .into_any_element();
+        if self.gitlab.read(cx).link.is_none() {
+            return super::no_account(ToolId::MergeRequests, &self.gitlab, &self.focus, cx);
         }
         div()
             .track_focus(&self.focus)

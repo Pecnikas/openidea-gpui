@@ -701,6 +701,10 @@ fn a_launch_the_adapter_rejects_returns_to_not_started_with_the_full_reason(cx: 
     (bad.kind, bad.command) = ("shell".into(), "./notexec".into());
     select(&mut rig, bad);
     let dbg = debugger(&mut rig);
+    // One the host knows nothing of, as a session is once its start has failed.
+    let file = rig.project().join("notexec");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_at(file, 0, cx)));
+    let gone = dbg.read_with(&rig.cx, |d, _| d.sessions()[0].0);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     let d = dbg.clone();
     rig.until("the failure", |cx| d.read_with(cx, |d, _| d.message().is_some()));
@@ -708,6 +712,9 @@ fn a_launch_the_adapter_rejects_returns_to_not_started_with_the_full_reason(cx: 
     rig.until("no session left", |cx| d.read_with(cx, |d, _| d.sessions().is_empty() && !d.is_live()));
     let message = dbg.read_with(&rig.cx, |d, _| d.message().unwrap().to_owned());
     assert!(message.starts_with("Cannot debug: ") && message.len() > 20, "{message}");
+    let output = ide_core::event::DebugEvent::Output { category: "stderr".into(), output: "late\n".into() };
+    dbg.update(&mut rig.cx, |d, cx| d.deliver(gone, &output, cx));
+    assert!(dbg.read_with(&rig.cx, |d, _| !d.is_live()), "its last output does not bring the session back");
 }
 
 #[gpui_kit::test]

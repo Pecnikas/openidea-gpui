@@ -2046,6 +2046,7 @@ impl SearchPanel {
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap_1()
                     .child(
                         Checkbox::new("search-mask-on")
