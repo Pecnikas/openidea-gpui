@@ -190,6 +190,7 @@ pub mod mcp;
 pub mod mdcommands;
 pub mod mdexport;
 pub mod mdlink;
+pub mod mdproblems;
 pub mod mdstyle;
 pub mod memberchooser;
 pub mod memory;

@@ -113,6 +113,34 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Warning),
     ),
     builtin(
+        "builtin:markdown-outdated-toc",
+        crate::mdproblems::OUTDATED_TOC,
+        "Outdated table of contents",
+        "Markdown",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:markdown-header-space",
+        crate::mdproblems::HEADER_SPACE,
+        "Missing space after header marker",
+        "Markdown",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:markdown-unused-link-definition",
+        crate::mdproblems::UNUSED_DEFINITION,
+        "Unused link definition",
+        "Markdown",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:markdown-duplicate-link-definition",
+        crate::mdproblems::DUPLICATE_DEFINITION,
+        "Duplicate link definition",
+        "Markdown",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:maven-duplicate-dependencies",
         crate::pomdup::PRODUCER,
         "Duplicate dependencies",
@@ -135,6 +163,15 @@ fn by_producer(producer: &str) -> Option<&'static Builtin> {
 /// Inspection id of everything `producer` reports.
 pub fn producer_id(producer: &str) -> String {
     by_producer(producer).map_or_else(|| format!("lsp:{producer}"), |b| b.id.to_owned())
+}
+
+/// Whether the project's profile keeps what `producer` reports.
+pub fn is_on_in(backend: &crate::backend::Backend, producer: &str) -> bool {
+    let profile = match backend.host.project(&backend.window) {
+        Ok(project) => project.settings.read_effective(profile_of),
+        Err(_) => backend.host.global_settings.read_effective(profile_of),
+    };
+    is_on(&profile, producer)
 }
 
 /// Whether inspection `id` is on when the profile does not say.

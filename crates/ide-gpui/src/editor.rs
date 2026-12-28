@@ -265,6 +265,7 @@ pub struct DocView {
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
+    pub mdproblems: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -610,6 +611,15 @@ impl DocView {
                 state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
             }
         }
+        if info.language.as_str() == "markdown" {
+            for producer in crate::mdproblems::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+            if !info.read_only {
+                let fixes = crate::mdproblems::Fixes { backend: backend.clone() };
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+            }
+        }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
@@ -789,6 +799,7 @@ impl DocView {
             httpjson: None,
             workflow_needs: None,
             editorconfig: None,
+            mdproblems: None,
             pomdup: Default::default(),
             cucumber: Default::default(),
             snippet: None,
@@ -882,6 +893,7 @@ impl DocView {
         crate::httpjson::schedule(&mut this, true, cx);
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
+        crate::mdproblems::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -2757,6 +2769,7 @@ impl DocView {
         crate::httpjson::schedule(self, false, cx);
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
+        crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         let mut last = None;

@@ -293,7 +293,66 @@ pub(super) fn heading_to_omit(text: &str, root: Node, caret: usize) -> Option<us
 
 type Edits = Vec<(Range<usize>, String)>;
 
+/// A table of contents that does not list the headings as they are now.
+pub struct OutdatedToc {
+    /// Its first comment.
+    pub marker: Range<usize>,
+    /// From that comment to the end of the last one.
+    pub all: Range<usize>,
+    pub edit: (Range<usize>, String),
+}
+
+/// The entries of a list with their depth, however a formatter indents, marks, spaces or wraps them.
+fn entries(list: &str) -> Vec<(usize, String)> {
+    let mut entries: Vec<(usize, String)> = Vec::new();
+    // The indentation of the entries the current one is nested in.
+    let mut parents: Vec<usize> = Vec::new();
+    for line in list.lines() {
+        let text = line.trim();
+        if !is_item(line) {
+            if let Some((_, entry)) = entries.last_mut().filter(|_| !text.is_empty()) {
+                entry.push(' ');
+                entry.push_str(text);
+            }
+            continue;
+        }
+        let blanks = &line[..line.len() - line.trim_start().len()];
+        let indent: usize = blanks.chars().map(|c| if c == '\t' { 4 } else { 1 }).sum();
+        while parents.last().is_some_and(|p| *p >= indent) {
+            parents.pop();
+        }
+        parents.push(indent);
+        let entry = text.split_once(char::is_whitespace).map_or("", |(_, rest)| rest.trim_start());
+        entries.push((parents.len(), entry.to_owned()));
+    }
+    entries
+}
+
 impl Syntax {
+    /// The tables of contents of a Markdown `text` whose entries differ from its headings.
+    pub fn markdown_outdated_toc(&self, text: &str) -> Vec<OutdatedToc> {
+        let is_marker = |line: &str| line.trim_end() == MARKER;
+        if !text.lines().any(is_marker) {
+            return Vec::new();
+        }
+        let Some((edits, _)) = self.markdown_toc(text, 0) else { return Vec::new() };
+        // A comment without its pair is no table yet.
+        let outdated = |(range, items): &(Range<usize>, String)| {
+            !items.starts_with(MARKER) && entries(&text[range.clone()]) != entries(items)
+        };
+        let table = |(range, items): (Range<usize>, String)| {
+            let mut end = range.start;
+            let marker = text[..range.start].rsplit('\n').find_map(|line| {
+                let start = end - line.len();
+                end = start.saturating_sub(1);
+                is_marker(line).then(|| start..start + line.trim_end().len())
+            })?;
+            let last = text[range.end..].find('\n').map_or(text.len(), |i| range.end + i);
+            Some(OutdatedToc { all: marker.start..last, marker, edit: (range, items) })
+        };
+        edits.into_iter().filter(outdated).filter_map(table).collect()
+    }
+
     /// The line of the heading a link's `#anchor` names in a Markdown `text`: the one with that anchor on GitHub, else
     /// one with that [`plain_anchor`].
     pub fn markdown_anchor_line(&self, text: &str, anchor_of_link: &str, mdx: bool) -> Option<usize> {
