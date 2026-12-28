@@ -729,6 +729,11 @@ impl Breakpoints {
     }
 
     /// Whether [`Self::text_is`] has anything to do for `path`.
+    /// The files of breakpoints whose lines are gone.
+    pub fn lost_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.lost.iter().map(|b| b.path.clone())
+    }
+
     pub fn has_lost(&self, path: &Path, len: usize) -> bool {
         self.lost.iter().any(|l| l.path == path && l.len == len)
     }

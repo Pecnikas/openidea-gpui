@@ -510,6 +510,7 @@ pub struct Workspace {
     bookmark_check: Option<Task<()>>,
     bookmarks_popup: Option<Point<Pixels>>,
     bookmarks: Entity<crate::bookmarks::Bookmarks>,
+    marked_files: Entity<crate::markedfiles::MarkedFiles>,
     /// Tools whose stripe button stays; the others are under More Tool Windows until opened.
     pinned: std::collections::HashSet<ToolId>,
     plugin_tools: Vec<ToolId>,
@@ -624,6 +625,10 @@ impl Workspace {
         let tool_prompts =
             cx.new(|cx| crate::toolprompt::ToolPrompts::new(backend.clone(), overlay.clone(), &intel, cx));
         let editors = cx.new(|cx| EditorArea::new(overlay.clone(), services, cx));
+        let marked_files = cx.new(|cx| {
+            let marks = (bookmarks.clone(), breakpoints.clone());
+            crate::markedfiles::MarkedFiles::new(backend.clone(), editors.clone(), marks.0, marks.1, cx)
+        });
         let tree = cx.new(|cx| Tree::new(overlay.clone(), editors.clone(), backend.clone(), window, cx));
         tree.update(cx, |t, _| t.set_bookmarks(bookmarks.clone()));
         let welcome = cx.new(|cx| Welcome::new(backend.clone(), cx));
@@ -1465,6 +1470,7 @@ impl Workspace {
             bookmark_check: None,
             bookmarks_popup: None,
             bookmarks: bookmarks.clone(),
+            marked_files,
             pinned: ToolId::PINNED.into_iter().collect(),
             plugin_tools: Vec::new(),
             review_ids: HashMap::new(),
@@ -1606,6 +1612,10 @@ impl Workspace {
 
     pub fn breakpoints(&self) -> &Entity<Breakpoints> {
         &self.breakpoints
+    }
+
+    pub fn marked_files(&self) -> &Entity<crate::markedfiles::MarkedFiles> {
+        &self.marked_files
     }
 
     pub fn tree(&self) -> &Entity<Tree> {
