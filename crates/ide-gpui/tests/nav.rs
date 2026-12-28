@@ -534,3 +534,30 @@ fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes("cmd-w");
     rig.until("the tab closed", |cx| tabs(cx) == 0);
 }
+
+/// The host confirms an edit after a while: a caret that moved on meanwhile must not take the edit with it.
+#[gpui_kit::test]
+fn an_edit_is_remembered_where_it_was_made(cx: &mut TestAppContext) {
+    let lines = "word\n".repeat(60);
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "a.fk");
+    let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(50..50, cx);
+    });
+    rig.cx.run_until_parked();
+    // The caret leaves before anything else runs, so the answer cannot be there yet.
+    state.update_in(&mut rig.cx, |s, window, cx| s.insert("x", window, cx));
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(201..201, cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().clone());
+    rig.until("the host's answer", |cx| {
+        view.read_with(cx, |v, cx| v.sync_state(v.state.read(cx).text().len()) == Some(true))
+    });
+    rig.cx.run_until_parked();
+    let key = if cfg!(target_os = "macos") { "cmd-shift-backspace" } else { "ctrl-shift-backspace" };
+    rig.cx.simulate_keystrokes(key);
+    rig.cx.run_until_parked();
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.cursor_position().line), 10);
+}
