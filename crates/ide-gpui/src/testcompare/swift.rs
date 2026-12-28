@@ -10,7 +10,8 @@ use std::sync::LazyLock;
 static XCT_EQUAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^XCTAssertEqual(?:WithAccuracy)? failed: \(""#).unwrap());
 /// Ends the second value, with the accuracy; the test's own message follows (on Linux, its dash without one, too).
-static XCT_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?m)"\)(?: \+/- \("[^"\n]*"\))?(?: - |$)"#).unwrap());
+static XCT_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?m)"\)(?: \+/- \("[^"\n]*"\))?(?: -(?: |$)|$)"#).unwrap());
 
 /// Whether `line` starts the message of a failed `XCTAssertEqual`.
 pub(crate) fn is_equality(line: &str) -> bool {
@@ -89,6 +90,7 @@ mod tests {
     fn xctest_messages_give_their_values() {
         for (message, left, right) in [
             (r#"XCTAssertEqual failed: ("1") is not equal to ("2") - "#, "1", "2"),
+            (r#"XCTAssertEqual failed: ("1") is not equal to ("2") -"#, "1", "2"),
             (r#"XCTAssertEqual failed: ("f("x")") is not equal to ("") - my message"#, r#"f("x")"#, ""),
             (r#"XCTAssertEqual failed: ("Optional(1)") is not equal to ("nil")"#, "Optional(1)", "nil"),
             (r#"XCTAssertEqual failed: ("1.0") is not equal to ("2.0") +/- ("0.1") - "#, "1.0", "2.0"),

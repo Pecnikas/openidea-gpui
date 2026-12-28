@@ -723,7 +723,7 @@ mod tests {
         assert!(menu_up_to_date(cache, root, &model, None, &cancel));
         assert!(builds_outside(root, &model, None));
         let step = |p: &maven::MavenProject, _: &[String]| {
-            BuildStep::new(&p.command, &["-B"], &subdir(root, &p.dir), Format::Maven)
+            Ok(BuildStep::new(&p.command, &["-B"], &subdir(root, &p.dir), Format::Maven))
         };
         let mut narrowing = super::super::Narrowing { cache, unchanged: Default::default() };
         let maven = model.maven.as_ref().unwrap();

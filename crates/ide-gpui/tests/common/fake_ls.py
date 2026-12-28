@@ -302,6 +302,8 @@ def handle(req):
             time.sleep(0.02)
         if before.endswith("findByTitleAnd"):
             reply(req, {"isIncomplete": False, "items": [{"label": "findByTitleAndServer", "kind": 2}]})
+        elif before.endswith("Ord"):
+            reply(req, {"isIncomplete": False, "items": [{"label": "Ordinary", "kind": 6}]})
         elif before.endswith("s"):
             reply(req, {"isIncomplete": False, "items": [
                 {"label": "snip", "kind": 15, "insertTextFormat": 2, "sortText": "1",

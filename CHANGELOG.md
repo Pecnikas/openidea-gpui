@@ -21,7 +21,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - fish is a built-in language. CUDA files open as C++, `.t` files as Perl.
 - Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
 - Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
-- Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name.
+- Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name. Creating an environment can be cancelled, stub-only packages can be installed, and External Libraries refreshes after a package is installed.
 - Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
@@ -40,6 +40,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - CSV and TSV files over 512 MB open read-only, page by page.
 - Emmet, on by default: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP. Tab after a plain word in HTML text now makes a tag; Settings › Editor › General › Emmet changes the key or turns it off.
 - Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion.
+- Asking for completion a second time lists the names of a Python project with their imports. Notebook cells pair brackets and quotes.
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
 - The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
@@ -59,8 +60,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Git Log filters by several branches. A single change can be committed from the gutter. Worktrees have a context menu, and Stash can group files by folder.
 - Diff: Find in the left side, and one menu for whitespace, highlighting, soft wrap and scrolling.
 - GitHub Issues: more filters and sorting. Subversion: incoming changes, working copies and a repository browser.
-- Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merging a pull request starts from the message GitHub proposes.
-- The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch and convert the working copy to a newer format.
+- Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merge and Squash and Merge on a pull request ask for the message first, starting from the one GitHub proposes.
+- The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch, convert the working copy to a newer format, and commit many files faster. Annotations of a shallow clone say so and offer the full history.
 
 ### Run, debug and test
 
@@ -69,7 +70,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Coverage for Deno, Java, Spring and Go programs, an HTML report, and aggregated JaCoCo reports.
 - Run Spock and ScalaTest tests from the gutter. Show Diff for XCTest and Swift Testing failures, several test reports imported at once, Maven run configurations imported from JetBrains IDEs, and Cargo test templates used by gutter runs.
 - Move a breakpoint by dragging it, keep using the IDE beside Evaluate Expression, inline values in Rust format strings, and deadlocks between static initializers in a thread dump. Attach to Tuanjie editors.
-- Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish.
+- Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish, with Shell integration on in Settings › Tools › Terminal (it is off by default).
 - JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
 
 ### Remote development
@@ -107,7 +108,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ### Fixed
 
-- The completion list opens when a plugin finishes loading while you type.
+- The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.
 - Autosave stays off after Keep My Version until you save the file yourself.
@@ -125,9 +126,15 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
 - A failed reinstall of a tool keeps the version that was installed.
 - QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709.
-- Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries.
+- Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries. So do modules that only repackage their dependencies with the shade plugin.
 - The Java and Python language servers say when they run out of memory; the Java one restarts.
 - Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
+- Run configurations reload after an edit of `run.local.toml`, every CMake build preset can be selected, and bracketed pnpm workspace lists are read. Surefire failures no longer land in the test before them.
+- Debugging C++ with CodeLLDB waits for the program to load, and Kotlin falls back to kotlin-debug-adapter.
+- Remote development sends small replies ahead of large ones.
+- Passwords are no longer offered for another host. A commit message stays with its project when you open another one, and Refresh saves unsaved edits first.
+- A damaged `run.toml` is no longer overwritten when run configurations are saved.
+- Plugins from Git URLs ask before they are installed.
 - Partial staging and patches work with unusual file names and folder prefixes.
 - A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
 - Menus and tooltips name keys and the file manager as Linux and Windows do.

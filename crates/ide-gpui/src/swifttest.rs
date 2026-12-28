@@ -1151,7 +1151,9 @@ helloTest Case '-[M.XC testC]' passed (0.002 seconds)."#;
             _ => None,
         });
         let output = output.collect();
-        (results(all).state_of(&path(&["M", "S", "a()"])), output)
+        let results = results(all);
+        let node = results.find(&path(&["M", "S", "a()"])).and_then(|i| results.get(i));
+        (node.and_then(|n| n.own), output)
     }
 
     /// `record` with `text` inside, at every place it can be cut from `from` on.

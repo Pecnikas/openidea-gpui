@@ -162,6 +162,8 @@ impl LineDecorationProvider for Lines {
 struct Marks {
     words: RangeDecorationCollection,
     ruler: OverviewRulerDecorationCollection,
+    /// The colour `words` has now.
+    word: Hsla,
 }
 
 /// Review in one editor.
@@ -186,6 +188,10 @@ impl Review {
 
     pub fn revision(&self) -> u32 {
         self.revision
+    }
+
+    pub fn word_colour(&self) -> Option<Hsla> {
+        self.marks.as_ref().map(|m| m.word)
     }
 
     pub fn count(&self) -> usize {
@@ -278,7 +284,7 @@ fn ask(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         move |host, w, _, ()| async move { ops::agent::agent_review_hunks(&host, &w, path).await },
         |view, answer, cx| match answer {
             // Its line numbers are for the text it was made from: one the editor has yet to take over asks again.
-            Some(answer) if *view.state.read(cx).text() != answer.text => {}
+            Some(answer) if *view.state.read(cx).text() != *answer.text => {}
             answer => show(view, answer, cx),
         },
     ));
@@ -332,11 +338,13 @@ fn marks(view: &mut DocView, cx: &mut Context<DocView>) {
             Marks {
                 words: s.create_range_decorations_collection(Vec::new(), cx),
                 ruler: s.create_overview_ruler_decorations_collection(Vec::new(), cx),
+                word: Hsla::default(),
             }
         }));
     }
-    let Some(marks) = &view.review.marks else { return };
+    let Some(marks) = &mut view.review.marks else { return };
     let (word, accent) = (paint::added_word(cx), crate::theme::palette(cx).accent);
+    marks.word = word;
     let shown = shown.borrow();
     let words = shown.edits.iter().filter(|e| !e.hunk.old_text.is_empty()).flat_map(|e| {
         let words = crate::difftab::changed_words(&e.hunk.old_text, &e.new_text).1;
@@ -351,6 +359,13 @@ fn marks(view: &mut DocView, cx: &mut Context<DocView>) {
     let ruler = ruler.collect();
     marks.words.set(words, cx);
     marks.ruler.set(ruler, cx);
+}
+
+/// The theme changed.
+pub fn recolour(view: &mut DocView, cx: &mut Context<DocView>) {
+    if view.review.marks.is_some() {
+        marks(view, cx);
+    }
 }
 
 fn follow_caret(view: &DocView, cx: &App) {
@@ -584,7 +599,7 @@ pub fn undo(view: &mut DocView, index: Option<usize>, window: &mut Window, cx: &
             };
             let text = view.state.read(cx).text().clone();
             // Edits of another text than the buffer's would replace the wrong lines.
-            let same = answer.path == file.path && answer.text == text;
+            let same = answer.path == file.path && text == *answer.text;
             if same && !answer.exact {
                 let why = "The encoding, BOM or line endings changed, or the earlier text can't be read in full";
                 return warn(view, FAILED, why, cx);

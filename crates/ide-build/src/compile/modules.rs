@@ -103,7 +103,7 @@ pub(super) fn narrowed_maven_steps(
     narrowing: &mut Narrowing,
     root: &Path,
     m: &maven::MavenModel,
-    step: &impl Fn(&maven::MavenProject, &[String]) -> BuildStep,
+    step: &impl Fn(&maven::MavenProject, &[String]) -> IdeResult<BuildStep>,
     cancel: &CancellationToken,
 ) -> IdeResult<Option<Vec<BuildStep>>> {
     let mut steps = Vec::new();
@@ -113,7 +113,7 @@ pub(super) fn narrowed_maven_steps(
     };
     for top in m.projects.iter().filter(|p| !p.aggregated) {
         let Some(record) = load_record(narrowing.cache, &top.reactor_cache_key()) else {
-            steps.push(step(top, &[]));
+            steps.push(step(top, &[])?);
             continue;
         };
         let reactor = reactor_projects(m, top);
@@ -159,13 +159,13 @@ pub(super) fn narrowed_maven_steps(
         let affected = affected_projects(&reactor, &built);
         restamp(root, &lying);
         if affected.len() >= reactor.len() || affected.contains(&top.dir) {
-            steps.push(step(top, &[]));
+            steps.push(step(top, &[])?);
         } else {
             let pl = selection(root, top, &reactor, &affected);
             if pl.is_empty() {
-                steps.push(step(top, &[]));
+                steps.push(step(top, &[])?);
             } else {
-                steps.push(step(top, &["-pl".into(), pl, "-am".into()]));
+                steps.push(step(top, &["-pl".into(), pl, "-am".into()])?);
             }
         }
     }
@@ -269,7 +269,7 @@ mod tests {
                 let mut s = BuildStep::new(&p.command, &["-B"], &subdir(root, &p.dir), Format::Maven);
                 s.args.extend(extra.iter().cloned());
                 s.args.push("test-compile".into());
-                s
+                Ok(s)
             },
             &CancellationToken::new(),
         )

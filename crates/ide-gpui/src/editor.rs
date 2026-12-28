@@ -235,6 +235,8 @@ pub struct DocView {
     pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
     pub(crate) edits: u64,
+    /// Where the caret was after the edits made here that the history has not taken yet, one per line.
+    edited_at: Vec<Pos>,
     /// `edits` at the last save: a `go.mod` saved with edits since then may need `go mod tidy`.
     edits_at_save: u64,
     /// A `go.mod` was edited and saved since the last `go mod tidy`: its banner offers to run it.
@@ -791,6 +793,7 @@ impl DocView {
                 Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
+                crate::agent::review::hunks::recolour(this, cx);
             }),
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
             crate::plugins::decorations::observe_notices(cx),
@@ -854,6 +857,7 @@ impl DocView {
             bundle,
             unlinked,
             edits: 0,
+            edited_at: Vec::new(),
             edits_at_save: 0,
             tidy_due: false,
             save_steps: None,
@@ -2991,6 +2995,13 @@ impl DocView {
         }
     }
 
+    /// The line as Recent Locations lists it.
+    fn line_excerpt(&self, line: u32, cx: &App) -> String {
+        let text = self.state.read(cx).text();
+        let (from, to) = (text.line_start_offset(line as usize), text.line_end_offset(line as usize));
+        text.slice(from..to).to_string().trim().chars().take(300).collect()
+    }
+
     fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.mirrored == 0 {
             crate::recorder::edits(self, event, window, cx);
@@ -3203,6 +3214,12 @@ impl DocView {
             self.show_plugin_messages(cx);
         }
         self.recovery_touch(cx);
+        if typed_here {
+            let state = self.state.read(cx);
+            let pos = lsp::pos_at(state.text(), state.cursor());
+            self.edited_at.retain(|p| p.line != pos.line);
+            self.edited_at.push(pos);
+        }
         if typed_here && !std::mem::take(&mut self.idle_skip) {
             self.schedule_idle_save(cx);
         }
@@ -5932,8 +5949,6 @@ pub struct EditorArea {
     recovered: HashMap<PathBuf, Found>,
     nav: History,
     visits: Visits,
-    /// The last version of each open document that Recent Locations saw: a change is an edit.
-    seen_versions: HashMap<PathBuf, u32>,
     /// The file Back or Forward is opening: the history waits until it is shown.
     nav_target: Option<PathBuf>,
     edit_places: Edits,
@@ -6045,7 +6060,6 @@ impl EditorArea {
             recovered: HashMap::new(),
             nav: History::default(),
             visits: Visits::default(),
-            seen_versions: HashMap::new(),
             nav_target: None,
             edit_places: Edits::default(),
             edit_target: None,
@@ -6665,26 +6679,40 @@ impl EditorArea {
         }
     }
 
+    /// Records the edits made in any view where they were made: the host confirms them later, when the caret may be
+    /// somewhere else.
+    fn take_edits(&mut self, cx: &mut Context<Self>) {
+        for view in self.views().into_iter().chain(self.diff_views()) {
+            if view.read(cx).edited_at.is_empty() {
+                continue;
+            }
+            let edits = view.update(cx, |v, cx| {
+                let edited = std::mem::take(&mut v.edited_at);
+                edited.into_iter().map(|pos| (pos, v.line_excerpt(pos.line, cx))).collect::<Vec<_>>()
+            });
+            let path = view.read(cx).path.clone();
+            for (pos, text) in edits {
+                let place = Place { path: path.clone(), line: pos.line, col: pos.col };
+                self.edit_places.record(place.clone());
+                self.visits.record(Visit { place, text, changed: true, at: std::time::SystemTime::now() });
+            }
+        }
+    }
+
     /// Keeps the history at the caret of the active tab; a jump the tab made (go to declaration, a usage, a line)
     /// or a switch of file leaves the place it came from behind.
     fn nav_tick(&mut self, cx: &mut Context<Self>) {
+        self.take_edits(cx);
         let Some(view) = self.active().cloned() else { return };
-        let (place, jumped, text, version) = view.update(cx, |v, cx| {
+        let (place, jumped, text) = view.update(cx, |v, cx| {
             let state = v.state.read(cx);
             let pos = lsp::pos_at(state.text(), state.cursor());
-            let (from, to) =
-                (state.text().line_start_offset(pos.line as usize), state.text().line_end_offset(pos.line as usize));
-            let text: String = state.text().slice(from..to).to_string().trim().chars().take(300).collect();
             let place = Place { path: v.path.clone(), line: pos.line, col: pos.col };
-            (place, std::mem::take(&mut v.jumped), text, v.sync_version())
+            (place, std::mem::take(&mut v.jumped), v.line_excerpt(pos.line, cx))
         });
-        let changed = self.seen_versions.insert(place.path.clone(), version).is_some_and(|old| old != version);
         let latest = self.visits.list().first();
-        if changed || latest.is_none_or(|l| l.place != place || l.text != text) {
-            self.visits.record(Visit { place: place.clone(), text, changed, at: std::time::SystemTime::now() });
-        }
-        if changed {
-            self.edit_places.record(place.clone());
+        if latest.is_none_or(|l| l.place != place || l.text != text) {
+            self.visits.record(Visit { place: place.clone(), text, changed: false, at: std::time::SystemTime::now() });
         }
         if self.edit_target.as_ref() == Some(&place.path) {
             self.edit_target = None;
