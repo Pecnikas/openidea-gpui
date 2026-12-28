@@ -174,6 +174,7 @@ fn capability_lines(cap: &AgentPluginCapabilities) -> Vec<String> {
     let mut lines: Vec<String> = cap.stdio_commands.iter().map(|c| format!("MCP: {c}")).collect();
     lines.extend(cap.lsp_commands.iter().map(|c| format!("LSP: {c}")));
     lines.extend(cap.monitor_commands.iter().map(|c| format!("Monitor: {c}")));
+    lines.extend(cap.extensions.iter().map(|e| format!("Extension: {e}")));
     lines.extend(cap.hook_files.iter().map(|h| format!("Hook: {h}")));
     lines
 }
@@ -306,7 +307,7 @@ impl AgentPanel {
         let prompt = Prompt {
             title: crate::locale::message("Approve Plugin Capabilities \u{2014} {name}", "name", &plugin.display_name),
             body: crate::locale::message(
-                "This agent plugin declares local MCP processes, language servers, background monitors or \
+                "This agent plugin declares local MCP processes, language servers, background monitors, extensions or \
                  lifecycle hooks that execute commands when active. Review its capabilities before enabling:\n\n{capabilities}",
                 "capabilities",
                 &capability_lines(&plugin.capabilities).join("\n"),
@@ -1501,7 +1502,8 @@ impl AgentPanel {
             out.push(
                 checkbox(
                     "agent-plugins-install-approve",
-                    "Approve bundled MCP server, language server, monitor and lifecycle hook execution".into(),
+                    "Approve bundled MCP server, language server, monitor, extension and lifecycle hook execution"
+                        .into(),
                     form.approve,
                     |f| f.approve = !f.approve,
                 )
@@ -1572,6 +1574,7 @@ mod tests {
             stdio_commands: vec!["db: npx db-mcp".into()],
             lsp_commands: vec!["go: gopls serve".into()],
             monitor_commands: vec!["status: tail -F app.log".into()],
+            extensions: vec!["extensions/demo".into()],
             hook_files: vec!["hooks/hooks.json".into()],
             ..Default::default()
         };
@@ -1581,6 +1584,7 @@ mod tests {
                 "MCP: db: npx db-mcp",
                 "LSP: go: gopls serve",
                 "Monitor: status: tail -F app.log",
+                "Extension: extensions/demo",
                 "Hook: hooks/hooks.json"
             ]
         );

@@ -188,6 +188,7 @@ impl AgentPanel {
             (Some(r), _) if r.deadline_ms.is_some() => "Waiting for network connection\u{2026}".to_owned(),
             (Some(r), _) => retry_text(r, now),
             (None, AgentStatus::Starting) => "Starting the agent\u{2026}".to_owned(),
+            (None, _) if task.turn_ended => "Running a subagent\u{2026}".to_owned(),
             (None, _) => "Working\u{2026}".to_owned(),
         };
         let since = entries.iter().rev().find_map(|e| match e {

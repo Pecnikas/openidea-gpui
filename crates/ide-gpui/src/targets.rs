@@ -2227,6 +2227,52 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
 }
 
+/// A run point of a file as an MCP client sees it (`contextRun.ts`): its 0-based row and what it starts.
+pub struct RunPoint {
+    pub row: u32,
+    pub name: String,
+    pub config: RunConfig,
+}
+
+/// The run points of `text`, or the one enclosing the 0-based row `at`: the test method or `main` around it, else its
+/// class.
+pub fn run_points(file: &Path, rel: &str, text: &str, at: Option<u32>) -> Vec<RunPoint> {
+    let found = find_at(file, rel, text);
+    let point =
+        |t: &Target| Some(RunPoint { row: t.row, name: t.name.clone(), config: config_in(t, file, rel, Some(text))? });
+    let Some(at) = at else { return found.iter().filter_map(point).collect() };
+    let lines: Vec<&str> = text.lines().collect();
+    // An annotation belongs to the declaration under it.
+    let below = lines.iter().skip(at as usize).take_while(|l| l.trim_start().starts_with('@')).count() as u32;
+    let row = match found.iter().any(|t| t.row == at) {
+        true => at,
+        false => at + below,
+    };
+    let encloses = |t: &&Target| t.row <= row && row <= block_end(&lines, t.row);
+    found.iter().rev().find(encloses).and_then(point).into_iter().collect()
+}
+
+/// The last row of the declaration at `row`: where its braces close, or its expression body ends.
+fn block_end(lines: &[&str], row: u32) -> u32 {
+    let (mut depth, mut opened) = (0i32, false);
+    for (n, line) in lines.iter().enumerate().skip(row as usize) {
+        for c in code_only(line).chars() {
+            match c {
+                '{' => (depth, opened) = (depth + 1, true),
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if opened && depth == 0 {
+                return n as u32;
+            }
+        }
+        if !opened && depth < 0 {
+            return row;
+        }
+    }
+    if opened { lines.len() as u32 } else { row }
+}
+
 /// [`config`] where a Python file's classification, and what a TypeScript script needs to run, read `text` (the open
 /// buffer) instead of the saved file.
 pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) -> Option<RunConfig> {
@@ -4122,6 +4168,20 @@ end
         assert_eq!(vitest.extras.test_runner.as_deref(), Some("vitest"));
         assert_eq!(crate::testtree::framework_of(&vitest), Some(crate::testtree::Framework::Js));
         assert_eq!(crate::testtree::framework_of(&mocha), Some(crate::testtree::Framework::Mocha));
+    }
+
+    #[test]
+    fn the_run_point_at_a_line_is_the_innermost_declaration_around_it() {
+        let text = "package acme;\nimport org.junit.jupiter.api.Test;\nclass CartTest {\n  @Test\n  void adds() {\n    // }\n    go();\n  }\n\n  int helper;\n}\n";
+        let (file, rel) = (Path::new("/p/src/test/java/acme/CartTest.java"), "src/test/java/acme/CartTest.java");
+        let names = |at| run_points(file, rel, text, at).into_iter().map(|p| (p.row, p.name)).collect::<Vec<_>>();
+        let (class, method) = ((2, "CartTest".to_owned()), (4, "CartTest.adds".to_owned()));
+        assert_eq!(names(None), [class.clone(), method.clone()]);
+        for row in [3, 4, 6, 7] {
+            assert_eq!(names(Some(row)), std::slice::from_ref(&method), "row {row}");
+        }
+        assert_eq!(names(Some(9)), [class]);
+        assert_eq!(names(Some(0)), []);
     }
 
     #[test]

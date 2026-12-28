@@ -10,6 +10,7 @@
 mod acp;
 mod async_questions;
 mod attempts;
+mod attribution;
 pub mod automation;
 mod catalogs;
 mod checkpoint_retention;
@@ -180,6 +181,10 @@ const FLUSH_DELAY: Duration = Duration::from_millis(40);
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 /// Updates that arrive this late after `session/load` returns are still replayed history.
 const REPLAY_GRACE: Duration = Duration::from_millis(300);
+/// Below the time a user waits for a conversation to open.
+const HISTORY_LOAD_WAIT: Duration = Duration::from_secs(15);
+/// Reads this soon after a failed load get its error instead of starting the agent again.
+const HISTORY_RETRY_AFTER: Duration = Duration::from_secs(1);
 /// Agents whose recorded sessions can become tasks (import, fork).
 const RECORDED_SESSION_AGENTS: [&str; 4] = ["claude", "codex", "copilot", "jcode"];
 /// Notifications are delivered on their own thread: the last `session/update`s of a turn
@@ -223,6 +228,8 @@ pub(crate) const LIMITS_UPDATE: &str = "openidea_limits";
 /// A native agent's own update: the background tasks its session runs
 /// (see [`TaskState::background_tasks`]).
 pub(crate) const BACKGROUND_TASKS_UPDATE: &str = "openidea_background_tasks";
+/// Marks a background task that keeps its task `Running`: a subagent whose end is always reported.
+pub(crate) const CHILD_SESSION: &str = "childSession";
 /// A turn the agent started on its own (for example, on a background wake) began or ended.
 pub(crate) const SESSION_STATE_UPDATE: &str = "openidea_session_state";
 /// A native agent's diagnostic, including warnings emitted before a session exists.
@@ -423,6 +430,11 @@ struct Shared {
     /// Latest usage-limit windows reported by each provider for the configured account.
     limits: RwLock<HashMap<String, ProviderLimits>>,
     limits_changed_hook: RwLock<Option<LimitsChangedHook>>,
+    history_loads: Arc<HistoryLoads>,
+    /// Bumped as local turns begin and end, to tell whether two overlapped.
+    turn_seq: AtomicU64,
+    /// The files local turns changed, by path.
+    claims: Mutex<HashMap<PathBuf, attribution::Claim>>,
     /// `type: "terminal"` login arguments reported during `initialize`, by provider id.
     terminal_auth_args: RwLock<HashMap<String, Vec<String>>>,
     /// Copilot CLI installs where `--headless` failed and fell back to `--acp`.
@@ -976,21 +988,22 @@ struct BusyGuard(Arc<Task>);
 
 impl Drop for BusyGuard {
     fn drop(&mut self) {
-        let status = {
+        let (status, finished) = {
             let mut s = self.0.state.lock();
             s.busy = false;
             let status = s.task.status;
-            if status == AgentStatus::Running {
-                // A request answered during rollback or checkout can leave the task marked running.
-                s.change_status(AgentStatus::Ready, None);
-            }
-            status
+            // A request answered during rollback or checkout can leave the task marked running.
+            let finished = status == AgentStatus::Running && self.0.rest(&mut s, None);
+            (status, finished)
         };
         if status == AgentStatus::Running {
             self.0.persist();
         }
         if matches!(status, AgentStatus::Running | AgentStatus::NeedsInput) {
             self.0.emit_task();
+        }
+        if finished {
+            self.0.emit_turn_finished();
         }
     }
 }
@@ -1128,6 +1141,8 @@ struct TaskState {
     /// the like), as it sent them: unlike a turn they outlive it, so an idle release
     /// waits for the last one. A (re)started process runs nothing yet.
     background_tasks: Vec<Value>,
+    /// Set while subagents outlive the turn (see [`Task::rest`]): whether their end finishes the task.
+    waits: Option<bool>,
     /// Shell commands the user ran with `!` since the last prompt, as the text block that
     /// goes ahead of the next one.
     shell_context: Vec<String>,
@@ -1136,6 +1151,10 @@ struct TaskState {
     steers_requeued: Vec<String>,
     /// Steered messages whose request the agent has not answered yet: that call settles them.
     steers_unconfirmed: HashSet<String>,
+    /// When its last turn began and ended, in the order of all local turns (`Shared::turn_seq`); 0 for none in this
+    /// run, and no end while it runs.
+    turn_start_seq: u64,
+    turn_end_seq: Option<u64>,
     /// The waiting message the user asked to send now when the agent couldn't take it at once.
     steer_sent_now: Option<String>,
     /// When the live session entered idle with no background tasks running, so live changes
@@ -1174,6 +1193,10 @@ impl TaskState {
         false
     }
 
+    fn has_child_sessions(&self) -> bool {
+        self.background_tasks.iter().any(|task| task[CHILD_SESSION] == true)
+    }
+
     fn settle_stopped_work(&mut self) -> Vec<(Session, usize)> {
         let dirty = self.history.conversation.settle(now_ms());
         self.task.background.clear();
@@ -1200,7 +1223,8 @@ impl TaskState {
 
     fn snapshot(&self) -> AgentTask {
         let mut task = self.task.clone();
-        task.turn_ended = task.status == AgentStatus::NeedsInput && !self.busy;
+        task.turn_ended = !self.busy
+            && (task.status == AgentStatus::NeedsInput || task.status == AgentStatus::Running && self.waits.is_some());
         if let Some(pending) = &self.pending_model
             && let Some(model) = task.config.iter_mut().find(|o| o.id == pending.model.id)
         {
@@ -1311,8 +1335,8 @@ struct Task {
     /// The task has a session but none of its history (an imported session): the next load's
     /// replay becomes the task's history instead of being dropped.
     adopting_replay: AtomicBool,
-    /// A background load of the recorded session started in this run (see `load_recorded_session`).
-    recorded_load_started: AtomicBool,
+    /// The background load of the recorded session in this run (see `load_recorded_session`).
+    recorded_load: tokio::sync::watch::Sender<RecordedLoad>,
     /// The saved session failed to load and the user was told: the next start opens a new one.
     start_fresh: AtomicBool,
     /// The current turn is being cancelled to send the first queued message right away.
@@ -1515,6 +1539,9 @@ impl AgentManager {
             limits: RwLock::new(HashMap::new()),
             limits_changed_hook: RwLock::new(None),
             terminal_auth_args: RwLock::new(HashMap::new()),
+            history_loads: Arc::default(),
+            turn_seq: AtomicU64::new(0),
+            claims: Mutex::default(),
             copilot_acp_fallback: Mutex::new(HashSet::new()),
             idle_release_hook: RwLock::new(None),
             mcp_servers_hook: RwLock::new(None),
@@ -1959,6 +1986,15 @@ impl AgentManager {
         self.tasks.read().get(id).cloned().ok_or_else(|| IdeError::not_found(format!("no agent task {id}")))
     }
 
+    /// Loads the history of an imported task being opened, and waits for it a moment; a longer load
+    /// shows its entries as they arrive. Fails when the agent couldn't load it; the next call
+    /// tries again.
+    pub async fn load_history(&self, id: &str) -> IdeResult<()> {
+        let task = self.task(id)?;
+        let epoch = self.shared.shutdown_epoch();
+        task.load_missing_history(epoch, HISTORY_LOAD_WAIT).await.map_err(IdeError::unavailable)
+    }
+
     /// The entries of the task's conversation, or of its subagent `subagent`'s. A task that
     /// holds a recorded session without its history starts loading it.
     pub fn entries(&self, id: &str, subagent: Option<String>) -> IdeResult<Vec<AgentEntry>> {
@@ -2042,13 +2078,13 @@ impl AgentManager {
         }
     }
 
-    /// Imports an external session as a task, loading it in the background to show its history (#312).
+    /// Imports an external session as a task. Its history is loaded once the task is opened (see
+    /// [`Self::load_history`]): each load starts an agent, and an import can bring in dozens.
     pub fn import_session(&self, provider: &str, session_id: &str) -> IdeResult<AgentTask> {
         let found = self.local_recording(provider, session_id)?;
-        let (task, handle, epoch) = self.register_import(found, false)?;
+        let (task, handle, _) = self.register_import(found, false)?;
         handle.emit_task();
         handle.persist();
-        handle.load_recorded_session(epoch);
         Ok(task)
     }
 
@@ -2489,6 +2525,7 @@ impl AgentManager {
             },
             false => prompt,
         };
+        let mut queued_id = None;
         let start = {
             let mut s = task.state.lock();
             if s.removing_worktree {
@@ -2502,8 +2539,11 @@ impl AgentManager {
             }
             if s.busy {
                 let item = AgentQueued { id: uuid::Uuid::new_v4().simple().to_string(), prompt, scheduled };
+                queued_id = Some(item.id.clone());
                 if now {
                     s.task.queue.insert(0, item);
+                    // Mark before releasing the lock so a turn finishing during `persist()` still dispatches it.
+                    task.send_now.store(true, Ordering::Release);
                 } else {
                     s.task.queue.push(item);
                 }
@@ -2529,8 +2569,8 @@ impl AgentManager {
             None => {
                 task.persist();
                 task.emit_task();
-                if now {
-                    task.send_now.store(true, Ordering::Release);
+                // The turn may have ended meanwhile, and the message be the one that runs now.
+                if now && task.state.lock().task.queue.iter().any(|item| Some(&item.id) == queued_id.as_ref()) {
                     task.cancel();
                 }
             }
@@ -2592,6 +2632,8 @@ impl AgentManager {
             let mut s = task.state.lock();
             if s.busy {
                 s.task.queue.insert(0, AgentQueued { id: item.id, prompt, scheduled });
+                // Mark before releasing the lock so a turn finishing during `persist()` still dispatches it.
+                task.send_now.store(true, Ordering::Release);
                 None
             } else {
                 // The turn ended while steering was tried: nothing is left to interrupt.
@@ -2609,8 +2651,10 @@ impl AgentManager {
             None => {
                 task.persist();
                 task.emit_task();
-                task.send_now.store(true, Ordering::Release);
-                task.cancel();
+                // The turn may have ended meanwhile, and the message be the one that runs now.
+                if task.state.lock().task.queue.iter().any(|item| item.id == queued) {
+                    task.cancel();
+                }
             }
         }
         Ok(())
@@ -2933,6 +2977,8 @@ impl AgentManager {
             source.release_when_idle();
         }
         let task = Task::restore(file, self.shared.clone());
+        // The source's agent goes on with what it still works on.
+        task.state.lock().history.conversation.settle(now_ms());
         if live.is_none() {
             // Establish the fork before returning so its snapshot cannot drift while the source continues.
             task.ensure_session(epoch).await.map_err(IdeError::internal)?;
@@ -3639,6 +3685,7 @@ impl AgentManager {
     /// Stops the agent and moves the task to Archived; its worktree stays.
     pub fn archive(&self, id: &str) -> IdeResult<()> {
         let task = self.task(id)?;
+        task.retire_subagents();
         task.kill();
         // Not kept while archived; see `AgentManager::new`.
         task.state.lock().task.commands = Vec::new();
@@ -4005,6 +4052,7 @@ impl AgentManager {
                 s.session_id.clone(),
             )
         };
+        task.retire_subagents();
         let mut live = task.kill();
         // A copy of the task (a fork) may work in the same worktree.
         let shared = self.tasks.read().values().any(|t| t.id != id && t.state.lock().task.cwd.0 == cwd);
@@ -4090,6 +4138,7 @@ impl AgentManager {
         }
         // The list drops the task now; removing a large worktree's folder can take a while.
         self.shared.emit(AgentEvent::Removed { id: id.to_owned() });
+        self.shared.claims.lock().retain(|_, claim| claim.task != id);
     }
 
     fn store_contains(store: &Path, path: &Path) -> bool {
@@ -4104,7 +4153,8 @@ impl AgentManager {
                 let task = self.task(id)?;
                 let at = task.base();
                 let (before, touched) = task.attribution();
-                read_changes(&self.shared, move || at.changes(&before, touched.as_deref())).await
+                let saved = task.saved_dir();
+                read_changes(&self.shared, move || at.changes(&before, saved.as_deref(), touched.as_deref())).await
             })
             .await
     }
@@ -4118,8 +4168,9 @@ impl AgentManager {
                 let task = self.task(id)?;
                 let at = task.base();
                 let (before, touched) = task.attribution();
+                let saved = task.saved_dir();
                 read_changes(&self.shared, move || {
-                    let mut grouped = at.grouped_changes(&before)?;
+                    let mut grouped = at.grouped_changes(&before, saved.as_deref(), touched.as_deref())?;
                     grouped.uncommitted = worktree::made_by_task(grouped.uncommitted, touched.as_deref());
                     Ok(grouped)
                 })
@@ -4134,12 +4185,13 @@ impl AgentManager {
         self.shared
             .turn_flights
             .read(id, async {
-                let (cwd, turn, dir) = self.task(id)?.last_turn();
+                let task = self.task(id)?;
+                let (cwd, turn, dir) = task.last_turn();
                 let Some(turn) = turn else { return Ok(Vec::new()) };
                 read_changes(&self.shared, move || {
                     let changed = match &turn.changed {
                         Some(changed) => changed.clone(),
-                        None => worktree::changed_in_turn(&cwd, &turn)?.1,
+                        None => task.own_changes(&cwd, worktree::changed_in_turn(&cwd, &turn)?.1, false),
                     };
                     worktree::turn_changes(&cwd, &turn, &dir, &changed, None)
                 })
@@ -4158,11 +4210,19 @@ impl AgentManager {
             return vcs(&self.shared, move || worktree::turn_text(&cwd, &path, &turn, &dir)).await;
         }
         let at = task.base();
+        let (before, _) = task.attribution();
+        let saved = task.saved_dir();
         vcs(&self.shared, move || {
             let rev = match view {
                 AgentChangesView::Group => worktree::head_commit(at.cwd())?,
                 _ => at.rev()?,
             };
+            if view == AgentChangesView::SinceStart
+                && let Some(text) =
+                    worktree::text_at_task_start(at.cwd(), &path, rev.as_deref(), &before, saved.as_deref())?
+            {
+                return Ok(text);
+            }
             match rev {
                 Some(rev) => worktree::file_at(at.cwd(), &path, &rev),
                 None => Ok(None),
@@ -4253,6 +4313,7 @@ impl AgentManager {
     /// Drops the records of the turns from `turn` on and applies any restamps to `before`.
     fn finish_rewind(s: &mut TaskState, turn: usize, restamped: Vec<(String, worktree::Stamp)>) {
         s.history.turns.truncate(turn);
+        (s.turn_start_seq, s.turn_end_seq) = (0, Some(0));
         s.task.prompt_suggestions.clear();
         if let Some(expired) = &mut s.task.expired_checkpoints {
             expired.turns = expired.turns.min(turn as u32);
@@ -4296,10 +4357,16 @@ impl AgentManager {
             let s = task.state.lock();
             (s.before.clone(), s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)), s.touched.clone())
         };
+        let cwd = at.cwd().to_path_buf();
         let (restamped, restored) = vcs(&self.shared, move || {
             let (changes, rev) = match view {
-                AgentChangesView::Group => (at.grouped_changes(&before)?.uncommitted, worktree::head_commit(at.cwd())?),
-                AgentChangesView::SinceStart | AgentChangesView::LastTurn => (at.changes(&before, None)?, at.rev()?),
+                AgentChangesView::Group => (
+                    at.grouped_changes(&before, saved.as_deref(), touched.as_deref())?.uncommitted,
+                    worktree::head_commit(at.cwd())?,
+                ),
+                AgentChangesView::SinceStart | AgentChangesView::LastTurn => {
+                    (at.changes(&before, saved.as_deref(), touched.as_deref())?, at.rev()?)
+                }
             };
             let changes = worktree::made_by_task(changes, touched.as_deref());
             let selected = changes.iter().filter(|c| rel_paths.as_ref().is_none_or(|p| p.contains(&c.rel_path)));
@@ -4309,6 +4376,7 @@ impl AgentManager {
             Ok((restamped, restored))
         })
         .await?;
+        self.shared.release_claims(id, &worktree::checkout_root(&cwd), &restored);
         {
             let mut s = task.state.lock();
             if !restamped.is_empty() {
@@ -4331,7 +4399,7 @@ impl AgentManager {
 
     /// Puts the last turn's changed files among `rel_paths` (all with `None`) back as they
     /// were when it started.
-    async fn rollback_turn(&self, task: &Task, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
+    async fn rollback_turn(&self, task: &Arc<Task>, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
         let (cwd, turn, before, saved) = {
             let s = task.state.lock();
             if s.task.expired_checkpoints.is_some()
@@ -4351,16 +4419,20 @@ impl AgentManager {
             )
         };
         let dir = task.turn_dir();
+        let own = task.clone();
         let restamped = vcs(&self.shared, move || {
             let mut changed = match &turn.changed {
                 Some(changed) => changed.clone(),
-                None => worktree::changed_in_turn(&cwd, &turn)?.1,
+                None => own.own_changes(&cwd, worktree::changed_in_turn(&cwd, &turn)?.1, false),
             };
             if let Some(rel_paths) = rel_paths {
                 changed.retain(|rel| rel_paths.contains(rel));
             }
             let planned = worktree::rewind(&cwd, &turn, &dir, &changed)?;
-            worktree::put_back(planned, &before, saved.as_deref())
+            let restamped = worktree::put_back(planned, &before, saved.as_deref())?;
+            let restored: Vec<String> = changed.into_iter().collect();
+            own.shared.release_claims(&own.id, &worktree::checkout_root(&cwd), &restored);
+            Ok(restamped)
         })
         .await?;
         if !restamped.is_empty() {
@@ -4461,7 +4533,7 @@ impl AgentManager {
             if changed {
                 s.task.skill_overrides = cleaned;
             }
-            (changed, s.busy, !s.background_tasks.is_empty(), s.task.clone())
+            (changed, s.busy, !s.background_tasks.is_empty(), s.snapshot())
         };
         if changed {
             task.persist();
@@ -4496,7 +4568,7 @@ impl AgentManager {
             if changed {
                 s.task.memory_overrides = next_boxed;
             }
-            (changed, s.busy, !s.background_tasks.is_empty(), s.task.clone())
+            (changed, s.busy, !s.background_tasks.is_empty(), s.snapshot())
         };
         if changed {
             task.persist();
@@ -4797,9 +4869,12 @@ impl Task {
                 pending_prompt: None,
                 active_scheduled_turn: None,
                 background_tasks: Vec::new(),
+                waits: None,
                 shell_context: Vec::new(),
                 steers_requeued: Vec::new(),
                 steers_unconfirmed: HashSet::new(),
+                turn_start_seq: 0,
+                turn_end_seq: Some(0),
                 steer_sent_now: None,
                 idle_since: None,
             }),
@@ -4812,7 +4887,7 @@ impl Task {
             replaying: AtomicBool::new(false),
             loading_session: Mutex::new(None),
             adopting_replay: AtomicBool::new(adopt),
-            recorded_load_started: AtomicBool::new(false),
+            recorded_load: tokio::sync::watch::Sender::new(RecordedLoad::NotStarted),
             start_fresh: AtomicBool::new(false),
             send_now: AtomicBool::new(false),
             cancel_pending: AtomicBool::new(false),
@@ -4847,6 +4922,11 @@ impl Task {
         (s.before.clone(), s.touched.clone())
     }
 
+    /// Where the copies of the files already changed as the task started are kept.
+    fn saved_dir(&self) -> Option<PathBuf> {
+        self.state.lock().saved.as_ref().map(|name| self.shared.paths.store_dir.join(name))
+    }
+
     /// Where the copies of the files already changed as the turns started are kept.
     fn turn_dir(&self) -> PathBuf {
         self.shared.paths.store_dir.join(format!("{}.turn", self.id))
@@ -4862,7 +4942,8 @@ impl Task {
     /// compared with, and what rolling back to its message puts back.
     async fn checkout_before_turn(self: &Arc<Self>, epoch: u64) {
         let (cwd, dir, index, earlier) = {
-            let s = self.state.lock();
+            let mut s = self.state.lock();
+            s.turn_began(&self.shared);
             let index = turn_starts(&s.history.conversation.main.entries).len().saturating_sub(1);
             let earlier: Vec<_> = s.history.turns.iter().take(index).cloned().collect();
             (s.task.cwd.0.clone(), self.turn_dir(), index, earlier)
@@ -4899,8 +4980,13 @@ impl Task {
         let (cwd, turn, dir) = self.last_turn();
         let Some(turn) = turn else { return };
         let start = turn.clone();
+        let task = self.clone();
         let read = vcs(&self.shared, move || {
-            let (in_worktree, all) = worktree::changed_in_turn(&cwd, &start)?;
+            let (mut in_worktree, all) = worktree::changed_in_turn(&cwd, &start)?;
+            let all = task.own_changes(&cwd, all, true);
+            in_worktree.retain(|rel| all.contains(rel));
+            // Over before its summary is counted, so that later turns don't overlap it.
+            task.state.lock().turn_ended(&task.shared);
             let summary = match worktree::turn_changes(&cwd, &start, &dir, &all, Some(MAX_SUMMARY_BYTES)) {
                 Ok(changes) => AgentTurnSummary::of(&changes),
                 Err(e) => {
@@ -5041,6 +5127,7 @@ impl Task {
                     return;
                 }
                 s.autonomous = AutonomousTurn::Running;
+                s.turn_began(&self.shared);
                 s.busy = true;
                 s.task.prompt_suggestions.clear();
                 s.active_scheduled_turn = None;
@@ -5067,6 +5154,7 @@ impl Task {
             self.cancel_pending.store(false, Ordering::Release);
             self.send_now.store(false, Ordering::Release);
             let dirty = self.end_turn(&mut s, Some(now_ms()));
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.active_scheduled_turn = None;
             let next = if stopped || s.task.queue.is_empty() {
@@ -5107,34 +5195,59 @@ impl Task {
         self.emit_task();
     }
 
-    /// Like [`Self::set_status`], but drops the update if `shutdown()` ran since `epoch`.
-    fn finish_status_for_epoch(
-        &self,
-        status: AgentStatus,
-        error: Option<String>,
-        mark_unread: bool,
-        epoch: u64,
-    ) -> bool {
+    /// The status of a task without a turn: `Ready`, or while subagents of an agent that reports
+    /// their end still work, `Running` (`NeedsInput` when one asks). `completed` is how the turn
+    /// ended, `None` for the one before. Returns whether that finishes the task.
+    fn rest(&self, s: &mut TaskState, completed: Option<bool>) -> bool {
+        let completed = completed.or(s.waits).unwrap_or(false);
+        let works = s.has_child_sessions();
+        let finished = completed && !works;
+        let unread = s.task.unread || finished;
+        s.waits = works.then_some(completed);
+        let status = match works {
+            false => AgentStatus::Ready,
+            true if self.permissions.lock().is_empty() => AgentStatus::Running,
+            true => AgentStatus::NeedsInput,
+        };
+        s.change_status(status, None);
+        s.task.unread = unread;
+        finished
+    }
+
+    /// Lets the task rest once its turn ended (`completed`: not stopped), or once the subagents
+    /// at work changed (`None`). Returns false when a new turn or `shutdown()` since `epoch` took over.
+    fn finish_turn(self: &Arc<Self>, completed: Option<bool>, epoch: u64) -> bool {
         let mut file = self.file.lock();
         if self.shared.shut_down_since(epoch) {
             return false;
         }
-        {
+        let finished = {
             let mut s = self.state.lock();
             if s.busy {
                 // A new turn already took over after the previous one released the task.
                 return false;
             }
-            s.change_status(status, error);
-            if mark_unread {
-                s.task.unread = true;
-            }
-        }
+            let completed = match (completed, s.task.status, s.has_child_sessions()) {
+                // Stop ended the subagents since the turn released the task.
+                (Some(completed), ..) => completed && !self.explicit_stop.swap(false, Ordering::AcqRel),
+                (None, AgentStatus::Ready, true) => true,
+                (None, AgentStatus::Running | AgentStatus::NeedsInput, false)
+                    if s.waits.is_some() && self.permissions.lock().is_empty() =>
+                {
+                    s.waits == Some(true)
+                }
+                _ => return true,
+            };
+            self.rest(&mut s, Some(completed))
+        };
         // Saved first: whoever reacts to the status change finds it on disk.
         self.saves_asked.fetch_add(1, Ordering::AcqRel);
         self.save_locked(&mut file);
         drop(file);
         self.emit_task();
+        if finished {
+            self.emit_turn_finished();
+        }
         true
     }
 
@@ -5395,6 +5508,7 @@ impl Task {
             if was_live || s.busy || in_flight {
                 let was_waiting_for_input = s.task.status == AgentStatus::NeedsInput;
                 s.requeue_steering();
+                s.turn_ended(&self.shared);
                 s.busy = false;
                 s.autonomous = AutonomousTurn::Idle;
                 if let Some(unsent) = s.pending_prompt.take()
@@ -5745,6 +5859,8 @@ impl Task {
     ) {
         self.explicit_stop.store(false, Ordering::Release);
         self.force_resume_now.store(false, Ordering::Release);
+        // Not as soon as the last background task ends: the agent may still report on it.
+        self.recycle_if_pending();
         let mut network_resumes_this_turn: u32 = 0;
         let mut capacity_retries = 0;
         loop {
@@ -5823,7 +5939,7 @@ impl Task {
             if explicit_stop && result.is_err() {
                 result = Ok("cancelled".into());
             }
-            self.cancel_pending.store(false, Ordering::Release);
+            let cancelled = self.cancel_pending.swap(false, Ordering::AcqRel);
             if let Err(ref failure) = result
                 && failure.network
                 && !explicit_stop
@@ -5835,7 +5951,7 @@ impl Task {
                 }
                 if network_resumes_this_turn < MAX_NETWORK_RESUMES_PER_TURN {
                     // Kill any broken child session before waiting for network to return.
-                    if let Some(live) = self.live.lock().take() {
+                    if let Some(live) = self.take_live() {
                         live.peer.kill();
                         self.cancel_permissions();
                     }
@@ -5866,8 +5982,19 @@ impl Task {
                 }
             }
             let send_now = self.send_now.swap(false, Ordering::AcqRel);
-            let (changed, next, archived) = {
+            // A Stop before the turn began is known only from its cancel.
+            let mut stopped = explicit_stop || cancelled && !send_now;
+            let (changed, next, archived, had_background) = {
                 let mut s = self.state.lock();
+                while s.has_child_sessions() && (stopped || self.explicit_stop.swap(false, Ordering::AcqRel)) {
+                    drop(s);
+                    stopped = false;
+                    self.cancel_pending.store(false, Ordering::Release);
+                    if self.end_subagents(true) {
+                        result = Ok("cancelled".into());
+                    }
+                    s = self.state.lock();
+                }
                 if self.shared.shut_down_since(epoch) {
                     return;
                 }
@@ -5894,11 +6021,14 @@ impl Task {
                         Err(_) => false,
                     };
                 let next = (go_on && !s.task.queue.is_empty()).then(|| s.task.queue.remove(0));
+                s.turn_ended(&self.shared);
+                // Read before the task is free: they can end while the turn is being saved.
+                let had_background = !s.background_tasks.is_empty();
                 if next.is_none() {
                     s.busy = false;
                     s.active_scheduled_turn = None;
                 }
-                (changed, next, archived)
+                (changed, next, archived, had_background)
             };
             self.mark_dirty(changed);
             // The turn's end goes out ahead of the status that announces it, not one flush later.
@@ -5936,19 +6066,11 @@ impl Task {
                     recovery = None;
                 }
                 (None, Ok(stop)) => {
-                    let completed = stop != "cancelled";
-                    if !self.finish_status_for_epoch(AgentStatus::Ready, None, completed, epoch) {
+                    if !self.finish_turn(Some(stop != "cancelled"), epoch) {
                         return;
                     }
-                    if completed {
-                        self.emit_turn_finished();
-                    }
-                    if (self.mcp_reload_pending.swap(false, Ordering::AcqRel)
-                        || self.skills_reload_pending.swap(false, Ordering::AcqRel)
-                        || self.memory_reload_pending.swap(false, Ordering::AcqRel))
-                        && self.state.lock().background_tasks.is_empty()
-                    {
-                        self.recycle_resumable_session();
+                    // With background work the recycle waits for the next turn: a report may still come.
+                    if !had_background && self.recycle_if_pending() {
                         return;
                     }
                     return self.release_when_idle();
@@ -6108,7 +6230,7 @@ impl Task {
     fn settle_interrupted(self: &Arc<Self>, reason: InterruptionReason, epoch: u64) {
         self.cancel_permissions();
         if reason == InterruptionReason::NetworkTimeout
-            && let Some(live) = self.live.lock().take()
+            && let Some(live) = self.take_live()
         {
             live.peer.kill();
         }
@@ -6122,6 +6244,7 @@ impl Task {
             let dirty = s.history.conversation.settle(now);
             let approval_mode = config::approval_fingerprint(&s.task.config);
             s.requeue_steering();
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.autonomous = AutonomousTurn::Idle;
             s.active_scheduled_turn = None;
@@ -6151,9 +6274,24 @@ impl Task {
         }
     }
 
+    /// Recycles the session for a settings change that came while the agent worked, unless
+    /// something of it still does.
+    fn recycle_if_pending(&self) -> bool {
+        let pending = [&self.mcp_reload_pending, &self.skills_reload_pending, &self.memory_reload_pending];
+        let recycle = pending.iter().any(|p| p.load(Ordering::Acquire))
+            && self.state.lock().background_tasks.is_empty()
+            && self.permissions.lock().is_empty();
+        if recycle {
+            self.recycle_resumable_session();
+        }
+        recycle
+    }
+
     /// Drops an idle resumable live session so the next turn reloads it.
     fn recycle_resumable_session(&self) {
         self.mcp_reload_pending.store(false, Ordering::Release);
+        self.skills_reload_pending.store(false, Ordering::Release);
+        self.memory_reload_pending.store(false, Ordering::Release);
         let live = {
             let mut live = self.live.lock();
             if live.as_ref().is_some_and(|l| l.resumable && !l.peer.is_closed()) { live.take() } else { None }
@@ -6447,29 +6585,35 @@ impl Task {
                     return;
                 }
             }
-            let live = {
-                let mut live = task.live.lock();
-                let mut state = task.state.lock();
-                if is_stale()
-                    || state.busy
-                    || state.task.status == AgentStatus::Archived
-                    || !state.background_tasks.is_empty()
-                    || !task.permissions.lock().is_empty()
-                {
-                    None
-                } else if live.as_ref().is_some_and(|l| l.resumable && !l.peer.is_closed()) {
-                    state.idle_since = None;
-                    live.take()
-                } else {
-                    None
-                }
-            };
-            if let Some(live) = live {
-                tracing::debug!("agent task {}: idle, stopping the agent until the next message", task.id);
-                live.peer.kill();
-                task.clear_shown_background();
-            }
+            task.stop_idle_agent(is_stale);
         });
+    }
+
+    /// Stops the process of an idle agent that reloads its session with the next message.
+    fn stop_idle_agent(&self, is_stale: impl Fn() -> bool) {
+        let live = {
+            let mut live = self.live.lock();
+            let mut state = self.state.lock();
+            if is_stale()
+                || state.busy
+                || state.task.status == AgentStatus::Archived
+                || !state.background_tasks.is_empty()
+                || !self.permissions.lock().is_empty()
+            {
+                None
+            } else if live.as_ref().is_some_and(|l| l.resumable && !l.peer.is_closed()) {
+                state.idle_since = None;
+                live.take()
+            } else {
+                None
+            }
+        };
+        if let Some(live) = live {
+            tracing::debug!("agent task {}: idle, stopping the agent until the next message", self.id);
+            live.peer.end_children();
+            live.peer.kill();
+            self.clear_shown_background();
+        }
     }
 
     /// Ends a turn that failed: nothing it started stays open.
@@ -6481,7 +6625,7 @@ impl Task {
         let gone = self.live.lock().as_ref().is_none_or(|l| l.peer.is_closed());
         // The next message starts the agent again (loading the session): what failed may
         // be fixed outside it meanwhile (signed in, updated, another model chosen).
-        if !gone && let Some(live) = self.live.lock().take() {
+        if !gone && let Some(live) = self.take_live() {
             live.peer.kill();
         }
         let mut file = self.file.lock();
@@ -6499,6 +6643,7 @@ impl Task {
             dirty.push((None, i));
             s.task.background.clear();
             s.requeue_steering();
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.active_scheduled_turn = None;
             s.autonomous = AutonomousTurn::Idle;
@@ -6693,6 +6838,7 @@ impl Task {
         let i = {
             let mut s = self.state.lock();
             s.pending_prompt = None;
+            s.waits = None;
             let i = s.history.conversation.main.push(AgentEntry::User {
                 text: prompt.text.clone(),
                 attachments,
@@ -7029,7 +7175,11 @@ impl Task {
     /// A task holding a recorded session but none of its history (an import whose load failed or
     /// was cut short) that is idle and not yet loading it in this run.
     fn awaits_recorded_history(&self) -> bool {
-        if self.recorded_load_started.load(Ordering::Acquire) || !self.adopts_replay() || self.live.lock().is_some() {
+        *self.recorded_load.borrow() == RecordedLoad::NotStarted && self.lacks_recorded_history()
+    }
+
+    fn lacks_recorded_history(&self) -> bool {
+        if !self.adopts_replay() || self.live.lock().is_some() {
             return false;
         }
         let provider = self.state.lock().task.provider.clone();
@@ -7038,22 +7188,85 @@ impl Task {
         !s.busy
             && s.session_id.is_some()
             && s.pending_native_fork.is_none()
-            && RECORDED_SESSION_AGENTS.contains(&base.as_str())
+            // An import from an agent's own list keeps the title it had there.
+            && (RECORDED_SESSION_AGENTS.contains(&base.as_str()) || s.title_renamed)
     }
 
     /// Opens the recorded session in the background, once per run: its replay shows the history
     /// before a first message (#312).
     fn load_recorded_session(self: &Arc<Self>, epoch: u64) {
-        if self.recorded_load_started.swap(true, Ordering::AcqRel) {
+        let started = self.recorded_load.send_if_modified(|load| {
+            let start = *load == RecordedLoad::NotStarted;
+            if start {
+                *load = RecordedLoad::Running;
+            }
+            start
+        });
+        if !started {
             return;
         }
         let task = self.clone();
+        let slots = self.shared.history_loads.clone();
         self.shared.runtime.spawn(async move {
-            match task.ensure_session_for(epoch, OpenFor::History).await {
-                Ok(_) => task.release_when_idle(),
-                Err(e) => tracing::warn!("agent task {}: loading its recorded session failed: {e}", task.id),
-            }
+            // Every load runs an agent process with its MCP servers: a batch of them takes turns.
+            let slot = slots.running.acquire().await;
+            let loaded = task.ensure_session_for(epoch, OpenFor::History).await;
+            let end = match loaded {
+                Ok(_) => {
+                    task.release_when_idle();
+                    // Kept until their release, the processes of a batch would still pile up.
+                    let oldest = {
+                        let mut kept = slots.kept.lock();
+                        kept.push_back((Arc::downgrade(&task), task.turns.load(Ordering::Acquire)));
+                        if kept.len() > MAX_HISTORY_LOADS { kept.pop_front() } else { None }
+                    };
+                    if let Some((oldest, turn)) = oldest
+                        && let Some(oldest) = oldest.upgrade()
+                    {
+                        oldest.stop_idle_agent(|| oldest.turns.load(Ordering::Acquire) != turn);
+                    }
+                    RecordedLoad::Done
+                }
+                Err(e) => {
+                    tracing::warn!("agent task {}: loading its recorded session failed: {e}", task.id);
+                    RecordedLoad::Failed(e, std::time::Instant::now())
+                }
+            };
+            drop(slot);
+            task.recorded_load.send_replace(end);
         });
+    }
+
+    /// Loads the history of a task that holds a recorded session without it, or joins the load
+    /// under way, and waits for it up to `wait`. An earlier failure is tried again, but not the one
+    /// that just happened: clearing what it replayed makes the UI read the conversation again.
+    async fn load_missing_history(self: &Arc<Self>, epoch: u64, wait: Duration) -> Result<(), String> {
+        if !self.adopts_replay() {
+            return Ok(());
+        }
+        if self.lacks_recorded_history() {
+            self.recorded_load.send_if_modified(|load| {
+                if matches!(load, RecordedLoad::Failed(_, at) if at.elapsed() >= HISTORY_RETRY_AFTER) {
+                    *load = RecordedLoad::NotStarted;
+                }
+                false
+            });
+            self.load_recorded_session(epoch);
+        }
+        let mut load = self.recorded_load.subscribe();
+        let deadline = tokio::time::Instant::now() + wait;
+        while *load.borrow_and_update() == RecordedLoad::Running {
+            // A message sent meanwhile shows at once.
+            if self.state.lock().busy || tokio::time::Instant::now() >= deadline {
+                return Ok(());
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(200), load.changed()).await;
+        }
+        let end = load.borrow().clone();
+        match end {
+            RecordedLoad::Failed(e, _) if self.lacks_recorded_history() => Err(e),
+            _ => Ok(()),
+        }
     }
 
     async fn ensure_session(self: &Arc<Self>, epoch: u64) -> Result<Live, String> {
@@ -7074,10 +7287,12 @@ impl Task {
         if self.shared.shut_down_since(epoch) {
             return Err("The agent manager shut down.".into());
         }
-        if let Some(live) = self.live.lock().clone()
-            && !live.peer.is_closed()
-        {
-            return Ok(live);
+        let live = self.live.lock().clone();
+        if let Some(live) = live {
+            if !live.peer.is_closed() {
+                return Ok(live);
+            }
+            live.peer.end_children();
         }
         let (provider_id, saved, pending) = {
             let s = self.state.lock();
@@ -7900,8 +8115,10 @@ impl Task {
         if kind == BACKGROUND_TASKS_UPDATE {
             if !self.replaying.load(Ordering::Acquire) {
                 let tasks = update.get("tasks").and_then(Value::as_array).cloned().unwrap_or_default();
+                let emptied = self.set_background_tasks(tasks);
+                self.finish_turn(None, epoch);
                 // The last one finished while the agent is up: the usual delay starts over.
-                if self.set_background_tasks(tasks) {
+                if emptied {
                     self.release_when_idle();
                 }
             }
@@ -8395,9 +8612,10 @@ impl Task {
         if self.shared.shut_down_since(epoch) {
             return;
         }
-        let (entry, resumed) = {
+        let (entry, resumed, finished) = {
             let mut s = self.state.lock();
             let mut entry = None;
+            let mut finished = false;
             for (i, card) in s.history.conversation.main.entries.iter_mut().enumerate().rev() {
                 if let AgentEntry::Permission { id, chosen: answer, .. } = card
                     && *id == request
@@ -8410,10 +8628,13 @@ impl Task {
             let resumed = s.task.status == AgentStatus::NeedsInput && self.permissions.lock().is_empty();
             if resumed {
                 // A subagent can still ask after the turn that started it ended.
-                let status = if s.busy { AgentStatus::Running } else { AgentStatus::Ready };
-                s.change_status(status, None);
+                if s.busy {
+                    s.change_status(AgentStatus::Running, None);
+                } else {
+                    finished = self.rest(&mut s, None);
+                }
             }
-            (entry, resumed)
+            (entry, resumed, finished)
         };
         self.saves_asked.fetch_add(1, Ordering::AcqRel);
         self.save_locked(&mut file);
@@ -8423,6 +8644,9 @@ impl Task {
         }
         if resumed {
             self.emit_task();
+        }
+        if finished {
+            self.emit_turn_finished();
         }
     }
 
@@ -8493,11 +8717,47 @@ impl Task {
         s.history.conversation.end_turn(done, &open)
     }
 
-    fn cancel_explicit(&self) {
-        if self.state.lock().busy {
-            self.explicit_stop.store(true, Ordering::Release);
+    fn cancel_explicit(self: &Arc<Self>) {
+        let in_turn = {
+            let s = self.state.lock();
+            if s.busy {
+                // Under the lock: the turn's end takes it there before it releases the task.
+                self.explicit_stop.store(true, Ordering::Release);
+            }
+            s.busy
+        };
+        if in_turn || !self.end_subagents(false) {
+            self.cancel();
         }
-        self.cancel();
+    }
+
+    /// Ends the subagents that go on after the turn, which `session/cancel` leaves at work, with
+    /// their session: the next message loads it again. False when there are none, or when the
+    /// agent can't load a session.
+    fn end_subagents(self: &Arc<Self>, in_turn: bool) -> bool {
+        let live = {
+            let mut live = self.live.lock();
+            let mut s = self.state.lock();
+            if s.busy != in_turn || !s.has_child_sessions() {
+                return false;
+            }
+            let Some(live) = live.take_if(|live| live.resumable) else { return false };
+            s.waits = None;
+            s.idle_since = None;
+            if !in_turn {
+                self.explicit_stop.store(true, Ordering::Release);
+                s.change_status(AgentStatus::Ready, None);
+            }
+            live
+        };
+        live.peer.end_children();
+        live.peer.kill();
+        self.clear_shown_background();
+        if !in_turn {
+            self.persist();
+            self.emit_task();
+        }
+        true
     }
 
     fn cancel(&self) {
@@ -8513,13 +8773,28 @@ impl Task {
         }
     }
 
+    /// Archives a task with subagents at work before they end, so that nothing reports it `Ready`.
+    fn retire_subagents(&self) {
+        let mut s = self.state.lock();
+        if s.has_child_sessions() {
+            s.change_status(AgentStatus::Archived, None);
+        }
+    }
+
+    /// Detaches the live session; its subagents end here.
+    fn take_live(&self) -> Option<Live> {
+        let live = self.live.lock().take()?;
+        live.peer.end_children();
+        Some(live)
+    }
+
     /// Stops the agent; returns its connection, to wait for its process to exit.
     fn kill(&self) -> Option<acp::Conn> {
         self.cancel_permissions();
         if let Some(peer) = self.connecting_peer.lock().take() {
             peer.kill();
         }
-        let live = self.live.lock().take()?;
+        let live = self.take_live()?;
         self.state.lock().idle_since = None;
         live.peer.kill();
         self.clear_shown_background();
@@ -9700,7 +9975,17 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path)).map_err(|e| e.to_string())?;
+    (|| -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(bytes)?;
+        // Without the flush, a power loss can keep the rename but not the data,
+        // and this file is the only copy of the conversation.
+        ide_vfs::sync(&file, path)?;
+        drop(file);
+        std::fs::rename(&tmp, path)
+    })()
+    .map_err(|e| e.to_string())?;
     #[cfg(test)]
     {
         *FILE_WRITES.lock().entry(path.to_owned()).or_default() += 1;
@@ -10047,6 +10332,30 @@ impl SessionOpenError {
     fn no_fallback(message: impl Into<String>) -> Self {
         Self { message: message.into(), acp_fallback: native::copilot::AcpFallback::None }
     }
+}
+
+/// Background loads of recorded sessions at the same time, and agents left running after one.
+const MAX_HISTORY_LOADS: usize = 2;
+
+/// Limits the agents started only to read a recorded history.
+struct HistoryLoads {
+    running: tokio::sync::Semaphore,
+    /// Tasks whose agent still runs after a load, oldest first, with their turn count then.
+    kept: Mutex<VecDeque<(std::sync::Weak<Task>, u64)>>,
+}
+
+impl Default for HistoryLoads {
+    fn default() -> Self {
+        Self { running: tokio::sync::Semaphore::new(MAX_HISTORY_LOADS), kept: Mutex::default() }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum RecordedLoad {
+    NotStarted,
+    Running,
+    Done,
+    Failed(String, std::time::Instant),
 }
 
 /// Why a session opens: for a message, whose failure the user sees, or to show the recorded history.

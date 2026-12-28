@@ -80,7 +80,7 @@ const BUILTIN: &[(&str, &str, Driver, &[&str], &str)] = &[
         "DeepSeek Harness",
         Driver::Acp,
         &["dsh", "--profile", "acp"],
-        "Run `dsh` in a terminal and sign in.",
+        "Run `dsh --profile web` in a terminal and sign in.",
     ),
     ("gemini", "Gemini CLI", Driver::Acp, &["gemini", "--experimental-acp"], "Run `gemini` in a terminal and sign in."),
     (
@@ -103,7 +103,7 @@ const BUILTIN: &[(&str, &str, Driver, &[&str], &str)] = &[
     ("vibe", "Mistral Vibe", Driver::Acp, &["vibe-acp"], "Run `vibe` in a terminal and sign in."),
     ("omp", "OMP", Driver::Acp, &["omp", "acp"], "Run `omp` in a terminal and sign in."),
     ("hermes", "Hermes Agent", Driver::Acp, &["hermes", "acp"], "Run `hermes model` in a terminal."),
-    ("antigravity-acp", "Google Antigravity", Driver::Acp, &["agy", "acp"], "Run `agy acp --login` in a terminal."),
+    ("antigravity-acp", "Google Antigravity", Driver::Acp, &["agy", "acp"], "Run `agy login` in a terminal."),
     ("jcode", "Jcode", Driver::Acp, &["jcode", "acp"], "Run `jcode login` in a terminal."),
 ];
 
@@ -1473,7 +1473,7 @@ mod tests {
         assert!(!is_builtin("antigravity-acp"));
         let info = describe(&spec);
         assert_eq!((info.name.as_str(), info.command.as_str()), ("Google Antigravity", "agy acp"));
-        assert_eq!(info.login_hint.as_deref(), Some("Run `agy acp --login` in a terminal."));
+        assert_eq!(info.login_hint.as_deref(), Some("Run `agy login` in a terminal."));
         assert!(info.command_editable);
         assert_eq!(info.additional_args, Some(vec![]));
     }
@@ -1569,7 +1569,9 @@ mod tests {
         assert_eq!(args("copilot"), ["login"]);
         assert_eq!(args("goose"), ["configure"]);
         assert_eq!(args("hermes"), ["model"]);
-        assert_eq!(args("antigravity-acp"), ["acp", "--login"]);
+        assert_eq!(args("antigravity-acp"), ["login"]);
+        // dsh requires an explicit profile; bare `dsh` exits with an error.
+        assert_eq!(args("deepseek-harness"), ["--profile", "web"]);
         assert!(args("qwen").is_empty());
     }
 

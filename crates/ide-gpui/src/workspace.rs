@@ -1974,6 +1974,28 @@ impl Workspace {
                 }
                 Err(e) => answer(&self.backend, id, Err(format!("Not a run configuration: {e}")), cx),
             },
+            R::RunPoints { path, text, line } => {
+                let (path, text, line) = (path.0.clone(), text.clone(), line.map(|l| l.saturating_sub(1)));
+                let root = self.project.as_ref().map(|p| p.root.clone());
+                let rel = root
+                    .as_ref()
+                    .and_then(|r| path.strip_prefix(r).ok())
+                    .unwrap_or(&path)
+                    .to_string_lossy()
+                    .into_owned();
+                let backend = self.backend.clone();
+                let found = cx.background_spawn(async move {
+                    crate::targets::run_points(&path, &rel, &text, line)
+                        .into_iter()
+                        .map(|p| serde_json::json!({ "line": p.row + 1, "elementText": p.name, "config": p.config }))
+                        .collect::<Vec<_>>()
+                });
+                cx.spawn(async move |_, cx| {
+                    let points = serde_json::Value::from(found.await).to_string();
+                    cx.update(|cx| crate::mcp::respond_with(&backend, id, true, None, Some(points), cx).detach());
+                })
+                .detach();
+            }
             R::SetBreakpoint { path, breakpoint } => {
                 let bp = crate::breakpoints::Bp {
                     line: breakpoint.line.saturating_sub(1),

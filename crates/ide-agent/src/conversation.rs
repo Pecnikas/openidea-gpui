@@ -131,6 +131,11 @@ impl Conversation {
         }
     }
 
+    /// Every subagent's conversation, by its session id.
+    pub fn subagent_entries(&self) -> impl Iterator<Item = (&str, &[AgentEntry])> {
+        self.subagents.iter().map(|s| (s.id.as_str(), s.timeline.entries.as_slice()))
+    }
+
     pub fn timeline(&self, session: &Session) -> Option<&Timeline> {
         match session {
             None => Some(&self.main),
