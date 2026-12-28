@@ -433,18 +433,31 @@ impl AgentPanel {
 
     /// Reads the automations, their runs and the session schedules again.
     pub fn load_automations(&mut self, cx: &mut Context<Self>) {
+        self.automations_asked += 1;
+        let asked = self.automations_asked;
         let call = self
             .backend
             .call(cx, |host, w| async move { ops::agent::agent_automation_snapshot(&host, &w, false).await });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
-            this.update(cx, |this, cx| {
-                this.automation_snapshot = Some(result);
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.automations_answered(asked, result, cx)).ok();
         })
         .detach();
+    }
+
+    /// The answer to read number `asked`; one that a later read has overtaken is dropped, as it can still list a
+    /// schedule that is gone.
+    pub fn automations_answered(
+        &mut self,
+        asked: u64,
+        result: Result<AutomationSnapshot, String>,
+        cx: &mut Context<Self>,
+    ) {
+        if asked != self.automations_asked {
+            return;
+        }
+        self.automation_snapshot = Some(result);
+        cx.notify();
     }
 
     fn snapshot(&self) -> Option<&AutomationSnapshot> {

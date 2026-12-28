@@ -602,6 +602,12 @@ fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut Tes
         p.selected_task()
             .is_some_and(|t| t.config.iter().any(|o| o.id == "ultracode" && o.current.as_deref() == Some("true")))
     });
+    // Shown before the agent has it, as the model above.
+    let log = a.log.clone();
+    a.wait("the switch at the agent", |_| {
+        let sent = std::fs::read_to_string(&log).unwrap_or_default();
+        sent.lines().any(|l| l.contains("session/set_config_option") && l.contains("ultracode"))
+    });
     assert_eq!(a.received("session/set_config_option").last().unwrap()["params"]["value"], true);
     a.type_keys("");
     a.cx().simulate_keystrokes("alt-t");
@@ -2983,6 +2989,21 @@ fn an_older_provider_list_does_not_reset_the_picked_agent(cx: &mut TestAppContex
     });
     assert_eq!(a.read(|p, _| p.provider.clone()), picked);
     assert!(a.read(|p, _| !p.providers.is_empty()));
+}
+
+/// The schedules are read again on every change; an answer from before a schedule went must not bring it back.
+#[gpui_kit::test]
+fn an_older_list_of_schedules_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, _, cx| p.load_automations(cx));
+    a.wait("the automations", |p| p.automation_snapshot.is_some());
+    let stale = a.read(|p, _| p.automations_asked);
+    a.update(|p, _, cx| {
+        p.load_automations(cx);
+        p.automations_answered(stale, Err("overtaken".into()), cx);
+    });
+    a.rig.cx.run_until_parked();
+    assert!(a.read(|p, _| p.automation_snapshot.as_ref().is_some_and(Result::is_ok)));
 }
 
 /// Generate Commit Message with Agent: the scripted agent reads the changes in a throwaway task, its reply fills

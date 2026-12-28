@@ -406,6 +406,8 @@ pub struct AgentPanel {
     _plugins_search: Option<Subscription>,
     /// The project's automations, their runs and the session schedules, kept current by `AutomationsChanged`.
     pub automation_snapshot: Option<Result<ide_agent::AutomationSnapshot, String>>,
+    /// How often they were read: only the answer to the last read is shown.
+    pub automations_asked: u64,
     /// The Automations page, while open in place of the task list.
     pub automations_page: Option<automations::AutomationsPage>,
     _automation_events: Subscription,
@@ -613,6 +615,7 @@ impl AgentPanel {
             plugins_page: None,
             _plugins_search: None,
             automation_snapshot: None,
+            automations_asked: 0,
             automations_page: None,
             _automation_events: automation_events,
             mcp: None,
