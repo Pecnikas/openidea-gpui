@@ -503,6 +503,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     let android =
         project == Some(true) && ws.run_bar().read(cx).run().read(cx).configs().iter().any(|c| c.kind == "android");
+    on!(android, crate::android::build::BuildApk, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Apk, cx)
+    });
+    on!(android, crate::android::build::BuildAppBundle, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Bundle, cx)
+    });
+    on!(android, crate::android::build::CleanAndroidProject, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Clean, cx)
+    });
     on!(android, AndroidAttach, |this, window, cx| crate::android::attach::choose(this, window, cx));
     on!(flutter, FlutterAttach, |this, _, cx| {
         crate::flutter::attach(this, cx);
@@ -1190,6 +1199,15 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
         MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
+        MenuItem::Submenu(Menu {
+            name: "Android Build".into(),
+            items: vec![
+                MenuItem::action("Build APK", crate::android::build::BuildApk),
+                MenuItem::action("Build App Bundle", crate::android::build::BuildAppBundle),
+                MenuItem::action("Clean Project", crate::android::build::CleanAndroidProject),
+            ],
+            disabled: false,
+        }),
         MenuItem::Submenu(Menu {
             name: "Android Devices".into(),
             items: vec![

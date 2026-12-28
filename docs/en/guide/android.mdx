@@ -9,6 +9,16 @@ The **Logcat** tool window streams the log of a connected device or emulator thr
 
 Reloading the Gradle projects reads each Android module's build types, product flavors and source sets. **Select Build Variant…** in the main menu, next to **Rebuild Project**, or in Find Action lists the variants: the ones several modules share can be chosen for all of them at once. The source, test and resource folders of the selected variant become the project's roots, and the module's **Android App** configuration builds that variant and starts its application id. The choice is kept in the project settings (`languages.android.buildVariants`); without one a module uses its first `debug` variant.
 
+## Build an APK or App Bundle
+
+**Run › Android Build** works in projects with an Android application module:
+
+- **Build APK** assembles the selected variant of every application module.
+- **Build App Bundle** builds its `.aab` instead.
+- **Clean Project** runs Gradle's `clean`.
+
+The Gradle output appears in the Run tool window. When the build succeeds, a notification lists the files and can show them in the file manager. A module with a changed build folder has no files listed.
+
 ## Android SDK
 
 **Settings › Languages & Frameworks › Android › Android SDK location** sets the SDK. Left empty, it is `sdk.dir` of `local.properties`, else `ANDROID_HOME` or `ANDROID_SDK_ROOT`, else the default folder. Gradle, runs and new terminals of a trusted Android project get it as `ANDROID_HOME` with its `platform-tools` on `PATH`.
