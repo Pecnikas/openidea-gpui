@@ -228,7 +228,7 @@ fn go_to_declaration_reads_the_names_of_a_module_descriptor(cx: &mut TestAppCont
             });
         } else {
             let node = match before {
-                "requires demo.k" => ide_vfs::archive_root(&kit),
+                "requires demo.k" => kit.clone(),
                 _ => ide_vfs::archive_entry_path(&kit, "org/demo/kit"),
             };
             rig.until_clocked(before, |cx| tree.read_with(cx, |t, _| t.selected() == Some(&*node)));

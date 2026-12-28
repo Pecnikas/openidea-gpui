@@ -2168,7 +2168,11 @@ impl Tree {
         let known = if ide_core::is_virtual_uri(&name) {
             crate::librarypath::entry_paths(&name, &self.library_archives())
         } else {
-            vec![name.clone()]
+            // An archive's row is the archive.
+            let row = ide_vfs::split_archive_path(path).filter(|(archive, entry)| {
+                entry.is_empty() && self.libs.iter().flatten().any(|(lib, dir)| !dir && lib == archive)
+            });
+            vec![row.map_or_else(|| name.clone(), |(archive, _)| archive.to_string_lossy().into_owned())]
         };
         let known: Vec<PathBuf> =
             known.into_iter().map(PathBuf::from).filter(|p| self.library_of(p).is_some()).collect();
@@ -2258,12 +2262,18 @@ impl Tree {
         for (lib, dir) in self.libs.iter().flatten() {
             // An archive's row is the archive; its entries lie below `<archive>!`.
             let inside = if *dir { lib.clone() } else { ide_vfs::archive_root(lib) };
-            if path != inside && path.starts_with(&inside) {
+            if path == lib || path == inside {
+                return Some(vec![node]);
+            }
+            if path.starts_with(&inside) {
                 return Some([node, lib.clone()].into_iter().chain(below(&inside)).collect());
             }
         }
         for group in self.sdks.iter().flatten() {
-            if let Some(root) = group.roots.iter().find(|r| path != &*r.path && path.starts_with(&*r.path)) {
+            if group.roots.iter().any(|r| path == &*r.path) {
+                return Some(vec![node, sdk_node(group)]);
+            }
+            if let Some(root) = group.roots.iter().find(|r| path.starts_with(&*r.path)) {
                 return Some(
                     [node, sdk_node(group), root.path.to_path_buf()].into_iter().chain(below(&root.path)).collect(),
                 );

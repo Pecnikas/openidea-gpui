@@ -104,6 +104,9 @@ pub fn origin_paths(origin: &LibrarySourceOrigin) -> Vec<String> {
 /// The kind of the archive entry `path`. Reads the archive.
 fn archive_kind(path: &Path) -> Option<ide_vfs::EntryKind> {
     let (archive, entry) = ide_vfs::split_archive_path(path)?;
+    if entry.is_empty() {
+        return archive.is_file().then_some(ide_vfs::EntryKind::Dir);
+    }
     let (dir, name) = entry.rsplit_once('/').unwrap_or(("", &entry));
     ide_vfs::read_archive_dir(&archive, dir).ok()?.into_iter().find(|e| e.name == name).map(|e| e.kind)
 }
@@ -113,7 +116,7 @@ pub fn exists(path: &Path) -> bool {
     if ide_vfs::is_archive_path(path) { archive_kind(path).is_some() } else { path.exists() }
 }
 
-/// Whether `path` is a folder inside an archive.
+/// Whether `path` is a folder inside an archive, or the archive's root.
 pub fn is_archive_dir(path: &Path) -> bool {
     archive_kind(path) == Some(ide_vfs::EntryKind::Dir)
 }
