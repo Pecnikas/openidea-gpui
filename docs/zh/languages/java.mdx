@@ -191,6 +191,8 @@ Java 调试使用 jdtls 内的 Microsoft java-debug，Kotlin 调试使用 Kotlin
 
 在 XML 文件的类名上转到声明会打开该类；在包名的某一段上则会在项目工具窗口中选中对应的包。支持 Spring Bean 文件、`web.xml`、CDI `beans.xml`、Logback 和 Log4j 配置（包括 logger 名称）、`persistence.xml`、`orm.xml`、Hibernate 配置和 `*.hbm.xml` 映射、`faces-config.xml`、`struts.xml` 以及 TestNG 套件。文件按根元素识别。名称必须带包名：相对于映射文件 `package` 的类名不会解析。
 
+在 `module-info.java` 中，转到声明会打开 `uses` 和 `provides` 的服务类型，以及 `requires` 和 `to` 中的模块；对于没有模块描述符的依赖 JAR，会打开其清单中的 `Automatic-Module-Name` 行，或选中该 JAR。在包名的某一段上使用时，会在项目工具窗口中选中该包。
+
 ### MyBatis
 
 MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件（[`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)）提供，不属于 IDE 本体。

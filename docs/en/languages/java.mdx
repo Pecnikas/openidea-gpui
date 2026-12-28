@@ -193,6 +193,8 @@ See [Debugging](/en/guide/debugging).
 
 Go to Declaration on a class name in an XML file opens the class, and on a segment of its package selects the package in the Project tool window. It works in Spring bean files, `web.xml`, CDI `beans.xml`, Logback and Log4j configurations (logger names included), `persistence.xml`, `orm.xml`, Hibernate configurations and `*.hbm.xml` mappings, `faces-config.xml`, `struts.xml` and TestNG suites. The file is recognized by its root element. Names must be written with their package: a class relative to the mapping's `package` is not resolved.
 
+In a `module-info.java`, Go to Declaration opens the service types of `uses` and `provides` and the modules of `requires` and `to`; for a dependency JAR without a descriptor, it opens the `Automatic-Module-Name` line of its manifest or selects the JAR. On a segment of a package, it selects the package in the Project tool window.
+
 ### MyBatis
 
 Navigation between MyBatis mapper interfaces and their XML statements is available from the MyBatis Navigator plugin ([`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)). It is not part of the IDE itself.
