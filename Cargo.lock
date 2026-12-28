@@ -6765,6 +6765,7 @@ name = "ide-search"
 version = "0.1.56"
 dependencies = [
  "criterion 0.5.1",
+ "dunce",
  "encoding_rs",
  "globset",
  "grep-matcher",
