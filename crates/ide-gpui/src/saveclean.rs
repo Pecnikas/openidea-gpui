@@ -98,7 +98,7 @@ fn spaces_are_data(language: &str, extension: &str) -> bool {
 fn line_keeps(language: &str, line: &str) -> bool {
     let body = line.trim_end_matches(BLANK);
     // `\ ` is an escaped space; without the space it would continue the line.
-    if body.len() - body.trim_end_matches('\\').len() & 1 == 1 {
+    if !(body.len() - body.trim_end_matches('\\').len()).is_multiple_of(2) {
         return true;
     }
     match language {
