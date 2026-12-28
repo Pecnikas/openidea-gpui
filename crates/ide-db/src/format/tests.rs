@@ -52,7 +52,11 @@ fn only_the_statements_in_the_range_change_and_offsets_are_utf16() {
     let sql = "select '\u{1f600}';\n\nselect   1;\nselect 2;";
     let sqlite = Dialect::Db(DbDriver::Sqlite);
     let edit = Edit { from: 14, to: 25, insert: "select 1;".into() };
-    assert_eq!(format(sql, sqlite, None, &Style::default()), [edit.clone()], "the others are laid out already");
+    assert_eq!(
+        format(sql, sqlite, None, &Style::default()),
+        std::slice::from_ref(&edit),
+        "the others are laid out already"
+    );
     assert_eq!(format(sql, sqlite, Some(24..24), &Style::default()), [edit]);
     assert_eq!(format(sql, sqlite, Some(0..5), &Style::default()), []);
 }
