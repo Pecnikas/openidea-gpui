@@ -100,7 +100,7 @@ fn settings_category(top: &str) -> &'static str {
     match top {
         "appearance" | "fileColors" | "quickLists" => "appearance",
         "editor" | "inspections" | "spelling" | "actionsOnSave" => "editor",
-        "keymap" | "keymapOverrides" | "customKeymaps" => "keymaps",
+        "keymap" | "keymapOverrides" | "customKeymaps" | "actionAbbreviations" => "keymaps",
         _ => "other",
     }
 }
@@ -323,6 +323,7 @@ mod tests {
             "appearance": { "theme": "dark" },
             "editor": { "fontSize": 14 },
             "keymapOverrides": { "editor.action.x": ["Meta+/"] },
+            "actionAbbreviations": { "editor.action.x": ["cp"] },
             "proxy": { "host": "proxy", "password": "p" },
             "settingsSync": { "repository": "git@example.com:me/settings.git" },
             "agents": { "showCost": true, "mcpServers": { "x": {} } },
@@ -340,7 +341,13 @@ mod tests {
         });
         assert_eq!(clean("appearance", &layer), json!({ "appearance": { "theme": "dark" } }));
         assert_eq!(clean("editor", &layer), json!({ "editor": { "fontSize": 14 } }));
-        assert_eq!(clean("keymaps", &layer), json!({ "keymapOverrides": { "editor.action.x": ["Meta+/"] } }));
+        assert_eq!(
+            clean("keymaps", &layer),
+            json!({
+                "keymapOverrides": { "editor.action.x": ["Meta+/"] },
+                "actionAbbreviations": { "editor.action.x": ["cp"] },
+            })
+        );
         assert_eq!(
             clean("other", &layer),
             json!({

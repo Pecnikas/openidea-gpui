@@ -324,7 +324,9 @@ fn a_pasted_path_outside_the_project_is_listed_first_and_opens_at_its_line(cx: &
     for text in [file.display().to_string(), url, format!("{}:2", file.display())] {
         query(&mut rig, text.clone());
         let (probe, file) = (e.clone(), file.clone());
-        rig.until(&text, |cx| probe.read_with(cx, |e, _| e.entries(Sec::Files).first().is_some_and(|f| f.path == file)));
+        rig.until(&text, |cx| {
+            probe.read_with(cx, |e, _| e.entries(Sec::Files).first().is_some_and(|f| f.path == file))
+        });
     }
     rig.cx.simulate_keystrokes("enter");
     let ws = rig.ws.clone();

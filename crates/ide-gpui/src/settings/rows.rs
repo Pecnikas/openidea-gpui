@@ -6,9 +6,9 @@ use super::{Draft, Opt, PageScope};
 use crate::everywhere::match_text;
 use crate::locale::text as tr;
 use crate::theme::metrics;
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -178,8 +178,10 @@ impl RowsView {
 
     /// Whether each row has a cell that matches what was typed.
     fn matches(&self, items: &[Vec<String>], cx: &App) -> Vec<bool> {
-        let queries: Vec<String> =
-            [Some(self.query.clone()), crate::typedlayout::alternative(&self.query, cx)].into_iter().flatten().collect();
+        let queries: Vec<String> = [Some(self.query.clone()), crate::typedlayout::alternative(&self.query, cx)]
+            .into_iter()
+            .flatten()
+            .collect();
         let hit = |cell: &String| queries.iter().any(|q| match_text(cell, q).is_some());
         items.iter().map(|row| row.iter().any(hit)).collect()
     }

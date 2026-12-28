@@ -775,7 +775,9 @@ fn launch(ws: &mut Workspace, job: Job, window: &mut Window, cx: &mut Context<Wo
 }
 
 fn run_t4(ws: &mut Workspace, file: PathBuf, window: &mut Window, cx: &mut Context<Workspace>) {
-    let tools = ws.backend().call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, Some(vec!["t4".into()])).await });
+    let tools = ws
+        .backend()
+        .call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, Some(vec!["t4".into()])).await });
     cx.spawn_in(window, async move |this, cx| {
         let tools = tools.await.unwrap_or_default();
         this.update_in(cx, |ws, window, cx| {

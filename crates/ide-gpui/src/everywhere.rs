@@ -282,6 +282,9 @@ fn is_type(kind: SymbolKind) -> bool {
     matches!(kind, Class | Interface | Trait | Struct | Enum | TypeAlias)
 }
 
+/// The score of an action found by its abbreviation, above every match of a title.
+const ABBREVIATION: i32 = i32::MAX;
+
 /// Every action of the application menus, by its menu title.
 pub fn action_titles() -> Vec<(String, &'static str)> {
     fn walk(menu: &Menu, out: &mut Vec<(String, &'static str)>) {
@@ -767,11 +770,21 @@ impl Everywhere {
                 publish(self, entries, cx);
             }
             Sec::Actions => {
+                let codes = crate::settings::keymap::abbreviated(&query, cx);
+                let named: HashSet<_> = match codes.is_empty() {
+                    true => HashSet::new(),
+                    false => crate::keymap::keymap_actions()
+                        .into_iter()
+                        .filter(|a| codes.contains(a.id))
+                        .map(|a| a.action.name())
+                        .collect(),
+                };
+                let top = |hit: bool| hit.then(|| (ABBREVIATION, Vec::new()));
                 let mut hits: Vec<_> = action_titles()
                     .into_iter()
                     .chain(self.here.clone())
                     .filter_map(|(title, name)| {
-                        let hit = match_title(&title, &query);
+                        let hit = top(named.contains(name)).or_else(|| match_title(&title, &query));
                         hit.or_else(|| match_title(&title, latin.as_ref()?)).map(|(score, at)| {
                             (
                                 score,
@@ -797,7 +810,8 @@ impl Everywhere {
                 for (id, name) in crate::recorder::names(cx) {
                     for delete in [false, true] {
                         let title = format!("{} Macro · {name}", if delete { "Delete" } else { "Play" });
-                        if let Some((score, at)) = match_text(&title, &query) {
+                        let code = !delete && codes.contains(&crate::settings::keymap::macro_id(id));
+                        if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                             let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                             let action = crate::recorder::NamedMacro { id, delete };
                             let mut entry = action_entry(&title, action.name(), marks);
@@ -808,7 +822,8 @@ impl Everywhere {
                 }
                 for list in crate::quicklists::lists(cx) {
                     let title = format!("{} · {}", crate::locale::text("Quick List"), list.name);
-                    if let Some((score, at)) = match_text(&title, &query) {
+                    let code = codes.contains(&crate::settings::keymap::quick_list_id(&list.id));
+                    if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                         let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                         let action = crate::quicklists::ShowQuickList { id: list.id };
                         let mut entry = action_entry(&title, action.name(), marks);
@@ -820,7 +835,8 @@ impl Everywhere {
                 let offered = |c: &crate::plugins::PluginCommand| crate::plugins::ui::offered(c, &facts);
                 hits.extend(crate::plugins::ui::commands(&window, cx).into_iter().filter(offered).filter_map(|c| {
                     let title = c.title();
-                    match_text(&title, &query).map(|(score, at)| {
+                    let code = codes.contains(&crate::plugins::ui::action_id(&c.plugin, &c.decl.id));
+                    top(code).or_else(|| match_text(&title, &query)).map(|(score, at)| {
                         let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                         let mut entry = action_entry(&title, crate::plugins::RUN_COMMAND, marks);
                         entry.detail = c.plugin_name.clone();
@@ -828,6 +844,9 @@ impl Everywhere {
                         (score, entry)
                     })
                 }));
+                for (_, entry) in hits.iter_mut().filter(|(score, e)| *score == ABBREVIATION && e.detail.is_empty()) {
+                    entry.detail = query.clone();
+                }
                 hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
                 publish(self, hits.into_iter().map(|(_, e)| e).collect(), cx);
             }
@@ -965,7 +984,8 @@ impl Everywhere {
                             .map(|p| file_entry(p.to_path_buf(), String::new(), &[], &root))
                             .collect(),
                         Sec::Files => {
-                            let mut found = crate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32).await?;
+                            let mut found =
+                                crate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32).await?;
                             if !libraries.is_empty() {
                                 let roots = libraries.into_iter().map(Into::into).collect();
                                 let entries =
