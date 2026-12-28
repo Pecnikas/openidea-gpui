@@ -454,3 +454,24 @@ fn enter_leaves_the_text_alone_while_the_action_list_is_open(cx: &mut TestAppCon
         assert_ne!(open.keys("enter"), marked, "{name}: the closed list leaves Enter to the editor");
     }
 }
+
+#[gpui_kit::test]
+fn a_svelte_block_gets_its_closing_tag(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "App.svelte", "|\n");
+    assert_eq!(o.typed("{#if a}"), "{#if a}|{/if}\n");
+    o.rig.cx.simulate_keystrokes(UNDO);
+    assert!(!o.marked().contains("{/if}"), "one undo takes the tag back");
+    o.set("{#if a}|{/if}\n");
+    o.rig.cx.simulate_keystrokes("enter");
+    let opened = o.marked();
+    assert!(opened.starts_with("{#if a}\n") && opened.ends_with("|\n{/if}\n"), "{opened:?}");
+    o.set("{#each a as b}<p/>|\n");
+    assert_eq!(o.typed("{/"), "{#each a as b}<p/>{/each}|\n");
+}
+
+#[gpui_kit::test]
+fn a_twig_block_tag_gets_its_end_tag(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.twig", "|\n");
+    assert_eq!(o.typed("{% if a %}"), "{% if a %}|{% endif %}\n");
+    assert_eq!(o.typed("x{% endif %}"), "{% if a %}x{% endif %}|\n");
+}

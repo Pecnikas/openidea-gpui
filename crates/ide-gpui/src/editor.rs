@@ -1311,7 +1311,7 @@ impl DocView {
                 }
                 Ok((found, listed))
             },
-            move |this, found, _, cx| {
+            move |this, (found, listed), window, cx| {
                 if found.locations.is_empty() {
                     return this.say(Level::Info, format!("No references to {word}"), cx);
                 }
@@ -1555,7 +1555,7 @@ impl DocView {
         let python = self.language == "python";
         self.ask(
             move |host, w, id, doc, pos| async move {
-                let found = match python {
+                let mut found = match python {
                     true => crate::python::references(&host, &w, id, doc, pos, true).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
@@ -4648,7 +4648,8 @@ impl Render for DocView {
                 } else if !this.state.read(cx).code_action_menu_state().open
                     && (crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
-                        || crate::goblocks::enter(this, w, cx))
+                        || crate::goblocks::enter(this, w, cx)
+                        || crate::blocktags::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }

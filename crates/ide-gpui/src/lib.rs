@@ -6,6 +6,7 @@ pub mod assembly;
 pub mod attachdlg;
 pub mod backend;
 pub mod blame;
+pub mod blocktags;
 pub mod bookmarks;
 pub mod bpdialog;
 pub mod branchcompare;
