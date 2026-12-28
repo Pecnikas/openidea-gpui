@@ -1520,6 +1520,11 @@ pub async fn references(
     references_so_far(host, window, id, doc, pos, include_declaration, |_| {}).await
 }
 
+/// Whether the search for usages broke off, so there may be more than those `found`.
+pub fn cut_short(found: &ide_lsp::types::References) -> bool {
+    found.incomplete == Some(ide_lsp::types::ReferencesIncomplete::ServerFailed)
+}
+
 /// [`references`], with those found so far given to `partial` while the search goes on.
 pub async fn references_so_far(
     host: &ide_host::Host,

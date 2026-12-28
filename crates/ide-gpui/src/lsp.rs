@@ -2607,6 +2607,8 @@ pub struct UsageList {
     pub places: Vec<(PathBuf, ide_core::Range)>,
     pub origin: (PathBuf, Pos),
     pub access: Vec<Option<ide_lsp::types::ReferenceAccess>>,
+    /// The search broke off before it had found all of them.
+    pub cut_short: bool,
 }
 
 pub enum IntelEvent {
@@ -2930,7 +2932,7 @@ impl Intel {
     /// The usages found so far by `request`, whose first ones open the Search window.
     pub fn some_references(&mut self, request: RequestId, first: bool, found: UsageList, cx: &mut Context<Self>) {
         if first {
-            let UsageList { title, places, origin, access } = found.clone();
+            let UsageList { title, places, origin, access, .. } = found.clone();
             self.references_classified(title, places, Some(origin), access, cx);
         }
         cx.emit(IntelEvent::MoreReferences(request, found));

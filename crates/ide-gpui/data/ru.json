@@ -114,6 +114,7 @@
   "Resolve Simple Conflicts": "Разрешить простые конфликты",
   "Takes both changes where the sides changed different words": "Берёт оба изменения там, где стороны изменили разные слова",
   "Restore All Conflicts": "Вернуть все конфликты",
+  "The search ended early, so usages may be missing.": "Поиск прервался раньше времени, поэтому могут быть показаны не все использования.",
   "These annotations come from a shallow clone and may show the wrong commit and author.": "Эти аннотации получены из неполного клона (shallow clone) и могут указывать неверный коммит и автора.",
   "Fetch Full History": "Получить полную историю",
   "Switch": "Переключить",

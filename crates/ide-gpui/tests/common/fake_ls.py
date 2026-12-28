@@ -387,6 +387,7 @@ def handle(req):
             reply(req, [{"uri": uri[:uri.rindex("/") + 1] + used.group(1), "range": {"start": at, "end": at}}])
         elif "//stream" in lines_of(uri)[params["position"]["line"]] and "partialResultToken" in params:
             # The first usage at once; the rest once the test wrote LOG.refs_more, the last one with LOG.refs_done.
+            # LOG.refs_cut ends the search with an error.
             def usage(line):
                 return {"uri": uri, "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}}
 
@@ -395,12 +396,18 @@ def handle(req):
                       "params": {"token": params["partialResultToken"], "value": [usage(line)]}})
 
             batch(2)
+            cut = False
             for name, line in ((".refs_more", 1), (".refs_done", None)):
-                while not os.path.exists(log.name + name):
+                while not (os.path.exists(log.name + name) or (cut := os.path.exists(log.name + ".refs_cut"))):
                     time.sleep(0.01)
+                if cut:
+                    break
                 if line is not None:
                     batch(line)
-            reply(req, [usage(3)])
+            if cut:
+                send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32803, "message": "gave out"}})
+            else:
+                reply(req, [usage(3)])
         elif log and os.path.exists(log.name + ".refs_fail"):
             os.remove(log.name + ".refs_fail")
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32803, "message": "still indexing"}})
