@@ -1,16 +1,29 @@
 #!/usr/bin/env python3
 """Runs the timing matrix in interleaved order and appends to OUT. Runs already in OUT are skipped, so it can be
-stopped and started again. matrix.py OUT [REPS] [SIZE/CORES,...]"""
-import json, pathlib, subprocess, sys, time
+stopped and started again. matrix.py OUT [REPS] [SIZE/CORES,...] [--variants A,B] [--groups A,B/C] [--trace]"""
+import argparse, json, pathlib, subprocess, sys, time
 
-out, reps = pathlib.Path(sys.argv[1]), int(sys.argv[2]) if len(sys.argv) > 2 else 5
+p = argparse.ArgumentParser()
+p.add_argument("out", type=pathlib.Path)
+p.add_argument("reps", type=int, nargs="?", default=5)
+p.add_argument("configs", nargs="?")
+p.add_argument("--variants")
+p.add_argument("--groups", help="scenarios of one process separated by commas, processes by slashes")
+p.add_argument("--trace", action="store_true", help="frame trace on; use another OUT than for the timing without it")
+a = p.parse_args()
+out, reps = a.out, a.reps
 HERE = pathlib.Path(__file__).resolve().parent
 GROUPS = ["idle,scroll,scrollbar,resize,typing", "scroll-hints,completion"]
 VARIANTS = ["main", "main+rows", "fork-full-norows", "fork-full-layout", "fork-full", "fork-clip", "fork-clip-scroll",
             "fork-clip-scroll-x11"]
 CONFIGS = [("1920x1080", 4), ("1280x800", 4), ("1920x1080", 2), ("1280x800", 2)]
-if len(sys.argv) > 3:
-    CONFIGS = [c for c in CONFIGS if f"{c[0]}/{c[1]}" in sys.argv[3].split(",")]
+if a.configs:
+    CONFIGS = [c for c in CONFIGS if f"{c[0]}/{c[1]}" in a.configs.split(",")]
+if a.variants:
+    VARIANTS = a.variants.split(",")
+if a.groups:
+    GROUPS = a.groups.split("/")
+TRACE = ["--env", "KARYOFORGE_TRACE_FRAME=summary"] if a.trace else []
 
 
 def building():
@@ -35,7 +48,7 @@ for i, (variant, size, cores, rep, names) in enumerate(todo):
     if building():
         raise SystemExit("a build is running: no timing")
     r = subprocess.run([sys.executable, str(HERE / "run.py"), variant, names, "--size", size, "--cores", str(cores),
-                        "--rep", str(rep), "--out", str(out)], capture_output=True, text=True)
+                        "--rep", str(rep), "--out", str(out), *TRACE], capture_output=True, text=True)
     if r.returncode:
         print("FAILED", variant, size, cores, rep, names, r.stderr[-500:], flush=True)
     if i % 20 == 0:
