@@ -341,3 +341,62 @@ fn the_dotnet_page_shows_the_sdk_and_pins_a_version(cx: &mut TestAppContext) {
     let text = std::fs::read_to_string(rig.project().join("global.json")).unwrap();
     assert!(text.contains("// team policy") && text.contains("latestMajor") && text.contains(&installed), "{text}");
 }
+
+#[gpui_kit::test]
+fn the_search_marks_the_titles_that_match(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    let search = |rig: &mut common::Rig, query: &str| {
+        view.update_in(&mut rig.cx, |v, window, cx| v.search(query, window, cx));
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+    search(&mut rig, "compact MODE");
+    assert!(rig.cx.debug_bounds("setting-match-Compact mode").is_some());
+    // The page's title lists all its options; only those with the text in their own title are marked.
+    search(&mut rig, "appearance");
+    assert!(rig.cx.debug_bounds("setting-match-Compact mode").is_none());
+}
+
+#[gpui_kit::test]
+fn typing_on_the_rows_of_a_table_finds_a_row(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let view = open_with_keys(&mut rig);
+    let links = json!([
+        {"pattern": "ABC-\\d+", "link": "https://one.example/$0"},
+        {"pattern": "XYZ-\\d+", "link": "https://two.example/$0"},
+        {"pattern": "GH-\\d+", "link": "https://hub.example/$0"},
+        {"pattern": "XYW-\\d+", "link": "https://two.example/$0"},
+    ]);
+    draft(&rig, &view).update(&mut rig.cx, |d, cx| d.set("vcs.issueNavigation", links, PageScope::Chosen, cx));
+    view.update_in(&mut rig.cx, |v, _, cx| assert!(v.select("vcs.issueNavigation", cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let row = |rig: &mut common::Rig, i: usize| {
+        let name: &'static str = Box::leak(format!("rows-vcs.issueNavigation-{i}").into_boxed_str());
+        rig.cx.debug_bounds(name).expect("the row")
+    };
+    let first = row(&mut rig, 0);
+    rig.cx.simulate_click(first.center(), Default::default());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("rows-search-vcs.issueNavigation").is_none());
+    let selected = |rig: &mut common::Rig, i: usize| {
+        let name: &'static str = Box::leak(format!("rows-selected-vcs.issueNavigation-{i}").into_boxed_str());
+        rig.cx.debug_bounds(name).is_some()
+    };
+    assert!(selected(&mut rig, 0));
+    rig.cx.simulate_keystrokes("x y");
+    assert!(selected(&mut rig, 1));
+    assert!(rig.cx.debug_bounds("rows-search-vcs.issueNavigation").is_some());
+    assert_eq!(row(&mut rig, 0), first, "the search does not move the rows");
+    rig.cx.simulate_keystrokes("down");
+    assert!(selected(&mut rig, 3));
+    rig.cx.simulate_keystrokes("down");
+    assert!(selected(&mut rig, 1));
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(selected(&mut rig, 1));
+    assert!(rig.cx.debug_bounds("rows-search-vcs.issueNavigation").is_none());
+    assert!(rig.cx.update(|_, cx| settings::dialog_view(cx)).is_some(), "Escape ends the search, not the dialog");
+}
