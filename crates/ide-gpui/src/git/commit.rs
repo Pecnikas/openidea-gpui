@@ -955,15 +955,33 @@ impl CommitPanel {
         }
     }
 
+    /// Backspace between empty brackets deletes both, as in the editor; quotes are ordinary text in a message.
+    fn delete_pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self.git.read(cx).backend().effective().editor.smart_keys.pair_brackets;
+        let state = self.message.read(cx);
+        let at = state.selected_range();
+        let text = state.value();
+        let around = text.get(at.start.saturating_sub(1)..(at.end + 1).min(text.len()));
+        if !on || !at.is_empty() || !around.is_some_and(|pair| matches!(pair, "()" | "[]" | "{}")) {
+            return cx.propagate();
+        }
+        cx.stop_propagation();
+        self.message.update(cx, |m, cx| {
+            m.set_selected_range(at.start - 1..at.end + 1, cx);
+            m.insert("", window, cx);
+        });
+    }
+
     /// The message field with the list that completes at its cursor.
     fn message_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+        use gpui_kit::base::input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp};
         div()
             .key_context("CommitMessage")
             .on_action(cx.listener(|this, _: &CompleteMessage, _, cx| this.complete(true, cx)))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_completion(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_completion(true, cx)))
             .capture_action(cx.listener(|this, _: &Enter, window, cx| this.take_completion(window, cx)))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| this.delete_pair(window, cx)))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| this.take_completion(window, cx)))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if this.completion.take().is_some() {

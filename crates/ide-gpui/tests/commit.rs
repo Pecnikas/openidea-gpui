@@ -327,6 +327,25 @@ fn refresh_lists_a_file_with_edits_that_are_not_saved_yet(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn backspace_in_the_message_deletes_an_empty_pair_of_brackets(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_git, _dir, panel) = changed(&mut rig);
+    let field = panel.read_with(&rig.cx, |p, _| p.message().clone());
+    for (text, left) in [("fix()", "fix"), ("fix[]", "fix"), ("fix(x)", "fixx)"), ("fix\"\"", "fix\"")] {
+        rig.cx.update(|window, cx| {
+            field.update(cx, |m, cx| {
+                m.set_value(text, window, cx);
+                m.set_selected_range(4..4, cx);
+                m.focus(window, cx);
+            })
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes("backspace");
+        assert_eq!(field.read_with(&rig.cx, |m, _| (m.value().to_string(), m.selected_range())), (left.into(), 3..3));
+    }
+}
+
+#[gpui_kit::test]
 fn cmd_k_shows_the_commit_window_with_the_cursor_in_the_message(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir) = repo(&mut rig);
