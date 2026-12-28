@@ -32,7 +32,8 @@ impl Rig {
                 let log = self.ws.read_with(&self.cx, |w, cx| {
                     w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>()
                 });
-                panic!("timed out waiting for {what}; the IDE said {log:?}");
+                let window = covered(&mut self.cx, &self.ws);
+                panic!("timed out waiting for {what}; the IDE said {log:?}; {window}");
             }
             self.cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(5));
@@ -62,6 +63,14 @@ impl Rig {
         let ws = self.ws.clone();
         self.until("trust", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.trusted)));
     }
+}
+
+/// The state of the window that decides whether a click arrives.
+pub fn covered(cx: &mut VisualTestContext, ws: &Entity<Workspace>) -> String {
+    let over = cx.update(|window, cx| ws.update(cx, |w, cx| w.covered_by(window, cx)));
+    cx.update(|window, _| {
+        format!("over the window: {over:?}, active {}, {:?}", window.is_window_active(), window.viewport_size())
+    })
 }
 
 /// Where `selector` is once two frames in a row agree: a list that follows its end, for one, is laid out in one frame

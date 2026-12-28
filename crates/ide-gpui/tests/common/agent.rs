@@ -254,7 +254,11 @@ impl AgentRig {
                 let notices = overlay
                     .read_with(&self.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>());
                 let error = self.read(|p, _| p.error.clone());
-                panic!("clicking {selector} did not give {what}; error {error:?}, notifications {notices:?}");
+                let window = crate::common::covered(&mut self.rig.cx, &self.rig.ws);
+                let at = self.rig.cx.debug_bounds(selector);
+                panic!(
+                    "clicking {selector} at {at:?} did not give {what}; error {error:?}, notifications {notices:?}; {window}"
+                );
             }
             // Hover can change the layout. Recheck the hit target before pressing the button,
             // and the result after draining events, before issuing a second click.
