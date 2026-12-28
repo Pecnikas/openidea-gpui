@@ -2273,6 +2273,22 @@ impl<M: InputModeKind> InputBaseState<M> {
         None
     }
 
+    /// OpenIDEA: whether `text` ends a composition that only added one bracket. Quotes are left out: dead keys compose
+    /// them on many keyboard layouts.
+    fn commits_a_bracket(&self, range_utf16: Option<&Range<usize>>, text: &str) -> bool {
+        let (Some(marked), Some(before)) = (self.ime_marked_range, self.ime_original_text.as_ref()) else {
+            return false;
+        };
+        let marked = marked.start..marked.end;
+        matches!(text, "(" | ")" | "[" | "]" | "{" | "}")
+            && self.is_code_editor()
+            && self.is_editable()
+            && !self.replaying_history
+            && !self.silent_replace_text
+            && range_utf16.is_none_or(|r| self.range_from_utf16(r) == marked)
+            && before.len() + marked.len() == self.text.len()
+    }
+
     /// OpenIDEA: a quote right after a word is an apostrophe or a closer, unless the word is a string prefix.
     fn word_blocks_quote(&self, offset: usize, prefixes: &[SharedString]) -> bool {
         let word: Vec<char> =
@@ -4916,6 +4932,11 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.commits_a_bracket(range_utf16.as_ref(), new_text) {
+            // OpenIDEA: some input methods compose even a plain bracket; it pairs or steps over like a typed one.
+            self.replace_and_mark_text_in_range(None, "", None, window, cx);
+            return self.replace_text_in_range(None, new_text, window, cx);
+        }
         let requested_intent = self.undo_manager.take_pending_intent();
         if !self.is_editable() {
             return;
@@ -11157,6 +11178,30 @@ mod tests {
         view.input.read_with(&cx, |state, _| {
             assert!(state.active_selection().is_empty());
         });
+    }
+
+    #[gpui::test]
+    fn test_a_composed_bracket_pairs_like_a_typed_one(cx: &mut TestAppContext) {
+        let view = InputView::<EditorMode>::new(cx);
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        let commit = |cx: &mut VisualTestContext, composed: &str, text: &str| {
+            cx.update(|window, cx| {
+                view.input.update(cx, |state, cx| {
+                    state.replace_and_mark_text_in_range(None, composed, None, window, cx);
+                    state.replace_text_in_range(None, text, window, cx);
+                });
+            });
+        };
+        setup_cursors(&mut cx, &view.input, "f|");
+        commit(&mut cx, "(", "(");
+        assert_cursors(&mut cx, &view.input, "f(|)");
+        commit(&mut cx, ")", ")");
+        assert_cursors(&mut cx, &view.input, "f()|");
+        cx.update(|window, cx| view.input.update(cx, |state, cx| state.undo(&Undo, window, cx)));
+        assert_cursors(&mut cx, &view.input, "f|");
+        // A dead key composes quotes.
+        commit(&mut cx, "\"", "\"");
+        assert_cursors(&mut cx, &view.input, "f\"|");
     }
 
     #[gpui::test]
