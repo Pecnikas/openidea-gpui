@@ -1032,6 +1032,11 @@ impl Node {
     }
 }
 
+/// MongoDB data sources can only be browsed so far: no console, rows, scripts or changes.
+fn runs_sql(driver: DbDriver) -> bool {
+    driver != DbDriver::Mongodb
+}
+
 pub enum DatabaseEvent {
     OpenConsole(DataSource),
     /// Schema and table, and the column to show.
@@ -1046,6 +1051,8 @@ pub struct DatabasePanel {
     form_id: u64,
     backend: Backend,
     pub sources: Vec<DataSource>,
+    /// The sources last reported as having no driver in this version.
+    skipped: String,
     expanded: HashSet<Node>,
     schemas: HashMap<String, Vec<String>>,
     tables: HashMap<(String, String), Vec<TableInfo>>,
@@ -1075,6 +1082,7 @@ impl DatabasePanel {
             form: None,
             form_id: 0,
             sources: Vec::new(),
+            skipped: String::new(),
             expanded: HashSet::new(),
             schemas: HashMap::new(),
             tables: HashMap::new(),
@@ -1104,7 +1112,10 @@ impl DatabasePanel {
     /// Reads the data sources of the project (once, then on Refresh).
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;
-        let task = self.backend.call(cx, |host, w| async move { ops::db::db_sources(&host, &w) });
+        let task = self.backend.call(cx, |host, w| async move {
+            let sources = ops::db::db_sources(&host, &w)?;
+            Ok((sources, ops::db::db_skipped_sources(&host, &w).unwrap_or_default()))
+        });
         self.listing += 1;
         let (generation, listing) = (self.generation, self.listing);
         cx.spawn(async move |this, cx| {
@@ -1114,7 +1125,10 @@ impl DatabasePanel {
                     return;
                 }
                 match result {
-                    Ok(sources) => this.sources = sources,
+                    Ok((sources, skipped)) => {
+                        this.sources = sources;
+                        this.report_skipped(skipped, cx);
+                    }
                     Err(e) => this.error = Some(e.message),
                 }
                 cx.notify();
@@ -1124,11 +1138,31 @@ impl DatabasePanel {
         .detach();
     }
 
+    /// Says which data sources a newer version wrote, once until they change.
+    fn report_skipped(&mut self, skipped: Vec<ide_db::source::DbSkippedSource>, cx: &mut Context<Self>) {
+        let name = |s: &ide_db::source::DbSkippedSource| if s.name.is_empty() { s.id.clone() } else { s.name.clone() };
+        let names: Vec<_> = skipped.iter().map(|s| format!("{} ({})", name(s), s.driver)).collect();
+        let names = names.join(", ");
+        if names == self.skipped {
+            return;
+        }
+        self.skipped = names;
+        if !self.skipped.is_empty() {
+            let text = locale::message(
+                "This version of OpenIDEA has no driver for {names}. The entries stay in the data source file: update OpenIDEA to use them.",
+                "names",
+                &self.skipped,
+            );
+            self.overlay.clone().update(cx, |o, cx| o.notify(Level::Warning, text, cx));
+        }
+    }
+
     /// Adds the SQLite file `path` as a data source of the project and connects to it.
     pub fn add_sqlite(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut sources = ops::db::db_sources(&host, &w)?;
-            let taken: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+            let mut taken: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+            taken.extend(ops::db::db_skipped_sources(&host, &w)?.into_iter().map(|s| s.id));
             let source = sqlite_source(&path, &taken);
             sources.push(source.clone());
             ops::db::db_save_sources(&host, &w, sources.clone()).await?;
@@ -1313,6 +1347,12 @@ impl DatabasePanel {
 
     /// Opens what `node` stands for: a console for a data source, the table editor for a table.
     pub fn open(&mut self, node: &Node, cx: &mut Context<Self>) {
+        if self.source(node.source()).is_some_and(|s| !runs_sql(s.driver)) {
+            if !matches!(node, Node::Column(..)) {
+                self.toggle(node.clone(), cx);
+            }
+            return;
+        }
         match node {
             Node::Source(id) => {
                 if let Some(source) = self.source(id).cloned() {
@@ -1332,7 +1372,7 @@ impl DatabasePanel {
     pub fn open_console_for_selected(&mut self, cx: &mut Context<Self>) {
         let source =
             self.selected_source().and_then(|id| self.source(&id).cloned()).or_else(|| self.sources.first().cloned());
-        if let Some(source) = source {
+        if let Some(source) = source.filter(|s| runs_sql(s.driver)) {
             cx.emit(DatabaseEvent::OpenConsole(source));
         }
     }

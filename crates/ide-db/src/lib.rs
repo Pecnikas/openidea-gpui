@@ -16,6 +16,7 @@ mod tunnel_approval;
 pub use jdbc::{DbJdbcDriver, jdbc_driver_classes};
 pub mod conn;
 pub mod history;
+mod mongo;
 mod oracle;
 pub mod plan;
 pub mod plugin;
@@ -729,6 +730,15 @@ impl DbManager {
         Ok(all)
     }
 
+    /// The data sources [`sources`](Self::sources) leaves out: their driver is unknown here.
+    pub fn skipped_sources(&self) -> Vec<source::DbSkippedSource> {
+        let mut all = source::skipped(&self.root);
+        if let Some((dir, _)) = &self.global {
+            all.extend(source::skipped_global(dir));
+        }
+        all
+    }
+
     fn global_sources(&self) -> Vec<DataSource> {
         let Some((dir, _)) = &self.global else { return Vec::new() };
         source::load_global(dir).unwrap_or_else(|e| {
@@ -824,7 +834,12 @@ impl DbManager {
             }
             source::save(&self.root, &project)?;
             if let Ok(mut folders) = source::load_folders(&self.root) {
-                let known: std::collections::HashSet<&str> = sources.iter().map(|source| source.id.as_str()).collect();
+                let skipped = self.skipped_sources();
+                let known: std::collections::HashSet<&str> = sources
+                    .iter()
+                    .map(|source| source.id.as_str())
+                    .chain(skipped.iter().map(|source| source.id.as_str()))
+                    .collect();
                 let mut changed = false;
                 for folder in &mut folders {
                     let before = folder.sources.len();
@@ -1133,8 +1148,14 @@ impl DbManager {
             pool.close().await;
             return Ok(version);
         }
+        if let Pool::Mongo(p) = &pool {
+            let version = Box::pin(p.version()).await;
+            pool.close().await;
+            return version;
+        }
         let version = match source.driver {
             DbDriver::Jdbc => unreachable!("JDBC uses driver metadata"),
+            DbDriver::Mongodb => unreachable!("MongoDB answers a command"),
             DbDriver::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbDriver::Postgres | DbDriver::Clickhouse => "SELECT version()",
             DbDriver::Mysql => "SELECT CONCAT(@@version_comment, ' ', VERSION())",
@@ -1424,6 +1445,9 @@ impl DbManager {
         if let Pool::Snowflake(p) = pool {
             return snowflake::meta::schemas(p, system).await;
         }
+        if let Pool::Mongo(p) = pool {
+            return Box::pin(mongo::meta::databases(p, system)).await;
+        }
         let rows = match pool {
             Pool::Jdbc(p) => p.metadata(&["schemas"]).await?,
             _ => pool.rows(sql::schemas(pool.driver(), system), MAX_META_ROWS).await?,
@@ -1458,6 +1482,9 @@ impl DbManager {
     async fn tables_on(pool: &Pool, schema: &str) -> IdeResult<Vec<TableInfo>> {
         if let Pool::Snowflake(p) = pool {
             return snowflake::meta::tables(p, schema).await;
+        }
+        if let Pool::Mongo(p) = pool {
+            return Box::pin(mongo::meta::collections(p, schema)).await;
         }
         let rows = match pool {
             Pool::Jdbc(p) => p.metadata(&["tables", schema]).await?,
@@ -1548,6 +1575,9 @@ impl DbManager {
     ) -> IdeResult<TableDetails> {
         if let Pool::Snowflake(p) = pool {
             return snowflake::meta::table_details(p, schema, table).await;
+        }
+        if let Pool::Mongo(p) = pool {
+            return Box::pin(mongo::meta::details(p, schema, table)).await;
         }
         let driver = pool.driver();
         let rows = match pool {
@@ -1717,6 +1747,9 @@ impl DbManager {
         if let Pool::Snowflake(p) = &*pool {
             return snowflake::meta::schema_objects(p, schema).await;
         }
+        if let Pool::Mongo(_) = &*pool {
+            return Ok(SchemaObjects::default());
+        }
         let driver = pool.driver();
         let mut out = SchemaObjects::default();
         if let Some(q) = sql::routines(driver, schema) {
@@ -1827,6 +1860,7 @@ impl DbManager {
         };
         match driver {
             DbDriver::Jdbc => unreachable!("JDBC uses driver metadata"),
+            DbDriver::Mongodb => Err(mongo::unsupported()),
             DbDriver::Sqlite => {
                 let stmts = cells(pool.rows(&sql::sqlite_ddl(schema, name), MAX_META_ROWS).await?, 0);
                 if stmts.is_empty() {
@@ -1994,6 +2028,9 @@ impl DbManager {
         let mut tables: Vec<CompletionTable> = Vec::new();
         if let Pool::Jdbc(p) = &*pool {
             return self.jdbc_completion(id, p).await;
+        }
+        if let Pool::Mongo(_) = &*pool {
+            return Err(mongo::unsupported());
         }
         let default_schema = match sql::current_schema(driver) {
             None => "main".to_owned(),
@@ -2462,6 +2499,9 @@ impl DbManager {
             if self.source(id)?.driver == DbDriver::Clickhouse {
                 return Err(IdeError::invalid("ClickHouse manual transactions are unsupported"));
             }
+            if self.source(id)?.driver == DbDriver::Mongodb {
+                return Err(mongo::unsupported());
+            }
             if self.source(id)?.driver != DbDriver::Postgres
                 && let Some(connection) = self.opened_connection(id)
             {
@@ -2627,6 +2667,9 @@ impl DbManager {
         limit: u64,
         cancel: &CancellationToken,
     ) -> IdeResult<TablePage> {
+        if let Pool::Mongo(_) = pool {
+            return Err(mongo::unsupported());
+        }
         let details = Box::pin(Self::table_details_on(pool, catalog, schema, table)).await?;
         let mut result = if let Pool::Jdbc(p) = pool {
             let q = &p.identifier_quote;
@@ -2666,6 +2709,9 @@ impl DbManager {
         }
         if source.driver == DbDriver::Clickhouse {
             return Err(IdeError::invalid("ClickHouse table editing is unsupported"));
+        }
+        if source.driver == DbDriver::Mongodb {
+            return Err(mongo::unsupported());
         }
         let pool = self.pool(id).await?;
         let driver = pool.driver();

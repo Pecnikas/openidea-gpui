@@ -1307,3 +1307,63 @@ fn auto_refresh_shows_rows_written_elsewhere_until_it_is_paused_or_a_load_fails(
     wait(&mut rig, 6);
     assert!(table.read_with(&rig.cx, |t, _| t.error.is_some() && t.auto_refresh() == (5, true)));
 }
+
+#[gpui_kit::test]
+fn a_source_of_a_newer_version_is_named_and_mongodb_is_only_browsed(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let sources = b"[[data-source]]\nid = \"m\"\nname = \"shop\"\ndriver = \"mongodb\"\nhost = \"localhost\"\nssl = \"disable\"\n\n\
+        [[data-source]]\nid = \"network-1\"\nname = \"New\"\ndriver = \"futuredb\"\n";
+    let mut rig = rig_with(cx, &[("app.db", b""), (".openidea/data-sources.toml", sources)]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let p = panel.clone();
+    rig.until("the sources", |cx| p.read_with(cx, |p, _| p.sources.len() == 1));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let told = |rig: &common::Rig| {
+        overlay.read_with(&rig.cx, |o, _| o.log().iter().filter(|e| e.text.contains("New (futuredb)")).count())
+    };
+    assert_eq!(told(&rig), 1);
+    click(&mut rig, "db-refresh", 1);
+    assert_eq!(told(&rig), 1, "once until they change");
+
+    // No console and no script for a source that runs no SQL.
+    panel.update(&mut rig.cx, |p, cx| {
+        p.pick(Node::Source("m".into()), false, false, cx);
+        p.open_console_for_selected(cx);
+    });
+    rig.cx.run_until_parked();
+    let console = ide_gpui::db::console_key("m");
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&console)).is_none());
+
+    // Adding a source keeps the entry this version can't read.
+    let file = rig.project().join("app.db");
+    panel.update(&mut rig.cx, |p, cx| p.add_sqlite(file, cx));
+    let p = panel.clone();
+    rig.until("the new source", |cx| p.read_with(cx, |p, _| p.sources.len() == 2));
+    let text = std::fs::read_to_string(rig.project().join(".openidea/data-sources.toml")).unwrap();
+    assert!(text.contains("futuredb") && text.contains("mongodb"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_mongodb_source_is_tested_with_the_url_typed_as_its_host(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    click(&mut rig, "db-network", 1);
+    for _ in 0..3 {
+        click(&mut rig, "db-driver", 1);
+    }
+    click(&mut rig, "db-field-1", 1);
+    press(&mut rig, if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+    // The driver itself says what it can't work with, before it looks for a server.
+    rig.cx.simulate_input("mongodb://ann:secret@localhost:1/?tlsFoo=1");
+    click(&mut rig, "db-save", 1);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    rig.until("the answer", |cx| panel.read_with(cx, |p, _| p.form_status().is_some_and(|s| s.contains("tlsFoo"))));
+    assert!(!rig.project().join(".openidea/data-sources.toml").exists());
+}

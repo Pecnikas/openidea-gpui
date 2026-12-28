@@ -45,6 +45,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("db-database", "openidea/database/database"),
     ("db-disconnect", "openidea/database/disconnect"),
     ("db-filter-dropdown", "openidea/database/filterDropdown"),
+    ("db-mongodb", "openidea/database/mongodb"),
     ("db-mysql", "openidea/database/mysql"),
     ("db-postgres", "openidea/database/postgres"),
     ("db-schema", "openidea/database/schema"),

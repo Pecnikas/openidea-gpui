@@ -420,6 +420,7 @@ pub enum Pool {
     Jdbc(Box<crate::jdbc::JdbcPool>),
     Oracle(crate::oracle::OraclePool),
     Snowflake(crate::snowflake::SnowflakePool),
+    Mongo(Arc<crate::mongo::MongoPool>),
 }
 
 /// Some servers and proxies (e.g. Aliyun RDS for MySQL 5.6) advertise `CLIENT_DEPRECATE_EOF` but
@@ -1182,7 +1183,7 @@ fn looks_like_query(sql: &str) -> bool {
     )
 }
 
-fn file_setting(path: &str) -> Option<PathBuf> {
+pub(crate) fn file_setting(path: &str) -> Option<PathBuf> {
     let path = path.trim();
     (!path.is_empty()).then(|| ide_ssh::expand(path))
 }
@@ -1319,6 +1320,7 @@ impl Pool {
             Pool::Jdbc(_) => DbDriver::Jdbc,
             Pool::Oracle(_) => DbDriver::Oracle,
             Pool::Snowflake(_) => DbDriver::Snowflake,
+            Pool::Mongo(_) => DbDriver::Mongodb,
         }
     }
 
@@ -1328,6 +1330,7 @@ impl Pool {
         match self {
             Pool::Jdbc(p) => p.ping().await,
             Pool::Clickhouse(p) => p.ping().await,
+            Pool::Mongo(p) => Box::pin(p.ping()).await,
             _ => self.rows(self.ping_sql(), 1).await.map(|_| ()),
         }
     }
@@ -1342,6 +1345,11 @@ impl Pool {
     /// Opens a pool and one connection (so bad settings fail here).
     pub async fn connect(source: &DataSource, password: Option<&str>, root: Option<&Path>) -> IdeResult<Self> {
         const MAX: u32 = 4;
+        if source.driver == DbDriver::Mongodb {
+            // Boxed, here and in `lib.rs`: the driver's futures are large enough to overflow a debug build's stack.
+            let pool = Box::pin(crate::mongo::MongoPool::connect(source, password)).await?;
+            return Ok(Pool::Mongo(Arc::new(pool)));
+        }
         let setup = Setup::of(source)?;
         if source.driver == DbDriver::Clickhouse {
             return crate::clickhouse::ClickhousePool::connect(source, password, setup).await.map(Pool::Clickhouse);
@@ -1587,7 +1595,7 @@ impl Pool {
             }
             DbDriver::Jdbc => Err(IdeError::invalid("An installed JDBC driver profile is required")),
             DbDriver::Clickhouse => unreachable!(),
-            DbDriver::Oracle | DbDriver::Snowflake => unreachable!(),
+            DbDriver::Oracle | DbDriver::Snowflake | DbDriver::Mongodb => unreachable!(),
         }
     }
 
@@ -1597,6 +1605,7 @@ impl Pool {
             Pool::Clickhouse(p) => p.close(),
             Pool::Jdbc(p) => p.close().await,
             Pool::Snowflake(p) => p.close().await,
+            Pool::Mongo(p) => Box::pin(p.close()).await,
             Pool::Sqlite(p) => p.close().await,
             Pool::Postgres(p) => p.closed.store(true, Ordering::Relaxed),
             Pool::Mysql(p) => p.closed.store(true, Ordering::Relaxed),
@@ -1610,6 +1619,7 @@ impl Pool {
             Pool::Clickhouse(p) => p.is_closed(),
             Pool::Jdbc(p) => p.is_closed(),
             Pool::Snowflake(p) => p.is_closed(),
+            Pool::Mongo(p) => p.is_closed(),
             Pool::Sqlite(p) => p.is_closed(),
             Pool::Postgres(p) => p.closed.load(Ordering::Relaxed),
             Pool::Mysql(p) => p.closed.load(Ordering::Relaxed),
@@ -1933,6 +1943,7 @@ impl Held {
     pub async fn acquire(pool: &Pool) -> IdeResult<Self> {
         Ok(match pool {
             Pool::Jdbc(_) => return Err(IdeError::invalid("Custom JDBC manual transactions are unsupported")),
+            Pool::Mongo(_) => return Err(crate::mongo::unsupported()),
             Pool::Sqlite(p) => Held::Sqlite(p.acquire().await.map_err(db_err)?),
             Pool::Postgres(p) => Held::Postgres(Box::new(Lease::Pooled(p.get().await?))),
             Pool::Mysql(p) => Held::Mysql(Box::new(Lease::Pooled(p.get().await?))),
@@ -2317,7 +2328,12 @@ pub fn begin_statement(driver: DbDriver) -> &'static str {
         DbDriver::Mysql => "START TRANSACTION",
         DbDriver::SqlServer => "BEGIN TRAN",
         DbDriver::Oracle => "", // opens implicitly with autocommit off
-        DbDriver::Sqlite | DbDriver::Postgres | DbDriver::Clickhouse | DbDriver::Snowflake | DbDriver::Jdbc => "BEGIN",
+        DbDriver::Sqlite
+        | DbDriver::Postgres
+        | DbDriver::Clickhouse
+        | DbDriver::Snowflake
+        | DbDriver::Mongodb
+        | DbDriver::Jdbc => "BEGIN",
     }
 }
 

@@ -234,7 +234,7 @@ impl DatabasePanel {
     pub(super) fn drop_target(&self) -> Option<Drop> {
         let nodes = self.selection();
         let Node::Table(id, schema, _) = nodes.first()? else { return None };
-        let source = self.source(id).filter(|s| !s.read_only && s.driver != DbDriver::Jdbc)?;
+        let source = self.source(id).filter(|s| !s.read_only && s.driver != DbDriver::Jdbc && runs_sql(s.driver))?;
         let known = self.tables.get(&(id.clone(), schema.clone()))?;
         let mut objects = Vec::new();
         for node in &nodes {
@@ -394,11 +394,12 @@ impl DatabasePanel {
         let source = self.selected.as_ref().and_then(|n| self.source(n.source()));
         let connected = source.is_some_and(|s| self.connected.contains(&s.id));
         let one = self.selection().len() == 1;
+        let sql = source.is_none_or(|s| runs_sql(s.driver));
         let is_source = matches!(self.selected, Some(Node::Source(_)));
         let opens = matches!(self.selected, Some(Node::Table(..) | Node::Column(..)));
         let mut rows = vec![
-            MenuRow::item(0, "Edit Data").when(one && opens),
-            MenuRow::item(1, "Open Query Console").when(source.is_some()),
+            MenuRow::item(0, "Edit Data").when(one && opens && sql),
+            MenuRow::item(1, "Open Query Console").when(source.is_some() && sql),
             MenuRow::item(2, "Run SQL Script\u{2026}").when(!self.script_targets().is_empty() && self.script.is_none()),
             MenuRow::Sep,
             MenuRow::item(3, "Refresh"),
@@ -649,6 +650,7 @@ pub(super) fn source_icon(driver: DbDriver) -> &'static str {
         DbDriver::Sqlite => "db-sqlite",
         DbDriver::Postgres => "db-postgres",
         DbDriver::Mysql => "db-mysql",
+        DbDriver::Mongodb => "db-mongodb",
         _ => "db-database",
     }
 }
@@ -669,7 +671,8 @@ impl Render for DatabasePanel {
             return self.network_form(form, cx);
         }
         let editable = self.selected_source().and_then(|id| self.source(&id)).is_some_and(|s| {
-            matches!(s.driver, DbDriver::Postgres | DbDriver::Mysql) && !s.url_only && s.plugin_owner.is_none()
+            (matches!(s.driver, DbDriver::Postgres | DbDriver::Mysql) && !s.url_only || s.driver == DbDriver::Mongodb)
+                && s.plugin_owner.is_none()
         });
         let tool = grid::tool_button;
         let source_selected = matches!(self.selected, Some(Node::Source(_)));

@@ -21,7 +21,8 @@ impl Form {
             ..Default::default()
         });
         let port = draft.port.map(|p| p.to_string()).unwrap_or_default();
-        let fields = [draft.name.as_str(), &draft.host, &port, &draft.database, &draft.user, "", &draft.ssl_ca_file]
+        let host = if draft.driver == DbDriver::Mongodb && draft.url_only { &draft.url } else { &draft.host };
+        let fields = [draft.name.as_str(), host, &port, &draft.database, &draft.user, "", &draft.ssl_ca_file]
             .into_iter()
             .enumerate()
             .map(|(i, v)| cx.new(|cx| InputState::new(window, cx).default_value(v.to_owned()).masked(i == 5)))
@@ -34,6 +35,7 @@ impl Form {
         let mut s = self.draft.clone();
         s.name = read(0);
         s.host = read(1);
+        (s.url_only, s.url) = (false, String::new());
         s.database = read(3);
         s.user = read(4);
         s.ssl_ca_file = read(6);
@@ -45,12 +47,15 @@ impl Form {
         if s.driver != DbDriver::SqlServer {
             s.auth = DbAuth::default();
         }
+        if s.driver == DbDriver::Mongodb && s.host.contains("://") {
+            return mongo_url(s);
+        }
         let windows = s.auth == DbAuth::Windows;
         if windows {
             s.user.clear();
         }
         if s.host.is_empty()
-            || s.user.is_empty() && !windows
+            || s.user.is_empty() && !windows && s.driver != DbDriver::Mongodb
             || s.host.contains(['@', '/', '?', '#'])
             || s.host.contains(char::is_whitespace)
         {
@@ -61,6 +66,47 @@ impl Form {
         }
         Ok(s)
     }
+}
+
+/// A MongoDB source reached by the URL typed as its host: only the whole URL names an SRV record or several hosts. The
+/// password stays out of it, since the data source file can be shared.
+fn mongo_url(mut s: DataSource) -> Result<DataSource, &'static str> {
+    const BAD: &str = "Enter a URL starting with mongodb:// or mongodb+srv://";
+    let url = std::mem::take(&mut s.host);
+    let (scheme, rest) = url.split_once("://").ok_or(BAD)?;
+    if ide_db::source::scheme_driver(&scheme.to_ascii_lowercase()) != Some(DbDriver::Mongodb) {
+        return Err(BAD);
+    }
+    let (address, tail) = rest.split_at(rest.find(['/', '?']).unwrap_or(rest.len()));
+    let address = match address.rsplit_once('@') {
+        Some((user, hosts)) => format!("{}@{hosts}", user.split(':').next().unwrap_or_default()),
+        None => address.to_owned(),
+    };
+    let options = tail.split_once('?').map_or("", |(_, q)| q);
+    let option = |name: &str| {
+        let mut pairs = options.split('&').filter_map(|p| p.split_once('='));
+        pairs.find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.eq_ignore_ascii_case("true"))
+    };
+    let insecure = option("tlsInsecure").or(option("tlsAllowInvalidCertificates"));
+    match option("tls").or(option("ssl")) {
+        Some(false) => s.ssl = DbSslMode::Disable,
+        None if insecure.is_none() && !scheme.eq_ignore_ascii_case("mongodb+srv") => {}
+        _ => s.ssl = if insecure == Some(true) { DbSslMode::Require } else { DbSslMode::VerifyFull },
+    }
+    (s.url_only, s.url) = (true, format!("{scheme}://{address}{tail}"));
+    if s.name.is_empty() {
+        s.name = address.rsplit('@').next().unwrap_or_default().to_owned();
+    }
+    s.port = None;
+    s.user.clear();
+    s.database.clear();
+    Ok(s)
+}
+
+/// The password written in a MongoDB URL; Atlas's `<db_password>` is none.
+fn password_in(url: &str) -> Option<String> {
+    let typed = DataSource { driver: DbDriver::Mongodb, url_only: true, url: url.to_owned(), ..Default::default() };
+    typed.url_password().filter(|p| !p.is_empty() && !(p.starts_with('<') && p.ends_with('>')))
 }
 
 impl DatabasePanel {
@@ -79,7 +125,10 @@ impl DatabasePanel {
         };
         let previous = form.previous.clone();
         // Never reuse a saved password when testing a changed destination.
-        let secret = form.fields[5].read(cx).value().to_string();
+        let mut secret = form.fields[5].read(cx).value().to_string();
+        if secret.is_empty() && source.url_only {
+            secret = password_in(form.fields[1].read(cx).value().trim()).unwrap_or_default();
+        }
         form.busy = true;
         form.saving = save;
         form.status = Some("Testing connection…".into());
@@ -90,13 +139,17 @@ impl DatabasePanel {
             let project = host.project(&w)?;
             let db = &project.db;
             if previous.is_none() {
-                let sources = db.sources()?;
-                source.id =
-                    (1..).map(|n| format!("network-{n}")).find(|id| !sources.iter().any(|s| &s.id == id)).unwrap();
+                let mut taken: Vec<String> = db.sources()?.into_iter().map(|s| s.id).collect();
+                taken.extend(db.skipped_sources().into_iter().map(|s| s.id));
+                source.id = (1..).map(|n| format!("network-{n}")).find(|id| !taken.contains(id)).unwrap();
             }
             db.test(&source, Some(secret.clone()), None)
                 .await
-                .map_err(|_| IdeError::invalid("Connection failed. Check the host, credentials and TLS settings."))?;
+                .map_err(|e| match source.driver == DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {
+                    // Says which setting MongoDB can't work with.
+                    true => e,
+                    false => IdeError::invalid("Connection failed. Check the host, credentials and TLS settings."),
+                })?;
             if !save {
                 return Ok(None);
             }
@@ -172,10 +225,16 @@ impl DatabasePanel {
         cx.notify();
     }
 
+    /// What the form says about its last test.
+    pub fn form_status(&self) -> Option<&str> {
+        self.form.as_ref()?.status.as_deref()
+    }
+
     pub(super) fn network_form(&self, form: &Form, cx: &mut Context<Self>) -> AnyElement {
         let (driver, port) = match form.draft.driver {
             DbDriver::Postgres => ("PostgreSQL", "Port (5432)"),
             DbDriver::SqlServer => ("SQL Server", "Port (1433)"),
+            DbDriver::Mongodb => ("MongoDB", "Port (27017)"),
             _ => ("MySQL", "Port (3306)"),
         };
         let mut body = div().id("db-network-form").size_full().overflow_y_scroll().p_2().child(
@@ -189,6 +248,7 @@ impl DatabasePanel {
                         f.draft.driver = match f.draft.driver {
                             DbDriver::Postgres => DbDriver::Mysql,
                             DbDriver::Mysql => DbDriver::SqlServer,
+                            DbDriver::SqlServer => DbDriver::Mongodb,
                             _ => DbDriver::Postgres,
                         };
                         f.status = None;
@@ -196,6 +256,7 @@ impl DatabasePanel {
                     }
                 })),
         );
+        let mongo = form.draft.driver == DbDriver::Mongodb;
         let windows = form.draft.auth == DbAuth::Windows && form.draft.driver == DbDriver::SqlServer;
         // Only a Windows machine can sign in with the account it runs as; a source that asks for it keeps the choice.
         if form.draft.driver == DbDriver::SqlServer && (cfg!(windows) || windows) {
@@ -222,10 +283,10 @@ impl DatabasePanel {
         }
         for (i, label) in [
             "Name",
-            "Host",
+            if mongo { "Host or mongodb:// URL" } else { "Host" },
             port,
             "Database",
-            "User",
+            if mongo { "User (optional)" } else { "User" },
             "Password (enter again when editing)",
             "TLS root CA file (optional)",
         ]
@@ -254,9 +315,11 @@ impl DatabasePanel {
                     .small()
                     .label(format!("TLS · {tls}  ↻"))
                     .disabled(form.busy)
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         if let Some(f) = this.form.as_mut() {
                             f.draft.ssl = match f.draft.ssl {
+                                // MongoDB's driver has no mode that checks the CA alone.
+                                DbSslMode::VerifyFull if mongo => DbSslMode::Require,
                                 DbSslMode::VerifyFull => DbSslMode::VerifyCa,
                                 DbSslMode::VerifyCa => DbSslMode::Require,
                                 DbSslMode::Require => DbSslMode::Disable,
@@ -313,5 +376,32 @@ impl DatabasePanel {
                 )),
         )
         .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_mongodb_url_is_kept_without_its_password() {
+        let read = |url: &str| {
+            let source = DataSource { driver: DbDriver::Mongodb, host: url.into(), ..Default::default() };
+            let s = mongo_url(DataSource { ssl: DbSslMode::Disable, ..source }).unwrap();
+            assert!(s.url_only && s.host.is_empty());
+            (s.url, s.name, s.ssl)
+        };
+        let url = "mongodb+srv://ann:p%40ss@cluster.example/shop?retryWrites=true";
+        let kept = "mongodb+srv://ann@cluster.example/shop?retryWrites=true";
+        assert_eq!(read(url), (kept.into(), "cluster.example".into(), DbSslMode::VerifyFull));
+        assert_eq!(password_in(url).as_deref(), Some("p@ss"));
+        assert_eq!(password_in("mongodb+srv://ann:<db_password>@cluster.example"), None);
+        let plain = "mongodb://a:27018,b:27019/?replicaSet=rs0";
+        assert_eq!(read(plain), (plain.into(), "a:27018,b:27019".into(), DbSslMode::Disable));
+        assert_eq!(read("mongodb://a/?tls=true&tlsInsecure=true").2, DbSslMode::Require);
+        assert_eq!(read("mongodb://a?tls=true").2, DbSslMode::VerifyFull);
+        let other = DataSource { driver: DbDriver::Mongodb, host: "postgres://a".into(), ..Default::default() };
+        assert!(mongo_url(other).is_err());
     }
 }
