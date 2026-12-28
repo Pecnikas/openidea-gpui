@@ -29,7 +29,7 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
-    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review"]
+    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review", "window-focus"]
         .iter()
         .any(|f| fixture.ends_with(f));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures").join(fixture);
@@ -2043,6 +2043,27 @@ fn a_plugin_hears_which_files_changed_their_problems(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(told.lines().next(), Some(&*format!("paths:false:{},{}", a.display(), b.display())), "{told}");
+}
+
+#[gpui_kit::test]
+fn a_plugin_hears_when_its_window_takes_the_focus(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "window-focus");
+    let name = rig.project().file_name().unwrap().to_string_lossy().into_owned();
+    let ws = rig.ws.clone();
+    let text = move |cx: &gpui_kit::VisualTestContext| {
+        let bar = ws.read_with(cx, |w, _| w.status_bar().clone());
+        bar.read_with(cx, |b, _| b.plugin_list().iter().find(|i| i.id == "project").map(|i| i.item.text.clone()))
+    };
+    let shown = text.clone();
+    rig.until("its status item", |cx| shown(cx).is_some());
+    for _ in 0..3 {
+        rig.cx.deactivate_window();
+        rig.settle(std::time::Duration::from_millis(100));
+        rig.cx.update(|window, _| window.activate_window());
+        rig.settle(std::time::Duration::from_millis(100));
+    }
+    let wanted = format!("1 {name}");
+    rig.until("the focus", |cx| text(cx).as_deref() == Some(&*wanted));
 }
 
 #[gpui_kit::test]

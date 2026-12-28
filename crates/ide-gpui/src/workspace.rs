@@ -1165,6 +1165,7 @@ impl Workspace {
                 this.gfx.activation(window, cx);
                 this.schedule_mcp_report(window, cx);
                 let files = this.files_settings();
+                this.plugin_window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
@@ -1435,7 +1436,7 @@ impl Workspace {
             chooser,
             plugin_prompts: Default::default(),
             plugin_navigation,
-            plugin_events: Default::default(),
+            plugin_events: crate::plugins::events::Events::new(window.is_window_active()),
             plugin_debugs: Vec::new(),
             http: Default::default(),
             clients_pending: None,
