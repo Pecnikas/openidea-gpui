@@ -16,6 +16,12 @@ pub enum Layout {
     Split { dir: String, children: Vec<Layout> },
 }
 
+impl Layout {
+    pub fn empty() -> Self {
+        Layout::Pane { tabs: Vec::new(), active: 0 }
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub struct View {
     pub anchor: usize,
@@ -29,12 +35,17 @@ pub struct Tools {
     pub left: Option<String>,
     #[serde(default)]
     pub left_low: Option<String>,
+    /// Not in a session from before.
+    #[serde(default)]
+    pub right: Option<String>,
     pub bottom: Option<String>,
-    /// Width of the side tool window and height of the bottom one, in pixels.
+    /// Width of the side tool windows and height of the bottom one, in pixels.
     #[serde(default)]
     pub left_size: Option<f32>,
     #[serde(default)]
     pub bottom_size: Option<f32>,
+    #[serde(default)]
+    pub right_size: Option<f32>,
     /// The tool windows whose stripe button stays; `None` in a session from before.
     #[serde(default)]
     pub pinned: Option<Vec<String>>,
@@ -54,6 +65,13 @@ pub struct Session {
     pub files: BTreeMap<String, View>,
     #[serde(default)]
     pub tools: Option<Tools>,
+}
+
+impl Session {
+    /// A session without an open file.
+    pub fn empty() -> Self {
+        Self { version: VERSION, layout: Layout::empty(), active_pane: 0, files: BTreeMap::new(), tools: None }
+    }
 }
 
 fn file(data: &Path, root: &Path) -> PathBuf {
@@ -97,7 +115,11 @@ pub fn parse(bytes: &[u8], root: &Path) -> Option<Session> {
     if s.version != VERSION {
         return None;
     }
-    s.layout = check(s.layout, root, 0)?;
+    // The tool windows are kept for a project without an open file too.
+    s.layout = match check(s.layout, root, 0) {
+        None if s.tools.is_some() => Layout::empty(),
+        layout => layout?,
+    };
     s.files.retain(|p, _| Path::new(p).starts_with(root));
     Some(s)
 }
@@ -179,6 +201,22 @@ mod tests {
         let bytes = serde_json::to_vec(&session(layout)).unwrap();
         let got = parse(&bytes, root).unwrap();
         assert_eq!(got.layout, pane(&["/p/a", "/p/b"], 1));
+    }
+
+    #[test]
+    fn the_tool_windows_are_kept_without_a_file_and_an_old_session_loads() {
+        let root = Path::new("/p");
+        let tools = Tools { right: Some("database".into()), ..Tools::default() };
+        let s = Session { tools: Some(tools.clone()), ..Session::empty() };
+        assert_eq!(parse(&serde_json::to_vec(&s).unwrap(), root), Some(s));
+        // Files that are gone from the project do not take the tool windows with them.
+        let s = Session { tools: Some(tools.clone()), ..session(pane(&["/q/a"], 0)) };
+        assert_eq!(parse(&serde_json::to_vec(&s).unwrap(), root).unwrap().layout, Layout::empty());
+        let old = br#"{"version":1,"layout":{"kind":"pane","tabs":["/p/a"],"active":0},"active_pane":0,"files":{},
+            "tools":{"left":"project","left_low":null,"bottom":"run","left_size":300.0,"bottom_size":null}}"#;
+        let tools = parse(old, root).unwrap().tools.unwrap();
+        assert_eq!((tools.left.as_deref(), tools.bottom.as_deref()), (Some("project"), Some("run")));
+        assert_eq!(tools.right, None);
     }
 
     #[test]

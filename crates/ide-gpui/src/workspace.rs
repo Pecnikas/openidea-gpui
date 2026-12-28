@@ -470,9 +470,12 @@ pub struct Workspace {
     side_split: Entity<ResizableState>,
     low_split: Entity<ResizableState>,
     bottom_split: Entity<ResizableState>,
-    /// Side width and bottom height of the session, still to be applied once the panels have a size.
-    sizes: (Option<f32>, Option<f32>),
-    sizes_pending: bool,
+    /// Left width, bottom height and right width as the session has them.
+    sizes: [Option<f32>; 3],
+    /// Those still to be applied, each once its panel is open and has a size.
+    sizes_pending: [Option<f32>; 3],
+    /// Whether the left side, the bottom and the right side were open in the last frame.
+    laid_out: [bool; 3],
     quick: Entity<QuickOpen>,
     everywhere: Entity<crate::everywhere::Everywhere>,
     find_popup: Entity<FindPopup>,
@@ -1445,8 +1448,9 @@ impl Workspace {
             side_split: cx.new(|_| ResizableState::default()),
             low_split: cx.new(|_| ResizableState::default()),
             bottom_split: cx.new(|_| ResizableState::default()),
-            sizes: (None, None),
-            sizes_pending: false,
+            sizes: [None; 3],
+            sizes_pending: [None; 3],
+            laid_out: [false; 3],
             quick,
             everywhere,
             find_popup: find_popup.clone(),
@@ -1716,6 +1720,39 @@ impl Workspace {
         window.defer(cx, move |window, cx| {
             git.update(cx, |g, cx| if created { g.created(paths, window, cx) } else { g.deleted(paths, window, cx) })
         });
+    }
+
+    /// Where the size of the left side, the bottom and the right side is.
+    fn split_of(&self, side: usize) -> (&Entity<ResizableState>, usize) {
+        match side {
+            0 => (&self.side_split, 0),
+            1 => (&self.bottom_split, 1),
+            _ => (&self.side_split, 2),
+        }
+    }
+
+    /// Gives the open panels the sizes of the session.
+    fn apply_sizes(&mut self, open: [bool; 3], window: &mut Window, cx: &mut Context<Self>) {
+        // A panel that was hidden until now takes a size only once it is laid out.
+        let drawn = std::mem::replace(&mut self.laid_out, open);
+        let mut applied = [false; 3];
+        for i in 0..3 {
+            let Some(size) = self.sizes_pending[i].filter(|_| open[i] && drawn[i]) else { continue };
+            // A resize starts from the last layout, so the other side of the same split waits for the next frame.
+            if i == 2 && applied[0] {
+                continue;
+            }
+            let (split, ix) = self.split_of(i);
+            let split = split.clone();
+            if split.read(cx).sizes().get(ix).is_some_and(|s| *s > px(0.)) {
+                split.update(cx, |s, cx| s.resize_panel(ix, px(size), window, cx));
+                self.sizes_pending[i] = None;
+                applied[i] = true;
+            }
+        }
+        if self.sizes_pending != [None; 3] && (open != drawn || applied != [false; 3]) {
+            cx.notify();
+        }
     }
 
     /// The side tool window and the bottom one: the split state holds the panel sizes.
@@ -4253,36 +4290,35 @@ impl Workspace {
         if self.editors.read(cx).restoring() {
             return;
         }
-        if !self.sizes_pending {
-            let read = |state: &Entity<ResizableState>, open: bool, ix: usize, cx: &App| {
-                state.read(cx).sizes().get(ix).map(|s| f32::from(*s)).filter(|s| open && *s > 0.)
-            };
-            self.sizes = (
-                read(&self.side_split, self.left.is_some() || self.left_low.is_some(), 0, cx).or(self.sizes.0),
-                read(&self.bottom_split, self.bottom.is_some(), 1, cx).or(self.sizes.1),
-            );
+        let open = [self.left.is_some() || self.left_low.is_some(), self.bottom.is_some(), self.right.is_some()];
+        for (i, open) in open.into_iter().enumerate() {
+            let (split, ix) = self.split_of(i);
+            let size = split.read(cx).sizes().get(ix).map(|s| f32::from(*s)).filter(|s| open && *s > 0.);
+            if self.sizes_pending[i].is_none() && size.is_some() {
+                self.sizes[i] = size;
+            }
         }
         let sizes = self.sizes;
-        let session = self.editors.read(cx).snapshot(cx).map(|mut s| {
-            s.tools = Some(crate::session::Tools {
-                left: self.left.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[0].clone()),
-                left_low: self.left_low.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[1].clone()),
-                bottom: self.bottom.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[2].clone()),
-                left_size: sizes.0,
-                bottom_size: sizes.1,
-                window: self.window_place,
-                pinned: Some(
-                    ToolId::ALL.into_iter().filter(|t| self.pinned.contains(t)).map(|t| t.label().to_owned()).collect(),
-                ),
-                hidden: {
-                    let mut hidden: Vec<String> = self.hidden_tools.iter().cloned().collect();
-                    hidden.sort();
-                    hidden
-                },
-            });
-            s
+        let mut session = self.editors.read(cx).snapshot(cx).unwrap_or_else(crate::session::Session::empty);
+        session.tools = Some(crate::session::Tools {
+            left: self.left.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[0].clone()),
+            left_low: self.left_low.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[1].clone()),
+            bottom: self.bottom.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[2].clone()),
+            right: self.right.map(|t| t.name().to_owned()).or_else(|| self.absent_tools[3].clone()),
+            left_size: sizes[0],
+            bottom_size: sizes[1],
+            right_size: sizes[2],
+            window: self.window_place,
+            pinned: Some(
+                ToolId::ALL.into_iter().filter(|t| self.pinned.contains(t)).map(|t| t.label().to_owned()).collect(),
+            ),
+            hidden: {
+                let mut hidden: Vec<String> = self.hidden_tools.iter().cloned().collect();
+                hidden.sort();
+                hidden
+            },
         });
-        crate::session::store(&self.backend.dirs.data, &root, session.as_ref());
+        crate::session::store(&self.backend.dirs.data, &root, Some(&session));
     }
 
     fn restore_session(&mut self, root: &Path, window: &mut Window, cx: &mut Context<Self>) {
@@ -4294,16 +4330,18 @@ impl Workspace {
         if let Some(tools) = &session.tools {
             let all = self.tools();
             let find = |name: &Option<String>| all.iter().copied().find(|t| Some(t.name()) == name.as_deref());
-            self.sizes = (tools.left_size, tools.bottom_size);
-            self.sizes_pending = self.sizes != (None, None);
             let left = find(&tools.left).filter(|t| t.is_left());
             self.left = left.filter(|t| !t.is_left_low());
             self.left_low = find(&tools.left_low).or(left).filter(|t| t.is_left_low());
-            self.bottom = find(&tools.bottom).filter(|t| !t.is_left());
+            self.bottom = find(&tools.bottom).filter(|t| !t.is_left() && !t.is_right());
+            self.right = find(&tools.right).filter(|t| t.is_right());
+            self.sizes = [tools.left_size, tools.bottom_size, tools.right_size];
+            self.sizes_pending = self.sizes;
             let absent = |name: &Option<String>| {
                 name.clone().filter(|n| n.starts_with("plugin.") && !all.iter().any(|t| t.name() == n))
             };
-            self.absent_tools = [absent(&tools.left), absent(&tools.left_low), absent(&tools.bottom), None];
+            self.absent_tools =
+                [absent(&tools.left), absent(&tools.left_low), absent(&tools.bottom), absent(&tools.right)];
             self.hidden_tools = tools.hidden.iter().cloned().collect();
             if let Some(names) = &tools.pinned {
                 self.pinned = ToolId::ALL.into_iter().filter(|t| names.iter().any(|n| n == t.label())).collect();
@@ -7732,27 +7770,8 @@ impl Render for Workspace {
             .filter(|t| [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t)))
             .map(|t| div().size_full().pl(half).pb(half).child(self.island(t, cx)));
         let left_open = side.is_some();
-        if self.sizes_pending {
-            let apply = |state: &Entity<ResizableState>,
-                         open: bool,
-                         ix: usize,
-                         size: &mut Option<f32>,
-                         window: &mut Window,
-                         cx: &mut Context<Self>| {
-                let ready = open && state.read(cx).sizes().get(ix).is_some_and(|s| *s > px(0.));
-                if let (true, Some(v)) = (ready, *size) {
-                    state.update(cx, |s, cx| s.resize_panel(ix, px(v), window, cx));
-                    *size = None;
-                }
-            };
-            let (mut side, mut bottom) = self.sizes;
-            apply(&self.side_split, left_open, 0, &mut side, window, cx);
-            apply(&self.bottom_split, self.bottom.is_some(), 1, &mut bottom, window, cx);
-            if (side, bottom) != self.sizes {
-                self.sizes_pending = side.is_some() || bottom.is_some();
-                cx.notify();
-            }
-        }
+        let panels = self.maximized.is_none() && !self.view_mode.hides_chrome();
+        self.apply_sizes([left_open, self.bottom.is_some(), self.right.is_some()].map(|o| o && panels), window, cx);
         if self.view_mode.hides_chrome() {
             // The layout state is left alone, so leaving the mode brings back what it hid.
             let columns =

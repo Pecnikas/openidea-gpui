@@ -56,6 +56,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - A dialog blocks the shortcuts of the window beneath it.
 - A question that starts with a value, such as Rename, has it selected, so typing replaces it.
 - Cut, Copy and Paste in the Project view have their usual shortcuts.
+- Tool windows come back after a restart when no file was open, and those on the right side too.
 
 ### Git and version control
 
