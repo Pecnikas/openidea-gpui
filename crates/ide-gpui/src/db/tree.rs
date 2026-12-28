@@ -14,6 +14,8 @@ pub(super) struct Row {
     pub(super) node: Node,
     label: String,
     detail: Option<String>,
+    /// The whole detail, where `detail` is shortened.
+    tip: Option<String>,
     /// The table's size, at the right edge.
     size: Option<String>,
     icon: &'static str,
@@ -85,6 +87,19 @@ fn column_detail(c: &ColumnInfo) -> String {
         Some(default) => format!("{} = {}", c.data_type, default.replace('\n', " ")),
         None => c.data_type.clone(),
     }
+}
+
+fn column_comment(c: &ColumnInfo) -> Option<String> {
+    let words: Vec<&str> = c.comment.as_deref()?.split_whitespace().collect();
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+fn clip(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let short: String = text.chars().take(max - 1).collect();
+    format!("{}\u{2026}", short.trim_end())
 }
 
 /// `512 B`, `12.5 MB`.
@@ -522,6 +537,7 @@ impl DatabasePanel {
                 depth: 0,
                 label: s.name.clone(),
                 detail: s.file.as_ref().map(|f| f.0.display().to_string()),
+                tip: None,
                 size: None,
                 icon: source_icon(s.driver),
                 expanded: Some(open),
@@ -538,6 +554,7 @@ impl DatabasePanel {
                     depth: 1,
                     label: schema.clone(),
                     detail: None,
+                    tip: None,
                     size: None,
                     icon: "db-schema",
                     expanded: Some(open),
@@ -570,6 +587,7 @@ impl DatabasePanel {
             depth,
             label: t.name.clone(),
             detail: t.comment.clone(),
+            tip: None,
             size: level.sizes.and_then(|m| m.get(&t.name)).map(|t| size_text(t.total_bytes)),
             icon: if t.kind == DbTableKind::Table { "db-table" } else { "db-view" },
             expanded: Some(open),
@@ -586,7 +604,11 @@ impl DatabasePanel {
                 rows.push(Row {
                     depth: depth + 1,
                     label: c.name.clone(),
-                    detail: Some(column_detail(c)),
+                    tip: column_comment(c).map(|text| format!("{} \u{b7} {text}", column_detail(c))),
+                    detail: Some(match column_comment(c) {
+                        Some(text) => format!("{} \u{b7} {}", column_detail(c), clip(&text, 40)),
+                        None => column_detail(c),
+                    }),
                     size: None,
                     icon: if key { "db-column-key" } else { "db-column" },
                     expanded: None,
@@ -606,6 +628,7 @@ impl DatabasePanel {
             depth: depth + 1,
             label: locale::text("partitions").to_string(),
             detail: Some(parts.len().to_string()),
+            tip: None,
             size: None,
             icon: "folder",
             expanded: Some(open),
@@ -744,6 +767,7 @@ impl Render for DatabasePanel {
                 .pl(px(8. + row.depth as f32 * 16.))
                 .pr_2()
                 .when(selected, |d| d.bg(p.selected))
+                .when_some(row.tip, |d, tip| d.tooltip(theme::tooltip(tip)))
                 .when(!selected, |d| d.hover(|d| d.bg(p.hover)))
                 .child(match row.expanded {
                     Some(open) => div()
@@ -867,5 +891,10 @@ mod tests {
         assert_eq!(column_detail(&c), "bigint");
         c.default = Some("nextval('s')".into());
         assert_eq!(column_detail(&c), "bigint = nextval('s')");
+        assert_eq!(column_comment(&c), None);
+        c.comment = Some(" the order's\n number ".into());
+        assert_eq!(column_comment(&c).as_deref(), Some("the order's number"));
+        assert_eq!(clip("the order's number", 11), "the order'\u{2026}");
+        assert_eq!(clip("short", 5), "short");
     }
 }
