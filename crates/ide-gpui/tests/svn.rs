@@ -326,3 +326,36 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
     assert_eq!(std::fs::read_to_string(out.path().join("trunk/a.txt")).unwrap(), "one\n");
     assert!(!out.path().join("trunk/.svn").exists());
 }
+
+/// A copy whose format is older than what svn writes can be converted, after a question; `svn` 1.15 is a script here
+/// that answers for its version and its `upgrade`, and the installed svn does the rest.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn working_copies_converts_a_copy_to_a_newer_format(cx: &mut TestAppContext) {
+    let Some((mut rig, git, dir, _url, server)) = checkout(cx) else { return };
+    let (tool, log) = (server.path().join("svn115"), server.path().join("upgrades"));
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*--version*) echo 1.15.0; exit;;\nesac\nfor a; do\nif [ \"$a\" = upgrade ]; then echo \"$@\" >> '{}'; exit; fi\ndone\nexec svn \"$@\"\n",
+        log.display()
+    );
+    std::fs::write(&tool, script).unwrap();
+    common::make_executable(&tool);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::settings::SettingsScope::Global,
+        "vcs.svn.executable".into(),
+        serde_json::to_string(&tool).unwrap(),
+    )
+    .unwrap();
+    let view = rig.cx.update(|window, cx| svnview::open_working_copies(git.clone(), window, cx));
+    rig.until("the working copies", |cx| view.read_with(cx, |v, _| !v.is_busy()));
+    click(&mut rig, "svn-copy-convert-0");
+    assert!(!log.exists(), "it asks first");
+    click(&mut rig, "svn-copy-convert-now");
+    rig.until("the upgrade", |cx| log.exists() && view.read_with(cx, |v, _| !v.is_busy()));
+    let ran = std::fs::read_to_string(&log).unwrap();
+    assert!(ran.contains("--compatible-version 1.15") && ran.contains(&dir.display().to_string()), "{ran}");
+    assert_eq!(view.read_with(&rig.cx, |v, _| v.error().map(str::to_owned)), None);
+}

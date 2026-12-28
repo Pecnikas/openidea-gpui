@@ -73,6 +73,8 @@
   "Name of the branch to switch to, trunk, or a repository URL:": "Имя ветки для переключения, trunk или URL репозитория:",
   "Switching…": "Переключение…",
   "Switched to {line}": "Переключено на {line}",
+  "Convert to {format} Format…": "Преобразовать в формат {format}…",
+  "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.": "Новый формат нельзя вернуть к прежнему, и старые клиенты Subversion не смогут прочитать рабочую копию.",
   "All conflicts resolved": "Все конфликты разрешены",
   "All Plugins": "Все плагины",
   "All selected commits must be on the current branch": "Все выбранные коммиты должны быть в текущей ветке",
