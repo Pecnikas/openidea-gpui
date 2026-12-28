@@ -40,6 +40,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |
 | `src/input/editor/lsp/completions.rs` | `refresh_completions`: asks the provider again for the open list's word while its first row is selected | the plugins' items show before a slow server's, which join the same list |
 | `src/input/editor/lsp/completions.rs` | `inline_completion_text()`; an opening completion list drops the inline suggestion, and several carets ask for none | the editor shows plugins' and servers' inline suggestions, and Tab has to know whether one is on screen |
+| `src/input/base/element.rs` | the cover painted under the first line of an inline suggestion takes the colour of its row (active line, line decorations) | the suggestion showed as a white box on the current line |
 | `src/input/base/state.rs` | `steps_over()`: whether a typed closer only moves the caret over the one there | a Go template's block start is finished by a `}` that is typed or stepped over |
 | `src/input/base/state.rs` | `set_keys_only(bool)`: `accepts_text_input` is false while set | an input method wrote text into the editor in Vim's Normal mode |
 | `src/input/base/state.rs` | `replace_text_in_range_silent` is public | snippet mirrors are written without opening the completion menu (B30) |
