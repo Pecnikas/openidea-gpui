@@ -85,13 +85,23 @@ pub enum ResponseEvent {
 
 impl EventEmitter<ResponseEvent> for ResponseView {}
 
-/// `200 OK`, or the transport error.
+/// `200 OK`, the status of a gRPC call (`NOT_FOUND: no such user`), or the transport error.
 pub fn status_line(exchange: &HttpExchange) -> String {
     match (&exchange.response, &exchange.entry.error) {
+        (Some(HttpResponse { grpc: Some(grpc), .. }), _) if grpc.message.is_empty() => grpc.name.clone(),
+        (Some(HttpResponse { grpc: Some(grpc), .. }), _) => format!("{}: {}", grpc.name, grpc.message),
         (Some(r), _) => format!("{} {} {}", r.version, r.status, r.status_text).trim().to_owned(),
         (None, Some(e)) => e.clone(),
         (None, None) => "No response".into(),
     }
+}
+
+/// Whether the server answered that it did what was asked.
+pub fn succeeded(exchange: &HttpExchange) -> bool {
+    exchange.response.as_ref().is_some_and(|r| match &r.grpc {
+        Some(grpc) => grpc.is_ok(),
+        None => r.status < 400,
+    })
 }
 
 /// `1.2 KB, 35 ms`.
@@ -283,6 +293,7 @@ impl ResponseView {
                         url: sent.url.clone(),
                         status: Some(status),
                         total_ms: Some(ttfb_ms),
+                        grpc_status: None,
                         file: None,
                         error: None,
                     };
@@ -301,6 +312,7 @@ impl ResponseView {
                         stopped: false,
                         ttfb_ms,
                         total_ms: ttfb_ms,
+                        grpc: None,
                     };
                     self.body = Some(Body { exchange: entry.id.clone(), lines: Vec::new(), styles: Vec::new() });
                     self.exchange = Some(HttpExchange {
@@ -529,8 +541,7 @@ impl Render for ResponseView {
                 .iter()
                 .enumerate()
                 .map(|(i, e)| {
-                    let failed =
-                        e.response.as_ref().is_none_or(|r| r.status >= 400) || script_lines(e).iter().any(|l| l.0);
+                    let failed = !succeeded(e) || script_lines(e).iter().any(|l| l.0);
                     div()
                         .id(("http-step", i))
                         .debug_selector(move || format!("http-step-{i}"))
@@ -567,7 +578,7 @@ impl Render for ResponseView {
                 .child(if self.running { "Sending the request\u{2026}" } else { "No response yet" })
                 .into_any_element(),
             (Some(exchange), _) => {
-                let ok = exchange.response.as_ref().is_some_and(|r| r.status < 400);
+                let ok = succeeded(exchange);
                 let ending = if self.live { Some("Streaming") } else { ending(exchange) };
                 let head = div()
                     .flex_none()
@@ -942,11 +953,8 @@ impl Workspace {
         let view = view.read(cx);
         let Some(exchange) = &view.exchange else { return };
         let (Some(bytes), Some(response)) = (bytes(exchange, view.remote), &exchange.response) else { return };
-        let name = ide_http::filename::suggested(
-            &exchange.request.url,
-            &response.headers,
-            response.content_type.as_deref(),
-        );
+        let name =
+            ide_http::filename::suggested(&exchange.request.url, &response.headers, response.content_type.as_deref());
         let dir = self.backend().host.project(&self.backend().window).map(|p| p.root.to_path_buf());
         let dir = dir.ok().filter(|_| !view.remote).unwrap_or_else(std::env::temp_dir);
         let asked = cx.prompt_for_new_path(&dir, Some(&name));
@@ -956,7 +964,9 @@ impl Workspace {
             let write = this.update(cx, |this, cx| {
                 this.backend().call_trusted(cx, move |host, w| async move {
                     match bytes {
-                        Bytes::History(id) => ops::http::http_save_response(&host, &w, id, target.into()).await.map(drop),
+                        Bytes::History(id) => {
+                            ops::http::http_save_response(&host, &w, id, target.into()).await.map(drop)
+                        }
                         Bytes::File(from) => {
                             // Copying a file onto itself would empty it.
                             let copy = move || match from == target {
@@ -975,11 +985,8 @@ impl Workspace {
             let written = write.await;
             this.update(cx, |this, cx| match written {
                 Ok(()) => {
-                    let text = crate::locale::message(
-                        "The response is saved to {path}",
-                        "path",
-                        &path.display().to_string(),
-                    );
+                    let text =
+                        crate::locale::message("The response is saved to {path}", "path", &path.display().to_string());
                     this.notify(Level::Info, text, cx);
                 }
                 Err(e) => {
@@ -1207,7 +1214,8 @@ impl Workspace {
                 let items = entries
                     .iter()
                     .map(|e| {
-                        let status = e.status.map(|s| s.to_string()).or_else(|| e.error.clone()).unwrap_or_default();
+                        let status = e.grpc_status.clone().or_else(|| e.status.map(|s| s.to_string()));
+                        let status = status.or_else(|| e.error.clone()).unwrap_or_default();
                         crate::chooser::Item::new(format!("{} {}", e.method, e.url)).detail(status)
                     })
                     .collect();
@@ -1283,6 +1291,7 @@ mod tests {
                 url: "http://x".into(),
                 status: Some(200),
                 total_ms: Some(12.4),
+                grpc_status: None,
                 file: None,
                 error: None,
             },
@@ -1308,6 +1317,7 @@ mod tests {
                 stopped: false,
                 ttfb_ms: 5.0,
                 total_ms: 12.4,
+                grpc: None,
             }),
             script: None,
             pre_script: None,
@@ -1390,6 +1400,21 @@ mod tests {
         assert_eq!(body_language("text/html;charset=utf-8"), Some("html"));
         assert_eq!(body_language("application/soap+xml"), Some("xml"));
         assert_eq!(body_language("text/plain"), None);
+    }
+
+    #[test]
+    fn a_grpc_call_shows_its_own_status() {
+        let mut e = exchange("{}", "application/json");
+        assert!(succeeded(&e));
+        let grpc = |code, name: &str, message: &str| ide_http::grpc::GrpcStatus {
+            code,
+            name: name.into(),
+            message: message.into(),
+        };
+        e.response.as_mut().unwrap().grpc = Some(grpc(5, "NOT_FOUND", "no such user"));
+        assert_eq!((status_line(&e).as_str(), succeeded(&e)), ("NOT_FOUND: no such user", false));
+        e.response.as_mut().unwrap().grpc = Some(grpc(0, "OK", ""));
+        assert_eq!((status_line(&e).as_str(), succeeded(&e)), ("OK", true));
     }
 
     #[test]

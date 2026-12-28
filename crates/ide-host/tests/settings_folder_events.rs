@@ -26,7 +26,7 @@ struct Fixture {
 impl Fixture {
     fn open(repos: &[&str]) -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
         let root = base.join("project");
         for repo in repos {
             let repo = root.join(repo);

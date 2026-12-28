@@ -5,8 +5,7 @@ use reqwest::Url;
 /// The leaf of `raw`, without a folder or a character some file system refuses.
 fn sanitized(raw: &str) -> Option<String> {
     let leaf = raw.trim().rsplit(['/', '\\']).next().unwrap_or_default();
-    let clean: String =
-        leaf.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
+    let clean: String = leaf.chars().map(|c| if c.is_control() || "<>:\"|?*".contains(c) { '_' } else { c }).collect();
     let clean = clean.trim();
     (!clean.is_empty() && clean != "." && clean != "..").then(|| clean.to_owned())
 }
