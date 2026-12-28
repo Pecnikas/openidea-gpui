@@ -14,10 +14,9 @@ use std::rc::Rc;
 pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) -> String {
     let date = |ms: Option<u64>| ms.map_or(tr("Unknown").to_string(), |ms| crate::difftab::stamp(ms as f64));
     let file = |size: Option<u64>, modified: Option<u64>| match size {
-        Some(size) => messages(
-            "{size} bytes \u{b7} modified {time}",
-            &[("size", &size.to_string()), ("time", &date(modified))],
-        ),
+        Some(size) => {
+            messages("{size} bytes \u{b7} modified {time}", &[("size", &size.to_string()), ("time", &date(modified))])
+        }
         None => tr("Unknown").to_string(),
     };
     let scope = tr(if change.project { "Project" } else { "Global" });
@@ -31,7 +30,11 @@ pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) ->
         message("{path} changed since you approved it.", "path", &change.path),
         String::new(),
         message("Approved on {approved}", "approved", &date(change.approved_ms)),
-        message("Previous file \u{b7} {previous}", "previous", &file(change.previous_size, change.previous_modified_ms)),
+        message(
+            "Previous file \u{b7} {previous}",
+            "previous",
+            &file(change.previous_size, change.previous_modified_ms),
+        ),
         message("New file \u{b7} {current}", "current", &file(Some(change.size), change.modified_ms)),
         String::new(),
         tr(risk).to_string(),

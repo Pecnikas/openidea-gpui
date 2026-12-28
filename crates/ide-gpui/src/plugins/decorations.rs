@@ -175,8 +175,7 @@ fn notice_banner(at: usize, plugin: String, notice: PublishedNotice, cx: &mut Co
                 .tooltip(crate::locale::text("Dismiss"))
                 .on_click(cx.listener(move |this, _, _, _| {
                     let Some(plugins) = this.backend.plugins() else { return };
-                    commands::plugin_dismiss_editor_notice(&plugins, plugin.clone(), token.clone())
-                        .ok();
+                    commands::plugin_dismiss_editor_notice(&plugins, plugin.clone(), token.clone()).ok();
                 })),
         )
         .into_any_element()

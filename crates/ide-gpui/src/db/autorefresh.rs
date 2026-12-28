@@ -208,13 +208,9 @@ mod tests {
         for text in ["", "0", "-5", "+5", "1.5", "5s", "99999999999"] {
             assert_eq!(parse_seconds(text), None, "{text:?}");
         }
-        assert_eq!([0, 1, 5, 60, 90, 300].map(label), [
-            "Disabled",
-            "1 second",
-            "5 seconds",
-            "1 minute",
-            "90 seconds",
-            "5 minutes"
-        ]);
+        assert_eq!(
+            [0, 1, 5, 60, 90, 300].map(label),
+            ["Disabled", "1 second", "5 seconds", "1 minute", "90 seconds", "5 minutes"]
+        );
     }
 }

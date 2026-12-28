@@ -1232,9 +1232,10 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
     apply_settings(&mut rig, &view);
     choose(&mut rig, "plugin-host-deny");
     rig.until("no approved host", |_| {
-        info().net_settings.iter().any(|n| {
-            !n.http && n.host.is_none() && n.pending.as_deref() == Some("other.example.com")
-        })
+        info()
+            .net_settings
+            .iter()
+            .any(|n| !n.http && n.host.is_none() && n.pending.as_deref() == Some("other.example.com"))
     });
 }
 

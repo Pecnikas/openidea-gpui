@@ -2,10 +2,10 @@
 //! through its entity, so a view never has to update the workspace while the workspace updates it.
 
 use crate::theme::{self, metrics};
-use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{cell::Cell, rc::Rc};
@@ -206,9 +206,7 @@ impl Overlay {
         let name = self.input.as_ref()?.read(cx).value().trim().to_owned();
         Some(match &validation.checked {
             _ if name.is_empty() => (String::new(), false),
-            Some((checked, refusal)) if *checked == name => {
-                (refusal.clone().unwrap_or_default(), refusal.is_none())
-            }
+            Some((checked, refusal)) if *checked == name => (refusal.clone().unwrap_or_default(), refusal.is_none()),
             _ => ("Checking\u{2026}".to_owned(), false),
         })
     }

@@ -149,13 +149,13 @@ pub(super) fn pages() -> Vec<PageSpec> {
             indents.push(Opt::text(key("formatterPath"), "Eclipse formatter file"));
         }
         let page = PageSpec::new(format!("editor.codeStyle.{id}"), groups::EDITOR, format!("Code Style › {name}"))
-                .order(31 + i as i32)
-                .keywords(&["code style", "indent", "tabs and indents"])
-                .project_scope()
-                .section(Section::new(
-                    "Tabs and Indents",
-                    indents.into_iter().map(|o| o.hint("0 uses the General value.")).collect(),
-                ));
+            .order(31 + i as i32)
+            .keywords(&["code style", "indent", "tabs and indents"])
+            .project_scope()
+            .section(Section::new(
+                "Tabs and Indents",
+                indents.into_iter().map(|o| o.hint("0 uses the General value.")).collect(),
+            ));
         pages.push(if *id == "sql" { sql(page) } else { page });
     }
     pages

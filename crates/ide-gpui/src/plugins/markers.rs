@@ -76,9 +76,7 @@ impl PluginMark {
     fn led_to(&self, plugin: &str, to: &ide_core::Location) -> bool {
         self.answered.iter().filter(|(s, m)| *s == Source::Provider && m.plugin_id == plugin).any(|(_, m)| {
             m.target.as_ref().is_some_and(|t| {
-                t.path == to.path
-                    && t.range.start.line <= to.range.end.line
-                    && to.range.start.line <= t.range.end.line
+                t.path == to.path && t.range.start.line <= to.range.end.line && to.range.start.line <= t.range.end.line
             })
         })
     }

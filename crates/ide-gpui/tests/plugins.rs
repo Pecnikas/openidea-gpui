@@ -479,12 +479,13 @@ fn a_marketplace_plugin_installs_with_the_plugins_it_needs(cx: &mut TestAppConte
     rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.is_open()));
     let body = overlay.read_with(&rig.cx, |o, _| o.body().unwrap().to_owned());
     assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)).as_deref(), Some("Install App 1.0.0?"));
-    assert!(body.contains("Base 1.0.0\n") && body.ends_with("Optional plugins it can use\n\u{2022} Extra 1.0.0"), "{body}");
+    assert!(
+        body.contains("Base 1.0.0\n") && body.ends_with("Optional plugins it can use\n\u{2022} Extra 1.0.0"),
+        "{body}"
+    );
 
     // With the optional one the question comes again, for all three.
-    rig.cx.update(|window, cx| {
-        overlay.update(cx, |o, cx| o.choose("Install with Optional Plugins", window, cx))
-    });
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install with Optional Plugins", window, cx)));
     rig.until("the second question", |cx| {
         overlay.read_with(cx, |o, _| o.body().is_some_and(|b| b.contains("Extra 1.0.0") && !b.contains("Optional")))
     });
@@ -492,7 +493,8 @@ fn a_marketplace_plugin_installs_with_the_plugins_it_needs(cx: &mut TestAppConte
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
     rig.until("the plugins", |_| host.list(None).plugins.len() == 3);
     rig.until("the notice", |cx| {
-        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains("Installed App 1.0.0\nInstalled with it: ")))
+        overlay
+            .read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains("Installed App 1.0.0\nInstalled with it: ")))
     });
 }
 

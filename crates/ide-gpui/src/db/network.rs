@@ -143,13 +143,13 @@ impl DatabasePanel {
                 taken.extend(db.skipped_sources().into_iter().map(|s| s.id));
                 source.id = (1..).map(|n| format!("network-{n}")).find(|id| !taken.contains(id)).unwrap();
             }
-            db.test(&source, Some(secret.clone()), None)
-                .await
-                .map_err(|e| match source.driver == DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {
+            db.test(&source, Some(secret.clone()), None).await.map_err(|e| {
+                match source.driver == DbDriver::Mongodb && e.kind == ide_core::error::ErrorKind::InvalidInput {
                     // Says which setting MongoDB can't work with.
                     true => e,
                     false => IdeError::invalid("Connection failed. Check the host, credentials and TLS settings."),
-                })?;
+                }
+            })?;
             if !save {
                 return Ok(None);
             }

@@ -19,8 +19,8 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, Wind
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
-use ide_host::plugins::{PluginInfo, PluginProgram, commands};
 use ide_host::plugins::ui_points::{SettingOption, SettingSchema, setting_icon_asset};
+use ide_host::plugins::{PluginInfo, PluginProgram, commands};
 use ide_plugin::ProgramChange;
 use ide_workspace::SettingsScope;
 use ide_workspace::settings::{key_segments, plugin_setting};
@@ -531,14 +531,7 @@ impl PluginSettings {
                             .small()
                             .disabled(self.busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.approve_program(
-                                    cap.clone(),
-                                    scope,
-                                    change.clone(),
-                                    revision.clone(),
-                                    window,
-                                    cx,
-                                )
+                                this.approve_program(cap.clone(), scope, change.clone(), revision.clone(), window, cx)
                             })),
                     )
                 }
@@ -1420,9 +1413,12 @@ impl PluginSettings {
                 Some(_) => ("{path} is not approved yet", "Allow", format!("plugin-folder-approve-{key}")),
                 None => ("Reads files under {path}", "Remove", format!("plugin-folder-remove-{key}")),
             };
-            let row = div().flex().flex_wrap().items_center().gap_2().child(
-                div().min_w_0().child(message(text, "path", &path)),
-            );
+            let row = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(div().min_w_0().child(message(text, "path", &path)));
             let allow = pending.is_some();
             let button = Button::new(SharedString::from(id.clone()))
                 .debug_selector(move || id)
@@ -1667,12 +1663,14 @@ fn question(
     window.open_alert_dialog(cx, move |alert, _, _| {
         let button = |name: &str, label: &str, allow: bool| {
             let (answer, id) = (answer.clone(), format!("{id}-{name}"));
-            Button::new(SharedString::from(id.clone())).debug_selector(move || id).label(tr(label)).small().on_click(move |_, window, cx| {
-                if let Some(tx) = answer.take() {
-                    tx.send(allow).ok();
-                }
-                window.close_dialog(cx);
-            })
+            Button::new(SharedString::from(id.clone())).debug_selector(move || id).label(tr(label)).small().on_click(
+                move |_, window, cx| {
+                    if let Some(tx) = answer.take() {
+                        tx.send(allow).ok();
+                    }
+                    window.close_dialog(cx);
+                },
+            )
         };
         let allow = button("allow", allow, true);
         let deny = button("deny", "Deny", false).primary();

@@ -526,39 +526,37 @@ impl<'a> Layout<'a> {
             let joins = frame.clause == "FROM" && starts_join(word) && !modifies_join(prev_word);
             let list_column = item_column(&frame.clause).map(|c| indent + c);
             let closes = it.is(")");
-            let target = if block == Block::Condition
-                && closes
-                && (style.indent_subqueries || after_comment || kept_break)
-            {
-                Some(if style.closing_under_parent { frame.parent_indent.unwrap_or(indent) } else { indent })
-            } else if query && nested && closes && style.closing_under_parent {
-                Some(frame.parent_indent.unwrap_or(parent))
-            } else if connective && style.indent_subqueries && (block == Block::Condition || filter) {
-                Some(if block == Block::Condition { indent } else { indent + style.indent })
-            } else if after_comment {
-                Some(list_column.filter(|_| query && !clause && !joins).unwrap_or(indent))
-            } else if ended && it.kind != Kind::Comment {
-                Some(indent)
-            } else if closes && block == Block::Create {
-                Some(parent)
-            } else if query && !word.is_empty() && frame.count > 0 {
-                if clause {
-                    Some(indent).filter(|_| !self.at_line_start())
-                } else if word == "ON" && frame.clause == "VALUES" {
+            let target =
+                if block == Block::Condition && closes && (style.indent_subqueries || after_comment || kept_break) {
+                    Some(if style.closing_under_parent { frame.parent_indent.unwrap_or(indent) } else { indent })
+                } else if query && nested && closes && style.closing_under_parent {
+                    Some(frame.parent_indent.unwrap_or(parent))
+                } else if connective && style.indent_subqueries && (block == Block::Condition || filter) {
+                    Some(if block == Block::Condition { indent } else { indent + style.indent })
+                } else if after_comment {
+                    Some(list_column.filter(|_| query && !clause && !joins).unwrap_or(indent))
+                } else if ended && it.kind != Kind::Comment {
                     Some(indent)
-                } else if joins {
-                    Some(if style.joins_at_from { indent } else { indent + 9 })
-                } else if connective && filter {
-                    Some(indent + if word == "AND" { 2 } else { 3 })
-                } else if matches!(word, "INSERT" | "UPDATE" | "DELETE") && after(")") {
-                    // The statement after `with x as (…)`.
-                    Some(indent)
+                } else if closes && block == Block::Create {
+                    Some(parent)
+                } else if query && !word.is_empty() && frame.count > 0 {
+                    if clause {
+                        Some(indent).filter(|_| !self.at_line_start())
+                    } else if word == "ON" && frame.clause == "VALUES" {
+                        Some(indent)
+                    } else if joins {
+                        Some(if style.joins_at_from { indent } else { indent + 9 })
+                    } else if connective && filter {
+                        Some(indent + if word == "AND" { 2 } else { 3 })
+                    } else if matches!(word, "INSERT" | "UPDATE" | "DELETE") && after(")") {
+                        // The statement after `with x as (…)`.
+                        Some(indent)
+                    } else {
+                        None
+                    }
                 } else {
                     None
-                }
-            } else {
-                None
-            };
+                };
             let in_select = frame.clause == "SELECT";
             let in_union = frame.clause == "UNION";
             if let Some(column) = target {
@@ -615,8 +613,7 @@ impl<'a> Layout<'a> {
             if self.line.len() + usize::from(trailer) > margin
                 && let Some(split) = self.split.take()
             {
-                let rest: Vec<char> =
-                    self.line[split.at..].iter().copied().skip_while(|c| c.is_whitespace()).collect();
+                let rest: Vec<char> = self.line[split.at..].iter().copied().skip_while(|c| c.is_whitespace()).collect();
                 // A subquery opened in the part that moves goes with it.
                 let shift = self.line.len() as isize - rest.len() as isize - split.indent as isize;
                 let owner = &mut self.frames[split.depth - 1];
@@ -872,9 +869,8 @@ fn space_before(prev: Option<&Item>, it: &Item, before_prev: Option<&Item>, unar
         return true;
     }
     // `into users (`: a list of columns, unlike the arguments of a call.
-    let target = || {
-        before_prev.is_some_and(|t| t.kind == Kind::Word && matches!(&*t.upper, "INTO" | "TABLE" | "EXISTS"))
-    };
+    let target =
+        || before_prev.is_some_and(|t| t.kind == Kind::Word && matches!(&*t.upper, "INTO" | "TABLE" | "EXISTS"));
     match prev.kind {
         Kind::Word if prev.upper == "CAST" => false,
         Kind::Word if !is_reserved(&prev.text, Dialect::Db(DbDriver::Sqlite)) => target(),

@@ -1,9 +1,7 @@
 //! Calls between plugins (API 1.27): the permission of each API, what the plugin that answers
 //! may do, and what the caller sees when the other plugin is missing or fails.
 use ide_extension::Risk;
-use ide_host::plugins::{
-    Consent, PluginEvent, PluginHost, PluginInfo, PluginStatus, PluginWorkspace,
-};
+use ide_host::plugins::{Consent, PluginEvent, PluginHost, PluginInfo, PluginStatus, PluginWorkspace};
 use ide_plugin::{HostError, Invocation, Limits};
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};

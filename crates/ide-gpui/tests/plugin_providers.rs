@@ -428,9 +428,8 @@ fn a_plugins_suggestion_is_shown_at_the_caret_and_taken_with_tab(cx: &mut TestAp
             s.set_selected_range(0..0, cx);
         })
     });
-    let shown = |cx: &gpui_kit::VisualTestContext| {
-        state.read_with(cx, |s, _| s.inline_completion_text().map(str::to_owned))
-    };
+    let shown =
+        |cx: &gpui_kit::VisualTestContext| state.read_with(cx, |s, _| s.inline_completion_text().map(str::to_owned));
     let text = |cx: &gpui_kit::VisualTestContext| state.read_with(cx, |s, _| s.text().to_string());
 
     rig.cx.simulate_input("x = ");

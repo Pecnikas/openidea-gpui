@@ -943,7 +943,9 @@ fn sql_files_and_consoles_are_reformatted_as_the_sql_code_style_says(cx: &mut Te
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.simulate_keystrokes("cmd-alt-l");
     let s = state.clone();
-    rig.until("the default style", |cx| s.read_with(cx, |s, _| s.text().to_string().starts_with("SELECT id,\n       name\n")));
+    rig.until("the default style", |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().starts_with("SELECT id,\n       name\n"))
+    });
 
     apply(
         &mut rig,
@@ -958,7 +960,9 @@ fn sql_files_and_consoles_are_reformatted_as_the_sql_code_style_says(cx: &mut Te
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.cx.simulate_keystrokes("cmd-alt-l");
     let s = state.clone();
-    rig.until("the chosen style", |cx| s.read_with(cx, |s, _| s.text().to_string().starts_with("select id, name\nfrom people\n")));
+    rig.until("the chosen style", |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().starts_with("select id, name\nfrom people\n"))
+    });
 
     // A console follows the same style, for the selected statement only.
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());

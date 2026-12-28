@@ -146,7 +146,9 @@ impl Workspace {
         // A plugin that switches the input method has to hear of a Vim mode before the next key.
         let now = matches!(
             event,
-            WorkbenchEvent::ProjectTreeExpanded(_) | WorkbenchEvent::InputModeChanged(_) | WorkbenchEvent::WindowFocused
+            WorkbenchEvent::ProjectTreeExpanded(_)
+                | WorkbenchEvent::InputModeChanged(_)
+                | WorkbenchEvent::WindowFocused
         );
         self.plugin_events.push(event);
         if now {

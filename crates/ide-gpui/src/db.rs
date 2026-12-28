@@ -585,9 +585,7 @@ impl Render for Console {
             .children(self.outcomes.iter().map(|o| {
                 let first = o.statement.text.lines().next().unwrap_or_default().to_owned();
                 div().flex().flex_row().gap_2().child(div().text_color(p.fg_secondary).child(first)).child(
-                    div()
-                        .text_color(if o.error.is_some() { p.danger } else { p.fg_muted })
-                        .child(self.line_of(o)),
+                    div().text_color(if o.error.is_some() { p.danger } else { p.fg_muted }).child(self.line_of(o)),
                 )
             }));
         div()
@@ -996,7 +994,13 @@ impl Render for TableView {
                 self.grid.clone().into_any_element()
             }))
             .when(self.page.is_none() && !self.loading && self.error.is_none(), |d| {
-                d.child(div().debug_selector(|| "db-table-cancelled".into()).p_2().text_color(p.fg_muted).child(locale::text("Cancelled")))
+                d.child(
+                    div()
+                        .debug_selector(|| "db-table-cancelled".into())
+                        .p_2()
+                        .text_color(p.fg_muted)
+                        .child(locale::text("Cancelled")),
+                )
             })
             .children(self.auto_refresh_menu(cx))
             .children(self.history_menu(cx))
@@ -1034,7 +1038,9 @@ impl Node {
             Node::Source(_) => None,
             Node::Schema(id, _) => Some(Node::Source(id.clone())),
             Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
-            Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => Some(Node::Table(id.clone(), schema.clone(), table.clone())),
+            Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => {
+                Some(Node::Table(id.clone(), schema.clone(), table.clone()))
+            }
         }
     }
 }
