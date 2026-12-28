@@ -3078,7 +3078,7 @@ fn a_project_linked_from_outside_the_root_gets_no_build_state() {
     let mut left: Vec<_> =
         fs::read_dir(&core).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     left.sort();
-    assert_eq!(left, ["pom.xml", "src", "target"]);
+    assert_eq!(left, ["pom.xml", "src"]);
     assert_eq!(f.steps_of_launch(), Vec::<String>::new());
 }
 

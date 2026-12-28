@@ -1091,8 +1091,10 @@ impl Resolver {
             ContextScope::Config(config)
         };
         let per_project = ContextScope::Project(project_dir.to_path_buf());
+        // Each module spells its parent from its own folder (`mod-a/../pom.xml`).
+        let real = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         for scope in [&shared, &per_project] {
-            if let Some(c) = self.contexts.get(&(path.to_path_buf(), scope.clone(), packaging.to_owned())) {
+            if let Some(c) = self.contexts.get(&(real.clone(), scope.clone(), packaging.to_owned())) {
                 return c.clone();
             }
         }
@@ -1184,7 +1186,7 @@ impl Resolver {
         // large reactors do not retain a full managed-dependency table per module.
         if depth > 0 || pom.packaging() == "pom" {
             let scope = if ctx.per_project { per_project } else { shared };
-            self.contexts.insert((path.to_path_buf(), scope, packaging.to_owned()), ctx.clone());
+            self.contexts.insert((real, scope, packaging.to_owned()), ctx.clone());
         }
         ctx
     }
