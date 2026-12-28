@@ -18,6 +18,13 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - C and C++: configure, build and run CMake projects in a Docker container; Generate handles arrays, move-only fields and operators.
 - XML: generate a DTD, and go to the class from the Java names in logging, JPA, Hibernate, JSF, Struts and TestNG files.
 - GitHub workflows: jobs, contexts and functions, and Go to Definition on an action. GitLab CI jobs and stages, Makefile targets, problems in `.editorconfig`, quick fixes for JSON Schema.
+- fish is a built-in language. CUDA files open as C++, `.t` files as Perl.
+- Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
+- Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
+- Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name.
+- Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Maven: Show Effective POM and checks for newer versions.
+- Android: Build APK, Build App Bundle and Clean Project.
+- .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
 
 ### Editor
 
@@ -31,29 +38,45 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Vim mode in the commit message, more of `.ideavimrc`, and the input method is off outside Insert.
 - Notebooks: split and merge cells, run the cells above or below.
 - CSV and TSV files over 512 MB open read-only, page by page.
+- Emmet: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP.
+- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them.
+- Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
+- Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
+- The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
 
 ### Search and project
 
 - Find in Files names the function of each result and can change case in a regex replacement with `\u`, `\l`, `\U`, `\L` and `\E`. Search Everywhere calculates and opens `file#L42`.
 - Reformat File asks for the scope, imports and rearranging. Flatten Packages lists packages by their full name. The Bookmarks window lists breakpoints too.
 - The symbol index takes less memory and loads faster.
+- Find Usages lists results while the servers are still searching and has a settings dialog. The preview below the results is a real editor, and results stay on their code while you edit.
+- Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
+- Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
+- Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 
 ### Git and version control
 
 - Git Log filters by several branches. A single change can be committed from the gutter. Worktrees have a context menu, and Stash can group files by folder.
 - Diff: Find in the left side, and one menu for whitespace, highlighting, soft wrap and scrolling.
 - GitHub Issues: more filters and sorting. Subversion: incoming changes, working copies and a repository browser.
+- Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merging a pull request starts from the message GitHub proposes.
+- The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch and convert the working copy to a newer format.
 
 ### Run, debug and test
 
 - Set Next Statement, inline watches, Pin to Top in Variables, merged identical threads in a thread dump, Go core dumps.
 - Import Tests from File, Show Diff for failed assertions, and gutter runs for Minitest, testify, Vitest 5, Terraform and OpenTofu.
 - Coverage for Deno, Java, Spring and Go programs, an HTML report, and aggregated JaCoCo reports.
+- Run Spock and ScalaTest tests from the gutter. Show Diff for XCTest and Swift Testing failures, several test reports imported at once, Maven run configurations imported from JetBrains IDEs, and Cargo test templates used by gutter runs.
+- Move a breakpoint by dragging it, keep using the IDE beside Evaluate Expression, inline values in Rust format strings, and deadlocks between static initializers in a thread dump. Attach to Tuanjie editors.
+- Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish.
+- JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
 
 ### Remote development
 
 - Open a folder in WSL, or on an x86_64 Windows machine over SSH (#83).
 - The IDE offers to rebuild a dev container when its configuration changes.
+- SSH through an HTTP or SOCKS5 proxy, and Kerberos sign-in on macOS. The files of a commit can be uploaded to a server from the Git Log.
 
 ### HTTP client and databases
 
@@ -61,17 +84,23 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Endpoints lists the routes of Django, Go (net/http, Gin, Chi, Gorilla mux) and Micronaut, and reads Laravel and Symfony routes the way the frameworks do.
 - Database: add, duplicate and paste rows, copy rows as SQL INSERT, and Stop ends the running statement.
 - Services: pull an image, Exec, Scale and Create Container.
+- Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
+- Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page.
 
 ### AI agents and plugins
 
 - Agent Settings has a Providers tab. A conversation can be exported as Markdown, and Claude Code's suggested next prompt is accepted with Tab.
 - Plugin API 1.24 to 1.26: plugins can provide the merge editor, open links of their hosts, add gutter buttons and labels, and extend the menus of commits, changed files, Maven and Gradle.
 - Plugin pages show screenshots, and the marketplace sorts by downloads, name or date. The IDE asks before a plugin runs a tool that was installed after you allowed the plugin.
+- An agent can read the console output of a debug session and run Java programs and tests through MCP. A task's changes no longer include edits made before it or by another task.
+- Plugin API 1.27: plugins can call each other's APIs, check a rename, show notices above an editor, refresh inlay hints and read a folder you choose in their settings. The marketplace installs what a plugin requires together with it.
+- The IDE asks before a plugin runs a program that was replaced since you allowed it.
 
 ### Changed
 
 - Enter in the "Other" answer to an agent starts a new line; Ctrl+Enter (Cmd+Enter on macOS) sends it.
 - Coverage follows the file in the editor. Child debug sessions are grouped under their parent.
+- Databases, the plugin runtime, the MCP server's status, Logcat and GitLab start when they are first used. Large projects use less memory for the index and are searched with fewer pauses.
 
 ### Fixed
 
@@ -93,6 +122,12 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
 - A failed reinstall of a tool keeps the version that was installed.
 - QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709.
+- Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries.
+- The Java and Python language servers say when they run out of memory; the Java one restarts.
+- Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
+- Partial staging and patches work with unusual file names and folder prefixes.
+- A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
+- Menus and tooltips name keys and the file manager as Linux and Windows do.
 
 ## [0.3.0] - 2026-12-23
 

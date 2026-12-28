@@ -30,7 +30,7 @@ fn list_tokens(node: Node) -> Option<(Option<Node>, Node, Node)> {
 }
 
 /// Converts `node` and the patterns in it.
-fn convert_list(node: Node, text: &str, short: bool, edits: &mut Vec<Edit>) -> Option<()> {
+fn convert_list(node: Node, short: bool, edits: &mut Vec<Edit>) -> Option<()> {
     let (keyword, open, close) = list_tokens(node)?;
     match keyword {
         Some(keyword) if short => {
@@ -48,7 +48,7 @@ fn convert_list(node: Node, text: &str, short: bool, edits: &mut Vec<Edit>) -> O
     for child in all_children(node) {
         let nested = if child.kind() == "by_ref" { child.named_child(0) } else { Some(child) };
         if let Some(nested) = nested.filter(|n| n.kind() == "list_literal") {
-            convert_list(nested, text, short, edits)?;
+            convert_list(nested, short, edits)?;
         }
     }
     Some(())
@@ -68,7 +68,7 @@ fn list_syntax(sides: &[Node], text: &str, at: usize, no_short: bool) -> Option<
         return None;
     }
     let mut edits = Vec::new();
-    convert_list(list, text, short, &mut edits)?;
+    convert_list(list, short, &mut edits)?;
     let title = if short { "Convert to short list syntax" } else { "Convert to traditional list syntax" };
     Some(rewrite(title, edits, at))
 }
@@ -398,6 +398,9 @@ fn value_type(node: Node, element: Node, text: &str) -> Option<&'static str> {
         return None;
     }
     let value = element.child_by_field_name("default_value")?;
+    if slice(text, value).is_empty() {
+        return None;
+    }
     Some(match value.kind() {
         "string" | "encapsed_string" | "heredoc" | "nowdoc" => "string",
         "integer" => "int",
@@ -406,7 +409,6 @@ fn value_type(node: Node, element: Node, text: &str) -> Option<&'static str> {
         "array_creation_expression" => "array",
         _ => return None,
     })
-    .filter(|_| !slice(text, value).is_empty())
 }
 
 fn property_actions(tree: &Tree, text: &str, at: usize, unit: &str, level: Option<f32>) -> Vec<Intention> {
