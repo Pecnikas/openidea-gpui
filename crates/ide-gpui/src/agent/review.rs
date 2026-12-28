@@ -261,7 +261,7 @@ impl Workspace {
     /// Moves the editor in front to the edit its file was opened for, once its edits are known.
     fn arrive_at_change(&mut self, cx: &mut Context<Self>) {
         if let Some(view) = self.active_editor(cx) {
-            view.update(cx, |v, cx| hunks::arrive(v, cx));
+            view.update(cx, hunks::arrive);
         }
     }
 
