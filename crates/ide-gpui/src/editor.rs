@@ -5445,6 +5445,8 @@ pub struct EditorArea {
     moved: HashMap<PathBuf, (u32, bool)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
+    /// Where the caret and the scroll were in the files whose tab was closed.
+    left_at: HashMap<PathBuf, crate::session::View>,
 }
 
 impl EditorArea {
@@ -5541,6 +5543,7 @@ impl EditorArea {
             library_files: Default::default(),
             other_java_said: false,
             closed: Vec::new(),
+            left_at: HashMap::new(),
         }
     }
 
@@ -6636,6 +6639,9 @@ impl EditorArea {
                                     cx.notify()
                                 })
                                 .detach();
+                                if let Some(place) = this.left_at.get(&path).copied().filter(|_| pos.is_none()) {
+                                    view.update(cx, |v, cx| v.set_view_state(place, cx));
+                                }
                                 this.tabs.push(view.clone());
                                 if this.diff_wanted.remove(&path) {
                                     this.diff_opened.push(view.clone());
@@ -7090,6 +7096,8 @@ impl EditorArea {
         let gone = self.tabs.remove(i);
         gone.update(cx, |v, _| v.recovery_discard());
         let doc = gone.read(cx).doc;
+        let place = gone.read(cx).view_state(cx);
+        self.left_at.insert(gone.read(cx).path.clone(), place);
         self.pinned.remove(&gone.entity_id());
         self.preview = self.preview.filter(|id| *id != gone.entity_id());
         if gone.read(cx).backend.exists(&gone.read(cx).path) {
