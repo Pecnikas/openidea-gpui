@@ -45,6 +45,7 @@ pub mod index_ops;
 pub(crate) mod injections;
 mod inlay_hints;
 mod install;
+mod install_set;
 pub mod intellij;
 mod ipc;
 mod java_agents;
@@ -55,8 +56,10 @@ mod mcp;
 pub mod navigation;
 mod net_requests;
 mod network_inbox;
+mod plugin_apis;
 mod points;
 mod problems_changed;
+mod programs;
 mod project_generators;
 mod project_structure;
 mod project_view;
@@ -87,12 +90,13 @@ pub use icons::{
     MAX_PLUGIN_ICON, map_asset as icon_theme_map_asset, plugin_icon, sanitize_svg, svg_prefix as icon_theme_svg_prefix,
 };
 pub(crate) use inlay_hints::merge as merge_inlay_hints;
+pub use install_set::ConsentedPackage;
 pub use market::{
     INDEX_FILE as MARKET_INDEX_FILE, MarketPlugin, OFFICIAL_INDEX as OFFICIAL_MARKET_INDEX, OFFICIAL_PUBLISHER,
     reachable_from as market_href_reachable_from, read_url as read_market_url, resolve as resolve_market_href,
 };
 pub use points::{COMMANDS, CommandDecl, register_builtin_points};
-pub use providers::{ProviderKind, set_editor_providers};
+pub use providers::{ProviderKind, RenamePolicyCheck, set_editor_providers};
 pub(crate) use providers::{RenameEdits, editor_plugin_host, editor_providers as editor_providers_for};
 pub use screenshots::{PluginScreenshot, plugin_screenshots, write_bundle as write_screenshot_bundle};
 pub(crate) use semantic_tokens::merge as merge_semantic_tokens;
@@ -286,6 +290,8 @@ struct Batches {
     running: Option<BTreeSet<EventKind>>,
     files_pending: HashMap<FilesQueueKey, PendingFiles>,
     running_token: Option<Arc<()>>,
+    /// The instance and window (with its project) that last got `window-focused`.
+    focused: Option<(std::sync::Weak<Actor>, FilesQueueKey)>,
 }
 
 type FilesQueueKey = (Option<String>, Option<PathBuf>);
@@ -394,6 +400,9 @@ pub struct InstallPreview {
     pub authors: Vec<String>,
     pub has_code: bool,
     pub capabilities: Vec<CapabilityInfo>,
+    /// Ids of the `capabilities` the installed version was neither granted nor
+    /// refused (all of them on a first install).
+    pub gained: Vec<String>,
     pub contributions: Vec<ContributionCount>,
     pub warnings: Vec<String>,
     /// Version currently installed under the same id.
@@ -520,6 +529,8 @@ pub struct PluginHost {
     default_market_url: RwLock<Option<String>>,
     /// Tools › Download sources: where plugin packages are fetched from first.
     downloads: RwLock<ide_core::settings::ToolDownloadSettings>,
+    /// Permissions to ask for since plugins that expose APIs came or changed.
+    api_questions: Mutex<plugin_apis::Questions>,
     /// Updates not confirmed yet (the new version hasn't started once): what
     /// to roll back to.
     updates: Mutex<HashMap<String, PendingUpdate>>,
@@ -644,6 +655,7 @@ impl PluginHost {
             default_market_url: RwLock::new(None),
             downloads: RwLock::new(Default::default()),
             updates: Mutex::default(),
+            api_questions: Mutex::default(),
             remote_projects: Mutex::default(),
             tracked_projects: Mutex::default(),
             project_policy: RwLock::new(Arc::new(|_| false)),
@@ -1441,6 +1453,17 @@ impl PluginHost {
 
     /// Validates a package for the install page: nothing is copied or run.
     pub fn preview_install(&self, src: &Path) -> IdeResult<InstallPreview> {
+        self.preview_install_with(src, &[])
+    }
+
+    /// [`Self::preview_install`] for a package installed together with those in `with`: the
+    /// APIs it calls may be theirs.
+    pub fn preview_install_with(&self, src: &Path, with: &[&Path]) -> IdeResult<InstallPreview> {
+        let with: Vec<Package> = with
+            .iter()
+            .filter(|dir| **dir != src)
+            .map(|dir| Ok(Package::new(Manifest::load(dir).map_err(IdeError::invalid)?, dir.to_path_buf())))
+            .collect::<IdeResult<_>>()?;
         let _preview = self.unpacked_packages.lock().get(src).cloned();
         let (pkg, set) = self.validate_package(src)?;
         if let Some(problem) = self.signature_problem(src) {
@@ -1454,13 +1477,8 @@ impl PluginHost {
             .as_ref()
             .and_then(|_| self.ledger.lock().get(&Subject::Installed(m.id.clone())).cloned())
             .filter(|g| g.confirmed);
-        let granted = |c: &Capability| grant.as_ref().is_some_and(|g| g.has(c));
-        let mut capabilities: Vec<_> = m
-            .capabilities_with_contributions(&set.capabilities)
-            .map(|(c, optional)| CapabilityInfo::new(c, optional, granted(c)))
-            .collect();
-        annotate_java_agent_vm_options(&mut capabilities, m);
-        explain_capabilities(&mut capabilities, &pkg);
+        let links = self.api_links(m, &with);
+        let mut capabilities = self.capabilities_of(&pkg, &set.capabilities, &links, grant.as_ref());
         capabilities.sort_by(|a, b| b.risk.cmp(&a.risk).then(a.id.cmp(&b.id)));
         let signer_changed = self.signer_changed(&m.id, src);
         let answered = |c: &CapabilityInfo| {
@@ -1468,6 +1486,7 @@ impl PluginHost {
         };
         let needs_consent =
             grant.is_none() || publisher.is_none() || signer_changed || !capabilities.iter().all(answered);
+        let gained = capabilities.iter().filter(|c| !answered(c)).map(|c| c.id.clone()).collect();
         let docs = plugin_docs(&pkg).unwrap_or_else(|_| PluginDocs::from_manifest(m));
         let digest = consent_digest(src, &set.files, m)?;
         Ok(InstallPreview {
@@ -1478,6 +1497,7 @@ impl PluginHost {
             authors: m.authors.clone(),
             has_code: m.wasm.is_some(),
             capabilities,
+            gained,
             contributions: counts(m),
             warnings: set.warnings.clone(),
             replaces,
@@ -1493,6 +1513,14 @@ impl PluginHost {
     /// reference) with the user's `consent`, replacing an installed version
     /// with the same id atomically.
     pub fn install_from_dir(&self, src: &Path, consent: &Consent) -> IdeResult<PluginInfo> {
+        let _guard = self.lifecycle.lock();
+        let info = self.install_keeping_versions(src, consent)?;
+        install::prune(&self.plugins_dir.join(&info.id));
+        Ok(info)
+    }
+
+    /// [`Self::install_from_dir`], leaving every earlier version on disk.
+    fn install_keeping_versions(&self, src: &Path, consent: &Consent) -> IdeResult<PluginInfo> {
         let _preview = self.unpacked_packages.lock().get(src).cloned();
         let _guard = self.lifecycle.lock();
         let (pkg, set) = self.validate_package(src)?;
@@ -1561,7 +1589,8 @@ impl PluginHost {
             }
         };
         // Consent covers what the install page showed.
-        let request = request_for(&subject, &pkg.manifest, &hash, &set.capabilities);
+        let links = self.api_links(&pkg.manifest, &[]);
+        let request = request_for(&subject, &pkg.manifest, &hash, &set.capabilities, &links);
         let dir = install::active_dir(&root).ok_or_else(|| IdeError::internal("the installed version is missing"))?;
         if !same_dir {
             let mut updates = self.updates.lock();
@@ -1590,7 +1619,6 @@ impl PluginHost {
                 return Err(error);
             }
         }
-        install::prune(&root);
         self.settle_dependents(&id);
         self.changed();
         self.info_of(&id)
@@ -1692,7 +1720,8 @@ impl PluginHost {
         }
         let hash = self.package_hash_of(&plugin);
         let extra = plugin.meta.lock().declared_extra.clone();
-        let request = request_for(&plugin.subject(), plugin.manifest(), &hash, &extra);
+        let links = self.api_links(plugin.manifest(), &[]);
+        let request = request_for(&plugin.subject(), plugin.manifest(), &hash, &extra, &links);
         self.record_consent(&request, consent, agent_jar_grant(plugin.manifest(), plugin.dir()));
         self.stop(&plugin);
         if self.should_start_in_host(&plugin) {
@@ -1812,6 +1841,85 @@ impl PluginHost {
         self.info_of(id)
     }
 
+    /// Approves the folder path the plugin's `fs.read:setting:<key>` grant derives from
+    /// the setting's value right now: the dialog when the user applies the value in Settings,
+    /// or the pending row's Approve action. `expected` is the folder path the user was shown:
+    /// when the setting changed since (the plugin can write its own settings), nothing is approved.
+    pub fn approve_fs_read_setting(&self, id: &str, setting: &str, expected: &str) -> IdeResult<PluginInfo> {
+        let _guard = self.lifecycle.lock();
+        let plugin = self.get(id)?;
+        self.check_not_uninstalling(&plugin)?;
+        let cap = Capability::FsReadSetting(setting.to_owned());
+        if !plugin.manifest().declares(&cap) {
+            return Err(IdeError::invalid(format!("plugin {id:?} does not declare {cap}")));
+        }
+        let api = api::PluginApi { pkg: plugin.pkg.clone(), shared: self.shared.clone() };
+        let value = api
+            .setting_value(setting)
+            .ok_or_else(|| IdeError::invalid(format!("setting {setting:?} holds no value")))?;
+        let path = api::setting_fs_path(&value)
+            .map_err(IdeError::invalid)?
+            .ok_or_else(|| IdeError::invalid(format!("setting {setting:?} holds no folder path")))?;
+        if path != expected {
+            return Err(IdeError::invalid(format!(
+                "setting {setting:?} now holds {path}, not {expected}: approve the new value instead"
+            )));
+        }
+        let session_only = self.shared.net_hosts_session_only.load(std::sync::atomic::Ordering::Relaxed);
+        if !session_only {
+            let mut ledger = self.ledger.lock();
+            if !ledger.remember_setting_fs_path(&plugin.subject(), &cap, &path) {
+                return Err(IdeError::invalid(format!("plugin {id:?} does not have {cap} granted")));
+            }
+            self.save_ledger(&ledger);
+        }
+        self.stop(&plugin);
+        if session_only {
+            self.shared.session_setting_fs_paths.lock().entry(id.to_owned()).or_default().insert(cap.to_string(), path);
+        }
+        if self.should_start_in_host(&plugin) {
+            let _ = self.start(&plugin);
+        }
+        self.settle_dependents(id);
+        self.changed();
+        self.info_of(id)
+    }
+
+    /// The folder path a `fs.read:setting:<key>` grant derives from `value`,
+    /// validated with the manifest path rules; an error refuses the value.
+    pub fn fs_read_setting_path(&self, id: &str, setting: &str, value: &str) -> IdeResult<String> {
+        let plugin = self.get(id)?;
+        let cap = Capability::FsReadSetting(setting.to_owned());
+        if !plugin.manifest().declares(&cap) {
+            return Err(IdeError::invalid(format!("plugin {id:?} does not declare a setting grant for {setting:?}")));
+        }
+        api::setting_fs_path(value)
+            .map_err(IdeError::invalid)?
+            .ok_or_else(|| IdeError::invalid(format!("{value:?} holds no folder path")))
+    }
+
+    /// Drops the approved folder path of a `fs.read:setting:<key>` grant (its revoke
+    /// action, or the setting's value being cleared).
+    pub fn forget_fs_read_setting(&self, id: &str, setting: &str) -> IdeResult<PluginInfo> {
+        let _guard = self.lifecycle.lock();
+        let plugin = self.get(id)?;
+        self.check_not_uninstalling(&plugin)?;
+        let cap = Capability::FsReadSetting(setting.to_owned());
+        {
+            let mut ledger = self.ledger.lock();
+            ledger.forget_setting_fs_path(&plugin.subject(), &cap);
+            self.save_ledger(&ledger);
+        }
+        self.shared.session_setting_fs_paths.lock().get_mut(id).map(|paths| paths.remove(&cap.to_string()));
+        self.stop(&plugin);
+        if self.should_start_in_host(&plugin) {
+            let _ = self.start(&plugin);
+        }
+        self.settle_dependents(id);
+        self.changed();
+        self.info_of(id)
+    }
+
     /// Grants or revokes one declared capability (Settings › Plugins › Permissions).
     /// Revoking a required one stops the plugin until consent is given again.
     pub fn set_capability(&self, id: &str, capability: &str, granted: bool) -> IdeResult<PluginInfo> {
@@ -1819,19 +1927,25 @@ impl PluginHost {
         let plugin = self.get(id)?;
         self.check_not_uninstalling(&plugin)?;
         let cap: Capability = capability.parse().map_err(IdeError::invalid)?;
+        let link = self.api_links(plugin.manifest(), &[]).into_iter().find(|link| link.capability() == cap);
         {
             let mut ledger = self.ledger.lock();
             let subject = plugin.subject();
-            if !plugin.manifest().declares(&cap) && !plugin.meta.lock().declared_extra.contains(&cap) {
+            if link.is_none() && !plugin.manifest().declares(&cap) && !plugin.meta.lock().declared_extra.contains(&cap)
+            {
                 return Err(IdeError::invalid(format!("plugin {id:?} does not declare {cap}")));
             }
             if ledger.get(&subject).is_none() {
                 return Err(IdeError::invalid(format!("plugin {id:?} has not been confirmed yet")));
             }
             ledger.set(&subject, &cap, granted);
+            if granted && let Some(link) = link {
+                ledger.set_api_terms(&subject, &link.id, link.terms);
+            }
             if !granted {
-                // A session-only approval of a setting-derived host goes with its grant.
+                // A session-only approval of a setting-derived host or folder goes with its grant.
                 self.shared.session_setting_hosts.lock().get_mut(id).map(|hosts| hosts.remove(&cap.to_string()));
+                self.shared.session_setting_fs_paths.lock().get_mut(id).map(|paths| paths.remove(&cap.to_string()));
             }
             if granted
                 && cap == Capability::JavaAgent
@@ -1889,9 +2003,7 @@ impl PluginHost {
         let Capability::Process(program) = &cap else {
             return Err(IdeError::invalid("expected a process capability"));
         };
-        if !plugin.manifest().declares(&cap) && !plugin.meta.lock().declared_extra.contains(&cap) {
-            return Err(IdeError::invalid("undeclared process capability"));
-        }
+        plugin.check_program_declared(&cap)?;
         let binary = if let Some(path) = path {
             Some(ledger::approve_program(path).map_err(IdeError::invalid)?)
         } else if root.is_none() {
@@ -2670,6 +2782,10 @@ impl PluginHost {
     /// events, and ignores context writes of commands still running for it.
     pub fn forget_client(&self, label: &str) {
         self.queues.lock().retain(|(_, client), _| client.as_deref() != Some(label));
+        // A new window under this label is focused anew.
+        for plugin in self.plugins.read().values() {
+            plugin.batches.lock().focused.take_if(|(_, (client, _))| client.as_deref() == Some(label));
+        }
         self.shared.external_watches.remove_client(label);
         self.shared.forget_client(label);
         self.close_reviews(label);
@@ -3168,6 +3284,7 @@ impl PluginHost {
 
     #[doc(hidden)]
     pub fn flush_events_at(&self, now: Instant) {
+        self.ask_about_apis();
         self.reload_changed_links();
         self.queue_watched_changes(now);
         self.queue_due_timers(now);
@@ -3213,6 +3330,7 @@ impl PluginHost {
                                 e,
                                 WorkbenchEvent::Scheduled
                                     | WorkbenchEvent::Timer(_)
+                                    | WorkbenchEvent::WindowFocused
                                     | WorkbenchEvent::WatchedFilesChanged(_)
                             )
                         })
@@ -3328,6 +3446,8 @@ impl PluginHost {
                         | EventKind::DiffReviewAction
                         | EventKind::AgentLimitsChanged
                         | EventKind::Timer
+                        // Each window gets its own.
+                        | EventKind::WindowFocused
                 )
             })
     }
@@ -3384,9 +3504,24 @@ impl PluginHost {
             git_action: None,
             confirmed_tool_call: false,
         };
+        let mailbox_key = (client.clone(), invocation.workspace_root.clone());
+        {
+            // Windows report every focus: an instance hears about one again only after another.
+            let mut batches = plugin.batches.lock();
+            let focus = (Arc::downgrade(&actor), mailbox_key.clone());
+            queue.events.retain(|e| {
+                !matches!(e, WorkbenchEvent::WindowFocused)
+                    || batches
+                        .focused
+                        .replace(focus.clone())
+                        .is_none_or(|(owner, key)| !owner.ptr_eq(&focus.0) || key != focus.1)
+            });
+        }
+        if queue.events.is_empty() {
+            return activated;
+        }
         let kinds: BTreeSet<EventKind> = queue.events.iter().map(WorkbenchEvent::kind).collect();
         let filesystem = kinds.contains(&EventKind::FilesChanged);
-        let mailbox_key = (client.clone(), invocation.workspace_root.clone());
         let mut ordinary = None;
         let token = Arc::new(());
         {
@@ -3995,7 +4130,8 @@ impl PluginHost {
             }
         };
         let hash = self.package_hash_of(plugin);
-        let request = request_for(&plugin.subject(), plugin.manifest(), &hash, &set.capabilities);
+        let links = self.api_links(plugin.manifest(), &[]);
+        let request = request_for(&plugin.subject(), plugin.manifest(), &hash, &set.capabilities, &links);
         let (decision, ledger_changed) = {
             let mut ledger = self.ledger.lock();
             let (d, changed) = ledger.decide_with_change(&request);
@@ -4008,6 +4144,9 @@ impl PluginHost {
             }
             (d, changed)
         };
+        if !batch {
+            self.note_unanswered_apis(plugin, &links);
+        }
         {
             let mut meta = plugin.meta.lock();
             meta.warnings = set.warnings.clone();
@@ -4028,19 +4167,13 @@ impl PluginHost {
             self.set_failed(plugin, e);
             return (None, ledger_changed);
         }
-        // Setting-derived network grants materialize their approved host while
-        // the setting holds it: `net:setting:server` acts as `net:<host>`, so
-        // the request path keeps its rules (`net_capability` / `covers`).
+        // Setting-derived grants materialize their approved host or folder while
+        // the setting holds it: `net:setting:server` acts as `net:<host>` and
+        // `fs.read:setting:dir` acts as `fs.read:<path>`, so request and sandbox
+        // paths keep their exact rules (`net_capability` / `resolve_granted`).
         let api = api::PluginApi { pkg: plugin.pkg.clone(), shared: self.shared.clone() };
-        for (cap, approved, _pending) in api.net_setting_hosts(&plugin.subject()) {
-            if let Some(host) = approved {
-                match cap {
-                    Capability::NetSetting { http: false, key: _ } => granted.push(Capability::Net(host)),
-                    Capability::NetSetting { http: true, key: _ } => granted.push(Capability::NetHttp(host)),
-                    _ => {}
-                }
-            }
-        }
+        granted.extend(api.approved_setting_hosts(&plugin.subject()).into_iter().map(|(_, host)| host));
+        granted.extend(api.approved_setting_fs_paths(&plugin.subject()).into_iter().map(|(_, path)| path));
         if plugin.manifest().wasm.is_none() {
             self.confirm_install(plugin);
         }
@@ -4499,7 +4632,7 @@ impl PluginHost {
         }
         let manifests: Vec<Manifest> = installed.iter().filter_map(|d| Manifest::load(d).ok()).collect();
         let requests: Vec<Request<'_>> =
-            manifests.iter().map(|m| request_for(&Subject::Installed(m.id.clone()), m, "", &[])).collect();
+            manifests.iter().map(|m| request_for(&Subject::Installed(m.id.clone()), m, "", &[], &[])).collect();
         ledger.migrate(&requests);
         self.save_ledger(&ledger);
     }
@@ -4542,8 +4675,7 @@ impl PluginHost {
         let path = ledger::resolve_program(program, path_var.as_deref())
             .map_err(|e| tracing::info!("process:{program}: {e}"))
             .ok()?;
-        let hash = ledger::file_hash(&path).ok()?;
-        Some(BinaryGrant { path, hash })
+        ledger::approve_program(&path).ok()
     }
 
     fn info(&self, p: &LoadedPlugin) -> PluginInfo {
@@ -4595,13 +4727,7 @@ impl PluginHost {
         } else {
             (raw_status, raw_error)
         };
-        let granted = |c: &Capability| grant.as_ref().is_some_and(|g| g.confirmed && g.has(c));
-        let mut capabilities: Vec<_> = m
-            .capabilities_with_contributions(&declared_extra)
-            .map(|(c, optional)| CapabilityInfo::new(c, optional, granted(c)))
-            .collect();
-        annotate_java_agent_vm_options(&mut capabilities, m);
-        explain_capabilities(&mut capabilities, &p.pkg);
+        let capabilities = self.capabilities_of(&p.pkg, &declared_extra, &self.api_links(m, &[]), grant.as_ref());
         // Hosts remembered through `net:ask` are grants of their own: listed
         // separately so the user can revoke them one by one.
         let net_hosts = grant
@@ -4619,6 +4745,19 @@ impl PluginHost {
                 .map(|(cap, approved, pending)| {
                     let Capability::NetSetting { http, key } = cap else { unreachable!() };
                     types::PluginNetSetting { setting: key, http, host: approved, pending }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let fs_read_settings = if m.capabilities.all().any(|c| matches!(c, Capability::FsReadSetting(_))) {
+            let api = api::PluginApi { pkg: p.pkg.clone(), shared: self.shared.clone() };
+            api.fs_read_setting_paths(&p.subject())
+                .into_iter()
+                .filter(|(cap, ..)| grant.as_ref().is_some_and(|g| g.confirmed && g.has(cap)))
+                .map(|(cap, approved, pending)| {
+                    let Capability::FsReadSetting(key) = cap else { unreachable!() };
+                    types::PluginFsReadSetting { setting: key, path: approved, pending }
                 })
                 .collect()
         } else {
@@ -4670,6 +4809,7 @@ impl PluginHost {
             capabilities,
             net_hosts,
             net_settings,
+            fs_read_settings,
             contributions: if status.is_live() { self.registry.contributions(&m.id) } else { Vec::new() },
             activation: m.activation.iter().map(ToString::to_string).collect(),
             warnings,
@@ -4696,15 +4836,19 @@ impl Drop for PluginHost {
 fn agent_jar_grant(manifest: &Manifest, dir: &Path) -> Option<BinaryGrant> {
     let path = java_agents::declared_jar(manifest, dir)?;
     let hash = ledger::file_hash(&path).map_err(|e| tracing::info!("java.agent: {}: {e}", path.display())).ok()?;
-    Some(BinaryGrant { path, hash })
+    Some(BinaryGrant { path, hash, info: None })
 }
 
-/// `net:setting:<key>` grants name a `string` setting of the plugin's own
-/// settings schema; checked like the other manifest checks, at install and
-/// start (#3809).
+/// `net:setting:<key>` and `fs.read:setting:<key>` grants name a `string`
+/// setting of the plugin's own settings schema; checked like the other manifest
+/// checks, at install and start (#3809, #13621).
 fn check_setting_grants(pkg: &Package) -> Result<(), String> {
-    let derived: Vec<&Capability> =
-        pkg.manifest.capabilities.all().filter(|c| matches!(c, Capability::NetSetting { .. })).collect();
+    let derived: Vec<&Capability> = pkg
+        .manifest
+        .capabilities
+        .all()
+        .filter(|c| matches!(c, Capability::NetSetting { .. } | Capability::FsReadSetting(_)))
+        .collect();
     if derived.is_empty() {
         return Ok(());
     }
@@ -4720,7 +4864,10 @@ fn check_setting_grants(pkg: &Package) -> Result<(), String> {
         }
     }
     for cap in derived {
-        let Capability::NetSetting { http: _, key } = cap else { continue };
+        let key = match cap {
+            Capability::NetSetting { http: _, key } | Capability::FsReadSetting(key) => key,
+            _ => continue,
+        };
         if !strings.contains(key.as_str()) {
             return Err(format!(
                 "capability `{cap}` needs a `string` setting {key:?} in the plugin's own settings schema"
@@ -4744,7 +4891,14 @@ fn annotate_java_agent_vm_options(capabilities: &mut [CapabilityInfo], manifest:
     }
 }
 
-fn request_for<'a>(subject: &Subject, m: &'a Manifest, hash: &'a str, declared: &[Capability]) -> Request<'a> {
+fn request_for<'a>(
+    subject: &Subject,
+    m: &'a Manifest,
+    hash: &'a str,
+    declared: &[Capability],
+    links: &[plugin_apis::ApiLink],
+) -> Request<'a> {
+    let mut required = m.capabilities.required.clone();
     let mut optional = m.capabilities.optional.clone();
     // What declarations need (a language server's `process:`) is optional:
     // refusing it keeps the rest of the plugin working.
@@ -4753,13 +4907,17 @@ fn request_for<'a>(subject: &Subject, m: &'a Manifest, hash: &'a str, declared: 
             optional.push(cap.clone());
         }
     }
+    for link in links {
+        if link.optional { &mut optional } else { &mut required }.push(link.capability());
+    }
     Request {
         subject: subject.clone(),
         plugin_id: &m.id,
         version: &m.version,
         package_hash: hash,
-        required: m.capabilities.required.clone(),
+        required,
         optional,
+        apis: plugin_apis::terms(links),
     }
 }
 
@@ -4843,6 +5001,7 @@ fn placeholder_manifest(dir: &Path) -> Manifest {
         capabilities: Default::default(),
         depends: Vec::new(),
         extension_points: Vec::new(),
+        exports: Vec::new(),
         contributes: Default::default(),
     }
 }

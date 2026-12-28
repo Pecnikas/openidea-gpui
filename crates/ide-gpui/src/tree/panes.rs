@@ -33,6 +33,8 @@ struct Question {
 struct Answer {
     question: Question,
     nodes: Option<Vec<Projected>>,
+    /// Folders whose contents take the place of their row.
+    inline: Vec<PathBuf>,
     /// The plugin's rules changed since: shown until the new answer is here.
     stale: bool,
 }
@@ -47,6 +49,9 @@ pub(super) struct Panes {
     asking: HashMap<PathBuf, (Question, usize)>,
     wanted: Vec<(PathBuf, Question)>,
     pub(super) virtuals: HashMap<PathBuf, Virtual>,
+    /// The folders of the answers shown as their contents, and those among them that were asked for once.
+    pub(super) inlined: HashSet<PathBuf>,
+    inline_reads: HashSet<PathBuf>,
     serial: usize,
 }
 
@@ -60,6 +65,8 @@ impl Panes {
         self.asking.clear();
         self.wanted.clear();
         self.virtuals.clear();
+        self.inlined.clear();
+        self.inline_reads.clear();
     }
 
     pub(super) fn is_active(&self) -> bool {
@@ -74,6 +81,8 @@ fn virtual_path(pane: &(String, String), dir: &Path, id: &str) -> PathBuf {
 fn node_ids(node: &Projected) -> (&str, Option<&str>) {
     match node {
         Projected::ExistingNode { id, parent } | Projected::VirtualFolder { id, parent, .. } => (id, parent.as_deref()),
+        // Taken out of the answer before it is used.
+        Projected::InlineFolder { path } => (path, None),
     }
 }
 
@@ -106,6 +115,7 @@ fn valid(nodes: &[Projected], children: &[ProjectViewNativeNode]) -> bool {
             Projected::VirtualFolder { id, label, .. } => {
                 !label.is_empty() && folders.insert(id.as_str(), node).is_none()
             }
+            Projected::InlineFolder { .. } => false,
         };
         if !fits {
             return false;
@@ -122,7 +132,48 @@ fn valid(nodes: &[Projected], children: &[ProjectViewNativeNode]) -> bool {
     })
 }
 
+/// The folders below `dir` an answer shows as their contents, and the rest of it.
+fn split(dir: &Path, nodes: Vec<Projected>) -> (Vec<PathBuf>, Vec<Projected>) {
+    let (mut inline, mut rest) = (Vec::new(), Vec::new());
+    for node in nodes {
+        match node {
+            Projected::InlineFolder { path } => inline.push(PathBuf::from(path)),
+            node => rest.push(node),
+        }
+    }
+    inline.retain(|p| p != dir && p.starts_with(dir));
+    (inline, rest)
+}
+
 impl Tree {
+    /// Notes the folders shown as their contents, for the rows made next.
+    pub(super) fn note_inlined(&mut self) {
+        self.panes.inlined = match self.panes.is_active() {
+            true => self.panes.answers.values().flat_map(|a| a.inline.iter().cloned()).collect(),
+            false => HashSet::new(),
+        };
+    }
+
+    /// Whether the contents of `dir` stand where its row would; an empty folder or one not read yet keeps its row.
+    pub(super) fn is_inlined(&self, dir: &Path) -> bool {
+        self.panes.inlined.contains(dir) && self.shown(dir).next().is_some()
+    }
+
+    /// Tells apart the rows among `rows`, the ones of `dir` at `depth`, that have one name and come from inlined folders.
+    pub(super) fn name_origins(&self, dir: &Path, depth: usize, rows: &mut [Row]) {
+        if self.panes.inlined.is_empty() {
+            return;
+        }
+        let mut count: HashMap<String, usize> = HashMap::new();
+        for row in rows.iter().filter(|r| r.depth == depth && !r.new) {
+            *count.entry(row.name.clone()).or_default() += 1;
+        }
+        for row in rows.iter_mut().filter(|r| r.depth == depth && r.detail.is_none() && count.get(&r.name) > Some(&1)) {
+            let from = row.path.ancestors().skip(1).take_while(|a| *a != dir).find(|a| self.panes.inlined.contains(*a));
+            row.detail = from.and_then(|a| a.strip_prefix(dir).ok()).map(|a| a.to_string_lossy().into_owned());
+        }
+    }
+
     /// Shows the pane `chosen`, or the built-in one.
     pub fn choose_pane(&mut self, chosen: Option<(String, String)>, cx: &mut Context<Self>) {
         if self.panes.chosen != chosen {
@@ -203,6 +254,7 @@ impl Tree {
         let (Some(_), Some(root)) = (&self.panes.active, self.root.clone()) else { return };
         let open = self.rows.iter().filter(|r| r.dir && r.path.starts_with(&root) && self.expanded.contains(&r.path));
         let open = open.map(|r| r.path.clone()).chain(self.expanded.contains(&root).then(|| root.clone()));
+        let open = open.chain(self.panes.inlined.iter().cloned());
         let open: Vec<PathBuf> = open.filter(|d| self.children.contains_key(d)).collect();
         for dir in open {
             let Some(question) = self.question(&dir) else { continue };
@@ -216,6 +268,13 @@ impl Tree {
 
     /// Asks the plugin about the folders [`Self::find_ungrouped`] found.
     pub(super) fn ask_pane(&mut self, cx: &mut Context<Self>) {
+        let unread = self.panes.inlined.iter().filter(|d| !self.children.contains_key(*d)).cloned();
+        let unread: Vec<PathBuf> = unread.filter(|d| !self.panes.inline_reads.contains(d)).collect();
+        if !unread.is_empty() {
+            // One that can't be read keeps its row; opening it reports the error.
+            self.panes.inline_reads.extend(unread.iter().cloned());
+            self.load_all(unread, cx);
+        }
         let (Some((plugin, view)), Some(plugins)) = (self.panes.active.clone(), self.backend.plugins()) else { return };
         while self.panes.asking.len() < AT_ONCE
             && let Some((dir, question)) = self.panes.wanted.pop()
@@ -237,10 +296,11 @@ impl Tree {
                         return;
                     }
                     this.panes.asking.remove(&dir);
-                    let nodes = nodes.filter(|n| valid(n, &question.children));
+                    let (inline, nodes) = split(&dir, nodes.unwrap_or_default());
+                    let nodes = Some(nodes).filter(|n| valid(n, &question.children));
                     // What was selected on screen does not vanish into a closed virtual folder.
                     let seen = this.selected.clone().filter(|p| this.index_of(p).is_some());
-                    this.panes.answers.insert(dir, Answer { question, nodes, stale: false });
+                    this.panes.answers.insert(dir, Answer { question, nodes, inline, stale: false });
                     if let Some(path) = seen {
                         this.open_groups_above(&path);
                     }
@@ -331,6 +391,7 @@ impl Tree {
                         self.push_entry(Row { depth, ..row }, rows);
                     }
                 }
+                Projected::InlineFolder { .. } => {}
                 Projected::VirtualFolder { id, label, .. } => {
                     let path = virtual_path(at.0, at.1, id);
                     let open = self.expanded.contains(&path);

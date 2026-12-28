@@ -23,7 +23,7 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub mod cells;
 
@@ -333,6 +333,9 @@ pub struct Provider {
     hover: Slot,
     /// What plugins add to the pointer's documentation once it is on screen.
     appending: Slot,
+    /// The suggestion shown at the caret, and until when typing doesn't ask because nothing offers one.
+    inline: Slot,
+    inline_backoff: Rc<Cell<Option<Instant>>>,
     /// F1 asks on its own slot: a pointer resting on another word must not cancel it.
     pub help: Slot,
     definition: Slot,
@@ -520,6 +523,8 @@ impl Provider {
             remainder: Rc::default(),
             hover: Slot::default(),
             appending: Slot::default(),
+            inline: Slot::default(),
+            inline_backoff: Rc::default(),
             help: Slot::default(),
             definition: Slot::default(),
             action: Slot::default(),
@@ -1301,6 +1306,23 @@ fn coordinate_items(
     ide_lsp::types::CompletionList { is_incomplete: true, items }
 }
 
+/// How long typing pauses before a suggestion is asked for, unless the settings name a pause.
+const INLINE_DELAY: Duration = Duration::from_millis(75);
+/// How long typing doesn't ask again once neither a server nor a plugin offers suggestions for the document.
+const INLINE_BACKOFF: Duration = Duration::from_secs(30);
+
+/// What `item` adds at the caret: its text without what is typed already and without what follows the caret and it
+/// keeps. `None` when it would change other text.
+fn inline_rest(item: &ide_lsp::types::InlineCompletionItem, text: &Rope, offset: usize) -> Option<String> {
+    let range = item.range.as_ref().map_or(offset..offset, |r| offset_of(text, r.start)..offset_of(text, r.end));
+    if range.start > offset || range.end < offset {
+        return None;
+    }
+    let rest = item.insert_text.strip_prefix(text.slice(range.start..offset).to_string().as_str())?;
+    let rest = rest.strip_suffix(text.slice(offset..range.end).to_string().as_str())?;
+    (!rest.is_empty()).then(|| rest.to_owned())
+}
+
 impl CompletionProvider for Provider {
     fn completions(
         &self,
@@ -1761,6 +1783,58 @@ impl CompletionProvider for Provider {
             *listed_cell.borrow_mut() = Listed { text: Some(text), offset, items: list.items };
             Ok(lsp_types::CompletionResponse::Array(items))
         })
+    }
+
+    fn inline_completion(
+        &self,
+        text: &Rope,
+        offset: usize,
+        _: lsp_types::InlineCompletionContext,
+        _: &mut Window,
+        cx: &mut App,
+    ) -> Task<Result<lsp_types::InlineCompletionResponse>> {
+        let none = || Task::ready(Ok(lsp_types::InlineCompletionResponse::Array(Vec::new())));
+        let settings = self.backend.effective().editor.inline_completion;
+        let language = self.view.upgrade().map(|v| v.read(cx).language.clone());
+        if !settings.enabled
+            || language.is_none_or(|l| settings.disabled_languages.contains(&l))
+            || self.inline_backoff.get().is_some_and(|until| Instant::now() < until)
+        {
+            return none();
+        }
+        let (text, pos) = (text.clone(), pos_at(text, offset));
+        let ask = self.ask(&self.inline, text.len(), cx, move |host, w, id, doc| async move {
+            ide_host::ops::lsp::lsp_inline_completion(&host, &w, id, doc, pos, true).await
+        });
+        let backoff = self.inline_backoff.clone();
+        cx.spawn(async move |_| {
+            let items = match ask.await {
+                Ok(items) => items,
+                Err(e) => {
+                    let unavailable = e
+                        .downcast_ref::<ide_core::IdeError>()
+                        .is_some_and(|e| e.kind == ide_core::error::ErrorKind::Unavailable);
+                    if unavailable {
+                        backoff.set(Some(Instant::now() + INLINE_BACKOFF));
+                    }
+                    return Err(e);
+                }
+            };
+            let items = items.iter().filter_map(|i| inline_rest(i, &text, offset));
+            let items = items.map(|insert_text| lsp_types::InlineCompletionItem {
+                insert_text,
+                filter_text: None,
+                range: None,
+                command: None,
+                insert_text_format: None,
+            });
+            Ok(lsp_types::InlineCompletionResponse::Array(items.collect()))
+        })
+    }
+
+    fn inline_completion_debounce(&self) -> Duration {
+        let settings = self.backend.effective().editor.inline_completion;
+        if settings.only_on_pause { Duration::from_millis(settings.pause_ms.into()) } else { INLINE_DELAY }
     }
 
     fn resolve_item(&self, item: &lsp_types::CompletionItem, cx: &mut App) -> Task<Result<lsp_types::CompletionItem>> {

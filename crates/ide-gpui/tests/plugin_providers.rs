@@ -281,3 +281,185 @@ fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
     plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
     named(&mut rig, "module.yaml");
 }
+
+/// A plugin's rename policy: the name is checked while it is typed, a refused one can't be chosen, and an element the
+/// plugin protects says why instead of opening the dialog.
+#[gpui_kit::test]
+fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("definition.idx", b"def route\nref route\n"), ("guarded.idx", b"def protected\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    for (fixture, id) in [("indexer", "test.indexer"), ("rename-policy", "test.rename-policy")] {
+        install(&mut rig, fixture);
+        rig.until("the plugin", |_| host.list(None).plugins.iter().any(|p| p.id == id && p.enabled));
+    }
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let rename = |rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>| {
+        view.update(&mut rig.cx, |v, cx| v.request_focus(cx));
+        rig.cx.run_until_parked();
+        rig.cx.update(|_, cx| view.read(cx).state.clone().update(cx, |s, cx| s.set_selected_range(5..5, cx)));
+        rig.cx.simulate_keystrokes("shift-f6");
+        rig.settle(std::time::Duration::from_millis(300));
+    };
+
+    let view = opened(&mut rig, "definition.idx");
+    for _ in 0..40 {
+        rename(&mut rig, &view);
+        if overlay.read_with(&rig.cx, |o, _| o.is_open()) {
+            break;
+        }
+    }
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)).as_deref(), Some("Rename route"));
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).unwrap();
+    let verdict = overlay.clone();
+    let typed = |rig: &mut Rig, name: &'static str, wanted: (&'static str, bool)| {
+        let all = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+        rig.cx.simulate_keystrokes(all);
+        rig.cx.simulate_input(name);
+        assert_eq!(input.read_with(&rig.cx, |i, _| i.value().to_string()), name);
+        rig.until_clocked("the verdict", |cx| {
+            verdict.read_with(cx, |o, cx| o.verdict(cx)) == Some((wanted.0.to_owned(), wanted.1))
+        });
+    };
+    typed(&mut rig, "bad name", ("Use lowercase alias segments separated by dots", false));
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("prompt-verdict").is_some());
+    rig.cx.simulate_keystrokes("enter");
+    assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()), "a refused name can't be chosen");
+    typed(&mut rig, "new.route", ("", true));
+    rig.cx.simulate_keystrokes("enter");
+    assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+    rig.until("the rename", |cx| {
+        view.read_with(cx, |v, cx| v.state.read(cx).text().to_string()) == "def new.route\nref new.route\n"
+    });
+
+    let view = opened(&mut rig, "guarded.idx");
+    rename(&mut rig, &view);
+    rig.until("the refusal", |cx| {
+        overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, n)| n == "This generated alias cannot be renamed"))
+    });
+    assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+}
+
+/// A plugin whose hints come from data it fetched asks the open editors to show them again.
+#[gpui_kit::test]
+fn a_plugins_inlay_hints_come_again_when_it_asks(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let text = b"<?php\nfunction total(): int {}\n$x = $o->total();\n";
+    let mut rig = rig_with(cx, &[("a.php", text)]);
+    rig.trust();
+    install(&mut rig, "inlay-hints");
+    let view = opened(&mut rig, "a.php");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let shown = |cx: &gpui_kit::VisualTestContext| {
+        state.read_with(cx, |s, _| s.inlay_hints().iter().any(|h| h.label.as_ref() == ": int"))
+    };
+    rig.until_clocked("the hint", |cx| shown(cx));
+    let ws = rig.ws.clone();
+    for (arg, comes) in [(Some("other.php"), false), (Some("a.php"), true), (None, true)] {
+        state.update(&mut rig.cx, |s, cx| s.set_inlay_hints(Vec::new(), cx));
+        let run = RunCommand {
+            plugin: "test.inlay-hints".into(),
+            command: "refresh".into(),
+            arg: arg.map(Into::into),
+            ..RunCommand::default()
+        };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        if comes {
+            rig.until_clocked("the hint again", |cx| shown(cx));
+        } else {
+            for _ in 0..10 {
+                rig.settle(std::time::Duration::from_millis(100));
+            }
+            assert!(!shown(&rig.cx), "a request for another file");
+        }
+    }
+}
+
+/// A completion endpoint that answers every request with `text` and counts them.
+fn endpoint(text: &'static str) -> (u16, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let asked = count.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut len = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let _ = reader.read_exact(&mut vec![0; len]);
+            asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let body = format!(r#"{{"choices":[{{"text":"{text}"}}]}}"#);
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            let _ = write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+        }
+    });
+    (port, count)
+}
+
+/// What a plugin suggests is shown at the caret while typing: Escape hides it, Tab inserts it, and the setting turns
+/// it off.
+#[gpui_kit::test]
+fn a_plugins_suggestion_is_shown_at_the_caret_and_taken_with_tab(cx: &mut TestAppContext) {
+    use std::sync::atomic::Ordering::SeqCst;
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("a.txt", b"\n")]);
+    rig.trust();
+    install(&mut rig, "ai-completion");
+    let (port, asked) = endpoint("a + b;");
+    let id = "test.ai-completion";
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.grant(id, &ide_host::plugins::Consent::all()).unwrap();
+    let url = format!("http://localhost:{port}");
+    plugins.run_command(id, "set-endpoint", Some(&url), Default::default()).unwrap();
+    let view = opened(&mut rig, "a.txt");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(0..0, cx);
+        })
+    });
+    let shown =
+        |cx: &gpui_kit::VisualTestContext| state.read_with(cx, |s, _| s.inline_completion_text().map(str::to_owned));
+    let text = |cx: &gpui_kit::VisualTestContext| state.read_with(cx, |s, _| s.text().to_string());
+
+    rig.cx.simulate_input("x = ");
+    rig.until_clocked("the suggestion", |cx| shown(cx).as_deref() == Some("a + b;"));
+    assert_eq!(text(&rig.cx), "x = \n", "nothing is written yet");
+    rig.cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&rig.cx), None);
+    rig.cx.simulate_input("(");
+    rig.until_clocked("the suggestion", |cx| shown(cx).is_some());
+    rig.cx.simulate_keystrokes("tab");
+    rig.cx.run_until_parked();
+    assert!(text(&rig.cx).starts_with("x = (a + b;"), "{}", text(&rig.cx));
+
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::SettingsScope::Global,
+        "editor.inlineCompletion.enabled".into(),
+        "false".into(),
+    )
+    .unwrap();
+    rig.settle(std::time::Duration::from_millis(300));
+    let before = asked.load(SeqCst);
+    rig.cx.simulate_input(" ");
+    for _ in 0..10 {
+        rig.settle(std::time::Duration::from_millis(100));
+    }
+    assert_eq!((shown(&rig.cx), asked.load(SeqCst)), (None, before));
+}

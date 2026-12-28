@@ -74,6 +74,10 @@ impl Filter {
         Self { filter, order, applied: Default::default(), history, menu: None, fresh: false }
     }
 
+    pub(super) fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
     fn input(&self, field: Field) -> &Entity<InputState> {
         match field {
             Field::Where => &self.filter,
@@ -146,12 +150,22 @@ impl TableView {
         let p = *theme::palette(cx);
         let part =
             |field: Field, label: &'static str, id: &'static str, button: &'static str, cx: &mut Context<Self>| {
+                let (icon, title) = match field {
+                    Field::Where => ("db-filter-dropdown", "Filter History"),
+                    Field::OrderBy => ("db-sort-dropdown", "Order by History"),
+                };
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .items_center()
                     .gap_1()
+                    .child(grid::tool_button(button, icon, title, cx).on_click(cx.listener(
+                        move |this, e: &ClickEvent, _, cx| {
+                            this.filter.menu = Some((field, e.position()));
+                            cx.notify();
+                        },
+                    )))
                     .child(div().flex_none().text_color(p.fg_secondary).child(label))
                     .child(
                         div()
@@ -161,12 +175,6 @@ impl TableView {
                             .font_family(theme::CODE_FONT)
                             .child(Input::new(self.filter.input(field)).small().aria_label(label)),
                     )
-                    .child(grid::tool_button(button, "clock", "Show History", cx).on_click(cx.listener(
-                        move |this, e: &ClickEvent, _, cx| {
-                            this.filter.menu = Some((field, e.position()));
-                            cx.notify();
-                        },
-                    )))
             };
         div()
             .debug_selector(|| "db-filter".into())

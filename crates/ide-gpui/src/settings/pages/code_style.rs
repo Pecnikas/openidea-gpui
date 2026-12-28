@@ -12,8 +12,84 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("kotlin", "Kotlin"),
     ("python", "Python"),
     ("rust", "Rust"),
+    ("sql", "SQL"),
     ("typescript", "TypeScript"),
 ];
+
+const SQL: &str = "editor.codeStyle.languages.sql.";
+
+/// What the formatter does for a SQL option without a value.
+const SQL_UNSET: &[(&str, &str)] = &[
+    ("keywordCase", "upper"),
+    ("identifierCase", "keep"),
+    ("subqueryIndentation", "align"),
+    ("cteIndentation", "align"),
+    ("closingParenthesis", "auto"),
+    ("joinIndentation", "indent"),
+    ("selectColumnsWrapping", "always"),
+    ("blankLinesAroundUnion", "remove"),
+];
+
+/// The value an option shows while the settings have none for it.
+pub(in crate::settings) fn unset(key: &str) -> serde_json::Value {
+    let Some(field) = key.strip_prefix(SQL) else { return serde_json::Value::Null };
+    if field == "alignColumns" {
+        return true.into();
+    }
+    SQL_UNSET.iter().find(|(name, _)| *name == field).map_or(serde_json::Value::Null, |(_, v)| (*v).into())
+}
+
+/// The sections Code Style › SQL has besides Tabs and Indents.
+fn sql(page: PageSpec) -> PageSpec {
+    let key = |field: &str| format!("{SQL}{field}");
+    let case = &[("upper", "To upper"), ("lower", "To lower"), ("keep", "Do not change")];
+    let indentation = &[("align", "Align after opening parenthesis"), ("indent", "Indent")];
+    page.keywords(&["code style", "indent", "tabs and indents", "sql", "query", "formatter"])
+        .section(Section::new(
+            "Queries",
+            vec![
+                Opt::select(key("subqueryIndentation"), "Subquery indentation", indentation),
+                Opt::select(key("cteIndentation"), "CTE indentation", indentation),
+                Opt::select(
+                    key("closingParenthesis"),
+                    "Closing parenthesis",
+                    &[("auto", "Automatic"), ("parent", "Align with parent")],
+                ),
+                Opt::select(
+                    key("joinIndentation"),
+                    "JOIN indentation",
+                    &[("indent", "Indented"), ("from", "Same as FROM")],
+                ),
+            ],
+        ))
+        .section(Section::new(
+            "Wrapping",
+            vec![
+                Opt::toggle(key("keepExistingLineBreaks"), "Keep existing line breaks"),
+                Opt::select(
+                    key("selectColumnsWrapping"),
+                    "SELECT columns wrapping",
+                    &[("always", "One column per line"), ("ifLong", "Wrap if long")],
+                ),
+                Opt::select(
+                    key("blankLinesAroundUnion"),
+                    "Blank lines around UNION",
+                    &[("remove", "Remove"), ("preserve", "Preserve")],
+                ),
+                Opt::toggle(key("wrapColumns"), "Wrap columns"),
+                Opt::toggle(key("wrapValues"), "Wrap VALUES"),
+                Opt::toggle(key("alignColumns"), "Align columns"),
+            ],
+        ))
+        .section(Section::new(
+            "Case",
+            vec![
+                Opt::select(key("keywordCase"), "Keywords", case),
+                Opt::select(key("identifierCase"), "Identifiers", case)
+                    .hint("Unquoted table, column and alias names; ClickHouse names keep their case."),
+            ],
+        ))
+}
 
 pub(super) fn pages() -> Vec<PageSpec> {
     let mut pages = vec![
@@ -72,16 +148,15 @@ pub(super) fn pages() -> Vec<PageSpec> {
             ));
             indents.push(Opt::text(key("formatterPath"), "Eclipse formatter file"));
         }
-        pages.push(
-            PageSpec::new(format!("editor.codeStyle.{id}"), groups::EDITOR, format!("Code Style › {name}"))
-                .order(31 + i as i32)
-                .keywords(&["code style", "indent", "tabs and indents"])
-                .project_scope()
-                .section(Section::new(
-                    "Tabs and Indents",
-                    indents.into_iter().map(|o| o.hint("0 uses the General value.")).collect(),
-                )),
-        );
+        let page = PageSpec::new(format!("editor.codeStyle.{id}"), groups::EDITOR, format!("Code Style › {name}"))
+            .order(31 + i as i32)
+            .keywords(&["code style", "indent", "tabs and indents"])
+            .project_scope()
+            .section(Section::new(
+                "Tabs and Indents",
+                indents.into_iter().map(|o| o.hint("0 uses the General value.")).collect(),
+            ));
+        pages.push(if *id == "sql" { sql(page) } else { page });
     }
     pages
 }

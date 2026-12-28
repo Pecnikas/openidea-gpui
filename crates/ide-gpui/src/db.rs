@@ -21,7 +21,10 @@ use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+mod allrows;
 mod assist;
+mod autorefresh;
+mod booleans;
 mod details;
 mod filter;
 mod grid;
@@ -29,6 +32,7 @@ mod heatmap;
 mod import;
 mod menu;
 mod network;
+mod params;
 mod paste;
 mod relations;
 mod rows;
@@ -46,6 +50,8 @@ actions!(
         ViewDatabase,
         ExecuteQuery,
         StopQuery,
+        LoadAllRows,
+        AutoRefresh,
         AddSqliteSource,
         AddRow,
         DuplicateRows,
@@ -98,6 +104,13 @@ pub fn to_csv(columns: &[String], rows: &[Vec<Option<String>>]) -> String {
     out
 }
 
+/// The rows of `result` as CSV, as the grid shows them.
+fn result_csv(driver: DbDriver, result: &QueryResult) -> String {
+    let columns: Vec<String> = result.columns.iter().map(|c| c.name.clone()).collect();
+    let types: Vec<String> = result.columns.iter().map(|c| c.type_name.clone()).collect();
+    to_csv(&columns, &booleans::shown_rows(driver, &types, &result.rows))
+}
+
 /// A data source for the SQLite file `path`; `taken` are the ids in use.
 pub fn sqlite_source(path: &Path, taken: &[String]) -> DataSource {
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "SQLite".into());
@@ -122,13 +135,13 @@ pub fn outcome_line(outcome: &StatementOutcome) -> String {
     let plural = |n: usize| if n == 1 { "" } else { "s" };
     match r.affected {
         Some(n) if r.columns.is_empty() => format!("{n} row{} affected in {ms} ms", plural(n as usize)),
-        _ => format!(
-            "{}{} row{} retrieved in {ms} ms",
-            r.rows.len(),
-            if r.has_more { "+" } else { "" },
-            plural(r.rows.len())
-        ),
+        _ => retrieved_line(r),
     }
+}
+
+fn retrieved_line(r: &QueryResult) -> String {
+    let (n, ms) = (r.rows.len(), r.elapsed_ms.round() as u64);
+    format!("{n}{} row{} retrieved in {ms} ms", if r.has_more { "+" } else { "" }, if n == 1 { "" } else { "s" })
 }
 
 /// The statements a console runs: the selection's, or the one at the caret (UTF-8 offsets in, UTF-16 out).
@@ -176,6 +189,11 @@ pub struct Console {
     pub running: bool,
     /// The run Stop cancels.
     request: Option<RequestId>,
+    stopped: bool,
+    /// The cursor Load All Rows reads from, while it runs.
+    cursor: Option<String>,
+    /// Whether `result` is what Load All Rows read rather than what the run returned.
+    all: bool,
     grid: Entity<Grid>,
     result: Option<QueryResult>,
     /// The statement `result` came from: Export reads the cells it shows cut short again from it.
@@ -183,6 +201,8 @@ pub struct Console {
     focus: FocusHandle,
     /// Statements held back until the user confirms the unsafe one, and why it is unsafe.
     pending: Option<(Vec<SqlStatement>, String)>,
+    /// The query parameters' values of the last runs.
+    param_values: HashMap<String, String>,
     /// The tables and columns of the source, once read.
     model: Option<ide_db::CompletionModel>,
 }
@@ -198,8 +218,8 @@ impl Console {
             }
         })
         .detach();
-        cx.subscribe(&editor, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::PressEnter { secondary: true, .. } => this.execute(cx),
+        cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { secondary: true, .. } => this.execute(window, cx),
             InputEvent::Change => this.update_hints(cx),
             _ => {}
         })
@@ -209,8 +229,12 @@ impl Console {
             this.stop();
             let id = this.source.id.clone();
             let console = console_key(&id);
+            let cursor = this.cursor.take();
             this.backend
                 .call_trusted(cx, move |host, w| async move {
+                    if let Some(cursor) = cursor {
+                        ops::db::db_release_cursor(&host, &w, cursor)?;
+                    }
                     ops::db::db_release_console(&host, &w, console, Some(id)).await
                 })
                 .detach();
@@ -224,11 +248,15 @@ impl Console {
             error: None,
             running: false,
             request: None,
+            stopped: false,
+            cursor: None,
+            all: false,
             grid,
             result: None,
             result_statement: None,
             focus: cx.focus_handle(),
             pending: None,
+            param_values: HashMap::new(),
             model: None,
         };
         this.load_model(cx);
@@ -262,8 +290,9 @@ impl Console {
     }
 
     /// Execute: the selected statements, or the one at the caret; nothing runs when they hold no statement. A
-    /// statement that changes a whole table (a DELETE without WHERE, a TRUNCATE, …) waits for a confirmation.
-    pub fn execute(&mut self, cx: &mut Context<Self>) {
+    /// statement that changes a whole table (a DELETE without WHERE, a TRUNCATE, …) waits for a confirmation, and one
+    /// with query parameters for their values.
+    pub fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
             return;
         }
@@ -278,16 +307,15 @@ impl Console {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_statements(&host, &w, id, text, from, to, None).await
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.running = false;
                 match result {
                     Ok(statements) if statements.is_empty() => {}
                     Ok(statements) => {
-                        match statements.iter().find_map(|s| unsafe_statement(&s.text, this.source.driver)) {
-                            Some(why) => this.pending = Some((statements, why)),
-                            None => this.run(statements, cx),
+                        if let Some(statements) = this.ask_params(statements, window, cx) {
+                            this.run_checked(statements, cx);
                         }
                     }
                     Err(e) => this.error = Some(e.message),
@@ -297,6 +325,15 @@ impl Console {
             .ok();
         })
         .detach();
+    }
+
+    /// Runs `statements`, unless one of them is unsafe: then they wait. A parameter's value can make one unsafe.
+    fn run_checked(&mut self, statements: Vec<SqlStatement>, cx: &mut Context<Self>) {
+        match statements.iter().find_map(|s| unsafe_statement(&s.text, self.source.driver)) {
+            Some(why) => self.pending = Some((statements, why)),
+            None => self.run(statements, cx),
+        }
+        cx.notify();
     }
 
     /// The reason the statements wait for a confirmation, if they do.
@@ -320,7 +357,7 @@ impl Console {
         let id = self.source.id.clone();
         let console = console_key(&id);
         let request = RequestId::next();
-        (self.running, self.request) = (true, Some(request));
+        (self.running, self.request, self.stopped) = (true, Some(request), false);
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_execute(
@@ -349,6 +386,7 @@ impl Console {
                         });
                         if let Some((r, statement)) = last {
                             (this.result, this.result_statement) = (Some(r.clone()), Some(statement.clone()));
+                            this.all = false;
                             this.grid.update(cx, |g, cx| g.set(Some(r), cx));
                         }
                         this.model_after(&outcomes, cx);
@@ -368,8 +406,9 @@ impl Console {
     }
 
     /// Stop: cancels the running statements in the database.
-    pub fn stop(&self) {
+    pub fn stop(&mut self) {
         if let Some(request) = self.request {
+            self.stopped = true;
             self.backend.host.cancel_request(request);
         }
     }
@@ -388,8 +427,8 @@ impl Console {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(r) => {
-                    let columns: Vec<String> = r.columns.iter().map(|c| c.name.clone()).collect();
-                    export(to_csv(&columns, &r.rows), name, &this.backend, window, cx)
+                    let csv = result_csv(this.source.driver, &r);
+                    export(csv, name, &this.backend, window, cx)
                 }
                 Err(e) => {
                     this.error = Some(format!("Export failed: {}", e.message));
@@ -449,14 +488,21 @@ impl Console {
         })
     }
 
+    /// What the output says of `outcome`; Load All Rows counts the rows it read.
+    fn line_of(&self, outcome: &StatementOutcome) -> String {
+        match &self.result {
+            Some(r) if self.all && self.result_statement.as_ref() == Some(&outcome.statement) => retrieved_line(r),
+            _ => outcome_line(outcome),
+        }
+    }
+
     /// The statement the shown result came from.
     pub fn result_statement(&self) -> Option<&SqlStatement> {
         self.result_statement.as_ref()
     }
 
     pub fn csv(&self) -> Option<String> {
-        let r = self.result.as_ref()?;
-        Some(to_csv(&r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), &r.rows))
+        Some(result_csv(self.source.driver, self.result.as_ref()?))
     }
 }
 
@@ -485,15 +531,25 @@ impl Render for Console {
                     .primary()
                     .label(if self.running { "Running\u{2026}" } else { "Execute" })
                     .disabled(self.running)
-                    .on_click(cx.listener(|this, _, _, cx| this.execute(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))),
             )
             .child(
-                grid::tool_button("db-console-stop", "stop", "Stop", cx)
+                grid::tool_button("db-console-stop", "stop", "Cancel Running Statements", cx)
                     .when(self.request.is_none(), |d| d.opacity(0.4).cursor_default())
                     .on_click(cx.listener(|this, _, _, _| this.stop())),
             )
             .child(div().text_color(p.fg_muted).child(self.source.name.clone()))
             .child(div().flex_1())
+            .when(self.can_load_all(), |d| {
+                d.child(
+                    Button::new("db-console-all")
+                        .debug_selector(|| "db-console-all".into())
+                        .small()
+                        .ghost()
+                        .label(locale::text("Load All Rows"))
+                        .on_click(cx.listener(|this, _, _, cx| this.load_all(cx))),
+                )
+            })
             .child(Grid::coloring_button(&self.grid, "db-console-coloring", cx))
             .child(Grid::details_button(&self.grid, "db-console-details", cx))
             .child(
@@ -542,16 +598,18 @@ impl Render for Console {
             .children(self.outcomes.iter().map(|o| {
                 let first = o.statement.text.lines().next().unwrap_or_default().to_owned();
                 div().flex().flex_row().gap_2().child(div().text_color(p.fg_secondary).child(first)).child(
-                    div().text_color(if o.error.is_some() { p.danger } else { p.fg_muted }).child(outcome_line(o)),
+                    div().text_color(if o.error.is_some() { p.danger } else { p.fg_muted }).child(self.line_of(o)),
                 )
             }));
         div()
             .id("db-console")
             .key_context("DbConsole")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &ExecuteQuery, _, cx| this.execute(cx)))
+            .on_action(cx.listener(|this, _: &ExecuteQuery, window, cx| this.execute(window, cx)))
             .on_action(cx.listener(|this, _: &StopQuery, _, _| this.stop()))
+            .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.load_all(cx)))
             .on_action(cx.listener(|this, _: &ExpandColumnList, window, cx| this.expand_columns(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.reformat(window, cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -580,8 +638,22 @@ impl Render for Console {
 
 pub struct TableView {
     backend: Backend,
+    overlay: Entity<Overlay>,
     nav: relations::Navigation,
     refresh: u64,
+    /// The request that loads the rows, which Stop cancels.
+    request: Option<RequestId>,
+    /// The cursor Load All Rows reads from, while it runs.
+    cursor: Option<String>,
+    /// Every row is read, not only the first page.
+    pub all: bool,
+    /// `all` of the load the shown rows came from.
+    shown_all: bool,
+    /// The parts of the current load that arrived.
+    chunks: usize,
+    /// The cell edits on their way to the database.
+    writing: usize,
+    auto: autorefresh::AutoRefresh,
     pub source: DataSource,
     pub schema: String,
     pub table: String,
@@ -602,6 +674,7 @@ pub struct TableView {
 impl TableView {
     pub fn new(
         backend: Backend,
+        overlay: Entity<Overlay>,
         source: DataSource,
         schema: String,
         table: String,
@@ -623,6 +696,7 @@ impl TableView {
         })
         .detach();
         cx.observe(&grid, |_, _, cx| cx.notify()).detach();
+        cx.on_release(|this, cx| this.abandon(cx)).detach();
         let root = backend.host.project(&backend.window).map(|p| p.root.display().to_string()).unwrap_or_default();
         let name = format!("{root} {}", table_key(&source.id, &schema, &table));
         let filter = filter::Filter::new(&backend, name, window, cx);
@@ -632,7 +706,15 @@ impl TableView {
             parked: Vec::new(),
             nav: Default::default(),
             refresh: 0,
+            request: None,
+            cursor: None,
+            all: false,
+            shown_all: false,
+            chunks: 0,
+            writing: 0,
+            auto: Default::default(),
             backend,
+            overlay,
             source,
             schema,
             table,
@@ -658,50 +740,6 @@ impl TableView {
         } else {
             self.column = Some(column);
         }
-    }
-
-    pub fn reload(&mut self, cx: &mut Context<Self>) {
-        let id = self.source.id.clone();
-        let relations::Destination { name: (schema, table), key } = self.target();
-        self.loading = true;
-        self.deleting = None;
-        self.refresh += 1;
-        let refresh = self.refresh;
-        self.metadata(false, cx);
-        self.error = None;
-        let (filter, sort) = if self.nav.current.is_none() { self.filter.applied.clone() } else { Default::default() };
-        let filter = Some(filter).filter(|f| !f.is_empty());
-        let task = self.backend.call_trusted(cx, move |host, w| async move {
-            if !key.is_empty() {
-                let db = host.project(&w)?.db.clone();
-                return db.related_page(&id, &schema, &table, &key, PAGE).await;
-            }
-            ops::db::db_table_page(&host, &w, RequestId::next(), id, schema, table, filter, sort, 0, PAGE).await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                if this.refresh != refresh {
-                    return;
-                }
-                this.loading = false;
-                match result {
-                    Ok(page) => {
-                        this.show(&page.result, cx);
-                        this.page = Some(page);
-                        this.error = None;
-                        this.remember_filter(cx);
-                        if let Some(column) = this.column.take() {
-                            this.grid.update(cx, |g, cx| g.reveal_column(&column, cx));
-                        }
-                    }
-                    Err(e) => this.error = Some(e.message),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// The row's key: its primary key columns, or every column when the table has none.
@@ -815,9 +853,11 @@ impl TableView {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_apply_edits(&host, &w, id, schema, table, vec![edit]).await
         });
+        self.writing += 1;
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
+                this.writing -= 1;
                 if let Err(e) = result {
                     this.error = Some(e.message);
                     this.reload(cx);
@@ -846,13 +886,13 @@ impl TableView {
     }
 
     pub fn csv(&self) -> Option<String> {
-        let r = &self.page.as_ref()?.result;
-        Some(to_csv(&r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>(), &r.rows))
+        Some(result_csv(self.source.driver, &self.page.as_ref()?.result))
     }
 }
 
 impl Render for TableView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.auto.shown = true;
         let p = *theme::palette(cx);
         let count = self.page.as_ref().map(|pg| {
             let r = &pg.result;
@@ -879,6 +919,12 @@ impl Render for TableView {
                         this.reload(cx)
                     })),
             )
+            .child(self.auto_refresh_button(cx))
+            .child(
+                grid::tool_button("db-table-stop", "stop", "Cancel Running Statements", cx)
+                    .when(!self.is_stoppable(), |d| d.opacity(0.4).cursor_default())
+                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
+            )
             .child(
                 grid::tool_button("db-add-row", "plus", "Add Row", cx)
                     .when(!self.writable(), |d| d.opacity(0.4).cursor_default())
@@ -897,6 +943,17 @@ impl Render for TableView {
             }))
             .children(self.pending_buttons(cx))
             .child(div().flex_1())
+            .when(self.can_load_all(), |d| {
+                let label = if self.all { "First {count} Rows" } else { "Load All Rows" };
+                d.child(
+                    Button::new("db-table-all")
+                        .debug_selector(|| "db-table-all".into())
+                        .small()
+                        .ghost()
+                        .label(locale::message(label, "count", &PAGE.to_string()))
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_all(cx))),
+                )
+            })
             .child(Grid::coloring_button(&self.grid, "db-table-coloring", cx))
             .child(Grid::details_button(&self.grid, "db-table-details", cx))
             .child(
@@ -924,6 +981,12 @@ impl Render for TableView {
             .on_action(cx.listener(|this, _: &AddRow, window, cx| this.add_row(window, cx)))
             .on_action(cx.listener(|this, _: &DuplicateRows, window, cx| this.duplicate_rows(window, cx)))
             .on_action(cx.listener(|this, _: &SubmitChanges, _, cx| this.submit(cx)))
+            .on_action(cx.listener(|this, _: &StopQuery, _, cx| this.stop(cx)))
+            .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.toggle_all(cx)))
+            .on_action(cx.listener(|this, _: &AutoRefresh, _, cx| {
+                let at = this.grid.read(cx).view().origin;
+                this.open_auto_refresh(at, cx)
+            }))
             .flex()
             .flex_col()
             .bg(p.island)
@@ -943,6 +1006,16 @@ impl Render for TableView {
             } else {
                 self.grid.clone().into_any_element()
             }))
+            .when(self.page.is_none() && !self.loading && self.error.is_none(), |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "db-table-cancelled".into())
+                        .p_2()
+                        .text_color(p.fg_muted)
+                        .child(locale::text("Cancelled")),
+                )
+            })
+            .children(self.auto_refresh_menu(cx))
             .children(self.history_menu(cx))
             .children(self.related_menu(cx))
     }
@@ -957,13 +1030,19 @@ pub enum Node {
     Schema(String, String),
     Table(String, String, String),
     Column(String, String, String, String),
+    /// The folder with the partitions of a table.
+    Partitions(String, String, String),
 }
 
 impl Node {
     /// The data source the node belongs to.
     pub fn source(&self) -> &str {
         match self {
-            Node::Source(id) | Node::Schema(id, _) | Node::Table(id, ..) | Node::Column(id, ..) => id,
+            Node::Source(id)
+            | Node::Schema(id, _)
+            | Node::Table(id, ..)
+            | Node::Column(id, ..)
+            | Node::Partitions(id, ..) => id,
         }
     }
 
@@ -972,9 +1051,16 @@ impl Node {
             Node::Source(_) => None,
             Node::Schema(id, _) => Some(Node::Source(id.clone())),
             Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
-            Node::Column(id, schema, table, _) => Some(Node::Table(id.clone(), schema.clone(), table.clone())),
+            Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => {
+                Some(Node::Table(id.clone(), schema.clone(), table.clone()))
+            }
         }
     }
+}
+
+/// MongoDB data sources can only be browsed so far: no console, rows, scripts or changes.
+fn runs_sql(driver: DbDriver) -> bool {
+    driver != DbDriver::Mongodb
 }
 
 pub enum DatabaseEvent {
@@ -991,6 +1077,8 @@ pub struct DatabasePanel {
     form_id: u64,
     backend: Backend,
     pub sources: Vec<DataSource>,
+    /// The sources last reported as having no driver in this version.
+    skipped: String,
     expanded: HashSet<Node>,
     schemas: HashMap<String, Vec<String>>,
     tables: HashMap<(String, String), Vec<TableInfo>>,
@@ -1020,6 +1108,7 @@ impl DatabasePanel {
             form: None,
             form_id: 0,
             sources: Vec::new(),
+            skipped: String::new(),
             expanded: HashSet::new(),
             schemas: HashMap::new(),
             tables: HashMap::new(),
@@ -1049,7 +1138,10 @@ impl DatabasePanel {
     /// Reads the data sources of the project (once, then on Refresh).
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loaded = true;
-        let task = self.backend.call(cx, |host, w| async move { ops::db::db_sources(&host, &w) });
+        let task = self.backend.call(cx, |host, w| async move {
+            let sources = ops::db::db_sources(&host, &w)?;
+            Ok((sources, ops::db::db_skipped_sources(&host, &w).unwrap_or_default()))
+        });
         self.listing += 1;
         let (generation, listing) = (self.generation, self.listing);
         cx.spawn(async move |this, cx| {
@@ -1059,7 +1151,10 @@ impl DatabasePanel {
                     return;
                 }
                 match result {
-                    Ok(sources) => this.sources = sources,
+                    Ok((sources, skipped)) => {
+                        this.sources = sources;
+                        this.report_skipped(skipped, cx);
+                    }
                     Err(e) => this.error = Some(e.message),
                 }
                 cx.notify();
@@ -1069,11 +1164,31 @@ impl DatabasePanel {
         .detach();
     }
 
+    /// Says which data sources a newer version wrote, once until they change.
+    fn report_skipped(&mut self, skipped: Vec<ide_db::source::DbSkippedSource>, cx: &mut Context<Self>) {
+        let name = |s: &ide_db::source::DbSkippedSource| if s.name.is_empty() { s.id.clone() } else { s.name.clone() };
+        let names: Vec<_> = skipped.iter().map(|s| format!("{} ({})", name(s), s.driver)).collect();
+        let names = names.join(", ");
+        if names == self.skipped {
+            return;
+        }
+        self.skipped = names;
+        if !self.skipped.is_empty() {
+            let text = locale::message(
+                "This version of OpenIDEA has no driver for {names}. The entries stay in the data source file: update OpenIDEA to use them.",
+                "names",
+                &self.skipped,
+            );
+            self.overlay.clone().update(cx, |o, cx| o.notify(Level::Warning, text, cx));
+        }
+    }
+
     /// Adds the SQLite file `path` as a data source of the project and connects to it.
     pub fn add_sqlite(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let mut sources = ops::db::db_sources(&host, &w)?;
-            let taken: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+            let mut taken: Vec<String> = sources.iter().map(|s| s.id.clone()).collect();
+            taken.extend(ops::db::db_skipped_sources(&host, &w)?.into_iter().map(|s| s.id));
             let source = sqlite_source(&path, &taken);
             sources.push(source.clone());
             ops::db::db_save_sources(&host, &w, sources.clone()).await?;
@@ -1258,6 +1373,12 @@ impl DatabasePanel {
 
     /// Opens what `node` stands for: a console for a data source, the table editor for a table.
     pub fn open(&mut self, node: &Node, cx: &mut Context<Self>) {
+        if self.source(node.source()).is_some_and(|s| !runs_sql(s.driver)) {
+            if !matches!(node, Node::Column(..)) {
+                self.toggle(node.clone(), cx);
+            }
+            return;
+        }
         match node {
             Node::Source(id) => {
                 if let Some(source) = self.source(id).cloned() {
@@ -1270,14 +1391,14 @@ impl DatabasePanel {
                     cx.emit(DatabaseEvent::OpenTable(source, schema.clone(), table.clone(), column));
                 }
             }
-            Node::Schema(..) => self.toggle(node.clone(), cx),
+            Node::Schema(..) | Node::Partitions(..) => self.toggle(node.clone(), cx),
         }
     }
 
     pub fn open_console_for_selected(&mut self, cx: &mut Context<Self>) {
         let source =
             self.selected_source().and_then(|id| self.source(&id).cloned()).or_else(|| self.sources.first().cloned());
-        if let Some(source) = source {
+        if let Some(source) = source.filter(|s| runs_sql(s.driver)) {
             cx.emit(DatabaseEvent::OpenConsole(source));
         }
     }

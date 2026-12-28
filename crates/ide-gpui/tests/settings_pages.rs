@@ -932,3 +932,55 @@ fn inspection_profiles_are_managed_on_their_page(cx: &mut TestAppContext) {
     assert_eq!(settings.inspections.ide_profiles.len(), 2);
     assert_eq!(settings.inspections.profile, "project");
 }
+
+#[gpui_kit::test]
+fn sql_files_and_consoles_are_reformatted_as_the_sql_code_style_says(cx: &mut TestAppContext) {
+    use ide_gpui::db::Console;
+    let sql = b"select id,name from people where id in (select id from pets) order by id;\n";
+    let mut rig = common::rig_with(cx, &[("a.sql", sql), ("app.db", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = open(&mut rig, "a.sql");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let s = state.clone();
+    rig.until("the text", |cx| s.read_with(cx, |s, _| !s.text().to_string().is_empty()));
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    let s = state.clone();
+    rig.until("the default style", |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().starts_with("SELECT id,\n       name\n"))
+    });
+
+    apply(
+        &mut rig,
+        &[
+            ("editor.codeStyle.languages.sql.keywordCase", json!("lower")),
+            ("editor.codeStyle.languages.sql.selectColumnsWrapping", json!("ifLong")),
+            ("editor.codeStyle.languages.sql.subqueryIndentation", json!("indent")),
+        ],
+    );
+    let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
+    assert!(text.contains("selectColumnsWrapping = \"ifLong\""), "{text}");
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes("cmd-alt-l");
+    let s = state.clone();
+    rig.until("the chosen style", |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().starts_with("select id, name\nfrom people\n"))
+    });
+
+    // A console follows the same style, for the selected statement only.
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let source: ide_db::DataSource = serde_json::from_value(json!({
+        "id": "s", "name": "app.db", "driver": "sqlite", "file": rig.project().join("app.db"),
+    }))
+    .unwrap();
+    let console = rig.cx.update(|window, cx| cx.new(|cx| Console::new(backend, source, window, cx)));
+    rig.cx.update(|window, cx| {
+        console.update(cx, |c, cx| {
+            c.set_text("-- \u{1f600}\nSELECT  1;\nSELECT a FROM t;", window, cx);
+            c.editor().update(cx, |e, cx| e.set_selected_range(9..12, cx));
+            c.reformat(window, cx);
+            assert_eq!(c.editor().read(cx).value().as_ref(), "-- \u{1f600}\nselect 1;\nSELECT a FROM t;");
+        })
+    });
+}

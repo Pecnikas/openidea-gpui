@@ -222,6 +222,12 @@ pub fn reads_host_of(plugin: &str, key: &str, cx: &App) -> bool {
     })
 }
 
+/// Whether a permission of `plugin` lets it read the folder the setting `key` names.
+pub fn reads_folder_of(plugin: &str, key: &str, cx: &App) -> bool {
+    let caps = scopes(cx).find_map(|s| s.capabilities.get(plugin));
+    caps.into_iter().flatten().any(|c| c.strip_prefix("fs.read:setting:").is_some_and(|k| k == key))
+}
+
 /// The title of a plugin's command.
 pub fn command_title(plugin: &str, command: &str, cx: &App) -> Option<String> {
     let key = (plugin.to_owned(), command.to_owned());

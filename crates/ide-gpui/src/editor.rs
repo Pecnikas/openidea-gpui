@@ -780,6 +780,7 @@ impl DocView {
                 this.show_plugin_messages(cx);
             }),
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
+            crate::plugins::decorations::observe_notices(cx),
         ];
         let load_changes = crate::loadchanges::applies(&info.path).then_some(load_changes);
         if let Some(l) = &load_changes {
@@ -5072,7 +5073,9 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if std::mem::take(&mut this.plain_tab) {
+                // Tab takes the suggestion on screen before anything else it would do.
+                let suggested = this.state.read(cx).inline_completion_text().is_some();
+                if std::mem::take(&mut this.plain_tab) || suggested {
                     this.rename_key(true, w, cx);
                 } else if this.snippet_step(true, cx)
                     || this.expand_template(w, cx)
@@ -5132,6 +5135,7 @@ impl Render for DocView {
             .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
             .children(self.missing_interpreter(cx).map(|text| crate::python::banner(text, cx)))
             .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
+            .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
             .children(crate::blame::banner(&self.blame.clone(), cx))

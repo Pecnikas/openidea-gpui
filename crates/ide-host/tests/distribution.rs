@@ -305,6 +305,7 @@ fn signed(
         updated_at: None,
         featured: false,
         suggest: vec![],
+        depends: vec![],
     };
     (out, entry)
 }

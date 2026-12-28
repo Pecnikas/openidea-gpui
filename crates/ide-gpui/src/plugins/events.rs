@@ -36,11 +36,17 @@ pub struct Events {
     mode: Option<(PathBuf, String)>,
     watch: Option<(EntityId, Subscription)>,
     expanded: BTreeSet<PathBuf>,
+    /// The window has the focus.
+    focused: bool,
     /// The kinds are being read; another change asks again after.
     refresh: Option<Task<()>>,
 }
 
 impl Events {
+    pub fn new(focused: bool) -> Self {
+        Self { focused, ..Self::default() }
+    }
+
     fn wants(&self, kind: EventKind) -> bool {
         self.wanted.contains(&kind)
     }
@@ -108,12 +114,23 @@ impl Workspace {
             this.update(cx, |this, cx| {
                 this.plugin_events.wanted = kinds;
                 this.post_plugin_event(WorkbenchEvent::SettingsChanged(Vec::new()), cx);
+                if this.plugin_events.focused {
+                    this.post_plugin_event(WorkbenchEvent::WindowFocused, cx);
+                }
                 this.plugin_events.expanded.clear();
                 this.track_plugin_tree(cx);
                 this.track_plugin_editors(cx);
             })
             .ok();
         }));
+    }
+
+    /// The window took or lost the focus. The host drops repeats, which only it can tell across windows.
+    pub(crate) fn plugin_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        self.plugin_events.focused = active;
+        if active {
+            self.post_plugin_event(WorkbenchEvent::WindowFocused, cx);
+        }
     }
 
     pub(crate) fn plugin_problems_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
@@ -127,7 +144,12 @@ impl Workspace {
         }
         let early = matches!(event, WorkbenchEvent::CaretMoved(_));
         // A plugin that switches the input method has to hear of a Vim mode before the next key.
-        let now = matches!(event, WorkbenchEvent::ProjectTreeExpanded(_) | WorkbenchEvent::InputModeChanged(_));
+        let now = matches!(
+            event,
+            WorkbenchEvent::ProjectTreeExpanded(_)
+                | WorkbenchEvent::InputModeChanged(_)
+                | WorkbenchEvent::WindowFocused
+        );
         self.plugin_events.push(event);
         if now {
             return self.flush_plugin_events(cx);

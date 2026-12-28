@@ -4,7 +4,7 @@
 //! put back before the server renames, so the project-wide rename is one undoable edit computed against the original text.
 
 use crate::editor::DocView;
-use crate::prompt::Level;
+use crate::prompt::{Choice, Level, Prompt};
 use crate::theme;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationCollection, RangeDecorationStyle};
 use gpui_kit::*;
@@ -60,8 +60,10 @@ pub fn linked_spans(mut spans: Vec<Range<usize>>, primary: &Range<usize>, text: 
 enum Found {
     Dialog,
     Cannot,
-    /// A pytest fixture that is not renamed, and why.
+    /// A pytest fixture that is not renamed or a plugin's refusal, and why.
     Refused(String),
+    /// A plugin's policy checks each name typed.
+    Checked(ide_core::Range),
     Session(ide_core::Range, Vec<ide_core::Range>),
 }
 
@@ -79,6 +81,10 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
     let python = view.language == "python";
     view.ask(
         move |host, w, _, doc, pos| async move {
+            let policy = ide_host::ops::lsp::lsp_rename_policy(&host, &w, doc, pos, None).await?;
+            if let Some(why) = policy.reason {
+                return Ok(Found::Refused(why));
+            }
             let fixture = match python {
                 true => crate::python::fixture_rename_target(&host, &w, doc, pos).await,
                 false => None,
@@ -89,9 +95,13 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
                 None => match ide_host::ops::lsp::lsp_prepare_rename(&host, &w, doc, pos).await {
                     Ok(Some(range)) => range,
                     Ok(None) => return Ok(Found::Cannot),
+                    Err(e) if policy.applies => return Err(e),
                     Err(_) => return Ok(Found::Dialog),
                 },
             };
+            if policy.applies {
+                return Ok(Found::Checked(range));
+            }
             let found =
                 ide_host::ops::lsp::lsp_document_highlights(&host, &w, doc, range.start).await.unwrap_or_default();
             Ok(Found::Session(range, found.into_iter().map(|h| h.range).collect()))
@@ -107,12 +117,61 @@ pub fn start(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>)
                     let old = this.word(cx);
                     this.rename_dialog(old, window, cx)
                 }
+                Found::Checked(range) => checked_dialog(this, range, window, cx),
                 Found::Session(range, spans) => begin(this, range, spans, window, cx),
             }
         },
         window,
         cx,
     );
+}
+
+/// The rename dialog of an element a plugin's policy applies to: each name is checked while it is typed.
+fn checked_dialog(view: &mut DocView, range: ide_core::Range, window: &mut Window, cx: &mut Context<DocView>) {
+    let text = view.state.read(cx).text().clone();
+    let (from, to) = (crate::lsp::offset_of(&text, range.start), crate::lsp::offset_of(&text, range.end));
+    let old = text.slice(from..to).to_string();
+    if old.is_empty() {
+        return view.say(Level::Info, "This element can't be renamed".into(), cx);
+    }
+    let (rev, doc, backend, this) = (view.decor.rev, view.doc, view.backend.clone(), cx.entity().downgrade());
+    const CHANGED: &str = "The file changed; rename cancelled";
+    let editor = this.clone();
+    let check: crate::prompt::Validate = std::rc::Rc::new(move |name, cx| {
+        let same = |cx: &App| editor.upgrade().is_some_and(|v| v.read(cx).decor.rev == rev);
+        if !same(cx) {
+            return Task::ready(Some(CHANGED.to_owned()));
+        }
+        let at = range.start;
+        let answer = backend.call_trusted(cx, move |host, w| async move {
+            ide_host::ops::lsp::lsp_rename_policy(&host, &w, doc, at, Some(name)).await
+        });
+        cx.background_spawn(async move {
+            match answer.await {
+                Ok(policy) => policy.reason,
+                Err(e) => Some(e.message),
+            }
+        })
+    });
+    let prompt = Prompt {
+        title: crate::locale::message("Rename {name}", "name", &old),
+        body: "Every reference is renamed.".into(),
+        input: Some(old.clone()),
+        choices: vec![
+            Choice::new("Rename", move |name, window, cx| {
+                let name = name.map(|n| n.trim().to_owned()).filter(|n| !n.is_empty() && *n != old);
+                let Some(name) = name else { return };
+                this.update(cx, |this, cx| match this.decor.rev == rev {
+                    true => this.apply_rename(name, Some(from), window, cx),
+                    false => this.say(Level::Warning, CHANGED.into(), cx),
+                })
+                .ok();
+            })
+            .primary(),
+            Choice::cancel(),
+        ],
+    };
+    view.overlay.update(cx, |o, cx| o.ask_validated(prompt, check, window, cx));
 }
 
 fn begin(

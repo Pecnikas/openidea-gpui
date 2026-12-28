@@ -594,6 +594,32 @@ pub struct LanguageCodeStyle {
     /// SQL › Case › Identifiers (unquoted names): `upper` | `lower` | `keep`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identifier_case: Option<String>,
+    /// SQL › Wrapping; unset fields keep the formatter's defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_existing_line_breaks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_columns: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_values: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align_columns: Option<bool>,
+    /// SQL query layout: `align` | `indent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subquery_indentation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cte_indentation: Option<String>,
+    /// `auto` | `parent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closing_parenthesis: Option<String>,
+    /// `indent` | `from`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_indentation: Option<String>,
+    /// `always` | `ifLong`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_columns_wrapping: Option<String>,
+    /// `remove` | `preserve`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blank_lines_around_union: Option<String>,
     /// Java: organize imports switches to a wildcard import once this many
     /// classes of one package are used (jdtls `starThreshold`; IDEA's default
     /// 5; unset keeps the language server's default).

@@ -11,8 +11,9 @@ use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseB
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
+use ide_host::plugins::Consent;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const PLUGIN: &str = "test.window-ui";
 
@@ -29,7 +30,7 @@ fn with_plugin(cx: &mut TestAppContext, files: &[(&str, &[u8])], fixture: &str) 
     rig.trust();
     let ws = rig.ws.clone();
     // These have no commands.
-    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review"]
+    let commands = !["syntax-decorations", "settings-controls", "settings-long", "change-review", "window-focus"]
         .iter()
         .any(|f| fixture.ends_with(f));
     let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures").join(fixture);
@@ -514,7 +515,7 @@ fn the_database_tree_has_a_menu_with_the_plugins_entries(cx: &mut TestAppContext
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create table people(id integer primary key, name text)", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();
@@ -698,6 +699,96 @@ fn a_pane_of_a_plugin_groups_the_project_view(cx: &mut TestAppContext) {
     // Back to the built-in pane.
     rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.choose_pane(None, cx)));
     wait(&mut rig, &["sub", "mod_c.go", "mod_a.go", "mod_b.go", "other.go"]);
+}
+
+#[gpui_kit::test]
+fn a_pane_shows_a_folder_as_its_contents(cx: &mut TestAppContext) {
+    let files: [(&str, &[u8]); 5] =
+        [("a/one.go", b""), ("a/src/one.go", b""), ("a/src/two.go", b""), ("empty.go", b""), ("src/three.go", b"")];
+    let mut rig = with_plugin(cx, &files, "project-view");
+    std::fs::create_dir(rig.project().join("a/src/deep")).unwrap();
+    let ws = rig.ws.clone();
+    let tree = ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let names = |cx: &mut gpui_kit::VisualTestContext| tree.read_with(cx, |t, _| t.visible());
+    rig.until("the project", |cx| names(cx) == ["a", "src", "empty.go"]);
+    let pane = Some(("test.project-view".to_owned(), "grouped".to_owned()));
+    rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.choose_pane(pane, cx)));
+    rig.until("src as its contents", |cx| names(cx) == ["a", "three.go", "empty.go"]);
+    click(&mut rig, "tree-row-0");
+    let wanted = ["a", "deep", "one.go", "two.go", "one.go", "three.go", "empty.go"];
+    rig.until("the module's src too", |cx| names(cx) == wanted);
+    let origins = tree.read_with(&rig.cx, |t, _| t.details());
+    assert_eq!(origins, [None, None, Some("src".to_owned()), None, None, None, None], "which of the two it is");
+    // The rows are the real files.
+    click(&mut rig, "tree-row-2");
+    let file = rig.project().join("a/src/one.go");
+    assert_eq!(tree.read_with(&rig.cx, |t, _| t.selected().map(Into::into)), Some(file));
+
+    rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.choose_pane(None, cx)));
+    rig.until("the folders", |cx| names(cx).contains(&"src".to_owned()));
+}
+
+/// The `plugin-apis` fixture under the id `acme.<name>`, with `rest` in its manifest.
+fn api_plugin(dir: &Path, name: &str, version: &str, rest: &str) -> PathBuf {
+    let dir = dir.join(format!("{name}-{version}"));
+    std::fs::create_dir_all(dir.join("dist")).unwrap();
+    let wasm = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/plugin-apis/dist/plugin.wasm");
+    std::fs::copy(wasm, dir.join("dist/plugin.wasm")).unwrap();
+    let manifest = format!(
+        "id = \"acme.{name}\"\nname = \"{name}\"\nversion = \"{version}\"\nengines.openidea = \"^1.27\"\n\
+         wasm = \"dist/plugin.wasm\"\n{rest}"
+    );
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    dir
+}
+
+#[gpui_kit::test]
+fn each_api_of_another_plugin_is_asked_about_on_its_own(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.trust();
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let packages = tempfile::tempdir().unwrap();
+    let call = "[[contributes.commands]]\nid = \"call\"\ntitle = \"Call\"\n";
+    let reader = format!(
+        "{call}[[depends]]\nid = \"acme.notes\"\noptional = true\n\
+         apis = {{ \"acme.notes.list\" = \"^1.0\", \"acme.notes.tags\" = \"^1.0\" }}\n"
+    );
+    let reader = api_plugin(packages.path(), "reader", "1.0.0", &reader);
+    plugins.install_from_dir(&reader, &Consent::all()).unwrap();
+    let exports = |name: &str| {
+        format!(
+            "[[exports]]\nid = \"acme.notes.{name}\"\nversion = \"1.0\"\ndescription = \"All the {name}\"\n\
+             methods = [\"echo\"]\nuses = [\"storage\"]\n"
+        )
+    };
+    let notes = format!("capabilities.required = [\"storage\"]\n{}{}", exports("list"), exports("tags"));
+    let notes = api_plugin(packages.path(), "notes", "1.0.0", &notes);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let body = |cx: &gpui_kit::VisualTestContext| overlay.read_with(cx, |o, _| o.body().map(str::to_owned));
+
+    // The question waits for the one on screen.
+    rig.cx.update(|window, cx| {
+        let choices = vec![ide_gpui::prompt::Choice::cancel()];
+        let mine = ide_gpui::prompt::Prompt { title: "Mine".into(), body: "mine".into(), input: None, choices };
+        overlay.update(cx, |o, cx| o.ask(mine, window, cx));
+    });
+    plugins.install_from_dir(&notes, &Consent::all()).unwrap();
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(body(&rig.cx).as_deref(), Some("mine"));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.until("the first API", |cx| body(cx).is_some_and(|b| b.contains("All the list")));
+    assert!(body(&rig.cx).unwrap().contains("the notes plugin"));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Allow", window, cx)));
+    rig.until("the second API", |cx| body(cx).is_some_and(|b| b.contains("All the tags")));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Deny", window, cx)));
+    let granted = || {
+        let caps = plugins.info_of("acme.reader").unwrap().capabilities;
+        caps.into_iter().map(|c| (c.id, c.granted)).collect::<Vec<_>>()
+    };
+    let wanted = [("plugin:acme.notes.list".to_owned(), true), ("plugin:acme.notes.tags".to_owned(), false)];
+    rig.until("the answers", |_| granted() == wanted);
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(body(&rig.cx), None, "a denied API is not asked about again");
 }
 
 fn view_panel(rig: &Rig, key: &str) -> gpui_kit::Entity<ide_gpui::plugins::view::PluginViewPanel> {
@@ -1128,9 +1219,155 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
     rig.cx.simulate_input("https://api.example.com/v1");
     apply_settings(&mut rig, &view);
     choose(&mut rig, "plugin-host-allow");
+    let approved = info.clone();
     rig.until("the approval", |_| {
-        info().net_settings.iter().any(|n| !n.http && n.host.as_deref() == Some("api.example.com"))
+        approved().net_settings.iter().any(|n| !n.http && n.host.as_deref() == Some("api.example.com"))
     });
+
+    refresh(&mut rig);
+    let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
+    rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
+    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_input("https://other.example.com/v1");
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-host-deny");
+    rig.until("no approved host", |_| {
+        info()
+            .net_settings
+            .iter()
+            .any(|n| !n.http && n.host.is_none() && n.pending.as_deref() == Some("other.example.com"))
+    });
+}
+
+#[gpui_kit::test]
+fn a_folder_a_setting_names_is_read_only_after_the_user_allows_it(cx: &mut TestAppContext) {
+    let package = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/net-setting");
+    std::fs::create_dir(package.path().join("dist")).unwrap();
+    for file in ["dist/plugin.wasm", "settings.json"] {
+        std::fs::copy(fixture.join(file), package.path().join(file)).unwrap();
+    }
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml"))
+        .unwrap()
+        .replace("engines.openidea = \"^1.18\"", "engines.openidea = \"^1.27\"")
+        .replace("\"net:setting:server\", \"net.http:setting:server\"", "\"fs.read:setting:server\"");
+    std::fs::write(package.path().join("plugin.toml"), manifest).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], package.path().to_str().unwrap());
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let folder = {
+        let plugins = plugins.clone();
+        move || plugins.info_of("netsetting").unwrap().fs_read_settings.into_iter().next().map(|f| (f.path, f.pending))
+    };
+    let (one, two) = (package.path().join("one"), package.path().join("two"));
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&two).unwrap();
+    grant(&mut rig, "netsetting", "fs.read:setting:server", true);
+    let view = plugin_page(&mut rig, "netsetting");
+    let write = |rig: &mut Rig, value: &str| {
+        refresh(rig);
+        let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
+        rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
+        rig.cx.simulate_keystrokes("ctrl-a");
+        rig.cx.simulate_input(value);
+    };
+    assert!(rig.cx.debug_bounds("plugin-setting-browse-server").is_some());
+    write(&mut rig, "relative/dir");
+    apply_settings(&mut rig, &view);
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(!stored(&rig, "netsetting").to_string().contains("relative"), "a relative folder can't be applied");
+    write(&mut rig, &text(&one));
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-folder-allow");
+    rig.until("the approval", |_| folder() == Some((Some(text(&one)), None)));
+
+    // Another folder is asked about again, and denying it drops the first.
+    write(&mut rig, &text(&two));
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-folder-deny");
+    rig.until("no approval", |_| folder() == Some((None, Some(text(&two)))));
+    // The permissions on the page can still allow it, and take it back.
+    choose(&mut rig, "plugin-folder-approve-server");
+    rig.until("the late approval", |_| folder() == Some((Some(text(&two)), None)));
+    choose(&mut rig, "plugin-folder-remove-server");
+    rig.until("no approval left", |_| folder() == Some((None, Some(text(&two)))));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut rig = with_plugin(cx, &[("A.java", b"class A {}\n")], "checkstyle");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("checkstyle");
+    let replace = |text: &str| {
+        std::fs::write(&tool, format!("#!/bin/sh\n# {text}\necho '<checkstyle/>'\n")).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    replace("one");
+    let (id, cap) = ("test.checkstyle", "process:checkstyle");
+    plugins.choose_program(id, cap, None, Some(&tool)).unwrap();
+    let ws = rig.ws.clone();
+    let path = rig.project().join("A.java");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let check = |rig: &mut Rig| {
+        let run = RunCommand { plugin: id.into(), command: "check".into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    };
+    let body = |cx: &gpui_kit::VisualTestContext| overlay.read_with(cx, |o, _| o.body().map(str::to_owned));
+    replace("the second version");
+    check(&mut rig);
+    rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
+    let shown = body(&rig.cx).unwrap();
+    assert!(shown.contains("Previous file") && shown.contains("New file"), "{shown}");
+    // Enter does not allow it, Escape denies it.
+    rig.cx.simulate_keystrokes("enter");
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(plugins.program_for(id, "checkstyle").is_err());
+    rig.cx.simulate_keystrokes("escape");
+    rig.until("no question", |cx| body(cx).is_none());
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(plugins.program_for(id, "checkstyle").is_err());
+
+    // The plugin's page lists it and approves the file that is there now.
+    plugin_page(&mut rig, id);
+    choose(&mut rig, "plugin-program-approve-process:checkstyle-global");
+    choose(&mut rig, "plugin-program-allow");
+    let approved = plugins.clone();
+    rig.until("the approval", move |_| approved.program_for(id, "checkstyle").is_ok());
+    refresh(&mut rig);
+    rig.until("nothing to approve", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-program-approve-process:checkstyle-global").is_none()
+    });
+
+    // A language server that could not start for this reason says so once and offers the same review.
+    replace("a third version");
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let failed = || {
+        let event = ide_core::IdeEvent::PluginServerLaunchFailed { plugin_id: id.into(), program: "checkstyle".into() };
+        backend.emit(event);
+    };
+    let offers = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| {
+            let review = |e: &&ide_gpui::prompt::Entry| e.actions.iter().any(|(label, _)| *label == "Review");
+            o.log().iter().filter(review).map(|e| e.actions[0].1.clone()).collect::<Vec<_>>()
+        })
+    };
+    failed();
+    rig.until("the offer", |cx| !offers(cx).is_empty());
+    failed();
+    rig.settle(std::time::Duration::from_millis(300));
+    let review = offers(&rig.cx);
+    assert_eq!(review.len(), 1, "one notice for one replaced file");
+    rig.cx.update(|window, cx| review[0](window, cx));
+    rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Allow new version", window, cx)));
+    rig.until("the approval", |_| plugins.program_for(id, "checkstyle").is_ok());
 }
 
 #[gpui_kit::test]
@@ -2029,6 +2266,79 @@ fn a_plugin_hears_which_files_changed_their_problems(cx: &mut TestAppContext) {
         }
     }
     assert_eq!(told.lines().next(), Some(&*format!("paths:false:{},{}", a.display(), b.display())), "{told}");
+}
+
+#[gpui_kit::test]
+fn a_plugins_notice_stands_above_the_file_until_it_is_dismissed(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"let value = 1;\nnext\n"), ("b.txt", b"b\n")], "decorations");
+    let ws = rig.ws.clone();
+    let path = rig.project().join("a.txt");
+    let open = |rig: &mut Rig, path: PathBuf| {
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+        });
+        ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+    };
+    let command = |rig: &mut Rig, command: &str| {
+        let arg = Some(path.to_string_lossy().into_owned());
+        let run = RunCommand { plugin: "decorations".into(), command: command.into(), arg, ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    };
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-notice-0").is_some()
+    };
+    let view = open(&mut rig, path.clone());
+    command(&mut rig, "thread");
+    rig.until("the mark", |cx| view.read_with(cx, |v, _| v.plugin_marked()) == [Range { start: 4, end: 9 }]);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx);
+        })
+    });
+    rig.cx.simulate_input("  ");
+    command(&mut rig, "notice");
+    rig.until("the notice", shown);
+    let marked = view.read_with(&rig.cx, |v, _| v.plugin_marked());
+    assert_eq!(marked, [Range { start: 6, end: 11 }], "a notice does not place the marks anew");
+    assert!(rig.cx.debug_bounds("plugin-notice-0-0").is_some(), "its action");
+
+    let b = rig.project().join("b.txt");
+    open(&mut rig, b);
+    assert!(!shown(&mut rig.cx), "another file has none");
+    open(&mut rig, path.clone());
+    assert!(shown(&mut rig.cx));
+    choose(&mut rig, "plugin-notice-close-0");
+    rig.until("no notice", |cx| !shown(cx));
+    command(&mut rig, "notice");
+    rig.until("the notice set again", shown);
+    command(&mut rig, "clear-notice");
+    rig.until("no notice", |cx| !shown(cx));
+}
+
+#[gpui_kit::test]
+fn a_plugin_hears_when_its_window_takes_the_focus(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "window-focus");
+    let name = rig.project().file_name().unwrap().to_string_lossy().into_owned();
+    let ws = rig.ws.clone();
+    let text = move |cx: &gpui_kit::VisualTestContext| {
+        let bar = ws.read_with(cx, |w, _| w.status_bar().clone());
+        bar.read_with(cx, |b, _| b.plugin_list().iter().find(|i| i.id == "project").map(|i| i.item.text.clone()))
+    };
+    let shown = text.clone();
+    rig.until("its status item", |cx| shown(cx).is_some());
+    for _ in 0..3 {
+        rig.cx.deactivate_window();
+        rig.settle(std::time::Duration::from_millis(100));
+        rig.cx.update(|window, _| window.activate_window());
+        rig.settle(std::time::Duration::from_millis(100));
+    }
+    let wanted = format!("1 {name}");
+    rig.until("the focus", |cx| text(cx).as_deref() == Some(&*wanted));
 }
 
 #[gpui_kit::test]

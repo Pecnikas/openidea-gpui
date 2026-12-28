@@ -50,6 +50,7 @@ pub fn sqlserver_databases() -> &'static str {
 pub fn schemas(driver: DbDriver, system: bool) -> &'static str {
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Sqlite => "SELECT name FROM pragma_database_list WHERE name <> 'temp' ORDER BY seq",
         DbDriver::Clickhouse if system => "SELECT name FROM system.databases ORDER BY name",
         DbDriver::Clickhouse => {
@@ -91,10 +92,12 @@ pub fn schemas(driver: DbDriver, system: bool) -> &'static str {
     }
 }
 
-/// Rows: `name, kind, comment` where kind is `table`, `view` or `materialized view`.
+/// Rows: `name, kind, comment` where kind is `table`, `view` or `materialized view`; PostgreSQL
+/// adds the parent partitioned table of a declarative partition as `schema.name` (else `NULL`).
 pub fn tables(driver: DbDriver, schema: &str) -> String {
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => format!(
             "SELECT name, CASE engine WHEN 'View' THEN 'view' WHEN 'MaterializedView' THEN 'materialized view' \
              WHEN 'WindowView' THEN 'view' ELSE 'table' END, comment FROM system.tables \
@@ -118,7 +121,10 @@ pub fn tables(driver: DbDriver, schema: &str) -> String {
         ),
         DbDriver::Postgres => format!(
             "SELECT c.relname, CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' ELSE 'table' END, \
-             obj_description(c.oid, 'pg_class') \
+             obj_description(c.oid, 'pg_class'), \
+             (SELECT np.nspname || '.' || pc.relname FROM pg_inherits i \
+              JOIN pg_class pc ON pc.oid = i.inhparent JOIN pg_namespace np ON np.oid = pc.relnamespace \
+              WHERE i.inhrelid = c.oid AND pc.relkind = 'p' LIMIT 1) \
              FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
              WHERE n.nspname = {} AND c.relkind IN ('r', 'v', 'm', 'p', 'f') ORDER BY 1",
             quote_literal(driver, schema)
@@ -147,6 +153,16 @@ const SNOWFLAKE_TYPE: &str = "CASE WHEN data_type = 'NUMBER' THEN 'NUMBER(' || n
      WHEN data_type = 'TEXT' THEN 'VARCHAR(' || character_maximum_length || ')' \
      WHEN data_type LIKE 'TIME%' THEN data_type || '(' || datetime_precision || ')' ELSE data_type END";
 
+/// A SQL Server column's type as `ALTER COLUMN` needs it back: without its length `varchar` means
+/// `varchar(1)`, and without its collation a column gets the database's.
+const SQLSERVER_TYPE: &str = "c.DATA_TYPE + CASE \
+     WHEN c.DATA_TYPE IN ('char', 'varchar', 'nchar', 'nvarchar', 'binary', 'varbinary') \
+       THEN CASE WHEN c.CHARACTER_MAXIMUM_LENGTH = -1 THEN '(max)' ELSE CONCAT('(', c.CHARACTER_MAXIMUM_LENGTH, ')') END \
+     WHEN c.DATA_TYPE IN ('decimal', 'numeric') THEN CONCAT('(', c.NUMERIC_PRECISION, ',', c.NUMERIC_SCALE, ')') \
+     WHEN c.DATA_TYPE IN ('time', 'datetime2', 'datetimeoffset') THEN CONCAT('(', c.DATETIME_PRECISION, ')') ELSE '' END \
+     + CASE WHEN c.COLLATION_NAME <> CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) \
+       THEN ' collate ' + c.COLLATION_NAME ELSE '' END";
+
 /// One schema's storage figures. PostgreSQL returns total + index bytes; MySQL returns data + index bytes.
 pub(crate) fn table_sizes(driver: DbDriver, schema: &str) -> Option<String> {
     match driver {
@@ -167,11 +183,13 @@ pub(crate) fn table_sizes(driver: DbDriver, schema: &str) -> Option<String> {
 }
 
 /// Rows: `name, type, nullable (YES/NO or 0/1), default, is_pk (0/1)`, and the column's
-/// comment on the engines that keep one (PostgreSQL, MySQL, Oracle, ClickHouse).
+/// comment on the engines that keep one (PostgreSQL, MySQL, Oracle, ClickHouse). SQL Server adds,
+/// after an empty comment, the name of the default's constraint.
 pub fn columns(driver: DbDriver, schema: &str, table: &str) -> String {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => format!(
             "SELECT name, type, CASE WHEN startsWith(type, 'Nullable(') \
              OR startsWith(type, 'LowCardinality(Nullable(') THEN 'YES' ELSE 'NO' END, \
@@ -200,14 +218,17 @@ pub fn columns(driver: DbDriver, schema: &str, table: &str) -> String {
              ORDER BY ordinal_position"
         ),
         DbDriver::SqlServer => format!(
-            "SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE, COLUMN_DEFAULT, \
+            "SELECT c.COLUMN_NAME, {SQLSERVER_TYPE}, c.IS_NULLABLE, c.COLUMN_DEFAULT, \
              CASE WHEN EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc \
                JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k ON k.CONSTRAINT_NAME = tc.CONSTRAINT_NAME \
                AND k.TABLE_SCHEMA = tc.TABLE_SCHEMA AND k.TABLE_NAME = tc.TABLE_NAME \
                WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY' AND tc.TABLE_SCHEMA = {s} \
-               AND tc.TABLE_NAME = {t} AND k.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END \
+               AND tc.TABLE_NAME = {t} AND k.COLUMN_NAME = c.COLUMN_NAME) THEN 1 ELSE 0 END, NULL, \
+             (SELECT dc.name FROM sys.default_constraints dc WHERE dc.parent_object_id = OBJECT_ID(N{}) \
+               AND COL_NAME(dc.parent_object_id, dc.parent_column_id) = c.COLUMN_NAME) \
              FROM INFORMATION_SCHEMA.COLUMNS c WHERE c.TABLE_SCHEMA = {s} AND c.TABLE_NAME = {t} \
-             ORDER BY c.ORDINAL_POSITION"
+             ORDER BY c.ORDINAL_POSITION",
+            quote_literal(driver, &qualified(driver, schema, table))
         ),
         DbDriver::Snowflake => format!(
             "SELECT column_name, {SNOWFLAKE_TYPE}, is_nullable, column_default, 0 \
@@ -283,6 +304,7 @@ pub fn indexes(driver: DbDriver, schema: &str, table: &str) -> String {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => format!(
             "SELECT * FROM (SELECT 'PRIMARY KEY' AS index_name, 0 AS is_unique, primary_key AS expression \
              FROM system.tables WHERE database = {s} AND name = {t} AND primary_key != '' \
@@ -355,6 +377,7 @@ fn schema_list(driver: DbDriver, names: &[&str]) -> String {
 pub fn completion_columns(driver: DbDriver, scope: CompletionScope) -> String {
     let (query, schema, order) = match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => (
             "SELECT c.database, c.table, CASE t.engine WHEN 'View' THEN 'view' \
              WHEN 'MaterializedView' THEN 'materialized view' WHEN 'WindowView' THEN 'view' ELSE 'table' END, \
@@ -468,6 +491,7 @@ pub fn completion_columns(driver: DbDriver, scope: CompletionScope) -> String {
 pub fn foreign_keys(driver: DbDriver) -> &'static str {
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => "SELECT '', '', '', '', '', '', '' WHERE 0",
         DbDriver::Snowflake => "SELECT '', '', '', '', '', '', '' WHERE 1 = 0",
         DbDriver::Sqlite => {
@@ -535,6 +559,7 @@ pub fn table_foreign_keys(driver: DbDriver, schema: &str, table: &str) -> String
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse | DbDriver::Snowflake => foreign_keys(driver).to_owned(),
         DbDriver::Sqlite => format!(
             "SELECT {s}, {t}, f.id, f.\"from\", {s}, f.\"table\", COALESCE(f.\"to\", \
@@ -566,7 +591,7 @@ pub fn table_foreign_keys(driver: DbDriver, schema: &str, table: &str) -> String
 pub fn current_schema(driver: DbDriver) -> Option<&'static str> {
     match driver {
         DbDriver::Clickhouse => Some("SELECT currentDatabase()"),
-        DbDriver::Sqlite | DbDriver::Jdbc => None,
+        DbDriver::Sqlite | DbDriver::Mongodb | DbDriver::Jdbc => None,
         DbDriver::Postgres => Some("SELECT current_schema()"),
         DbDriver::Mysql => Some("SELECT DATABASE()"),
         // The login's default schema; the database is the console's target (IDEA's `database.schema`).
@@ -582,7 +607,7 @@ pub fn current_schema(driver: DbDriver) -> Option<&'static str> {
 /// cannot change a session's default schema, so its console schema only scopes resolution).
 pub fn use_schema(driver: DbDriver, schema: &str) -> Option<String> {
     match driver {
-        DbDriver::Sqlite | DbDriver::Clickhouse | DbDriver::Jdbc | DbDriver::SqlServer => None,
+        DbDriver::Sqlite | DbDriver::Clickhouse | DbDriver::Mongodb | DbDriver::Jdbc | DbDriver::SqlServer => None,
         DbDriver::Postgres => Some(format!("SET search_path TO {}", quote_ident(driver, schema))),
         DbDriver::Mysql => Some(format!("USE {}", quote_ident(driver, schema))),
         DbDriver::Oracle => Some(format!("ALTER SESSION SET CURRENT_SCHEMA = {}", quote_ident(driver, schema))),
@@ -673,7 +698,9 @@ pub fn binary_column(driver: DbDriver, data_type: &str) -> bool {
     match driver {
         DbDriver::Sqlite => t.contains("blob"),
         DbDriver::Mysql => t.contains("blob") || t.contains("binary"),
-        DbDriver::SqlServer => matches!(t.as_str(), "binary" | "varbinary" | "image" | "timestamp" | "rowversion"),
+        DbDriver::SqlServer => {
+            matches!(t.split('(').next(), Some("binary" | "varbinary" | "image" | "timestamp" | "rowversion"))
+        }
         _ => false,
     }
 }
@@ -868,6 +895,7 @@ pub fn triggers(driver: DbDriver, schema: &str, table: &str) -> String {
     let (s, t) = (quote_literal(driver, schema), quote_literal(driver, table));
     match driver {
         DbDriver::Jdbc => unreachable!("JDBC introspection uses DatabaseMetaData"),
+        DbDriver::Mongodb => unreachable!("MongoDB introspection uses commands"),
         DbDriver::Clickhouse => "SELECT '', '', '' WHERE 0".to_owned(),
         DbDriver::Snowflake => "SELECT '', '', '' WHERE 1 = 0".to_owned(),
         DbDriver::Sqlite => format!(
@@ -961,7 +989,7 @@ pub fn postgres_legacy(sql: &str) -> Option<String> {
 pub fn routines(driver: DbDriver, schema: &str) -> Option<String> {
     let s = quote_literal(driver, schema);
     match driver {
-        DbDriver::Sqlite | DbDriver::Clickhouse | DbDriver::Jdbc => None,
+        DbDriver::Sqlite | DbDriver::Clickhouse | DbDriver::Mongodb | DbDriver::Jdbc => None,
         // Functions of extensions are left out, as in IDEA.
         DbDriver::Postgres => Some(format!(
             "SELECT p.proname, CASE WHEN p.prokind = 'p' THEN 'procedure' ELSE 'function' END, \
@@ -1013,7 +1041,7 @@ pub fn package_ddl(driver: DbDriver, schema: &str, name: &str, body: bool) -> Op
     match driver {
         DbDriver::Oracle => Some(format!(
             "SELECT DBMS_METADATA.GET_DDL('{}', {}, {}) FROM DUAL",
-            if body { "PACKAGE_BODY" } else { "PACKAGE" },
+            if body { "PACKAGE_BODY" } else { "PACKAGE_SPEC" },
             quote_literal(driver, name),
             quote_literal(driver, schema)
         )),
@@ -1472,8 +1500,8 @@ mod tests {
             (DbDriver::Mysql, &["binary(16)", "varbinary(8)", "tinyblob", "longblob"], &["varchar(16)", "bit(1)"]),
             (
                 DbDriver::SqlServer,
-                &["binary", "varbinary", "image", "timestamp"],
-                &["varchar", "nvarchar", "uniqueidentifier"],
+                &["binary(16)", "varbinary(max)", "image", "timestamp"],
+                &["varchar(20)", "nvarchar(max)", "uniqueidentifier"],
             ),
             (DbDriver::Postgres, &[], &["bytea", "text"]),
             (DbDriver::Oracle, &[], &["RAW", "BLOB"]),
@@ -1628,7 +1656,7 @@ mod tests {
         assert!(
             package_ddl(DbDriver::Oracle, "hr", "pkg", false)
                 .unwrap()
-                .contains("DBMS_METADATA.GET_DDL('PACKAGE', 'pkg', 'hr')")
+                .contains("DBMS_METADATA.GET_DDL('PACKAGE_SPEC', 'pkg', 'hr')")
         );
         assert!(
             package_ddl(DbDriver::Oracle, "hr", "pkg", true)

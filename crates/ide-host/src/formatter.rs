@@ -733,7 +733,7 @@ pub async fn format(
             None => return Err(e),
         },
     };
-    format_source(host, window, &project, source, FormatScope::Standard(range), options).await
+    format_source(host, window, &project, source, FormatScope::Standard(range), options, &mut false).await
 }
 
 /// A provider may widen its requested range to include a declaration or emit whole-file edits.
@@ -776,11 +776,15 @@ pub async fn format_changed(host: &Host, window: &str, doc: DocId, options: Form
             version: snap.version,
             read_only: false,
         };
-        let edits = format_source(host, window, &project, source, FormatScope::Changed(range), options.clone()).await?;
+        let mut whole = false;
+        let scope = FormatScope::Changed(range);
+        let edits = format_source(host, window, &project, source, scope, options.clone(), &mut whole).await?;
         if project.documents.version(doc)? != snap.version {
             return Err(IdeError::invalid("The file changed while formatting, try again"));
         }
-        formatted.extend(changed_edits(&snap.text, edits, range));
+        let edits = if whole { edits } else { changed_edits(&snap.text, edits, range) };
+        // Two changes in one statement answer with the same edits.
+        formatted.extend(edits.into_iter().filter(|e| !formatted.contains(e)).collect::<Vec<_>>());
     }
     Ok(formatted)
 }
@@ -809,7 +813,7 @@ pub async fn format_text(
     }
     let language = project.documents.language_of(&path, text.lines().next()).language;
     let source = FormatSource { path: path.into(), language, text, doc: None, version: 0, read_only: false };
-    format_source(host, window, &project, source, FormatScope::Standard(None), options).await
+    format_source(host, window, &project, source, FormatScope::Standard(None), options, &mut false).await
 }
 
 /// Ruff safe fixes are independent of the formatter selection, language server and format-on-save setting.
@@ -933,6 +937,7 @@ async fn format_source(
     snap: FormatSource,
     scope: FormatScope,
     options: FormatOptions,
+    whole: &mut bool,
 ) -> IdeResult<Vec<TextEdit>> {
     let settings = project.settings.effective();
     let style = &settings.editor.code_style;
@@ -943,7 +948,7 @@ async fn format_source(
     let unformatted = (!off.is_empty()).then(|| snap.text.clone());
     let alignment = php_alignment(&settings, &snap.language);
     let original = alignment.any().then(|| (snap.language.clone(), snap.text.clone()));
-    let Some(edits) = provider_edits(host, window, project, snap, settings, scope, options).await? else {
+    let Some(edits) = provider_edits(host, window, project, snap, settings, scope, options, whole).await? else {
         return Ok(Vec::new());
     };
     let edits = match original {
@@ -1098,8 +1103,42 @@ fn map_offset(changes: &ChangeSet, offset: u32, end: bool) -> u32 {
     (i64::from(offset) + shift) as u32
 }
 
+/// The SQL of the project's files: that of its data sources when they all speak the same.
+fn sql_dialect(project: &crate::Project) -> ide_db::format::Dialect {
+    use ide_db::{DbDriver, format::Dialect};
+    let sources = project.db.sources().unwrap_or_default();
+    let mut dialects = sources.iter().filter(|s| s.driver != DbDriver::Mongodb).map(Dialect::of);
+    let first = dialects.next().unwrap_or(Dialect::Db(DbDriver::Sqlite));
+    if dialects.all(|d| d == first) { first } else { Dialect::Db(DbDriver::Sqlite) }
+}
+
+/// Code Style › SQL; `indent` is the file's own, for a scheme that sets none.
+pub fn sql_style(settings: &Settings, indent: u32) -> ide_db::format::Style {
+    let code_style = &settings.editor.code_style;
+    let mut own = code_style.languages.get("sql").cloned().unwrap_or_default();
+    own.indent = own.indent.or(own.tab_size).filter(|n| *n > 0).or(Some(indent));
+    ide_db::format::Style::of(&own, code_style.hard_wrap_at)
+}
+
+fn sql_edits(
+    text: &str,
+    dialect: ide_db::format::Dialect,
+    range: Option<Range>,
+    style: &ide_db::format::Style,
+) -> Vec<TextEdit> {
+    let doc = ide_text::Document::new(text);
+    let within = range.map(|r| doc.pos_to_offset(r.start)..doc.pos_to_offset(r.end));
+    // A statement is laid out as a whole: a part of its edits could leave it broken.
+    let statements = ide_db::format::format(text, dialect, within, style).into_iter();
+    let edit = |e: ide_db::format::Edit| TextEdit {
+        range: Range::new(doc.offset_to_pos(e.from), doc.offset_to_pos(e.to)),
+        new_text: e.insert,
+    };
+    statements.flat_map(|e| minimal_edits(text, vec![edit(e)])).collect()
+}
+
 /// The edits of the formatter that handles the document; `None` when it doesn't run
-/// (formatting on save is off for it).
+/// (formatting on save is off for it). `whole` is set when the edits go together even where they reach past the range.
 async fn provider_edits(
     host: &Host,
     window: &str,
@@ -1108,6 +1147,7 @@ async fn provider_edits(
     settings: Settings,
     scope: FormatScope,
     options: FormatOptions,
+    whole: &mut bool,
 ) -> IdeResult<Option<Vec<TextEdit>>> {
     let range = scope.range();
     let changed_only = matches!(scope, FormatScope::Changed(_));
@@ -1290,6 +1330,20 @@ async fn provider_edits(
     }
     if selected.is_none() {
         selected = external_tool(options.tool, language.as_ref(), &snap.path, &settings.languages)?;
+    }
+    if selected.is_none() && snap.language.as_str() == "sql" {
+        if options.on_save && !settings.editor.format_on_save {
+            return Ok(None);
+        }
+        if snap.read_only {
+            return Err(IdeError::invalid("The file is read-only"));
+        }
+        let dialect = sql_dialect(project);
+        let style = sql_style(&settings, options.tab_size);
+        *whole = true;
+        return tokio::task::spawn_blocking(move || Some(sql_edits(&snap.text, dialect, range, &style)))
+            .await
+            .map_err(|e| IdeError::internal(e.to_string()));
     }
     let mut takes_over = false;
     let mut replaced: Option<ExternalFormatter> = None;
@@ -2480,6 +2534,18 @@ file_put_contents($file, str_replace('  echo', '    echo', file_get_contents($fi
         let insertion = TextEdit { range: Range::new(p, p), new_text: "  ".into() };
         let first_line = Range::new(Pos::new(0, 0), Pos::new(0, 7));
         assert!(changed_edits(text, vec![insertion], first_line).is_empty());
+    }
+
+    #[test]
+    fn a_selection_in_a_sql_file_formats_its_whole_statements() {
+        use ide_db::{DbDriver, format::Dialect};
+        let text = "select  1;\nselect a -- why\n, b\nfrom t;\nselect  2;\n";
+        let style = sql_style(&Settings::default(), 4);
+        let line = Range::new(Pos::new(2, 0), Pos::new(2, 1));
+        let edits = sql_edits(text, Dialect::Db(DbDriver::Sqlite), Some(line), &style);
+        assert_eq!(after(text, &edits), "select  1;\nSELECT a, -- why\n       b\nFROM t;\nselect  2;\n");
+        let all = sql_edits(text, Dialect::Db(DbDriver::Sqlite), None, &style);
+        assert_eq!(after(text, &all), "SELECT 1;\nSELECT a, -- why\n       b\nFROM t;\nSELECT 2;\n");
     }
 
     #[test]

@@ -1168,6 +1168,11 @@ impl Tree {
         self.rows.iter().filter(|r| r.depth > 0).map(|r| r.name.clone()).collect()
     }
 
+    /// The grey text after each of [`Self::visible`].
+    pub fn details(&self) -> Vec<Option<String>> {
+        self.rows.iter().filter(|r| r.depth > 0).map(|r| r.detail.clone()).collect()
+    }
+
     fn load(&mut self, dir: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
         self.load_all(vec![dir], cx);
     }
@@ -1386,6 +1391,8 @@ impl Tree {
         (only.kind == EntryKind::Dir
             && only.ignored == dir.ignored
             && only.excluded == dir.excluded
+            && !self.panes.inlined.contains(&*dir.path)
+            && !self.panes.inlined.contains(&*only.path)
             && self.inline.as_ref().is_none_or(|i| *i.dir != *only.path))
         .then_some(only)
     }
@@ -1507,6 +1514,7 @@ impl Tree {
         if solutions && let Some(path) = self.reveal.clone() {
             self.open_solutions_above(&path);
         }
+        self.note_inlined();
         let mut rows = Vec::new();
         if let Some(root) = self.root.as_ref().filter(|r| self.expanded.contains(*r)) {
             if solutions {
@@ -1595,6 +1603,12 @@ impl Tree {
                 detail: None,
             });
         }
+        let from = rows.len();
+        self.push_contents(dir, depth, rows);
+        self.name_origins(dir, depth, &mut rows[from..]);
+    }
+
+    fn push_contents(&self, dir: &Path, depth: usize, rows: &mut Vec<Row>) {
         if !self.walk_grouped(dir, depth, rows) {
             self.entry_rows(dir, depth).into_iter().for_each(|row| self.push_entry(row, rows));
         }
@@ -1670,6 +1684,9 @@ impl Tree {
     }
 
     fn push_entry(&self, row: Row, rows: &mut Vec<Row>) {
+        if row.dir && self.is_inlined(&row.path) {
+            return self.push_contents(&row.path, row.depth, rows);
+        }
         let open = (row.dir && self.expanded.contains(&row.path)).then(|| (row.path.clone(), row.depth + 1));
         rows.push(row);
         if let Some((path, depth)) = open {

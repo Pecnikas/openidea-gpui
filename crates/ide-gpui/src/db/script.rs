@@ -45,13 +45,15 @@ impl DatabasePanel {
             let target = match node {
                 Node::Source(id) => (id, None),
                 Node::Schema(id, schema) => (id, Some(schema)),
-                Node::Table(id, ..) | Node::Column(id, ..) => (id, None),
+                Node::Table(id, ..) | Node::Column(id, ..) | Node::Partitions(id, ..) => (id, None),
             };
-            if !out.contains(&target) {
+            if !out.contains(&target) && self.source(&target.0).is_none_or(|s| runs_sql(s.driver)) {
                 out.push(target);
             }
         }
-        if let ([], [only]) = (out.as_slice(), self.sources.as_slice()) {
+        if let ([], [only]) = (out.as_slice(), self.sources.as_slice())
+            && runs_sql(only.driver)
+        {
             out.push((only.id.clone(), None));
         }
         out
