@@ -5023,9 +5023,10 @@ impl Render for DebugPanel {
                         part.when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip))).on_click(move |_, window, cx| {
                             match &link {
                                 Link::Url { url, .. } => crate::plugins::links::open(url, Some(&workspace), cx),
-                                Link::Class { name, .. } => {
+                                Link::Class { name, logged, .. } => {
                                     let window = Some(window.window_handle());
-                                    crate::loggerlinks::open(name.clone(), true, &workspace, window, &backend, cx);
+                                    let class = (name.clone(), logged.clone());
+                                    crate::loggerlinks::open(class, true, &workspace, window, &backend, cx);
                                 }
                                 Link::Plugin { run, .. } => {
                                     workspace.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();

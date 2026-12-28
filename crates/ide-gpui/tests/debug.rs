@@ -2815,8 +2815,10 @@ fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut
 #[gpui_kit::test]
 fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
-    let files: &[(&str, &[u8])] =
-        &[("src/com/acme/OrderService.java", b"package com.acme;\n\nclass OrderService {}\n")];
+    let files: &[(&str, &[u8])] = &[(
+        "src/com/acme/OrderService.java",
+        b"package com.acme;\n\nclass OrderService {\n  void save() {\n    log.info(\"saved\");\n  }\n}\n",
+    )];
     let mut rig = common::rig_with(cx, files);
     rig.trust();
     let dbg = debugger(&mut rig);
@@ -2838,10 +2840,13 @@ fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext)
     let link = at(&mut rig, link).center();
     rig.cx.simulate_click(link, Modifiers::default());
     let ws = rig.ws.clone();
-    rig.until("the class", |cx| {
+    rig.until("the statement that logged it", |cx| {
         ws.read_with(cx, |w, cx| {
             let active = w.editors().read(cx).active();
-            active.is_some_and(|v| v.read(cx).path.ends_with("src/com/acme/OrderService.java"))
+            active.is_some_and(|v| {
+                let v = v.read(cx);
+                v.path.ends_with("src/com/acme/OrderService.java") && v.state.read(cx).cursor_position().line == 4
+            })
         })
     });
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));

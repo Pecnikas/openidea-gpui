@@ -3093,7 +3093,9 @@ fn open_link_with(
     let target = match link {
         Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
-        Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
+        Link::Class { name, logged, .. } => {
+            return crate::loggerlinks::open((name, logged), focus, workspace, window, backend, cx);
+        }
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
             return;

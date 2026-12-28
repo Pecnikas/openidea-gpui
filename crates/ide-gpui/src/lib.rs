@@ -174,6 +174,7 @@ pub mod links;
 pub mod literals;
 pub mod loadchanges;
 pub mod locale;
+mod logcalls;
 pub mod logcat;
 mod loggerlinks;
 pub mod look;
