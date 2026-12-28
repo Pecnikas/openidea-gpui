@@ -719,6 +719,7 @@ impl DocView {
                 Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
+                crate::agent::review::hunks::recolour(this, cx);
             }),
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
         ];
