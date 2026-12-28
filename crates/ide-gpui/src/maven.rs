@@ -4,6 +4,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::icons;
+use crate::loadchanges::LoadTool;
 use crate::plugins::buildtools::{self, BuildNode};
 use crate::prompt::Level;
 use crate::theme::{self, metrics};
@@ -21,7 +22,42 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
-actions!(maven, [ReloadMaven, ToggleMavenOffline, ToggleMavenSkipTests, ToggleMavenBasicPhases, OpenMavenSettingsXml]);
+actions!(
+    maven,
+    [
+        ReloadMaven,
+        ToggleMavenOffline,
+        ToggleMavenSkipTests,
+        ToggleMavenBasicPhases,
+        OpenMavenSettingsXml,
+        ShowEffectivePom
+    ]
+);
+
+const EFFECTIVE: &str = "effective-pom:";
+
+/// The document with the effective POM of the project whose POM is `pom`, as the host reads it.
+fn effective_uri(pom: &str) -> String {
+    let json = serde_json::json!({ "pom": pom }).to_string();
+    let hex: String = json.bytes().map(|b| format!("{b:02x}")).collect();
+    format!("{EFFECTIVE}{hex}/effective-pom.xml")
+}
+
+/// The POM whose effective one `path` shows.
+pub fn effective_pom_of(path: &Path) -> Option<String> {
+    let hex = path.to_str()?.strip_prefix(EFFECTIVE)?.split('/').next()?;
+    let byte = |i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok();
+    let bytes: Vec<u8> = (0..hex.len()).step_by(2).map(byte).collect::<Option<_>>()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(json["pom"].as_str()?.to_owned())
+}
+
+/// The version of a dependency a newer one can be looked up for: not a range, a property or a snapshot.
+fn upgradable(d: &MavenDependency) -> Option<String> {
+    let v = d.version.as_deref().filter(|v| !v.is_empty())?;
+    let fixed = !v.starts_with("${") && !v.contains(',') && !matches!(v, "LATEST" | "RELEASE");
+    (fixed && !v.ends_with("-SNAPSHOT")).then(|| v.to_owned())
+}
 
 const LIFECYCLE: [&str; 9] = ["clean", "validate", "compile", "test", "package", "verify", "install", "site", "deploy"];
 
@@ -135,6 +171,9 @@ pub enum Node {
         project: usize,
         /// The module's own dependency that brings this one in.
         direct: ArtifactKey,
+        artifact: ArtifactKey,
+        /// Its version, when a newer one can be looked up.
+        version: Option<String>,
         coordinates: String,
     },
     Run {
@@ -293,7 +332,13 @@ impl Tree<'_> {
             let direct = direct.cloned().unwrap_or_else(|| ArtifactKey::new(&d.group_id, &d.artifact_id));
             let label = coordinates(d);
             let key = format!("{parent}/{}:{}:{n}", d.group_id, d.artifact_id);
-            let node = Node::Dependency { project, direct: direct.clone(), coordinates: label.clone() };
+            let node = Node::Dependency {
+                project,
+                direct: direct.clone(),
+                artifact: ArtifactKey::new(&d.group_id, &d.artifact_id),
+                version: upgradable(d),
+                coordinates: label.clone(),
+            };
             let children = d.children.iter().any(|c| c.resolved());
             let open = self.push(&key, depth, node, &label, "folder-library", children);
             if !matches!(d.scope.as_str(), "" | "compile") {
@@ -405,6 +450,14 @@ fn is_build_file(path: &Path) -> bool {
         || path.parent().is_some_and(|d| d.file_name().is_some_and(|n| n == ".mvn"))
 }
 
+/// The files the synced `model` was read from: its POMs, and the option files beside them.
+fn pom_files<'a>(model: &'a MavenModel, root: &'a Path) -> impl Iterator<Item = PathBuf> + 'a {
+    let poms = model.projects.iter().map(|p| root.join(&p.pom));
+    let dirs = std::iter::once(root.to_path_buf()).chain(model.projects.iter().map(|p| root.join(&p.dir)));
+    let options = |dir: PathBuf| ["maven.config", "jvm.config", "extensions.xml"].map(|n| dir.join(".mvn").join(n));
+    poms.chain(dirs.flat_map(options))
+}
+
 const SETTINGS_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
@@ -448,6 +501,8 @@ pub struct MavenPanel {
     error: Option<String>,
     output: Entity<crate::syncoutput::SyncOutput>,
     load_changes: Entity<crate::loadchanges::LoadChanges>,
+    /// Reloads that ended: a model read before the last one is out of date.
+    reloads: usize,
     menu: Option<(String, Point<Pixels>)>,
     focus: FocusHandle,
     _events: Subscription,
@@ -462,6 +517,8 @@ const MENU_JUMP: usize = 5;
 const MENU_COPY: usize = 6;
 const MENU_BASIC: usize = 7;
 const MENU_UNLINK: usize = 8;
+const MENU_UPDATE: usize = 9;
+const MENU_EFFECTIVE: usize = 10;
 
 impl MavenPanel {
     pub fn new(
@@ -473,7 +530,7 @@ impl MavenPanel {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
-                if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p)) =>
+                if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p) || this.is_pom(p)) =>
             {
                 this.load(cx)
             }
@@ -495,6 +552,7 @@ impl MavenPanel {
             error: None,
             output,
             load_changes,
+            reloads: 0,
             menu: None,
             focus: cx.focus_handle(),
             _events: events,
@@ -552,19 +610,31 @@ impl MavenPanel {
         rows(model, configs, root, &self.open, &self.options)
     }
 
+    /// A POM of the model, whatever its name: a `<module>` can name any XML file.
+    fn is_pom(&self, path: &Path) -> bool {
+        let (Some(root), Some(model)) = (&self.root, &self.model) else { return false };
+        path.extension().is_some_and(|e| e.eq_ignore_ascii_case("xml"))
+            && model.projects.iter().any(|p| root.join(&p.pom) == path)
+    }
+
     fn load(&mut self, cx: &mut Context<Self>) {
         if self.root.is_none() {
             return;
         }
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
+        let reloads = self.reloads;
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
+                if this.reloads != reloads {
+                    return this.load(cx);
+                }
                 match found {
                     Ok(model) => this.set_model(model, cx),
                     Err(e) if this.model.is_none() => this.error = Some(e.message),
                     Err(_) => {}
                 }
+                this.load_changes.update(cx, |c, cx| c.checked(LoadTool::Maven, cx));
                 this.loaded = true;
                 cx.notify();
             })
@@ -581,6 +651,12 @@ impl MavenPanel {
             self.open.extend(m.projects.iter().filter(|p| !p.aggregated).map(project_key));
         }
         self.publish_stale(cx);
+    }
+
+    /// The project in the model whose POM is `path`.
+    pub fn project_of(&self, path: &Path) -> Option<usize> {
+        let (root, model) = (self.root.as_ref()?, self.model.as_ref()?);
+        model.projects.iter().position(|p| root.join(&p.pom) == path)
     }
 
     /// The POM that Add as Maven Project on `path`, a `pom.xml`, a `pom-*.xml` or a folder with a `pom.xml`, adds: one the
@@ -658,11 +734,22 @@ impl MavenPanel {
         let Some(root) = &self.root else { return };
         let stale = self.model.as_ref().filter(|m| m.stale && m.synced_at.is_some() && !self.is_syncing());
         let poms = stale.into_iter().flat_map(|m| &m.projects).map(|p| (root.join(&p.pom), None)).collect();
-        self.load_changes.update(cx, |c, cx| c.set(crate::loadchanges::LoadTool::Maven, poms, cx));
+        let synced = self.model.as_ref().filter(|m| m.synced_at.is_some() && !self.is_syncing());
+        let read = synced.into_iter().flat_map(|m| pom_files(m, root)).map(|f| (f, None)).collect();
+        self.load_changes.update(cx, |c, cx| {
+            c.set(LoadTool::Maven, poms, cx);
+            c.read_from(LoadTool::Maven, read, cx);
+        });
     }
 
     /// Reload All Maven Projects: Maven reads the effective POMs and the dependencies again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Maven, None);
+        let workspace = self.workspace.clone();
+        crate::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
+    }
+
+    fn reload_saved(&mut self, cx: &mut Context<Self>) {
         if self.is_syncing() {
             return;
         }
@@ -701,6 +788,7 @@ impl MavenPanel {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.sync = Sync::Idle;
+                this.reloads += 1;
                 let cancelled = result.as_ref().is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled);
                 match result {
                     Ok(model) => this.set_model(model, cx),
@@ -870,6 +958,56 @@ impl MavenPanel {
         }
     }
 
+    /// Show Effective POM: of `project`, else of the one whose POM is being edited, else of the first. It is what the
+    /// last reload read.
+    pub fn show_effective_pom(&mut self, project: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(model), Some(ws)) = (&self.model, self.workspace.upgrade()) else { return };
+        let edited = ws.read(cx).active_editor(cx).map(|v| v.read(cx).path.clone());
+        let of_file = || self.project_of(edited.as_deref()?);
+        let Some(project) = model.projects.get(project.or_else(of_file).unwrap_or(0)) else { return };
+        let uri = PathBuf::from(effective_uri(&project.pom));
+        ws.update(cx, |w, cx| w.open_file(uri, None, window, cx));
+    }
+
+    /// Update to Latest Version: writes the newest release of the dependency of the row where its version is declared,
+    /// or manages it when another dependency brings it in, and reloads.
+    pub fn update_dependency(&mut self, key: &str, cx: &mut Context<Self>) {
+        let node = self.rows(cx).into_iter().find(|r| r.key == key).map(|r| r.node);
+        let Some(Node::Dependency { project, artifact, version: Some(version), .. }) = node else { return };
+        let Some(pom) = self.model.as_ref().and_then(|m| m.projects.get(project)).map(|p| p.pom.clone()) else {
+            return;
+        };
+        let what = artifact.to_string();
+        let (group, name) = (artifact.group_id, artifact.artifact_id);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let id = RequestId::next();
+            ops::dependencies::maven_update_dependency_version(&host, &w, pom, group, name, version, id).await
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            this.update(cx, |this, cx| {
+                use crate::locale::{message, messages};
+                let (level, text) = match &done {
+                    Ok(Some(latest)) => {
+                        let values = [("dependency", what.as_str()), ("version", latest.as_str())];
+                        (Level::Info, messages("Updated {dependency} to {version}", &values))
+                    }
+                    Ok(None) => (Level::Info, message("No newer version for {dependency}", "dependency", &what)),
+                    Err(e) => {
+                        let text = message("Cannot update {dependency}", "dependency", &what);
+                        (Level::Error, format!("{text}: {}", e.message))
+                    }
+                };
+                this.workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
+                if matches!(done, Ok(Some(_))) {
+                    this.reload(cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     /// Jump to Source: the `<dependency>` element that brings the dependency of the row in.
     pub fn jump_to_dependency(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(Node::Dependency { project, direct, .. }) =
@@ -928,6 +1066,8 @@ impl MavenPanel {
             (MENU_RELOAD, _) => self.reload(cx),
             (MENU_SETTINGS, _) => self.open_settings_xml(window, cx),
             (MENU_UNLINK, Some(Node::Project(i))) => self.ask_unlink(i, window, cx),
+            (MENU_EFFECTIVE, Some(Node::Project(i))) => self.show_effective_pom(Some(i), window, cx),
+            (MENU_UPDATE, _) => self.update_dependency(&key, cx),
             (MENU_JUMP, _) => self.jump_to_dependency(&key, window, cx),
             (MENU_COPY, Some(Node::Dependency { coordinates, .. })) => {
                 cx.write_to_clipboard(ClipboardItem::new_string(coordinates))
@@ -989,6 +1129,7 @@ impl MavenPanel {
             }
             Node::Project(_) => vec![
                 R::item(MENU_OPEN, "Open pom.xml"),
+                R::item(MENU_EFFECTIVE, "Show Effective POM"),
                 R::item(MENU_SETTINGS, "Open settings.xml"),
                 R::Sep,
                 R::item(MENU_RELOAD, "Reload All Maven Projects"),
@@ -997,8 +1138,13 @@ impl MavenPanel {
             Node::Folder(_) if key.ends_with(":lifecycle") => {
                 vec![R::item(MENU_BASIC, "Show Basic Phases Only").active(self.options.basic_phases)]
             }
-            Node::Dependency { .. } => {
-                vec![R::item(MENU_JUMP, "Jump to Source"), R::item(MENU_COPY, "Copy Coordinates")]
+            Node::Dependency { version, .. } => {
+                let mut rows = vec![R::item(MENU_JUMP, "Jump to Source")];
+                if version.is_some() {
+                    rows.push(R::item(MENU_UPDATE, "Update to Latest Version"));
+                }
+                rows.push(R::item(MENU_COPY, "Copy Coordinates"));
+                rows
             }
             _ => Vec::new(),
         }

@@ -75,6 +75,18 @@ pub fn rig_fake(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> (Rig, PathB
     rig_fake_with(cx, files, |_| {})
 }
 
+/// A trusted project whose Java server is the fake one, named java-analyzer, with `env` in its environment.
+pub fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])], env: &str) -> (Rig, std::path::PathBuf) {
+    rig_fake_with(cx, files, |project| {
+        let languages = project.parent().unwrap().join("config/languages");
+        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
+        let java = fake.replace("id = \"fake\"", "id = \"java\"").replace("[\"fk\"]", "[\"java\"]");
+        let java = java.replace("name = \"fake-ls\"", "name = \"java-analyzer\"");
+        let java = java.replace("FAKE_LS_LOG", &format!("{env}, FAKE_LS_LOG"));
+        std::fs::write(languages.join("java.toml"), java).unwrap();
+    })
+}
+
 /// `rig_fake` with `prepare` run on the project folder once the files are written, before the project opens.
 pub fn rig_fake_with(
     cx: &mut TestAppContext,

@@ -585,3 +585,22 @@ fn a_wrong_pairing_code_keeps_the_dialog_open_and_the_right_one_closes_it(cx: &m
     let ws = rig.ws.clone();
     rig.until("the closed dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<PairDialog>().is_none()));
 }
+
+#[gpui_kit::test]
+fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = project(cx);
+    detected(&mut rig);
+    let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
+    rig.until("the Gradle build", move |cx| gradle.read_with(cx, |p, _| !p.models().is_empty()));
+    rig.cx.dispatch_action(ide_gpui::android::build::BuildApk);
+    let ws = rig.ws.clone();
+    rig.until("the notification", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            let notice = w.overlay().read(cx).notice();
+            notice.is_some_and(|(_, n)| n.contains("APK built") && n.contains("app-debug.apk"))
+        })
+    });
+    let calls = std::fs::read_to_string(rig.project().join("gradle-calls")).unwrap();
+    assert!(calls.lines().any(|l| l == ":app:assembleDebug"), "{calls}");
+}

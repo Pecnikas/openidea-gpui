@@ -4,6 +4,7 @@
 
 pub mod apk;
 pub mod attach;
+pub mod build;
 pub mod devices;
 pub mod preview;
 pub mod unittests;

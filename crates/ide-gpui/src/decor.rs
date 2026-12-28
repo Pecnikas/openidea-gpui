@@ -625,7 +625,10 @@ fn run_targets(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         |v, cx| (v.state.read(cx).text().clone(), rel_of(v), v.path.clone()),
         |_, _, _, (text, rel, path)| async move {
             let loose = path.extension().is_some_and(|e| e == "rs") && targets::is_loose(&path);
-            Ok((targets::find_as(&rel, &text.to_string(), loose), loose))
+            let text = text.to_string();
+            let mut found = targets::find_as(&rel, &text, loose);
+            crate::scala::retain_runnable(&mut found, &path, &rel, &text);
+            Ok((found, loose))
         },
         |v, found: Option<(Vec<Target>, bool)>, cx| {
             let Some((found, loose)) = found else { return };
@@ -742,6 +745,7 @@ pub fn native_kotlin(view: &DocView, target: &Target, cx: &App) -> Option<crate:
 fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
     let marks = &view.decor.marks;
     let ruby = view.path.extension().is_some_and(|e| e == "rb");
+    let scala = view.path.extension().is_some_and(|e| e == "scala");
     let python = python_file(view);
     let python = python.as_deref();
     let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| crate::swift::package_of(&rel_of(view)));
@@ -762,6 +766,7 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
             MarkKind::Run(t) if !t.path.is_empty() => {
                 let state = match &swift {
                     Some((_, module, true)) => run.swift_test_state(module, t, cx),
+                    _ if scala => run.test_state_of(|p| crate::scala::covers(&t.path, p), cx),
                     _ if ruby && let Some(names) = crate::minitest::pattern(&t.path) => {
                         run.minitest_state(&crate::minitest::regex(names)?, &view.path, cx)
                     }

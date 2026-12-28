@@ -1026,16 +1026,47 @@ pub fn prepare_maven_run_in(config: &mut RunConfig, root: &Path, fallback: Optio
 /// The user `settings.xml` from settings, else the existing one `-s` in `.mvn/maven.config`
 /// names, as `mvn` reads it; `None` = Maven's default (`~/.m2/settings.xml`).
 fn maven_user_settings(root: &Path, m: &ide_core::settings::MavenSettings) -> Option<PathBuf> {
-    setting_path(root, &m.user_settings).or_else(|| ide_core::maven_config::MavenConfig::user_settings_in(root))
+    maven_user_settings_in(root, root, m)
 }
 
-/// The Maven local repository from settings: the configured one, else `<localRepository>` of
-/// the user `settings.xml` ([`maven_user_settings`]), else `~/.m2/repository` (Maven reads no
-/// other user settings then); `None` = Maven's default.
+/// [`maven_user_settings`] of the Maven project in `dir`, one of those of the project at `root`.
+fn maven_user_settings_in(root: &Path, dir: &Path, m: &ide_core::settings::MavenSettings) -> Option<PathBuf> {
+    setting_path(root, &m.user_settings).or_else(|| ide_core::maven_config::MavenConfig::user_settings_in(dir))
+}
+
+/// The local repository the Maven options of the project at `root` name
+/// ([`MavenConfig::local_repository_in`]). Gradle builds don't read them.
+///
+/// [`MavenConfig::local_repository_in`]: ide_core::maven_config::MavenConfig::local_repository_in
+pub fn project_maven_repository(root: &Path) -> Option<PathBuf> {
+    // `pom.xml` is the first of them.
+    let manifest = crate::libraries::JAVA_MANIFESTS.iter().find(|name| root.join(name).is_file());
+    if manifest.is_some_and(|name| *name != "pom.xml") {
+        return None;
+    }
+    maven_options_repository(root)
+}
+
+/// The local repository the options of a Maven run in `root` name.
+fn maven_options_repository(root: &Path) -> Option<PathBuf> {
+    let var = |name: &str| ide_core::process::host_var_os_in(root, name);
+    ide_core::maven_config::MavenConfig::local_repository_in(root, &crate::home_dir()?, var)
+}
+
+/// The Maven local repository: the one configured in Settings, else the one the project's Maven
+/// options name, else `<localRepository>` of the user `settings.xml` ([`maven_user_settings`]),
+/// else `~/.m2/repository` (Maven reads no other user settings then); `None` = Maven's default.
 pub fn maven_local_repository(root: &Path, s: &Settings) -> Option<PathBuf> {
+    maven_local_repository_in(root, root, s)
+}
+
+/// [`maven_local_repository`] of the Maven project in `dir`, one of those of the project at `root`.
+pub fn maven_local_repository_in(root: &Path, dir: &Path, s: &Settings) -> Option<PathBuf> {
     let m = &s.languages.java.maven;
-    setting_path(root, &m.local_repository).or_else(|| {
-        let file = maven_user_settings(root, m)?;
+    // Another folder than `root` is known to be a Maven project's, also with a `pom-*.xml` beside a Gradle build.
+    let own = || if dir == root { project_maven_repository(root) } else { maven_options_repository(dir) };
+    setting_path(root, &m.local_repository).or_else(own).or_else(|| {
+        let file = maven_user_settings_in(root, dir, m)?;
         let home = crate::home_dir()?;
         Some(settings_local_repository(&file, &home).unwrap_or_else(|| home.join(".m2").join("repository")))
     })
@@ -1052,11 +1083,11 @@ pub(crate) fn default_maven_repository_in(home: &Path) -> Option<PathBuf> {
     Some(settings_local_repository(&m2.join("settings.xml"), home).unwrap_or_else(|| m2.join("repository")))
 }
 
-/// `<localRepository>` of a Maven `settings.xml`, with `${user.home}` expanded.
+/// Use the build model's expansion but don't pass unresolved placeholders to language servers.
 fn settings_local_repository(file: &Path, home: &Path) -> Option<PathBuf> {
     let text = std::fs::read_to_string(file).ok()?;
     let repo = crate::java::xml_value(&crate::lombok::strip_xml_comments(&text), "localRepository")?;
-    let repo = repo.replace("${user.home}", &home.to_string_lossy());
+    let repo = ide_core::maven_config::expand_local_repository(&repo, home);
     (!repo.is_empty() && !repo.contains("${")).then(|| PathBuf::from(repo))
 }
 
@@ -1082,16 +1113,17 @@ pub(crate) fn with_local_repository(settings_xml: &str, repo: &str) -> Option<St
     }
     let start = find_tag(&masked, "<settings", 0)?;
     let end = start + masked[start..].find('>')?;
-    if masked[..end].ends_with('/') {
-        return None;
+    if let Some(open) = masked[..end].strip_suffix('/') {
+        let open = settings_xml[..open.len()].trim_end();
+        return Some(format!("{open}>{element}</settings>{}", &settings_xml[end + 1..]));
     }
     Some(format!("{}{element}{}", &settings_xml[..=end], &settings_xml[end + 1..]))
 }
 
 /// The user settings m2e (the JDTLS Maven import) reads, as a file and its text: the user
-/// `settings.xml` ([`maven_user_settings`]), else `~/.m2/settings.xml`, with the configured local
-/// repository as its `<localRepository>`. m2e reads mirrors, servers and the local
-/// repository from this file only, never from `-Dmaven.repo.local`, which is how the IDE's
+/// `settings.xml` ([`maven_user_settings`]), else `~/.m2/settings.xml`, with the local
+/// repository of Settings or the project's Maven options as its `<localRepository>`. m2e reads
+/// mirrors, servers and the local repository from this file only, never from `-Dmaven.repo.local`, which is how the IDE's
 /// own `mvn` runs get the configured repository (#1739). The file is `None` when there is none.
 pub(crate) fn m2e_user_settings(root: &Path, s: &Settings, home: &Path) -> (Option<PathBuf>, String) {
     let m = &s.languages.java.maven;
@@ -1101,7 +1133,7 @@ pub(crate) fn m2e_user_settings(root: &Path, s: &Settings, home: &Path) -> (Opti
         .as_ref()
         .and_then(|f| std::fs::read_to_string(f).ok())
         .unwrap_or_else(|| "<settings>\n</settings>\n".into());
-    match setting_path(root, &m.local_repository) {
+    match setting_path(root, &m.local_repository).or_else(|| project_maven_repository(root)) {
         Some(repo) => {
             let merged = with_local_repository(&text, &repo.to_string_lossy());
             (file, merged.unwrap_or(text))
@@ -1663,6 +1695,23 @@ pub fn configure_java_analyzer_libraries(cfg: &mut LanguageServerConfig, root: &
         settings["openidea"]["libraries"] = Value::Array(entries);
         settings["openidea"]["modules"] = json!(build_module_dirs(root));
     }
+}
+
+/// Has java-analyzer not look for projects in `folders` (absolute), besides those its own options
+/// name. An empty list is sent too: leaving it out would keep the previous one.
+pub fn configure_java_analyzer_exclusions(cfg: &mut LanguageServerConfig, folders: Vec<PathBuf>) {
+    const KEY: &str = "excludedFolders";
+    if cfg.name != "java-analyzer" || cfg.settings.as_ref().is_some_and(|s| !s.is_object()) {
+        return;
+    }
+    let own = cfg.settings.as_ref().and_then(|s| s.get(KEY)).cloned().or_else(|| {
+        let options = serde_json::to_value(cfg.initialization_options.as_ref()?).ok()?;
+        options.get(KEY).cloned()
+    });
+    let mut all = own.and_then(|own| own.as_array().cloned()).unwrap_or_default();
+    all.extend(folders.into_iter().map(|folder| json!(folder)));
+    let settings = cfg.settings.get_or_insert_with(|| json!({}));
+    settings[KEY] = Value::Array(all);
 }
 
 /// Folders below `root` with a Maven or Gradle build file. java-analyzer gives a library only to
@@ -3768,7 +3817,11 @@ mod maven_linkage_tests {
         std::fs::write(&settings, "<settings><localRepository>${user.home}/m2repo</localRepository></settings>")
             .unwrap();
         assert_eq!(default_maven_repository_in(home), Some(home.join("m2repo")));
-        std::fs::write(&settings, "<settings><localRepository>${env.REPO}</localRepository></settings>").unwrap();
+        std::fs::write(
+            &settings,
+            "<settings><localRepository>${env.OPENIDEA_TEST_UNSET_MAVEN_REPOSITORY}</localRepository></settings>",
+        )
+        .unwrap();
         assert_eq!(default_maven_repository_in(home), Some(home.join(".m2/repository")));
     }
 

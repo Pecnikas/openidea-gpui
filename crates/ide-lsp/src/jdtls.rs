@@ -20,6 +20,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub(crate) const SERVER: &str = "jdtls";
+/// How the JVM exits with `-XX:+ExitOnOutOfMemoryError`, one of our defaults for jdtls.
+pub(crate) const OUT_OF_MEMORY_EXIT: i32 = 3;
+/// Shown once per session; the UI adds a button that opens the Java settings.
+pub(crate) const OUT_OF_MEMORY: &str = "The Java language server stopped because it reached its memory limit and is restarted, so code intelligence may pause. If this happens again, raise the limit in its JVM options, for example -Xmx4g.";
 pub(crate) const STATIC_METHODS: &str = "openidea.java.staticMethods";
 
 // Avoid an extra server round trip for ordinary expressions and qualified names.
@@ -51,6 +55,7 @@ pub(crate) mod reserved_names;
 mod signature;
 pub(crate) mod stream_trace;
 pub use formatter::configure_formatter;
+pub(crate) use formatter::keep_first_column_comments;
 /// First start imports the Maven / Gradle model, which can take minutes.
 const READY_TIMEOUT: Duration = Duration::from_secs(240);
 /// A workspace build of a large multi-module project can take far longer than
@@ -1282,6 +1287,26 @@ impl LspManager {
             result = result.and(refreshed.map(|_| ()));
         }
         result
+    }
+
+    /// Drops the sources jdtls decompiled: it keeps them by path, also when the class file is built
+    /// again.
+    pub(crate) async fn clear_decompiled(&self, target: &crate::Target) {
+        // Any archive makes the command drop them.
+        let params = json!({ "command": "openidea.java.refreshArchives", "arguments": ["recompiled.class"] });
+        let cancel = CancellationToken::new();
+        let request = Self::jdtls_instance_request(
+            &target.server,
+            &target.run,
+            "workspace/executeCommand",
+            params,
+            COMMAND_TIMEOUT,
+            &cancel,
+            0,
+        );
+        if let Err(e) = request.await {
+            tracing::debug!("openidea.java.refreshArchives: {e}");
+        }
     }
 
     /// Pause autobuild before resolving the launch classpath. That query takes the

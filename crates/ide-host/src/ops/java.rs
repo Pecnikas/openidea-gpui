@@ -6,6 +6,7 @@ use ide_command::command;
 
 use super::Channel;
 use super::build::{load, with_profiles, workspace};
+use super::library_classes;
 use cache::LaunchEvents;
 use ide_build::BuildModel;
 use ide_build::compile::{self, BuildEvent};
@@ -636,6 +637,9 @@ async fn resolve_launch_without_jdtls(
                 let built = compile::LaunchBuild { class_dirs, failure: None, written_classes: Vec::new() };
                 return (model, Some(Ok(built)), false);
             }
+            let lost_input =
+                before.as_ref().is_some_and(|current| cache::lost_input(root, cache_dir, &module, test, current));
+            let kind = if lost_input { compile::BuildKind::Rebuild } else { kind };
             let built = match compile::build_for_launch(root, &model, &module, test, kind, &cancel, &on_event) {
                 // No build tool: a Java project builds from its Project Structure.
                 Err(e) if e.kind == ErrorKind::NotFound => {
@@ -666,9 +670,12 @@ async fn resolve_launch_without_jdtls(
             let succeeded = built.as_ref().ok().filter(|b| b.failure.is_none());
             let class_dirs = succeeded.map(|b| b.class_dirs.clone()).unwrap_or_default();
             let unchanged = succeeded
-                .and(before)
+                .and(before.as_ref())
                 .and_then(|before| inputs().filter(|after| before.same_inputs(after, root, &class_dirs)));
-            cache::record_build(root, cache_dir, &module, test, unchanged, &class_dirs);
+            match unchanged {
+                Some(inputs) => cache::record_build(root, cache_dir, &module, test, Some(inputs), &class_dirs),
+                None => cache::record_build(root, cache_dir, &module, test, before, &[]),
+            }
             (model, Some(built), false)
         })
         .await
@@ -1213,6 +1220,7 @@ pub async fn java_build_workspace(
     if let Some(id) = request {
         host.end_request(id);
     }
+    super::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
     result
 }
 
@@ -2667,11 +2675,17 @@ pub async fn java_library_constants(host: &Host, window: &str, class_name: Strin
             .filter(|&top| top == parts.len() || parts[top - 1].starts_with(|c: char| c.is_ascii_uppercase()))
             .map(|top| [parts[..top].join(".")].into_iter().chain(parts[top..].iter().map(|p| p.to_string())))
             .map(|names| names.collect::<Vec<_>>().join("$"));
+        let archives: Vec<PathBuf> =
+            libraries.iter().filter_map(|path| Some(ide_vfs::split_archive_path(path)?.0)).collect();
         for class in classes {
             let entry = format!("{}.class", class.replace('.', "/"));
+            let having = library_classes::having(&project.library_classes, &archives, &entry);
             for path in &libraries {
                 let bytes = match ide_vfs::split_archive_path(path) {
-                    Some((archive, _)) => ide_vfs::read_archive_entry(&archive, &entry).ok().map(|(bytes, _)| bytes),
+                    Some((archive, _)) if having.contains(&archive.as_path()) => {
+                        ide_vfs::read_archive_entry(&archive, &entry).ok().map(|(bytes, _)| bytes)
+                    }
+                    Some(_) => None,
                     None => std::fs::read(path.join(&entry)).ok(),
                 };
                 let Some(bytes) = bytes else { continue };

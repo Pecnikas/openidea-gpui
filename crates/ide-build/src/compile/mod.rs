@@ -15,7 +15,7 @@ mod tsc_watch;
 mod up_to_date;
 
 pub use android::AndroidSources;
-pub use fingerprint::{LaunchFingerprint, launch_fingerprint, menu_fingerprint};
+pub use fingerprint::{LaunchFingerprint, builds_outside, launch_fingerprint, menu_fingerprint};
 pub use launch_resources::process_launch_resources;
 pub use modules::record_module_build;
 pub use single::{
@@ -29,7 +29,7 @@ pub use structure::{
     structure_war_plan, structure_web_artifacts,
 };
 pub use tsc_watch::{ts_out_dir, tsc_watch, tsc_watch_roots};
-pub use up_to_date::{menu_up_to_date, record_menu_build};
+pub use up_to_date::{forget_menu_builds, menu_up_to_date, record_menu_build};
 
 use crate::process::{self, Stream};
 use crate::{BuildModel, maven};
@@ -291,17 +291,25 @@ fn ancestors_within<'a>(root: &'a Path, file: &'a Path) -> impl Iterator<Item = 
     start.into_iter().flat_map(Path::ancestors).take_while(move |d| d.starts_with(root))
 }
 
+/// Narrows a Maven `Build` of the project to the modules changed since the last one.
+pub struct Narrowing<'a> {
+    /// Holds the records of the last build.
+    pub cache: &'a Path,
+    /// Set by [`plan`] when it narrows: the inputs of the modules left out. What earlier builds reported in
+    /// these files still holds, and this build won't report it again.
+    pub unchanged: HashSet<PathBuf>,
+}
+
 /// The build of `root`, or of the module containing `file` (Build Module / Recompile).
 /// `cmake`: the CMake profiles of the settings (the first one is built), if any.
-/// `cache` enables the module-scoped Maven narrowing of `Build` project builds;
-/// `None` plans every build exactly as before.
+/// Without `narrowing`, a project build runs every module.
 pub fn plan(
     root: &Path,
     model: &BuildModel,
     kind: BuildKind,
     file: Option<&Path>,
     cmake: Option<&[CMakeProfile]>,
-    cache: Option<&Path>,
+    narrowing: Option<&mut Narrowing>,
     cancel: &CancellationToken,
 ) -> IdeResult<BuildPlan> {
     let project_name = root.file_name().map_or_else(|| "project".to_owned(), |n| n.to_string_lossy().into_owned());
@@ -331,10 +339,13 @@ pub fn plan(
         None => None,
     };
     let dir = module_dir.clone().unwrap_or_else(|| root.to_path_buf());
-    let direct_system = detect_dir(&dir, model, root);
     let has_gradle = !model.gradle.is_empty();
     let has_maven = model.maven.as_ref().is_some_and(|m| !m.projects.is_empty());
     let has_sbt = !model.sbt.is_empty();
+    // A root `package.json` that only holds scripts compiles nothing: the builds below it do.
+    let scripts_only = module_dir.is_none() && (has_gradle || has_maven || has_sbt) && !has(&dir, &["tsconfig.json"]);
+    let direct_system =
+        detect_dir(&dir, model, root).filter(|system| !(scripts_only && *system == BuildSystem::TypeScript));
     // A folder of sibling projects has no build file itself; build every discovered project in it.
     let system = direct_system
         .or(has_gradle.then_some(BuildSystem::Gradle))
@@ -364,7 +375,7 @@ pub fn plan(
             combined.extend(gradle_steps(root, model, kind, None)?);
         }
         if has_maven {
-            combined.extend(maven_steps(root, model, kind, None, cache, cancel)?);
+            combined.extend(maven_steps(root, model, kind, None, narrowing, cancel)?);
         }
         if has_sbt {
             combined.extend(sbt_steps(root, model, kind, None));
@@ -372,7 +383,7 @@ pub fn plan(
         combined
     } else {
         match system {
-            BuildSystem::Maven => maven_steps(root, model, kind, module_dir.as_deref(), cache, cancel)?,
+            BuildSystem::Maven => maven_steps(root, model, kind, module_dir.as_deref(), narrowing, cancel)?,
             BuildSystem::Gradle => gradle_steps(root, model, kind, module_dir.as_deref())?,
             BuildSystem::Sbt => sbt_steps(root, model, kind, module_dir.as_deref()),
             BuildSystem::Cargo => cargo_steps(&dir, kind),
@@ -399,7 +410,7 @@ pub(super) fn maven_steps(
     model: &BuildModel,
     kind: BuildKind,
     module: Option<&Path>,
-    cache: Option<&Path>,
+    narrowing: Option<&mut Narrowing>,
     cancel: &CancellationToken,
 ) -> IdeResult<Vec<BuildStep>> {
     let fallback;
@@ -443,8 +454,8 @@ pub(super) fn maven_steps(
     };
     let Some(module) = module else {
         if kind == BuildKind::Build
-            && let Some(cache) = cache
-            && let Some(steps) = modules::narrowed_maven_steps(cache, root, m, &step, cancel)?
+            && let Some(narrowing) = narrowing
+            && let Some(steps) = modules::narrowed_maven_steps(narrowing, root, m, &step, cancel)?
         {
             return Ok(steps);
         }
@@ -473,19 +484,26 @@ fn gradle_steps(root: &Path, model: &BuildModel, kind: BuildKind, module: Option
 }
 
 fn gradle_step(root: &Path, g: &crate::GradleModel, kind: BuildKind, module: Option<&Path>) -> Vec<BuildStep> {
-    let prefix = module
-        .and_then(|m| {
-            let rel = rel_str(root, m);
-            g.projects.iter().filter(|p| p.dir == rel).map(|p| p.path.clone()).next()
-        })
-        .filter(|p| p != ":")
-        .map(|p| format!("{p}:"))
-        .unwrap_or_default();
-    let tasks: Vec<String> = match kind {
-        BuildKind::Build => vec![format!("{prefix}classes"), format!("{prefix}testClasses")],
-        BuildKind::Rebuild => {
-            vec![format!("{prefix}clean"), format!("{prefix}classes"), format!("{prefix}testClasses")]
+    let project = module.and_then(|m| {
+        let rel = rel_str(root, m);
+        g.projects.iter().find(|p| p.dir == rel)
+    });
+    let prefix = project.filter(|p| p.path != ":").map(|p| format!("{}:", p.path)).unwrap_or_default();
+    let compile = || {
+        let compiled: Vec<&crate::GradleProject> = match project {
+            Some(p) => vec![p],
+            // A task name alone runs in every project of the opened build that has it.
+            None => g.projects.iter().filter(|p| p.build.is_none()).collect(),
+        };
+        if compiled.iter().any(|p| p.android) {
+            compiled.into_iter().flat_map(android_build_tasks).collect()
+        } else {
+            vec![format!("{prefix}classes"), format!("{prefix}testClasses")]
         }
+    };
+    let tasks: Vec<String> = match kind {
+        BuildKind::Build => compile(),
+        BuildKind::Rebuild => std::iter::once(format!("{prefix}clean")).chain(compile()).collect(),
         BuildKind::Artifacts => vec![format!("{prefix}assemble")],
     };
     let mut s = BuildStep::new(&g.command, &["--console=plain"], &subdir(root, &g.dir), Format::Gradle);
@@ -493,6 +511,21 @@ fn gradle_step(root: &Path, g: &crate::GradleModel, kind: BuildKind, module: Opt
     s.env = g.env.clone();
     s.gradle_build = Some(g.dir.clone());
     vec![s]
+}
+
+/// The tasks that build `project` of a build with Android modules, which have no `classes`:
+/// the selected variant of an Android module, the classes of a JVM one.
+fn android_build_tasks(project: &crate::GradleProject) -> Vec<String> {
+    let path = project.path.trim_end_matches(':');
+    let has = |name: &str| project.tasks.iter().any(|t| t.name == name);
+    if !project.android {
+        return ["classes", "testClasses"].into_iter().filter(|t| has(t)).map(|t| format!("{path}:{t}")).collect();
+    }
+    let Some(variant) = project.android_variant.as_deref().map(crate::android::cap) else {
+        return vec![format!("{path}:assemble")];
+    };
+    let tests = Some(format!("compile{variant}UnitTestSources")).filter(|t| has(t));
+    std::iter::once(format!("assemble{variant}")).chain(tests).map(|t| format!("{path}:{t}")).collect()
 }
 
 fn sbt_project_for_module<'a>(
@@ -2344,19 +2377,20 @@ mod tests {
             ..Default::default()
         };
         let cache = root.join("cache");
+        let mut narrowing = Narrowing { cache: &cache, unchanged: HashSet::new() };
         let cancel = CancellationToken::new();
-        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&cache), &cancel).unwrap().steps;
+        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&mut narrowing), &cancel).unwrap().steps;
         assert_eq!(steps.len(), 2);
         assert_eq!(steps[0].cwd, steps[1].cwd);
         assert!(!steps[0].args.iter().any(|arg| arg == "-f"));
         assert!(steps[1].args.windows(2).any(|args| args == ["-f", "pom-xc.xml"]));
 
-        modules::record_module_build(&cache, root, &model, &cancel);
-        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&cache), &cancel).unwrap().steps;
+        modules::record_module_build(&cache, root, &model, std::time::SystemTime::now(), &cancel);
+        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&mut narrowing), &cancel).unwrap().steps;
         assert!(steps.is_empty());
 
         write(root, "pom-xc.xml", "<project><artifactId>changed</artifactId></project>");
-        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&cache), &cancel).unwrap().steps;
+        let steps = plan(root, &model, BuildKind::Build, None, None, Some(&mut narrowing), &cancel).unwrap().steps;
         assert_eq!(steps.len(), 1);
         assert!(steps[0].args.windows(2).any(|args| args == ["-f", "pom-xc.xml"]));
     }
@@ -3183,6 +3217,43 @@ mod tests {
     }
 
     #[test]
+    fn gradle_builds_the_selected_variant_of_android_modules() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("g");
+        write(&root, "settings.gradle", "include 'app', 'lib', 'docs', 'shared'");
+        write(&root, "app/build.gradle", "plugins { id 'com.android.application' }");
+        write(&root, "lib/build.gradle", "plugins { id 'java-library' }");
+        write(&root, "docs/build.gradle", "");
+        write(&root, "shared/build.gradle", "plugins { id 'com.android.kotlin.multiplatform.library' }");
+        let mut model = crate::load(&root, &tmp.path().join("cache"), None);
+        let args = |model: &BuildModel, module: Option<&str>, kind| {
+            let module = module.map(|m| root.join(m));
+            let plan = super::plan(&root, model, kind, module.as_deref(), None, None, &CancellationToken::new());
+            plan.unwrap().steps[0].args[1..].to_vec()
+        };
+        assert_eq!(args(&model, None, BuildKind::Build), ["classes", "testClasses"]);
+
+        // What a sync reports (`android::add_unit_test_tasks` and the task list).
+        for p in &mut model.gradle[0].projects {
+            p.android = ["app", "shared"].contains(&p.dir.as_str());
+            if p.dir == "app" {
+                p.android_variant = Some("freeDebug".into());
+                p.tasks =
+                    vec![crate::GradleTask { name: "compileFreeDebugUnitTestSources".into(), ..Default::default() }];
+            }
+        }
+        let app = [":app:assembleFreeDebug", ":app:compileFreeDebugUnitTestSources"];
+        let lib = [":lib:classes", ":lib:testClasses"];
+        assert_eq!(args(&model, Some("app"), BuildKind::Build), app);
+        assert_eq!(args(&model, Some("app"), BuildKind::Rebuild), [&[":app:clean"], &app[..]].concat());
+        assert_eq!(args(&model, Some("lib"), BuildKind::Build), lib);
+        // A module without variants has only `assemble`; one without classes (root, docs) nothing.
+        let all = [&app[..], &lib, &[":shared:assemble"]].concat();
+        assert_eq!(args(&model, None, BuildKind::Build), all);
+        assert_eq!(args(&model, None, BuildKind::Rebuild), [&["clean"], &all[..]].concat());
+    }
+
+    #[test]
     fn sibling_reactor_launch_uses_relative_module_selector() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -3349,6 +3420,13 @@ mod tests {
         assert_eq!(all.steps.len(), 2);
         assert_eq!(all.steps[0].cwd, mixed.join("gradle-app"));
         assert_eq!(all.steps[1].cwd, mixed.join("maven-app"));
+        // A root package.json with scripts only doesn't hide them; one with TypeScript sources is the build.
+        write(&mixed, "package.json", r#"{"scripts":{"dev":"node dev.mjs"}}"#);
+        let all = plan(&mixed, &mixed_model, BuildKind::Build, None, None, None, &CancellationToken::new()).unwrap();
+        assert_eq!(all.steps.len(), 2);
+        write(&mixed, "tsconfig.json", "{}");
+        let ts = plan(&mixed, &mixed_model, BuildKind::Build, None, None, None, &CancellationToken::new()).unwrap();
+        assert_eq!(ts.system, BuildSystem::TypeScript);
     }
 
     #[test]

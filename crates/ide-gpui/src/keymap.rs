@@ -796,6 +796,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<crate::tokeninfo::InspectSemanticToken>("View", "view.inspectSemanticToken", "Inspect Semantic Token"),
+        a::<crate::android::build::BuildApk>("Android", "android.build.apk", "Build APK"),
+        a::<crate::android::build::BuildAppBundle>("Android", "android.build.bundle", "Build App Bundle"),
+        a::<crate::android::build::CleanAndroidProject>("Android", "android.clean", "Clean Project"),
         a::<crate::android::preview::ShowAndroidPreview>("View", "android.preview.show", "Android Preview"),
         a::<crate::android::preview::RefreshAndroidPreview>(
             "View",

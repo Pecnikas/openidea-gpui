@@ -26,10 +26,11 @@ pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
 pub use syntax::CsharpType;
 pub use syntax::moved;
 pub use syntax::{
-    ActualStub, DeclShape, JavaRecursion, JavaString, JavaStringEdits, JavaToKotlin, KotlinArg, KotlinCall,
-    KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes,
-    KotlinVariable, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass,
-    kotlin_fill_arguments, kotlin_introduce_parameter, kotlin_introduce_property, kotlin_literal_type,
+    ActualStub, DeclShape, JavaCheck, JavaCheckOptions, JavaFinding, JavaFix, JavaRecursion, JavaString,
+    JavaStringEdits, JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction,
+    KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes, KotlinVariable, NewParam, kotlin_call_edits,
+    kotlin_extract_interface, kotlin_extract_superclass, kotlin_fill_arguments, kotlin_introduce_parameter,
+    kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,

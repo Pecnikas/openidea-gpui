@@ -52,6 +52,8 @@ Toolbar:
 
 Profile checkboxes in the tree apply to every Maven run as well.
 
+Right-click a Maven project (or its `pom.xml`) and choose **Show Effective POM** to open the resolved POM from the last sync as a read-only XML editor tab (also available via Find Action).
+
 ### Reloading after changes
 
 When you edit a POM in the editor, the tool window shows **Build files changed since the last reload** with a **Load Maven Changes** button. When build files change outside the editor (a `git pull`, another tool), the Maven project reloads on its own.
@@ -59,6 +61,8 @@ When you edit a POM in the editor, the tool window shows **Build files changed s
 ### Editor support in `pom.xml`
 
 `⌘`-click / `Ctrl`-click (or **Navigate › Declaration or Usages**, `⌘B` / `Ctrl+B`) on a `${property}` opens the property that defines it, in this POM or a parent POM. On a dependency or plugin without a version, it opens the `<dependencyManagement>` or `<pluginManagement>` entry that supplies it.
+
+Built-in Maven inspections cover **Duplicate dependencies**, **Undefined Maven property**, **Missing Maven coordinate**, **Missing dependency version**, **Invalid Maven model value** (`<scope>`, `<packaging>`, `<optional>`, `<modelVersion>`), **Duplicate Maven definition** (`<property>`, `<plugin>`, `<profile>`, `<repository>`), **Unknown Maven element** (a tag the Maven model schema does not allow in its context, usually a typo; the message suggests the closest known element). `Alt+Enter` / `⌥↵` adds a missing child element or property, or removes a duplicate that repeats the first declaration exactly. Each inspection can be configured under **Settings › Editor › Inspections**.
 
 ### Maven settings
 
@@ -83,7 +87,7 @@ When the project has Gradle build files, a **Gradle** tool window appears on the
 
 The tree shows the root project with its **Tasks** (grouped), **Run Configurations** and subprojects. Double-click a task to run it. The toolbar has **Reload All Gradle Projects**, **Link Gradle Projects** (add a build the project did not find), **Run Gradle Task**, **Execute Gradle Task…**, **Toggle Offline Mode** (`--offline`) and **Analyze Dependencies…**.
 
-When a build script changes, the tool window shows **Build files changed since the last reload** with a **Load Gradle Changes** button.
+When you edit a build script, the tool window shows **Build files changed since the last reload** with a **Load Gradle Changes** button. When build files change outside the editor (a `git pull`, another tool), a build that was loaded before reloads on its own.
 
 In build scripts, **Navigate › Declaration or Usages** on a version catalog alias (`libs.spring.boot.starter`) opens its entry in `gradle/libs.versions.toml`, and hover shows the declaration. In the catalog, `version.ref` and bundle members link to their entries.
 
@@ -112,7 +116,7 @@ In the `<dependencies>` of a `pom.xml`, typing `<` offers a whole `<dependency>`
 - version conflicts (**Show conflicts only**), as a tree or a list;
 - every path that brings a library in, with **Jump to Source** to the declaration.
 
-For Maven, **Exclude** adds an `<exclusion>` to the POM and reloads.
+For Maven, **Exclude** adds an `<exclusion>` to the POM and reloads. Right-click any dependency row and choose **Update to Latest Version** to check Maven Central and update the version in the POM that declares it (or add/update `<dependencyManagement>` for a transitive dependency), then reload the project.
 
 ## .NET
 

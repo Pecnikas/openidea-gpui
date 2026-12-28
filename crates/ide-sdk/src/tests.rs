@@ -320,6 +320,13 @@ fn python_configurations_run_on_the_interpreters_target() {
     assert_eq!(derived.extras.target, None, "the target is derived from the interpreter");
 }
 
+/// A folder whose Maven runs don't get this machine's options: on CI `MAVEN_OPTS` names a local repository.
+pub(crate) fn folder_without_maven_options() -> tempfile::TempDir {
+    let tmp = tempfile::tempdir().unwrap();
+    ide_core::project_env::set(tmp.path(), vec![("MAVEN_OPTS".into(), None), ("MAVEN_ARGS".into(), None)]);
+    tmp
+}
+
 #[test]
 fn a_chosen_interpreter_is_saved_even_when_it_is_the_project_interpreter() {
     let tmp = tempfile::tempdir().unwrap();
@@ -337,7 +344,7 @@ fn a_chosen_interpreter_is_saved_even_when_it_is_the_project_interpreter() {
 
 #[test]
 fn jdtls_vm_args() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = folder_without_maven_options();
     let mut s = Settings::default();
     s.languages.java.jdtls_vm_args = " -Xmx2g  -javaagent:/opt/lombok.jar ".into();
     let mut cfg = server("jdtls");
@@ -347,7 +354,7 @@ fn jdtls_vm_args() {
 
 #[test]
 fn jdtls_honors_the_configured_maven_local_repository() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = folder_without_maven_options();
     let repo = tmp.path().join("m2-repo");
     let mut s = Settings::default();
     s.languages.java.maven.local_repository = repo.to_string_lossy().into_owned();
@@ -367,7 +374,7 @@ fn jdtls_honors_the_configured_maven_local_repository() {
 
 #[test]
 fn java_analyzer_gets_the_project_jdk_and_maven_local_repository() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = folder_without_maven_options();
     let configured = |s: &Settings| {
         let mut cfg = server("java-analyzer");
         configure_server(&mut cfg, tmp.path(), tmp.path(), s);
@@ -399,8 +406,16 @@ fn java_analyzer_gets_the_project_jdk_and_maven_local_repository() {
 }
 
 #[test]
+fn java_analyzer_settings_that_are_no_object_stay_as_they_are() {
+    let mut cfg = server("java-analyzer");
+    cfg.settings = Some(serde_json::json!([]));
+    crate::apply::configure_java_analyzer_exclusions(&mut cfg, vec!["/copies".into()]);
+    assert_eq!(cfg.settings, Some(serde_json::json!([])));
+}
+
+#[test]
 fn java_analyzer_gets_a_project_encoding_other_than_utf8() {
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = folder_without_maven_options();
     let configured = |s: &Settings| {
         let mut cfg = server("java-analyzer");
         configure_server(&mut cfg, tmp.path(), tmp.path(), s);
@@ -516,12 +531,98 @@ fn jdtls_m2e_gets_effective_settings_with_local_repository() {
 }
 
 #[test]
+fn maven_settings_expand_environment_variables_for_java_servers() {
+    let tmp = folder_without_maven_options();
+    let root = tmp.path();
+    std::fs::write(
+        root.join("settings.xml"),
+        "<settings><localRepository>${env.CARGO_MANIFEST_DIR}/cache</localRepository></settings>",
+    )
+    .unwrap();
+    let mut s = Settings::default();
+    s.languages.java.maven.user_settings = "settings.xml".into();
+    let repo = concat!(env!("CARGO_MANIFEST_DIR"), "/cache");
+    let mut analyzer = server("java-analyzer");
+    configure_server(&mut analyzer, root, root, &s);
+    let options = serde_json::to_value(analyzer.initialization_options).unwrap();
+    assert_eq!(options["maven"]["localRepository"], repo);
+    let mut jdtls = server("jdtls");
+    configure_server(&mut jdtls, root, root, &s);
+    assert!(jdtls.args.contains(&format!("--jvm-arg=-Dmaven.repo.local={repo}")));
+}
+
+#[test]
+fn the_repository_named_in_maven_options_reaches_libraries_and_java_servers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    std::fs::create_dir_all(root.join(".mvn")).unwrap();
+    std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+    std::fs::write(root.join("settings.xml"), "<settings><localRepository>/s</localRepository><mirrors/></settings>")
+        .unwrap();
+    let repo = tmp.path().join("repo");
+    let option = format!("-Dmaven.repo.local={}", repo.display());
+    let mut s = Settings::default();
+    s.languages.java.maven.user_settings = "settings.xml".into();
+    let configured = |name: &str, s: &Settings| {
+        let mut cfg = server(name);
+        configure_server(&mut cfg, &root, &root, s);
+        crate::maven_profiles::configure_jdtls(&mut cfg, &root, s, &[], &tmp.path().join("cache"));
+        cfg
+    };
+    let m2e_settings = |cfg: &LanguageServerConfig| {
+        let file = cfg.settings.as_ref()?.pointer("/java/configuration/maven/userSettings")?.as_str()?;
+        Some(std::fs::read_to_string(file).unwrap())
+    };
+
+    let project_env = |value: Option<&str>| {
+        ide_core::project_env::set(
+            &root,
+            vec![("MAVEN_OPTS".into(), value.map(Into::into)), ("MAVEN_ARGS".into(), None)],
+        );
+    };
+    project_env(None);
+    assert_eq!(m2e_settings(&configured("jdtls", &s)), None);
+    let options = crate::apply::maven_options(&root, &s);
+    for source in ["maven.config", "jvm.config", "MAVEN_OPTS"] {
+        match source {
+            "MAVEN_OPTS" => project_env(Some(&option)),
+            file => std::fs::write(root.join(".mvn").join(file), &option).unwrap(),
+        }
+        assert_eq!(crate::apply::maven_local_repository(&root, &s), Some(repo.clone()), "{source}");
+        let analyzer = serde_json::to_value(configured("java-analyzer", &s).initialization_options).unwrap();
+        assert_eq!(analyzer["maven"]["localRepository"], repo.to_string_lossy().as_ref(), "{source}");
+        let jdtls = configured("jdtls", &s);
+        assert_eq!(jdtls.args, [format!("--jvm-arg={option}")], "{source}");
+        let text = m2e_settings(&jdtls).unwrap();
+        assert!(text.contains(&format!("<localRepository>{}</localRepository><mirrors/>", repo.display())), "{text}");
+        assert!(!root.join(".openidea").exists(), "the copy of the settings stays out of the project");
+        // Maven reads the option itself.
+        assert_eq!(crate::apply::maven_options(&root, &s), options, "{source}");
+
+        // Settings win.
+        let mut own = s.clone();
+        own.languages.java.maven.local_repository = "own".into();
+        assert_eq!(crate::apply::maven_local_repository(&root, &own), Some(root.join("own")), "{source}");
+
+        // Gradle reads none of them.
+        std::fs::rename(root.join("pom.xml"), root.join("build.gradle")).unwrap();
+        assert_eq!(crate::apply::maven_local_repository(&root, &s), Some("/s".into()), "{source}");
+        std::fs::rename(root.join("build.gradle"), root.join("pom.xml")).unwrap();
+
+        project_env(None);
+        let _ = std::fs::remove_file(root.join(".mvn").join(source));
+    }
+    assert_eq!(m2e_settings(&configured("jdtls", &s)), None);
+    ide_core::project_env::remove(&root);
+}
+
+#[test]
 fn maven_config_settings_name_the_local_repository_and_jdtls_user_settings() {
     fn user_settings(cfg: &LanguageServerConfig) -> Option<std::path::PathBuf> {
         let opts = serde_json::to_value(cfg.initialization_options.clone()?).ok()?;
         opts.pointer("/settings/java/configuration/maven/userSettings")?.as_str().map(std::path::PathBuf::from)
     }
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = folder_without_maven_options();
     let root = tmp.path();
     let module = root.join("app");
     std::fs::create_dir_all(root.join(".mvn")).unwrap();
@@ -599,6 +700,7 @@ fn local_repository_goes_into_every_shape_of_settings_xml() {
     for (text, expected) in [
         ("<settings>\n</settings>", format!("<settings>{element}\n</settings>")),
         ("<settings><localRepository>/old</localRepository></settings>", format!("<settings>{element}</settings>")),
+        ("<settings xmlns=\"x\" />\n", format!("<settings xmlns=\"x\">{element}</settings>\n")),
         ("<settings><localRepository /></settings>", format!("<settings>{element}</settings>")),
         (
             "<settings xmlns=\"x\"><!-- <localRepository>/c</localRepository> --></settings>",
@@ -611,7 +713,7 @@ fn local_repository_goes_into_every_shape_of_settings_xml() {
     ] {
         assert_eq!(with_local_repository(text, "/r&d").as_deref(), Some(expected.as_str()), "{text}");
     }
-    assert_eq!(with_local_repository("<settings/>", "/r"), None);
+    assert_eq!(with_local_repository("", "/r"), None);
 }
 
 #[test]

@@ -2310,14 +2310,14 @@ impl Workspace {
         self.new_project.as_ref()
     }
 
-    /// Edit File Templates: the includes `#parse` inserts (`file-templates.json`), created on first use.
+    /// Edit File Templates: the includes `#parse` inserts and the JavaDoc templates (`file-templates.json`), created on first use.
     pub fn edit_file_templates(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let path = self.backend.dirs.config.join(crate::newfile::SETTINGS_FILE);
         if !path.exists() {
             let written = path
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&path, crate::newfile::SETTINGS_DEFAULT));
+                .and_then(|()| std::fs::write(&path, crate::newfile::settings_default()));
             if let Err(e) = written {
                 return self.notify(Level::Error, format!("Cannot create {}: {e}", path.display()), cx);
             }
@@ -6772,6 +6772,11 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|this, _: &crate::inspect::RunInspectionByName, window, cx| {
                 crate::inspect::choose_by_name(this, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &crate::maven::ShowEffectivePom, window, cx| {
+                let maven = this.maven.clone();
+                // It asks the workspace for the edited file.
+                window.defer(cx, move |window, cx| maven.update(cx, |m, cx| m.show_effective_pom(None, window, cx)));
             }))
             .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
                 crate::bytecode::show(this, window, cx)

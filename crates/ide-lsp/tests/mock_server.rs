@@ -611,6 +611,38 @@ async fn java_files_open_before_the_import_are_reopened_when_it_finishes() {
     h.mgr.shutdown_all().await;
 }
 
+/// A server that announces `java-analyzer/gradleReload` runs Gradle once for a build, however
+/// many modules it has; a Maven build is still re-imported through its changed files.
+#[tokio::test(flavor = "multi_thread")]
+async fn project_reload_reruns_gradle_on_a_server_that_announces_the_reload() {
+    let mut caps = incremental_caps();
+    caps["experimental"] = json!({ "java-analyzer/gradleReload": true });
+    let h = harness_for("java", "java", &[("java-analyzer", caps)], &[]);
+    let file = |path: &str| {
+        let path = h.root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, "").unwrap();
+        path
+    };
+    file("settings.gradle.kts");
+    let modules = [file("build.gradle.kts"), file("app/build.gradle.kts"), file("lib/build.gradle")];
+    let pom = file("tool/pom.xml");
+    h.open("Main.java", "class Main {}");
+    h.wait_status("java-analyzer", ServerStatus::Ready).await;
+    let s = h.launcher.state("java-analyzer");
+
+    h.mgr.java_analyzer_reimport(&modules);
+    let reloads = || s.requested("java-analyzer/gradleReload");
+    eventually(|| reloads().len() == 1).await;
+    assert_eq!(reloads()[0]["roots"], json!([h.root.to_string_lossy()]));
+    assert!(s.notified("workspace/didChangeWatchedFiles").is_empty());
+
+    h.mgr.java_analyzer_reimport(std::slice::from_ref(&pom));
+    eventually(|| s.notified("workspace/didChangeWatchedFiles").len() == 1).await;
+    assert_eq!(reloads().len(), 1);
+    h.mgr.shutdown_all().await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn generated_maven_sources_reach_a_java_server_that_does_not_import_them() {
     let h = harness_for("java", "java", &[("java-analyzer", incremental_caps())], &[]);
@@ -6750,6 +6782,51 @@ async fn jdt_class_file_contents() {
     let source = h.mgr.virtual_document(&source_uri).await.unwrap();
     assert!(!source.decompiled);
     assert_eq!(source.title, "WithSources.java");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_recompiled_class_file_is_decompiled_again() {
+    let h = harness_for("java", "java", &[("jdtls", incremental_caps())], &[]);
+    h.open("App.java", "class App {}\n");
+    h.wait_status("jdtls", ServerStatus::Ready).await;
+    let s = h.launcher.state("jdtls");
+    let class = h.root.join("App.class");
+    std::fs::write(&class, b"old").unwrap();
+    let uri = uri_of(&class);
+    // jdtls keeps what it decompiled from a path until its cache is dropped.
+    let kept: Arc<Mutex<Option<String>>> = Arc::default();
+    *s.responder.lock() = Some(Arc::new({
+        let class = class.clone();
+        move |_, method, params| match method {
+            "java/classFileContents" => {
+                let read = || format!("class App {{}} // {}", std::fs::read_to_string(&class).unwrap());
+                Some(json!(kept.lock().get_or_insert_with(read).clone()))
+            }
+            "workspace/executeCommand" if params["command"] == "openidea.java.refreshArchives" => {
+                assert!(params["arguments"][0].is_string(), "without an archive the command keeps the sources");
+                *kept.lock() = None;
+                Some(json!(0))
+            }
+            _ => None,
+        }
+    }));
+    assert_eq!(h.mgr.virtual_document(&uri).await.unwrap().text, "class App {} // old");
+    assert!(!h.mgr.library_class_changed(&uri));
+    let modified = std::fs::metadata(&class).unwrap().modified().unwrap();
+    std::fs::write(&class, b"new").unwrap();
+    let file = std::fs::File::options().write(true).open(&class).unwrap();
+    file.set_modified(modified + Duration::from_secs(5)).unwrap();
+    assert!(h.mgr.library_class_changed(&uri));
+    assert_eq!(h.mgr.virtual_document(&uri).await.unwrap().text, "class App {} // new");
+    let refreshes = || {
+        s.requested("workspace/executeCommand")
+            .iter()
+            .filter(|p| p["command"] == "openidea.java.refreshArchives")
+            .count()
+    };
+    assert_eq!(refreshes(), 1);
+    h.mgr.virtual_document(&uri).await.unwrap();
+    assert_eq!(refreshes(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -13883,6 +13960,37 @@ async fn linked_gradle_builds_side_by_side_share_one_java_analyzer() {
     let roots: Vec<_> = state.requested("initialize").iter().map(|init| init["rootUri"].clone()).collect();
     assert_eq!(roots, vec![json!(uri_of(&h.root))]);
     assert_eq!(h.mgr.servers().len(), 1);
+    h.mgr.shutdown_all().await;
+}
+
+/// The excluded folders reach java-analyzer with `initialize`, which imports right after it, and
+/// change without a restart. The ones its own options name stay.
+#[tokio::test(flavor = "multi_thread")]
+async fn java_analyzer_receives_the_excluded_folders() {
+    const CHANGED: &str = "workspace/didChangeConfiguration";
+    let h = harness_configured("java", "java", &[("java-analyzer", incremental_caps())], |_| {});
+    let folders = Arc::new(std::sync::Mutex::new(vec![h.root.join("copy")]));
+    let configured = folders.clone();
+    h.mgr.set_config_hook(Box::new(move |cfg, _| {
+        cfg.initialization_options = Some(serde_json::from_value(json!({ "excludedFolders": ["own"] })).unwrap());
+        ide_sdk::apply::configure_java_analyzer_exclusions(cfg, configured.lock().unwrap().clone());
+    }));
+    h.open("Main.java", "class Main {}\n");
+    h.wait_status("java-analyzer", ServerStatus::Ready).await;
+    let server = h.launcher.state("java-analyzer");
+    let excluded = json!(["own", h.root.join("copy")]);
+    assert_eq!(server.requested("initialize")[0]["initializationOptions"]["excludedFolders"], excluded);
+    eventually(|| !server.notified(CHANGED).is_empty()).await;
+
+    // An unchanged list is not sent again.
+    let sent = server.notified(CHANGED).len();
+    h.mgr.reconfigure().await;
+    folders.lock().unwrap().clear();
+    h.mgr.reconfigure().await;
+    eventually(|| server.notified(CHANGED).len() > sent).await;
+    assert_eq!(server.notified(CHANGED).len(), sent + 1);
+    assert_eq!(server.notified(CHANGED)[sent]["settings"]["excludedFolders"], json!(["own"]));
+    assert_eq!(server.requested("initialize").len(), 1);
     h.mgr.shutdown_all().await;
 }
 

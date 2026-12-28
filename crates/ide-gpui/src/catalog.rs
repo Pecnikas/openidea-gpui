@@ -141,25 +141,38 @@ pub enum Declared {
     Published { name: String, artifact: String },
 }
 
-/// The catalogs a settings script declares as `create("name") { from(files("path")) }` or `{ from("g:a:v") }`, or as a
+/// The catalogs a settings script declares as `create("name") { from(files("path")) }` or `{ from("g:a:v") }`, with the
+/// block as an argument (`create("name", { … })`, Groovy's `create 'name', { … }`), as `create("name").from(…)`, or as a
 /// Kotlin delegate: `val name by creating { … }`.
 pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
     static HEAD: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r#"(?x)
-            \b(?:create|register|maybeCreate|named|getByName)\s*\(\s*(?:"(\w+)"|'(\w+)')\s*\)\s*\{
-            |\bval\s+(\w+)\s*(?::\s*[\w.]+(?:<[\w.]+>)?\s*)?\bby\s+(?:creating|registering|getting|existing)\s*\{"#,
+            \b(?:create|register|maybeCreate|named|getByName)\s*(?:
+                \(\s*(?:"(\w+)"|'(\w+)')\s*(?:\)\s*(?:\{|\.\s*(?<chained>from\s*\())|,\s*\{)
+                |(?:"(\w+)"|'(\w+)')\s*,\s*\{
+            )
+            |\bval\s+(\w+)\s*(?::\s*[\w.]+(?:<[\w.]+>)?\s*)?\bby\s+(?:versionCatalogs\s*\.\s*)?
+                (?:creating|registering|getting|existing)\s*\{"#,
         )
         .unwrap()
     });
-    static FROM: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\bfrom\s*\(\s*(files\s*\(\s*)?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap());
+    static FROM: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\bfrom(?:\s*\(\s*|\s+)(files(?:\s*\(\s*|\s+))?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap()
+    });
     let mut out = Vec::new();
     for head in HEAD.captures_iter(settings) {
-        let Some(name) = (1..=3).find_map(|i| head.get(i)) else { continue };
+        let Some(name) = [1, 2, 4, 5, 6].into_iter().find_map(|i| head.get(i)) else { continue };
         let name = name.as_str().to_owned();
-        let body = &settings[head.get(0).map_or(0, |m| m.end())..];
-        let Some(from) = FROM.captures(&body[..body.find('}').unwrap_or(body.len())]) else { continue };
+        let from = match head.name("chained") {
+            // The argument itself: a computed one must not take the next catalog's.
+            Some(chained) => FROM.captures(&settings[chained.start()..]).filter(|m| m.get(0).unwrap().start() == 0),
+            None => {
+                let body = &settings[head.get(0).map_or(0, |m| m.end())..];
+                FROM.captures(&body[..body.find('}').unwrap_or(body.len())])
+            }
+        };
+        let Some(from) = from else { continue };
         let Some(source) = from.get(2).or(from.get(3)) else { continue };
         let source = source.as_str().to_owned();
         if from.get(1).is_some() {
@@ -391,6 +404,41 @@ mod tests {
                 file("named", "named.toml"),
             ]
         );
+    }
+
+    #[test]
+    fn a_catalog_is_found_however_it_is_declared() {
+        let file = |name: &str, file: &str| Declared::File { name: name.into(), file: file.into() };
+        // Gradle 9.9.4 creates the catalog for each of these.
+        for declaration in [
+            r#"versionCatalogs.register("tools") { from(files("deps.toml")) }"#,
+            r#"versionCatalogs.maybeCreate("tools").from(files("deps.toml"))"#,
+            r#"versionCatalogs.create("tools", { from(files("deps.toml")) })"#,
+            r#"versionCatalogs { create("tools", { from(files("deps.toml")) }) }"#,
+            "versionCatalogs.create 'tools', { from files('deps.toml') }",
+            "versionCatalogs { register 'tools', { from files('deps.toml') } }",
+            r#"versionCatalogs.create("tools").from(files("deps.toml"))"#,
+            r#"versionCatalogs { create("tools").from(files("deps.toml")) }"#,
+            r#"val tools by versionCatalogs.creating { from(files("deps.toml")) }"#,
+            r#"val tools: VersionCatalogBuilder by versionCatalogs.creating { from(files("deps.toml")) }"#,
+        ] {
+            let settings = format!(
+                "dependencyResolutionManagement {{\n{declaration}\nversionCatalogs {{ create(\"next\") {{ from(files(\"next.toml\")) }} }}\n}}"
+            );
+            assert_eq!(
+                declared_catalogs(&settings),
+                [file("tools", "deps.toml"), file("next", "next.toml")],
+                "{declaration}"
+            );
+        }
+        let computed = r#"versionCatalogs {
+            create("computed").from(files(path))
+            create("tools").from(files("deps.toml"))
+        }
+        val other by configurations.creating { from(files("bad.toml")) }"#;
+        assert_eq!(declared_catalogs(computed), [file("tools", "deps.toml")]);
+        let unclosed = "versionCatalogs.create(\"tools\").from(\nversionCatalogs { create(\"next\") { from(files(\"next.toml\")) } }";
+        assert_eq!(declared_catalogs(unclosed), [file("next", "next.toml")]);
     }
 
     #[test]

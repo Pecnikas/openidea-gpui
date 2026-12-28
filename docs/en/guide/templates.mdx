@@ -106,6 +106,9 @@ For new-file templates (what **File › New › File…** creates), see **Settin
 
 ## File templates
 
+**Edit File Templates…** (Find Action) opens `file-templates.json`. `includes` holds the texts file templates insert, such as **File Header**, and `code` the **JavaDoc** templates, which decide what `/**` + Enter writes above a Java declaration: `JavaDoc Class`, `JavaDoc Constructor`, `JavaDoc Field`, `JavaDoc Method` and `JavaDoc Overriding Method`. A text is a string or a list of lines. To add your own tags, add lines such as `$COMMENT_PREFIX @author $USER`.
+
+
 To reuse a whole file, open it and choose **File › Save File as Template…**. The dialog starts with the file's name and extension and the active editor's current text, including unsaved edits. Edit the **Name**, **Extension** or **Template body**, then choose **Save**.
 
 This is different from **Tools › Save as Live Template…**, which saves a selection as an abbreviation-expanded code snippet. **Save File as Template…** always writes to the global **Default** scheme, even when **Settings › Editor › File and Code Templates** currently shows **Project**. Open that settings page and select **Default** to edit the saved template. A **Project** scheme is separate and starts as a copy of **Default** when first selected.

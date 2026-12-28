@@ -57,7 +57,7 @@ pub fn after_opener(text: &str, caret: usize, tags: impl FnOnce(&str) -> Vec<Str
     let summary = format!("\n{indent} * ");
     let mut insert = summary.clone();
     for tag in tags(&below[..floor(below, DECLARATION)]) {
-        insert.push_str(&format!("\n{indent} * {tag}"));
+        insert.push_str(format!("\n{indent} * {tag}").trim_end_matches(' '));
     }
     insert.push_str(&format!("\n{indent} */"));
     Some(Enter { range: caret..caret, insert, caret: caret + summary.len() })
@@ -262,15 +262,49 @@ fn is_java_code(text: &str, at: usize) -> bool {
     !JAVA_LITERAL.find_iter(text).take_while(|m| m.start() < at).any(|m| at < m.end())
 }
 
-/// `@param` / `@return` / `@throws` for the Java declaration at the start of `text`, in the order IDEA lists them.
-pub fn java_doc_tags(text: &str) -> Vec<String> {
-    read_java_tags(&without_java_literals(text)).unwrap_or_default()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JavaKind {
+    /// Any type.
+    Class,
+    Constructor,
+    Method,
+    Field,
 }
 
-fn read_java_tags(code: &str) -> Option<Vec<String>> {
+/// What a JavaDoc comment says about a declaration.
+#[derive(Debug)]
+pub struct JavaDecl {
+    pub kind: JavaKind,
+    pub components: Vec<String>,
+    pub type_params: Vec<String>,
+    pub params: Vec<String>,
+    /// The type a method returns, `void` included.
+    pub returns: Option<String>,
+    pub throws: Vec<String>,
+    pub overriding: bool,
+}
+
+/// `@param` / `@return` / `@throws` for the Java declaration at the start of `text`, in the order IDEA lists them.
+pub fn java_doc_tags(text: &str) -> Vec<String> {
+    let Some(decl) = java_declaration(text) else { return Vec::new() };
+    let mut tags: Vec<String> =
+        decl.components.iter().chain(&decl.params).map(|name| format!("@param {name}")).collect();
+    tags.extend(decl.type_params.iter().map(|name| format!("@param <{name}>")));
+    if decl.returns.is_some_and(|ty| ty != "void") {
+        tags.push("@return".into());
+    }
+    tags.extend(decl.throws.iter().map(|name| format!("@throws {name}")));
+    tags
+}
+
+/// The Java declaration at the start of `text`; `None` for a statement or code that has its comment already.
+pub fn java_declaration(text: &str) -> Option<JavaDecl> {
+    let code = without_java_literals(text);
     let mut s = code.trim_start();
+    let mut overriding = false;
     loop {
         if let Some(m) = JAVA_ANNOTATION.find(s).filter(|m| !m.as_str().starts_with("@interface")) {
+            overriding |= m.as_str().trim_end() == "@Override";
             s = &s[m.end()..];
             if s.starts_with('(') {
                 s = s[closing(s, 0)?..].trim_start();
@@ -293,44 +327,64 @@ fn read_java_tags(code: &str) -> Option<Vec<String>> {
         let name = |p: &str| {
             p.trim_start().split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$')).next().map(str::to_owned)
         };
-        let names = split_top_level(&list, true).into_iter().filter_map(name).filter(|n| !n.is_empty());
-        Some(names.map(|n| format!("@param <{n}>")).collect())
+        Some(split_top_level(&list, true).into_iter().filter_map(name).filter(|n| !n.is_empty()).collect())
     };
     let params = |list: &str| -> Vec<String> {
         let list = inner(list);
-        let names =
-            split_top_level(&list, true).into_iter().filter_map(|p| Some(PARAM_NAME.captures(p.trim())?[1].to_owned()));
+        let name = |p: &str| Some(PARAM_NAME.captures(p.trim())?[1].to_owned());
         // `Foo this` is the receiver.
-        names.filter(|n| n != "this").map(|n| format!("@param {n}")).collect()
+        split_top_level(&list, true).into_iter().filter_map(name).filter(|n| n != "this").collect()
+    };
+    let mut decl = JavaDecl {
+        kind: JavaKind::Class,
+        components: Vec::new(),
+        type_params: Vec::new(),
+        params: Vec::new(),
+        returns: None,
+        throws: Vec::new(),
+        overriding: false,
     };
     if let Some(kind) = JAVA_TYPE.captures(s) {
         let mut rest = &s[kind[0].len()..];
-        let generics = generics(&mut rest)?;
-        // A record's components come first.
+        decl.type_params = generics(&mut rest)?;
         let list = (&kind[1] == "record" && rest.starts_with('(')).then(|| closing(rest, 0)).flatten();
-        let mut tags = list.map_or_else(Vec::new, |end| params(&rest[..end]));
-        tags.extend(generics);
-        return Some(tags);
+        decl.components = list.map_or_else(Vec::new, |end| params(&rest[..end]));
+        return Some(decl);
     }
     let mut rest = s;
-    let generics = generics(&mut rest)?;
-    let open = rest.find('(')?;
-    let head = JAVA_HEAD.captures(rest[..open].trim())?;
-    let returned = head.get(1).map(|m| m.as_str());
-    if returned.is_some_and(|word| JAVA_STATEMENT.is_match(word)) {
+    let type_params = generics(&mut rest)?;
+    let head_end = rest.find(['(', '=', ';']).unwrap_or(rest.len());
+    if !rest[head_end..].starts_with('(') {
+        let field = JAVA_HEAD.captures(rest[..head_end].split(',').next()?.trim())?;
+        let ty = field.get(1)?.as_str();
+        decl.kind = JavaKind::Field;
+        return (!JAVA_STATEMENT.is_match(ty) && head_end < rest.len()).then_some(decl);
+    }
+    let head = JAVA_HEAD.captures(rest[..head_end].trim())?;
+    decl.returns = head.get(1).map(|m| m.as_str().to_owned());
+    if decl.returns.as_ref().is_some_and(|word| JAVA_STATEMENT.is_match(word)) {
         return None;
     }
-    let end = closing(rest, open)?;
-    let mut tags = params(&rest[open..end]);
-    tags.extend(generics);
-    if returned.is_some_and(|ty| ty != "void") {
-        tags.push("@return".into());
-    }
+    let end = closing(rest, head_end)?;
+    decl.kind = if decl.returns.is_some() { JavaKind::Method } else { JavaKind::Constructor };
+    decl.overriding = overriding && decl.returns.is_some();
+    decl.params = params(&rest[head_end..end]);
+    decl.type_params = type_params;
     if let Some(thrown) = JAVA_THROWS.captures(&rest[end..]) {
         let list = thrown.get(1).map_or("", |m| m.as_str());
-        tags.extend(split_top_level(list, true).into_iter().map(|t| format!("@throws {}", t.trim())));
+        decl.throws = split_top_level(list, true).into_iter().map(|t| t.trim().to_owned()).collect();
     }
-    Some(tags)
+    Some(decl)
+}
+
+/// What the JavaDoc code templates write for the declaration at the start of `code`.
+fn java_template_lines(view: &DocView, code: &str) -> Vec<String> {
+    let Some(decl) = java_declaration(code) else { return Vec::new() };
+    let file = view.backend.dirs.config.join(crate::newfile::SETTINGS_FILE);
+    let root = view.backend.host.project_root(&view.backend.window).ok();
+    let project = root.as_deref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let context = crate::newfile::context(&project.unwrap_or_default());
+    crate::javadoctemplate::lines(&decl, &crate::newfile::code_templates(&file), &context)
 }
 
 /// Whether the line comment at `at` stands right above a Java declaration that can have tags.
@@ -448,7 +502,10 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
     let edit = if csharp {
         in_xml_doc(&text, caret)
     } else if java {
-        let stub = || after_markdown_opener(&text, caret).or_else(|| after_opener(&text, caret, java_doc_tags));
+        let stub = || {
+            after_markdown_opener(&text, caret)
+                .or_else(|| after_opener(&text, caret, |code| java_template_lines(view, code)))
+        };
         let stub = stubs_on(view).then(stub).flatten();
         stub.or_else(|| in_xml_doc(&text, caret).filter(|_| in_java_comment(&text, caret)))
             .or_else(|| in_block_comment(&text, caret, opener(&text, caret, |open| is_java_code(&text, open))?))

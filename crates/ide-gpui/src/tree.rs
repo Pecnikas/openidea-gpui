@@ -138,6 +138,7 @@ pub mod cmd {
     pub const SYNC_REQUIREMENTS: usize = 63;
     pub const INSTALL_DEPENDENCIES: usize = 80;
     pub const ADD_MAVEN: usize = 81;
+    pub const EFFECTIVE_POM: usize = 87;
     pub const UNITY_META: usize = 85;
     /// `DOTNET + i`: the `i`-th of `dotnetcmds::COMMANDS`.
     pub const DOTNET: usize = 110;
@@ -3371,6 +3372,12 @@ impl Tree {
                 rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
             rows.splice(at..at, [MenuRow::item(ADD_MAVEN, "Add as Maven Project"), MenuRow::Sep]);
         }
+        let in_maven = |p: &PathBuf| self.maven.as_ref().is_some_and(|m| m.read(cx).project_of(p).is_some());
+        if single && sel.first().is_some_and(in_maven) {
+            let at =
+                rows.iter().position(|r| matches!(r, MenuRow::Item { id, .. } if *id == BESIDE)).unwrap_or(rows.len());
+            rows.splice(at..at, [MenuRow::item(EFFECTIVE_POM, "Show Effective POM"), MenuRow::Sep]);
+        }
         let go_file = file && sel.first().is_some_and(|p| p.extension().is_some_and(|e| e == "go"));
         if go_file {
             let at =
@@ -3876,6 +3883,14 @@ impl Tree {
                     }
                 });
             }
+            EFFECTIVE_POM => {
+                let Some((maven, path)) = self.maven.clone().zip(paths.first()) else { return };
+                let project = maven.read(cx).project_of(path);
+                // It asks the workspace which file is edited.
+                window.defer(cx, move |window, cx| {
+                    maven.update(cx, |m, cx| m.show_effective_pom(project, window, cx));
+                });
+            }
             OPEN_PROJECT => {
                 if let Some(dir) = paths.into_iter().next() {
                     cx.emit(TreeEvent::OpenProject(dir));
@@ -4135,10 +4150,9 @@ impl Tree {
                     ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
                     Ok(found.errors)
                 } else {
-                    for (from, to) in moves {
-                        ops::fs::fs_copy(&host, &w, from, to).await?;
-                    }
-                    Ok(Vec::new())
+                    let list = moves.into_iter().map(|(f, t)| ide_core::FileMove { from: f.into(), to: t.into() });
+                    let failed = ops::refactor::refactor_copy_files(&host, &w, list.collect()).await?;
+                    failed.into_iter().flatten().next().map_or(Ok(Vec::new()), Err)
                 }
             }
         });

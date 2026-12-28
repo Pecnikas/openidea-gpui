@@ -1,6 +1,8 @@
 //! Maven / Gradle tool windows (the build model and its background sync) and
 //! Build › Build Project (compiling with the project's build system).
 mod container;
+#[cfg(test)]
+mod member_pom_tests;
 mod source_encoding;
 pub(super) mod workspace;
 
@@ -37,16 +39,28 @@ const CONTAINER_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 type MavenModuleCache = HashMap<String, (Instant, Vec<ide_build::maven::ModulePom>)>;
 static MAVEN_MODULES: OnceLock<Mutex<MavenModuleCache>> = OnceLock::new();
 
-fn maven_modules(
-    project: &Project,
-    settings: &Settings,
-    options: &PomNavigationOptions,
-) -> Vec<ide_build::maven::ModulePom> {
+/// The Maven modules a POM of `scope` can name: its own project's first, then the window's.
+fn maven_modules(project: &Project, scope: &workspace::Scope) -> Vec<ide_build::maven::ModulePom> {
+    if scope.root == project.root {
+        return scope_maven_modules(scope);
+    }
+    let window = workspace::Scope {
+        root: project.root.clone(),
+        cache: project.build_cache_dir(),
+        settings: project.settings.effective(),
+    };
+    let (mut modules, others) = rayon::join(|| scope_maven_modules(scope), || scope_maven_modules(&window));
+    modules.extend(others);
+    modules
+}
+
+fn scope_maven_modules(scope: &workspace::Scope) -> Vec<ide_build::maven::ModulePom> {
+    let options = pom_navigation_options(scope, &scope.root);
     let key = format!(
         "{}\0{:?}\0{:?}\0{:?}\0{:?}",
-        project.root.display(),
-        project.build_cache_dir(),
-        settings.languages.java.maven.linked_projects,
+        scope.root.display(),
+        scope.cache,
+        scope.settings.languages.java.maven,
         options.profiles,
         options.jdk_version
     );
@@ -60,15 +74,16 @@ fn maven_modules(
     }) {
         return modules;
     }
-    let model = load(&project.root, &project.build_cache_dir(), settings).maven.unwrap_or_default();
-    let modules = model
+    let modules = load(&scope.root, &scope.cache, &scope.settings)
+        .maven
+        .unwrap_or_default()
         .projects
         .into_iter()
         .map(|p| ide_build::maven::ModulePom {
             group_id: p.group_id,
             artifact_id: p.artifact_id,
             version: p.version,
-            pom: project.root.join(&p.pom),
+            pom: scope.root.join(&p.pom),
         })
         .collect::<Vec<_>>();
     if let Ok(mut cache) = cache.lock() {
@@ -220,20 +235,23 @@ fn sync_options(
 }
 
 /// POM navigation follows the same profile choices as the last Maven sync and
-/// resolves JDK-activated profiles with the project's selected Maven runtime.
-fn pom_navigation_options(project: &Project, settings: &Settings) -> PomNavigationOptions {
-    let maven = &settings.languages.java.maven;
-    let mut profiles = ide_build::maven::ProfileActivation::new(&project.root, maven, &[], None).profiles;
-    for profile in ide_build::maven_profiles(&project.build_cache_dir()) {
+/// resolves JDK-activated profiles with the project's selected Maven runtime. `dir` is where Maven
+/// runs for the POM ([`workspace::maven_dir`]).
+pub(super) fn pom_navigation_options(scope: &workspace::Scope, dir: &Path) -> PomNavigationOptions {
+    let maven = &scope.settings.languages.java.maven;
+    // A relative file in Settings is in the project's folder, the one `-s` names in Maven's.
+    let settings_dir = if maven.user_settings.trim().is_empty() { dir } else { &scope.root };
+    let mut profiles = ide_build::maven::ProfileActivation::new(settings_dir, maven, &[], None).profiles;
+    for profile in ide_build::maven_profiles(&scope.cache) {
         if !profiles.contains(&profile) {
             profiles.push(profile);
         }
     }
     PomNavigationOptions {
-        local_repo: ide_sdk::apply::maven_local_repository(&project.root, settings)
+        local_repo: ide_sdk::apply::maven_local_repository_in(&scope.root, dir, &scope.settings)
             .or_else(ide_build::maven::default_local_repo),
         profiles,
-        jdk_version: maven_jdk_version(&project.root, settings),
+        jdk_version: maven_jdk_version(&scope.root, &scope.settings),
     }
 }
 
@@ -513,25 +531,30 @@ pub async fn build_model(host: &Host, window: &str) -> IdeResult<BuildModel> {
 }
 
 /// The project's build model. Each load hands the source encodings of its Maven modules
-/// to the document layer, so the editor follows the POMs as they are now.
+/// to the document layer and keeps where Maven runs for each POM, so the editor follows the
+/// POMs as they are now.
 fn load_project(project: &Project, config: &Path) -> IdeResult<BuildModel> {
+    let load = project.maven_dirs.write().begin();
     let model = workspace::load_project(project, config)?;
-    apply_source_encodings(project, &model);
+    apply_maven_model(project, load, &model);
     Ok(model)
 }
 
-/// The source encodings for a project that is opening. A project without a Maven build
-/// has none, so its build model is not loaded for them.
+/// The source encodings, and where Maven runs for each POM, for a project that is opening. A
+/// project without a Maven build has none, so its build model is not loaded for them.
 pub(crate) fn load_source_encodings(project: &Project, config: &Path) -> IdeResult<()> {
+    let load = project.maven_dirs.write().begin();
     let scopes = workspace::scopes(project, config)?;
-    let maven = |s: &workspace::Scope| ide_build::maven::has_projects(&s.root, &s.settings.languages.java.maven);
-    if scopes.iter().any(maven) {
-        apply_source_encodings(project, &workspace::load_scopes(&project.root, &scopes));
+    if scopes.iter().any(|s| has_maven_projects(&s.root, &s.settings)) {
+        apply_maven_model(project, load, &workspace::load_scopes(&project.root, &scopes));
     }
     Ok(())
 }
 
-fn apply_source_encodings(project: &Project, model: &BuildModel) {
+/// Publishes `model`, read by the `load` that [`MavenDirs::begin`](crate::project::MavenDirs::begin) counted.
+fn apply_maven_model(project: &Project, load: u64, model: &BuildModel) {
+    let dirs = model.maven.as_ref().map(|m| ide_build::maven::reactor_dirs(m, &project.root));
+    project.maven_dirs.write().publish(load, dirs.unwrap_or_default());
     project.documents.set_pom_encodings(source_encoding::pom_encodings(&project.root, model));
 }
 
@@ -1062,8 +1085,6 @@ pub async fn build_sync(
         if selected.is_empty() {
             return Err(IdeError::not_found("Build project is no longer linked"));
         }
-        let mut profiles_changed = false;
-        let mut offline_changed = false;
         for scope in selected {
             if token.is_cancelled() {
                 return Err(IdeError::cancelled());
@@ -1078,11 +1099,9 @@ pub async fn build_sync(
                 if changed {
                     p.sink.emit(IdeEvent::ProjectRootsChanged { root: p.root.clone().into() });
                 }
-                profiles_changed |= changed;
-                offline_changed |= ide_build::save_maven_offline(cache, offline).unwrap_or_else(|e| {
+                if let Err(e) = ide_build::save_maven_offline(cache, offline) {
                     tracing::warn!("Maven offline mode not saved: {e}");
-                    false
-                });
+                }
             }
             let options = sync_options(root, settings, &current, offline, &profiles);
             let progress = |p: SyncProgress| {
@@ -1118,9 +1137,10 @@ pub async fn build_sync(
                 }
             }
         }
+        let load = p.maven_dirs.write().begin();
         let scopes = workspace::scopes(&p, &config)?;
         let model = workspace::load_scopes(&p.root, &scopes);
-        apply_source_encodings(&p, &model);
+        apply_maven_model(&p, load, &model);
         let updates = workspace::update_files(&p.root, &scopes, &model, tool, None);
         let reimports = reimport_files(&p.root, &scopes, &model, tool, build_dir.as_deref(), offline);
         let snapshots = if tool == BuildTool::Maven && !offline {
@@ -1128,11 +1148,11 @@ pub async fn build_sync(
         } else {
             Vec::new()
         };
-        Ok::<_, IdeError>((model, profiles_changed || offline_changed, updates, reimports, snapshots))
+        Ok::<_, IdeError>((model, updates, reimports, snapshots))
     })
     .await;
     let result = async {
-        let (mut model, reconfigure, updates, reimports, snapshots) = result?;
+        let (mut model, updates, reimports, snapshots) = result?;
         if completion_token.is_cancelled() {
             return Err(IdeError::cancelled());
         }
@@ -1151,13 +1171,17 @@ pub async fn build_sync(
         {
             bridge.configure_maven(offline, bridge_profiles.clone());
         }
-        // groovy-language-server takes the libraries' classpath from its settings.
-        let reconfigure = reconfigure || project.lsp.servers().iter().any(|s| s.name == "groovy-language-server");
         if tool == BuildTool::Maven && model.maven.is_some() {
+            let p = project.clone();
+            let _ = blocking_value(move || refresh_effective_pom_documents(&p)).await;
             // Sources a generator wrote since the language server last heard of them.
             let (lsp, root) = (project.lsp.clone(), project.root.clone());
             tokio::spawn(async move { lsp.notify_generated_sources(&root).await });
         }
+        // The Java servers take the profiles, offline mode and local repository of Maven from their
+        // configuration, groovy-language-server the libraries' classpath. Unchanged ones keep running.
+        let reconfigure =
+            tool == BuildTool::Maven || project.lsp.servers().iter().any(|s| s.name == "groovy-language-server");
         let lsp = project.lsp.clone();
         let documents = project.documents.clone();
         if snapshots.is_empty() {
@@ -1286,7 +1310,6 @@ async fn update_java_projects(
     wait: Option<&CancellationToken>,
 ) {
     if reconfigure {
-        // jdtls takes the profiles and offline mode from its Maven settings.
         lsp.reconfigure().await;
     }
     // java-analyzer re-imports everything it serves when one of its build files changes, so only
@@ -1314,10 +1337,20 @@ async fn refresh_library_archives(
     if let Err(e) = lsp.java_refresh_archives(updates, &archives).await {
         tracing::debug!("openidea.java.refreshArchives: {e}");
     }
+    lsp.invalidate_library_archives(&archives);
+    refresh_changed_classes(lsp, documents, archives).await;
+}
+
+/// Shows open decompiled classes again whose class file or archive changed since it was read, or
+/// whose archive is one of `archives`.
+pub(super) async fn refresh_changed_classes(
+    lsp: &Arc<ide_lsp::LspManager>,
+    documents: &Arc<ide_workspace::Documents>,
+    archives: HashSet<PathBuf>,
+) {
     let changed = {
         let (lsp, documents) = (lsp.clone(), documents.clone());
         tokio::task::spawn_blocking(move || {
-            lsp.invalidate_library_archives(&archives);
             documents
                 .open_documents()
                 .into_iter()
@@ -1343,14 +1376,13 @@ async fn refresh_library_archives(
     }
 }
 
-/// The POM declaring `dependency` for the Maven module `pom` (project-relative): the
-/// module's own, else its nearest parent in the project; its path, text and declaration.
-fn declaring_pom(
+/// The POM of the Maven module `pom` (project-relative) and its parents in the project, nearest
+/// first, with their texts.
+pub(super) fn pom_and_parents(
     project: &Project,
     config: &Path,
     pom: &str,
-    dependency: &ArtifactKey,
-) -> IdeResult<(std::path::PathBuf, String, Range)> {
+) -> IdeResult<Vec<(std::path::PathBuf, String)>> {
     let scopes = workspace::scopes(project, config)?;
     let path = project.root.join(pom);
     let scope = scopes
@@ -1364,9 +1396,25 @@ fn declaring_pom(
         .iter()
         .find(|p| scope.root.join(&p.pom) == path)
         .ok_or_else(|| IdeError::not_found("Maven project is no longer linked"))?;
-    for rel in ide_build::pom_edit::declaring_poms(&model, &pom.pom) {
-        let path = scope.root.join(&rel);
-        let text = project.text_of(&path)?;
+    ide_build::pom_edit::declaring_poms(&model, &pom.pom)
+        .into_iter()
+        .map(|rel| {
+            let path = scope.root.join(rel);
+            let text = project.text_of(&path)?;
+            Ok((path, text))
+        })
+        .collect()
+}
+
+/// The POM declaring `dependency` for the Maven module `pom` (project-relative): the
+/// module's own, else its nearest parent in the project; its path, text and declaration.
+fn declaring_pom(
+    project: &Project,
+    config: &Path,
+    pom: &str,
+    dependency: &ArtifactKey,
+) -> IdeResult<(std::path::PathBuf, String, Range)> {
+    for (path, text) in pom_and_parents(project, config, pom)? {
         if let Some(range) = ide_build::pom_edit::declaration(&text, dependency) {
             return Ok((path, text, range));
         }
@@ -1520,10 +1568,9 @@ pub async fn maven_goto_declaration(host: &Host, window: &str, pom: String, pos:
         let given = Path::new(&pom);
         let path = if given.is_absolute() { given.to_path_buf() } else { project.root.join(given) };
         let text = project.text_of(&path)?;
-        let settings = project.settings.effective();
-        let options = pom_navigation_options(&project, &settings);
-        let module_options = options.clone();
-        let modules = || maven_modules(&project, &settings, &module_options);
+        let scope = workspace::pom_scope(&project, &path);
+        let options = pom_navigation_options(&scope, &workspace::maven_dir(&project, &scope, &path));
+        let modules = || maven_modules(&project, &scope);
         Ok(ide_build::maven::goto_declaration_with(&text, &path, pos, options, modules))
     })
     .await
@@ -1548,15 +1595,14 @@ pub async fn maven_managed_declarations(
         let given = Path::new(&pom);
         let path = if given.is_absolute() { given.to_path_buf() } else { project.root.join(given) };
         let text = project.text_of(&path)?;
-        let settings = project.settings.effective();
-        let options = pom_navigation_options(&project, &settings);
+        let scope = workspace::pom_scope(&project, &path);
+        let options = pom_navigation_options(&scope, &workspace::maven_dir(&project, &scope, &path));
         let cancelled = cancel.clone();
-        let module_options = options.clone();
         let modules = || {
             if cancelled.is_cancelled() {
                 return Vec::new();
             }
-            maven_modules(&project, &settings, &module_options)
+            maven_modules(&project, &scope)
         };
         let declarations = ide_build::maven::managed_declarations_with(&text, &path, options, modules);
         if cancel.is_cancelled() { Err(IdeError::cancelled()) } else { Ok(declarations) }
@@ -1584,14 +1630,188 @@ pub async fn maven_duplicate_dependencies(
         let given = Path::new(&pom);
         let path = if given.is_absolute() { given.to_path_buf() } else { project.root.join(given) };
         let text = project.text_of(&path)?;
-        let settings = project.settings.effective();
-        let options = pom_navigation_options(&project, &settings);
+        let scope = workspace::pom_scope(&project, &path);
+        let options = pom_navigation_options(&scope, &workspace::maven_dir(&project, &scope, &path));
         let duplicates = ide_build::maven::duplicate_dependencies_with(&text, &path, options);
         if cancel.is_cancelled() { Err(IdeError::cancelled()) } else { Ok(duplicates) }
     })
     .await;
     host.end_request(request);
     result
+}
+
+/// Undefined `${property}` references in a Maven POM, resolved through the parent chain,
+/// active profiles, `.mvn/maven.config` and Maven's built-ins. Cancel with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn maven_undefined_properties(
+    host: &Host,
+    window: &str,
+    pom: String,
+    request: RequestId,
+) -> IdeResult<Vec<ide_build::maven::PomUndefinedProperty>> {
+    let project = host.project(window)?;
+    let cancel = host.begin_project_read_request(window, request);
+    let result = blocking(move || {
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
+        let given = Path::new(&pom);
+        let path = if given.is_absolute() { given.to_path_buf() } else { project.root.join(given) };
+        let text = project.text_of(&path)?;
+        let scope = workspace::pom_scope(&project, &path);
+        let options = pom_navigation_options(&scope, &workspace::maven_dir(&project, &scope, &path));
+        let undefined = ide_build::maven::undefined_properties_with(&text, &path, options);
+        if cancel.is_cancelled() { Err(IdeError::cancelled()) } else { Ok(undefined) }
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
+/// Built-in Maven POM model inspections: required coordinates and versions, invalid scope or
+/// packaging, duplicate definitions and unknown elements. Cancel with `cancel_request(request)`.
+#[command(trust = trusted)]
+pub async fn maven_pom_model_problems(
+    host: &Host,
+    window: &str,
+    pom: String,
+    request: RequestId,
+) -> IdeResult<Vec<ide_build::maven::PomModelProblem>> {
+    let project = host.project(window)?;
+    let cancel = host.begin_project_read_request(window, request);
+    let result = blocking(move || {
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
+        let given = Path::new(&pom);
+        let path = if given.is_absolute() { given.to_path_buf() } else { project.root.join(given) };
+        let text = project.text_of(&path)?;
+        let scope = workspace::pom_scope(&project, &path);
+        let options = pom_navigation_options(&scope, &workspace::maven_dir(&project, &scope, &path));
+        let problems = ide_build::maven::pom_model_problems_with(&text, &path, options);
+        if cancel.is_cancelled() { Err(IdeError::cancelled()) } else { Ok(problems) }
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
+/// Decodes the POM path carried by an `effective-pom:<hex of its JSON>/effective-pom.xml` URI.
+pub(super) fn effective_pom_uri_pom(uri: &str) -> Option<String> {
+    let hex = uri.strip_prefix("effective-pom:")?.split('/').next()?;
+    if hex.is_empty() || hex.len() % 2 != 0 {
+        return None;
+    }
+    let bytes: Vec<u8> =
+        (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<_>>()?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    json.get("pom")?.as_str().map(str::to_owned)
+}
+
+fn contains_pom(
+    top: &ide_build::maven::MavenProject,
+    target: &str,
+    projects: &[ide_build::maven::MavenProject],
+    depth: usize,
+) -> bool {
+    if depth > 32 {
+        return false;
+    }
+    top.pom == target
+        || top.modules.iter().any(|module| {
+            module == target
+                || projects
+                    .iter()
+                    .find(|p| p.pom == *module)
+                    .is_some_and(|p| contains_pom(p, target, projects, depth + 1))
+        })
+}
+
+/// One Maven project's effective POM read from the last sync's cached `help:effective-pom` output.
+struct EffectivePom {
+    text: String,
+    display_name: String,
+    pom: String,
+}
+
+/// Reads the effective POM of one Maven project from the cache. Runs on the blocking pool; no Maven
+/// invocation.
+fn effective_pom_text(project: &Project, uri: &str) -> IdeResult<EffectivePom> {
+    let pom = effective_pom_uri_pom(uri).ok_or_else(|| IdeError::invalid("invalid effective-pom URI"))?;
+    let requested = if Path::new(&pom).is_absolute() { PathBuf::from(&pom) } else { project.root.join(&pom) };
+    let requested = dunce::canonicalize(&requested).unwrap_or(requested);
+    let scope = workspace::scope_for(project, &requested)?;
+    let maven = load(&scope.root, &scope.cache, &scope.settings)
+        .maven
+        .ok_or_else(|| IdeError::not_found("no Maven project"))?;
+    let target = maven
+        .projects
+        .iter()
+        .find(|p| dunce::canonicalize(scope.root.join(&p.pom)).unwrap_or_else(|_| scope.root.join(&p.pom)) == requested)
+        .ok_or_else(|| IdeError::not_found("Maven project not found"))?;
+    let tops: Vec<&ide_build::maven::MavenProject> = maven.projects.iter().filter(|p| !p.aggregated).collect();
+    let n = tops
+        .iter()
+        .position(|top| contains_pom(top, &target.pom, &maven.projects, 0))
+        .ok_or_else(|| IdeError::not_found("no top-level Maven project"))?;
+    let cached = scope.cache.join(format!("effective-pom-{n}.xml"));
+    let text = std::fs::read_to_string(&cached)
+        .map_err(|_| IdeError::not_found("Effective POM is not available; reload Maven projects first"))?;
+    let text = ide_build::maven::effective_pom_project(&text, &target.key())
+        .ok_or_else(|| IdeError::not_found("Effective POM is not available for this module"))?;
+    Ok(EffectivePom { text, display_name: target.display_name.clone(), pom: target.pom.clone() })
+}
+
+/// Open Effective POM buffers (their URI encodes the POM path).
+fn effective_pom_open_documents(documents: &ide_workspace::Documents) -> Vec<(DocId, String)> {
+    documents
+        .open_documents()
+        .into_iter()
+        .filter_map(|doc| Some((doc, documents.virtual_uri(doc).ok().flatten()?)))
+        .filter(|(_, uri)| uri.starts_with("effective-pom:"))
+        .collect()
+}
+
+/// Re-reads open Effective POM tabs after a Maven sync; their buffer would otherwise keep the
+/// resolution from before the reload even though the cached `effective-pom-N.xml` is up to date.
+fn refresh_effective_pom_documents(project: &Project) {
+    let documents = &project.documents;
+    for (doc, uri) in effective_pom_open_documents(documents) {
+        match effective_pom_text(project, &uri) {
+            Ok(pom) => {
+                if let Err(e) = documents.replace_virtual(doc, &pom.text, "utf-8", false) {
+                    tracing::debug!("refreshing {uri}: {e}");
+                }
+            }
+            Err(e) => tracing::debug!("refreshing {uri}: {e}"),
+        }
+    }
+}
+
+/// The read-only effective POM virtual document of one Maven project, read from the last sync's
+/// cached `help:effective-pom` output. Runs on the blocking pool; no Maven invocation.
+pub(crate) async fn effective_pom_virtual_document(
+    host: &Host,
+    window: &str,
+    uri: &str,
+) -> IdeResult<ide_lsp::types::VirtualDocument> {
+    let uri = uri.to_owned();
+    let project = host.project(window)?;
+    blocking(move || {
+        let pom = effective_pom_text(&project, &uri)?;
+        Ok(ide_lsp::types::VirtualDocument {
+            uri: uri.clone(),
+            text: pom.text,
+            language_id: ide_core::LanguageId::new("xml"),
+            title: format!("Effective POM ({})", pom.display_name),
+            description: Some(format!("{} › effective-pom", pom.pom)),
+            decompiled: false,
+            encoding: "utf-8".into(),
+            has_bom: false,
+            can_reload_encoding: false,
+        })
+    })
+    .await
 }
 
 /// How long completion waits for Maven Central before answering from the local repository.
@@ -1700,7 +1920,8 @@ pub async fn maven_dependency_completion(
             let Some(initial_target) = target else {
                 return Ok(None);
             };
-            let settings = project.settings.effective();
+            let scope = workspace::pom_scope(&project, &snap.path);
+            let dir = workspace::maven_dir(&project, &scope, &snap.path);
             // Resolve inherited properties + `<dependencyManagement>` (including parent POMs and
             // imported BOMs) only when completing `<artifactId>` (or `<version>` with an unresolved
             // sibling), skipping `pom_navigation_options` disk reads on plain `<groupId>`/`<version>`.
@@ -1710,11 +1931,11 @@ pub async fn maven_dependency_completion(
                     || (initial_target.kind == PomCompletionKind::Version
                         && (initial_target.group.is_none() || initial_target.artifact.is_none())));
             let (repo, pom_ctx) = if needs_context {
-                let nav_opts = pom_navigation_options(&project, &settings);
+                let nav_opts = pom_navigation_options(&scope, &dir);
                 let repo = nav_opts.local_repo.clone();
                 (repo, Some(cached_pom_completion_context(&snap.text, &snap.path, nav_opts)))
             } else {
-                let repo = ide_sdk::apply::maven_local_repository(&project.root, &settings)
+                let repo = ide_sdk::apply::maven_local_repository_in(&scope.root, &dir, &scope.settings)
                     .or_else(ide_build::maven::default_local_repo);
                 (repo, None)
             };
@@ -2052,7 +2273,8 @@ fn cmake_plan(
 /// Build › Build Project / Rebuild Project / Build Module (`file`: a file or folder of the
 /// module) / Build Artifacts, streaming the console and messages on `on_event`; cancellable
 /// with `cancel_request(request)`. Diagnostics of `clear` (the files of the previous build)
-/// are cleared first; the new messages are published as `build` diagnostics.
+/// and of earlier builds are cleared first, except in the Maven modules that Build Project leaves
+/// out as unchanged; the new messages are published as `build` diagnostics.
 #[allow(clippy::too_many_arguments)]
 #[command(trust = trusted)]
 pub async fn build_run(
@@ -2063,6 +2285,21 @@ pub async fn build_run(
     cmake: Option<String>,
     request: RequestId,
     clear: Vec<std::path::PathBuf>,
+    on_event: Channel<BuildEvent>,
+) -> IdeResult<BuildResult> {
+    run_menu_build(host, window, kind, file, cmake, request, Some(clear), on_event).await
+}
+
+/// [`build_run`]; without `clear` the earlier diagnostics stay until the next build that clears them.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn run_menu_build(
+    host: &Host,
+    window: &str,
+    kind: BuildKind,
+    file: Option<std::path::PathBuf>,
+    cmake: Option<String>,
+    request: RequestId,
+    clear: Option<Vec<std::path::PathBuf>>,
     on_event: Channel<BuildEvent>,
 ) -> IdeResult<BuildResult> {
     host.require_trust(window)?;
@@ -2076,6 +2313,15 @@ pub async fn build_run(
     let launch_project = project.clone();
     let (service, data_dir, docker_dir) = (host.java_build.clone(), host.local_data_dir.clone(), host.data_dir.clone());
     let result = blocking(move || {
+        let reported = &launch_project.reported_files;
+        let clears = clear.is_some();
+        reported.merge(clear.unwrap_or_default());
+        let clear_except = |unchanged: &HashSet<PathBuf>| {
+            if clears { reported.clear_except(unchanged, compile::DIAGNOSTICS_SOURCE, &sink) } else { Vec::new() }
+        };
+        let clear_all = || {
+            clear_except(&HashSet::new());
+        };
         let single = cmake.is_none() && ide_workspace::workspace::Workspace::load(&root)?.is_none();
         if single && launch_project.build_problems.started(GRADLE_PROBLEMS) {
             let builds = ide_build::reported_gradle_builds(&root, &cache, &settings.languages.java.gradle);
@@ -2102,17 +2348,22 @@ pub async fn build_run(
                     Some(file) => Target::Module(file),
                     None => Target::Project,
                 };
-                if let Some(result) = service_build_result(&service, target, kind, &clear, &sink, &token, &on_event)? {
+                if let Some(result) =
+                    service_build_result(&service, target, kind, &clear_all, &sink, &token, &on_event)?
+                {
                     return Ok(result);
                 }
             }
         }
         // Fast path (#2476): an unchanged single-project Maven build skips
         // Maven entirely. Previous diagnostics stay: nothing changed, so they
-        // are still accurate.
+        // are still accurate. They also stay when Maven runs only for the projects outside the
+        // root: it says nothing about a file it doesn't compile again.
+        let mut unchanged = false;
         if single && kind == BuildKind::Build {
             let model = with_profiles(load(&root, &cache, &settings), &cache);
-            if compile::menu_up_to_date(&cache, &root, &model, file.as_deref(), &token) {
+            unchanged = compile::menu_up_to_date(&cache, &root, &model, file.as_deref(), &token);
+            if unchanged && !compile::builds_outside(&root, &model, file.as_deref()) {
                 let started = std::time::Instant::now();
                 let plan = prepare_plan(
                     compile::plan(
@@ -2144,14 +2395,14 @@ pub async fn build_run(
                 });
             }
         }
-        for path in clear {
-            sink.emit(IdeEvent::Diagnostics {
-                path: path.into(),
-                source: compile::DIAGNOSTICS_SOURCE.into(),
-                items: Vec::new(),
-            });
+        if !single {
+            clear_all();
         }
         let mut launch_caches = Vec::new();
+        let modified = |file: &Path| std::fs::metadata(file).and_then(|m| m.modified()).ok();
+        // The files whose problems stay.
+        let mut kept = Vec::new();
+        let mut outside = false;
         let _ = on_event.send(BuildEvent::Progress { message: "Preparing build…".into(), fraction: None });
         let plan = if let Some(id) = cmake {
             launch_caches.push(cache.clone());
@@ -2206,15 +2457,20 @@ pub async fn build_run(
         } else {
             let model = with_profiles(load(&root, &cache, &settings), &cache);
             launch_caches.push(cache.clone());
-            match compile::plan(
+            outside = compile::builds_outside(&root, &model, file.as_deref());
+            let mut narrowing = compile::Narrowing { cache: &cache, unchanged: HashSet::new() };
+            let plan = compile::plan(
                 &root,
                 &model,
                 kind,
                 file.as_deref(),
                 ide_run::cmake_profiles(&root, &settings.cmake, &settings.toolchains).as_deref(),
-                Some(&cache),
+                Some(&mut narrowing),
                 &token,
-            ) {
+            );
+            let files = if unchanged { reported.paths() } else { clear_except(&narrowing.unchanged) };
+            kept = files.into_iter().map(|f| (modified(&f), f)).collect();
+            match plan {
                 Ok(plan) => with_android(
                     prepare_plan(plan, &root, &settings, &docker_dir)?,
                     &launch_project,
@@ -2306,6 +2562,7 @@ pub async fn build_run(
         let problems = &launch_project.build_problems;
         // Replaces what a Gradle run of these modules reported, too.
         let android = plan.is_android().then(|| problems.begin(GRADLE_PROBLEMS, compile::DIAGNOSTICS_SOURCE, &sink));
+        let started = std::time::SystemTime::now();
         let result = compile::run(&root, &plan, &token, &|e| {
             let _ = on_event.send(e);
         });
@@ -2316,13 +2573,20 @@ pub async fn build_run(
             }
         }
         let result = result?;
-        if result.success && single && kind == BuildKind::Build {
+        // Errors in unchanged files come from elsewhere (a missing dependency), so the next build
+        // must clear them although nothing changed.
+        if !result.success && outside {
+            compile::forget_menu_builds(&cache);
+        }
+        // One of them edited meanwhile must not be recorded as built.
+        let recordable = kept.iter().all(|(before, file)| modified(file) == *before);
+        if result.success && single && kind == BuildKind::Build && recordable {
             let model = with_profiles(load(&root, &cache, &settings), &cache);
-            compile::record_menu_build(&cache, &root, &model, file.as_deref(), &token);
+            compile::record_menu_build(&cache, &root, &model, file.as_deref(), started, &token);
             // Only a project build covers every changed module; after Build Module the
             // others may still be stale.
             if file.is_none() {
-                compile::record_module_build(&cache, &root, &model, &token);
+                compile::record_module_build(&cache, &root, &model, started, &token);
             }
         }
         if let Some(generation) = android {
@@ -2337,6 +2601,9 @@ pub async fn build_run(
             return Ok(result);
         }
         for (path, items) in compile::diagnostics(&result.messages) {
+            // Only Build Project records the inputs these came from.
+            let holds = result.success && file.is_none() && kind == BuildKind::Build;
+            reported.insert(path.clone(), holds);
             sink.emit(IdeEvent::Diagnostics { path: path.into(), source: compile::DIAGNOSTICS_SOURCE.into(), items });
         }
         Ok::<_, IdeError>(result)
@@ -2351,17 +2618,18 @@ pub async fn build_run(
     if matches!(outcome.system, ide_build::compile::BuildSystem::Maven | ide_build::compile::BuildSystem::Javac) {
         project.lsp.sync_maven_generated_sources(&project.root).await;
     }
+    refresh_changed_classes(&project.lsp, &project.documents, HashSet::new()).await;
     Ok(outcome)
 }
 
 /// A menu build by the IDE's Java build, as the Build window shows it; `None` when Maven builds.
-/// Diagnostics of `clear` are cleared once the service builds; its messages are published.
+/// `clear` clears earlier diagnostics once the service builds; its messages are published.
 #[allow(clippy::too_many_arguments)]
 fn service_build_result(
     service: &super::java::ServiceBuild,
     target: Target,
     kind: BuildKind,
-    clear: &[std::path::PathBuf],
+    clear: &dyn Fn(),
     sink: &ide_core::SharedSink,
     token: &CancellationToken,
     on_event: &Channel<BuildEvent>,
@@ -2376,13 +2644,7 @@ fn service_build_result(
     };
     let built = service.build(target, kind, token, &forward)?;
     let Some(outputs) = built else { return Ok(None) };
-    for path in clear {
-        sink.emit(IdeEvent::Diagnostics {
-            path: path.clone().into(),
-            source: compile::DIAGNOSTICS_SOURCE.into(),
-            items: Vec::new(),
-        });
-    }
+    clear();
     for (path, items) in compile::diagnostics(&outputs.messages) {
         sink.emit(IdeEvent::Diagnostics { path: path.into(), source: compile::DIAGNOSTICS_SOURCE.into(), items });
     }
@@ -2468,7 +2730,18 @@ pub async fn build_compile_file(
     let token = host.begin_project_request(window, request);
     let (service, data_dir) = (host.java_build.clone(), host.local_data_dir.clone());
     let documents = project.documents.clone();
+    let compiled = project.clone();
     let result = blocking(move || {
+        let clear = || {
+            compiled.reported_files.insert(file.clone(), false);
+            for path in clear.iter().chain([&file]) {
+                sink.emit(IdeEvent::Diagnostics {
+                    path: path.clone().into(),
+                    source: compile::DIAGNOSTICS_SOURCE.into(),
+                    items: Vec::new(),
+                });
+            }
+        };
         {
             let model = with_profiles(load(&scope.root, &scope.cache, &scope.settings), &scope.cache);
             if super::java::served_by_service(&scope.root, &model, &scope.settings, &file) {
@@ -2487,13 +2760,7 @@ pub async fn build_compile_file(
                 }
             }
         }
-        for path in clear {
-            sink.emit(IdeEvent::Diagnostics {
-                path: path.into(),
-                source: compile::DIAGNOSTICS_SOURCE.into(),
-                items: Vec::new(),
-            });
-        }
+        clear();
         let plan = plan_compile_file(&scope, &documents, &detected, &file, &token, &|message| {
             let _ = on_event.send(BuildEvent::Progress { message, fraction: None });
         })?;
@@ -2511,6 +2778,7 @@ pub async fn build_compile_file(
     if matches!(outcome.system, ide_build::compile::BuildSystem::Maven | ide_build::compile::BuildSystem::Javac) {
         project.lsp.sync_maven_generated_sources(&scope_root).await;
     }
+    refresh_changed_classes(&project.lsp, &project.documents, HashSet::new()).await;
     Ok(outcome)
 }
 
@@ -2641,6 +2909,7 @@ async fn run_dotnet_plan(
     })
     .await;
     host.end_request(request);
+    refresh_changed_classes(&project.lsp, &project.documents, HashSet::new()).await;
     result
 }
 
@@ -3594,6 +3863,8 @@ ide_command::domain!(
     maven_exclude_dependency,
     maven_goto_declaration,
     maven_managed_declarations,
+    maven_pom_model_problems,
+    maven_undefined_properties,
     sbt_link_projects,
     sbt_sync,
     sbt_unlink_projects,
@@ -3845,5 +4116,35 @@ mod maven_duplicate_dependencies_tests {
         assert_eq!(dups[0].other_lines, vec![13]);
         assert_eq!(dups[1].coordinate, "org.acme.shared:core");
         assert_eq!(dups[1].other_lines, vec![9]);
+    }
+}
+
+#[cfg(test)]
+mod effective_pom_refresh_tests {
+    use super::effective_pom_open_documents;
+    use ide_workspace::Documents;
+    use std::sync::Arc;
+
+    #[test]
+    fn selects_only_open_effective_pom_buffers() {
+        let documents = Documents::new(Arc::new(|_| {}), Box::new(|_, _| ide_core::LanguageId::new("xml")));
+        let uri = "effective-pom:7b22706f6d223a226170702f706f6d2e786d6c227d/effective-pom.xml".to_owned();
+        let pom = documents
+            .open_virtual(&uri, ide_core::LanguageId::new("xml"), "<project/>", "utf-8", false, false)
+            .unwrap()
+            .id;
+        documents
+            .open_virtual(
+                "jdt://contents/lib.jar/p/X.class",
+                ide_core::LanguageId::new("xml"),
+                "<other/>",
+                "utf-8",
+                false,
+                false,
+            )
+            .unwrap();
+        assert_eq!(effective_pom_open_documents(&documents), vec![(pom, uri)]);
+        documents.close(pom);
+        assert!(effective_pom_open_documents(&documents).is_empty());
     }
 }

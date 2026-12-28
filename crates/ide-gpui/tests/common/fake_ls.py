@@ -142,7 +142,7 @@ def handle(req):
             "renameProvider": {"prepareProvider": True},
             "workspace": {"fileOperations": {"willRename": {"filters": [
                 {"scheme": "file", "pattern": {"glob": "**/rename-retry.fk", "matches": "file"}}
-            ]}}},
+            ] + ([{"scheme": "file", "pattern": {"glob": "**/*.java"}}] if "FAKE_LS_PACKAGE" in os.environ else [])}}},
             # gopls' protocol for commands that ask before they run; the host uses it for a server named gopls.
             "experimental": {"interactiveResolveProvider": {"kinds": ["command"]},
                              "java-analyzer/classFile": "FAKE_LS_CLASS" in os.environ},
@@ -152,6 +152,12 @@ def handle(req):
         reply(req, [{"range": r, "color": {"red": 1, "green": 0, "blue": 0, "alpha": 1}}
                     for r in occurrences(params["textDocument"]["uri"], "tw_red")])
     elif method == "workspace/willRenameFiles":
+        moved = params["files"][0]["oldUri"]
+        if moved.endswith(".java"):
+            old = re.search(r"package (.*);", docs[moved])
+            reply(req, {"changes": {moved: [{"newText": os.environ["FAKE_LS_PACKAGE"], "range": {
+                "start": {"line": 0, "character": old.start(1)}, "end": {"line": 0, "character": old.end(1)}}}]}})
+            return
         if not log or not os.path.isfile(log.name + ".ready"):
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32603, "message": "Index unavailable"}})
         else:
