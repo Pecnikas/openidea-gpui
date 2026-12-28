@@ -1,0 +1,326 @@
+diff --git a/crates/ide-gpui/src/editor.rs b/crates/ide-gpui/src/editor.rs
+index 19fd7e2b..167143fd 100644
+--- a/crates/ide-gpui/src/editor.rs
++++ b/crates/ide-gpui/src/editor.rs
+@@ -4187,6 +4187,7 @@ impl DocView {
+ 
+ impl Render for DocView {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        let _render = gpui_kit::frame_trace::stage("doc_view");
+         let (delimited_bar, delimited_grid) = self.delimited_views(window, cx);
+         let show_text = delimited_grid.is_none();
+         self.list_open = self.state.read(cx).completion_menu_state().open;
+@@ -8458,6 +8459,7 @@ const HINT_FALLBACKS: [Option<&str>; 5] = [Some("Double \u{21E7}"), None, None,
+ 
+ impl Render for EditorArea {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        let _render = gpui_kit::frame_trace::stage("editor_area");
+         self.hint_keys = if self.groups.iter().any(|g| g.tabs.is_empty()) {
+             EMPTY_HINTS
+                 .iter()
+diff --git a/crates/ide-gpui/src/statusbar.rs b/crates/ide-gpui/src/statusbar.rs
+index bac4c0dc..ee95deaa 100644
+--- a/crates/ide-gpui/src/statusbar.rs
++++ b/crates/ide-gpui/src/statusbar.rs
+@@ -1633,6 +1633,7 @@ fn schema_label(schemas: &[YamlSchema]) -> String {
+ 
+ impl Render for StatusBar {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        let _render = gpui_kit::frame_trace::stage("status_bar");
+         self.follow_schema(cx);
+         let p = *theme::palette(cx);
+         let view = self.view(cx);
+diff --git a/crates/ide-gpui/src/workspace.rs b/crates/ide-gpui/src/workspace.rs
+index ba3e15b2..25bd680b 100644
+--- a/crates/ide-gpui/src/workspace.rs
++++ b/crates/ide-gpui/src/workspace.rs
+@@ -6535,6 +6535,7 @@ impl Focusable for Workspace {
+ 
+ impl Render for Workspace {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++        let _render = gpui_kit::frame_trace::stage("workspace");
+         self.gfx.drawn(window, cx);
+         let services_visible =
+             self.tool_shown(ToolId::Services) && self.maximized.is_none_or(|tool| tool == ToolId::Services);
+@@ -6559,6 +6560,7 @@ impl Render for Workspace {
+         self.publish_plugin_facts(cx);
+         self.update_plugin_tools(cx);
+         let p = *theme::palette(cx);
++        let _actions = gpui_kit::frame_trace::stage("workspace_actions");
+         let root = div()
+             .key_context("Workspace")
+             .track_focus(&self.focus)
+@@ -6794,6 +6796,7 @@ impl Render for Workspace {
+                 this.manage_trusted_locations(window, cx)
+             }));
+         let root = crate::menus::attach(root, self, cx);
++        drop(_actions);
+         let Some(project) = &self.project else {
+             return root
+                 .child(crate::titlebar::bar(window, None, cx))
+diff --git a/vendor/gpui-base/src/input/base/element.rs b/vendor/gpui-base/src/input/base/element.rs
+index d5499254..18dce8f0 100644
+--- a/vendor/gpui-base/src/input/base/element.rs
++++ b/vendor/gpui-base/src/input/base/element.rs
+@@ -3414,6 +3414,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         window: &mut Window,
+         cx: &mut App,
+     ) -> Self::PrepaintState {
++        let _input_pre = gpui::frame_trace::stage("input_pre");
+         let style = window.text_style();
+         let font = style.font();
+         let text_size = style.font_size.to_pixels(window.rem_size());
+@@ -3555,8 +3556,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         let visible_start_offset = state.text.line_start_offset(visible_range.start);
+         let visible_end_offset = state.text.line_end_offset(visible_range.end.saturating_sub(1));
+ 
++        let _syntax = gpui::frame_trace::stage("syntax");
+         let highlight_styles =
+             self.highlight_lines(&visible_buffer_lines, visible_top, visible_start_offset..visible_end_offset, cx);
++        drop(_syntax);
+ 
+         let state = self.state.read(cx);
+ 
+@@ -3652,6 +3655,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         let margin = visible_display_rows.len();
+         let shaped_display_rows =
+             visible_display_rows.start.saturating_sub(margin)..visible_display_rows.end.saturating_add(margin);
++        let _lines = gpui::frame_trace::stage("lines");
+         let mut lines = Self::layout_lines(
+             &state,
+             &display_text,
+@@ -3663,6 +3667,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+             whitespace_indicators,
+             window,
+         );
++        drop(_lines);
+         // A text area starts each paragraph at the edge it reads from, the way
+         // a native text view's natural alignment does; a field and a code
+         // editor keep one alignment for the whole.
+@@ -4045,6 +4050,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
+         window: &mut Window,
+         cx: &mut App,
+     ) {
++        let _input_paint = gpui::frame_trace::stage("input_paint");
+         let (focus_handle, show_cursor, disabled, editor_style, editor_paddings) = {
+             let state = self.state.read(cx);
+             (
+diff --git a/vendor/gpui-pre/src/frame_trace.rs b/vendor/gpui-pre/src/frame_trace.rs
+new file mode 100644
+index 00000000..4673bcef
+--- /dev/null
++++ b/vendor/gpui-pre/src/frame_trace.rs
+@@ -0,0 +1,127 @@
++//! Optional, inclusive stage timings. Only enable for diagnostic runs.
++use std::{cell::RefCell, io::Write, sync::LazyLock, time::Instant};
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++enum Mode {
++    Off,
++    Details,
++    Summary,
++}
++
++static MODE: LazyLock<Mode> = LazyLock::new(|| match std::env::var_os("KARYOFORGE_TRACE_FRAME") {
++    None => Mode::Off,
++    Some(v) if v == "summary" => Mode::Summary,
++    Some(_) => Mode::Details,
++});
++
++struct Total {
++    name: &'static str,
++    count: u64,
++    wall: u128,
++    cpu: Option<u64>,
++}
++
++#[derive(Default)]
++struct Summary {
++    totals: Vec<Total>,
++    line: Vec<u8>,
++}
++
++impl Summary {
++    fn add(&mut self, name: &'static str, wall: u128, cpu: Option<u64>) {
++        if let Some(t) = self.totals.iter_mut().find(|t| t.name == name) {
++            t.count += 1;
++            t.wall += wall;
++            t.cpu = t.cpu.zip(cpu).map(|(a, b)| a.saturating_add(b));
++        } else {
++            self.totals.push(Total { name, count: 1, wall, cpu });
++        }
++    }
++
++    fn flush(&mut self, mut out: impl Write) {
++        self.line.clear();
++        self.line.extend_from_slice(b"kf-frame");
++        for t in self.totals.drain(..) {
++            let cpu = t.cpu.map_or(-1, i128::from);
++            let _ = write!(self.line, " {}={},{},{}", t.name, t.count, t.wall, cpu);
++        }
++        self.line.push(b'\n');
++        let _ = out.write_all(&self.line);
++    }
++}
++
++thread_local! {
++    static TOTALS: RefCell<Summary> = RefCell::default();
++}
++
++/// Time spent on the current thread. Worker costs need process-level sampling.
++#[cfg(target_os = "linux")]
++fn thread_ns() -> Option<u64> {
++    let mut stamp = std::mem::MaybeUninit::uninit();
++    // SAFETY: the output is valid for one timespec and only read on success.
++    unsafe {
++        if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, stamp.as_mut_ptr()) != 0 {
++            return None;
++        }
++        let stamp = stamp.assume_init();
++        Some(stamp.tv_sec as u64 * 1_000_000_000 + stamp.tv_nsec as u64)
++    }
++}
++
++#[cfg(not(target_os = "linux"))]
++fn thread_ns() -> Option<u64> {
++    None
++}
++
++/// Records inclusive elapsed and thread CPU times when dropped.
++#[must_use]
++pub struct Stage(&'static str, Instant, Option<u64>);
++
++impl Drop for Stage {
++    fn drop(&mut self) {
++        let wall = self.1.elapsed().as_nanos();
++        let cpu = self.2.zip(thread_ns()).map(|(a, b)| b.saturating_sub(a));
++        if *MODE == Mode::Summary {
++            TOTALS.with_borrow_mut(|totals| {
++                totals.add(self.0, wall, cpu);
++                if self.0 == "platform" {
++                    totals.flush(std::io::stderr().lock());
++                }
++            });
++        } else {
++            let cpu = cpu.map_or(-1, i128::from);
++            let _ = writeln!(std::io::stderr().lock(), "kf-stage {} {wall} {cpu}", self.0);
++        }
++    }
++}
++
++/// Return a guard only if frame tracing was requested at startup.
++#[inline]
++pub fn stage(name: &'static str) -> Option<Stage> {
++    (*MODE != Mode::Off).then(|| Stage(name, Instant::now(), thread_ns()))
++}
++
++// The detailed trace times every stateful view, including nested layout work.
++#[inline]
++pub(crate) fn view(name: &'static str) -> Option<Stage> {
++    (*MODE == Mode::Details).then(|| Stage(name, Instant::now(), thread_ns()))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn totals_reset_on_present_and_propagate_missing_cpu_samples() {
++        let mut totals = Summary::default();
++        let mut out = Vec::new();
++        totals.add("paint", 7, Some(4));
++        totals.add("filter", 2, None);
++        totals.add("paint", 5, Some(3));
++        totals.add("filter", 4, Some(3));
++        totals.flush(&mut out);
++        totals.add("paint", 3, Some(2));
++        totals.flush(&mut out);
++        assert_eq!(out, b"kf-frame paint=2,12,7 filter=2,6,-1\nkf-frame paint=1,3,2\n");
++    }
++}
+diff --git a/vendor/gpui-pre/src/gpui.rs b/vendor/gpui-pre/src/gpui.rs
+index abd966d7..8d4184b6 100644
+--- a/vendor/gpui-pre/src/gpui.rs
++++ b/vendor/gpui-pre/src/gpui.rs
+@@ -23,6 +23,8 @@ extern crate self as gpui;
+ pub mod colors;
+ pub mod prelude;
+ pub mod profiler;
++#[doc(hidden)]
++pub mod frame_trace;
+ 
+ #[macro_use]
+ mod action;
+diff --git a/vendor/gpui-pre/src/view.rs b/vendor/gpui-pre/src/view.rs
+index 733373aa..7ce94826 100644
+--- a/vendor/gpui-pre/src/view.rs
++++ b/vendor/gpui-pre/src/view.rs
+@@ -371,6 +371,7 @@ impl<V: View> Element for ViewElement<V> {
+     ) -> (LayoutId, Self::RequestLayoutState) {
+         if let Some(entity_id) = self.entity_id {
+             // Stateful path: create a reactive boundary.
++            let _view = crate::frame_trace::view(type_name::<V>());
+             #[cfg(feature = "profiler")]
+             let start = window.window_profiler.begin_view();
+             let view = &mut self.view;
+diff --git a/vendor/gpui-pre/src/window.rs b/vendor/gpui-pre/src/window.rs
+index 3568b61b..0fa14917 100644
+--- a/vendor/gpui-pre/src/window.rs
++++ b/vendor/gpui-pre/src/window.rs
+@@ -3904,6 +3904,7 @@ impl Window {
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        let _draw = crate::frame_trace::stage("draw");
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -3992,7 +3993,9 @@ impl Window {
+ 
+         self.layout_engine.as_mut().unwrap().clear();
+         self.text_system().finish_frame();
++        let _finish = crate::frame_trace::stage("finish");
+         self.next_frame.finish(&mut self.rendered_frame);
++        drop(_finish);
+ 
+         self.invalidator.set_phase(DrawPhase::Focus);
+         let previous_focus_path = self.rendered_frame.focus_path();
+@@ -4093,7 +4096,9 @@ impl Window {
+         let _foreground_turn = profiler::journal::foreground_turn();
+         #[cfg(feature = "profiler")]
+         let present_start = Instant::now();
++        let _platform = crate::frame_trace::stage("platform");
+         self.platform_window.draw(&self.rendered_frame.scene);
++        drop(_platform);
+         #[cfg(feature = "profiler")]
+         self.window_profiler.record_present(
+             present_start,
+@@ -4188,8 +4193,11 @@ impl Window {
+         let scale_factor = self.scale_factor();
+         #[cfg(feature = "profiler")]
+         let request_layout_start = Instant::now();
++        let _request = crate::frame_trace::stage("request");
+         let mut root_element = self.root.as_ref().unwrap().clone().into_any_element();
+         let root_layout_id = root_element.request_layout(self, cx);
++        drop(_request);
++        let _prepaint = crate::frame_trace::stage("prepaint");
+         #[cfg(feature = "profiler")]
+         let prepaint_start = Instant::now();
+         self.layout_engine
+@@ -4228,6 +4236,8 @@ impl Window {
+ 
+         self.mouse_hit_test = self.next_frame.hit_test(self.mouse_position);
+ 
++        drop(_prepaint);
++        let _paint = crate::frame_trace::stage("paint");
+         // Now actually paint the elements.
+         #[cfg(feature = "profiler")]
+         let paint_start = Instant::now();
+@@ -4258,6 +4268,7 @@ impl Window {
+                 paint: Instant::now().duration_since(paint_start),
+             });
+ 
++        drop(_paint);
+         // a11y may have been activated/deactivated halfway through the frame
+         let a11y_active_start_of_frame = self.a11y.is_active();
+         self.a11y.sync_active_flag();
