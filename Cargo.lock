@@ -5959,6 +5959,7 @@ dependencies = [
  "dunce",
  "encoding_rs",
  "ide-core",
+ "percent-encoding",
  "rayon",
  "roxmltree 0.21.2",
  "serde",
