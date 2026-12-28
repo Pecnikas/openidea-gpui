@@ -41,16 +41,20 @@ fn notice(rig: &Rig) -> Option<String> {
 
 fn wait_for(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
     let end = std::time::Instant::now() + Duration::from_secs(30);
+    // As fast as the wall clock: an action gives the host two seconds of this clock to take the text.
+    let mut last = std::time::Instant::now();
     while !done(rig) {
+        let now = std::time::Instant::now();
         assert!(
-            std::time::Instant::now() < end,
+            now < end,
             "timed out waiting for {what}: {:?}",
             rig.ws.read_with(&rig.cx, |w, cx| (
                 w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>(),
                 w.active_editor(cx).map(|v| v.read(cx).state.read(cx).text().to_string())
             ))
         );
-        rig.cx.executor().advance_clock(Duration::from_millis(200));
+        rig.cx.executor().advance_clock((now - last).min(Duration::from_millis(50)));
+        last = now;
         rig.cx.run_until_parked();
         std::thread::sleep(Duration::from_millis(5));
     }
