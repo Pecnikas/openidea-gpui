@@ -1831,7 +1831,6 @@ impl Git {
         self.graph_busy = true;
         let epoch = self.graph_epoch;
         let state = self.graph_state.clone();
-        let remotes: Vec<String> = self.remotes.iter().map(|r| r.name.clone()).collect();
         let tail: Vec<_> = self.log[self.graph.len()..]
             .iter()
             .map(|c| {
@@ -1839,7 +1838,7 @@ impl Git {
                     c.id.clone(),
                     c.graph_parents.clone().unwrap_or_else(|| c.parents.clone()),
                     c.graph_dashed.clone(),
-                    graph::colour_branch(&c.containing_branches, &remotes).map(str::to_owned),
+                    c.containing_branches.first().cloned(),
                 )
             })
             .collect();
