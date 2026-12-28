@@ -1591,11 +1591,8 @@ impl Debugger {
             let values = match &stopped_at {
                 Some((path, line)) if view.read(cx).path == *path => {
                     let text = view.read(cx).text(cx);
-                    let shown = if shown {
-                        dbgdata::inline_lines(&text, *line as usize, dbgdata::dollar_names(path), &locals)
-                    } else {
-                        Vec::new()
-                    };
+                    let shown =
+                        if shown { dbgdata::inline_lines(&text, *line as usize, path, &locals) } else { Vec::new() };
                     self.with_inline_watches(shown, cx)
                 }
                 _ => Vec::new(),
