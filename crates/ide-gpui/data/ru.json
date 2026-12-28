@@ -3926,6 +3926,7 @@
   "Saved to": "Сохранено в",
   "The response is saved to {path}": "Ответ сохранён в {path}",
   "Cannot save the response: {error}": "Не удалось сохранить ответ: {error}",
+  "Squash and Merge": "Объединить одним коммитом",
   "Copy Response Body": "Копировать тело ответа",
   "Copy Response Headers": "Копировать заголовки ответа",
   "Copied the response body (truncated)": "Тело ответа скопировано (не полностью)",
