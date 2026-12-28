@@ -309,6 +309,24 @@ fn commit_and_push_does_not_push_a_project_opened_meanwhile(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn refresh_lists_a_file_with_edits_that_are_not_saved_yet(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    panel(&mut rig);
+    let file = dir.join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
+    rig.until("the edit", |cx| view.read_with(cx, |v, _| v.is_dirty()));
+    let at = bounds(&mut rig, "commit-refresh").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    wait(&mut rig, &git, "the file in the list", |g| g.changes.iter().any(|c| c.path.0.ends_with("a.txt")));
+}
+
+#[gpui_kit::test]
 fn cmd_k_shows_the_commit_window_with_the_cursor_in_the_message(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (_git, _dir) = repo(&mut rig);

@@ -426,6 +426,13 @@ impl Git {
         .detach();
     }
 
+    /// Refresh in the Commit window: unsaved edits are saved first, so the files they are in get listed. What is on
+    /// disk is read also when a file cannot be saved.
+    pub fn refresh_changes(&mut self, cx: &mut Context<Self>) {
+        self.refresh_roots(cx);
+        self.after_saving(|this, cx| this.refresh(cx), cx);
+    }
+
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         if self.key.is_none() {
             return;

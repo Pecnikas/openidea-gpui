@@ -2148,7 +2148,7 @@ impl Render for CommitPanel {
                     .px_2()
                     .child(
                         tool("commit-refresh", "refresh", "Refresh", false, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.refresh_roots(cx)))),
+                            .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.refresh_changes(cx)))),
                     )
                     .child(
                         tool("commit-commit", "commit", "Commit\u{2026}", false, cx)
