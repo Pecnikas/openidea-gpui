@@ -98,6 +98,12 @@ impl TurnRepos {
     }
 }
 
+/// The canonical folder that names of changed files in `cwd` start from.
+pub(crate) fn checkout_root(cwd: &Path) -> PathBuf {
+    let base = TurnRepos::of(cwd).ok().flatten().map_or_else(|| cwd.to_path_buf(), |at| at.base);
+    dunce::canonicalize(&base).unwrap_or(base)
+}
+
 fn root_key(root: &Path) -> String {
     root.to_string_lossy().into_owned()
 }
@@ -2017,7 +2023,7 @@ pub(crate) fn turn_text(cwd: &Path, path: &Path, start: &TurnStart, dir: &Path) 
 }
 
 /// `path` relative to the repository at `root`, with `/` separators.
-fn rel_in(root: &Path, path: &Path) -> IdeResult<String> {
+pub(crate) fn rel_in(root: &Path, path: &Path) -> IdeResult<String> {
     let rel = path
         .strip_prefix(root)
         .map(Path::to_path_buf)

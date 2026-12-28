@@ -10,6 +10,7 @@
 mod acp;
 mod async_questions;
 mod attempts;
+mod attribution;
 pub mod automation;
 mod catalogs;
 mod checkpoint_retention;
@@ -428,6 +429,10 @@ struct Shared {
     limits: RwLock<HashMap<String, ProviderLimits>>,
     limits_changed_hook: RwLock<Option<LimitsChangedHook>>,
     history_loads: Arc<HistoryLoads>,
+    /// Bumped as local turns begin and end, to tell whether two overlapped.
+    turn_seq: AtomicU64,
+    /// The files local turns changed, by path.
+    claims: Mutex<HashMap<PathBuf, attribution::Claim>>,
     /// `type: "terminal"` login arguments reported during `initialize`, by provider id.
     terminal_auth_args: RwLock<HashMap<String, Vec<String>>>,
     /// Copilot CLI installs where `--headless` failed and fell back to `--acp`.
@@ -1141,6 +1146,10 @@ struct TaskState {
     steers_requeued: Vec<String>,
     /// Steered messages whose request the agent has not answered yet: that call settles them.
     steers_unconfirmed: HashSet<String>,
+    /// When its last turn began and ended, in the order of all local turns (`Shared::turn_seq`); 0 for none in this
+    /// run, and no end while it runs.
+    turn_start_seq: u64,
+    turn_end_seq: Option<u64>,
     /// The waiting message the user asked to send now when the agent couldn't take it at once.
     steer_sent_now: Option<String>,
     /// When the live session entered idle with no background tasks running, so live changes
@@ -1521,6 +1530,8 @@ impl AgentManager {
             limits_changed_hook: RwLock::new(None),
             terminal_auth_args: RwLock::new(HashMap::new()),
             history_loads: Arc::default(),
+            turn_seq: AtomicU64::new(0),
+            claims: Mutex::default(),
             copilot_acp_fallback: Mutex::new(HashSet::new()),
             idle_release_hook: RwLock::new(None),
             mcp_servers_hook: RwLock::new(None),
@@ -4113,6 +4124,7 @@ impl AgentManager {
         }
         // The list drops the task now; removing a large worktree's folder can take a while.
         self.shared.emit(AgentEvent::Removed { id: id.to_owned() });
+        self.shared.claims.lock().retain(|_, claim| claim.task != id);
     }
 
     fn store_contains(store: &Path, path: &Path) -> bool {
@@ -4157,12 +4169,13 @@ impl AgentManager {
         self.shared
             .turn_flights
             .read(id, async {
-                let (cwd, turn, dir) = self.task(id)?.last_turn();
+                let task = self.task(id)?;
+                let (cwd, turn, dir) = task.last_turn();
                 let Some(turn) = turn else { return Ok(Vec::new()) };
                 read_changes(&self.shared, move || {
                     let changed = match &turn.changed {
                         Some(changed) => changed.clone(),
-                        None => worktree::changed_in_turn(&cwd, &turn)?.1,
+                        None => task.own_changes(&cwd, worktree::changed_in_turn(&cwd, &turn)?.1, false),
                     };
                     worktree::turn_changes(&cwd, &turn, &dir, &changed, None)
                 })
@@ -4276,6 +4289,7 @@ impl AgentManager {
     /// Drops the records of the turns from `turn` on and applies any restamps to `before`.
     fn finish_rewind(s: &mut TaskState, turn: usize, restamped: Vec<(String, worktree::Stamp)>) {
         s.history.turns.truncate(turn);
+        (s.turn_start_seq, s.turn_end_seq) = (0, Some(0));
         s.task.prompt_suggestions.clear();
         if let Some(expired) = &mut s.task.expired_checkpoints {
             expired.turns = expired.turns.min(turn as u32);
@@ -4319,6 +4333,7 @@ impl AgentManager {
             let s = task.state.lock();
             (s.before.clone(), s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)), s.touched.clone())
         };
+        let cwd = at.cwd().to_path_buf();
         let (restamped, restored) = vcs(&self.shared, move || {
             let (changes, rev) = match view {
                 AgentChangesView::Group => (at.grouped_changes(&before)?.uncommitted, worktree::head_commit(at.cwd())?),
@@ -4332,6 +4347,7 @@ impl AgentManager {
             Ok((restamped, restored))
         })
         .await?;
+        self.shared.release_claims(id, &worktree::checkout_root(&cwd), &restored);
         {
             let mut s = task.state.lock();
             if !restamped.is_empty() {
@@ -4354,7 +4370,7 @@ impl AgentManager {
 
     /// Puts the last turn's changed files among `rel_paths` (all with `None`) back as they
     /// were when it started.
-    async fn rollback_turn(&self, task: &Task, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
+    async fn rollback_turn(&self, task: &Arc<Task>, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
         let (cwd, turn, before, saved) = {
             let s = task.state.lock();
             if s.task.expired_checkpoints.is_some()
@@ -4374,16 +4390,20 @@ impl AgentManager {
             )
         };
         let dir = task.turn_dir();
+        let own = task.clone();
         let restamped = vcs(&self.shared, move || {
             let mut changed = match &turn.changed {
                 Some(changed) => changed.clone(),
-                None => worktree::changed_in_turn(&cwd, &turn)?.1,
+                None => own.own_changes(&cwd, worktree::changed_in_turn(&cwd, &turn)?.1, false),
             };
             if let Some(rel_paths) = rel_paths {
                 changed.retain(|rel| rel_paths.contains(rel));
             }
             let planned = worktree::rewind(&cwd, &turn, &dir, &changed)?;
-            worktree::put_back(planned, &before, saved.as_deref())
+            let restamped = worktree::put_back(planned, &before, saved.as_deref())?;
+            let restored: Vec<String> = changed.into_iter().collect();
+            own.shared.release_claims(&own.id, &worktree::checkout_root(&cwd), &restored);
+            Ok(restamped)
         })
         .await?;
         if !restamped.is_empty() {
@@ -4823,6 +4843,8 @@ impl Task {
                 shell_context: Vec::new(),
                 steers_requeued: Vec::new(),
                 steers_unconfirmed: HashSet::new(),
+                turn_start_seq: 0,
+                turn_end_seq: Some(0),
                 steer_sent_now: None,
                 idle_since: None,
             }),
@@ -4885,7 +4907,8 @@ impl Task {
     /// compared with, and what rolling back to its message puts back.
     async fn checkout_before_turn(self: &Arc<Self>, epoch: u64) {
         let (cwd, dir, index, earlier) = {
-            let s = self.state.lock();
+            let mut s = self.state.lock();
+            s.turn_began(&self.shared);
             let index = turn_starts(&s.history.conversation.main.entries).len().saturating_sub(1);
             let earlier: Vec<_> = s.history.turns.iter().take(index).cloned().collect();
             (s.task.cwd.0.clone(), self.turn_dir(), index, earlier)
@@ -4922,8 +4945,13 @@ impl Task {
         let (cwd, turn, dir) = self.last_turn();
         let Some(turn) = turn else { return };
         let start = turn.clone();
+        let task = self.clone();
         let read = vcs(&self.shared, move || {
-            let (in_worktree, all) = worktree::changed_in_turn(&cwd, &start)?;
+            let (mut in_worktree, all) = worktree::changed_in_turn(&cwd, &start)?;
+            let all = task.own_changes(&cwd, all, true);
+            in_worktree.retain(|rel| all.contains(rel));
+            // Over before its summary is counted, so that later turns don't overlap it.
+            task.state.lock().turn_ended(&task.shared);
             let summary = match worktree::turn_changes(&cwd, &start, &dir, &all, Some(MAX_SUMMARY_BYTES)) {
                 Ok(changes) => AgentTurnSummary::of(&changes),
                 Err(e) => {
@@ -5064,6 +5092,7 @@ impl Task {
                     return;
                 }
                 s.autonomous = AutonomousTurn::Running;
+                s.turn_began(&self.shared);
                 s.busy = true;
                 s.task.prompt_suggestions.clear();
                 s.active_scheduled_turn = None;
@@ -5090,6 +5119,7 @@ impl Task {
             self.cancel_pending.store(false, Ordering::Release);
             self.send_now.store(false, Ordering::Release);
             let dirty = self.end_turn(&mut s, Some(now_ms()));
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.active_scheduled_turn = None;
             let next = if stopped || s.task.queue.is_empty() {
@@ -5418,6 +5448,7 @@ impl Task {
             if was_live || s.busy || in_flight {
                 let was_waiting_for_input = s.task.status == AgentStatus::NeedsInput;
                 s.requeue_steering();
+                s.turn_ended(&self.shared);
                 s.busy = false;
                 s.autonomous = AutonomousTurn::Idle;
                 if let Some(unsent) = s.pending_prompt.take()
@@ -5917,6 +5948,7 @@ impl Task {
                         Err(_) => false,
                     };
                 let next = (go_on && !s.task.queue.is_empty()).then(|| s.task.queue.remove(0));
+                s.turn_ended(&self.shared);
                 if next.is_none() {
                     s.busy = false;
                     s.active_scheduled_turn = None;
@@ -6145,6 +6177,7 @@ impl Task {
             let dirty = s.history.conversation.settle(now);
             let approval_mode = config::approval_fingerprint(&s.task.config);
             s.requeue_steering();
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.autonomous = AutonomousTurn::Idle;
             s.active_scheduled_turn = None;
@@ -6527,6 +6560,7 @@ impl Task {
             dirty.push((None, i));
             s.task.background.clear();
             s.requeue_steering();
+            s.turn_ended(&self.shared);
             s.busy = false;
             s.active_scheduled_turn = None;
             s.autonomous = AutonomousTurn::Idle;
