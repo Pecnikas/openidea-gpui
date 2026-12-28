@@ -386,8 +386,7 @@ pub(super) async fn prepare(
     let stdout = ide_core::output_encoding::decode_tool_output(&output.stdout);
     let stderr = ide_core::output_encoding::decode_tool_output(&output.stderr);
     // The first diagnostic is the failure message; take it before `stderr` is emitted.
-    let failure = (!output.status.success())
-        .then(|| stderr.lines().find(|line| !line.trim().is_empty()).unwrap_or("javac failed").trim().to_owned());
+    let failure = (!output.status.success()).then(|| first_diagnostic(&stderr).unwrap_or("javac failed").to_owned());
     if !stdout.trim().is_empty() {
         on_output(OutputChunk::System { text: with_newline(stdout) });
     }
@@ -416,6 +415,11 @@ pub(super) async fn prepare(
     config.command = java.to_string_lossy().into_owned();
     config.args = rewritten;
     Ok(())
+}
+
+/// The JVM first lists the variables it took options from (`JAVA_TOOL_OPTIONS`).
+fn first_diagnostic(stderr: &str) -> Option<&str> {
+    stderr.lines().map(str::trim).find(|line| !line.is_empty() && !line.starts_with("Picked up "))
 }
 
 fn with_newline(mut text: String) -> String {
@@ -555,6 +559,13 @@ mod tests {
             module.libraries,
             [app.join("lib/own.jar"), lib.join("htxs-system.jar"), lib.join("bin"), lib.join("lib/jdom.jar")]
         );
+    }
+
+    #[test]
+    fn the_failure_is_the_first_diagnostic_of_javac() {
+        let stderr = "Picked up JAVA_TOOL_OPTIONS: -Dx=1\nPicked up _JAVA_OPTIONS: -Xmx1g\n\nA.java:1: error: missing\n1 error\n";
+        assert_eq!(first_diagnostic(stderr), Some("A.java:1: error: missing"));
+        assert_eq!(first_diagnostic("Picked up JAVA_TOOL_OPTIONS: -Dx=1\n"), None);
     }
 
     /// A class the file uses gets what an annotation processor generates for it, as with Lombok
