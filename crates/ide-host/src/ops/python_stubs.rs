@@ -1,11 +1,15 @@
 //! `.py` ↔ `.pyi` pairing for the stub gutter markers and Navigate › Stub / Implementation:
 //! which file holds a module's stub (or implementation), and which declarations match.
 
-use ide_core::{OutlineItem, Range, SymbolKind};
+use ide_core::{LanguageId, OutlineItem, Range, SymbolKind};
+use ide_language::Syntax;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
 
 /// A declaration of the document and its counterpart in the other file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -31,9 +35,35 @@ pub struct PythonStubLinks {
     pub candidates: Vec<ide_core::IpcPath>,
 }
 
+/// Stub folders resolved per project root, reused while the pyright settings are unchanged.
+const MAX_CACHED_STUB_PATHS: usize = 64;
+
+/// Modification time and length of `pyrightconfig.json` and `pyproject.toml`, in that order.
+type StubStamp = [Option<(std::time::SystemTime, u64)>; 2];
+
+static STUB_PATHS: LazyLock<Mutex<HashMap<PathBuf, (StubStamp, PathBuf)>>> = LazyLock::new(Default::default);
+
+/// Modification time and length of `pyrightconfig.json` and `pyproject.toml`; `None` when a
+/// file is missing or unreadable, which is normal.
+fn stub_stamp(root: &Path) -> StubStamp {
+    ["pyrightconfig.json", "pyproject.toml"].map(|name| {
+        let meta = std::fs::metadata(root.join(name)).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    })
+}
+
 /// The stub folder basedpyright reads: `stubPath` from `pyrightconfig.json` or the
 /// `[tool.basedpyright]` / `[tool.pyright]` table of `pyproject.toml`, else `typings`.
+/// The answer is reused while `pyrightconfig.json` and `pyproject.toml` are unchanged
+/// (modification time and length); the gutter's per-edit request calls this for every
+/// open Python file.
 pub(crate) fn stub_path(root: &Path) -> PathBuf {
+    let stamp = stub_stamp(root);
+    if let Some((cached_stamp, path)) = STUB_PATHS.lock().unwrap_or_else(|e| e.into_inner()).get(root)
+        && *cached_stamp == stamp
+    {
+        return path.clone();
+    }
     let json = || {
         let text = std::fs::read_to_string(root.join("pyrightconfig.json")).ok()?;
         serde_json::from_str::<serde_json::Value>(&text).ok()?.get("stubPath")?.as_str().map(str::to_owned)
@@ -43,7 +73,13 @@ pub(crate) fn stub_path(root: &Path) -> PathBuf {
         let tool = text.parse::<toml::Table>().ok()?.remove("tool")?;
         ["basedpyright", "pyright"].iter().find_map(|t| tool.get(t)?.get("stubPath")?.as_str().map(str::to_owned))
     };
-    root.join(json().or_else(toml).unwrap_or_else(|| "typings".to_owned()))
+    let path = root.join(json().or_else(toml).unwrap_or_else(|| "typings".to_owned()));
+    let mut cache = STUB_PATHS.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= MAX_CACHED_STUB_PATHS && !cache.contains_key(root) {
+        cache.clear();
+    }
+    cache.insert(root.to_path_buf(), (stamp, path.clone()));
+    path
 }
 
 /// The `site-packages` folders of a virtualenv (`lib/python3.x/site-packages`, `Lib/site-packages`).
@@ -171,6 +207,41 @@ fn walk(items: &[OutlineItem], prefix: &str, f: &mut impl FnMut(String, &Outline
     }
 }
 
+/// Counterpart outlines kept for the stub gutter: the open document's tree is cached in
+/// `SyntaxCache`, the counterpart's text is parsed once per language, path and content.
+const MAX_CACHED_OUTLINES: usize = 32;
+
+type OutlineKey = (LanguageId, PathBuf, usize, u64);
+
+static OUTLINES: LazyLock<Mutex<HashMap<OutlineKey, Vec<OutlineItem>>>> = LazyLock::new(Default::default);
+
+/// Language, path, length and hash of `text`: what a cached counterpart outline is valid for.
+fn outline_key(language: &LanguageId, path: &Path, text: &str) -> OutlineKey {
+    let mut hasher = DefaultHasher::new();
+    path.hash(&mut hasher);
+    text.hash(&mut hasher);
+    (language.clone(), path.to_path_buf(), text.len(), hasher.finish())
+}
+
+/// `parse` once per key; the outline is reused while the path and text are unchanged.
+fn cached_outline(key: OutlineKey, parse: impl FnOnce() -> Vec<OutlineItem>) -> Vec<OutlineItem> {
+    if let Some(items) = OUTLINES.lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
+        return items.clone();
+    }
+    let items = parse();
+    let mut cache = OUTLINES.lock().unwrap_or_else(|e| e.into_inner());
+    if cache.len() >= MAX_CACHED_OUTLINES && !cache.contains_key(&key) {
+        cache.clear();
+    }
+    cache.insert(key, items.clone());
+    items
+}
+
+/// The outline of a counterpart file, parsed once per language, path and text.
+pub(crate) fn outline_cached(syntax: &Syntax, language: &LanguageId, path: &Path, text: &str) -> Vec<OutlineItem> {
+    cached_outline(outline_key(language, path, text), || syntax.outline(language, text))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -232,6 +303,26 @@ mod tests {
     }
 
     #[test]
+    fn stub_path_is_reused_until_the_pyright_settings_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let pyproject = root.join("pyproject.toml");
+        let pyright = root.join("pyrightconfig.json");
+        std::fs::write(&pyproject, "[tool.basedpyright]\nstubPath = \"stubs\"\n").unwrap();
+        assert_eq!(stub_path(root), root.join("stubs"));
+        assert_eq!(stub_path(root), root.join("stubs"), "unchanged files reuse the cached path");
+        // Different lengths change the stamp even when the timestamp is too coarse to notice.
+        std::fs::write(&pyproject, "[tool.basedpyright]\nstubPath = \"stubs-v2\"\n").unwrap();
+        assert_eq!(stub_path(root), root.join("stubs-v2"));
+        std::fs::write(&pyright, r#"{"stubPath": "types"}"#).unwrap();
+        assert_eq!(stub_path(root), root.join("types"));
+        std::fs::write(&pyright, r#"{"stubPath": "types-v2"}"#).unwrap();
+        assert_eq!(stub_path(root), root.join("types-v2"));
+        std::fs::remove_file(&pyright).unwrap();
+        assert_eq!(stub_path(root), root.join("stubs-v2"));
+    }
+
+    #[test]
     fn declarations_match_by_qualified_name() {
         let py = "def f(a):\n    def inner(): pass\n    return a\n\nclass C:\n    def __init__(self): pass\n    def m(self): pass\n    def extra(self): pass\n\ndef g(): pass\nX = 1\n";
         let pyi = "from typing import overload\n@overload\ndef f(a: int) -> int: ...\n@overload\ndef f(a: str) -> str: ...\nclass C:\n    def __init__(self) -> None: ...\n    def m(self) -> None: ...\ndef inner() -> None: ...\nX: int\n";
@@ -239,6 +330,50 @@ mod tests {
         let names: Vec<(&str, u32, u32)> =
             links.iter().map(|l| (l.name.as_str(), l.range.start.line, l.target.start.line)).collect();
         assert_eq!(names, [("f", 0, 2), ("C", 4, 5), ("C.__init__", 5, 6), ("C.m", 6, 7)]);
+    }
+
+    #[test]
+    fn counterpart_outlines_are_cached_by_path_and_content() {
+        let lang = LanguageId::new("python");
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.pyi");
+        let pyi = "def f(a: int) -> int: ...\n";
+        let parses = std::cell::Cell::new(0);
+        let cached = |path: &Path, text: &str| {
+            cached_outline(outline_key(&lang, path, text), || {
+                parses.set(parses.get() + 1);
+                outline(text)
+            })
+        };
+        let first = cached(&path, pyi);
+        assert_eq!(first, outline(pyi));
+        assert_eq!(parses.get(), 1);
+        assert_eq!(cached(&path, pyi), first);
+        assert_eq!(parses.get(), 1, "the same path and text reuse the outline");
+        assert_eq!(cached_outline(outline_key(&lang, &path, pyi), Vec::new), first);
+
+        let sibling = dir.path().join("n.pyi");
+        assert_eq!(cached(&sibling, pyi), first);
+        assert_eq!(parses.get(), 2, "another path is another entry");
+        let changed = "def f(a: str) -> str: ...\n";
+        assert_ne!(cached(&path, changed), first);
+        assert_eq!(parses.get(), 3, "changed text parses again");
+
+        // `outline_cached` parses through the same cache.
+        let syntax = Syntax::new();
+        assert_eq!(outline_cached(&syntax, &lang, &path, changed), outline(changed));
+        assert_eq!(
+            cached_outline(outline_key(&lang, &path, changed), Vec::new),
+            outline(changed),
+            "outline_cached stored the key cached_outline looks up"
+        );
+
+        // The cache is bounded: past the limit it is cleared rather than grown.
+        for i in 0..=MAX_CACHED_OUTLINES {
+            cached(&dir.path().join(format!("{i}.pyi")), "def g() -> None: ...\n");
+        }
+        let entries = OUTLINES.lock().unwrap_or_else(|e| e.into_inner()).len();
+        assert!(entries <= MAX_CACHED_OUTLINES, "{entries} cached outlines");
     }
 
     #[test]
