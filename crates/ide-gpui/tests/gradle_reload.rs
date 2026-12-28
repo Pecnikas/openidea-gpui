@@ -49,14 +49,14 @@ fn a_change_outside_the_editor_reloads_a_loaded_build(cx: &mut TestAppContext) {
     let (script, hold) = (rig.project().join("build.gradle"), rig.project().join("hold"));
     reload(&mut rig, &panel);
     std::fs::write(&hold, "").unwrap();
-    std::fs::write(&script, "// pulled\n").unwrap();
+    std::fs::write(&script, "ext.pulled = 1\n").unwrap();
     rig.until("the automatic reload", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));
         panel.read_with(cx, |p, _| p.is_syncing())
     });
 
     // One that comes while the reload runs is loaded after it.
-    std::fs::write(&script, "// and once more\n").unwrap();
+    std::fs::write(&script, "ext.pulled = 2\n").unwrap();
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(100));
         rig.cx.executor().advance_clock(Duration::from_millis(200));
@@ -78,7 +78,7 @@ fn an_edit_saved_in_the_editor_only_offers_the_reload(cx: &mut TestAppContext) {
     let editor = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
     let state = editor.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
-    rig.cx.simulate_input("// typed ");
+    rig.cx.simulate_input("ext.typed = 1");
     editor.update(&mut rig.cx, |v, cx| v.save(cx));
     rig.until("the stale model", |cx| {
         cx.executor().advance_clock(Duration::from_millis(200));
