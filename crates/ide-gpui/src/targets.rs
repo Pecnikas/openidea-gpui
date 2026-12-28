@@ -2119,7 +2119,62 @@ pub fn with_cargo_options(mut config: RunConfig, features: &[String], profile: &
     config
 }
 
-/// [`with_cargo_options`] with the project's Rust settings, for a configuration the IDE made.
+/// `config` with the test options after `--` of the Cargo `template` (`--nocapture`), when both run tests the same
+/// way: what a test run says itself stays, its template's test names are left out.
+fn with_test_template(mut config: RunConfig, template: &RunConfig) -> RunConfig {
+    let command = |c: &RunConfig| {
+        let at = usize::from(c.args.first().is_some_and(|a| a.starts_with('+')));
+        match c.args.get(at).map(String::as_str) {
+            Some("test" | "t") => Some("test"),
+            Some("nextest") => Some("nextest"),
+            _ => None,
+        }
+    };
+    if command(&config).is_none() || command(&config) != command(template) {
+        return config;
+    }
+    let split = |c: &RunConfig| c.args.iter().position(|a| a == "--");
+    let options = |args: &[String]| {
+        const VALUES: [&str; 7] =
+            ["--test-threads", "--skip", "--color", "--format", "--logfile", "--shuffle-seed", "-Z"];
+        let mut out: Vec<Vec<String>> = Vec::new();
+        let mut rest = args.iter().peekable();
+        while let Some(a) = rest.next() {
+            if !a.starts_with('-') || a == "--exact" {
+                continue;
+            }
+            match VALUES.contains(&a.as_str()) {
+                true => out.extend(rest.next_if(|v| !v.starts_with('-')).map(|v| vec![a.clone(), v.clone()])),
+                false => out.push(vec![a.clone()]),
+            }
+        }
+        out
+    };
+    // Each value of `--skip` counts, any other option once.
+    let key = |option: &[String]| {
+        let name = option[0].split('=').next().unwrap_or_default();
+        if name == "--skip" { option.join("=") } else { name.to_owned() }
+    };
+    let Some(from) = split(template) else { return config };
+    let own = split(&config).map_or(&[][..], |at| &config.args[at + 1..]);
+    let mut seen: Vec<String> = options(own).iter().map(|o| key(o)).collect();
+    let mut added = Vec::new();
+    for option in options(&template.args[from + 1..]) {
+        let key = key(&option);
+        if !seen.contains(&key) {
+            seen.push(key);
+            added.extend(option);
+        }
+    }
+    if !added.is_empty() && split(&config).is_none() {
+        config.args.push("--".into());
+    }
+    config.args.extend(added);
+    config
+}
+
+/// [`with_cargo_options`] with the project's Rust settings, and the test options of its Cargo template, for a
+/// configuration the IDE made.
 pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
     if !takes_cargo_options(&config) {
         return config;
@@ -2127,7 +2182,20 @@ pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, wind
     let rust = crate::backend::effective_settings(host, window).languages.rust;
     let root = host.project_root(window).ok();
     let defaults = root.as_deref().map(default_packages).unwrap_or_default();
-    with_cargo_options(config, &rust.features, &rust.profile, &defaults)
+    let config = with_cargo_options(config, &rust.features, &rust.profile, &defaults);
+    match root {
+        Some(root) => with_saved_test_template(config, &root),
+        None => config,
+    }
+}
+
+/// [`with_test_template`] with the Cargo template of the project at `root`.
+fn with_saved_test_template(config: RunConfig, root: &Path) -> RunConfig {
+    let templates = ide_run::load_templates(root).unwrap_or_default();
+    match templates.iter().find(|t| t.kind == "cargo") {
+        Some(template) => with_test_template(config, template),
+        None => config,
+    }
 }
 
 /// Whether the package spec `spec` of `-p` / `--exclude` (`name`, `name@version`, a glob of names) names `package`.
@@ -3188,6 +3256,38 @@ criterion_main!(benches);
         let mut own = cargo(&["run"]);
         own.id = "cargo:run:mine".into();
         assert!(!takes_cargo_options(&own));
+    }
+
+    #[test]
+    fn the_test_options_of_the_cargo_template_reach_the_ide_s_own_test_runs() {
+        let cargo = |id: &str, args: &[&str]| -> RunConfig {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "t", "kind": "cargo", "command": "cargo", "args": args, "cwd": null, "env": {},
+                "detected": false, "isTest": true, "debugAdapter": null,
+            }))
+            .unwrap()
+        };
+        let with = |args: &[&str], template: &[&str]| {
+            with_test_template(cargo("gutter:src/lib.rs:t", args), &cargo("template:cargo", template)).args
+        };
+        let template = ["test", "--", "--nocapture", "--test-threads", "1", "--skip", "slow", "--exact", "name"];
+        assert_eq!(
+            with(&["test", "--", "a::b", "--exact"], &template),
+            ["test", "--", "a::b", "--exact", "--nocapture", "--test-threads", "1", "--skip", "slow"]
+        );
+        assert_eq!(with(&["test"], &["test", "--", "--nocapture"]), ["test", "--", "--nocapture"]);
+        assert_eq!(
+            with(&["+beta", "test", "--", "--test-threads=4", "--skip", "x"], &template),
+            ["+beta", "test", "--", "--test-threads=4", "--skip", "x", "--nocapture", "--skip", "slow"]
+        );
+        assert_eq!(with(&["run"], &template), ["run"]);
+        assert_eq!(with(&["test"], &["run", "--", "--port", "1"]), ["test"], "a program's arguments are no test's");
+        assert_eq!(with(&["nextest", "run"], &template), ["nextest", "run"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        ide_run::save_templates(dir.path(), &[cargo("template:cargo", &["test", "--", "--nocapture"])]).unwrap();
+        let run = with_saved_test_template(cargo("gutter:src/lib.rs:t", &["test"]), dir.path());
+        assert_eq!(run.args, ["test", "--", "--nocapture"]);
     }
 
     #[test]
