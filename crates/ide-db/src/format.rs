@@ -541,7 +541,7 @@ impl<'a> Layout<'a> {
                     Some(parent)
                 } else if query && !word.is_empty() && frame.count > 0 {
                     if clause {
-                        Some(indent).filter(|_| !self.at_line_start())
+                        (!self.at_line_start()).then_some(indent)
                     } else if word == "ON" && frame.clause == "VALUES" {
                         Some(indent)
                     } else if joins {
