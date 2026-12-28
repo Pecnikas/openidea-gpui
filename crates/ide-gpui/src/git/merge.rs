@@ -2,8 +2,11 @@
 //! (your version, the editable result, their version) as `MergeEditor.tsx`. Applying writes the result and
 //! marks the file resolved.
 
+use super::mergesync::Scrolls;
 use super::{Git, RepoState};
+use crate::actions::{Out, Sel};
 use crate::decor::BraceMarks;
+use crate::difftab::{NextChange, PreviousChange};
 use crate::indent::Indent;
 use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -22,6 +25,8 @@ use ide_vcs::{ChangeKind, ConflictSide, MergeVersions};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+
+actions!(merge, [ApplyMerge]);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Block {
@@ -119,12 +124,25 @@ pub fn resolve_all(text: &str, how: How) -> String {
     out + &text[at..]
 }
 
+/// What to put where in `from` to make it `to`: all between the text they start and end with.
+fn difference<'a>(from: &str, to: &'a str) -> (Range<usize>, &'a str) {
+    let same = |pairs: &mut dyn Iterator<Item = (char, char)>| -> usize {
+        pairs.take_while(|(a, b)| a == b).map(|(a, _)| a.len_utf8()).sum()
+    };
+    let start = same(&mut from.chars().zip(to.chars()));
+    let end = same(&mut from[start..].chars().rev().zip(to[start..].chars().rev()));
+    (start..from.len() - end, &to[start..to.len() - end])
+}
+
 struct Loaded {
     path: PathBuf,
     versions: MergeVersions,
     yours: Entity<EditorState>,
     result: Entity<EditorState>,
     theirs: Entity<EditorState>,
+    scrolls: Scrolls,
+    /// Whether the text holds a conflict of changes to different words; `None` until looked at after an edit.
+    simple: Option<bool>,
     start: String,
     tint: RangeDecorationCollection,
     tinted: Vec<Range<usize>>,
@@ -221,6 +239,15 @@ impl ConflictsDialog {
     /// The ranges of the result that hold a conflict, tinted the way the web marks a conflict block.
     pub fn tinted(&self) -> &[Range<usize>] {
         self.loaded.as_ref().map_or(&[], |l| &l.tinted)
+    }
+
+    /// The first line on screen of your version, the result and their version.
+    pub fn top_lines(&self, cx: &App) -> [usize; 3] {
+        let line = |s: &Entity<EditorState>| {
+            let s = s.read(cx);
+            crate::difftab::panes::line_at(s, s.target_scroll_y_f64()).0
+        };
+        self.loaded.as_ref().map(|l| [&l.yours, &l.result, &l.theirs].map(line)).unwrap_or_default()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -341,6 +368,8 @@ impl ConflictsDialog {
                         let edits = cx.subscribe(&result, |this, _, _: &InputEditsEvent, cx| {
                             if let Some(l) = &mut this.loaded {
                                 l.braces[1].reset();
+                                l.scrolls.edited();
+                                l.simple = None;
                             }
                             cx.notify();
                         });
@@ -350,6 +379,8 @@ impl ConflictsDialog {
                             cx.observe(panes[i], move |this, state, cx| {
                                 if let Some(l) = &mut this.loaded {
                                     l.braces[i].follow(&state, cx);
+                                    let panes = [l.yours.clone(), l.result.clone(), l.theirs.clone()];
+                                    l.scrolls.follow(i, &panes, cx);
                                 }
                             })
                         });
@@ -359,6 +390,8 @@ impl ConflictsDialog {
                             yours,
                             result,
                             theirs,
+                            scrolls: Scrolls::default(),
+                            simple: None,
                             start,
                             tint,
                             tinted: Vec::new(),
@@ -415,7 +448,6 @@ impl ConflictsDialog {
     /// Resolves one block (`Some`) or every block of the result the way `how` says.
     pub fn resolve(&mut self, block: Option<usize>, how: How, window: &mut Window, cx: &mut Context<Self>) {
         self.notice = None;
-        let Some(loaded) = &self.loaded else { return };
         let text = self.text(cx);
         let next = match block {
             Some(i) => match parse(&text).get(i) {
@@ -424,7 +456,53 @@ impl ConflictsDialog {
             },
             None => resolve_all(&text, how),
         };
-        loaded.result.update(cx, |r, cx| r.set_value(next, window, cx));
+        self.replace(&next, window, cx);
+    }
+
+    /// Makes the result `next` with one edit of what differs, which Undo takes back.
+    fn replace(&mut self, next: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(result) = self.result().cloned() else { return };
+        let text = self.text(cx);
+        if text != next {
+            let (range, insert) = difference(&text, next);
+            let caret = Sel { anchor: range.start, head: range.start };
+            let out = Out { edits: vec![(range, insert.to_owned())], sels: vec![caret] };
+            result.update(cx, |r, cx| crate::actions::apply(r, out, window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Resolve Simple Conflicts: those whose sides changed different words get both changes.
+    pub fn resolve_simple(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
+        if let Some(next) = super::mergewords::resolve(&self.text(cx)) {
+            self.replace(&next, window, cx);
+        }
+    }
+
+    /// The result as Git left it, with every conflict it had.
+    pub fn revert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.notice = None;
+        if let Some(merged) = self.loaded.as_ref().and_then(|l| l.versions.merged.clone()) {
+            self.replace(&merged, window, cx);
+        }
+    }
+
+    /// Goes to the next or the previous conflict from the caret of the result, round the ends.
+    pub fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(result) = self.result().cloned() else { return };
+        let blocks = parse(&self.text(cx));
+        let at = result.read(cx).selected_range().start;
+        let found = match forward {
+            true => blocks.iter().find(|b| b.from > at).or(blocks.first()),
+            false => blocks.iter().rev().find(|b| b.from < at).or(blocks.last()),
+        };
+        let Some(from) = found.map(|b| b.from) else { return };
+        result.update(cx, |r, cx| {
+            r.set_selected_range(from..from, cx);
+            crate::editor::reveal_caret(r, cx);
+            r.focus(window, cx);
+        });
         cx.notify();
     }
 
@@ -437,8 +515,8 @@ impl ConflictsDialog {
         self.resolve_imports = on;
         crate::session::ui_store(&self.git.read(cx).backend().dirs.data, RESOLVE_IMPORTS, &on);
         let next = on.then(|| super::javaimports::resolve(&self.text(cx))).flatten();
-        if let (Some(next), Some(l)) = (next, self.loaded.as_ref().filter(|l| l.java)) {
-            l.result.update(cx, |r, cx| r.set_value(next, window, cx));
+        if let (Some(next), true) = (next, self.loaded.as_ref().is_some_and(|l| l.java)) {
+            self.replace(&next, window, cx);
         }
         cx.notify();
     }
@@ -538,6 +616,94 @@ impl ConflictsDialog {
         }
     }
 
+    /// What acts on every conflict of the result.
+    fn toolbar(
+        &self,
+        conflicts: usize,
+        simple: bool,
+        changed: bool,
+        p: &theme::Palette,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        type Run = fn(&mut ConflictsDialog, &mut Window, &mut Context<ConflictsDialog>);
+        let tagged = |id: &'static str, button: Button, enabled: bool, run: Run, cx: &mut Context<Self>| {
+            div().debug_selector(move || id.to_owned()).child(
+                button
+                    .ghost()
+                    .small()
+                    .disabled(!enabled)
+                    .on_click(cx.listener(move |this, _, window, cx| run(this, window, cx))),
+            )
+        };
+        let text = crate::locale::text;
+        let icon = |id: &'static str, name, tip: &str, enabled: bool, run: Run, cx: &mut Context<Self>| {
+            crate::find::icon_button(id, name, text(tip).to_string(), false, cx)
+                .debug_selector(move || id.to_owned())
+                .when(!enabled, |el| el.opacity(0.4))
+                .when(enabled, |el| el.on_click(cx.listener(move |this, _, window, cx| run(this, window, cx))))
+        };
+        let label = |id: &'static str, name: &'static str| Button::new(id).label(text(name));
+        let any = conflicts > 0;
+        div()
+            .flex_none()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(p.border)
+            .child(icon(
+                "merge-previous",
+                "arrow-up",
+                "Previous Conflict",
+                any,
+                |this, window, cx| this.step(false, window, cx),
+                cx,
+            ))
+            .child(icon(
+                "merge-next",
+                "arrow-down",
+                "Next Conflict",
+                any,
+                |this, window, cx| this.step(true, window, cx),
+                cx,
+            ))
+            .child(div().pl_2().text_color(p.fg_muted).child(text("All conflicts:")))
+            .child(tagged(
+                "merge-all-yours",
+                label("merge-all-yours", "Yours"),
+                any,
+                |this, window, cx| this.resolve(None, How::Ours, window, cx),
+                cx,
+            ))
+            .child(tagged(
+                "merge-all-theirs",
+                label("merge-all-theirs", "Theirs"),
+                any,
+                |this, window, cx| this.resolve(None, How::Theirs, window, cx),
+                cx,
+            ))
+            .child(tagged(
+                "merge-all-both",
+                label("merge-all-both", "Both"),
+                any,
+                |this, window, cx| this.resolve(None, How::Both, window, cx),
+                cx,
+            ))
+            .child(tagged(
+                "merge-simple",
+                label("merge-simple", "Resolve Simple Conflicts")
+                    .tooltip(text("Takes both changes where the sides changed different words")),
+                simple,
+                Self::resolve_simple,
+                cx,
+            ))
+            .child(icon("merge-revert", "revert", "Restore All Conflicts", changed, Self::revert, cx))
+    }
+
     fn pane(&self, id: &'static str, title: String, state: &Entity<EditorState>, readonly: bool, cx: &App) -> Div {
         let p = *theme::palette(cx);
         div()
@@ -610,6 +776,10 @@ impl Render for ConflictsDialog {
         };
         let text = self.text(cx);
         let blocks = parse(&text);
+        let simple = self
+            .loaded
+            .as_mut()
+            .is_some_and(|l| *l.simple.get_or_insert_with(|| super::mergewords::resolve(&text).is_some()));
         let ranges: Vec<_> = blocks.iter().map(|b| b.from..b.to).collect();
         if let Some(l) = self.loaded.as_mut().filter(|l| l.tinted != ranges) {
             let color = p.vcs_conflict.opacity(0.2);
@@ -658,12 +828,14 @@ impl Render for ConflictsDialog {
                             .into_any_element()
                     })
                     .collect();
+                let changed = l.versions.merged.as_ref().is_some_and(|m| *m != text);
                 div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
                     .flex()
                     .flex_col()
+                    .child(self.toolbar(blocks.len(), simple, changed, &p, cx))
                     .child(
                         div()
                             .flex_none()
@@ -741,7 +913,15 @@ impl Render for ConflictsDialog {
             .justify_center()
             .bg(p.scrim)
             .track_focus(&self.focus)
+            .key_context("MergeEditor")
             .occlude()
+            .on_action(cx.listener(|this, _: &NextChange, window, cx| this.step(true, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousChange, window, cx| this.step(false, window, cx)))
+            .on_action(cx.listener(|this, _: &ApplyMerge, _, cx| {
+                if this.git.read(cx).busy.is_none() {
+                    this.apply(cx);
+                }
+            }))
             .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.format(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
                 "escape" => this.close(cx),
@@ -843,7 +1023,7 @@ impl Render for ConflictsDialog {
 
 #[cfg(test)]
 mod tests {
-    use super::{How, language_of, parse, resolve_all, resolve_block};
+    use super::{How, difference, language_of, parse, resolve_all, resolve_block};
 
     const TEXT: &str = "top\n<<<<<<< ours\nmine\n||||||| base\norig\n=======\ntheirs\n>>>>>>> other\nmiddle\n<<<<<<< ours\na\n=======\nb\n>>>>>>> other\nend\n";
 
@@ -856,6 +1036,13 @@ mod tests {
             ("mine\n", Some("orig\n"), "theirs\n")
         );
         assert_eq!(blocks[1].base, None);
+    }
+
+    #[test]
+    fn a_change_of_the_result_covers_only_what_differs() {
+        assert_eq!(difference("a\nй\nc\n", "a\nи\nc\n"), (2..4, "и"));
+        assert_eq!(difference("aa", "a"), (1..2, ""));
+        assert_eq!(difference("", "x"), (0..0, "x"));
     }
 
     #[test]

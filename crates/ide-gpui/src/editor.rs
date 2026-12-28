@@ -157,7 +157,7 @@ struct Refactor {
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
-fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
+pub(crate) fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
     let at = state.text().offset_to_position(state.selected_range().start);
     let row = state
         .display_map()
