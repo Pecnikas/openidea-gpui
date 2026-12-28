@@ -4,7 +4,8 @@
 use super::python::{File, Modules, Span, is_name, join_module, normalized};
 use super::source::is_word;
 use super::{Endpoint, found};
-use std::collections::{HashMap, HashSet};
+use ide_language::django::{UrlArgument, UrlArguments};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 const PATTERNS: &str = "urlpatterns";
 
@@ -22,6 +23,49 @@ pub(super) fn named_paths(file: &File) -> Vec<Span> {
     paths.filter(|r| is_name(&src.code[r.clone()], true)).collect()
 }
 
+/// A URL pattern by the name `reverse()` and `{% url %}` know it by, its namespaces included (`shop:item`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct UrlName {
+    pub name: String,
+    pub path: std::path::PathBuf,
+    /// Where the name is, inside its quotes.
+    pub line: u32,
+    pub col: u32,
+    /// The path it stands for, with `{parameters}`; `None` when it is not known.
+    pub url: Option<String>,
+    pub arguments: Option<UrlArguments>,
+}
+
+/// The URL names of a project, and where the scan could not read them all.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct UrlNames {
+    pub names: Vec<UrlName>,
+    /// Namespaces (`shop`, `shop:api`) with names that are not known here; `""` is outside any.
+    pub open: std::collections::BTreeSet<String>,
+}
+
+/// What the `include()`s that lead to a list of patterns put before it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct Base {
+    /// `None` when an include gives its path only at run time.
+    url: Option<String>,
+    /// The arguments those take, when they are known.
+    arguments: Option<UrlArguments>,
+    /// The namespaces its names go by: the instance's and the application's, either of which works.
+    spaces: Vec<String>,
+}
+
+impl Base {
+    fn root(app: Option<String>) -> Self {
+        let spaces = vec![app.unwrap_or_default()];
+        Base { url: Some(String::new()), arguments: Some(UrlArguments::default()), spaces }
+    }
+
+    fn full(&self, name: &str) -> Vec<String> {
+        self.spaces.iter().map(|s| if s.is_empty() { name.to_owned() } else { format!("{s}:{name}") }).collect()
+    }
+}
+
 /// The lists of patterns being read (file and name), each with the offset of the assignment it is at.
 type Reading = HashMap<(usize, String), usize>;
 
@@ -31,23 +75,36 @@ struct Reader<'m, 'f, 'a> {
     /// URLconfs another one takes its patterns from.
     included: HashSet<usize>,
     /// The same list under the same prefix gives the same routes.
-    read: HashSet<(usize, String, usize, Option<String>)>,
+    read: HashSet<(usize, String, usize, Base)>,
+    names: UrlNames,
     /// Files with an `include()`, and whether one of them names its module only at run time.
     including: HashSet<usize>,
     computed: bool,
 }
 
 pub(super) fn endpoints(modules: &Modules) -> Vec<Endpoint> {
+    read(modules).0
+}
+
+pub(super) fn url_names(modules: &Modules) -> UrlNames {
+    let mut names = read(modules).1;
+    let mut seen = HashSet::new();
+    names.names.retain(|n| seen.insert(n.clone()));
+    names
+}
+
+fn read(modules: &Modules) -> (Vec<Endpoint>, UrlNames) {
     let files = modules.files;
     let urlconfs: Vec<usize> = (0..files.len()).filter(|&i| files[i].src.code.contains(PATTERNS)).collect();
     if urlconfs.is_empty() {
-        return Vec::new();
+        return Default::default();
     }
     let mut reader = Reader {
         modules,
         routes: Vec::new(),
         included: HashSet::new(),
         read: HashSet::new(),
+        names: UrlNames::default(),
         including: HashSet::new(),
         computed: false,
     };
@@ -57,13 +114,21 @@ pub(super) fn endpoints(modules: &Modules) -> Vec<Endpoint> {
         for scope in std::iter::once(&file.constants).chain(file.classes.values()) {
             let module = scope.get("ROOT_URLCONF").and_then(|span| modules.string(i, span.clone()));
             let Some((module, root)) = module.and_then(|m| modules.file_of(&m, i).map(|root| (m, root))) else {
+                if scope.contains_key("ROOT_URLCONF") {
+                    reader.names.open.insert(String::new());
+                }
                 continue;
             };
             settled.extend(files[root].module.strip_suffix(&module).map(str::to_owned));
-            reader.foreign(root, PATTERNS, Some(String::new()), &Reading::new());
+            reader.foreign(root, PATTERNS, Base::root(None), &Reading::new());
         }
     }
     let mut out = std::mem::take(&mut reader.routes);
+    let mut names = std::mem::take(&mut reader.names);
+    if settled.is_empty() {
+        // The URLconf the project starts from is not known.
+        names.open.insert(String::new());
+    }
     // An include the scan can't follow (in a comprehension) still names its module.
     for &i in &urlconfs {
         let texts = files[i].src.literal_texts().filter(|s| is_name(s, true) && s.contains('.')).map(str::to_owned);
@@ -78,20 +143,22 @@ pub(super) fn endpoints(modules: &Modules) -> Vec<Endpoint> {
     for i in urlconfs {
         if !settled.iter().any(|folder| files[i].module.starts_with(folder)) {
             reader.read.clear();
-            reader.named(i, PATTERNS, Some(String::new()), &Reading::new(), usize::MAX);
-            others.push((i, std::mem::take(&mut reader.routes)));
+            reader.named(i, PATTERNS, Base::root(reader.app(i)), &Reading::new(), usize::MAX);
+            others.push((i, std::mem::take(&mut reader.routes), std::mem::take(&mut reader.names)));
         }
     }
-    for (i, routes) in others {
+    for (i, routes, own) in others {
         // A module named only at run time could be any URLconf without includes of its own.
         if !reader.included.contains(&i) && (!reader.computed || reader.including.contains(&i)) {
             out.extend(routes);
+            names.names.extend(own.names);
+            names.open.extend(own.open);
         }
     }
     // Two settings modules may lead to the same route.
     let mut seen = HashSet::new();
-    out.retain(|e| seen.insert((e.path.clone(), e.line, e.col, e.url.clone())));
-    out
+    out.retain(|e| seen.insert((e.path.clone(), e.line, e.col, e.url.clone(), e.method.clone())));
+    (out, names)
 }
 
 impl Reader<'_, '_, '_> {
@@ -104,6 +171,28 @@ impl Reader<'_, '_, '_> {
                 bound.unwrap_or_else(|| dotted.to_owned())
             }
         }
+    }
+
+    /// The `app_name` of a URLconf.
+    fn app(&self, file: usize) -> Option<String> {
+        let span = self.modules.files[file].constants.get("app_name")?;
+        self.modules.string(file, span.clone())
+    }
+
+    /// The URLs of a router of Django REST Framework, when `text` is `router.urls`.
+    fn router(&mut self, file: usize, text: &str, base: &Base) -> bool {
+        let name = text.strip_suffix(".urls").filter(|n| is_name(n, true));
+        let found = name.and_then(|name| super::drf::routes(self.modules, file, name, base.url.as_deref()));
+        let Some(found) = found else { return false };
+        self.routes.extend(found);
+        // The names of its URLs are not read.
+        self.unread(base);
+        true
+    }
+
+    /// Names may lie under `base` that the scan does not see.
+    fn unread(&mut self, base: &Base) {
+        self.names.open.extend(base.spaces.iter().cloned());
     }
 
     /// The text of an expression; that of a regular expression keeps its escapes.
@@ -120,8 +209,8 @@ impl Reader<'_, '_, '_> {
     }
 
     /// The patterns a name of `file` holds, as of the offset `end`.
-    fn named(&mut self, file: usize, name: &str, prefix: Option<String>, reading: &Reading, end: usize) {
-        if !self.read.insert((file, name.to_owned(), end, prefix.clone())) {
+    fn named(&mut self, file: usize, name: &str, base: Base, reading: &Reading, end: usize) {
+        if !self.read.insert((file, name.to_owned(), end, base.clone())) {
             return;
         }
         let f = &self.modules.files[file];
@@ -133,74 +222,91 @@ impl Reader<'_, '_, '_> {
         let changes: Vec<Change> = changes(f, name).into_iter().filter(|c| c.offset < end).collect();
         // One inside an `if` may not run, so what was there before counts too.
         let last = changes.iter().rposition(|c| c.kind == "=" && !c.nested);
-        if last.is_none() {
-            self.imported(file, name, prefix.clone(), &at(0));
+        if last.is_none() && !self.imported(file, name, base.clone(), &at(0)) && changes.is_empty() {
+            self.unread(&base);
         }
         for change in &changes[last.unwrap_or(0)..] {
             let next = at(change.offset);
             if change.kind.ends_with('=') {
-                self.list(file, change.at..f.src.statement_end(change.at), prefix.clone(), &next);
+                self.list(file, change.at..f.src.statement_end(change.at), base.clone(), &next);
             } else if let Some(arg) = f.call(change.at).positional(usize::from(change.kind == "insert")) {
                 if change.kind == "extend" {
-                    self.list(file, arg, prefix.clone(), &next);
+                    self.list(file, arg, base.clone(), &next);
                 } else {
-                    self.item(file, arg, prefix.clone(), &next);
+                    self.item(file, arg, base.clone(), &next);
                 }
             }
         }
     }
 
     /// The patterns a name holds in another file; none when that is being read (URLconfs that include each other).
-    fn foreign(&mut self, file: usize, name: &str, prefix: Option<String>, reading: &Reading) {
+    fn foreign(&mut self, file: usize, name: &str, base: Base, reading: &Reading) {
         if name == PATTERNS {
             self.included.insert(file);
         }
         if !reading.contains_key(&(file, name.to_owned())) {
-            self.named(file, name, prefix, reading, usize::MAX);
+            self.named(file, name, base, reading, usize::MAX);
         }
     }
 
-    /// The patterns of an imported list or URLconf module.
-    fn imported(&mut self, file: usize, dotted: &str, prefix: Option<String>, reading: &Reading) {
+    /// The patterns of an imported list or URLconf module; whether it is one of the project's.
+    fn imported(&mut self, file: usize, dotted: &str, base: Base, reading: &Reading) -> bool {
         let f = &self.modules.files[file];
         let (head, rest) = dotted.split_once('.').unwrap_or((dotted, ""));
         let Some(bound) = f.imports.get(head) else {
+            let mut found = false;
             if rest.is_empty() {
                 for (_, star) in f.imports.iter().filter(|(key, _)| key.starts_with('*')) {
                     if let Some(owner) = self.modules.file_of(&star.module, file) {
-                        self.foreign(owner, dotted, prefix.clone(), reading);
+                        self.foreign(owner, dotted, base.clone(), reading);
+                        found = true;
                     }
                 }
             }
-            return;
+            return found;
         };
         let whole = join_module(&join_module(&bound.module, bound.name.as_deref().unwrap_or_default()), rest);
         if let Some(module) = self.modules.file_of(&whole, file) {
-            self.foreign(module, PATTERNS, prefix, reading);
+            self.foreign(module, PATTERNS, base, reading);
+            true
         } else if let Some((module, name)) = whole.rsplit_once('.')
             && let Some(owner) = self.modules.file_of(module, file)
         {
-            self.foreign(owner, name, prefix, reading);
+            self.foreign(owner, name, base, reading);
+            true
+        } else {
+            false
         }
     }
 
+    /// The file of a module `dotted` names in `file`.
+    fn module_named(&self, file: usize, dotted: &str) -> Option<usize> {
+        let (head, rest) = dotted.split_once('.').unwrap_or((dotted, ""));
+        let bound = self.modules.files[file].imports.get(head)?;
+        let whole = join_module(&join_module(&bound.module, bound.name.as_deref().unwrap_or_default()), rest);
+        self.modules.file_of(&whole, file)
+    }
+
     /// An expression for a list of patterns: `[path(…), *more] + other`.
-    fn list(&mut self, file: usize, span: Span, prefix: Option<String>, reading: &Reading) {
+    fn list(&mut self, file: usize, span: Span, base: Base, reading: &Reading) {
         let f = &self.modules.files[file];
         let terms = operands(f, span.clone());
         if terms.len() > 1 {
-            terms.into_iter().for_each(|term| self.list(file, term, prefix.clone(), reading));
+            terms.into_iter().for_each(|term| self.list(file, term, base.clone(), reading));
             return;
         }
         let span = trim(f, span);
         let text = &f.src.code[span.clone()];
         if is_name(text, true) {
             if text.contains('.') {
-                return self.imported(file, text, prefix, reading);
+                if !self.router(file, text, &base) && !self.imported(file, text, base.clone(), reading) {
+                    self.unread(&base);
+                }
+                return;
             }
             // In `urlpatterns = [path("app/", include(urlpatterns))]`, what it held until then.
             let end = reading.get(&(file, text.to_owned())).copied().unwrap_or(usize::MAX);
-            return self.named(file, text, prefix, reading, end);
+            return self.named(file, text, base, reading, end);
         }
         if text.starts_with(['[', '(']) {
             let Some(inside) = f.src.inside(span.start) else { return };
@@ -211,28 +317,31 @@ impl Reader<'_, '_, '_> {
                 && f.src.bytes()[trim(f, only.clone()).start] != b'*'
                 && self.route(file, only.clone()).is_none()
             {
-                return self.list(file, only.clone(), prefix, reading);
+                return self.list(file, only.clone(), base, reading);
             }
-            items.into_iter().for_each(|item| self.item(file, item, prefix.clone(), reading));
+            items.into_iter().for_each(|item| self.item(file, item, base.clone(), reading));
             return;
         }
-        let Some((name, open)) = callee(f, span) else { return };
+        let Some((name, open)) = callee(f, span) else { return self.unread(&base) };
         let args = f.call(open);
         match self.original(file, name).as_str() {
             "format_suffix_patterns" => {
                 if let Some(first) = args.positional(0) {
-                    self.list(file, first, prefix, reading);
+                    self.list(file, first, base, reading);
                 }
             }
             "i18n_patterns" => {
                 // The default language's URLs may do without the prefix; else the active language is a parameter.
                 let bare = args.named("prefix_default_language").is_some_and(|r| &f.src.code[r] == "False");
-                let prefix = prefix.map(|p| if bare { p } else { p + "{language_code}/" });
+                let url = base.url.map(|p| if bare { p } else { p + "{language_code}/" });
+                let base = Base { url, ..base };
                 for item in (0..).map_while(|n| args.positional(n)) {
-                    self.item(file, item, prefix.clone(), reading);
+                    self.item(file, item, base.clone(), reading);
                 }
             }
-            _ => {}
+            // The files of a development server have no names.
+            "static" | "staticfiles_urlpatterns" => {}
+            _ => self.unread(&base),
         }
     }
 
@@ -247,46 +356,125 @@ impl Reader<'_, '_, '_> {
         }
     }
 
+    /// The keys of a dictionary written out at `span`; none for `None`.
+    fn keys(&self, file: usize, span: Span) -> Option<BTreeSet<String>> {
+        let f = &self.modules.files[file];
+        let span = trim(f, span);
+        if &f.src.code[span.clone()] == "None" {
+            return Some(BTreeSet::new());
+        }
+        if f.src.bytes().get(span.start) != Some(&b'{') {
+            return None;
+        }
+        let dict = f.call(span.start);
+        let mut out = BTreeSet::new();
+        for entry in (0..).map_while(|n| dict.positional(n)) {
+            if trim(f, entry.clone()).is_empty() {
+                continue;
+            }
+            let colon = f.src.code[entry.clone()].find(':')?;
+            out.insert(self.text(file, trim(f, entry.start..entry.start + colon), false)?);
+        }
+        Some(out)
+    }
+
     /// One element of a list of patterns.
-    fn item(&mut self, file: usize, span: Span, prefix: Option<String>, reading: &Reading) {
+    fn item(&mut self, file: usize, span: Span, base: Base, reading: &Reading) {
         let f = &self.modules.files[file];
         let span = trim(f, span);
         if f.src.bytes().get(span.start) == Some(&b'*') {
-            return self.list(file, span.start + 1..span.end, prefix, reading);
+            return self.list(file, span.start + 1..span.end, base, reading);
         }
-        let Some((regex, open)) = self.route(file, span.clone()) else { return };
+        let Some((regex, open)) = self.route(file, span.clone()) else { return self.unread(&base) };
         let args = f.call(open);
         let pattern = args.positional(0).or_else(|| args.named("route")).or_else(|| args.named("regex"));
         let Some((pattern, view)) = pattern.zip(args.positional(1).or_else(|| args.named("view"))) else { return };
         let include = callee(f, view.clone()).filter(|(name, _)| self.original(file, name) == "include");
         let mut part = self.text(file, pattern, regex);
+        let own = part.as_deref().and_then(|p| if regex { regex_arguments(p) } else { path_arguments(p) });
+        let given = args.positional(2).or_else(|| args.named("kwargs"));
+        let given = given.map_or(Some(BTreeSet::new()), |dict| self.keys(file, dict));
+        let arguments = base.arguments.clone().zip(own).zip(given).map(|((mut all, own), given)| {
+            all.taken.extend(own);
+            all.defaults.extend(given);
+            all.taken.iter_mut().for_each(|a| a.optional |= a.name.as_ref().is_some_and(|n| all.defaults.contains(n)));
+            // Once one is named, Django ignores those that are not.
+            if all.taken.iter().any(|a| a.name.is_some()) {
+                all.taken.retain(|a| a.name.is_some());
+            }
+            all
+        });
         if regex {
             // Nothing follows `$`, so `url(r"^$", include(…))` leads nowhere.
             let ends = |p: &String| p.ends_with('$') && !p.ends_with("\\$");
             part = part.filter(|p| include.is_none() || !ends(p)).and_then(|p| regex_path(&p));
         }
-        let url = prefix.zip(part).map(|(prefix, part)| prefix + &part);
+        let url = base.url.clone().zip(part).map(|(before, part)| before + &part);
         if let Some((_, open)) = include {
             self.including.insert(file);
-            let mut conf = f.call(open).positional(0);
+            let args = f.call(open);
+            let mut conf = args.positional(0);
+            let mut app = None;
             // `include((patterns, "app_name"))`
             if let Some(tuple) = conf.clone().filter(|r| f.src.bytes()[r.start] == b'(') {
-                conf = f.call(tuple.start).positional(0);
+                let tuple = f.call(tuple.start);
+                app = tuple.positional(1).and_then(|r| self.text(file, r, false));
+                conf = tuple.positional(0);
             }
-            let Some(conf) = conf else { return };
+            let instance = args.named("namespace").or_else(|| args.positional(1));
+            let instance = instance.and_then(|r| self.text(file, r, false));
+            let within = |app: Option<String>| {
+                let mut own: Vec<String> = instance.iter().cloned().chain(app).collect();
+                own.dedup();
+                let spaces = own.iter().flat_map(|space| base.full(space)).collect();
+                let arguments = arguments.clone();
+                Base { url: url.clone(), arguments, spaces: if own.is_empty() { base.spaces.clone() } else { spaces } }
+            };
+            let Some(conf) = conf else { return self.unread(&within(app)) };
             let Some(module) = self.text(file, conf.clone(), false) else {
                 // `f"{app}.urls"`
                 let code = &f.src.code[conf.clone()];
                 self.computed |= code.split('[').next().is_some_and(|c| c.contains(['"', '\'']));
-                return self.list(file, conf, url, reading);
+                // `include(shop.urls)` takes the module's `app_name`.
+                let name = &f.src.code[conf.clone()];
+                let urlconf = is_name(name, true).then(|| self.module_named(file, name)).flatten();
+                let app = app.or_else(|| self.app(urlconf?));
+                return self.list(file, conf, within(app), reading);
             };
-            if let Some(urlconf) = self.modules.file_of(&module, file) {
-                self.foreign(urlconf, PATTERNS, url, reading);
+            match self.modules.file_of(&module, file) {
+                Some(urlconf) => {
+                    let app = app.or_else(|| self.app(urlconf));
+                    self.foreign(urlconf, PATTERNS, within(app), reading);
+                }
+                None => self.unread(&within(app)),
             }
             return;
         }
         // `admin.site.urls` and `([…], "app", "namespace")` are more patterns, not a view.
         let target = &f.src.code[view.clone()];
+        if target.ends_with(".site.urls") {
+            self.unread(&Base { url: None, arguments: None, spaces: base.full("admin") });
+        } else if self.router(file, target, &Base { url: url.clone(), ..base.clone() }) {
+        } else if target.starts_with(['[', '(']) || target.ends_with(".urls") {
+            self.unread(&base);
+        } else if let Some(at) = args.named("name").or_else(|| args.positional(3)) {
+            match self.text(file, at.clone(), false) {
+                Some(name) => {
+                    let quote = f.src.code[at.clone()].find(['"', '\'']).map_or(0, |q| q + 1);
+                    let (line, col) = f.src.position(at.start + quote);
+                    let url = url.as_ref().map(|url| normalized(&format!("/{url}")));
+                    self.names.names.extend(base.full(&name).into_iter().map(|name| UrlName {
+                        name,
+                        path: f.path.to_path_buf(),
+                        line,
+                        col,
+                        url: url.clone(),
+                        arguments: arguments.clone(),
+                    }));
+                }
+                None => self.unread(&base),
+            }
+        }
         let Some(url) = url.filter(|_| !target.starts_with(['[', '(']) && !target.ends_with(".urls")) else { return };
         let (module, handler) = view_of(f, view);
         // Joined as Django does, a missing or doubled `/` included.
@@ -295,8 +483,89 @@ impl Reader<'_, '_, '_> {
     }
 }
 
+fn is_identifier(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+}
+
+/// The arguments of `path("…")` by its converters.
+fn path_arguments(route: &str) -> Option<Vec<UrlArgument>> {
+    let mut out: Vec<UrlArgument> = Vec::new();
+    let mut parts = route.split('<');
+    if parts.next()?.contains('>') {
+        return None;
+    }
+    for part in parts {
+        let (converter, rest) = part.split_once('>')?;
+        let (kind, name) = converter.split_once(':').unwrap_or(("str", converter));
+        if rest.contains('>') || !is_identifier(kind) || !is_identifier(name) {
+            return None;
+        }
+        let pattern = match kind {
+            "str" => Some("[^/]+"),
+            "int" => Some("[0-9]+"),
+            "slug" => Some("[-a-zA-Z0-9_]+"),
+            "uuid" => Some("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"),
+            "path" => Some(".+"),
+            _ => None,
+        };
+        out.push(UrlArgument { name: Some(name.into()), pattern: pattern.map(Into::into), optional: false });
+    }
+    Some(out)
+}
+
+/// The arguments of `re_path("…")` by its groups; `None` where they cannot be told (one group in another, `|`).
+fn regex_arguments(regex: &str) -> Option<Vec<UrlArgument>> {
+    use regex_syntax::ast::{Ast, GroupKind, RepetitionKind, RepetitionRange, parse::Parser};
+    fn read(ast: &Ast, regex: &str, optional: bool, out: &mut Vec<UrlArgument>) -> Option<()> {
+        match ast {
+            Ast::Concat(all) => all.asts.iter().try_for_each(|ast| read(ast, regex, optional, out)),
+            Ast::Alternation(all) => {
+                let before = out.len();
+                all.asts.iter().try_for_each(|ast| read(ast, regex, optional, out))?;
+                (out.len() == before).then_some(())
+            }
+            Ast::Repetition(of) => {
+                let range = |r: &RepetitionRange| match r {
+                    RepetitionRange::Exactly(n) | RepetitionRange::AtLeast(n) | RepetitionRange::Bounded(n, _) => {
+                        *n == 0
+                    }
+                };
+                let none = match &of.op.kind {
+                    RepetitionKind::ZeroOrOne | RepetitionKind::ZeroOrMore => true,
+                    RepetitionKind::OneOrMore => false,
+                    RepetitionKind::Range(r) => range(r),
+                };
+                read(&of.ast, regex, optional || none, out)
+            }
+            Ast::Group(group) => {
+                let name = match &group.kind {
+                    GroupKind::NonCapturing(flags) if flags.items.is_empty() => {
+                        return read(&group.ast, regex, optional, out);
+                    }
+                    GroupKind::NonCapturing(_) => return None,
+                    GroupKind::CaptureIndex(_) => None,
+                    GroupKind::CaptureName { name, .. } => Some(name.name.clone()),
+                };
+                let mut inner = Vec::new();
+                read(&group.ast, regex, false, &mut inner)?;
+                let span = group.ast.span();
+                let pattern = Some(regex[span.start.offset..span.end.offset].to_owned());
+                out.push(UrlArgument { name, pattern, optional });
+                inner.is_empty().then_some(())
+            }
+            Ast::Flags(_) => None,
+            _ => Some(()),
+        }
+    }
+    let mut out = Vec::new();
+    read(&Parser::new().parse(regex).ok()?, regex, false, &mut out)?;
+    Some(out)
+}
+
 /// `span` without the spaces and line continuations around it.
-fn trim(file: &File, mut span: Span) -> Span {
+pub(super) fn trim(file: &File, mut span: Span) -> Span {
     let b = file.src.bytes();
     let blank = |c: u8| c.is_ascii_whitespace() || c == b'\\';
     while span.start < span.end && blank(b[span.start]) {
@@ -309,7 +578,7 @@ fn trim(file: &File, mut span: Span) -> Span {
 }
 
 /// The name a call starts with, and where its arguments open.
-fn callee<'s>(file: &'s File, span: Span) -> Option<(&'s str, usize)> {
+pub(super) fn callee<'s>(file: &'s File, span: Span) -> Option<(&'s str, usize)> {
     let at = trim(file, span).start;
     let name = file.src.word(at, true);
     let open = file.src.skip_space(at + name.len());
@@ -436,7 +705,7 @@ fn view_of(file: &File, span: Span) -> (String, String) {
 
 /// A path the regular expression matches, its groups as `{name}` (`{var}` without one); `None` when it has no single
 /// form (`a|b`, `[0-9]+` outside a group).
-fn regex_path(regex: &str) -> Option<String> {
+pub(super) fn regex_path(regex: &str) -> Option<String> {
     let chars: Vec<char> = regex.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -547,6 +816,105 @@ mod tests {
     fn entries(list: &[&str]) -> Vec<String> {
         let conf = format!("from django.urls import *\nurlpatterns = [{}]\n", list.join(", "));
         urls(&[SETTINGS, ("config/urls.py", &conf)])
+    }
+
+    /// `name url file:line:col` of each URL name, and the namespaces with names not read.
+    fn names(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
+        let source = |(p, t): &(&str, &str)| super::super::RouteSource {
+            path: Path::new("/p").join(p).into(),
+            text: (*t).to_owned(),
+        };
+        let found = super::super::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
+        let name = |n: super::UrlName| {
+            let file = n.path.strip_prefix("/p").unwrap().to_string_lossy().replace('\\', "/");
+            format!("{} {} {file}:{}:{}", n.name, n.url.unwrap_or_default(), n.line + 1, n.col)
+        };
+        (found.names.into_iter().map(name).collect(), found.open.into_iter().collect())
+    }
+
+    #[test]
+    fn url_names_carry_the_namespaces_of_their_includes() {
+        let config = r#"from django.urls import include, path
+from shop import urls as shop_urls
+
+urlpatterns = [
+    path("", home, name="home"),
+    path("shop/", include("shop.urls")),
+    path("store/", include(shop_urls, namespace="store")),
+    path("api/", include(([path("v/<int:n>/", v, name="v")], "api"))),
+]
+"#;
+        let shop = "app_name = \"shop\"\nurlpatterns = [path(\"<int:pk>/\", item, None, 'item')]\n";
+        let files = [SETTINGS, ("config/urls.py", config), ("shop/urls.py", shop)];
+        let (found, open) = names(&files);
+        assert_eq!(
+            found,
+            [
+                "home / config/urls.py:5:25",
+                "shop:item /shop/{pk}/ shop/urls.py:2:46",
+                "store:item /store/{pk}/ shop/urls.py:2:46",
+                "shop:item /store/{pk}/ shop/urls.py:2:46",
+                "api:v /api/v/{n}/ config/urls.py:8:55",
+            ]
+        );
+        assert_eq!(open, Vec::<String>::new());
+    }
+
+    #[test]
+    fn url_names_carry_the_arguments_they_take() {
+        let taken = |entries: &str| {
+            let conf = format!("from django.urls import *\nurlpatterns = [{entries}]\n");
+            let files =
+                [SETTINGS, ("config/urls.py", &conf), ("shop/urls.py", "urlpatterns = [path('<slug>', v, name='s')]")];
+            let source = |(p, t): &(&str, &str)| super::super::RouteSource {
+                path: Path::new("/p").join(p).into(),
+                text: (*t).to_owned(),
+            };
+            let found = super::super::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
+            let of = found.names.into_iter().next().unwrap().arguments?;
+            let show = |a: ide_language::django::UrlArgument| {
+                let optional = if a.optional { "?" } else { "" };
+                format!("{}{optional}={}", a.name.unwrap_or("#".into()), a.pattern.unwrap_or_default())
+            };
+            let defaults = of.defaults.into_iter();
+            Some(of.taken.into_iter().map(show).chain(defaults).collect::<Vec<_>>().join(" "))
+        };
+        let is = |entries, expected: &str| assert_eq!(taken(entries).as_deref(), Some(expected), "{entries}");
+        is(r#"path("a/", v, name="a")"#, "");
+        is(r#"path("<int:year>/<custom:x>", v, name="a")"#, "year=[0-9]+ x=");
+        is(r#"path("<int:page>", v, {"page": 1, "extra": [1, 2]}, name="a")"#, "page?=[0-9]+ extra page");
+        is(r#"path("", v, kwargs={'a': {'b': 1}}, name="a")"#, "a");
+        is(r#"path("<int:shop>/", include("shop.urls"))"#, "shop=[0-9]+ slug=[^/]+");
+        is(r#"re_path(r"^(?P<year>\d{4})/(?:p-(?P<page>\d+)/)?$", v, name="a")"#, r"year=\d{4} page?=\d+");
+        is(r#"re_path(r"^(\d+)/(\w+)$", v, name="a")"#, r"#=\d+ #=\w+");
+        is(r#"re_path(r"^(\d+)/(?P<b>x|y)$", v, name="a")"#, "b=x|y");
+        for unknown in [
+            r#"re_path(r"^((\d+)/)$", v, name="a")"#,
+            r#"re_path(r"^(\d+)|b$", v, name="a")"#,
+            r#"re_path(r"^(?i)(\d+)$", v, name="a")"#,
+            r#"path(ROUTE, v, name="a")"#,
+            r#"path("a", v, OPTIONS, name="a")"#,
+            r#"path("a", v, {**OPTIONS}, name="a")"#,
+            r#"path("<int:pk", v, name="a")"#,
+        ] {
+            assert_eq!(taken(unknown), None, "{unknown}");
+        }
+    }
+
+    #[test]
+    fn url_names_that_cannot_be_read_leave_their_namespace_open() {
+        let open = |entries: &str| {
+            let conf = format!("from django.urls import *\nurlpatterns = [{entries}]\n");
+            names(&[SETTINGS, ("config/urls.py", &conf)]).1
+        };
+        assert_eq!(open(r#"path("a", v, name="a"), path("b", v)"#), Vec::<String>::new());
+        assert_eq!(open(r#"path("a", v, name=NAME)"#), [""]);
+        assert_eq!(open(r#"path("a", include("django.contrib.auth.urls"))"#), [""]);
+        assert_eq!(open(r#"path("a", include("other.urls", namespace="other"))"#), ["other"]);
+        assert_eq!(open(r#"path("a", include((router.urls, "api"), "v1"))"#), ["api", "v1"]);
+        assert_eq!(open(r#"path("admin/", admin.site.urls)"#), ["admin"]);
+        // Without settings nothing says where the URLs start.
+        assert_eq!(names(&[("shop/urls.py", "urlpatterns = [path('a', v, name='a')]\n")]).1, [""]);
     }
 
     #[test]

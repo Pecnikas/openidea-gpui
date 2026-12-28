@@ -36,6 +36,10 @@ const fn python(id: &'static str, producer: &'static str, name: &'static str, le
     builtin(id, producer, name, "Python", Some(level))
 }
 
+const fn django(id: &'static str, producer: &'static str, name: &'static str) -> Builtin {
+    builtin(id, producer, name, "Django", Some(InspectionLevel::Warning))
+}
+
 pub const BUILTINS: &[Builtin] = &[
     builtin(
         "builtin:merge-conflict-markers",
@@ -251,6 +255,38 @@ pub const BUILTINS: &[Builtin] = &[
         InspectionLevel::Warning,
     ),
     python("builtin:python-division-by-zero", "python-division-by-zero", "Division by zero", InspectionLevel::Warning),
+    django("builtin:django-close-tag", "django-close-tag", "Mismatched opening and closing tags"),
+    django("builtin:django-broken-line-comment", "django-broken-line-comment", "Broken line comment"),
+    django("builtin:django-duplicated-block-names", "django-duplicated-block-names", "Duplicated block names"),
+    django(
+        "builtin:django-end-block-names",
+        "django-end-block-names",
+        "Django endblock name doesn't match the block name",
+    ),
+    django("builtin:django-extends-tag-position", "django-extends-tag-position", "Misplaced {% extends %} tag"),
+    django(
+        "builtin:django-comparison-whitespace",
+        "django-comparison-whitespace",
+        "Invalid comparison expression in Django template",
+    ),
+    django("builtin:django-missing-template", "django-missing-template", "Unresolved Django template reference"),
+    django("builtin:django-unresolved-url", "django-unresolved-url", "Unresolved Django URL reference"),
+    django("builtin:django-url-arguments", "django-url-arguments", "Incorrect arguments in the {% url %} tag"),
+    django(
+        "builtin:django-unresolved-static-reference",
+        "django-unresolved-static-reference",
+        "Unresolved static reference",
+    ),
+    django("builtin:django-unresolved-partial", "django-unresolved-partial", "Unresolved Django partial name"),
+    django("builtin:django-unloaded-tag", "django-unloaded-tag", "Unresolved Django template tag"),
+    django("builtin:django-unloaded-filter", "django-unloaded-filter", "Unresolved Django template filter"),
+    builtin(
+        "builtin:jinja-missing-template",
+        "jinja-missing-template",
+        "Unresolved Jinja2 template reference",
+        "Jinja2",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {

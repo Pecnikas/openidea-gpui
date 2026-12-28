@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex};
 
 mod aspnet;
 mod django;
+mod drf;
 mod go;
 mod jvm;
 mod node;
@@ -21,6 +22,8 @@ mod php;
 mod python;
 mod request;
 mod source;
+
+pub(crate) use python::FlaskEndpoint;
 
 /// Files handed out at most, and bytes in total: the controllers and HTTP clients of a
 /// large multi-project tree fit well inside these, and they are indexed once.
@@ -95,11 +98,22 @@ pub(crate) const SPRING: RouteFiles = RouteFiles {
     generated: &["target/generated-sources", "build/generated"],
 };
 /// Flask, FastAPI and Django routes: Python sources that import either of the first two (blueprints, routers and
-/// the modules registering them all do), Django's URLconfs and the settings that name the root one.
+/// the modules registering them all do), Django's URLconfs and the settings that name the root one, and the view sets
+/// and registrations of Django REST Framework.
 pub(crate) const PYTHON: RouteFiles = RouteFiles {
     extensions: &["py"],
     rules: &[RouteRule {
-        words: &["flask", "fastapi", "urlpatterns", "django.urls", "django.conf.urls", "ROOT_URLCONF"],
+        words: &[
+            "flask",
+            "fastapi",
+            "rest_framework",
+            "ViewSet",
+            ".register",
+            "urlpatterns",
+            "django.urls",
+            "django.conf.urls",
+            "ROOT_URLCONF",
+        ],
         owners: &[],
     }],
     skipped: PACKAGES,
@@ -485,6 +499,12 @@ pub(crate) fn sources_changed<'a>(root: &Path, changed: impl IntoIterator<Item =
     }
 }
 
+/// The names of the project's Django URL patterns and of its Flask endpoints.
+pub(crate) async fn url_names(host: &Host, window: &str) -> IdeResult<(django::UrlNames, Vec<FlaskEndpoint>)> {
+    let sources = route_sources(host, window, &[PYTHON]).await?;
+    host.blocking(move || Ok((python::url_names(&sources), python::flask_endpoints(&sources)))).await
+}
+
 async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpoint>>> {
     let root = host.project(window)?.root.clone();
     if let Some(found) = endpoint_cache().lock().ok().and_then(|c| c.get(&root).cloned()) {
@@ -649,6 +669,7 @@ mod tests {
         write("shop/models.py", "from django.db import models\n");
         write("shop/settings.py", "ROOT_URLCONF = \"shop.urls\"\n");
         write("shop/urls.py", "from django.urls import path\nurlpatterns = []\n");
+        write("shop/views.py", "from .base import BaseViewSet\nclass ItemViewSet(BaseViewSet): ...\n");
         write("util.py", "import os\n");
         write("venv/lib/python3.12/site-packages/flask/app.py", "import flask\n");
         let files = sources_in(tmp.path(), &[], PYTHON);
@@ -656,7 +677,7 @@ mod tests {
             .iter()
             .map(|f| f.path.0.strip_prefix(tmp.path()).unwrap().to_string_lossy().replace('\\', "/"))
             .collect();
-        assert_eq!(names, ["api/routers/items.py", "app.py", "shop/settings.py", "shop/urls.py"]);
+        assert_eq!(names, ["api/routers/items.py", "app.py", "shop/settings.py", "shop/urls.py", "shop/views.py"]);
     }
 
     #[test]

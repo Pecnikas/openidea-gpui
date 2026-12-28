@@ -821,6 +821,14 @@ fn compose_item(item: &crate::compose::Item, text: &Rope, range: Range<usize>) -
     }
 }
 
+fn django_item(option: &ide_language::django::Completion, text: &Rope, range: Range<usize>) -> CompletionItem {
+    CompletionItem {
+        kind: Some(crate::django::kind(option.kind)),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&option.label, &option.detail, text, range.end)
+    }
+}
+
 /// A method that starts a request, or a name of the script API.
 fn http_item(item: &crate::httpedit::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     use ide_lsp::types::CompletionKind as K;
@@ -1220,6 +1228,7 @@ impl CompletionProvider for Provider {
         cx: &mut App,
     ) -> Task<Result<lsp_types::CompletionResponse>> {
         let (text, pos) = (text.clone(), pos_at(text, offset));
+        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
         let character = trigger
             .trigger_character
             .filter(|_| trigger.trigger_kind == lsp_types::CompletionTriggerKind::TRIGGER_CHARACTER)
@@ -1283,7 +1292,11 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).language == "makefile")
             .map(|v| (v.read(cx).path.clone(), text.clone()));
-        let explicit = trigger.trigger_kind == lsp_types::CompletionTriggerKind::INVOKED;
+        let django = self
+            .view
+            .upgrade()
+            .filter(|v| !only_templates && crate::django::applies(&v.read(cx).language))
+            .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
         // Requests and their scripts have no server.
         let http = self
             .view
@@ -1331,6 +1344,13 @@ impl CompletionProvider for Provider {
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
                     });
                     let items = items.unwrap_or_default();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((path, rope, language)) = django
+                    && let Some((from, found)) =
+                        crate::django::complete(&host, &w, path, rope.to_string(), offset, &language).await
+                {
+                    let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
                 if let Some((file, rope)) = expression {
@@ -1385,6 +1405,16 @@ impl CompletionProvider for Provider {
         let before = text_before(&text, offset);
         let pydantic = self.python && crate::python::maybe_pydantic_slot(&before);
         let at_fixture = pydantic || self.python && crate::python::maybe_fixture_slot(&before);
+        let in_django = (self.python && !only_templates && crate::django::maybe_name(&before))
+            .then(|| self.view.upgrade().map(|v| (v.read(cx).path.clone(), text.to_string())))
+            .flatten();
+        // The name of a Flask endpoint has dots.
+        let endpoint = in_django.as_ref().and_then(|(_, whole)| crate::django::endpoint_start(whole, offset));
+        let named = in_django.map(|(path, whole)| {
+            self.ask(&Slot::default(), text.len(), cx, move |host, w, _, _| async move {
+                Ok(crate::django::python_names(&host, &w, path, whole, offset).await)
+            })
+        });
         let fixtures = (at_fixture && !only_templates).then(|| {
             self.ask(&Slot::default(), text.len(), cx, move |host, w, _, doc| async move {
                 Ok(crate::python::fixture_completions(&host, &w, doc, pos, pydantic).await)
@@ -1451,10 +1481,13 @@ impl CompletionProvider for Provider {
                 Err(_) => None,
             };
             let rows = template_rows(&view, &config, &text, offset, only_templates, go_return.as_deref(), cx);
-            let fixtures = match fixtures {
+            let mut fixtures = match fixtures {
                 Some(task) => task.await.unwrap_or_default(),
                 None => Vec::new(),
             };
+            if let Some(task) = named {
+                fixtures.extend(task.await.unwrap_or_default());
+            }
             let (sass_from, sass) = match sass {
                 Some((from, task)) => (from, task.await.unwrap_or_default()),
                 None => (offset, Vec::new()),
@@ -1492,7 +1525,10 @@ impl CompletionProvider for Provider {
             // Nearest first, as pytest picks them, and ahead of the server's names.
             let n = fixtures.len() as i32;
             let fixture = |(i, (name, place)): (usize, &(String, String))| {
-                (50 + n - i as i32, typed.clone(), named_item(name, place, &text, offset))
+                let mut item = named_item(name, place, &text, offset);
+                let Some(from) = endpoint else { return (50 + n - i as i32, typed.clone(), item) };
+                item.replace_range = Some(ide_core::Range { start: pos_at(&text, from), end: pos_at(&text, offset) });
+                (50 + n - i as i32, text.slice(from..offset).to_string(), item)
             };
             all.extend(fixtures.iter().enumerate().map(fixture));
             if let Some((range, found)) = &own_rows {
@@ -1616,9 +1652,14 @@ impl CompletionProvider for Provider {
         })
     }
 
-    fn is_completion_trigger(&self, _: usize, new_text: &str, _: &mut App) -> bool {
+    fn is_completion_trigger(&self, _: usize, new_text: &str, cx: &mut App) -> bool {
         let mut chars = new_text.chars();
         if self.pom.get() && matches!(new_text, "<" | "-") {
+            return true;
+        }
+        // The names and filters of a template.
+        let language = || self.view.upgrade().map(|v| v.read(cx).language.clone()).unwrap_or_default();
+        if matches!(new_text, "'" | "\"" | "''" | "\"\"" | "/" | "|") && crate::django::applies(&language()) {
             return true;
         }
         matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
@@ -2002,16 +2043,21 @@ impl DefinitionProvider for Provider {
         if let Some(view) = self.view.upgrade()
             && let path = view.read(cx).path.clone()
             && let cucumber = crate::cucumber::may_navigate(&path, text)
-            && (cucumber || path.extension().is_some_and(|e| e == "rb"))
+            && let django =
+                (crate::django::applies(&view.read(cx).language) || self.python && crate::django::on_name(text, offset))
+            && (cucumber || django || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
             let version = view.read(cx).sync_version();
             let index = view.read(cx).intel.read(cx).cucumber.clone();
+            let language = view.read(cx).language.clone();
             let (view, text) = (self.view.clone(), text.clone());
             let (file, source) = (path.clone(), text.clone());
             let lookup = self.backend.call(cx, move |host, w| async move {
                 Ok(if cucumber {
                     crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
+                } else if django {
+                    crate::django::definition(&host, &w, file, source.to_string(), offset, &language).await
                 } else {
                     let look = tokio::task::spawn_blocking(move || Self::rails_definition(&file, &source, offset));
                     look.await.ok().flatten()

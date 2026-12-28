@@ -57,6 +57,7 @@ pub mod detekt;
 pub mod dialog;
 pub mod difftab;
 pub mod dircompare;
+pub mod django;
 pub mod doccomment;
 pub mod doclinks;
 pub mod docsync;
