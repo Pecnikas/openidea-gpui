@@ -921,9 +921,11 @@ impl Render for ConsolePanel {
                         .flex_row()
                         .gap_2()
                         .child(
-                            gpui_kit::component::button::Button::new("console-interpreter-settings")
-                                .label("Interpreter Settings\u{2026}")
-                                .on_click(cx.listener(|this, _, window, cx| this.interpreter_settings(window, cx))),
+                            div().debug_selector(|| "console-interpreter-settings".into()).child(
+                                gpui_kit::component::button::Button::new("console-interpreter-settings")
+                                    .label("Interpreter Settings\u{2026}")
+                                    .on_click(cx.listener(|this, _, window, cx| this.interpreter_settings(window, cx))),
+                            ),
                         )
                         .child(
                             gpui_kit::component::button::Button::new("console-retry")

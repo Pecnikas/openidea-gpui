@@ -2554,6 +2554,55 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
     assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
 }
 
+/// A project with a settings file and no interpreter.
+fn without_interpreter(cx: &mut TestAppContext) -> Rig {
+    let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
+    let mut rig = rig_prepared(cx, &[("app.py", b"x = 1\n"), (".openidea/settings.toml", gone)], false, |_| {});
+    rig.trust();
+    rig
+}
+
+/// Clicks the button `id` once a tool window shows it, and waits for the project's settings file.
+fn opens_the_settings_file(rig: &mut Rig, id: &'static str) {
+    rig.until(id, |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds(id).is_some()
+    });
+    let at = rig.cx.debug_bounds(id).unwrap().center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    settings_file_shown(rig);
+}
+
+fn settings_file_shown(rig: &mut Rig) {
+    let ws = rig.ws.clone();
+    rig.until("the settings file", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with(".openidea/settings.toml"))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_action_opens_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::python::PythonInterpreterSettings);
+    settings_file_shown(&mut rig);
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_of_the_console_open_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    opens_the_settings_file(&mut rig, "console-interpreter-settings");
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_of_the_packages_open_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    opens_the_settings_file(&mut rig, "packages-interpreter-settings");
+}
+
 /// A Python file open at `caret`, as F6 finds it.
 fn python_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], caret: &str) -> (Rig, Entity<DocView>) {
     let mut rig = rig_prepared(cx, files, false, |_| {});
