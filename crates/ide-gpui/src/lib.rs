@@ -250,6 +250,7 @@ pub mod rubies;
 pub mod run;
 pub mod runany;
 pub mod runtypes;
+pub mod rustgenerate;
 pub mod rustmodule;
 pub mod sanitizers;
 pub mod sassmembers;

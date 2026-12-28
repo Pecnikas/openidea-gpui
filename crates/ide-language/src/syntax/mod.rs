@@ -62,6 +62,7 @@ mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
 mod ruby_interpolation;
+mod rust_generate;
 mod script_tests;
 mod selection;
 mod sfc;
@@ -125,6 +126,7 @@ pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;

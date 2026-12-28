@@ -3701,6 +3701,8 @@
   "Cannot reorder the fields of '{name}': its usages could not be searched": "Нельзя переставить поля '{name}': не удалось найти использования",
   "Caution": "Осторожно",
   "Change field name style in tags to '{0}'": "Изменить стиль имён полей в тегах на '{0}'",
+  "Choose Fields to Generate Getters For": "Выберите поля для методов чтения",
+  "Choose Fields to Generate Setters For": "Выберите поля для методов записи",
   "Choose Properties to Generate Getters For": "Выберите свойства для методов чтения",
   "Choose Properties to Generate Getters and Setters For": "Выберите свойства для методов чтения и записи",
   "Choose Properties to Generate Setters For": "Выберите свойства для методов записи",
