@@ -187,6 +187,11 @@ fn age_counts_from_when_the_filter_was_applied_and_enter_counts_anew(cx: &mut Te
 #[gpui_kit::test]
 fn logcat_is_made_when_it_is_first_shown_and_kept_after_that(cx: &mut TestAppContext) {
     let _guard = lock();
+    // An adb the previous test started may log its call only now.
+    for pid in ide_core::process::descendants(std::process::id()) {
+        gone(pid);
+    }
+    let _ = std::fs::remove_file(fake().join("calls"));
     let mut rig = rig(cx);
     rig.cx.run_until_parked();
     let state = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| (w.has_panel(ToolId::Logcat), w.android_serial(cx)));
