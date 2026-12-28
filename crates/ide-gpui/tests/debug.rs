@@ -78,6 +78,56 @@ fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_breakpoint_dragged_in_the_gutter_moves_with_its_properties(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = rig.project().join("notes.txt");
+    std::fs::write(&file, "a\nb\n\nd\ne\n").unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            for line in [0, 4] {
+                b.toggle(&file, line, cx);
+            }
+            b.update(&file, 0, |bp| bp.condition = Some("x > 1".into()), cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    // Presses on `from`, moves to `to`, and says which line shows where it would land.
+    let drag = |rig: &mut Rig, from: usize, to: usize| {
+        let (start, end) = (gutter_at(rig, from), gutter_at(rig, to));
+        rig.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        rig.cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        (end, bps.read_with(&rig.cx, |b, _| b.drop_in(&file)))
+    };
+    for (to, why) in [(2, "a blank line"), (4, "another breakpoint")] {
+        let (at, shown) = drag(&mut rig, 0, to);
+        assert_eq!(shown, None, "{why}");
+        rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert_eq!(lines(&mut rig, &file), [0, 4], "{why}");
+    }
+    let (at, shown) = drag(&mut rig, 0, 1);
+    assert_eq!(shown, Some(1));
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(lines(&mut rig, &file), [0, 4], "Escape leaves it where it was");
+
+    let (at, _) = drag(&mut rig, 0, 1);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(lines(&mut rig, &file), [1, 4]);
+    let copy = if cfg!(target_os = "macos") { Modifiers::alt() } else { Modifiers::control() };
+    let (at, _) = drag(&mut rig, 1, 3);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, copy);
+    assert_eq!(lines(&mut rig, &file), [1, 3, 4]);
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!(b.drop_in(&file), None);
+        let conditions: Vec<_> = b.in_file(&file).iter().map(|b| b.condition.as_deref()).collect();
+        assert_eq!(conditions, [Some("x > 1"), Some("x > 1"), None]);
+    });
+}
+
+#[gpui_kit::test]
 fn the_gutter_toggles_breakpoints_and_they_follow_edits_and_restarts(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
@@ -92,7 +142,9 @@ fn the_gutter_toggles_breakpoints_and_they_follow_edits_and_restarts(cx: &mut Te
     rig.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     assert_eq!(lines(&mut rig, &file), [4, 6]);
     let at = gutter_at(&mut rig, 6);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     rig.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     assert_eq!(lines(&mut rig, &file), [4], "a second click removes it");
 
     // Text typed at the start of the file pushes the breakpoint down with its line.

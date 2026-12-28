@@ -3720,6 +3720,13 @@ impl LineDecorationProvider for Gutter {
             }
             out.push(decoration);
         }
+        if let Some(line) = breakpoints.drop_in(&self.path).filter(|l| rows.contains(&(*l as usize))) {
+            out.push(
+                LineDecoration::new(line as usize)
+                    .with_gutter_icon(crate::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
+                    .with_slot(area),
+            );
+        }
         let marked = self.bookmarks.read(cx).lines_in(&self.path);
         self.has_bookmarks.set(!marked.is_empty());
         for line in marked.into_iter().filter(|l| rows.contains(&(*l as usize))) {
