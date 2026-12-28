@@ -84,9 +84,6 @@ fn editing_rules(config: &ide_language::LanguageConfig) -> gpui_kit::base::input
     let quotes: Vec<_> = quotes.filter(|q| !own.contains(q)).collect();
     rules = rules.auto_closing_pairs(quotes.into_iter().chain(own));
 
-    if config.ui_mode.is_some() {
-        return rules;
-    }
     if !editing.indent_after.is_empty() {
         // Strings are stepped over whole, and a line comment may follow the end of the code.
         let comment = config.line_comment.as_deref().filter(|c| !c.is_empty());

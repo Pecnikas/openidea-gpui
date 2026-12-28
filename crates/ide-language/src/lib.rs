@@ -116,9 +116,8 @@ pub struct LanguageConfig {
     pub editing: EditingRules,
 }
 
-/// `[editing]` of a language definition: plain data for the editor's typing rules where the
-/// language has no editor mode of its own (indentation) and everywhere (pairing), like the
-/// rules built in for Python.
+/// `[editing]` of a language definition: plain data for the editor's typing rules. It replaces the rules the editor
+/// has built in for the language.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditingRules {
