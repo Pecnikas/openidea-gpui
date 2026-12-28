@@ -4,7 +4,7 @@ use super::Dialect;
 use crate::DbDriver;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Kind {
+pub(crate) enum Kind {
     Word,
     /// A quoted name.
     Quoted,
@@ -17,7 +17,7 @@ pub(super) enum Kind {
 
 /// A token or a comment; `from` and `to` count characters.
 #[derive(Debug, Clone)]
-pub(super) struct Item {
+pub(crate) struct Item {
     pub kind: Kind,
     pub text: String,
     /// The upper-cased text of a word, for keyword checks.
@@ -116,7 +116,7 @@ fn dollar_tag(text: &[char], at: usize) -> Option<usize> {
 }
 
 /// The tokens and comments of `text` in their order.
-pub(super) fn lex(text: &[char], dialect: Dialect) -> Vec<Item> {
+pub(crate) fn lex(text: &[char], dialect: Dialect) -> Vec<Item> {
     use DbDriver::*;
     let is = |d: DbDriver| dialect == Dialect::Db(d);
     let duckdb = dialect == Dialect::Duckdb;
@@ -272,7 +272,7 @@ fn own_keywords(dialect: Dialect) -> &'static str {
     }
 }
 
-pub(super) fn is_reserved(word: &str, dialect: Dialect) -> bool {
+pub(crate) fn is_reserved(word: &str, dialect: Dialect) -> bool {
     let word = &*upper(word, dialect);
     has(RESERVED, word)
         || match dialect {
@@ -283,7 +283,7 @@ pub(super) fn is_reserved(word: &str, dialect: Dialect) -> bool {
         }
 }
 
-pub(super) fn is_keyword(word: &str, dialect: Dialect) -> bool {
+pub(crate) fn is_keyword(word: &str, dialect: Dialect) -> bool {
     is_reserved(word, dialect) || {
         let word = &*upper(word, dialect);
         has(KEYWORDS, word) || has(own_keywords(dialect), word)

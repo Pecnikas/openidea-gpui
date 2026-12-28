@@ -32,6 +32,7 @@ mod heatmap;
 mod import;
 mod menu;
 mod network;
+mod params;
 mod paste;
 mod relations;
 mod rows;
@@ -200,6 +201,8 @@ pub struct Console {
     focus: FocusHandle,
     /// Statements held back until the user confirms the unsafe one, and why it is unsafe.
     pending: Option<(Vec<SqlStatement>, String)>,
+    /// The query parameters' values of the last runs.
+    param_values: HashMap<String, String>,
     /// The tables and columns of the source, once read.
     model: Option<ide_db::CompletionModel>,
 }
@@ -215,8 +218,8 @@ impl Console {
             }
         })
         .detach();
-        cx.subscribe(&editor, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::PressEnter { secondary: true, .. } => this.execute(cx),
+        cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { secondary: true, .. } => this.execute(window, cx),
             InputEvent::Change => this.update_hints(cx),
             _ => {}
         })
@@ -253,6 +256,7 @@ impl Console {
             result_statement: None,
             focus: cx.focus_handle(),
             pending: None,
+            param_values: HashMap::new(),
             model: None,
         };
         this.load_model(cx);
@@ -286,8 +290,9 @@ impl Console {
     }
 
     /// Execute: the selected statements, or the one at the caret; nothing runs when they hold no statement. A
-    /// statement that changes a whole table (a DELETE without WHERE, a TRUNCATE, …) waits for a confirmation.
-    pub fn execute(&mut self, cx: &mut Context<Self>) {
+    /// statement that changes a whole table (a DELETE without WHERE, a TRUNCATE, …) waits for a confirmation, and one
+    /// with query parameters for their values.
+    pub fn execute(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.running {
             return;
         }
@@ -302,16 +307,15 @@ impl Console {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_statements(&host, &w, id, text, from, to, None).await
         });
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 this.running = false;
                 match result {
                     Ok(statements) if statements.is_empty() => {}
                     Ok(statements) => {
-                        match statements.iter().find_map(|s| unsafe_statement(&s.text, this.source.driver)) {
-                            Some(why) => this.pending = Some((statements, why)),
-                            None => this.run(statements, cx),
+                        if let Some(statements) = this.ask_params(statements, window, cx) {
+                            this.run_checked(statements, cx);
                         }
                     }
                     Err(e) => this.error = Some(e.message),
@@ -321,6 +325,15 @@ impl Console {
             .ok();
         })
         .detach();
+    }
+
+    /// Runs `statements`, unless one of them is unsafe: then they wait. A parameter's value can make one unsafe.
+    fn run_checked(&mut self, statements: Vec<SqlStatement>, cx: &mut Context<Self>) {
+        match statements.iter().find_map(|s| unsafe_statement(&s.text, self.source.driver)) {
+            Some(why) => self.pending = Some((statements, why)),
+            None => self.run(statements, cx),
+        }
+        cx.notify();
     }
 
     /// The reason the statements wait for a confirmation, if they do.
@@ -518,7 +531,7 @@ impl Render for Console {
                     .primary()
                     .label(if self.running { "Running\u{2026}" } else { "Execute" })
                     .disabled(self.running)
-                    .on_click(cx.listener(|this, _, _, cx| this.execute(cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.execute(window, cx))),
             )
             .child(
                 grid::tool_button("db-console-stop", "stop", "Cancel Running Statements", cx)
@@ -592,7 +605,7 @@ impl Render for Console {
             .id("db-console")
             .key_context("DbConsole")
             .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &ExecuteQuery, _, cx| this.execute(cx)))
+            .on_action(cx.listener(|this, _: &ExecuteQuery, window, cx| this.execute(window, cx)))
             .on_action(cx.listener(|this, _: &StopQuery, _, _| this.stop()))
             .on_action(cx.listener(|this, _: &LoadAllRows, _, cx| this.load_all(cx)))
             .on_action(cx.listener(|this, _: &ExpandColumnList, window, cx| this.expand_columns(window, cx)))

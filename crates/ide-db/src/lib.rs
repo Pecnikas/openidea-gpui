@@ -19,6 +19,7 @@ pub mod format;
 pub mod history;
 mod mongo;
 mod oracle;
+pub mod params;
 pub mod plan;
 pub mod plugin;
 pub mod secrets;

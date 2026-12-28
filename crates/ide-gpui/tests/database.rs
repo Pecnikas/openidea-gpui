@@ -126,7 +126,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
         rig.cx.update(|window, cx| {
             console.update(cx, |c, cx| {
                 c.set_text("select name from people where id = 1", window, cx);
-                c.execute(cx);
+                c.execute(window, cx);
             })
         });
         let c = console.clone();
@@ -472,7 +472,7 @@ fn a_table_loads_relationships_once_and_keeps_their_error_off_the_page(cx: &mut 
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create view broken as select x from gone", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();
@@ -516,7 +516,7 @@ fn reload_reads_foreign_keys_added_since_the_table_opened(cx: &mut TestAppContex
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create table toys(id integer primary key, owner integer references people(id))", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();
@@ -713,9 +713,11 @@ fn where_and_order_by_filter_the_rows_and_come_back_from_the_history(cx: &mut Te
     // The history holds the one condition that worked, also in a tab opened anew.
     let ws = rig.ws.clone();
     let source = panel.read_with(&rig.cx, |p, _| p.sources[0].clone());
-    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (backend, overlay) = ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
     let again = rig.cx.update(|window, cx| {
-        gpui_kit::AppContext::new(cx, |cx| TableView::new(backend, source, "main".into(), "n".into(), window, cx))
+        gpui_kit::AppContext::new(cx, |cx| {
+            TableView::new(backend, overlay, source, "main".into(), "n".into(), window, cx)
+        })
     });
     drop(again);
     click(&mut rig, "db-where-history", 1);
@@ -1190,7 +1192,8 @@ fn load_all_rows_reads_a_table_to_its_end_and_draws_only_what_is_in_view(cx: &mu
     assert_eq!(rows.len(), 12_001);
     assert_eq!((rows[4999][0].as_deref(), rows[5000][0].as_deref()), (Some("5000"), Some("5001")));
     assert_eq!((rows[11_999][1].as_deref(), rows[12_000][1].as_deref()), (Some("v12000"), None));
-    assert!(on_screen(&mut rig, "db-cell-0-0") && !on_screen(&mut rig, "db-cell-6000-0"));
+    // The new row was scrolled to; the rows that came after are not drawn.
+    assert!(!on_screen(&mut rig, "db-cell-6000-0") && !on_screen(&mut rig, "db-cell-11999-0"));
 
     // The last rows are drawn once they are scrolled to, and can be edited.
     table.update(&mut rig.cx, |t, cx| t.grid().update(cx, |g, cx| g.select(11_998, 1, false, cx)));
@@ -1366,4 +1369,65 @@ fn a_mongodb_source_is_tested_with_the_url_typed_as_its_host(cx: &mut TestAppCon
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
     rig.until("the answer", |cx| panel.read_with(cx, |p, _| p.form_status().is_some_and(|s| s.contains("tlsFoo"))));
     assert!(!rig.project().join(".openidea/data-sources.toml").exists());
+}
+
+#[gpui_kit::test]
+fn a_statement_with_parameters_asks_for_their_values_and_remembers_them(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &NUMBERS);
+    let statements =
+        ["create table people(id integer primary key, name text)", "insert into people values (1, 'Ann'), (2, 'Bob')"];
+    for sql in statements {
+        run(&mut rig, &console, sql);
+    }
+    let names = |rig: &common::Rig| {
+        console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>()))
+    };
+    let some = |names: &[&str]| Some(names.iter().map(|n| Some((*n).to_owned())).collect::<Vec<_>>());
+    let refresh = |rig: &mut common::Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+    let finished = |rig: &mut common::Rig| {
+        let c = console.clone();
+        rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+        refresh(rig);
+    };
+
+    let sql = "select name from people where name = :name or id = ? -- :none ?";
+    run(&mut rig, &console, sql);
+    refresh(&mut rig);
+    assert!(on_screen(&mut rig, "db-param-1") && !on_screen(&mut rig, "db-param-2"), "one field per parameter");
+    // The first field has the keys; Enter runs the statement.
+    rig.cx.simulate_input("'Ann'");
+    click(&mut rig, "db-param-1", 1);
+    rig.cx.simulate_input("2");
+    rig.cx.simulate_keystrokes("enter");
+    finished(&mut rig);
+    assert!(!on_screen(&mut rig, "db-param-0"));
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.error.clone()), None);
+    assert_eq!(names(&rig), some(&["Ann", "Bob"]));
+
+    // The values come back; an empty one is NULL.
+    run(&mut rig, &console, "select :name");
+    refresh(&mut rig);
+    click(&mut rig, "db-params-execute", 1);
+    finished(&mut rig);
+    assert_eq!(names(&rig), some(&["Ann"]));
+
+    // Escape runs nothing.
+    run(&mut rig, &console, "delete from people where id = :id");
+    refresh(&mut rig);
+    rig.cx.simulate_keystrokes("escape");
+    finished(&mut rig);
+    assert!(!on_screen(&mut rig, "db-param-0"));
+    // A value can make a statement unsafe.
+    run(&mut rig, &console, "delete from people where :all");
+    refresh(&mut rig);
+    rig.cx.simulate_input("1 = 1");
+    rig.cx.simulate_keystrokes("enter");
+    finished(&mut rig);
+    assert!(console.read_with(&rig.cx, |c, _| c.unsafe_warning().is_some()));
+    console.update(&mut rig.cx, |c, cx| c.cancel_unsafe(cx));
+    run(&mut rig, &console, "select name from people order by id");
+    assert_eq!(names(&rig), some(&["Ann", "Bob"]));
 }

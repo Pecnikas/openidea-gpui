@@ -78,7 +78,7 @@ impl Client {
         self.rig.cx.update(|window, cx| {
             console.update(cx, |c, cx| {
                 c.set_text(sql, window, cx);
-                c.execute(cx);
+                c.execute(window, cx);
             })
         });
     }
@@ -348,11 +348,11 @@ fn booleans(client: &mut Client) {
 
 /// The partitions of a table are in a folder under it, and revealing one opens the folders above it.
 fn partitions(client: &mut Client) {
+    client.run(&format!("create table {SCHEMA}.orders (id int, kind int) partition by range (id)"));
     client.run(&format!(
-        "create table {SCHEMA}.orders (id int, kind int) partition by range (id); \
-         create table {SCHEMA}.orders_a partition of {SCHEMA}.orders for values from (0) to (9) partition by list (kind); \
-         create table {SCHEMA}.orders_a1 partition of {SCHEMA}.orders_a for values in (1)"
+        "create table {SCHEMA}.orders_a partition of {SCHEMA}.orders for values from (0) to (9) partition by list (kind)"
     ));
+    client.run(&format!("create table {SCHEMA}.orders_a1 partition of {SCHEMA}.orders_a for values in (1)"));
     client.open("orders");
     let table = |name: &str| Node::Table(client.id.clone(), SCHEMA.into(), name.into());
     let (panel, inner) = (client.panel.clone(), table("orders_a1"));

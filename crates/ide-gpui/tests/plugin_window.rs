@@ -515,7 +515,7 @@ fn the_database_tree_has_a_menu_with_the_plugins_entries(cx: &mut TestAppContext
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create table people(id integer primary key, name text)", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();

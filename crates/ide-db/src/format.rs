@@ -2,7 +2,7 @@
 //! AND and OR aligned to the right, subqueries after their parenthesis or as a block. Every statement is replaced on its
 //! own, so the text between statements stays, and so do the lines of the client commands `GO`, `/` and `DELIMITER`.
 
-mod lexer;
+pub(crate) mod lexer;
 
 use crate::{DataSource, DbDriver};
 use ide_core::editor_settings::LanguageCodeStyle;

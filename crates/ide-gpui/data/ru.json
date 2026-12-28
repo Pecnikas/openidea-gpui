@@ -15,6 +15,7 @@
   "Inline Completion": "Встроенное автодополнение",
   "Pause before a suggestion (ms)": "Пауза перед подсказкой (мс)",
   "Show only when typing pauses": "Показывать только при паузе в наборе",
+  "Values are inserted as SQL: quote strings, e.g. 'abc'.": "Значения подставляются как SQL: строки берите в кавычки, например 'abc'.",
   "`{name}` already exists": "`{name}` уже существует",
   "`{name}` no longer exists": "`{name}` больше не существует",
   "A Cherry-pick or Revert from the Git log that stops on conflicts puts the changes it leaves into a changelist named after the commit (the operation's name for several commits). A list of that name is reused; a new one goes away once its changes are committed or reverted.": "Cherry-pick или Revert из журнала Git, остановленные конфликтами, помещают оставшиеся изменения в список с названием коммита (для нескольких коммитов — с названием операции). Список с таким названием используется повторно; новый удаляется, когда его изменения закоммичены или отменены.",
