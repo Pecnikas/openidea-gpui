@@ -849,6 +849,11 @@ impl Tree {
             {
                 this.load_sdks(window, cx);
             }
+            if matches!(event, BackendEvent::Ide(IdeEvent::PythonPackagesChanged))
+                && (this.sdks.is_some() || this.expanded.contains(libraries_node()))
+            {
+                this.load_sdks(window, cx);
+            }
             // The Java server resolved the build: versions a BOM sets are known now.
             if matches!(event, BackendEvent::Ide(IdeEvent::LspRefresh { kind: LspRefreshKind::JavaClasspath, .. })) {
                 this.load_classpaths(cx);
@@ -1781,6 +1786,11 @@ impl Tree {
     }
 
     /// The project's SDKs. A project that is not trusted runs none of its tools and shows none.
+    /// How many times the libraries of the SDKs were asked for.
+    pub fn library_loads(&self) -> usize {
+        self.sdks_request
+    }
+
     fn load_sdks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sdks_request += 1;
         self.sdks_loading = true;
