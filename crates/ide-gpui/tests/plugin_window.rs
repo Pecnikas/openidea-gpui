@@ -1338,6 +1338,30 @@ fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContex
         cx.run_until_parked();
         cx.debug_bounds("plugin-program-approve-process:checkstyle-global").is_none()
     });
+
+    // A language server that could not start for this reason says so once and offers the same review.
+    replace("a third version");
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let failed = || {
+        let event = ide_core::IdeEvent::PluginServerLaunchFailed { plugin_id: id.into(), program: "checkstyle".into() };
+        backend.emit(event);
+    };
+    let offers = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| {
+            let review = |e: &&ide_gpui::prompt::Entry| e.actions.iter().any(|(label, _)| *label == "Review");
+            o.log().iter().filter(review).map(|e| e.actions[0].1.clone()).collect::<Vec<_>>()
+        })
+    };
+    failed();
+    rig.until("the offer", |cx| !offers(cx).is_empty());
+    failed();
+    rig.settle(std::time::Duration::from_millis(300));
+    let review = offers(&rig.cx);
+    assert_eq!(review.len(), 1, "one notice for one replaced file");
+    rig.cx.update(|window, cx| review[0](window, cx));
+    rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Allow new version", window, cx)));
+    rig.until("the approval", |_| plugins.program_for(id, "checkstyle").is_ok());
 }
 
 #[gpui_kit::test]
