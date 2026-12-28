@@ -3,7 +3,9 @@
 
 run.py one VARIANT SCENARIO[,SCENARIO] [--size 1280x800] [--cores 2] [--shot DIR] ...
 Results are appended to --out as one JSON object per scenario."""
-import argparse, json, os, pathlib, shutil, signal, statistics, subprocess, sys, tempfile, time
+import sys
+sys.dont_write_bytecode = True
+import argparse, json, os, pathlib, shutil, signal, statistics, subprocess, sys, tempfile, threading, time
 
 HERE = pathlib.Path(__file__).resolve().parent
 BIN = pathlib.Path(os.environ["BENCH_BIN"])  # main, rows, rows-trace, fork, xdrive, xframes
@@ -62,7 +64,7 @@ class App:
         self.a, self.variant = a, variant
         binary, extra = VARIANTS[variant]
         self.dir = pathlib.Path(tempfile.mkdtemp(prefix="bench-", dir=os.environ.get("BENCH_TMP")))
-        project = self.dir / "project"
+        project = self.dir / "p"
         (project / "src").mkdir(parents=True)
         (project / "Cargo.toml").write_text('[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2024"\n')
         self.file = project / "src/lib.rs"
@@ -80,14 +82,15 @@ class App:
         real = str(project.resolve())
         (self.dir / "data/project-trust.json").write_text(json.dumps({"projects": [real], "locations": [], "restricted": []}))
         w, h = map(int, a.size.split("x"))
-        self.num = f":{a.display}"
-        rest = ["taskset", "-c", "2-3"] if a.cores == 2 else []
-        self.rest = rest
-        self.x = subprocess.Popen([*rest, "Xvfb", self.num, "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "-ac"], stderr=subprocess.DEVNULL)
-        for _ in range(100):
-            if pathlib.Path(f"/tmp/.X11-unix/X{a.display}").exists():
-                break
-            time.sleep(0.05)
+        self.rest = rest = ["taskset", "-c", "2-3"] if a.cores == 2 else []
+        # The server picks a free display and writes its number once it accepts clients.
+        ready, tell = os.pipe()
+        self.x = subprocess.Popen(
+            [*rest, "Xvfb", "-displayfd", str(tell), "-screen", "0", f"{w}x{h}x24", "-nolisten", "tcp", "-ac"],
+            stderr=subprocess.DEVNULL, pass_fds=[tell])
+        os.close(tell)
+        with os.fdopen(ready) as f:
+            self.num = f":{f.readline().strip()}"
         env = {k: v for k, v in os.environ.items() if not k.startswith(("KARYOFORGE_", "OPENIDEA_", "WAYLAND", "LP_"))}
         prefix = "KARYOFORGE" if binary == "fork" else "OPENIDEA"
         env |= {
@@ -108,9 +111,13 @@ class App:
         self.log = self.dir / "log"
         self.p = subprocess.Popen(
             ["taskset", "-c", "0-1" if a.cores == 2 else "0-3", str(BIN / binary), str(project), str(self.file)],
-            env=env, stdout=subprocess.DEVNULL, stderr=open(self.log, "wb"), cwd=self.dir,
+            env=env, stdout=(log := open(self.log, "ab")), stderr=log, cwd=self.dir,
         )
-        self.window = self.find_window(w, h)
+        try:
+            self.window = self.find_window(w, h)
+        except BaseException:
+            self.close()
+            raise
 
     def tool(self, *args, **kw):
         return subprocess.run([*self.rest, *args], env=self.env, check=True, capture_output=True, text=True, **kw).stdout
@@ -124,7 +131,10 @@ class App:
             except subprocess.CalledProcessError:
                 ids = []
             for i in ids:
-                geometry = self.tool("xdotool", "getwindowgeometry", "--shell", i)
+                try:
+                    geometry = self.tool("xdotool", "getwindowgeometry", "--shell", i)
+                except subprocess.CalledProcessError:
+                    continue  # the splash window, closed since the search
                 size = dict(l.split("=") for l in geometry.split())
                 if int(size["WIDTH"]) > 500:
                     self.tool("xdotool", "windowmove", i, "0", "0", "windowsize", i, str(w), str(h), "windowfocus", i)
@@ -156,6 +166,8 @@ class App:
         time.sleep(0.15)
         mark = self.log.stat().st_size
         t0, c0, x0, h0 = time.monotonic_ns(), cpu_ns(self.p.pid), cpu_ns(self.x.pid), threads(self.p.pid)
+        if self.a.midway:
+            threading.Timer(self.a.midway, self.shot, [pathlib.Path(self.a.shot) / f"{self.variant}-{self.a.scenarios}-mid.png"]).start()
         self.drive(script)
         time.sleep(tail)
         t1, c1, x1, h1 = time.monotonic_ns(), cpu_ns(self.p.pid), cpu_ns(self.x.pid), threads(self.p.pid)
@@ -226,13 +238,13 @@ def arguments():
     p.add_argument("--cores", type=int, default=2, choices=[2, 4])
     p.add_argument("--scale", default="1")
     p.add_argument("--theme", default="light")
-    p.add_argument("--display", type=int, default=77)
     p.add_argument("--log", default="error")
     p.add_argument("--env", action="append", default=[])
     p.add_argument("--blink", type=float, default=60, help="ms of caret drawing allowed per half second while settling")
     p.add_argument("--out")
     p.add_argument("--rep", type=int, default=0)
     p.add_argument("--shot")
+    p.add_argument("--midway", type=float, help="seconds into the scenario for a second picture (with --shot, never when timing)")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
     a.hints = False
@@ -240,6 +252,7 @@ def arguments():
 
 
 def main():
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("terminated"))
     import scenarios
     a = arguments()
     names = a.scenarios.split(",")
