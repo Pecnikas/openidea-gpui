@@ -341,7 +341,7 @@ applied when that plugin is installed or enabled later, without a restart.
 required plugins that are missing or too old, and with what those require, from
 one install page that lists each plugin with its own permissions. If one of them
 cannot be downloaded or installed, none is, and the versions in use before stay.
-The plugin's own optional dependencies are offered unchecked. When a required
+Its own optional dependencies are a separate choice there. When a required
 plugin is not in the marketplace, no version suits every plugin that needs it,
 or plugins require each other, the IDE names them and installs nothing.
 `openidea-plugin index` writes each package's `[[depends]]` to the index for
@@ -436,6 +436,19 @@ let entities = project.call_plugin_api("acme.orm.entities", "list", None)?;
 In tests, `MockHost::set_plugin_api(api, method, answer)` answers calls and
 `MockHost::plugin_api_calls()` lists those made. The
 [plugin-apis fixture](../crates/ide-plugin/tests/fixtures/plugin-apis) shows both sides.
+
+**Checks between plugins.** `openidea-plugin index` sees every package, so it also checks
+that they fit together. It looks at the newest version of each plugin, with the newest
+version its `[[depends]]` accept, and writes no index when
+
+- plugins require each other, directly or through others;
+- a plugin calls an API that the version it would get doesn't expose, or exposes in a
+  version `apis` doesn't accept. Raise the major version of a plugin that drops an API.
+
+It only warns when a new major version drops an API that an earlier listed version exposes,
+when no listed version of a dependency is accepted, and when plugins that call an API depend
+on each other through an optional dependency. A dependency that isn't in the index is not
+reported.
 
 ### Activation
 
