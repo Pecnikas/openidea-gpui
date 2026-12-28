@@ -484,6 +484,8 @@ pub struct Workspace {
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::chooser::Chooser>,
     pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
+    /// The replaced executables of plugins' language servers a review was offered for, by plugin and program.
+    pub(crate) reviewed_programs: HashMap<(String, String), String>,
     plugin_navigation: Entity<crate::plugins::navigation::Navigation>,
     pub(crate) plugin_events: crate::plugins::events::Events,
     pub(crate) plugin_debugs: Vec<crate::plugins::requests::PluginDebug>,
@@ -1435,6 +1437,7 @@ impl Workspace {
             find_popup: find_popup.clone(),
             chooser,
             plugin_prompts: Default::default(),
+            reviewed_programs: Default::default(),
             plugin_navigation,
             plugin_events: crate::plugins::events::Events::new(window.is_window_active()),
             plugin_debugs: Vec::new(),
@@ -4530,6 +4533,9 @@ impl Workspace {
                 let prompt =
                     crate::askpass::Prompt { id: *id, prompt: prompt.clone(), kind: *kind, remember: *remember };
                 self.askpass.update(cx, |a, cx| a.push(prompt, window, cx));
+            }
+            BackendEvent::Ide(IdeEvent::PluginServerLaunchFailed { plugin_id, program }) => {
+                self.plugin_server_failed(plugin_id, program, cx)
             }
             BackendEvent::Ide(IdeEvent::AskpassDone { id }) => {
                 self.askpass.update(cx, |a, cx| a.done(*id, window, cx));

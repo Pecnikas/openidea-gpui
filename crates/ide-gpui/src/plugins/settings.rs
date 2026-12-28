@@ -19,8 +19,9 @@ use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, Wind
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeError, IdeResult};
-use ide_host::plugins::PluginInfo;
+use ide_host::plugins::{PluginInfo, PluginProgram, commands};
 use ide_host::plugins::ui_points::{SettingOption, SettingSchema, setting_icon_asset};
+use ide_plugin::ProgramChange;
 use ide_workspace::SettingsScope;
 use ide_workspace::settings::{key_segments, plugin_setting};
 use serde::Deserialize;
@@ -328,6 +329,8 @@ pub struct PluginSettings {
     /// The stored entries of the secret groups, `group/entry`.
     entries: Vec<String>,
     info: Option<PluginInfo>,
+    /// The approved executables of `process:` permissions that need attention, by capability and scope.
+    programs: Vec<(String, SettingsScope, PluginProgram)>,
     /// An action of the page, a secret or a permission is on its way.
     busy: bool,
     error: Option<String>,
@@ -382,6 +385,7 @@ impl PluginSettings {
             secrets,
             entries: Vec::new(),
             info: None,
+            programs: Vec::new(),
             busy: false,
             error: None,
             marked: None,
@@ -418,11 +422,140 @@ impl PluginSettings {
                 this.entries =
                     stored.into_iter().filter(|(name, set)| *set && !own(name)).map(|(name, _)| name).collect();
                 this.info = info;
+                this.inspect_programs(cx);
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    fn inspect_programs(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend(cx).clone();
+        let (Some(plugins), Some(info)) = (backend.plugins(), &self.info) else { return };
+        let mut scopes = vec![SettingsScope::Global];
+        scopes.extend(backend.plugin_project().map(|_| SettingsScope::Project));
+        let granted = info.capabilities.iter().filter(|c| c.granted && c.id.starts_with("process:"));
+        let wanted: Vec<_> = granted.flat_map(|c| scopes.iter().map(|s| (c.id.clone(), *s))).collect();
+        if wanted.is_empty() {
+            self.programs.clear();
+            return;
+        }
+        let id = info.id.clone();
+        let task = backend.call(cx, move |host, w| async move {
+            let mut found = Vec::new();
+            for (cap, scope) in wanted {
+                let program = cap["process:".len()..].to_owned();
+                let state = commands::plugin_program(&host, &plugins, &w, id.clone(), program, scope).await;
+                if let Ok(Some(state)) = state
+                    && !matches!(state, PluginProgram::Ready { .. })
+                {
+                    found.push((cap, scope, state));
+                }
+            }
+            Ok(found)
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                this.programs = found;
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Asks about the file that replaced an approved executable, then approves exactly that one.
+    fn approve_program(
+        &mut self,
+        cap: String,
+        scope: SettingsScope,
+        change: ProgramChange,
+        revision: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let backend = self.backend(cx).clone();
+        let (Some(plugins), Some(info)) = (backend.plugins(), &self.info) else { return };
+        let (id, program) = (info.id.clone(), cap["process:".len()..].to_owned());
+        let body = super::programs::change_text(&info.name, &change, backend.is_remote());
+        let title = tr("Approve plugin executable").to_string();
+        let answer = question(title, body, ("plugin-program", "Allow new version"), window, cx);
+        cx.spawn(async move |this, cx| {
+            if !answer.await.unwrap_or(false) {
+                return;
+            }
+            let task = this.update(cx, |this, cx| {
+                this.busy = true;
+                this.error = None;
+                cx.notify();
+                backend.call(cx, move |host, w| async move {
+                    commands::plugin_reapprove_program(&host, &plugins, &w, id, program, scope, revision).await
+                })
+            });
+            let Ok(task) = task else { return };
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.busy = false;
+                this.error = result.err().map(|e| e.message);
+                this.reload(cx);
+                cx.notify();
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// What is wrong with the approved executables of `cap`, with the approval of a new file.
+    fn program_rows(&self, cap: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let error = theme::palette(cx).error;
+        let mut rows = Vec::new();
+        for (_, scope, state) in self.programs.iter().filter(|(c, _, _)| c == cap) {
+            let name = if *scope == SettingsScope::Project { "Project" } else { "Global" };
+            let (path, text) = match state {
+                PluginProgram::Ready { .. } => continue,
+                PluginProgram::Changed { path, .. } => (path, "{path} changed since you approved it."),
+                PluginProgram::Unavailable { path } => (path, "{path} is unavailable."),
+            };
+            let text = format!("{}: {}", tr(name), message(text, "path", &path.to_string_lossy()));
+            let approve = match state {
+                PluginProgram::Changed { change, revision, .. } => {
+                    let (cap, scope, change, revision) = (cap.to_owned(), *scope, change.clone(), revision.clone());
+                    let id = format!("plugin-program-approve-{cap}-{}", name.to_lowercase());
+                    Some(
+                        Button::new(SharedString::from(id.clone()))
+                            .debug_selector(move || id)
+                            .label(tr("Approve new file"))
+                            .small()
+                            .disabled(self.busy)
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                this.approve_program(
+                                    cap.clone(),
+                                    scope,
+                                    change.clone(),
+                                    revision.clone(),
+                                    window,
+                                    cx,
+                                )
+                            })),
+                    )
+                }
+                _ => None,
+            };
+            rows.push(
+                div()
+                    .pl_6()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
+                    .child(div().min_w_0().text_size(metrics::fs_small()).text_color(error).child(text))
+                    .children(approve)
+                    .into_any_element(),
+            );
+        }
+        rows
     }
 
     /// Runs `work` on the plugin host, then reads the page's state again.
@@ -1226,6 +1359,7 @@ impl PluginSettings {
                     )
                     .into_any_element(),
             );
+            rows.extend(self.program_rows(&cap.id, cx));
         }
         for (i, net) in info.net_settings.iter().enumerate() {
             let Some(host) = net.pending.clone() else { continue };
@@ -1391,8 +1525,6 @@ fn ask(
     window: &mut Window,
     cx: &mut App,
 ) -> futures::channel::oneshot::Receiver<bool> {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    let answer = Rc::new(std::cell::Cell::new(Some(tx)));
     let title = messages("Allow {name} to connect to {host}?", &[("name", plugin), ("host", host)]);
     let how = if http {
         "The connection is unencrypted HTTP: anyone on the network can read it."
@@ -1405,18 +1537,32 @@ fn ask(
         tr("Deny leaves the host unapproved; you can approve it any time in the plugin's permissions.").to_string(),
     ]
     .join(" ");
+    let allow = if http { "Allow unencrypted HTTP" } else { "Allow" };
+    question(title, body, ("plugin-host", allow), window, cx)
+}
+
+/// A yes or no where Enter, Escape and closing mean Deny. `allow`: the start of the buttons' ids and the Allow label.
+fn question(
+    title: String,
+    body: String,
+    (id, allow): (&'static str, &'static str),
+    window: &mut Window,
+    cx: &mut App,
+) -> futures::channel::oneshot::Receiver<bool> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let answer = Rc::new(std::cell::Cell::new(Some(tx)));
     window.open_alert_dialog(cx, move |alert, _, _| {
-        let button = |id: &'static str, label: &str, allow: bool| {
-            let answer = answer.clone();
-            Button::new(id).debug_selector(move || id.into()).label(tr(label)).small().on_click(move |_, window, cx| {
+        let button = |name: &str, label: &str, allow: bool| {
+            let (answer, id) = (answer.clone(), format!("{id}-{name}"));
+            Button::new(SharedString::from(id.clone())).debug_selector(move || id).label(tr(label)).small().on_click(move |_, window, cx| {
                 if let Some(tx) = answer.take() {
                     tx.send(allow).ok();
                 }
                 window.close_dialog(cx);
             })
         };
-        let allow = button("plugin-host-allow", if http { "Allow unencrypted HTTP" } else { "Allow" }, true);
-        let deny = button("plugin-host-deny", "Deny", false).primary();
+        let allow = button("allow", allow, true);
+        let deny = button("deny", "Deny", false).primary();
         let closed = answer.clone();
         alert
             .title(title.clone())

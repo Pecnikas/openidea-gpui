@@ -1168,6 +1168,7 @@ pub(super) struct Shared {
     pub(super) prompts_blocked: Mutex<BTreeSet<String>>,
     /// One network question per plugin; refusals throttle all hosts for 30 seconds.
     net_prompts: Mutex<HashMap<String, Option<Instant>>>,
+    program_reviews: Mutex<HashMap<ReviewKey, ReviewGate>>,
     pub net_hosts_session_only: AtomicBool,
     session_net_hosts: Mutex<HashMap<String, BTreeSet<String>>>,
     /// Setting-derived approvals kept for the session only (remote hosts),
@@ -1208,6 +1209,8 @@ pub(super) struct Shared {
     /// plugin → files it shows problems for, withdrawn when it stops.
     diagnostics: Mutex<HashMap<String, BTreeSet<PathBuf>>>,
     project_generations: Mutex<HashMap<PathBuf, u64>>,
+    /// How often each project was closed. Its generation also moves on with every file change.
+    project_closes: Mutex<HashMap<PathBuf, u64>>,
     pub secrets: RwLock<Arc<dyn SecretStore>>,
     pub path_var: RwLock<super::PathVar>,
     pub languages: Arc<super::PluginLanguages>,
@@ -1305,6 +1308,7 @@ impl Shared {
             prompts: Mutex::default(),
             prompts_blocked: Mutex::default(),
             net_prompts: Mutex::default(),
+            program_reviews: Mutex::default(),
             net_hosts_session_only: AtomicBool::new(false),
             session_net_hosts: Mutex::default(),
             session_setting_hosts: Mutex::default(),
@@ -1334,6 +1338,7 @@ impl Shared {
             timers: Mutex::default(),
             diagnostics: Mutex::default(),
             project_generations: Mutex::default(),
+            project_closes: Mutex::default(),
             log_tabs: Mutex::default(),
         })
     }
@@ -1357,7 +1362,14 @@ impl Shared {
     /// Moves a closed project's generation on rather than forgetting it, so a handle
     /// taken before the close stays stale if the project is opened again.
     pub(super) fn close_project_generation(&self, root: &Path) {
+        *self.project_closes.lock().entry(root.to_path_buf()).or_default() += 1;
         self.bump_project_generation(root);
+    }
+
+    /// Stays the same while `root` is open, and differs once it was closed and opened again.
+    fn project_closes(&self, root: &Path) -> Result<u64, HostError> {
+        self.project_generation(root)?;
+        Ok(self.project_closes.lock().get(root).copied().unwrap_or_default())
     }
 
     pub(super) fn workspace(&self) -> Option<Arc<dyn PluginWorkspace>> {
@@ -1647,6 +1659,7 @@ impl Shared {
         }
         self.withdraw_prompts(plugin);
         self.net_prompts.lock().remove(plugin);
+        self.program_reviews.lock().retain(|(id, _, _), _| id != plugin);
         self.session_net_hosts.lock().remove(plugin);
         self.session_setting_hosts.lock().remove(plugin);
         let removed: Vec<(Option<String>, String)> = {
@@ -1843,6 +1856,10 @@ fn entries(dir: &Path) -> Result<impl Iterator<Item = (PathBuf, usize)>, HostErr
     }
     Ok(out.into_iter())
 }
+
+type ReviewKey = (String, String, Option<PathBuf>);
+/// One outstanding decision per scoped tool, retaining only the last refused revision.
+type ReviewGate = Arc<Mutex<Option<String>>>;
 
 pub(super) struct PluginApi {
     pub pkg: Package,
@@ -2056,6 +2073,15 @@ impl PluginApi {
     }
 
     pub(super) fn approved_program_in_project(&self, program: &str, root: Option<&Path>) -> Result<PathBuf, HostError> {
+        self.program_for_start(program, root, None)
+    }
+
+    fn program_for_start(
+        &self,
+        program: &str,
+        root: Option<&Path>,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
+    ) -> Result<PathBuf, HostError> {
         self.require_process_trust(root)?;
         let cap = format!("process:{program}");
         let pin = self.program_pin(&cap, root).ok_or_else(|| {
@@ -2065,7 +2091,123 @@ impl PluginApi {
                  clear {cap} in Settings › Plugins and select it again"
             ))
         })?;
-        pin.verify().map(Path::to_path_buf).map_err(|e| HostError::Denied(format!("{cap}: {e}")))
+        match (pin.verify(), review) {
+            (Ok(path), _) => Ok(path.to_path_buf()),
+            (Err(e), None) => Err(HostError::Denied(format!("{cap}: {e}"))),
+            (Err(e), Some(request)) => {
+                let start = Instant::now();
+                let result = self.review_changed_program(program, root, &pin, request, &e);
+                request.waited.set(start.elapsed());
+                result
+            }
+        }
+    }
+}
+
+impl PluginApi {
+    fn review_changed_program(
+        &self,
+        program: &str,
+        root: Option<&Path>,
+        pin: &ProgramPin,
+        review: &ide_plugin::ProcessReview<'_>,
+        reason: &str,
+    ) -> Result<PathBuf, HostError> {
+        use super::programs::{describe, inspect_file, replace_pin, revision, scoped_pin};
+
+        let subject = review.subject;
+        let cap = Capability::Process(program.to_owned());
+        let key = cap.to_string();
+        let denied = || HostError::Denied(format!("{cap}: {reason}"));
+        let window_root = self.shared.project_of(review.client);
+        let closes = root.map(|r| self.shared.project_closes(r)).transpose()?;
+        let check = || {
+            if review.cancel.is_cancelled()
+                || self.shared.client_closed(review.client)
+                || closes != root.map(|r| self.shared.project_closes(r)).transpose()?
+                || window_root != self.shared.project_of(review.client)
+            {
+                return Err(HostError::Cancelled);
+            }
+            self.require_process_trust(root)
+        };
+        check()?;
+        let effective = |ledger: &Ledger| {
+            if root.is_some()
+                && let Some(local) = scoped_pin(ledger, subject, &cap, root)
+            {
+                return Some((root, local));
+            }
+            scoped_pin(ledger, subject, &cap, None).map(|global| (None, global))
+        };
+        let (scope, previous) = effective(&self.shared.ledger.lock()).ok_or_else(denied)?;
+        if previous.path != pin.path {
+            return Err(denied());
+        }
+        // Serialize only decisions for this grant. Never hold the ledger or a
+        // plugin lifecycle lock while a window is waiting for the user.
+        let gate = self
+            .shared
+            .program_reviews
+            .lock()
+            .entry((self.id().into(), key.clone(), scope.map(Path::to_path_buf)))
+            .or_default()
+            .clone();
+        let mut refused = loop {
+            if let Some(guard) = gate.try_lock_for(Duration::from_millis(100)) {
+                break guard;
+            }
+            check()?;
+        };
+        check()?;
+        let current = inspect_file(&previous).ok_or_else(denied)?;
+        let (owner, live) = effective(&self.shared.ledger.lock()).ok_or_else(denied)?;
+        if owner != scope || live.path != pin.path {
+            return Err(denied());
+        }
+        if live.same_file(&current) {
+            // A concurrent request already approved this version.
+            return self.approved_program_in_project(program, root);
+        }
+        if live != previous || previous.hash != pin.hash {
+            return Err(denied());
+        }
+        let version = revision(subject, &cap, scope, &previous, &current).map_err(|_| denied())?;
+        if refused.as_ref() == Some(&version) {
+            return Err(denied());
+        }
+        let change = describe(&cap, scope, &previous, &current).map_err(|_| denied())?;
+        let answer = self.ask(Some(review.client), Prompt::ProgramChanged { change }, review.cancel)?;
+        if !matches!(answer, Some(keys) if keys == ["allow"]) {
+            *refused = Some(version);
+            return Err(denied());
+        }
+        let confirmed = inspect_file(&previous).filter(|b| b.same_file(&current)).ok_or_else(denied)?;
+        check()?;
+        {
+            let mut ledger = self.shared.ledger.lock();
+            if effective(&ledger).is_none_or(|(owner, live)| owner != scope || live != previous) {
+                return Err(denied());
+            }
+            let next = replace_pin(&mut ledger, subject, &cap, scope, &previous, confirmed)
+                .map_err(|e| HostError::Failed(e.to_string()))?;
+            if let Some(project) = scope {
+                self.shared.project_pins.write().insert((self.id().into(), key, project.into()), next);
+            } else {
+                self.shared.pins.write().insert((self.id().into(), key), next);
+            }
+        }
+        *refused = None;
+        drop(refused);
+        self.shared.languages.invalidate();
+        self.shared.sink.emit(None, PluginEvent::LanguagesChanged);
+        self.shared.sink.emit(None, PluginEvent::CommandsChanged);
+        check()?;
+        let accepted = self.program_pin(&cap.to_string(), root).ok_or_else(denied)?;
+        if accepted.path != current.path || accepted.hash != current.hash {
+            return Err(denied());
+        }
+        accepted.verify().map(Path::to_path_buf).map_err(|_| denied())
     }
 }
 
@@ -2885,6 +3027,7 @@ impl HostApi for PluginApi {
         cwd: Option<String>,
         cancel: &CancellationToken,
         timeout: Duration,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
     ) -> Result<String, HostError> {
         ide_plugin::validate_label(&key, 128)?;
         ide_plugin::validate_label(&title, 256)?;
@@ -2898,7 +3041,7 @@ impl HostApi for PluginApi {
             Some(cwd) => project_subdirectory(&root, cwd)?,
             None => root.clone(),
         };
-        let binary = self.approved_program_in_project(&cmd.program, Some(&root))?;
+        let binary = self.program_for_start(&cmd.program, Some(&root), review)?;
         let mut command = StdCommand::new(&binary);
         append_process_env(&mut command, &cmd.env)?;
         if cmd.args.iter().any(|a| a.contains('\0')) {
@@ -4759,7 +4902,7 @@ impl HostApi for PluginApi {
             return Err(HostError::Cancelled);
         }
         self.require_process_trust(root.as_deref())?;
-        if ledger::approve_program(&binary.path).map_err(HostError::Failed)? != binary {
+        if !ledger::approve_program(&binary.path).map_err(HostError::Failed)?.same_file(&binary) {
             return Err(HostError::Failed(format!("{key}: executable changed during approval")));
         }
         let mut ledger = self.shared.ledger.lock();
@@ -4788,9 +4931,10 @@ impl HostApi for PluginApi {
         cancel: &CancellationToken,
         timeout: Duration,
     ) -> Result<ProcessOutput, HostError> {
-        self.run_process_with_options(cmd, cwd, stdin, cancel, timeout, None)
+        self.run_process_with_options(cmd, cwd, stdin, cancel, timeout, None, None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_process_with_options(
         &self,
         cmd: ProcessCommand,
@@ -4799,13 +4943,14 @@ impl HostApi for PluginApi {
         cancel: &CancellationToken,
         timeout: Duration,
         options: Option<ProcessOptions>,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
     ) -> Result<ProcessOutput, HostError> {
         let max_output = options
             .and_then(|o| o.max_output_bytes)
             .map(|b| (b as usize).clamp(1 << 10, MAX_ALLOWED_OUTPUT))
             .unwrap_or(MAX_OUTPUT);
         self.require_process_trust(cmd.approval_root.as_deref())?;
-        let binary = self.approved_program_in_project(&cmd.program, cwd.or(cmd.approval_root.as_deref()))?;
+        let binary = self.program_for_start(&cmd.program, cwd.or(cmd.approval_root.as_deref()), review)?;
         let cwd = self.spawn_dir(cwd);
         let mut command = StdCommand::new(&binary);
         ide_core::process::prepare(&mut command);
@@ -4956,7 +5101,7 @@ impl HostApi for PluginApi {
         }
     }
     fn start_process(&self, cmd: ProcessCommand, cwd: Option<&Path>, client: Option<&str>) -> Result<u64, HostError> {
-        self.start_process_stream(cmd, cwd, client, None)
+        self.start_process_stream(cmd, cwd, client, None, None)
     }
 
     fn start_process_stream(
@@ -4965,9 +5110,10 @@ impl HostApi for PluginApi {
         cwd: Option<&Path>,
         client: Option<&str>,
         options: Option<ProcessOptions>,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
     ) -> Result<u64, HostError> {
         self.require_process_trust(cmd.approval_root.as_deref())?;
-        let binary = self.approved_program_in_project(&cmd.program, cwd.or(cmd.approval_root.as_deref()))?;
+        let binary = self.program_for_start(&cmd.program, cwd.or(cmd.approval_root.as_deref()), review)?;
         let cwd = self.spawn_dir(cwd);
         if client.is_some_and(|c| self.shared.closed_clients.lock().contains(c)) {
             return Err(HostError::Cancelled);
@@ -5313,8 +5459,9 @@ impl HostApi for PluginApi {
         program: &str,
         args: Vec<String>,
         cwd: Option<&Path>,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
     ) -> Result<(), HostError> {
-        let binary = self.approved_program_in_project(program, cwd)?;
+        let binary = self.program_for_start(program, cwd, review)?;
         let cwd = cwd.map(Path::to_path_buf).unwrap_or_else(|| self.shared.data_dir.join(self.id()));
         let _ = std::fs::create_dir_all(&cwd);
         let event = PluginEvent::OpenTerminal {
@@ -5345,9 +5492,10 @@ impl HostApi for PluginApi {
         key: String,
         title: String,
         log: ide_plugin::ServiceLog,
+        review: Option<&ide_plugin::ProcessReview<'_>>,
     ) -> Result<(), HostError> {
         // Fails now, rather than in the tab, when the approved file is gone or changed.
-        self.approved_program_in_project(&log.program, self.shared.project_of(client).as_deref())?;
+        self.program_for_start(&log.program, self.shared.project_of(client).as_deref(), review)?;
         {
             let mut all = self.shared.log_tabs.lock();
             let tabs = all.entry((self.id().to_owned(), client.to_owned())).or_default();

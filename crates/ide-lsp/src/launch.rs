@@ -101,7 +101,7 @@ impl Launcher for ProcessLauncher {
         let search = server_search_path(config, root);
         let binary = match &config.pinned {
             // A plugin's server: the approved program, unchanged since.
-            Some(pin) => Some(pin.verify().map_err(LaunchError::Failed)?.to_path_buf()),
+            Some(pin) => Some(pin.binary.verify().map_err(LaunchError::Failed)?.to_path_buf()),
             // mise can delegate to rustup, which tries the same shim again.
             None => find_live_command(&config.command, &search, root, cancel).or_else(|| {
                 (config.command == "rust-analyzer").then(|| installed_rustup_tool(&config.command)).flatten()
@@ -133,7 +133,7 @@ impl Launcher for ProcessLauncher {
             return false;
         }
         if let Some(pin) = &config.pinned {
-            return pin.path.is_file();
+            return pin.binary.path.is_file();
         }
         ide_core::tool_path::find_command(&config.command, &server_search_path(config, root), root).is_some()
     }

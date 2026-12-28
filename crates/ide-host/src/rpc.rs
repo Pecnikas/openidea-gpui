@@ -370,7 +370,9 @@ pub fn client_accepts(event: &IdeEvent, trusted: bool) -> bool {
         | IdeEvent::RemoteConnectionLost { .. }
         | IdeEvent::UpdateStatusChanged { .. }
         | IdeEvent::UpdateAvailable { .. } => false,
-        IdeEvent::McpRequest { .. } | IdeEvent::McpRequestClosed { .. } => trusted,
+        IdeEvent::McpRequest { .. } | IdeEvent::McpRequestClosed { .. } | IdeEvent::PluginServerLaunchFailed { .. } => {
+            trusted
+        }
         IdeEvent::DbSourcesChanged
         | IdeEvent::AutomationsChanged
         | IdeEvent::PlotAdded { .. }
@@ -555,6 +557,9 @@ mod tests {
         ] {
             assert!(!client_accepts(&event, false), "{event:?}");
         }
+        let failed = IdeEvent::PluginServerLaunchFailed { plugin_id: "toy".into(), program: "toylsp".into() };
+        assert!(!client_accepts(&failed, false));
+        assert!(client_accepts(&failed, true));
         // Even for a trusted remote project, desktop-owned events stay blocked while remote MCP prompts pass.
         assert!(client_accepts(&IdeEvent::McpRequest { id: 1, request: confirm }, true));
         assert!(client_accepts(&IdeEvent::McpRequestClosed { id: 1 }, true));

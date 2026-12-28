@@ -410,6 +410,7 @@ pub trait HostApi: Send + Sync {
         cwd: Option<String>,
         cancel: &CancellationToken,
         timeout: Duration,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<String, HostError>;
     /// Writes only to an owned, live terminal.
     fn write_terminal(
@@ -833,6 +834,7 @@ pub trait HostApi: Send + Sync {
         timeout: Duration,
     ) -> Result<ProcessOutput, HostError>;
     /// Runs `cmd` with configurable capture options (API 1.15).
+    #[allow(clippy::too_many_arguments)]
     fn run_process_with_options(
         &self,
         cmd: ProcessCommand,
@@ -841,6 +843,7 @@ pub trait HostApi: Send + Sync {
         cancel: &CancellationToken,
         timeout: Duration,
         options: Option<crate::types::ProcessOptions>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<ProcessOutput, HostError>;
     /// Delivers every event of `kind`, dropping its path filter.
     fn subscribe(&self, kind: EventKind);
@@ -880,6 +883,7 @@ pub trait HostApi: Send + Sync {
         cwd: Option<&Path>,
         client: Option<&str>,
         options: Option<crate::types::ProcessOptions>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<u64, HostError>;
     /// What process `id` printed since the last call, each stream at most
     /// `max` bytes (the rest waits for the next call), and its status once it
@@ -937,11 +941,19 @@ pub trait HostApi: Send + Sync {
         program: &str,
         args: Vec<String>,
         cwd: Option<&Path>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<(), HostError>;
     fn open_location(&self, client: Option<&str>, path: &Path, line: u32, column: u32) -> Result<(), HostError>;
     /// Opens a log tab `key` in `client`'s window following `log` (already
     /// checked against the plugin's grants and limits).
-    fn open_log_tab(&self, client: &str, key: String, title: String, log: ServiceLog) -> Result<(), HostError>;
+    fn open_log_tab(
+        &self,
+        client: &str,
+        key: String,
+        title: String,
+        log: ServiceLog,
+        review: Option<&crate::ProcessReview<'_>>,
+    ) -> Result<(), HostError>;
     /// The IDE's UI language as a BCP 47 tag.
     fn locale(&self) -> String;
     /// The active window theme's light/dark appearance (API 1.26).
@@ -2526,7 +2538,7 @@ impl Runtime {
             version: doc.version,
             text: doc.text.clone(),
         };
-        let decision = self.call("rename.policy", invocation, timeout, |e, store| {
+        let decision = self.call(invocation, timeout, |e, store| {
             e.rename_policy.as_ref().expect("checked").call_check(store, &d, pos_to_wit(at), new_name)
         })?;
         Ok(match decision {
@@ -4037,7 +4049,7 @@ impl Runtime {
         let data = self.store.data_mut();
         let granted = std::mem::replace(&mut data.granted, call.granted.clone());
         data.answering = true;
-        let result = self.call("api", invocation, self.limits.timeout, |e, store| {
+        let result = self.call(invocation, self.limits.timeout, |e, store| {
             let project = store.data_mut().new_project(call.root.clone())?;
             let result = e.api_provider.as_ref().expect("checked").call_call(
                 &mut *store,

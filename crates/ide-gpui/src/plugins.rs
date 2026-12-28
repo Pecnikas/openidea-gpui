@@ -12,6 +12,7 @@ pub mod links;
 pub mod markers;
 pub mod merge;
 pub mod navigation;
+pub mod programs;
 pub mod prompts;
 pub mod requests;
 pub mod screenshots;

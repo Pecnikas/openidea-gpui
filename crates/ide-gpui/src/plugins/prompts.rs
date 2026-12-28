@@ -245,6 +245,10 @@ impl Workspace {
                 let question = Question { title, body, input: None, choices: vec![allow, Choice::cancel()] };
                 self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
             }
+            Prompt::ProgramChanged { change } => {
+                let allow = self.answering("Allow new version", reply, |_| "allow".to_owned(), cx);
+                self.ask_program_change(&plugin, &change, allow, window, cx);
+            }
             Prompt::PickDirectory { title, .. } => {
                 let options =
                     PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(title.into()) };

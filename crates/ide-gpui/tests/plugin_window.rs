@@ -11,8 +11,9 @@ use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseB
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
+use ide_host::plugins::Consent;
 use std::ops::Range;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const PLUGIN: &str = "test.window-ui";
 
@@ -743,8 +744,9 @@ fn api_plugin(dir: &Path, name: &str, version: &str, rest: &str) -> PathBuf {
 
 #[gpui_kit::test]
 fn each_api_of_another_plugin_is_asked_about_on_its_own(cx: &mut TestAppContext) {
-    let mut rig = common::project(cx, &[("a.txt", b"a\n")]);
-    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend.plugins().unwrap());
+    let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.trust();
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
     let packages = tempfile::tempdir().unwrap();
     let call = "[[contributes.commands]]\nid = \"call\"\ntitle = \"Call\"\n";
     let reader = format!(

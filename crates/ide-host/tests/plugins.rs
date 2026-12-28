@@ -2522,8 +2522,8 @@ fn replaced_binaries_are_refused() {
 /// every project; its server starts only while `process:` is granted, from
 /// the approved file.
 #[cfg(unix)]
-#[test]
-fn plugin_languages_join_the_registry_and_start_only_granted_servers() {
+#[tokio::test]
+async fn plugin_languages_join_the_registry_and_start_only_granted_servers() {
     use ide_core::LanguageId;
     use ide_language::LanguageRegistry;
     let f = fixture(Limits::default());
@@ -2536,7 +2536,7 @@ fn plugin_languages_join_the_registry_and_start_only_granted_servers() {
 
     let registry = LanguageRegistry::load(None).unwrap();
     registry.attach_plugins(f.host.language_store().clone());
-    let project = registry.fork();
+    let project = Arc::new(registry.fork());
     let toy = LanguageId::new("toy");
     assert_eq!(project.detect(Path::new("/p/a.toy"), None), LanguageId::plain_text());
 
@@ -2555,11 +2555,42 @@ fn plugin_languages_join_the_registry_and_start_only_granted_servers() {
     // Granted: the server is pinned to the approved file.
     f.host.set_capability("language-toy", "process:toylsp", true).unwrap();
     let server = project.get(&toy).unwrap().language_servers[0].clone();
-    let pin = server.pinned.expect("pinned");
+    let pin = server.pinned.expect("pinned").binary;
     assert_eq!(pin.verify().unwrap(), dunce::canonicalize(bin.join("toylsp")).unwrap());
     // Replaced afterwards: refused when it would start.
     std::fs::write(bin.join("toylsp"), "#!/bin/sh\necho replaced\n").unwrap();
     assert!(pin.verify().unwrap_err().contains("changed since it was approved"));
+
+    // A blocked server offers a review without starting the replacement.
+    // Reconfiguration after approval must use the new pin on the existing route.
+    let marker = tmp.path().join("started");
+    std::fs::write(bin.join("toylsp"), "#!/bin/sh\necho ready > started\n").unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let sink = Arc::new(move |event| {
+        if let ide_core::IdeEvent::PluginServerLaunchFailed { plugin_id, program } = event {
+            let _ = tx.send((plugin_id, program));
+        }
+    });
+    let lsp = ide_lsp::LspManager::new(tmp.path().into(), project.clone(), sink);
+    lsp.did_open(ide_core::DocId::next(), &tmp.path().join("a.toy"), &toy, 1, "text");
+    let notice = tokio::time::timeout(Duration::from_secs(10), rx.recv()).await.unwrap().unwrap();
+    assert_eq!(notice, ("language-toy".into(), "toylsp".into()));
+    assert!(!marker.exists());
+    let Some(ide_host::plugins::PluginProgram::Changed { revision, .. }) =
+        f.host.inspect_program("language-toy", "toylsp", None).unwrap()
+    else {
+        panic!("expected replacement")
+    };
+    f.host.reapprove_program("language-toy", "toylsp", None, &revision).unwrap();
+    lsp.reconfigure().await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while !marker.exists() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap();
+    lsp.shutdown_all().await;
 
     // Revoked, then disabled.
     f.host.set_capability("language-toy", "process:toylsp", false).unwrap();
@@ -3669,7 +3700,48 @@ fn checkstyle_approves_a_late_install_in_the_running_command() {
     assert_eq!(ledger.check_binary(&subject, &ide_extension::Capability::Process("checkstyle".into())).unwrap(), path);
     assert_eq!(run().unwrap().as_deref(), Some("0 problems"));
     std::fs::write(&exe, "#!/bin/sh\nexit 0\n").unwrap();
+    // A save has a window but is not a user command. It cannot ask for a new pin.
+    f.take_events();
+    let java = f.project.join("src/A.java");
+    f.host.post_events(Some("main"), vec![WorkbenchEvent::FileSaved(to_ipc(&java))]);
+    f.host.flush_events_at(Instant::now() + Duration::from_secs(3));
+    assert!(f.host.wait_events(Duration::from_secs(10)));
+    assert!(!f.take_events().iter().any(|(_, event)| matches!(event, PluginEvent::PromptRequested { .. })));
+
+    let review = |allow: bool, replace: bool| {
+        std::thread::scope(|scope| {
+            let command = scope.spawn(run);
+            let (id, prompt) = prompt_in_window(&f, "main");
+            if replace {
+                std::fs::write(&exe, "#!/bin/sh\n# latest\necho '<checkstyle/>'\n").unwrap();
+            }
+            assert!(f.host.answer_prompt(&id, allow.then(|| vec!["allow".into()])));
+            let ide_plugin::Prompt::ProgramChanged { change } = prompt else { panic!("wrong prompt") };
+            assert_eq!(change.path, path.to_str().unwrap());
+            assert_eq!(change.capability, "process:checkstyle");
+            assert!(!change.project);
+            assert!(change.approved_ms.is_some() && change.previous_size.is_some());
+            command.join().unwrap()
+        })
+    };
+    assert!(review(false, false).unwrap_err().contains("changed since it was approved"));
     assert!(run().unwrap_err().contains("changed since it was approved"));
+    std::fs::write(&exe, "#!/bin/sh\n# another version\nexit 0\n").unwrap();
+    assert!(review(true, true).unwrap_err().contains("changed since it was approved"));
+    assert!(f.host.program_for("test.checkstyle", "checkstyle").is_err());
+    // The project closing while the question is open ends the command.
+    std::thread::scope(|scope| {
+        let command = scope.spawn(run);
+        let (id, _) = prompt_in_window(&f, "main");
+        f.host.project_closed(&f.project, "main");
+        f.host.answer_prompt(&id, Some(vec!["allow".into()]));
+        assert!(command.join().unwrap().unwrap_err().contains("cancel"));
+    });
+    assert!(f.host.program_for("test.checkstyle", "checkstyle").is_err());
+    assert_eq!(review(true, false).unwrap().as_deref(), Some("0 problems"));
+    assert_eq!(run().unwrap().as_deref(), Some("0 problems"));
+    let saved = ide_extension::ledger::Ledger::load(&f.plugins_dir);
+    assert_eq!(saved.check_binary(&subject, &ide_extension::Capability::Process("checkstyle".into())).unwrap(), path);
 }
 
 /// Checkstyle: a save runs the approved `checkstyle` and publishes
@@ -8646,6 +8718,66 @@ fn api14_oauth_wait_excludes_the_call_budget_and_closes_after_redirect() {
         std::thread::sleep(Duration::from_millis(5));
     }
     f.run("api14", "global-status", Some("still running")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn settings_reapproves_only_the_reviewed_file_in_its_original_scope() {
+    use ide_extension::ledger::{Ledger, Subject};
+    use std::os::unix::fs::PermissionsExt;
+    let f = fixture(Limits::default());
+    let id = "test.checkstyle";
+    let program = "checkstyle";
+    let cap = "process:checkstyle";
+    f.install(&sample("checkstyle"));
+    let global = f.project.join("custom-checkstyle");
+    let project = f.project.join("project-checkstyle");
+    let root = Some(f.project.as_path());
+    for (scope, file) in [(None, &global), (root, &project)] {
+        std::fs::write(file, "#!/bin/sh\nexit 0\n").unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        f.host.choose_program(id, cap, scope, Some(file)).unwrap();
+        assert!(matches!(f.host.inspect_program(id, program, scope).unwrap(), Some(PluginProgram::Ready { .. })));
+        std::fs::write(file, "#!/bin/sh\nexit 1\n").unwrap();
+    }
+    let changed = |scope, file: &Path| {
+        let Some(PluginProgram::Changed { path, revision, .. }) = f.host.inspect_program(id, program, scope).unwrap()
+        else {
+            panic!("expected a changed executable")
+        };
+        assert_eq!(path.as_ref(), file);
+        revision
+    };
+    let global_revision = changed(None, &global);
+    let project_revision = changed(root, &project);
+    assert!(f.host.reapprove_program(id, program, root, &global_revision).is_err());
+    assert!(f.host.reapprove_program(id, program, Some(&f.plugins_dir), &project_revision).is_err());
+    assert!(f.host.program_for_project(id, program, root).is_err());
+    f.host.reapprove_program(id, program, root, &project_revision).unwrap();
+    assert_eq!(f.host.program_for_project(id, program, root).unwrap(), project);
+    assert!(f.host.program_for(id, program).is_err());
+
+    // A second replacement invalidates the dialog, even at the same path.
+    std::fs::write(&global, "#!/bin/sh\nexit 2\n").unwrap();
+    assert!(f.host.reapprove_program(id, program, None, &global_revision).is_err());
+    assert!(f.host.program_for(id, program).is_err());
+    f.host.reapprove_program(id, program, None, &changed(None, &global)).unwrap();
+    let ledger = Ledger::load(&f.plugins_dir);
+    let subject = Subject::Installed(id.into());
+    let process = ide_extension::Capability::Process(program.into());
+    assert_eq!(ledger.program_choice(&subject, &process), Some(global.as_path()));
+    assert_eq!(ledger.check_binary(&subject, &process).unwrap(), global);
+    assert_eq!(ledger.check_binary_in_project(&subject, &process, root).unwrap(), project);
+
+    std::fs::remove_file(&project).unwrap();
+    assert!(matches!(f.host.inspect_program(id, program, root).unwrap(), Some(PluginProgram::Unavailable { .. })));
+    assert!(f.host.reapprove_program(id, program, root, &project_revision).is_err());
+    std::fs::write(&global, "#!/bin/sh\nexit 3\n").unwrap();
+    let pending = changed(None, &global);
+    f.host.set_capability(id, cap, false).unwrap();
+    assert!(f.host.reapprove_program(id, program, None, &pending).is_err());
+    assert!(f.host.inspect_program(id, program, None).unwrap().is_none());
+    assert!(f.host.program_for(id, program).is_err());
 }
 
 #[cfg(unix)]
