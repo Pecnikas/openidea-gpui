@@ -6,7 +6,7 @@ use crate::testcompare::Comparison;
 use crate::testtree::{Event, Results, Status};
 use regex::{Captures, Regex};
 use roxmltree::{Document, Node, ParsingOptions};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 /// Stand for ESC and the BEL that ends some of its sequences, which XML can't hold, until the text is read.
@@ -30,24 +30,44 @@ pub struct Imported {
     pub output: Vec<String>,
 }
 
+/// One tree for the JUnit XML reports of a build: Surefire, Gradle and others write a file per test class.
+#[derive(Default)]
+pub struct JunitTree(Reader);
+
+impl JunitTree {
+    pub fn finish(mut self) -> Imported {
+        self.0.results.finish(None);
+        Imported { results: self.0.results, name: None, output: self.0.rest }
+    }
+}
+
+pub enum Report {
+    /// An exported run.
+    Run(Box<Imported>),
+    /// A JUnit XML report, now part of the tree.
+    Junit,
+}
+
 /// `None` for a file that isn't a test report.
-pub fn parse(xml: &str) -> Option<Imported> {
+pub fn parse(xml: &str, junit: &mut JunitTree) -> Option<Report> {
     let xml = parseable(xml);
     let options = ParsingOptions { allow_dtd: true, ..ParsingOptions::default() };
     let doc = Document::parse_with_options(&xml, options).ok()?;
     let root = doc.root_element();
-    let mut read = Reader::default();
-    let mut name = None;
     match root.tag_name().name() {
         "testrun" => {
-            name = attr(root, "name").filter(|n| !n.is_empty());
+            let mut read = Reader::default();
             read.test_run(root);
+            read.results.finish(None);
+            let name = attr(root, "name").filter(|n| !n.is_empty());
+            Some(Report::Run(Box::new(Imported { results: read.results, name, output: read.rest })))
         }
-        "testsuites" | "testsuite" => read.suite(root, &[]),
-        _ => return None,
+        "testsuites" | "testsuite" => {
+            junit.0.suite(root, &[]);
+            Some(Report::Junit)
+        }
+        _ => None,
     }
-    read.results.finish(None);
-    Some(Imported { results: read.results, name, output: read.rest })
 }
 
 /// Reports carry what tests printed, control characters included, raw or as `&#27;`. No XML parser accepts them. In
@@ -160,6 +180,9 @@ fn printed_by(e: Node) -> String {
 struct Reader {
     results: Results,
     used: HashMap<Vec<String>, u32>,
+    /// The paths of a JUnit tree that hold tests, and the tests' own. No path is both: only leaves are counted.
+    groups: HashSet<Vec<String>>,
+    tests: HashSet<Vec<String>>,
     rest: Vec<String>,
     /// Suites whose set-up or tear-down failed though none of their tests did: failures no test counts.
     failed_suites: u32,
@@ -172,13 +195,28 @@ impl Reader {
         let first = path(name.to_owned());
         let mut n = self.used.get(&first).copied().unwrap_or(0);
         let mut unique = first.clone();
-        while self.used.contains_key(&unique) {
+        while self.used.contains_key(&unique) || self.groups.contains(&unique) {
             n += 1;
             unique = path(format!("{name} #{n}"));
         }
         self.used.insert(first, n.max(1));
         self.used.insert(unique.clone(), 1);
         unique
+    }
+
+    /// The path of a group of tests, numbered where a test has it already.
+    fn group(&mut self, names: &[String]) -> Vec<String> {
+        let mut path = Vec::new();
+        for name in names {
+            path.push(name.clone());
+            let mut n = 0;
+            while self.tests.contains(&path) {
+                n += 1;
+                *path.last_mut().expect("the name") = format!("{name} #{n}");
+            }
+            self.groups.insert(path.clone());
+        }
+        path
     }
 
     /// Adds to a node's output whole: unlike a run's, there is no console that still has what a cap leaves out.
@@ -247,8 +285,8 @@ impl Reader {
         let name = name.unwrap_or_default();
         let mut suite_path = parent_path.to_vec();
         suite_path.extend(Some(name.clone()).filter(|n| !n.is_empty()));
-        // The groups of this suite's own tests.
-        let mut groups: Vec<Vec<String>> = Vec::new();
+        // The groups of this suite's own tests, and where they are in the tree.
+        let mut groups: HashMap<Vec<String>, Vec<String>> = HashMap::new();
         for e in named(suite, &["testsuite", "testcase"]) {
             if e.tag_name().name() == "testsuite" {
                 self.suite(e, &suite_path);
@@ -263,19 +301,17 @@ impl Reader {
                 (true, false) => vec![class.clone()],
             };
             let class = if class.is_empty() { group.last().cloned().unwrap_or_default() } else { class };
-            self.case(e, &class, &group);
-            if !groups.contains(&group) {
-                groups.push(group);
-            }
+            let at = groups.entry(group).or_insert_with_key(|group| self.group(group)).clone();
+            self.case(e, &class, &at);
         }
         // Gradle and others write what the tests printed once, for the whole suite.
         let printed = printed_by(suite);
         if printed.is_empty() {
             return;
         }
-        let group = match &groups[..] {
-            [one] => Some(one.clone()),
-            _ => [suite_path, vec![name]].into_iter().find(|p| groups.contains(p)),
+        let group = match groups.len() {
+            1 => groups.into_values().next(),
+            _ => [suite_path, vec![name]].iter().find_map(|p| groups.remove(p)),
         };
         match group {
             Some(group) => {
@@ -294,6 +330,7 @@ impl Reader {
         let not_run = ["notrun", "disabled", "skipped"].iter().any(|s| status.eq_ignore_ascii_case(s));
         let name = attr(e, "name").filter(|n| !n.is_empty()).unwrap_or_else(|| class.to_owned());
         let path = self.unique(group, &name);
+        self.tests.insert(path.clone());
         let node = self.results.node(&path);
         let failure =
             failures.iter().map(|f| failure_text(*f)).filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
@@ -324,6 +361,43 @@ fn trim_end_of_line(text: &str) -> &str {
 mod tests {
     use super::*;
     use crate::testexport::{Info, xml};
+
+    fn parse(xml: &str) -> Option<Imported> {
+        let mut junit = JunitTree::default();
+        Some(match super::parse(xml, &mut junit)? {
+            Report::Run(run) => *run,
+            Report::Junit => junit.finish(),
+        })
+    }
+
+    /// One tree shows the tests of all reports, also those two of them share.
+    #[test]
+    fn junit_reports_of_a_build_share_one_tree() {
+        let suite = |name: &str, test: &str| {
+            format!("<testsuite name='{name}'><testcase classname='{name}' name='{test}'/></testsuite>")
+        };
+        let printed =
+            |t: &str| format!("<testsuites><testsuite name='s'><system-out>{t}</system-out></testsuite></testsuites>");
+        let tree = |reports: &[String]| {
+            let mut junit = JunitTree::default();
+            for report in reports {
+                assert!(matches!(super::parse(report, &mut junit), Some(Report::Junit)));
+            }
+            junit.finish()
+        };
+        let read = tree(&[suite("A", "x"), suite("B", "y"), suite("A", "x"), printed("one"), printed("two")]);
+        let (counts, roots) = (read.results.counts(), read.results.roots.len());
+        assert_eq!((counts.passed, counts.failed, roots), (3, 0, 2));
+        assert_eq!(read.output, ["one", "two"]);
+
+        // A test named like a group of another report counts, whichever comes first.
+        let leaf = "<testsuite name='cart'><testcase classname='test' name='total'><failure/></testcase></testsuite>";
+        let group = "<testsuite name='cart'><testsuite name='total'><testcase classname='test' name='adds'/></testsuite></testsuite>";
+        for reports in [[leaf, group], [group, leaf]] {
+            let counts = tree(&reports.map(str::to_owned)).results.counts();
+            assert_eq!((counts.passed, counts.failed), (1, 1), "{reports:?}");
+        }
+    }
 
     fn path(names: &[&str]) -> Vec<String> {
         names.iter().map(|n| (*n).to_owned()).collect()

@@ -362,6 +362,7 @@
   "No refactoring applies here": "Здесь нет подходящего рефакторинга",
   "Nothing to generate here": "Здесь нечего создавать",
   "Proxy, e.g. http://login@host:80 or socks5://host:1080; empty: none": "Прокси, например http://логин@узел:80 или socks5://узел:1080; пусто — без прокси",
+  "Some files were not imported: {error}": "Некоторые файлы не импортированы: {error}",
   "The language server does not offer it here": "Языковой сервер не предлагает его здесь",
   "No classes to move to": "Нет классов, в которые можно переместить",
   "No fields or parameters to move the method to": "Нет полей или параметров, в которые можно переместить метод",
