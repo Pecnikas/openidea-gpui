@@ -1722,6 +1722,80 @@ fn version_of(rig: &Rig, panel: &Entity<ide_gpui::pypackages::PackagesPanel>, na
 }
 
 /// Runs `op` on `requirement` in the panel and waits for the list after it.
+/// An environment whose pip runs the shell script `pip`, with `$log` a file beside the interpreter.
+#[cfg(unix)]
+fn venv_with_pip(dir: &Path, pip: &str) -> PathBuf {
+    let python = venv_with(dir, None, false);
+    let real = std::fs::canonicalize(&python).unwrap();
+    std::fs::remove_file(&python).unwrap();
+    let real = real.display();
+    let script = format!(
+        "#!/bin/sh\nlog=\"$0.log\"\ncase \"$*\" in\n*'pip --version'*) echo 'pip 24.0' ;;\n*'-m pip '*)\n{pip}\n;;\n*) exec {real} \"$@\" ;;\nesac\n"
+    );
+    std::fs::write(&python, script).unwrap();
+    common::make_executable(&python);
+    python
+}
+
+/// The interpreter is read again (another one, or closed settings): the request for the old list ends with its process.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_package_list_no_longer_wanted_stops(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with_pip(&project.join(".venv"), "case \"$*\" in *' list --format'*) echo $$ >> \"$log\"; exec sleep 600 ;; esac");
+    });
+    rig.trust();
+    let log = rig.project().join(".venv/bin/python.log");
+    let runs = || std::fs::read_to_string(&log).unwrap_or_default().lines().map(str::to_owned).collect::<Vec<_>>();
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    rig.cx.update(|window, _| window.refresh());
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.python_packages());
+    rig.until("pip lists the packages", |cx| {
+        cx.update(|window, _| window.refresh());
+        !runs().is_empty()
+    });
+    let first = runs()[0].clone();
+    panel.update(&mut rig.cx, |p, cx| p.reload(cx));
+    let alive = || Command::new("kill").args(["-0", &first]).stderr(std::process::Stdio::null()).status().unwrap();
+    rig.until("the first pip ends", |_| !alive().success());
+}
+
+/// Packages changed in Python Packages: the libraries of the Project view are read again.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn installing_a_package_refreshes_the_external_libraries(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"pkgs\"\nversion = \"0\"\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with_pip(&project.join(".venv"), "case \"$*\" in *list*) echo '[]' ;; *) echo done ;; esac");
+    });
+    rig.trust();
+    let python = rig.project().join(".venv/bin/python");
+    let panel = packages_panel(&mut rig, &python);
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let changed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = changed.clone();
+    let _subscription = rig.cx.update(|_, cx| {
+        cx.subscribe(&events, move |_, event, _| {
+            if matches!(event, ide_gpui::backend::BackendEvent::Ide(ide_core::IdeEvent::PythonPackagesChanged)) {
+                count.set(count.get() + 1);
+            }
+        })
+    });
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    // External Libraries is the last row.
+    let row: &'static str = Box::leak(format!("tree-row-{}", tree.read_with(&rig.cx, |t, _| t.visible().len())).into());
+    let at = rig.cx.debug_bounds(row).expect("External Libraries").center();
+    rig.cx.simulate_click(at, gpui_kit::Modifiers::default());
+    rig.cx.run_until_parked();
+    let loads = |rig: &Rig| tree.read_with(&rig.cx, |t, _| t.library_loads());
+    let before = loads(&rig);
+    assert!(before > 0, "the libraries were read");
+    package_job(&mut rig, &panel, ide_gpui::pypackages::Op::Install, "tinypkg");
+    rig.until("the event", |_| changed.get() == 1);
+    assert_eq!(loads(&rig), before + 1);
+}
+
 fn package_job(
     rig: &mut Rig,
     panel: &Entity<ide_gpui::pypackages::PackagesPanel>,

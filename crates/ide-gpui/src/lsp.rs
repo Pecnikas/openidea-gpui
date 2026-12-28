@@ -274,10 +274,10 @@ impl Extras {
 #[derive(Default, Clone)]
 pub struct Slot(Rc<Cell<Option<RequestId>>>);
 
-struct Guard {
+pub(crate) struct Guard {
     host: Arc<Host>,
     slot: Rc<Cell<Option<RequestId>>>,
-    id: RequestId,
+    pub(crate) id: RequestId,
 }
 
 impl Slot {
@@ -287,7 +287,7 @@ impl Slot {
         }
     }
 
-    fn begin(&self, host: &Arc<Host>) -> Guard {
+    pub(crate) fn begin(&self, host: &Arc<Host>) -> Guard {
         let id = RequestId::next();
         if let Some(previous) = self.0.replace(Some(id)) {
             host.cancel_request(previous);
@@ -297,7 +297,7 @@ impl Slot {
 }
 
 impl Guard {
-    fn finish(&self) {
+    pub(crate) fn finish(&self) {
         if self.slot.get() == Some(self.id) {
             self.slot.set(None);
         }
