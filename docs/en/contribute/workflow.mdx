@@ -77,7 +77,7 @@ A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when i
 `.github/workflows/ci.yml` runs on every push and pull request to `main`:
 
 - **Linux**: `cargo build -p ide-gpui`, tests of the rest of the workspace, then `ide-host` and `ide-lsp` tests one test binary at a time.
-- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
+- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them and `everything.rs`, the longest, has a third to itself.
 - **macOS arm64**: `cargo build -p ide-gpui`.
 
 `.github/workflows/platform-tests.yml` (Windows and macOS tests) runs nightly and by hand the whole test suite on Windows and macOS.
