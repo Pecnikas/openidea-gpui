@@ -92,6 +92,8 @@ pub struct SettingsStore {
     /// The Project Structure plugins contribute (`project-structure.set`), by plugin id: kept in
     /// memory only and merged under the files' own ([`with_contributions`]).
     contributions: RwLock<BTreeMap<String, ProjectStructureSettings>>,
+    /// Reads the workspace members' settings ([`Self::effective_for`]).
+    members: Mutex<ProjectSettingsReader>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -517,6 +519,8 @@ fn with_contributions(mut own: Settings, contributions: &BTreeMap<String, Projec
 pub struct ProjectSettingsReader {
     global_file: PathBuf,
     user: Option<(Option<String>, UserLayer)>,
+    /// The project read last, under `user`: its root, its file's text and its settings.
+    last: Option<(PathBuf, Option<String>, Settings)>,
     #[cfg(test)]
     user_merges: usize,
 }
@@ -526,6 +530,7 @@ impl ProjectSettingsReader {
         Self {
             global_file: config_dir.join(PROJECT_FILE),
             user: None,
+            last: None,
             #[cfg(test)]
             user_merges: 0,
         }
@@ -534,22 +539,29 @@ impl ProjectSettingsReader {
     /// The effective settings of the project at `root`.
     pub fn effective(&mut self, root: &Path) -> Settings {
         let text = read_layer_text(&self.global_file);
-        let user = match self.user.take() {
-            Some((previous, user)) if previous == text => user,
-            _ => {
-                #[cfg(test)]
-                {
-                    self.user_merges += 1;
-                }
-                user_layer(&self.global_file, text.as_deref(), &mut Vec::new())
+        if self.user.as_ref().is_none_or(|(previous, _)| *previous != text) {
+            #[cfg(test)]
+            {
+                self.user_merges += 1;
             }
-        };
-        let settings = project_settings(
-            std::borrow::Cow::Borrowed(&user),
-            Some(&project_dir::path(root, PROJECT_FILE)),
-            &mut Vec::new(),
-        );
-        self.user = Some((text, user));
+            let user = user_layer(&self.global_file, text.as_deref(), &mut Vec::new());
+            self.user = Some((text, user));
+            self.last = None;
+        }
+        let (_, user) = self.user.as_ref().expect("read above");
+        let project_file = project_dir::path(root, PROJECT_FILE);
+        let project_text = readable_project_file(&project_file).and_then(read_layer_text);
+        // A workspace's folder takes settings from its workspace file too.
+        let reusable = !root.join(crate::workspace::FILE).exists();
+        if let Some((last, text, settings)) = &self.last
+            && reusable
+            && last == root
+            && *text == project_text
+        {
+            return settings.clone();
+        }
+        let settings = project_settings(std::borrow::Cow::Borrowed(user), Some(&project_file), &mut Vec::new());
+        self.last = reusable.then(|| (root.to_owned(), project_text, settings.clone()));
         settings
     }
 }
@@ -637,6 +649,7 @@ impl SettingsStore {
             warnings: RwLock::default(),
             own: RwLock::new(Settings::default()),
             contributions: RwLock::default(),
+            members: Mutex::new(ProjectSettingsReader::new(config_dir)),
         };
         store.reload();
         store
@@ -691,6 +704,11 @@ impl SettingsStore {
     /// Reads the settings of other projects under the same user settings ([`Self::for_project`]).
     pub fn reader(&self) -> ProjectSettingsReader {
         ProjectSettingsReader::new(self.global_file.parent().unwrap_or(Path::new("")))
+    }
+
+    /// The effective settings [`Self::for_project`] would have now, without merging unchanged files again.
+    pub fn effective_for(&self, root: &Path) -> Settings {
+        self.members.lock().effective(root)
     }
 
     /// Effective (merged) settings.
@@ -1332,6 +1350,18 @@ mod tests {
         assert_eq!(merges(&mut reader, "[editor]\nfontSize = 12\n"), 2);
         assert_eq!(merges(&mut reader, "[editor]\nfontSize = 11\n"), 3);
         assert_eq!(reader.effective(&workspace).general.project_name, "Shop");
+
+        // Reading one project again follows its file and the user's.
+        let store = SettingsStore::load(&config, Some(&workspace));
+        for (user, project) in [(11, 8), (11, 6), (12, 6), (12, 6)] {
+            std::fs::write(&global, format!("[editor]\nfontSize = {user}\n")).unwrap();
+            project_file(&members[0], &format!("[editor]\ntabSize = {project}\n"));
+            let read = store.effective_for(&members[0]);
+            assert_eq!(read, store.for_project(&members[0]).effective());
+            assert_eq!((read.editor.font_size, read.editor.tab_size), (user as f32, project));
+        }
+        std::fs::remove_file(project_dir::path(&members[0], PROJECT_FILE)).unwrap();
+        assert_eq!(store.effective_for(&members[0]), store.for_project(&members[0]).effective());
     }
 
     #[test]
