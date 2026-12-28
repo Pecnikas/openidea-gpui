@@ -7963,6 +7963,134 @@
     "kind": "expression",
     "id": "ruby.7"
    }
+  ],
+  "django-html": [
+   {
+    "description": "if",
+    "body": "{% if $COND$ %}\n\t$SELECTION$\n{% endif %}$END$",
+    "variables": [
+     {
+      "name": "COND",
+      "defaultValue": "\"condition\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.0"
+   },
+   {
+    "description": "for",
+    "body": "{% for $ITEM$ in $ITEMS$ %}\n\t$SELECTION$\n{% endfor %}$END$",
+    "variables": [
+     {
+      "name": "ITEM",
+      "defaultValue": "\"item\""
+     },
+     {
+      "name": "ITEMS",
+      "defaultValue": "\"items\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.1"
+   },
+   {
+    "description": "with",
+    "body": "{% with $NAME$=$VALUE$ %}\n\t$SELECTION$\n{% endwith %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"name\""
+     },
+     {
+      "name": "VALUE",
+      "defaultValue": "\"value\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.2"
+   },
+   {
+    "description": "block",
+    "body": "{% block $NAME$ %}\n\t$SELECTION$\n{% endblock %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"block\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.3"
+   },
+   {
+    "description": "{{ }}",
+    "body": "{{ $SELECTION$ }}$END$",
+    "kind": "expression",
+    "id": "template.4"
+   }
+  ],
+  "jinja-html": [
+   {
+    "description": "if",
+    "body": "{% if $COND$ %}\n\t$SELECTION$\n{% endif %}$END$",
+    "variables": [
+     {
+      "name": "COND",
+      "defaultValue": "\"condition\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.0"
+   },
+   {
+    "description": "for",
+    "body": "{% for $ITEM$ in $ITEMS$ %}\n\t$SELECTION$\n{% endfor %}$END$",
+    "variables": [
+     {
+      "name": "ITEM",
+      "defaultValue": "\"item\""
+     },
+     {
+      "name": "ITEMS",
+      "defaultValue": "\"items\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.1"
+   },
+   {
+    "description": "with",
+    "body": "{% with $NAME$=$VALUE$ %}\n\t$SELECTION$\n{% endwith %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"name\""
+     },
+     {
+      "name": "VALUE",
+      "defaultValue": "\"value\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.2"
+   },
+   {
+    "description": "block",
+    "body": "{% block $NAME$ %}\n\t$SELECTION$\n{% endblock %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"block\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.3"
+   },
+   {
+    "description": "{{ }}",
+    "body": "{{ $SELECTION$ }}$END$",
+    "kind": "expression",
+    "id": "template.4"
+   }
   ]
  }
 }

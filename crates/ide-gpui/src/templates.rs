@@ -330,6 +330,124 @@ fn unity_context(language: &str, path: &Path) -> Option<&'static str> {
     path.ancestors().skip(1).any(ide_workspace::unity::is_project).then_some(context)
 }
 
+pub const PYTHON_STATEMENT: &str = "python-statement";
+pub const PYTHON_EXPRESSION: &str = "python-expression";
+
+/// The contexts Settings offers, by group: id and label. Others (of plugins and features) are typed.
+pub const CONTEXTS: &[(&str, &[(&str, &str)])] = &[
+    ("Everywhere", &[("any", "Everywhere")]),
+    (
+        "Languages",
+        &[
+            ("c", "C"),
+            ("cpp", "C++"),
+            ("csharp", "C#"),
+            ("django-html", "Django HTML"),
+            ("dockerfile", "Dockerfile"),
+            ("go", "Go"),
+            ("html", "HTML"),
+            ("http", "HTTP"),
+            ("java", "Java"),
+            ("javascript", "JavaScript"),
+            ("javascriptreact", "JavaScript JSX"),
+            ("jinja-html", "Jinja HTML"),
+            ("json", "JSON"),
+            ("kotlin", "Kotlin"),
+            ("markdown", "Markdown"),
+            ("php", "PHP"),
+            ("python", "Python"),
+            ("ruby", "Ruby"),
+            ("rust", "Rust"),
+            ("shellscript", "Shell Script"),
+            ("sql", "SQL"),
+            ("svelte", "Svelte"),
+            ("toml", "TOML"),
+            ("typescript", "TypeScript"),
+            ("typescriptreact", "TypeScript JSX"),
+            ("vue", "Vue"),
+            ("xml", "XML"),
+            ("yaml", "YAML"),
+            ("zig", "Zig"),
+        ],
+    ),
+    ("Web", &[("jsx", "JSX")]),
+    ("Python", &[(PYTHON_STATEMENT, "Statement"), (PYTHON_EXPRESSION, "Expression")]),
+    ("HTTP Client", &[(crate::httpedit::REQUEST, "HTTP request")]),
+    (
+        "Unity",
+        &[
+            ("unity-csharp", "C# script"),
+            ("unity-asmdef", "Assembly definition"),
+            ("unity-asmref", "Assembly reference"),
+        ],
+    ),
+];
+
+/// Whether a statement or an expression belongs at `offset` of a Python file; `None` in comments and strings.
+pub fn python_context(text: &str, offset: usize) -> Option<&'static str> {
+    let before = text.get(..offset)?;
+    let word = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    let line = word.rfind('\n').map_or(0, |i| i + 1);
+    let head = word[line..].trim();
+    let in_expression = crate::smartkeys::parsed("python", text, |root| {
+        let mut open = 0usize;
+        let mut cursor = root.walk();
+        // The tokens before the word, in order: a bracket still open holds an expression, also over lines.
+        loop {
+            let node = cursor.node();
+            let skipped = matches!(node.kind(), "comment" | "string") && node.end_byte() <= word.len();
+            if node.start_byte() < word.len() {
+                if matches!(node.kind(), "comment" | "string_content")
+                    && (node.end_byte() > word.len() || (node.kind() == "comment" && node.start_byte() >= line))
+                {
+                    return Some(None);
+                }
+                if !skipped && cursor.goto_first_child() {
+                    continue;
+                }
+                match node.kind() {
+                    // The word starts the text of the string.
+                    "string_start" if node.end_byte() == word.len() => return Some(None),
+                    "(" | "[" | "{" => open += 1,
+                    ")" | "]" | "}" => open = open.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Some(Some(open > 0));
+                }
+            }
+            if cursor.node().start_byte() >= word.len() {
+                return Some(Some(open > 0));
+            }
+        }
+    })
+    .unwrap_or(Some(false))?;
+    let continued = word[..line].trim_end_matches(['\n', '\r']).ends_with('\\');
+    let header = head.strip_prefix("async ").unwrap_or(head).split(|c: char| !c.is_alphanumeric()).next();
+    let opens_body = head.ends_with(':')
+        && header.is_some_and(|w| {
+            matches!(
+                w,
+                "if" | "elif"
+                    | "else"
+                    | "for"
+                    | "while"
+                    | "try"
+                    | "except"
+                    | "finally"
+                    | "with"
+                    | "def"
+                    | "class"
+                    | "match"
+                    | "case"
+            )
+        });
+    let statement = !in_expression && !continued && (head.is_empty() || head.ends_with(';') || opens_body);
+    Some(if statement { PYTHON_STATEMENT } else { PYTHON_EXPRESSION })
+}
+
 /// The web's `applicableTemplates`; `context` is what the caret's place adds to the language.
 pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool, context: Option<&'static str>) -> Vec<Live> {
     let unity = unity_context(language, path);
@@ -1857,6 +1975,15 @@ mod tests {
         assert_eq!(wrap("php", "for", "work();"), "for ($i = 0; $i < ; $i++) {\n    work();\n}");
         assert_eq!(wrap("php", "foreach", "work();"), "foreach ( as $value) {\n    work();\n}");
         assert_eq!(wrap("php", "try / catch", "$b;"), "try {\n    $b;\n} catch (\\Exception $e) {\n    \n}");
+        assert_eq!(wrap("django-html", "if", "<p>"), "{% if condition %}\n    <p>\n{% endif %}");
+        assert_eq!(wrap("jinja-html", "for", "<p>"), "{% for item in items %}\n    <p>\n{% endfor %}");
+        let inline = surround_entries(&User::default(), "django-html", false, true, false, false, None);
+        assert_eq!(inline.iter().filter(|e| !e.template).map(|e| e.label.as_str()).collect::<Vec<_>>(), ["{{ }}"]);
+        let tag = |context| {
+            let all = surround_entries(&User::default(), "typescriptreact", false, true, false, true, context);
+            all.iter().any(|e| e.id == "surround.html.tag")
+        };
+        assert!(tag(Some("jsx")) && !tag(None));
         assert_eq!(wrap("swift", "repeat / while", "a()"), "repeat {\n    a()\n} while ()");
         assert_eq!(wrap("ruby", "unless", "a\nb"), "unless \n    a\n    b\nend");
     }
