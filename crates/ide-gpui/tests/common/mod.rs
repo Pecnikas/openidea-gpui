@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
-use gpui_kit::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, WindowOptions};
+use gpui_kit::{
+    AppContext as _, Bounds, Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, TestAppContext,
+    VisualTestContext, WindowOptions,
+};
 use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -76,6 +79,24 @@ pub fn settled(cx: &mut VisualTestContext, selector: &'static str) -> Option<Bou
         last = now;
     }
     last
+}
+
+/// Presses `button` on `selector` and releases it where the element is by then: what is laid out again while it is
+/// pressed can move from under the pointer, and that is no click. The output of a failed test shows the places.
+pub fn press(
+    cx: &mut VisualTestContext,
+    selector: &'static str,
+    button: MouseButton,
+    modifiers: Modifiers,
+    click_count: usize,
+) {
+    let place = settled(cx, selector).unwrap_or_else(|| panic!("{selector} is not on screen"));
+    let position = place.center();
+    cx.simulate_event(MouseDownEvent { position, button, modifiers, click_count, first_mouse: false });
+    let now = cx.debug_bounds(selector);
+    println!("{button:?} {click_count} on {selector} at {place:?}, then {now:?}");
+    let position = now.map_or(position, |b| b.center());
+    cx.simulate_event(MouseUpEvent { position, button, modifiers, click_count });
 }
 
 pub fn rig(cx: &mut TestAppContext) -> Rig {
