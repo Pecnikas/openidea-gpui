@@ -42,7 +42,9 @@ user.name.nn      →  if (user.name != null) { … }
 items.for         →  for (var item : items) { … }
 ```
 
-Postfix templates are available for JavaScript / TypeScript, Rust, Python, Go, Zig, Java, Kotlin, C#, C and C++. Common keys are `if`, `else`, `not`, `var`, `return`, `for`, `fori`, `nn` (not null), `null`, `par` (wrap in parentheses) and `try`; each language adds its own, such as `match`, `ok` and `some` in Rust, `sout` in Java and Kotlin, `when` in Kotlin, `await` in JavaScript / TypeScript and Python.
+Postfix templates are available for JavaScript / TypeScript, Rust, Python, Go, Zig, Java, Kotlin, C#, C, C++ and PHP. Common keys are `if`, `else`, `not`, `var`, `return`, `for`, `fori`, `nn` (not null), `null`, `par` (wrap in parentheses) and `try`; each language adds its own, such as `match`, `ok` and `some` in Rust, `sout` in Java and Kotlin, `when` in Kotlin, `await` in JavaScript / TypeScript and Python.
+
+In PHP, `foreach` and `forek` (with the key) loop over a collection, `nn` and `null` compare with `!== null` and `=== null`, and there are also `isset`, `empty`, `count`, `echo`, `var_dump`, `while`, `switch`, `match` and `throw`. `$user->getName().var` gives `$name = $user->getName();`.
 
 Enable or disable postfix completion, individual templates, `Tab` expansion and whether postfix templates appear in the completion list in **Settings › Editor › General › Postfix Completion**.
 

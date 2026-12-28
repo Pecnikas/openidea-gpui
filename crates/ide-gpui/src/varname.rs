@@ -116,8 +116,13 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     static CALLS: OnceLock<Regex> = OnceLock::new();
     static GET: OnceLock<Regex> = OnceLock::new();
     static ZIG_TYPE: OnceLock<Regex> = OnceLock::new();
-    let c_family = c_family(language);
+    static STRING: OnceLock<Regex> = OnceLock::new();
+    let (c_family, php) = (c_family(language), language == "php");
     let mut source = expr.to_owned();
+    if php {
+        let string = STRING.get_or_init(|| Regex::new(r#""(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'"#).unwrap());
+        source = string.replace_all(&source, "").replace('$', "");
+    }
     if c_family || language == "csharp" {
         // An initializer (C# `new Person { Name = n }`, C++ `Point{x, y}`) doesn't name the value.
         if let (Some(open), Some(close)) = (source.find('{'), source.rfind('}'))
@@ -135,7 +140,7 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     let calls = CALLS.get_or_init(|| Regex::new(r"\((?:[^()]|\([^()]*\))*\)|\[(?:[^\[\]])*\]").unwrap());
     let cleaned = calls.replace_all(&generic.replace_all(&source, ""), "").replace(['?', '!', '&', '*'], "");
     let parts: Vec<&str> = cleaned
-        .split(|c: char| c == '.' || c.is_whitespace())
+        .split(|c: char| c == '.' || c.is_whitespace() || (php && c == '\\'))
         .flat_map(|p| p.split("::"))
         .flat_map(|p| p.split("->"))
         .filter(|p| {
@@ -155,8 +160,8 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     if listed(STOP_WORDS, &word) {
         word = at(2).to_owned();
     }
-    // C and C++ code uses either style: `get_name()` gives `name`, `make_unique()` stays as it is.
-    let snake = matches!(language, "rust" | "python") || (c_family && word.contains('_'));
+    // C, C++ and PHP code uses either style: `get_name()` gives `name`, `make_unique()` stays as it is.
+    let snake = matches!(language, "rust" | "python") || ((c_family || php) && word.contains('_'));
     let name = if snake {
         snake_case(&word)
     } else if word.starts_with(|c: char| c.is_ascii_uppercase()) {
@@ -168,6 +173,10 @@ pub fn suggest_variable_name(expr: &str, language: &str, fallback: &str) -> Stri
     // `const user = user(id)`: the new name hides the function in its own initializer.
     let zig_type = ZIG_TYPE.get_or_init(|| Regex::new(r"^[iuf]\d+$").unwrap());
     let taken = |n: &str| {
+        // `$class` is a name like any other; `$user = $user["id"]` loses the variable it reads.
+        if php {
+            return n == "this" || crate::phppostfix::uses(expr, n);
+        }
         listed(KEYWORDS, n)
             || listed(language_keywords(language), n)
             || (language == "zig" && zig_type.is_match(n))

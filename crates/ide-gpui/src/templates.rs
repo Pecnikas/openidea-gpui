@@ -39,6 +39,59 @@ pub struct Live {
     pub scope: Option<String>,
 }
 
+/// Which expressions a postfix template puts in parentheses; `false`, `true` or `"loose"` in the files.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "WrapValue", into = "WrapValue")]
+pub enum Wrap {
+    #[default]
+    Never,
+    /// Any with an operator, like `a + b`.
+    Compound,
+    /// Only those that bind looser than the comparison in the body, like `a || b`.
+    Loose,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum WrapValue {
+    Compound(bool),
+    Named(String),
+}
+
+impl From<WrapValue> for Wrap {
+    fn from(value: WrapValue) -> Self {
+        match value {
+            WrapValue::Compound(true) => Self::Compound,
+            WrapValue::Named(name) if name == "loose" => Self::Loose,
+            _ => Self::Never,
+        }
+    }
+}
+
+impl From<Wrap> for WrapValue {
+    fn from(wrap: Wrap) -> Self {
+        match wrap {
+            Wrap::Never => Self::Compound(false),
+            Wrap::Compound => Self::Compound(true),
+            Wrap::Loose => Self::Named("loose".into()),
+        }
+    }
+}
+
+impl Wrap {
+    fn is_never(&self) -> bool {
+        *self == Self::Never
+    }
+
+    fn needs_parentheses(self, expr: &str, language: &str) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Compound => is_compound(expr) || (language == "php" && crate::phppostfix::joined(expr)),
+            Self::Loose => crate::postfixtypes::binds_looser_than_comparison(expr),
+        }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Postfix {
@@ -49,7 +102,7 @@ pub struct Postfix {
     pub body: String,
     pub variables: Vec<Var>,
     pub statement: bool,
-    pub wrap_compound: bool,
+    pub wrap_compound: Wrap,
     /// Offered only for expressions of these kinds (`postfixtypes::KINDS`); any when empty.
     pub expression_types: Vec<String>,
     /// The built-in this one is a copy of.
@@ -73,8 +126,8 @@ pub struct CustomPostfix {
     /// The built-in it was made from, whose generated values it keeps (Go's error checks).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_id: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub wrap_compound: bool,
+    #[serde(skip_serializing_if = "Wrap::is_never")]
+    pub wrap_compound: Wrap,
 }
 
 impl CustomPostfix {
@@ -469,7 +522,7 @@ pub const POSTFIX_FILE: &str = FILES[2];
 const TS_LANGS: &[&str] = &["typescript", "typescriptreact", "javascript", "javascriptreact", "vue", "svelte"];
 
 /// The language groups of postfix templates: the id prefix, the title and the languages.
-pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 10] = [
+pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 11] = [
     ("ts", "JavaScript / TypeScript", TS_LANGS),
     ("rust", "Rust", &["rust"]),
     ("py", "Python", &["python"]),
@@ -480,6 +533,7 @@ pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 10] = [
     ("cs", "C#", &["csharp"]),
     ("c", "C", &["c", "objective-c"]),
     ("cpp", "C++", &["cpp", "objective-cpp"]),
+    ("php", "PHP", &["php"]),
 ];
 
 /// The built-in postfix templates of `group`.
@@ -962,6 +1016,7 @@ fn call(f: &str, a: &[String], env: &Env) -> String {
         "user" => env.user.clone(),
         "clipboard" => env.clipboard.clone(),
         "suggestVariableName" => suggest_variable_name(&env.expression, &env.language, ""),
+        "unusedVariable" => crate::phppostfix::unused_variable(&env.before, &env.expression, a),
         "expressionText" => env.expression.clone(),
         "commentStart" => {
             let (line, block) = comment_tokens(&env.language);
@@ -1266,7 +1321,8 @@ pub fn postfix_rows(site: &Site, user: &User, asked: bool) -> Vec<Row> {
         return Vec::new();
     }
     let targets = text_targets(site.before, site.language);
-    if targets.is_empty() {
+    // PHP's dot joins strings: Enter behind it is a new line, not the first template.
+    if targets.first().is_none_or(|t| !asked && site.language == "php" && t.key.is_empty()) {
         return Vec::new();
     }
     postfix_for(user, site.language)
@@ -1304,13 +1360,19 @@ fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
     let own = format!("\n{}", indentation(line_of_from(site.before, from)));
     let level = t.body.lines().find(|l| l.contains("$EXPR$")).map_or("", indentation);
     let text = target.expr.replace(&own, &format!("\n{level}"));
-    let expr = if t.wrap_compound && is_compound(&target.expr) { format!("({text})") } else { text };
+    let expr = if t.wrap_compound.needs_parentheses(&target.expr, site.language) { format!("({text})") } else { text };
     let mut env = env_of(site);
     env.expression = target.expr.clone();
     let mut predefined = HashMap::from([("EXPR".to_owned(), expr)]);
     let source = if t.source_id.is_empty() { &t.id } else { &t.source_id };
     let values = go_error_values(source, &target.expr, site.go_return);
     predefined.extend(values.into_iter().map(|(name, value)| (name.to_owned(), value)));
+    // `=` binds tighter than these.
+    let words = target.expr.to_ascii_lowercase();
+    let word = words.split_whitespace().any(|w| matches!(w, "and" | "or" | "xor"));
+    if source == "php.var" && word && crate::phppostfix::joined(&target.expr) {
+        predefined.insert("EXPR".to_owned(), format!("({})", target.expr));
+    }
     let fill = Fill { predefined, selection: None };
     // The later lines start where the expression's first one does.
     let base = indentation(line_of_from(site.before, from));
@@ -1756,6 +1818,8 @@ mod tests {
         assert_eq!((t.expr.as_str(), t.statement), ("a.b()", false));
         assert!(postfix_target("x = 1.", "rust").is_none());
         assert!(postfix_target("x..i", "rust").is_none());
+        let t = postfix_target("n < 2.if", "python").unwrap();
+        assert_eq!((t.expr.as_str(), t.key.as_str()), ("2", "if"), "the key ends the number");
         assert!(is_compound("a + b") && !is_compound("a.b(c + d)") && !is_compound("a::b"));
     }
 
@@ -1783,6 +1847,39 @@ mod tests {
         assert_eq!((t.expr.as_str(), labels), ("b", vec!["b", "x = a + b", "a + b"]));
         assert_eq!(snippet::parse(&rows[2].1.snippet).text, "(a + b)");
         assert_eq!(rows[2].1.from, "a + b.par".len());
+    }
+
+    #[test]
+    fn an_expression_next_to_a_comparison_keeps_its_meaning() {
+        for (language, code, expected) in [
+            ("typescript", "a ?? b.null", "if ((a ?? b) == null) {"),
+            ("typescript", "a || b.fori", "for (let i = 0; i < (a || b); i++) {"),
+            ("typescript", "a?.b.null", "if (a?.b == null) {"),
+            ("typescript", "xs.length - n.fori", "for (let i = 0; i < xs.length - n; i++) {"),
+            ("java", "c ? a : b.notnull", "if ((c ? a : b) != null) {"),
+            ("java", "new Box<String>().nn", "if (new Box<String>() != null) {"),
+            ("python", "a if c else b.ifnn", "if (a if c else b) is not None:"),
+            ("python", "a + b.nn", "if a + b is not None:"),
+            ("python", "n < 2.if", "if n < 2:"),
+            ("go", "a || b.nil", "if (a || b) == nil {"),
+            ("kotlin", "a || b.fori", "for (i in 0 until (a || b)) {"),
+            ("csharp", "a && b.null", "if ((a && b) == null)"),
+        ] {
+            let whole = 0..code.rfind('.').unwrap();
+            let rows = tab_postfix(&site(code, language), &User::default(), &[whole]);
+            let text = snippet::parse(&rows.last().unwrap_or_else(|| panic!("{code}")).1.snippet).text;
+            assert_eq!(text.lines().next(), Some(expected), "{code}");
+        }
+    }
+
+    #[test]
+    fn the_parentheses_of_a_postfix_template_keep_their_place_in_the_file() {
+        let own: CustomPostfix = serde_json::from_str(r#"{"wrapCompound": "loose"}"#).unwrap();
+        assert_eq!(own.wrap_compound, Wrap::Loose);
+        assert!(serde_json::to_string(&own).unwrap().contains(r#""wrapCompound":"loose""#));
+        let old: CustomPostfix = serde_json::from_str(r#"{"wrapCompound": true}"#).unwrap();
+        assert_eq!(old.wrap_compound, Wrap::Compound);
+        assert!(!serde_json::to_string(&CustomPostfix::default()).unwrap().contains("wrapCompound"));
     }
 
     #[test]
@@ -1879,6 +1976,29 @@ mod tests {
         }
         assert_eq!(expand_postfix("go", "err.rr", None), Some(check("if err != nil", "return err")));
         assert_eq!(expand_postfix("go", "x := f.Close().rr", None), None);
+    }
+
+    #[test]
+    fn php_has_postfix_templates() {
+        for (code, want) in [
+            ("$a && $b.if", "if ($a && $b) {\n    \n}"),
+            ("$a.$b.nn", "if (($a.$b) !== null) {\n    \n}"),
+            ("$user->getName().var", "$name = $user->getName();"),
+            ("$user['user'].var", "$userValue = $user['user'];"),
+            ("$x = $row->is_open.not", "$x = !$row->is_open"),
+            (
+                "foreach ($rows as $item) {\n    $item.foreach",
+                "foreach ($rows as $item) {\n    foreach ($item as $child) {\n        \n    }",
+            ),
+            ("$a['x'].isset", "isset($a['x'])"),
+            ("($a or $b).var", "$value = ($a or $b);"),
+        ] {
+            let got = expand_postfix("php", &format!("<?php\n{code}"), None);
+            assert_eq!(got.as_deref().map(|t| &t[6..]), Some(want), "{code}");
+        }
+        assert_eq!(expand_postfix("php", "<?php\nFOO.isset", None), None);
+        assert!(postfix_rows(&site("<?php\n$a.", "php"), &User::default(), false).is_empty());
+        assert!(!postfix_rows(&site("<?php\n$a.i", "php"), &User::default(), false).is_empty());
     }
 
     #[test]

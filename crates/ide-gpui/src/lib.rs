@@ -214,6 +214,7 @@ pub mod npmversionsview;
 pub mod outline;
 pub mod phpgenerate;
 pub mod phpintent;
+pub mod phppostfix;
 pub mod phptests;
 pub mod plots;
 pub mod plugins;
