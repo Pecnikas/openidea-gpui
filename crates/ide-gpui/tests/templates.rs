@@ -124,7 +124,8 @@ fn a_tab_switched_before_the_postfix_answer_leaves_both_editors_alone(cx: &mut T
         editors.update(cx, |e, cx| e.activate(0, cx));
     });
     rig.settle(Duration::from_millis(1200));
-    assert_eq!(text(&rig, &state).0, "items.iter().if");
+    // Leaving the tab saves it, with a line break at the end.
+    assert_eq!(text(&rig, &state).0, "items.iter().if\n");
     assert_eq!(text(&rig, &second).0, "");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
