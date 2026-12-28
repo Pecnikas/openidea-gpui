@@ -4090,5 +4090,18 @@
   "Case": "Регистр",
   "Keywords": "Ключевые слова",
   "Unquoted table, column and alias names; ClickHouse names keep their case.": "Имена таблиц, столбцов и псевдонимов без кавычек; имена ClickHouse сохраняют регистр.",
-  "partitions": "секции"
+  "partitions": "секции",
+  "These plugins are installed together. Each one asks for its own permissions.": "Эти плагины устанавливаются вместе. Каждый запрашивает собственные разрешения.",
+  "No new permissions.": "Новых разрешений нет.",
+  "Optional plugins it can use": "Необязательные плагины, которые он может использовать",
+  "Nothing was installed.": "Ничего не установлено.",
+  "Installed with it: {along}": "Установлены вместе с ним: {along}",
+  "{by} requires {requirement}, which is not in the marketplace.": "{by} требует {requirement}, которого нет в маркетплейсе.",
+  "{by} requires {requirement}, but version {found} is installed and no newer version fits.": "{by} требует {requirement}, но установлена версия {found}, и ни одна более новая не подходит.",
+  "{by} requires {requirement}, but the marketplace has version {found}.": "{by} требует {requirement}, но в маркетплейсе версия {found}.",
+  "{by} requires {requirement}. Version {version} needs a newer OpenIDEA.": "{by} требует {requirement}. Для версии {version} нужна более новая OpenIDEA.",
+  "No version suits both plugins: {a} requires {wantsA}, and {b} requires {wantsB}.": "Ни одна версия не подходит обоим плагинам: {a} требует {wantsA}, а {b} — {wantsB}.",
+  "These plugins require each other, so none of them can start: {ring}.": "Эти плагины требуют друг друга, поэтому ни один не запустится: {ring}.",
+  "It requires too many other plugins.": "Он требует слишком много других плагинов.",
+  "Install with Optional Plugins": "Установить с необязательными"
 }
