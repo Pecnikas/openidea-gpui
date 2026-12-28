@@ -118,7 +118,8 @@ impl ToolPrompts {
     }
 
     fn offer_install(&mut self, name: String, cx: &mut Context<Self>) {
-        let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w).await });
+        // All of them: an installed alternative serves the language already.
+        let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, None).await });
         cx.spawn(async move |this, cx| {
             let Ok(tools) = list.await else { return };
             this.update(cx, |this, cx| {
@@ -195,7 +196,8 @@ impl ToolPrompts {
 
     /// `text` with an Install action for the registry tool `name`, or alone when it cannot be installed here.
     pub(crate) fn offer_tool(&mut self, name: String, level: Level, text: String, cx: &mut Context<Self>) {
-        let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w).await });
+        let names = Some(vec![name.clone()]);
+        let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, names).await });
         cx.spawn(async move |this, cx| {
             let tools = list.await.unwrap_or_default();
             this.update(cx, |this, cx| {

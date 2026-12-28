@@ -1088,7 +1088,7 @@ pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -
     if !error.starts_with(ide_dap::adapter::DEBUGPY_MISSING) {
         return None;
     }
-    let list = ops::tools::tools_list(host, window).await.ok()?;
+    let list = ops::tools::tools_list(host, window, Some(vec![ide_dap::adapter::DEBUGPY_TOOL.into()])).await.ok()?;
     list.into_iter().find(|t| t.name == ide_dap::adapter::DEBUGPY_TOOL && t.status != ide_tools::ToolStatus::Installed)
 }
 

@@ -3363,7 +3363,7 @@ async fn missing_tool(host: &ide_host::Host, window: &str, name: &str) -> Option
     if !matches!(name, "codelldb" | "debugpy" | "js-debug" | "delve" | "java-debug") {
         return None;
     }
-    let list = ops::tools::tools_list(host, window).await.ok()?;
+    let list = ops::tools::tools_list(host, window, Some(vec![name.to_owned()])).await.ok()?;
     list.into_iter().find(|t| t.name == name && t.status == ide_tools::ToolStatus::Missing)
 }
 
