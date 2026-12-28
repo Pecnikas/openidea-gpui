@@ -146,7 +146,7 @@ fn saving_leaves_the_order_alone_unless_rearrange_on_save_is_on(cx: &mut TestApp
     set_caret(&mut rig, &view, original.len());
     rig.cx.simulate_input("//");
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.save(cx)));
-    let edited = format!("{original}//");
+    let edited = format!("{original}//\n");
     assert_eq!(wait_for_disk(&mut rig, name, &edited), edited);
 }
 
