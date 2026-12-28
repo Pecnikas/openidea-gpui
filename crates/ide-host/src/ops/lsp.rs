@@ -2957,7 +2957,7 @@ pub async fn lsp_prepare_type_hierarchy(
 
 #[command(trust = always)]
 pub fn lsp_servers(host: &Host, window: &str) -> IdeResult<Vec<ServerInfo>> {
-    Ok(host.project(window)?.lsp.servers())
+    Ok(host.project(window)?.lsp.used_servers())
 }
 
 #[command(trust = always)]
