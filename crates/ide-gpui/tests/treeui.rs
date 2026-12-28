@@ -998,6 +998,68 @@ fn file_nesting_tracks_new_and_removed_parents_and_reveal_selects_the_real_child
     assert_eq!(std::fs::read_to_string(&child).unwrap(), "unchanged");
 }
 
+/// The state of the Project view a session left in `ui-state.json`.
+fn tree_state(project: &std::path::Path, state: serde_json::Value) {
+    let data = project.parent().unwrap().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("ui-state.json"), serde_json::json!({ "tree": state }).to_string()).unwrap();
+}
+
+fn stored_tree(rig: &Rig) -> serde_json::Value {
+    let bytes = std::fs::read(rig._dir.path().join("data/ui-state.json")).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["tree"].take()
+}
+
+/// The rules as the File Nesting Rules dialog shows them; the dialog stays open.
+fn shown_rules(rig: &mut Rig) -> String {
+    run_command(rig, ide_gpui::tree::cmd::NESTING_RULES);
+    assert_eq!(rig.prompt().as_deref(), Some("File Nesting Rules"));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).expect("a field of several lines");
+    area.read_with(&rig.cx, |a, _| a.value().to_string())
+}
+
+#[gpui_kit::test]
+fn the_nesting_rules_list_each_parent_once_and_saved_ones_stay(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let rules = shown_rules(&mut rig);
+    let parents: Vec<_> = rules.lines().map(|l| l.split('=').next().unwrap()).collect();
+    assert_eq!(parents, [".tsx", ".ts", ".mts", ".cts", ".js", ".scss", ".sass", ".less", ".css"]);
+    assert!(rules.contains("\n.css=.min.css; .min.css.map; .css.map"), "{rules}");
+    rig.answer("Cancel");
+
+    // Another option of the view stores no rules, so the default ones can grow with the next version.
+    run_command(&mut rig, ide_gpui::tree::cmd::FILE_DETAILS);
+    assert!(stored_tree(&rig).get("nesting_rules").is_none());
+
+    shown_rules(&mut rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
+    rig.cx.update(|window, cx| area.update(cx, |a, cx| a.set_value(".ts=.js; .js.map\n.go=_test.go", window, cx)));
+    rig.answer("Save");
+    assert_eq!(shown_rules(&mut rig), ".ts=.js; .js.map\n.go=_test.go");
+    let saved = serde_json::json!([[".ts", ".js"], [".ts", ".js.map"], [".go", "_test.go"]]);
+    assert_eq!(stored_tree(&rig)["nesting_rules"], saved);
+}
+
+/// The previous version wrote `nesting` and its two default rules with every option of the view.
+#[gpui_kit::test]
+fn nesting_rules_of_the_previous_version_stay_when_the_user_had_them(cx: &mut TestAppContext) {
+    let former = serde_json::json!([[".js", ".js.map"], [".css", ".css.map"]]);
+    let own = serde_json::json!([[".foo", ".bar"]]);
+    for (nesting, rules, shown) in [
+        (true, &former, ".js=.js.map\n.css=.css.map"),
+        (false, &own, ".foo=.bar"),
+        (true, &own, ".foo=.bar"),
+        (false, &former, ".tsx=.jsx"),
+    ] {
+        let state = serde_json::json!({ "nesting": nesting, "nesting_rules": rules });
+        let mut rig = rig_with(cx, |project| tree_state(project, state));
+        let found = shown_rules(&mut rig);
+        assert!(found.starts_with(shown), "{nesting} {rules}: {found}");
+    }
+}
+
 #[gpui_kit::test]
 fn rename_can_retry_incomplete_import_updates_before_moving(cx: &mut TestAppContext) {
     let (mut rig, log) = common::rig_fake(cx, &[("rename-retry.fk", b"value\n"), ("main.fk", b"use rename-retry\n")]);

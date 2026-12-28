@@ -54,6 +54,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
+- File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are.
 
 ### Git and version control
 

@@ -198,7 +198,9 @@ struct Options {
     compact: bool,
     flatten_packages: bool,
     nesting: bool,
-    nesting_rules: nesting::Rules,
+    /// Not stored while they are the default ones, which later versions may extend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nesting_rules: Option<nesting::Rules>,
     /// The plugin and the id of the pane shown instead of the built-in one.
     pane: Option<(String, String)>,
     unity_meta_warnings: bool,
@@ -220,11 +222,17 @@ impl Default for Options {
             compact: true,
             flatten_packages: false,
             nesting: false,
-            nesting_rules: vec![(".js".into(), ".js.map".into()), (".css".into(), ".css.map".into())],
+            nesting_rules: None,
             pane: None,
             unity_meta_warnings: true,
         }
     }
+}
+
+/// The File Nesting rules of a saved `tree` state. The previous version stored its default ones with any other option
+/// of the view: while nothing nests, nobody chose them.
+fn rules_of(nesting: bool, saved: Option<nesting::Rules>) -> nesting::Rules {
+    saved.filter(|rules| nesting || !nesting::former_defaults(rules)).unwrap_or_else(nesting::defaults)
 }
 
 /// A path with the home folder as `~`.
@@ -938,7 +946,7 @@ impl Tree {
             compact: o.compact,
             flatten: o.flatten_packages,
             nesting: o.nesting,
-            nesting_rules: o.nesting_rules,
+            nesting_rules: rules_of(o.nesting, o.nesting_rules),
             panes: panes::Panes::new(o.pane),
             solution: solution::Pane::default(),
             unity: None,
@@ -4004,13 +4012,14 @@ impl Tree {
                 self.folded_files.clear();
             }
             NESTING_RULES => {
-                let input = self.nesting_rules.iter().map(|(p, c)| format!("{p}={c}")).collect::<Vec<_>>().join(", ");
+                let rows = nesting::rows(&self.nesting_rules);
                 let tree = cx.weak_entity();
                 let generated = tree.clone();
                 let prompt = Prompt {
                     title: "File Nesting Rules".into(),
-                    body: "Enter parent=child suffixes separated by commas, for example .js=.js.map, .ts=.js".into(),
-                    input: Some(input),
+                    body: "One parent suffix per line, its child suffixes separated by semicolons, for example .ts=.js; .js.map"
+                        .into(),
+                    input: None,
                     choices: vec![
                         Choice::new("Save", move |typed, _, cx| {
                             tree.update(cx, |t, cx| t.set_nesting_rules(typed, false, cx)).ok();
@@ -4022,7 +4031,7 @@ impl Tree {
                         Choice::cancel(),
                     ],
                 };
-                self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+                self.overlay.update(cx, |o, cx| o.ask_message(prompt, &rows, window, cx));
             }
             _ => {}
         }
@@ -4060,7 +4069,7 @@ impl Tree {
             compact: self.compact,
             flatten_packages: self.flatten,
             nesting: self.nesting,
-            nesting_rules: self.nesting_rules.clone(),
+            nesting_rules: Some(self.nesting_rules.clone()).filter(|r| *r != nesting::defaults()),
             pane: self.panes.chosen.clone(),
             unity_meta_warnings: self.unity_meta_warnings,
         };
