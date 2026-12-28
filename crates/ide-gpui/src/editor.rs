@@ -4697,6 +4697,7 @@ impl Render for DocView {
             .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
+            .children(crate::blame::banner(&self.blame.clone(), cx))
             .children(bar)
             .children(tidy)
             .children(find_bar)

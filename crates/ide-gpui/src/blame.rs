@@ -14,7 +14,7 @@ use crate::theme::{self, metrics};
 use gpui_kit::component::input::{EditorState, RopeExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{DocId, IdeEvent};
+use ide_core::{DocId, IdeEvent, RequestId};
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{BlameLine, LogQuery};
 use std::collections::HashMap;
@@ -27,6 +27,8 @@ pub const DEBOUNCE: Duration = Duration::from_millis(300);
 const STRIP_WIDTH: f32 = 176.;
 const DATE_WIDTH: f32 = 76.;
 const MAX_TEXT: usize = 8_000_000;
+/// Repositories whose notice about a shallow clone is turned off.
+const HIDE_SHALLOW: &str = "blame-hide-shallow";
 const ZERO: &str = "0000000000000000000000000000000000000000";
 
 pub fn uncommitted(line: &BlameLine) -> bool {
@@ -141,6 +143,44 @@ pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ctxpo
     ]
 }
 
+/// The notice above annotations that come from a shallow clone.
+pub fn banner(blame: &Entity<Blame>, cx: &mut Context<crate::editor::DocView>) -> Option<AnyElement> {
+    use gpui_kit::component::button::{Button, ButtonVariants as _};
+    use gpui_kit::component::{Disableable as _, Sizable as _};
+    let fetching = {
+        let blame = blame.read(cx);
+        blame.shallow_notice()?;
+        blame.fetching
+    };
+    let p = *theme::palette(cx);
+    let button = |id: &'static str, label: &'static str, run: fn(&mut Blame, &mut Context<Blame>)| {
+        let blame = blame.clone();
+        let button = Button::new(id).small().label(crate::locale::text(label));
+        (button.debug_selector(move || id.to_owned()), move |cx: &mut App| blame.update(cx, run))
+    };
+    let (fetch, on_fetch) = button("blame-unshallow", "Fetch Full History", |b, cx| b.fetch_history(cx));
+    let (hide, on_hide) = button("blame-shallow-hide", "Don't Show Again", |b, cx| b.close_shallow(true, cx));
+    let (close, on_close) = button("blame-shallow-close", "Close", |b, cx| b.close_shallow(false, cx));
+    let text = "These annotations come from a shallow clone and may show the wrong commit and author.";
+    Some(
+        div()
+            .debug_selector(|| "blame-shallow".into())
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .bg(p.feedback_warning)
+            .child(div().flex_1().child(crate::locale::text(text)))
+            .child(fetch.disabled(fetching).on_click(move |_, _, cx| on_fetch(cx)))
+            .child(hide.ghost().on_click(move |_, _, cx| on_hide(cx)))
+            .child(close.ghost().on_click(move |_, _, cx| on_close(cx)))
+            .into_any_element(),
+    )
+}
+
 pub struct Blame {
     path: PathBuf,
     doc: DocId,
@@ -160,6 +200,11 @@ pub struct Blame {
     menu: Option<(usize, Point<Pixels>)>,
     /// Annotate Previous Revision: the revision the lines are blamed as of (`None`: HEAD).
     revision: Option<String>,
+    /// The shallow clone the lines come from: Git blames its oldest commit for lines of commits it doesn't have.
+    shallow: Option<PathBuf>,
+    /// The notice about `shallow` was closed for these annotations.
+    shallow_closed: bool,
+    fetching: bool,
     /// What the last gutter action said (no previous revision, a failure).
     pub notice: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -208,6 +253,9 @@ impl Blame {
             message: HashMap::new(),
             menu: None,
             revision: None,
+            shallow: None,
+            shallow_closed: false,
+            fetching: false,
             notice: None,
             _subscriptions: subscriptions,
         };
@@ -241,7 +289,7 @@ impl Blame {
         if !self.annotate && self.revision.take().is_some() {
             self.fresh = false;
         }
-        (self.menu, self.notice) = (None, None);
+        (self.menu, self.notice, self.shallow_closed) = (None, None, false);
         self.schedule(cx);
         cx.notify();
     }
@@ -399,15 +447,19 @@ impl Blame {
             // A file reached through a symlink has the history of the file it leads to.
             let linked = vcs::vcs_linked_file_has_history(&host, &w, path.clone()).await.unwrap_or(false);
             if !linked && vcs::vcs_file_at(&host, &w, path.clone(), Some(at)).await?.is_none() {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), None));
             }
-            vcs::vcs_blame(&host, &w, path, Some(text), revision).await
+            let roots = vcs::vcs_roots(&host, &w).await.unwrap_or_default();
+            let own = roots.into_iter().filter(|r| path.starts_with(&r.root.0));
+            let own = own.max_by_key(|r| r.root.0.components().count());
+            let shallow = own.filter(|r| r.shallow).map(|r| r.root.0);
+            Ok((vcs::vcs_blame(&host, &w, path, Some(text), revision).await?, shallow))
         });
         cx.spawn(async move |this, cx| {
-            let lines = task.await.unwrap_or_default();
+            let (lines, shallow): (Vec<BlameLine>, Option<PathBuf>) = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    this.lines = lines;
+                    (this.lines, this.shallow) = (lines, shallow);
                     this.fresh = true;
                     cx.notify();
                 }
@@ -415,6 +467,45 @@ impl Blame {
             .ok();
         })
         .detach();
+    }
+
+    /// The project's shallow clone whose annotations are shown, unless the notice about it was closed or turned off.
+    fn shallow_notice(&self) -> Option<&PathBuf> {
+        let root = self.shallow.as_ref().filter(|_| self.annotate && !self.shallow_closed && !self.lines.is_empty())?;
+        let hidden: Vec<PathBuf> = crate::session::ui_load(&self.backend.dirs.data, HIDE_SHALLOW).unwrap_or_default();
+        (!hidden.contains(root)).then_some(root)
+    }
+
+    fn close_shallow(&mut self, for_good: bool, cx: &mut Context<Self>) {
+        if let Some(root) = self.shallow.clone().filter(|_| for_good) {
+            let data = &self.backend.dirs.data;
+            let mut hidden: Vec<PathBuf> = crate::session::ui_load(data, HIDE_SHALLOW).unwrap_or_default();
+            hidden.push(root);
+            crate::session::ui_store(data, HIDE_SHALLOW, &hidden);
+        }
+        self.shallow_closed = true;
+        cx.notify();
+    }
+
+    /// Fetch Full History: the annotations are read again with the commits the clone didn't have.
+    fn fetch_history(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.shallow.clone().filter(|_| !self.fetching) else { return };
+        self.fetching = true;
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let output = ide_host::ops::Channel::new(|_: String| {});
+            vcs::vcs_remote(&host, &w, Some(root), RequestId::next(), vcs::RemoteOp::Unshallow, output, None).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.fetching = false;
+                this.notice = result.err().map(|e| e.message);
+                this.restart(cx);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     pub fn open_popup(&mut self, line: usize, at: Point<Pixels>, cx: &mut Context<Self>) {
