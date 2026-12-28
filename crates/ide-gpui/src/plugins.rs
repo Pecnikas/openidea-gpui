@@ -112,13 +112,25 @@ fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
     let mut tick_due = Instant::now() + supervision;
     let mut market_due = Instant::now() + Duration::from_secs(60);
     loop {
-        // An event that can't wait for the flush wakes it.
-        wake.wait(flush.min(tick_due.saturating_duration_since(Instant::now())));
+        // Without a plugin there is nothing to deliver or watch over: sleep until the first is registered or the
+        // marketplace is due. A registration that races this check is kept by the wake.
+        let Some(loaded) = plugins.upgrade().map(|host| host.has_plugins()) else { return };
+        let now = Instant::now();
+        let timeout = if loaded {
+            flush.min(tick_due.saturating_duration_since(now))
+        } else {
+            market_due.saturating_duration_since(now)
+        };
+        wake.wait(timeout);
         let Some(host) = plugins.upgrade() else { return };
-        host.flush_events();
+        if !loaded {
+            tick_due = Instant::now() + supervision;
+        }
         if Instant::now() >= tick_due {
             tick_due = Instant::now() + supervision;
-            host.tick();
+            host.tick(); // Includes flush_events.
+        } else {
+            host.flush_events();
         }
         if Instant::now() >= market_due {
             market_due = Instant::now() + MARKET_REFRESH;
