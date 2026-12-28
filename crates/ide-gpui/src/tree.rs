@@ -769,6 +769,8 @@ pub struct Tree {
     open_parents: HashSet<PathBuf>,
     /// The rows closed parents hide, each with the number of shown rows before it: typing in the tree finds them.
     nested_away: Vec<(usize, PathBuf, String)>,
+    /// Parents the text typed so far opened: they close again when more of it leads elsewhere.
+    opened_by_typing: Vec<PathBuf>,
     /// Files just created: a parent they nest under opens once they are listed.
     fresh: HashSet<PathBuf>,
     nesting_rules: nesting::Rules,
@@ -965,6 +967,7 @@ impl Tree {
             nested_parents: HashSet::new(),
             open_parents: HashSet::new(),
             nested_away: Vec::new(),
+            opened_by_typing: Vec::new(),
             fresh: HashSet::new(),
             sort: o.sort,
             folders_first: o.folders_first,
@@ -2397,6 +2400,9 @@ impl Tree {
 
     /// Typing in the tree: the first row whose name holds the text is selected.
     fn type_ahead(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.query.is_empty() {
+            self.opened_by_typing.clear();
+        }
         self.query.push_str(text);
         self.jump(cx);
     }
@@ -2405,6 +2411,13 @@ impl Tree {
         let from = (self.current().unwrap_or(0) + 1, 0);
         let found = self.matches();
         if let Some((_, path)) = found.iter().find(|(at, _)| *at >= from).or(found.first()).cloned() {
+            for parent in std::mem::take(&mut self.opened_by_typing) {
+                self.open_parents.remove(&parent);
+            }
+            let open = self.open_parents.clone();
+            self.selected = Some(path.clone());
+            self.rebuild();
+            self.opened_by_typing = self.open_parents.difference(&open).cloned().collect();
             self.go_to(path, cx);
         }
         cx.notify();
