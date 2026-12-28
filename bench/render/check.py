@@ -95,8 +95,9 @@ def main():
     p.add_argument("reference")
     p.add_argument("--theme", default="light")
     p.add_argument("--scale", default="1")
-    p.add_argument("--size", default="1280x800")
+    p.add_argument("--size", help="in pixels; 1280x800 times the scale by default")
     a = p.parse_args()
+    a.size = a.size or "x".join(str(round(n * float(a.scale))) for n in (1280, 800))
     a.out.mkdir(parents=True, exist_ok=True)
     name = f"{a.variant}_{a.reference}_{a.theme}_{a.scale}"
     w, h = map(int, a.size.split("x"))

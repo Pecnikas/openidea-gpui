@@ -136,7 +136,7 @@ class App:
                 except subprocess.CalledProcessError:
                     continue  # the splash window, closed since the search
                 size = dict(l.split("=") for l in geometry.split())
-                if int(size["WIDTH"]) > 500:
+                if int(size["WIDTH"]) > 700 * float(self.a.scale):  # wider than the splash window
                     self.tool("xdotool", "windowmove", i, "0", "0", "windowsize", i, str(w), str(h), "windowfocus", i)
                     return i
             time.sleep(0.1)
