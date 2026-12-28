@@ -727,6 +727,68 @@ fn a_pane_shows_a_folder_as_its_contents(cx: &mut TestAppContext) {
     rig.until("the folders", |cx| names(cx).contains(&"src".to_owned()));
 }
 
+/// The `plugin-apis` fixture under the id `acme.<name>`, with `rest` in its manifest.
+fn api_plugin(dir: &Path, name: &str, version: &str, rest: &str) -> PathBuf {
+    let dir = dir.join(format!("{name}-{version}"));
+    std::fs::create_dir_all(dir.join("dist")).unwrap();
+    let wasm = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/plugin-apis/dist/plugin.wasm");
+    std::fs::copy(wasm, dir.join("dist/plugin.wasm")).unwrap();
+    let manifest = format!(
+        "id = \"acme.{name}\"\nname = \"{name}\"\nversion = \"{version}\"\nengines.openidea = \"^1.27\"\n\
+         wasm = \"dist/plugin.wasm\"\n{rest}"
+    );
+    std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+    dir
+}
+
+#[gpui_kit::test]
+fn each_api_of_another_plugin_is_asked_about_on_its_own(cx: &mut TestAppContext) {
+    let mut rig = common::project(cx, &[("a.txt", b"a\n")]);
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend.plugins().unwrap());
+    let packages = tempfile::tempdir().unwrap();
+    let call = "[[contributes.commands]]\nid = \"call\"\ntitle = \"Call\"\n";
+    let reader = format!(
+        "{call}[[depends]]\nid = \"acme.notes\"\noptional = true\n\
+         apis = {{ \"acme.notes.list\" = \"^1.0\", \"acme.notes.tags\" = \"^1.0\" }}\n"
+    );
+    let reader = api_plugin(packages.path(), "reader", "1.0.0", &reader);
+    plugins.install_from_dir(&reader, &Consent::all()).unwrap();
+    let exports = |name: &str| {
+        format!(
+            "[[exports]]\nid = \"acme.notes.{name}\"\nversion = \"1.0\"\ndescription = \"All the {name}\"\n\
+             methods = [\"echo\"]\nuses = [\"storage\"]\n"
+        )
+    };
+    let notes = format!("capabilities.required = [\"storage\"]\n{}{}", exports("list"), exports("tags"));
+    let notes = api_plugin(packages.path(), "notes", "1.0.0", &notes);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let body = |cx: &gpui_kit::VisualTestContext| overlay.read_with(cx, |o, _| o.body().map(str::to_owned));
+
+    // The question waits for the one on screen.
+    rig.cx.update(|window, cx| {
+        let choices = vec![ide_gpui::prompt::Choice::cancel()];
+        let mine = ide_gpui::prompt::Prompt { title: "Mine".into(), body: "mine".into(), input: None, choices };
+        overlay.update(cx, |o, cx| o.ask(mine, window, cx));
+    });
+    plugins.install_from_dir(&notes, &Consent::all()).unwrap();
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(body(&rig.cx).as_deref(), Some("mine"));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.until("the first API", |cx| body(cx).is_some_and(|b| b.contains("All the list")));
+    assert!(body(&rig.cx).unwrap().contains("the notes plugin"));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Allow", window, cx)));
+    rig.until("the second API", |cx| body(cx).is_some_and(|b| b.contains("All the tags")));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Deny", window, cx)));
+    let granted = || {
+        let caps = plugins.info_of("acme.reader").unwrap().capabilities;
+        caps.into_iter().map(|c| (c.id, c.granted)).collect::<Vec<_>>()
+    };
+    let wanted = [("plugin:acme.notes.list".to_owned(), true), ("plugin:acme.notes.tags".to_owned(), false)];
+    rig.until("the answers", |_| granted() == wanted);
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(body(&rig.cx), None, "a denied API is not asked about again");
+}
+
 fn view_panel(rig: &Rig, key: &str) -> gpui_kit::Entity<ide_gpui::plugins::view::PluginViewPanel> {
     let ws = rig.ws.clone();
     ws.read_with(&rig.cx, |w, _| w.plugin_panel(key).cloned()).expect("the plugin's tool window")

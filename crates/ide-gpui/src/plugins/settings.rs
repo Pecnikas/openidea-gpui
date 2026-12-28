@@ -1213,7 +1213,7 @@ impl PluginSettings {
                     })
                     .child(
                         Checkbox::new(SharedString::from(selector))
-                            .label(cap.description.clone())
+                            .label(super::capability_text(cap))
                             .small()
                             .checked(cap.granted)
                             // Without a required one the plugin does not run: that is what Disable is for.

@@ -77,6 +77,7 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
     ide_language::set_external_syntax(Some(plugins.syntax_provider()));
     ide_run::set_external_detection(Some(plugins.run_detection()));
     ide_run::java_agent::set_java_agent_source(Some(plugins.java_agents()));
+    plugins.connect_plugins();
     plugins.set_workspace(Some(Arc::new(ide_host::plugins::HostWorkspace(Arc::downgrade(host)))));
     plugins.set_default_market_url(Some(ide_host::plugins::OFFICIAL_MARKET_INDEX.into()));
     plugins.set_downloads(host.global_settings.effective().tool_downloads);
@@ -262,6 +263,15 @@ pub fn consent_to_run(plugin: &PluginInfo) -> Consent {
     Consent { optional: optional.map(|c| c.id.clone()).collect(), ..Consent::default() }
 }
 
+/// What a permission is for. One for an API says whose it is, in that plugin's own words.
+pub fn capability_text(c: &ide_extension::CapabilityInfo) -> String {
+    let Some(api) = &c.api else { return c.description.clone() };
+    let what = "Call an API of the {plugin} plugin, which answers with its own permissions";
+    let what = crate::locale::message(what, "plugin", &api.plugin);
+    let words = crate::locale::message("{plugin} describes it as:", "plugin", &api.plugin);
+    format!("{what}. {words} {}", api.description)
+}
+
 fn asked_lines(capabilities: &[ide_extension::CapabilityInfo]) -> Vec<String> {
     let mut lines = vec!["It asks for:".to_owned()];
     lines.extend(capabilities.iter().map(|c| {
@@ -270,7 +280,7 @@ fn asked_lines(capabilities: &[ide_extension::CapabilityInfo]) -> Vec<String> {
             (true, true) => " (optional)",
             (true, false) => " (optional, not granted)",
         };
-        format!("\u{2022} {}{optional}: {}", c.id, c.description)
+        format!("\u{2022} {}{optional}: {}", c.id, capability_text(c))
     }));
     lines
 }

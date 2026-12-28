@@ -8,7 +8,8 @@ use crate::prompt::{Choice, Level, Prompt as Question};
 use crate::workspace::Workspace;
 use futures::FutureExt as _;
 use gpui_kit::*;
-use ide_host::plugins::{InstallPreview, PickerAction, PluginHost};
+use ide_extension::CapabilityInfo;
+use ide_host::plugins::{InstallPreview, PickerAction, PluginHost, PluginInfo};
 use ide_plugin::{NotificationLevel, PickItem, Prompt};
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -76,7 +77,16 @@ pub struct Prompts {
     queue: VecDeque<(String, String, Prompt)>,
     /// Packages to ask about installing, after the question on screen.
     installs: VecDeque<(PathBuf, InstallPreview)>,
+    /// The APIs of other plugins that running plugins ask to call, each question on its own.
+    apis: VecDeque<ApiQuestion>,
     asking: Option<(String, Weak<()>)>,
+}
+
+/// Whether `plugin` may call the API `cap` is for.
+pub(super) struct ApiQuestion {
+    pub plugin: PluginInfo,
+    pub cap: CapabilityInfo,
+    pub shown: Rc<()>,
 }
 
 impl Prompts {
@@ -114,6 +124,12 @@ impl Workspace {
         self.next_plugin_prompt(window, cx);
     }
 
+    /// Asks about the APIs a running plugin calls, once no other question is on screen.
+    pub(super) fn ask_apis(&mut self, questions: Vec<ApiQuestion>, window: &mut Window, cx: &mut Context<Self>) {
+        self.plugin_prompts.apis.extend(questions);
+        self.next_plugin_prompt(window, cx);
+    }
+
     /// The call behind `id` gave up.
     pub(crate) fn close_plugin_prompt(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_prompts.queue.retain(|(_, queued, _)| queued != id);
@@ -132,6 +148,9 @@ impl Workspace {
         }
         if let Some((path, preview)) = self.plugin_prompts.installs.pop_front() {
             return self.confirm_install(path, preview, window, cx);
+        }
+        if let Some(question) = self.plugin_prompts.apis.pop_front() {
+            return self.ask_api(question, window, cx);
         }
         let Some(host) = self.backend.plugins() else { return };
         let Some((plugin, id, prompt)) = self.plugin_prompts.queue.pop_front() else { return };
