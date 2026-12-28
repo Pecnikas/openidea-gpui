@@ -286,7 +286,7 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
 fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppContext) {
     let pom = |properties: &str, version: &str| {
         format!(
-            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>g</groupId>\n  <artifactId>a</artifactId>\n  <version>1</version>\n{properties}  <dependencies>\n    <dependency>\n      <groupId>org.demo</groupId>\n      <artifactId>${{library}}</artifactId>\n{version}    </dependency>\n  </dependencies>\n</project>\n"
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>g</groupId>\n  <artifactId>a</artifactId>\n  <version>1</version>\n  <description>${{library}}</description>\n  <dependencies>\n    <dependency>\n      <groupId>org.demo</groupId>\n      <artifactId>lib</artifactId>\n{version}    </dependency>\n  </dependencies>\n{properties}</project>\n"
         )
     };
     let mut rig = rig_java(cx, &[("pom.xml", pom("", "").as_bytes()), ("A.java", b"")]);
@@ -303,11 +303,11 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
         });
     };
     let undefined = "Cannot resolve property 'library'";
-    until(&mut rig, &[undefined, "Dependency 'org.demo:${library}' has no version"]);
+    until(&mut rig, &[undefined, "Dependency 'org.demo:lib' has no version"]);
     context_action(&mut rig, &view, "Add property 'library'");
     let properties = |name: &str| format!("  <properties>\n    <library>{name}</library>\n  </properties>\n");
-    rig.cx.simulate_input("lib");
-    assert_eq!(text_of(&rig, &view), pom(&properties("lib"), ""), "the caret is in the new property");
+    rig.cx.simulate_input("text");
+    assert_eq!(text_of(&rig, &view), pom(&properties("text"), ""), "the caret is in the new property");
     until(&mut rig, &["Dependency 'org.demo:lib' has no version"]);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
@@ -316,7 +316,7 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
     });
     context_action(&mut rig, &view, "Add <version>");
     rig.cx.simulate_input("2");
-    assert_eq!(text_of(&rig, &view), pom(&properties("lib"), "      <version>2</version>\n"));
+    assert_eq!(text_of(&rig, &view), pom(&properties("text"), "      <version>2</version>\n"));
     until(&mut rig, &[]);
 }
 

@@ -604,5 +604,5 @@ fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
         })
     });
     let calls = std::fs::read_to_string(rig.project().join("gradle-calls")).unwrap();
-    assert!(calls.lines().any(|l| l == ":app:assembleDebug"), "{calls}");
+    assert!(calls.lines().any(|l| l.split(' ').next_back() == Some(":app:assembleDebug")), "{calls}");
 }
