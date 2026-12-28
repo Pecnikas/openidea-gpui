@@ -4637,7 +4637,9 @@ impl Render for DocView {
                 if !this.focused(w, cx) {
                     return;
                 }
-                if std::mem::take(&mut this.plain_tab) {
+                // Tab takes the suggestion on screen before anything else it would do.
+                let suggested = this.state.read(cx).inline_completion_text().is_some();
+                if std::mem::take(&mut this.plain_tab) || suggested {
                     this.rename_key(true, w, cx);
                 } else if this.snippet_step(true, cx)
                     || this.expand_template(w, cx)

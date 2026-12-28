@@ -435,6 +435,10 @@ impl InputBaseState<EditorMode> {
                     menu.focused &= menu.open;
                     menu.selected = 0;
                     menu.open = !completions.is_empty();
+                    // OpenIDEA: the list takes over from a suggestion that came before it.
+                    if menu.open {
+                        editor.extras.inline_completion = InlineCompletion::default();
+                    }
                     editor.extras.context_menu_content.completion.items = completions;
                     editor.extras.context_menu_content.completion.bump();
                     cx.notify();
@@ -486,6 +490,11 @@ impl InputBaseState<EditorMode> {
     pub(crate) fn schedule_inline_completion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // Clear any existing inline completion on text change
         self.clear_inline_completion(cx);
+
+        // OpenIDEA: a suggestion belongs to one caret.
+        if !self.selections.is_single() {
+            return;
+        }
 
         let Some(provider) = self.extras.lsp.completion_provider.clone() else {
             return;
@@ -554,6 +563,11 @@ impl InputBaseState<EditorMode> {
     #[inline]
     pub(crate) fn has_inline_completion(&self) -> bool {
         self.extras.inline_completion.item.is_some()
+    }
+
+    /// OpenIDEA: the text the suggestion on screen adds at the caret.
+    pub fn inline_completion_text(&self) -> Option<&str> {
+        self.extras.inline_completion.item.as_ref().map(|i| i.insert_text.as_str())
     }
 
     /// Clear the inline completion suggestion.

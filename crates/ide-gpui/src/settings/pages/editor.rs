@@ -228,6 +228,16 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     Opt::int("editor.completion.parameterInfoDelay", "Show parameter info popup in (ms)", 0, 5000),
                 ],
             )),
+        PageSpec::new("editor.general.inlineCompletion", groups::EDITOR, "Inline Completion")
+            .order(7)
+            .keywords(&["ghost text", "inline suggestions", "full line completion"])
+            .section(Section::plain(vec![
+                Opt::toggle("editor.inlineCompletion.enabled", "Enable inline completion").hint(
+                    "Gray suggestions at the caret from language servers and plugins that offer them. Tab accepts a suggestion, Escape dismisses it.",
+                ),
+                Opt::toggle("editor.inlineCompletion.onlyOnPause", "Show only when typing pauses"),
+                Opt::int("editor.inlineCompletion.pauseMs", "Pause before a suggestion (ms)", 0, 3000),
+            ])),
         PageSpec::new("editor.font", groups::EDITOR, "Font")
             .order(10)
             .keywords(&["editor font", "typeface", "ligatures", "size"])
