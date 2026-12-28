@@ -54,6 +54,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", GotoSuperMethod, ws),
         KeyBinding::new("ctrl-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("ctrl-alt-f7", ShowUsages, ws),
+        KeyBinding::new("ctrl-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("ctrl-f7", FindUsagesInFile, ed),
         KeyBinding::new("ctrl-f12", FileStructure, ws),
         KeyBinding::new("f11", crate::bookmarks::ToggleBookmark, ws),
@@ -319,6 +320,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
+        KeyBinding::new("cmd-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("cmd-f7", FindUsagesInFile, ed),
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
@@ -773,6 +775,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
         a::<FindUsagesInFile>("Find", "find.usagesInFile", "Find Usages in File"),
+        a::<crate::usagesettings::FindUsagesSettings>("Find", "find.usagesSettings", "Find Usages Settings\u{2026}"),
         a::<crate::lsp::ChooseLookupItemReplace>(
             "Code",
             "editor.chooseLookupItemReplace",

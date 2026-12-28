@@ -131,14 +131,15 @@ pub fn is_import_statement(line: &str) -> bool {
 }
 
 /// The scope of a list of usages, by the kind of source root each file is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum UsageScope {
     All,
     Production,
     Test,
 }
 
-const USAGE_SCOPES: [(UsageScope, &str); 3] = [
+pub const USAGE_SCOPES: [(UsageScope, &str); 3] = [
     (UsageScope::All, "All Places"),
     (UsageScope::Production, "Project Production Files"),
     (UsageScope::Test, "Project Test Files"),
@@ -420,6 +421,7 @@ impl SearchPanel {
                 }
             }),
         ];
+        let usage_scope = crate::usagesettings::options(&backend).scope;
         let access = crate::session::ui_load(&backend.dirs.data, "usages-access").unwrap_or((true, true));
         let imports = crate::session::ui_load(&backend.dirs.data, "usages-imports").unwrap_or(true);
         let autoscroll = crate::session::ui_load(&backend.dirs.data, "usages-autoscroll").unwrap_or(false);
@@ -449,7 +451,7 @@ impl SearchPanel {
             carried: HashMap::new(),
             access,
             imports,
-            usage_scope: UsageScope::All,
+            usage_scope,
             autoscroll,
             preview_scroll: ScrollHandle::new(),
             tabs: Vec::new(),
@@ -1015,9 +1017,10 @@ impl SearchPanel {
 
     /// Whether the scope and the buttons of the usages window leave `hit` in the list (unclassified usages always stay).
     fn shown(&self, group: &Group, hit: &Hit) -> bool {
-        if self.title.is_none() {
-            return true;
-        }
+        self.title.is_none() || self.lists(group, hit)
+    }
+
+    fn lists(&self, group: &Group, hit: &Hit) -> bool {
         let access = match hit.access {
             Some(ReferenceAccess::Read) => self.access.0,
             Some(ReferenceAccess::Write) => self.access.1,
@@ -1055,6 +1058,18 @@ impl SearchPanel {
         self.imports = !self.imports;
         crate::session::ui_store(&self.backend.dirs.data, "usages-imports", &self.imports);
         self.filter_again(cx);
+    }
+
+    pub fn usage_scope(&self) -> UsageScope {
+        self.usage_scope
+    }
+
+    /// The only usage of `groups` that the window would show.
+    pub fn single(&self, groups: &[Group]) -> Option<(PathBuf, Pos)> {
+        let mut shown = groups.iter().flat_map(|g| g.hits.iter().map(move |h| (g, h)));
+        let mut shown = shown.by_ref().filter(|(g, h)| self.lists(g, h));
+        let (group, hit) = shown.next()?;
+        shown.next().is_none().then(|| (group.path.clone(), hit.starts().first().copied().unwrap_or_default()))
     }
 
     pub fn set_usage_scope(&mut self, scope: UsageScope, cx: &mut Context<Self>) {
@@ -1096,7 +1111,8 @@ impl SearchPanel {
     ) {
         self.cancel();
         let again = origin.is_some() && self.origin == origin;
-        if !self.groups.is_empty() && !again {
+        let reuse = origin.is_some() && self.origin.is_some() && !crate::usagesettings::options(&self.backend).new_tab;
+        if !self.groups.is_empty() && !again && !reuse {
             self.open_tab();
         }
         self.reset();
@@ -1577,7 +1593,7 @@ fn same(listed: Option<&SearchQuery>, query: &SearchQuery) -> bool {
 }
 
 /// The text of each reference's line, grouped by file.
-fn references_in(
+pub fn references_in(
     host: &ide_host::Host,
     root: &std::path::Path,
     roots: Option<&ide_workspace::roots::ProjectRoots>,

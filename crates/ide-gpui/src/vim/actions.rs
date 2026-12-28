@@ -160,6 +160,7 @@ const IDEA: &[(&str, &str)] = &[
     ("ShowIntentionActions", "code.showIntentions"),
     ("ShowNavBar", "navigate.navigationBar"),
     ("ShowSettings", "file.settings"),
+    ("ShowSettingsAndFindUsages", "find.usagesSettings"),
     ("ShowUsages", "find.showUsages"),
     ("SplitHorizontally", "ide::SplitDown"),
     ("SplitVertically", "editor.splitRight"),

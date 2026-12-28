@@ -1271,21 +1271,43 @@ impl DocView {
         self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
     }
 
-    fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
         let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
         let python = self.language == "python";
+        let options = crate::usagesettings::options(&self.backend);
+        let (asked, text) = (self.path.clone(), word.clone());
         self.ask(
             move |host, w, id, doc, pos| async move {
-                match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, false).await,
-                    false => hints::references(&host, &w, id, doc, pos, false).await,
+                let mut found = match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, false).await?,
+                    false => hints::references(&host, &w, id, doc, pos, false).await?,
+                };
+                if options.text_occurrences && !text.is_empty() {
+                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
                 }
+                // One hidden by the filters may be left: what the window would show decides.
+                let mut listed = Vec::new();
+                if options.skip_single {
+                    let project = host.project(&w)?;
+                    let class = |l: &ide_core::Location| {
+                        found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
+                    };
+                    let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
+                    listed = crate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                }
+                Ok((found, listed))
             },
             move |this, found, _, cx| {
                 if found.locations.is_empty() {
                     return this.say(Level::Info, format!("No references to {word}"), cx);
+                }
+                if options.skip_single
+                    && let Some(ws) = crate::workspace::Workspace::of_window(window, cx)
+                    && let Some((path, at)) = ws.read(cx).search_panel().read(cx).single(&listed)
+                {
+                    return intel.update(cx, |i, cx| i.open(path, Some(at), cx));
                 }
                 let locations = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect();
                 let access = found
@@ -1516,6 +1538,8 @@ impl DocView {
     fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
+        let text_occurrences = crate::usagesettings::options(&self.backend).text_occurrences;
+        let (asked, text) = (self.path.clone(), word.clone());
         let python = self.language == "python";
         self.ask(
             move |host, w, id, doc, pos| async move {
@@ -1523,6 +1547,9 @@ impl DocView {
                     true => crate::python::references(&host, &w, id, doc, pos, true).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
+                if text_occurrences && !text.is_empty() {
+                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+                }
                 Ok(hints::usage_items(&host, &found.locations))
             },
             move |this, items, _, cx| match items.len() {
@@ -4409,6 +4436,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::usagesettings::FindUsagesSettings, window, cx| {
+                this.usages_settings(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
                 crate::fileusages::find(this, cx);
             }))

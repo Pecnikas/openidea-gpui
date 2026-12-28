@@ -308,6 +308,7 @@ pub mod unity;
 pub mod unitymodel;
 pub mod unitytree;
 pub mod unwrap;
+pub mod usagesettings;
 pub mod valgrind;
 pub mod varname;
 pub mod venv;
