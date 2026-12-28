@@ -325,7 +325,7 @@ impl ToolId {
             ToolId::PythonConsole => "file-python",
             ToolId::Plots => "file-image",
             ToolId::Pipelines => "toolwindow-services",
-            ToolId::MergeRequests => "branch",
+            ToolId::MergeRequests => "toolwindow-pull-requests",
             ToolId::Actions => "github",
             ToolId::PullRequests => "toolwindow-pull-requests",
             ToolId::Search => "toolwindow-find",
