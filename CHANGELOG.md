@@ -60,8 +60,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Git Log filters by several branches. A single change can be committed from the gutter. Worktrees have a context menu, and Stash can group files by folder.
 - Diff: Find in the left side, and one menu for whitespace, highlighting, soft wrap and scrolling.
 - GitHub Issues: more filters and sorting. Subversion: incoming changes, working copies and a repository browser.
-- Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merging a pull request starts from the message GitHub proposes.
-- The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch and convert the working copy to a newer format.
+- Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merge and Squash and Merge on a pull request ask for the message first, starting from the one GitHub proposes.
+- The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch, convert the working copy to a newer format, and commit many files faster. Annotations of a shallow clone say so and offer the full history.
 
 ### Run, debug and test
 
@@ -132,6 +132,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Run configurations reload after an edit of `run.local.toml`, every CMake build preset can be selected, and bracketed pnpm workspace lists are read. Surefire failures no longer land in the test before them.
 - Debugging C++ with CodeLLDB waits for the program to load, and Kotlin falls back to kotlin-debug-adapter.
 - Remote development sends small replies ahead of large ones.
+- Passwords are no longer offered for another host. A commit message stays with its project when you open another one, and Refresh saves unsaved edits first.
 - Partial staging and patches work with unusual file names and folder prefixes.
 - A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
