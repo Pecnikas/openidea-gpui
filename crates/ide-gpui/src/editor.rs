@@ -23,7 +23,7 @@ use crate::lsp::{
     RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorSuperclass, RefactorThis, RefactorTypeAlias,
     RefactorVariable, RenameSymbol, ShowUsages,
 };
-use crate::nav::{History, Place, Visit, Visits};
+use crate::nav::{Edits, History, Place, Visit, Visits};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::quick::OpenFile;
 use crate::recovery::{self, BUSY, Found, QUIET, Recovery};
@@ -5478,6 +5478,9 @@ pub struct EditorArea {
     seen_versions: HashMap<PathBuf, u32>,
     /// The file Back or Forward is opening: the history waits until it is shown.
     nav_target: Option<PathBuf>,
+    edit_places: Edits,
+    /// The file Last Edit Location is opening.
+    edit_target: Option<PathBuf>,
     restoring: Restoring,
     /// The second views of a file, by group and tab: only the first group that shows a file shows the tab's own view.
     mirrors: HashMap<(usize, EntityId), Entity<DocView>>,
@@ -5586,6 +5589,8 @@ impl EditorArea {
             visits: Visits::default(),
             seen_versions: HashMap::new(),
             nav_target: None,
+            edit_places: Edits::default(),
+            edit_target: None,
             restoring: Restoring::default(),
             mirrors: HashMap::new(),
             diff_wanted: Default::default(),
@@ -6206,6 +6211,13 @@ impl EditorArea {
         if changed || latest.is_none_or(|l| l.place != place || l.text != text) {
             self.visits.record(Visit { place: place.clone(), text, changed, at: std::time::SystemTime::now() });
         }
+        if changed {
+            self.edit_places.record(place.clone());
+        }
+        if self.edit_target.as_ref() == Some(&place.path) {
+            self.edit_target = None;
+            self.edit_places.arrived(place.clone());
+        }
         if let Some(target) = &self.nav_target {
             if *target != place.path {
                 return;
@@ -6251,6 +6263,28 @@ impl EditorArea {
         if let Some(place) = target {
             self.nav_target = Some(place.path.clone());
             self.open(place.path, Some(Pos::new(place.line, place.col)), window, cx);
+        }
+    }
+
+    /// Last Edit Location, or Next Edit Location (`forward`).
+    pub fn go_to_edit(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav_tick(cx);
+        let caret = self.active().map(|v| {
+            let v = v.read(cx);
+            let state = v.state.read(cx);
+            let pos = lsp::pos_at(state.text(), state.cursor());
+            Place { path: v.path.clone(), line: pos.line, col: pos.col }
+        });
+        let backend = self.services.backend.clone();
+        let reachable = |p: &Place| backend.exists(&p.path);
+        let target = match forward {
+            true => self.edit_places.forward(caret.as_ref(), reachable),
+            false => self.edit_places.back(caret.as_ref(), reachable),
+        };
+        if let Some(place) = target {
+            self.edit_target = Some(place.path.clone());
+            self.open(place.path, Some(Pos::new(place.line, place.col)), window, cx);
+            self.nav_tick(cx);
         }
     }
 

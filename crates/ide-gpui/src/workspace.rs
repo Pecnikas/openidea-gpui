@@ -6690,6 +6690,12 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &lsp::NavForward, window, cx| {
                 this.editors.update(cx, |a, cx| a.navigate(true, window, cx))
             }))
+            .on_action(cx.listener(|this, _: &lsp::LastEditLocation, window, cx| {
+                this.editors.update(cx, |a, cx| a.go_to_edit(false, window, cx))
+            }))
+            .on_action(cx.listener(|this, _: &lsp::NextEditLocation, window, cx| {
+                this.editors.update(cx, |a, cx| a.go_to_edit(true, window, cx))
+            }))
             .on_action(cx.listener(|this, _: &crate::everywhere::SearchEverywhere, window, cx| {
                 this.search_everywhere(crate::everywhere::Tab::All, window, cx)
             }))

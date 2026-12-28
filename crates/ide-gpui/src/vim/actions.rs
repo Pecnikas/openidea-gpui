@@ -109,6 +109,8 @@ const IDEA: &[(&str, &str)] = &[
     ("IntroduceParameter", "refactor.extractParameter"),
     ("IntroduceVariable", "refactor.extractVariable"),
     ("JsonCopyPointer", "editor.copyJsonPointer"),
+    ("JumpToLastChange", "navigate.lastEditLocation"),
+    ("JumpToNextChange", "navigate.nextEditLocation"),
     ("MaximizeEditorInSplit", "ide::MaximizeEditor"),
     ("MemberPushDown", "lsp::RefactorPushDown"),
     ("MembersPullUp", "lsp::RefactorPullUp"),

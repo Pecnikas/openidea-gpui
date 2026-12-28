@@ -44,6 +44,8 @@ actions!(
         ExternalDocumentation,
         NavBack,
         NavForward,
+        LastEditLocation,
+        NextEditLocation,
         RecentLocations,
         ShowUsages,
         GotoSuperMethod,

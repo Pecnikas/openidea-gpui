@@ -45,6 +45,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("ctrl-alt-left", NavBack, ws),
         KeyBinding::new("ctrl-alt-right", NavForward, ws),
+        KeyBinding::new("ctrl-shift-backspace", crate::lsp::LastEditLocation, ws),
         KeyBinding::new("ctrl-n", OpenClass, ws),
         KeyBinding::new("ctrl-shift-n", OpenFile, ws),
         KeyBinding::new("ctrl-alt-shift-n", OpenSymbol, ws),
@@ -174,6 +175,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        KeyBinding::new("cmd-shift-backspace", crate::lsp::LastEditLocation, ws),
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
@@ -703,6 +705,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<NavigationBar>("Navigate", "navigate.navigationBar", "Navigation Bar"),
         a::<NavBack>("Navigate", "navigate.back", "Back"),
         a::<NavForward>("Navigate", "navigate.forward", "Forward"),
+        a::<crate::lsp::LastEditLocation>("Navigate", "navigate.lastEditLocation", "Last Edit Location"),
+        a::<crate::lsp::NextEditLocation>("Navigate", "navigate.nextEditLocation", "Next Edit Location"),
         a::<GoToDefinition>("Navigate", "navigate.declaration", "Declaration or Usages"),
         a::<GotoImplementation>("Navigate", "navigate.implementation", "Implementation(s)"),
         a::<GotoTypeDeclaration>("Navigate", "navigate.typeDeclaration", "Type Declaration"),

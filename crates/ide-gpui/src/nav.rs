@@ -146,9 +146,66 @@ impl History {
     }
 }
 
+/// The places of edits for Last Edit Location and Next Edit Location: an edit near the newest place moves it. Going
+/// back again leads to older ones; an edit or a caret move starts over at the newest.
+#[derive(Default)]
+pub struct Edits {
+    entries: Vec<Place>,
+    /// The entry of the last step; their number while not walking.
+    index: usize,
+    /// Where the last step left the caret.
+    landed: Option<Place>,
+}
+
+const MERGE_EDIT_LINES: u32 = 3;
+const MAX_EDITS: usize = 60;
+
+impl Edits {
+    pub fn record(&mut self, place: Place) {
+        let near = |e: &Place| e.path == place.path && e.line.abs_diff(place.line) <= MERGE_EDIT_LINES;
+        self.entries.retain(|e| !near(e));
+        self.entries.push(place);
+        if self.entries.len() > MAX_EDITS {
+            self.entries.remove(0);
+        }
+        self.index = self.entries.len();
+    }
+
+    /// The newest edit, or the one before it from its line; then the ones before that.
+    pub fn back(&mut self, caret: Option<&Place>, accept: impl Fn(&Place) -> bool) -> Option<Place> {
+        self.end_walk_if_moved(caret);
+        let starts = self.index == self.entries.len();
+        let here = |e: &Place| caret.is_some_and(|c| e.path == c.path && e.line == c.line);
+        let skip = usize::from(starts && self.entries.last().is_some_and(here));
+        let found = (0..self.index.saturating_sub(skip)).rev().find(|i| accept(&self.entries[*i]))?;
+        self.index = found;
+        Some(self.entries[found].clone())
+    }
+
+    pub fn forward(&mut self, caret: Option<&Place>, accept: impl Fn(&Place) -> bool) -> Option<Place> {
+        self.end_walk_if_moved(caret);
+        let found = (self.index + 1..self.entries.len()).find(|i| accept(&self.entries[*i]))?;
+        self.index = found;
+        Some(self.entries[found].clone())
+    }
+
+    /// Where the caret is after a step: the place may be gone from a file that got shorter.
+    pub fn arrived(&mut self, caret: Place) {
+        self.landed = Some(caret);
+    }
+
+    fn end_walk_if_moved(&mut self, caret: Option<&Place>) {
+        if self.landed.as_ref() != caret {
+            self.index = self.entries.len();
+        }
+        // Until `arrived`, so that a quick second press goes one step further.
+        self.landed = caret.cloned();
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{History, Place, Visit, Visits, ago};
+    use super::{Edits, History, Place, Visit, Visits, ago};
     use std::time::SystemTime;
 
     fn visit(path: &str, line: u32, changed: bool) -> Visit {
@@ -207,5 +264,27 @@ mod tests {
         assert_eq!(h.back(|p| p.path != std::path::Path::new("gone")), Some(at("a", 1)));
         h.remove_path(std::path::Path::new("a"));
         assert!(h.current().is_some());
+    }
+
+    #[test]
+    fn edits_are_walked_back_until_the_caret_moves() {
+        let mut e = Edits::default();
+        for place in [at("a", 1), at("b", 10), at("a", 50), at("a", 52)] {
+            e.record(place);
+        }
+        let mut go = |forward: bool, from: Place| {
+            let to = if forward { e.forward(Some(&from), |_| true) } else { e.back(Some(&from), |_| true) };
+            to.iter().for_each(|p| e.arrived(p.clone()));
+            to
+        };
+        assert_eq!(go(false, at("a", 52)), Some(at("b", 10)), "the caret is at the newest edit");
+        assert_eq!(go(false, at("b", 10)), Some(at("a", 1)));
+        assert_eq!(go(false, at("a", 1)), None);
+        assert_eq!(go(true, at("a", 1)), Some(at("b", 10)));
+        assert_eq!(go(false, at("b", 11)), Some(at("a", 52)), "a caret move starts over");
+        assert_eq!(go(true, at("a", 52)), None);
+        assert_eq!(e.back(Some(&at("a", 52)), |p| p.path != std::path::Path::new("b")), Some(at("a", 1)));
+        e.record(at("c", 3));
+        assert_eq!(e.back(Some(&at("a", 1)), |_| true), Some(at("c", 3)));
     }
 }
