@@ -53,6 +53,7 @@ pub struct State {
     /// Run Again / Environment asked for by the response tab, handled on the next render with a window.
     pub(crate) pending: Option<Source>,
     choose_pending: bool,
+    open_pending: Option<PathBuf>,
     cookies_pending: bool,
 }
 
@@ -74,6 +75,10 @@ pub enum ResponseEvent {
     ShowCookies,
     /// Copy what the pane shows; whether the body was cut short.
     Copy(String, bool),
+    /// Write the shown response to a file the user picks.
+    Save,
+    /// Open the file a `>>` line saved the response to.
+    OpenSaved(PathBuf),
     /// Show the HTML page in the browser.
     OpenInBrowser(String),
 }
@@ -119,6 +124,29 @@ pub fn html_page(exchange: &HttpExchange) -> Option<&str> {
     let response = exchange.response.as_ref()?;
     let html = response.content_type.as_deref().and_then(body_language) == Some("html");
     response.body.as_deref().filter(|body| html && !body.is_empty())
+}
+
+/// Where the bytes of a response are taken from to save them.
+#[derive(Debug, PartialEq)]
+enum Bytes {
+    /// The history keeps them next to the exchange of this id.
+    History(String),
+    /// The file a `>>` line saved them to.
+    File(PathBuf),
+    /// The body shown is all of them.
+    Text(String),
+}
+
+/// The bytes of the response, when they are still at hand. Those kept on a `remote` machine are not.
+fn bytes(exchange: &HttpExchange, remote: bool) -> Option<Bytes> {
+    let response = exchange.response.as_ref()?;
+    if response.raw_body_saved && !remote {
+        return Some(Bytes::History(exchange.entry.id.clone()));
+    }
+    if let Some(path) = response.saved_to.as_ref().filter(|_| !remote) {
+        return Some(Bytes::File(path.clone().into_path_buf()));
+    }
+    response.body.clone().filter(|_| !response.truncated).map(Bytes::Text)
 }
 
 /// How a response that did not come whole ended.
@@ -181,6 +209,8 @@ pub struct ResponseView {
     pub env: Option<String>,
     pub pane: Pane,
     pub sends: u64,
+    /// The requests are sent by another machine.
+    remote: bool,
     /// The lines of the body.
     list: ListState,
 }
@@ -199,6 +229,7 @@ impl ResponseView {
             env: None,
             pane: Pane::Body,
             sends: 0,
+            remote: false,
             list: ListState::new(0, ListAlignment::Top, px(200.)),
         }
     }
@@ -265,6 +296,8 @@ impl ResponseView {
                         body: (!binary).then(String::new),
                         size: 0.0,
                         truncated: false,
+                        saved_to: None,
+                        raw_body_saved: false,
                         stopped: false,
                         ttfb_ms,
                         total_ms: ttfb_ms,
@@ -345,6 +378,13 @@ impl ResponseView {
         self.exchange.as_ref().and_then(|e| e.response.as_ref()).is_some_and(|r| match self.pane {
             Pane::Body => r.body.as_ref().is_some_and(|b| !b.is_empty()),
             Pane::Headers => !r.headers.is_empty(),
+        })
+    }
+
+    /// Whether [`bytes`] has something for `exchange`, asked on every frame.
+    fn savable(&self, exchange: &HttpExchange) -> bool {
+        exchange.response.as_ref().is_some_and(|r| {
+            (!self.remote && (r.raw_body_saved || r.saved_to.is_some())) || (r.body.is_some() && !r.truncated)
         })
     }
 
@@ -431,6 +471,11 @@ impl Render for ResponseView {
                     }
                 },
             )))
+            .child(
+                tool("http-save", "download", "Save Response\u{2026}", cx)
+                    .disabled(self.live || self.exchange.as_ref().is_none_or(|e| !self.savable(e)))
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Save))),
+            )
             .children([Pane::Body, Pane::Headers].map(|pane| {
                 let label = if pane == Pane::Body { "Body" } else { "Headers" };
                 Button::new(label)
@@ -563,7 +608,29 @@ impl Render for ResponseView {
                             .clone()
                             .filter(|_| exchange.response.is_some())
                             .map(|e| div().text_color(p.danger).child(e)),
-                    );
+                    )
+                    .children(exchange.response.as_ref().and_then(|r| r.saved_to.clone()).map(|path| {
+                        let path = path.into_path_buf();
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .gap_1()
+                            .text_color(p.fg_secondary)
+                            .child(crate::locale::text("Saved to"))
+                            .child(
+                                div()
+                                    .id("http-saved-to")
+                                    .debug_selector(|| "http-saved-to".into())
+                                    .text_color(p.link)
+                                    .cursor_pointer()
+                                    .hover(|d| d.underline())
+                                    .child(path.display().to_string())
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.emit(ResponseEvent::OpenSaved(path.clone()));
+                                    })),
+                            )
+                    }));
                 let pane: AnyElement = match pane {
                     Pane::Body if self.live && exchange.response.as_ref().is_some_and(|r| r.body.is_none()) => div()
                         .debug_selector(|| "http-body".into())
@@ -804,6 +871,10 @@ impl Workspace {
                 crate::httpcookies::open(backend, window, cx);
             });
         }
+        if let Some(path) = self.http.open_pending.take() {
+            let me = me.clone();
+            window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.open_file(path, None, window, cx)));
+        }
         if std::mem::take(&mut self.http.choose_pending) {
             window.defer(cx, move |window, cx| me.update(cx, |this, cx| this.http_choose_environment(window, cx)));
         }
@@ -811,11 +882,11 @@ impl Workspace {
 
     /// The response tab of the HTTP client, opened (and brought to the front) on first use.
     fn http_view(&mut self, cx: &mut Context<Self>) -> Entity<ResponseView> {
-        let env = self.http.env.clone();
+        let (env, remote) = (self.http.env.clone(), self.backend().is_remote());
         let make = |cx: &mut Context<crate::editor::EditorArea>| {
             cx.new(|_| {
                 let mut v = ResponseView::new();
-                v.env = env;
+                (v.env, v.remote) = (env, remote);
                 v
             })
             .into()
@@ -854,11 +925,71 @@ impl Workspace {
                         this.notify(Level::Info, crate::locale::text("Copied the response body (truncated)"), cx);
                     }
                 }
+                ResponseEvent::Save => this.http_save(&view, cx),
+                ResponseEvent::OpenSaved(path) => {
+                    this.http.open_pending = Some(path.clone());
+                    cx.notify();
+                }
                 ResponseEvent::OpenInBrowser(page) => this.http_open_page(page.clone(), cx),
             })
             .detach();
         }
         view
+    }
+
+    /// Save Response: writes the bytes of the shown response to a file the user picks.
+    fn http_save(&mut self, view: &Entity<ResponseView>, cx: &mut Context<Self>) {
+        let view = view.read(cx);
+        let Some(exchange) = &view.exchange else { return };
+        let (Some(bytes), Some(response)) = (bytes(exchange, view.remote), &exchange.response) else { return };
+        let name = ide_http::filename::suggested(
+            &exchange.request.url,
+            &response.headers,
+            response.content_type.as_deref(),
+        );
+        let dir = self.backend().host.project(&self.backend().window).map(|p| p.root.to_path_buf());
+        let dir = dir.ok().filter(|_| !view.remote).unwrap_or_else(std::env::temp_dir);
+        let asked = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn(async move |this, cx| {
+            let Ok(Ok(Some(path))) = asked.await else { return };
+            let target = path.clone();
+            let write = this.update(cx, |this, cx| {
+                this.backend().call_trusted(cx, move |host, w| async move {
+                    match bytes {
+                        Bytes::History(id) => ops::http::http_save_response(&host, &w, id, target.into()).await.map(drop),
+                        Bytes::File(from) => {
+                            // Copying a file onto itself would empty it.
+                            let copy = move || match from == target {
+                                true => Ok(()),
+                                false => std::fs::copy(from, target).map(drop).map_err(Into::into),
+                            };
+                            host.blocking(copy).await
+                        }
+                        Bytes::Text(text) => {
+                            host.blocking(move || std::fs::write(target, text).map_err(Into::into)).await
+                        }
+                    }
+                })
+            });
+            let Ok(write) = write else { return };
+            let written = write.await;
+            this.update(cx, |this, cx| match written {
+                Ok(()) => {
+                    let text = crate::locale::message(
+                        "The response is saved to {path}",
+                        "path",
+                        &path.display().to_string(),
+                    );
+                    this.notify(Level::Info, text, cx);
+                }
+                Err(e) => {
+                    let text = crate::locale::message("Cannot save the response: {error}", "error", &e.message);
+                    this.notify(Level::Error, text, cx);
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Serves an HTML response from the built-in web server of this machine and opens it in the browser.
@@ -1172,6 +1303,8 @@ mod tests {
                 body: Some(body.into()),
                 size: 2048.0,
                 truncated: false,
+                saved_to: None,
+                raw_body_saved: false,
                 stopped: false,
                 ttfb_ms: 5.0,
                 total_ms: 12.4,
@@ -1222,6 +1355,17 @@ mod tests {
         // "(binary body)" is no body.
         view.exchange.as_mut().unwrap().response.as_mut().unwrap().body = None;
         assert_eq!(view.shown_text(), None);
+    }
+
+    #[test]
+    fn a_cut_response_is_saved_only_from_its_whole_bytes() {
+        let mut e = exchange("text", "text/plain");
+        assert_eq!(bytes(&e, true), Some(Bytes::Text("text".into())));
+        e.response.as_mut().unwrap().truncated = true;
+        assert_eq!(bytes(&e, false), None);
+        e.response.as_mut().unwrap().raw_body_saved = true;
+        assert_eq!(bytes(&e, false), Some(Bytes::History("1".into())));
+        assert_eq!(bytes(&e, true), None, "they are on the other machine");
     }
 
     #[test]

@@ -248,6 +248,58 @@ fn a_stream_that_ends_becomes_an_exchange_of_the_history(cx: &mut TestAppContext
     });
 }
 
+/// Answers every request with six bytes of an image.
+fn serve_image() -> u16 {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let Ok(1..) = stream.read(&mut [0u8; 4096]) else { continue };
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 6\r\nConnection: close\r\n\r\n";
+            stream.write_all(head.as_bytes()).ok();
+            stream.write_all(IMAGE).ok();
+        }
+    });
+    port
+}
+
+const IMAGE: &[u8] = &[0x89, 0x50, 0x4e, 0x47, 0x00, 0xff];
+
+#[gpui_kit::test]
+fn a_binary_response_is_saved_to_a_picked_file(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let port = serve_image();
+    let path = rig.project().join("r.http");
+    send(&mut rig, path, format!("GET http://127.0.0.1:{port}/pic\n"), 0);
+    click(&mut rig, "http-save");
+    rig.until("the dialog", |cx| cx.did_prompt_for_new_path());
+    let target = rig.project().join("saved.png");
+    let picked = target.clone();
+    rig.cx.simulate_new_path_selection(move |_| Some(picked));
+    rig.until("the file", |_| std::fs::read(&target).is_ok_and(|b| b == IMAGE));
+}
+
+#[gpui_kit::test]
+fn a_response_line_saves_to_a_file_that_opens_from_the_tab(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("out.json", b"kept")]);
+    rig.trust();
+    let port = serve();
+    let path = rig.project().join("r.http");
+    let text = format!("GET http://127.0.0.1:{port}/a\n\n>> ./out.json\n");
+    std::fs::write(&path, &text).unwrap();
+    send(&mut rig, path, text, 0);
+    let saved = rig.project().join("out-1.json");
+    assert!(std::fs::read_to_string(&saved).unwrap().contains("\"path\": \"/a\""));
+    assert_eq!(std::fs::read(rig.project().join("out.json")).unwrap(), b"kept");
+    click(&mut rig, "http-saved-to");
+    let ws = rig.ws.clone();
+    rig.until("the file", |cx| {
+        settle(cx);
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("out-1.json")))
+    });
+}
+
 /// Opens `name` with the caret at the byte `at`.
 fn open_at(rig: &mut Rig, name: &str, at: usize) -> Entity<EditorState> {
     let (ws, path) = (rig.ws.clone(), rig.project().join(name));
