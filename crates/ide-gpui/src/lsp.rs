@@ -2343,6 +2343,10 @@ pub enum IntelEvent {
         Option<(PathBuf, Pos)>,
         Vec<Option<ide_lsp::types::ReferenceAccess>>,
     ),
+    /// The text of an open file changed at one place: lists of places in it follow.
+    Edited(PathBuf, ide_core::TextEdit),
+    /// A reload or a refactoring replaced the text of an open file: its path, the old text and the new one.
+    Replaced(PathBuf, Rc<(String, String)>),
     /// Asks the editor of the file to list the usages at the place again.
     Usages(PathBuf, Pos),
     /// Opens the file at the place and lists its code actions, as alt-enter does.

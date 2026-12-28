@@ -98,6 +98,47 @@ fn open_in_find_window_and_usages_make_tabs_and_excluded_rows_stay(cx: &mut Test
     assert_eq!(main.read_with(&rig.cx, |p, _| p.tab_labels()[0].clone()), "Find");
 }
 
+#[gpui_kit::test]
+fn usages_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", "one\ntwo é needle\nneedle\n".as_bytes())]);
+    rig.trust();
+    let file = rig.project().join("a.txt");
+    let (ws, intel, panel) =
+        rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.intel().clone(), w.search_panel().clone()));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let w = ws.clone();
+    rig.until("the editor", move |cx| w.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let at = |line, col| ide_core::Range::new(ide_core::Pos::new(line, col), ide_core::Pos::new(line, col + 6));
+    let places = vec![(file.clone(), at(1, 6)), (file.clone(), at(2, 0))];
+    rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.references("Usages of x".into(), places, cx)));
+    let p = panel.clone();
+    rig.until("the usages", move |cx| p.read_with(cx, |p, _| p.listed_hits().len() == 2 && !p.is_running()));
+
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let edit = |rig: &mut Rig, range: std::ops::Range<usize>, text: &str| {
+        let edits = [(range, text.to_owned())];
+        state.update_in(&mut rig.cx, |s, window, cx| s.edit_atomic(&edits, &[(0..0, false)], window, cx));
+        rig.cx.run_until_parked();
+    };
+    edit(&mut rig, 0..0, "new\nlines\n");
+    // Only the text before the match on its line changes.
+    let start = "new\nlines\none\ntwo ".len();
+    edit(&mut rig, start..start + "é".len(), "");
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "new\nlines\none\ntwo  needle\nneedle\n");
+    let lines = panel.read_with(&rig.cx, |p, _| p.listed_hits().iter().map(|h| h.1).collect::<Vec<_>>());
+    assert_eq!(lines, [3, 4]);
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.select(1, cx);
+            p.open_selected(cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    let caret = view.read_with(&rig.cx, |v, cx| v.state.read(cx).cursor_position());
+    assert_eq!((caret.line, caret.character), (3, 5));
+}
+
 /// The end of a replace searches again; it must not do so in the usages the user opened while it ran.
 #[gpui_kit::test]
 fn usages_opened_while_a_replace_runs_stay(cx: &mut TestAppContext) {

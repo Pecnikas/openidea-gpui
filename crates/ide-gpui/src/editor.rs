@@ -279,6 +279,8 @@ pub struct DocView {
     mirrored: usize,
     /// The next edits come from the host, not from typing here.
     replaced: Option<Replaced>,
+    /// The text as [`Self::on_edits`] left it: where the next edit starts.
+    last_text: gpui_kit::component::input::Rope,
     hints: Hints,
     /// The newer-version check of a `Cargo.toml`.
     manifest: Option<crate::manifest::Check>,
@@ -729,6 +731,7 @@ impl DocView {
         }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
+        let last_text = state.read(cx).text().clone();
         let mut this = Self {
             fields: None,
             blame,
@@ -794,6 +797,7 @@ impl DocView {
             list_open: false,
             mirrored: 0,
             replaced: None,
+            last_text,
             hints,
             manifest,
             diags: Vec::new(),
@@ -2704,6 +2708,8 @@ impl DocView {
                 let new = self.text(cx);
                 self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
                 self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                let texts = std::rc::Rc::new((old, new));
+                self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Replaced(path, texts)));
             }
             None => {
                 if self.breakpoints.read(cx).has_lost(&path, self.state.read(cx).text().len()) {
@@ -2747,6 +2753,7 @@ impl DocView {
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
         let mut late = None;
         let mut typed = None;
+        let mut before = std::mem::replace(&mut self.last_text, self.state.read(cx).text().clone());
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -2772,7 +2779,16 @@ impl DocView {
             if replaced.is_none() {
                 breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
                 bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+                let change = ide_core::TextEdit {
+                    range: ide_core::Range::new(
+                        lsp::pos_at(&before, edit.start_byte),
+                        lsp::pos_at(&before, edit.old_end_byte),
+                    ),
+                    new_text: after.slice(edit.start_byte..edit.new_end_byte).to_string(),
+                };
+                self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Edited(path.clone(), change)));
             }
+            before = after.clone();
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
                 let parts = match self.touched.get_mut(source) {

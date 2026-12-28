@@ -30,6 +30,8 @@ pub struct Hit {
     /// UTF-16 column ranges in `text`.
     pub ranges: Vec<(u32, u32)>,
     pub offset: u32,
+    /// Where each match starts in the file now, once the file was edited after the search.
+    moved: Option<Vec<Pos>>,
     pub access: Option<ReferenceAccess>,
     /// Checksum of what the last match has after `text`; the replace compares it with the file.
     rest: Option<u32>,
@@ -37,8 +39,55 @@ pub struct Hit {
 
 impl Hit {
     /// Where each match starts in the file.
-    fn starts(&self) -> impl Iterator<Item = Pos> + '_ {
-        self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0))
+    fn starts(&self) -> Vec<Pos> {
+        let found = || self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0)).collect();
+        self.moved.clone().unwrap_or_else(found)
+    }
+
+    fn follow(&mut self, change: &Change) {
+        let now: Vec<Pos> = self.starts().into_iter().map(|at| change.follow(at)).collect();
+        if now != self.starts() {
+            self.line = now.first().map_or(self.line, |at| at.line);
+            self.moved = Some(now);
+        }
+    }
+}
+
+/// How the text of an open file changed.
+pub(crate) enum Change<'a> {
+    Edit(&'a TextEdit),
+    /// Another text took its place: where each of its lines went.
+    Rows(Vec<Option<u32>>),
+}
+
+impl<'a> Change<'a> {
+    /// The file whose text `event` says has changed, and how.
+    pub(crate) fn of(event: &'a IntelEvent) -> Option<(&'a Path, impl FnOnce() -> Self + 'a)> {
+        let path = match event {
+            IntelEvent::Edited(path, _) | IntelEvent::Replaced(path, _) => path,
+            _ => return None,
+        };
+        let change = move || match event {
+            IntelEvent::Edited(_, edit) => Self::Edit(edit),
+            IntelEvent::Replaced(_, texts) => Self::Rows(crate::breakpoints::carried_rows(&texts.0, &texts.1)),
+            _ => Self::Rows(Vec::new()),
+        };
+        Some((path, change))
+    }
+
+    pub(crate) fn follow_range(&self, range: &mut ide_core::Range) {
+        *range = ide_core::Range { start: self.follow(range.start), end: self.follow(range.end) };
+    }
+
+    /// Where `at` is now; a place whose text is gone stays next to it.
+    pub(crate) fn follow(&self, at: Pos) -> Pos {
+        match self {
+            Self::Edit(edit) => {
+                let kept = moved(&HashSet::from([at]), std::slice::from_ref(edit));
+                kept.into_iter().next().unwrap_or(edit.range.start)
+            }
+            Self::Rows(rows) => Pos::new(rows.get(at.line as usize).copied().flatten().unwrap_or(at.line), at.col),
+        }
     }
 }
 
@@ -364,7 +413,11 @@ impl SearchPanel {
                 IntelEvent::References(title, locations, origin, access) if !this.popup => {
                     this.show_references(title.clone(), locations.clone(), origin.clone(), access.clone(), window, cx)
                 }
-                _ => {}
+                event => {
+                    if let Some((path, change)) = Change::of(event) {
+                        this.follow(path, change, cx);
+                    }
+                }
             }),
         ];
         let access = crate::session::ui_load(&backend.dirs.data, "usages-access").unwrap_or((true, true));
@@ -425,6 +478,31 @@ impl SearchPanel {
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Keeps the results in `path`, of every tab, on the code they were found at.
+    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> Change<'a>, cx: &mut Context<Self>) {
+        let mut origins: Vec<&mut Pos> = Vec::new();
+        let mut groups: Vec<&mut Group> = Vec::new();
+        let kept = self.tabs.iter_mut().map(|t| (&mut t.results.origin, &mut t.results.groups));
+        for (origin, found) in kept.chain([(&mut self.origin, &mut self.groups)]) {
+            origins.extend(origin.as_mut().filter(|o| o.0 == path).map(|o| &mut o.1));
+            groups.extend(found.iter_mut().filter(|g| g.path == path));
+        }
+        if origins.is_empty() && groups.is_empty() {
+            return;
+        }
+        let change = change();
+        for at in &mut origins {
+            **at = change.follow(**at);
+        }
+        for hit in groups.iter_mut().flat_map(|g| &mut g.hits) {
+            hit.follow(&change);
+        }
+        for f in self.functions.get_mut(path).into_iter().flatten() {
+            f.range = ide_core::Range::new(change.follow(f.range.start), change.follow(f.range.end));
+        }
+        cx.notify();
     }
 
     pub fn groups(&self) -> &[Group] {
@@ -855,6 +933,7 @@ impl SearchPanel {
                         text: m.text,
                         ranges: m.ranges,
                         offset: m.text_offset,
+                        moved: None,
                         access: None,
                         rest: m.rest,
                     })
@@ -862,7 +941,7 @@ impl SearchPanel {
                 let g = self.groups.len();
                 if let Some(carried) = self.carried.get_mut(&*file.path) {
                     for (h, hit) in hits.iter().enumerate() {
-                        let out = hit.starts().filter(|at| carried.remove(at)).count();
+                        let out = hit.starts().iter().filter(|at| carried.remove(at)).count();
                         if out > 0 {
                             self.excluded.insert((g, h));
                         }
@@ -926,7 +1005,7 @@ impl SearchPanel {
     /// The function or method a match is in, as the popup's rows show it.
     pub fn function_of(&self, g: usize, h: usize) -> Option<&str> {
         let group = &self.groups[g];
-        enclosing_function(self.functions.get(&group.path)?, group.hits[h].starts().next()?)
+        enclosing_function(self.functions.get(&group.path)?, *group.hits[h].starts().first()?)
     }
 
     fn push_group(&mut self, group: Group) {
@@ -1048,8 +1127,8 @@ impl SearchPanel {
 
     fn place(&self, g: usize, h: usize) -> (PathBuf, Pos) {
         let hit = &self.groups[g].hits[h];
-        let col = hit.offset + hit.ranges.first().map_or(0, |r| r.0);
-        (self.groups[g].path.clone(), Pos::new(hit.line, col))
+        let at = hit.starts().first().copied().unwrap_or(Pos::new(hit.line, hit.offset));
+        (self.groups[g].path.clone(), at)
     }
 
     fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -1524,8 +1603,15 @@ fn references_in(
         }
         let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(300).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
-        let hit =
-            Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access, rest: None };
+        let hit = Hit {
+            line: range.start.line,
+            text,
+            ranges: vec![(range.start.col, end)],
+            offset: 0,
+            moved: None,
+            access,
+            rest: None,
+        };
         groups.last_mut().expect("a group was just pushed").hits.push(hit);
     }
     groups
