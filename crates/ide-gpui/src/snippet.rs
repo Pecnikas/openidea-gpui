@@ -222,15 +222,21 @@ impl Session {
     }
 
     /// The replacements, highest first, that make the mirrors of the current stop read what its range `of` holds
-    /// now; the session's ranges already account for them.
+    /// now; the session's ranges already account for them. A closing tag repeats the name alone of what its opening
+    /// one holds: attributes may follow it.
     pub fn mirror(&mut self, of: usize, read: impl Fn(Range<usize>) -> String) -> Vec<(Range<usize>, String)> {
         let text = read(self.stops[self.at][of].clone());
-        let mut todo: Vec<Range<usize>> = (0..self.stops[self.at].len())
-            .filter(|&j| j != of && read(self.stops[self.at][j].clone()) != text)
-            .map(|j| self.stops[self.at][j].clone())
+        let mirrored = |r: &Range<usize>| {
+            let closing = r.start >= 2 && read(r.start - 2..r.start) == "</";
+            if closing { tag_name(&text).to_owned() } else { text.clone() }
+        };
+        let mut todo: Vec<(Range<usize>, String)> = (self.stops[self.at].iter().enumerate())
+            .filter(|(j, _)| *j != of)
+            .map(|(_, r)| (r.clone(), mirrored(r)))
+            .filter(|(r, text)| read(r.clone()) != *text)
             .collect();
-        todo.sort_by_key(|r| std::cmp::Reverse(r.start));
-        for r in &todo {
+        todo.sort_by_key(|(r, _)| std::cmp::Reverse(r.start));
+        for (r, text) in &todo {
             let new_end = r.start + text.len();
             for (i, ranges) in self.stops.iter_mut().enumerate() {
                 for q in ranges.iter_mut() {
@@ -238,8 +244,15 @@ impl Session {
                 }
             }
         }
-        todo.into_iter().map(|r| (r, text.clone())).collect()
+        todo
     }
+}
+
+/// The name `tag` begins with, `h{{ level }}` too, without attributes and type arguments.
+fn tag_name(tag: &str) -> &str {
+    static NAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    let name = NAME.get_or_init(|| regex::Regex::new(r"^(?:\{\{.*?\}\}|\{%.*?%\}|<%.*?%>|<\?.*?\?>|[^\s<])*").unwrap());
+    name.find(tag.lines().next().unwrap_or_default()).map_or("", |m| m.as_str())
 }
 
 #[cfg(test)]
@@ -271,6 +284,20 @@ mod tests {
     fn a_snippet_without_zero_ends_after_its_text() {
         assert_eq!(parse("f(${1:a})").stops, vec![vec![2..3], vec![4..4]]);
         assert!(Session::start(&parse("only$0"), 0).is_none());
+    }
+
+    #[test]
+    fn a_closing_tag_repeats_only_the_name() {
+        for (typed, name) in [("p id=\"a\"", "p"), ("h{{ n + 1 }} x", "h{{ n + 1 }}"), ("List<string> a", "List")] {
+            let mut text = "<a>x</a>".to_owned();
+            let mut s = Session::start(&parse("<${1:a}>x</${1:a}>"), 0).unwrap();
+            text.replace_range(1..2, typed);
+            s.edit(1, 2, 1 + typed.len());
+            for (range, insert) in s.mirror(0, |r| text[r].to_owned()) {
+                text.replace_range(range, &insert);
+            }
+            assert_eq!(text, format!("<{typed}>x</{name}>"));
+        }
     }
 
     #[test]

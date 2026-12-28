@@ -3351,7 +3351,9 @@ impl DocView {
         let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let entries = t::surround_entries(&user, &self.language, lines, inline, !indent.is_empty(), templates_only);
+        let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
+        let indented = !indent.is_empty();
+        let entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
         if entries.is_empty() {
             return;
         }

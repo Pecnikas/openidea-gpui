@@ -1393,7 +1393,7 @@ pub struct Entry {
 }
 
 /// The web's `surroundersFor` plus `surroundEntries`: language surrounders (1-9, 0, A-Z) then the `$SELECTION$` templates.
-/// `indented`: the text's first line is, so it is likely inside a block.
+/// `indented`: the text's first line is, so it is likely inside a block; `context`: what the text adds to the language.
 pub fn surround_entries(
     user: &User,
     language: &str,
@@ -1401,6 +1401,7 @@ pub fn surround_entries(
     inline: bool,
     indented: bool,
     templates_only: bool,
+    context: Option<&'static str>,
 ) -> Vec<Entry> {
     let all: &[Surrounder] = data().surrounders.get(language).map_or(&[], Vec::as_slice);
     let statements = (lines || !inline)
@@ -1428,7 +1429,7 @@ pub fn surround_entries(
             template: false,
         });
     }
-    for t in applicable(user, language, Path::new(""), true, None).into_iter().filter(|t| uses_selection(&t.body)) {
+    for t in applicable(user, language, Path::new(""), true, context).into_iter().filter(|t| uses_selection(&t.body)) {
         let at = t.abbrev.chars().position(|c| used.insert(c.to_ascii_uppercase()));
         let mnemonic = at.and_then(|i| t.abbrev.chars().nth(i).map(|c| (c, Some(i))));
         out.push(Entry {
@@ -1787,7 +1788,7 @@ mod tests {
 
     #[test]
     fn surround_lists_surrounders_then_selection_templates() {
-        let e = surround_entries(&User::default(), "java", true, false, false, false);
+        let e = surround_entries(&User::default(), "java", true, false, false, false, None);
         assert_eq!(e[0].mnemonic, Some(('1', None)));
         assert!(e.iter().take_while(|x| !x.template).count() > 5);
         let s = surround_snippet(&e[0], "a();\nb();", "    ", &site("", "java"));
@@ -1957,7 +1958,7 @@ mod tests {
     #[test]
     fn php_ruby_and_swift_surrounders() {
         let labels = |language: &str, indented: bool| -> Vec<String> {
-            let entries = surround_entries(&User::default(), language, true, false, indented, false);
+            let entries = surround_entries(&User::default(), language, true, false, indented, false, None);
             entries.into_iter().filter(|e| !e.template).map(|e| e.label).collect()
         };
         assert_eq!(
@@ -1968,7 +1969,7 @@ mod tests {
         assert!(labels("ruby", false).contains(&"BEGIN { }".to_owned()));
         assert!(!labels("ruby", true).contains(&"BEGIN { }".to_owned()), "BEGIN is for the top level");
         let wrap = |language: &str, label: &str, selection: &str| {
-            let entries = surround_entries(&User::default(), language, true, false, false, false);
+            let entries = surround_entries(&User::default(), language, true, false, false, false, None);
             let entry = entries.iter().find(|e| e.label == label).unwrap();
             snippet::parse(&surround_snippet(entry, selection, "", &site("", language))).text
         };

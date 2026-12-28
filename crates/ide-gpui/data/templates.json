@@ -3212,7 +3212,8 @@
     "vue",
     "svelte",
     "markdown",
-    "mdx"
+    "mdx",
+    "jsx"
    ]
   },
   {
