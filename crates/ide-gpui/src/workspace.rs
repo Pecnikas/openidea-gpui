@@ -3956,10 +3956,10 @@ impl Workspace {
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
             }
-            E::SignIn { agent, name } => {
+            E::SignIn { agent, name, enterprise_host } => {
                 self.open_tool(ToolId::Terminal, window, cx);
-                let (agent, name) = (agent.clone(), name.clone());
-                self.in_terminal_window(window, cx, move |t, window, cx| t.sign_in_tab(agent, &name, window, cx));
+                let (agent, name, host) = (agent.clone(), name.clone(), enterprise_host.clone());
+                self.in_terminal_window(window, cx, move |t, window, cx| t.sign_in_tab(agent, &name, host, window, cx));
             }
         }
     }

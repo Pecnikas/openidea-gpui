@@ -125,7 +125,7 @@ pub enum AgentPanelEvent {
     /// An agent started or finished work in the project's own checkout.
     Working(bool),
     /// Run the agent's sign-in in a Terminal tab.
-    SignIn { agent: String, name: String },
+    SignIn { agent: String, name: String, enterprise_host: Option<String> },
 }
 
 /// Longest tool output shown under a tool call.

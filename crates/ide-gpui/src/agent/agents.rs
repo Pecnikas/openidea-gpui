@@ -323,6 +323,11 @@ fn is_claude(agent: &AgentProvider) -> bool {
     agent.base.as_deref().unwrap_or(&agent.id) == "claude"
 }
 
+fn is_copilot(agent: &AgentProvider) -> bool {
+    let base = agent.base.as_deref().unwrap_or(&agent.id);
+    base == "copilot" || base.starts_with("copilot-")
+}
+
 /// Whose account an agent's sessions use; an API key or a cloud provider names none.
 pub fn account_text(account: &ClaudeAuthStatus) -> String {
     match (&account.email, &account.organization) {
@@ -917,9 +922,31 @@ impl AgentPanel {
     }
 
     /// Runs the agent's sign-in in a Terminal tab.
-    pub fn agent_sign_in(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub fn agent_sign_in(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(agent) = self.providers.iter().find(|p| p.id == id) else { return };
-        cx.emit(AgentPanelEvent::SignIn { agent: agent.id.clone(), name: agent.name.clone() });
+        if !is_copilot(agent) {
+            return self.open_sign_in(id, None, cx);
+        }
+        let (panel, id) = (cx.entity(), id.to_owned());
+        let prompt = Prompt {
+            title: crate::locale::message("Sign In: {name}", "name", &agent.name),
+            body: "GitHub Enterprise host. Leave empty for GitHub.com, or enter your *.ghe.com host.".into(),
+            input: Some(String::new()),
+            choices: vec![
+                Choice::new("Continue", move |host, _, cx| {
+                    let host = host.map(|h| h.trim().to_owned()).filter(|h| !h.is_empty());
+                    panel.update(cx, |this, cx| this.open_sign_in(&id, host, cx));
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    fn open_sign_in(&mut self, id: &str, enterprise_host: Option<String>, cx: &mut Context<Self>) {
+        let Some(agent) = self.providers.iter().find(|p| p.id == id) else { return };
+        cx.emit(AgentPanelEvent::SignIn { agent: agent.id.clone(), name: agent.name.clone(), enterprise_host });
         if let Some(page) = self.agents_page() {
             page.signing_in = true;
         }
@@ -1249,7 +1276,7 @@ impl AgentPanel {
                 )
                 .ghost()
                 .when_some(agent.login_hint.clone(), |b, hint| b.tooltip(hint))
-                .on_click(cx.listener(move |this, _, _, cx| this.agent_sign_in(&id, cx)))
+                .on_click(cx.listener(move |this, _, window, cx| this.agent_sign_in(&id, window, cx)))
                 .into_any_element(),
             );
         }

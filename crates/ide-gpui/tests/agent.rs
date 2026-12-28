@@ -2089,6 +2089,22 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
         });
         let title = term.read_with(&a.rig.cx, |t, _| t.tab_title(t.active_tab()).map(str::to_owned));
         assert_eq!(title.as_deref(), Some("Sign In: Codex"));
+
+        // Copilot asks for a GitHub Enterprise host first, and signs in there.
+        configure(&mut a, "copilot");
+        click(a.cx(), "agent-agents-details-command");
+        a.cx().simulate_input(&fake.display().to_string());
+        click(a.cx(), "agent-agents-details-apply");
+        a.wait("installed Copilot", |p| p.providers.iter().any(|q| q.id == "copilot" && q.installed && q.can_sign_in));
+        a.update(|p, window, cx| p.agent_sign_in("copilot", window, cx));
+        a.answer(Some("Example.ghe.com"), "Continue");
+        let t = term.clone();
+        until(a.cx(), "the sign-in on the host", |cx| {
+            t.read_with(cx, |t, cx| {
+                t.active_view()
+                    .is_some_and(|v| v.read(cx).text().contains("signing in with login --host https://example.ghe.com"))
+            })
+        });
     }
 }
 
