@@ -322,7 +322,7 @@ fn the_diff_tab_shows_words_modes_whitespace_folds_and_jumps(cx: &mut TestAppCon
         })
     });
     rig.until("the whitespace to be ignored", |cx| tab.read_with(cx, |t, _| !t.is_loading() && t.ignores_whitespace()));
-    assert_eq!(counts(&rig), (1, 1));
+    assert_eq!(counts(&rig), (1, 1), "error: {:?}", tab.read_with(&rig.cx, |t, _| t.error().map(str::to_owned)));
 
     let at = bounds(&mut rig, "diff-split").center();
     rig.cx.simulate_click(at, Modifiers::none());
