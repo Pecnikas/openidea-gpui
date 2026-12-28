@@ -3043,12 +3043,14 @@ impl Tree {
         let task = self.backend.call(cx, {
             let paths = paths.clone();
             move |host, w| async move {
+                let errors = ops::fs::fs_delete_files(&host, &w, paths.clone(), permanently).await?;
                 let mut gone = Vec::new();
                 let mut failures = Vec::new();
-                for path in paths {
-                    match ops::fs::fs_delete(&host, &w, path.clone(), Some(permanently)).await {
-                        Ok(()) => gone.push(path),
-                        Err(e) => failures.push((path, e)),
+                for (path, error) in paths.into_iter().zip(errors) {
+                    match error {
+                        None => gone.push(path),
+                        Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                        Some(e) => failures.push((path, e)),
                     }
                 }
                 Ok((gone, failures))
@@ -4115,22 +4117,27 @@ impl Tree {
             return;
         }
         let task = self.backend.call(cx, {
-            let moves = moves.clone();
             move |host, w| async move {
+                let list: Vec<_> = moves
+                    .iter()
+                    .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
+                    .collect();
                 if cut {
-                    let list: Vec<_> = moves
-                        .iter()
-                        .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
-                        .collect();
                     let request = ide_core::RequestId::next();
                     let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
                     ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
-                    Ok(found.errors)
+                    Ok((moves, found.errors))
                 } else {
-                    for (from, to) in moves {
-                        ops::fs::fs_copy(&host, &w, from, to).await?;
+                    let failed = ops::fs::fs_copy_files(&host, &w, list).await?;
+                    let (mut copied, mut errors) = (Vec::new(), Vec::new());
+                    for (paths, error) in moves.into_iter().zip(failed) {
+                        match error {
+                            None => copied.push(paths),
+                            Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                            Some(e) => errors.push(e.message),
+                        }
                     }
-                    Ok(Vec::new())
+                    Ok((copied, errors))
                 }
             }
         });
@@ -4138,8 +4145,10 @@ impl Tree {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok(errors) => {
-                    if !errors.is_empty() {
+                Ok((moves, errors)) => {
+                    if !errors.is_empty() && !cut {
+                        this.overlay.update(cx, |o, cx| o.notify(Level::Error, errors.join("\n"), cx));
+                    } else if !errors.is_empty() {
                         let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
                         this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
                     }
@@ -4152,7 +4161,7 @@ impl Tree {
                         }
                     }
                     this.load(dir, window, cx);
-                    if !cut {
+                    if !cut && !moves.is_empty() {
                         cx.emit(TreeEvent::Created(moves.into_iter().map(|(_, to)| to).collect()));
                     }
                 }

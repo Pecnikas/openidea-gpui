@@ -1,7 +1,7 @@
 use super::Channel;
 use crate::{Host, Project};
 use ide_command::command;
-use ide_core::{IdeError, IdeResult, IpcBytes, RequestId};
+use ide_core::{CancellationToken, IdeError, IdeResult, IpcBytes, RequestId};
 use ide_vfs::FileEntry;
 use ide_workspace::DeletionUndo;
 use std::path::{Path, PathBuf};
@@ -565,6 +565,129 @@ pub async fn fs_copy(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> I
     .await
 }
 
+/// How far a copy is: `path` is the item being copied, below the folder it is copied from.
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+pub struct CopyProgress {
+    pub done: u32,
+    pub total: u32,
+    pub path: String,
+}
+
+/// Copies files and folders in order; why each one could not be copied. Cancelling removes the one
+/// being copied and leaves out the rest.
+pub(super) fn copy_items(
+    copies: &[ide_workspace::FileMove],
+    cancel: &CancellationToken,
+    on_progress: &Channel<CopyProgress>,
+) -> Vec<Option<IdeError>> {
+    let mut total = copies.len() as u32;
+    for c in copies {
+        // What can't be read is reported by its copy.
+        total += ide_vfs::count_items(&c.from, cancel).unwrap_or(0);
+    }
+    let mut done = 0;
+    let mut last: Option<std::time::Instant> = None;
+    let mut step = |item: &Path, top: &Path| {
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
+        if last.is_none_or(|at| at.elapsed() >= std::time::Duration::from_millis(80)) {
+            let path = top.parent().and_then(|dir| item.strip_prefix(dir).ok()).unwrap_or(item);
+            let path = path.to_string_lossy().into_owned();
+            let _ = on_progress.send(CopyProgress { done, total: total.max(done), path });
+            last = Some(std::time::Instant::now());
+        }
+        done += 1;
+        Ok(())
+    };
+    let copy = |c: &ide_workspace::FileMove| {
+        step(&c.from, &c.from)?;
+        ide_workspace::file_ops::copy_with(&c.from, &c.to, &mut |item| step(item, &c.from))
+    };
+    copies.iter().map(copy).map(Result::err).collect()
+}
+
+/// A task the status bar shows while its files are worked on; it ends when dropped.
+struct FileTask {
+    id: ide_core::TaskId,
+    title: &'static str,
+    sink: ide_core::SharedSink,
+    cancel: CancellationToken,
+    _cancellable: ide_core::task::CancelHandle,
+}
+
+impl FileTask {
+    fn new(title: &'static str, sink: ide_core::SharedSink) -> Self {
+        let (id, cancel) = (ide_core::TaskId::next(), CancellationToken::new());
+        let stop = cancel.clone();
+        let _cancellable = ide_core::task::on_cancel(id, move || stop.cancel());
+        Self { id, title, sink, cancel, _cancellable }
+    }
+
+    fn report(&self, message: Option<String>, fraction: Option<f32>, done: bool) {
+        let title = self.title.to_owned();
+        self.sink.emit(ide_core::IdeEvent::Task { id: self.id, title, message, fraction, done, cancellable: !done });
+    }
+}
+
+impl Drop for FileTask {
+    fn drop(&mut self) {
+        self.report(None, Some(1.), true);
+    }
+}
+
+/// Copies files and folders as one task of the status bar; why each one could not be copied, in
+/// order. Cancelling the task removes the one being copied and leaves out the rest.
+#[command(trust = always)]
+pub async fn fs_copy_files(
+    host: &Host,
+    window: &str,
+    copies: Vec<ide_workspace::FileMove>,
+) -> IdeResult<Vec<Option<IdeError>>> {
+    let project = host.project(window).ok();
+    let task = Arc::new(FileTask::new("Copying files", host.window_sink(window)));
+    host.blocking(move || {
+        let shown = task.clone();
+        let progress = Channel::new(move |p: CopyProgress| {
+            shown.report(Some(p.path), Some(p.done as f32 / p.total.max(1) as f32), false);
+        });
+        let failed = copy_items(&copies, &task.cancel, &progress);
+        if let Some(p) = project {
+            for (copy, _) in copies.iter().zip(&failed).filter(|(_, failed)| failed.is_none()) {
+                notify_vcs_of_created_file(&p, &copy.to);
+            }
+        }
+        Ok(failed)
+    })
+    .await
+}
+
+/// [`fs_delete`] of several items as one task of the status bar; why each one is still there, in
+/// order. Cancelling the task finishes the item being deleted and keeps the rest.
+#[command(trust = always)]
+pub async fn fs_delete_files(
+    host: &Host,
+    window: &str,
+    paths: Vec<PathBuf>,
+    permanently: bool,
+) -> IdeResult<Vec<Option<IdeError>>> {
+    let project = host.project(window).ok();
+    let task = FileTask::new("Deleting files", host.window_sink(window));
+    host.blocking(move || {
+        let total = paths.len() as f32;
+        let delete = |(i, path): (usize, &PathBuf)| {
+            if task.cancel.is_cancelled() {
+                return Some(IdeError::cancelled());
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            task.report(name, (total > 1.).then_some(i as f32 / total), false);
+            delete_recorded(project.as_deref(), path, false, permanently).err()
+        };
+        Ok(paths.iter().enumerate().map(delete).collect())
+    })
+    .await
+}
+
 /// Whether both paths reach the same file, however they are spelled; fails when either is missing.
 #[command(trust = always)]
 pub async fn fs_same_file(host: &Host, a: PathBuf, b: PathBuf) -> IdeResult<bool> {
@@ -628,8 +751,13 @@ pub(crate) fn inside_any_root(path: &Path, roots: &[PathBuf]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{copy_entry, fs_canonicalize, fs_create_project_file, inside_any_root, window_project};
+    use super::{
+        CopyProgress, copy_entry, copy_items, fs_canonicalize, fs_copy_files, fs_create_project_file, fs_delete_files,
+        inside_any_root, window_project,
+    };
+    use crate::ops::Channel;
     use crate::{Host, HostConfig};
+    use ide_core::CancellationToken;
     use ide_core::error::ErrorKind;
     use std::path::{Path, PathBuf};
 
@@ -761,6 +889,87 @@ mod tests {
             assert!(!outside.join("b.kt").exists());
         }
     }
+
+    #[test]
+    fn a_folder_copy_reports_progress_and_a_cancelled_one_leaves_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |path: &str| tmp.path().join(path);
+        std::fs::create_dir_all(at("from/sub")).unwrap();
+        for i in 0..20 {
+            std::fs::write(at(&format!("from/sub/{i}.txt")), "x").unwrap();
+        }
+        std::fs::write(at("one.txt"), "1").unwrap();
+        let copy = |from: &str, to: &str| ide_workspace::FileMove { from: at(from).into(), to: at(to).into() };
+
+        let seen = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let channel = Channel::new(move |p: CopyProgress| sink.lock().push(p));
+        let copies = [copy("from", "to"), copy("one.txt", "two.txt")];
+        let failed = copy_items(&copies, &CancellationToken::new(), &channel);
+        assert!(failed.iter().all(Option::is_none), "{failed:?}");
+        assert_eq!(std::fs::read_dir(at("to/sub")).unwrap().count(), 20);
+        assert!(at("two.txt").exists());
+        let first = seen.lock()[0].clone();
+        assert_eq!((first.done, first.total, first.path.as_str()), (0, 23, "from"));
+
+        // Cancelled inside the folder: what was copied of it goes, and the rest isn't started.
+        let cancel = CancellationToken::new();
+        let stop = cancel.clone();
+        let channel = Channel::new(move |_: CopyProgress| stop.cancel());
+        let copies = [copy("from", "gone"), copy("one.txt", "three.txt"), copy("missing", "four.txt")];
+        let failed = copy_items(&copies, &cancel, &channel);
+        assert!(
+            failed.iter().all(|e| e.as_ref().is_some_and(|e| matches!(e.kind, ErrorKind::Cancelled))),
+            "{failed:?}"
+        );
+        assert!(!at("gone").exists() && !at("three.txt").exists() && at("from/sub/19.txt").exists());
+
+        // An existing destination is refused and kept.
+        let channel = Channel::new(|_: CopyProgress| {});
+        assert!(copy_items(&[copy("from", "to")], &CancellationToken::new(), &channel)[0].is_some());
+        assert!(at("to/sub/19.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn several_files_are_copied_and_deleted_as_one_task() {
+        let tmp = tempfile::tempdir().unwrap();
+        let at = |path: &str| tmp.path().join(path);
+        std::fs::write(at("a.txt"), "a").unwrap();
+        std::fs::write(at("b.txt"), "b").unwrap();
+        std::fs::write(at("taken.txt"), "old").unwrap();
+        let copy = |from: &str, to: &str| ide_workspace::FileMove { from: at(from).into(), to: at(to).into() };
+
+        let shown = std::sync::Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let seen = shown.clone();
+        let host = Host::new(HostConfig {
+            sink_for: Box::new(move |_| {
+                let seen = seen.clone();
+                std::sync::Arc::new(move |event| {
+                    if let ide_core::IdeEvent::Task { title, done, cancellable, .. } = event {
+                        seen.lock().push((title, done, cancellable));
+                    }
+                })
+            }),
+            ..HostConfig::for_test(tmp.path())
+        });
+        // One that fails does not keep the others from being copied.
+        let copies = vec![copy("a.txt", "taken.txt"), copy("a.txt", "c.txt"), copy("b.txt", "d.txt")];
+        let failed = fs_copy_files(&host, "main", copies).await.unwrap();
+        assert_eq!(failed.iter().map(Option::is_some).collect::<Vec<_>>(), [true, false, false]);
+        assert_eq!(std::fs::read_to_string(at("taken.txt")).unwrap(), "old");
+        assert!(at("c.txt").exists() && at("d.txt").exists());
+        let copying = std::mem::take(&mut *shown.lock());
+        assert_eq!(copying.first(), Some(&("Copying files".to_owned(), false, true)));
+        assert_eq!(copying.last(), Some(&("Copying files".to_owned(), true, false)));
+
+        let failed =
+            fs_delete_files(&host, "main", vec![at("c.txt"), at("gone.txt"), at("d.txt")], true).await.unwrap();
+        assert_eq!(failed.iter().map(Option::is_some).collect::<Vec<_>>(), [false, true, false]);
+        assert!(!at("c.txt").exists() && !at("d.txt").exists());
+        let title = |(title, done, _): &(String, bool, bool)| (title.clone(), *done);
+        assert_eq!(shown.lock().iter().map(title).filter(|(_, done)| *done).count(), 1);
+        assert_eq!(shown.lock().last().map(title), Some(("Deleting files".to_owned(), true)));
+    }
 }
 
 ide_command::domain!(
@@ -768,12 +977,14 @@ ide_command::domain!(
     fs_canonicalize,
     fs_compare_directories,
     fs_copy,
+    fs_copy_files,
     fs_copy_merge,
     fs_create_dir,
     fs_create_file,
     fs_create_file_bytes,
     fs_create_project_file,
     fs_delete,
+    fs_delete_files,
     fs_delete_with_undo,
     fs_entry_kind,
     fs_find_package_dir,
