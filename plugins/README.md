@@ -36,7 +36,7 @@ sdk/rust/openidea-plugin/     # the Rust SDK (host API, Plugin trait, mock host)
 crates/ide-plugin/tests/fixtures/  # test plugins: hello, jobs, language-toy, misbehave, semantic-tokens, hover, commit, inlay-hints, decorations
 ```
 
-The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.19.0`, world
+The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.27.0`, world
 `plugin`).
 
 ## 1. Quick start
@@ -2464,6 +2464,37 @@ Diagnostics are restricted to each range, labelled with the embedded server's
 name and merged with that server's other diagnostics for the host file. They
 clear when the range disappears. Formatting and rename use the host server.
 Remote projects use this same host-side LSP lifecycle and routing.
+
+### Rename policy (API 1.27)
+
+A plugin can opt into a policy without providing rename edits. Declare the
+`rename-policy` kind for the relevant editor languages and export
+`RenamePolicyProvider` with `register_plugin!(MyPlugin, rename_policy)`.
+This is an optional separate component export (`rename-policy-provider`);
+existing API 1.21 rename components do not need to change.
+
+```toml
+[[contributes.providers]]
+kinds = ["rename-policy"]
+languages = ["toml"]
+```
+
+- `rename_veto(doc, at)` returns `NotApplicable` for anchors the plugin
+  does not govern (including other files in the same language), `Allowed`
+  to permit the rename and opt into name validation, or `Rejected(reason)`
+  to show a refusal before editing. Inspect the document path and position to
+  restrict the policy to the intended files and symbols.
+- `validate_name(doc, at, new_name)` returns an optional refusal message
+  for a proposed name. The host opens the name dialog for applicable symbols,
+  validates input inline and rechecks the policy before computing rename edits.
+  This applies to indexed, native-server and plugin-provided symbol renames.
+- A check must complete within the edit-path budget. If a declared, enabled
+  policy fails or times out, the rename does not proceed. No new capability
+  is required; normal host import permission checks still apply.
+- Project-tree file and directory rename actions are not in scope.
+
+The `rename-policy` fixture shows a policy on indexed names without an edit
+provider.
 
 ### Snippets (API 1.4)
 

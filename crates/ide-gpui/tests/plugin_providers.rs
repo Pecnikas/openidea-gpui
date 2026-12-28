@@ -281,3 +281,61 @@ fn a_plugin_names_the_tabs_of_its_files(cx: &mut TestAppContext) {
     plugins.set_capability("test.editor-tab-title", "project.read", false).unwrap();
     named(&mut rig, "module.yaml");
 }
+
+/// A plugin's rename policy: the name is checked while it is typed, a refused one can't be chosen, and an element the
+/// plugin protects says why instead of opening the dialog.
+#[gpui_kit::test]
+fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let mut rig = rig_with(cx, &[("definition.idx", b"def route\nref route\n"), ("guarded.idx", b"def protected\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    for (fixture, id) in [("indexer", "test.indexer"), ("rename-policy", "test.rename-policy")] {
+        install(&mut rig, fixture);
+        rig.until("the plugin", |_| host.list(None).plugins.iter().any(|p| p.id == id && p.enabled));
+    }
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let rename = |rig: &mut Rig, view: &gpui_kit::Entity<ide_gpui::editor::DocView>| {
+        view.update(&mut rig.cx, |v, cx| v.request_focus(cx));
+        rig.cx.run_until_parked();
+        rig.cx.update(|_, cx| view.read(cx).state.clone().update(cx, |s, cx| s.set_selected_range(5..5, cx)));
+        rig.cx.simulate_keystrokes("shift-f6");
+        rig.settle(std::time::Duration::from_millis(300));
+    };
+
+    let view = opened(&mut rig, "definition.idx");
+    for _ in 0..40 {
+        rename(&mut rig, &view);
+        if overlay.read_with(&rig.cx, |o, _| o.is_open()) {
+            break;
+        }
+    }
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)).as_deref(), Some("Rename route"));
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).unwrap();
+    let verdict = overlay.clone();
+    let mut typed = |rig: &mut Rig, name: &'static str, wanted: (&'static str, bool)| {
+        rig.cx.update(|window, cx| input.update(cx, |i, cx| i.set_value(name, window, cx)));
+        rig.until_clocked("the verdict", |cx| {
+            verdict.read_with(cx, |o, cx| o.verdict(cx)) == Some((wanted.0.to_owned(), wanted.1))
+        });
+    };
+    typed(&mut rig, "bad name", ("Use lowercase alias segments separated by dots", false));
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("prompt-verdict").is_some());
+    rig.cx.simulate_keystrokes("enter");
+    assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()), "a refused name can't be chosen");
+    typed(&mut rig, "new.route", ("", true));
+    rig.cx.simulate_keystrokes("enter");
+    assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+    rig.until("the rename", |cx| {
+        view.read_with(cx, |v, cx| v.state.read(cx).text().to_string()) == "def new.route\nref new.route\n"
+    });
+
+    let view = opened(&mut rig, "guarded.idx");
+    rename(&mut rig, &view);
+    rig.until("the refusal", |cx| {
+        overlay.read_with(cx, |o, _| o.notice().is_some_and(|(_, n)| n == "This generated alias cannot be renamed"))
+    });
+    assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+}
