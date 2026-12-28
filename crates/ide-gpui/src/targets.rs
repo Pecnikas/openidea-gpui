@@ -1901,7 +1901,7 @@ fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) 
 
 /// The class that holds the top-level functions of a Kotlin file: `<File>Kt`, the file name made a Java identifier with
 /// its first letter in capitals, or the name of `@file:JvmName` when `text` has one.
-fn file_class(package: &str, file: &Path, text: Option<&str>) -> Option<String> {
+pub(crate) fn file_class(package: &str, file: &Path, text: Option<&str>) -> Option<String> {
     let stem = file.file_stem()?.to_string_lossy();
     let mut chars = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' });
     let first = chars.next()?;

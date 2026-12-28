@@ -118,10 +118,7 @@ pub fn field_at(path: &Path, text: &str, line: u32) -> Option<Field> {
         if !kotlin || !stack.is_empty() {
             return None;
         }
-        let stem = path.file_stem()?.to_str()?;
-        let mut chars = stem.chars();
-        let first = chars.next()?.to_uppercase().collect::<String>();
-        format!("{first}{}Kt", chars.as_str())
+        crate::targets::file_class("", path, Some(text))?
     } else if in_class {
         classes.join("$")
     } else {
@@ -333,6 +330,9 @@ object Registry {
 }
 ";
         assert_eq!(at("main.kt", text, 2).as_deref(), Some("demo.MainKt#hits"));
+        assert_eq!(at("order-service.kt", text, 2).as_deref(), Some("demo.Order_serviceKt#hits"));
+        let named = format!("@file:JvmName(\"Counters\")\n{text}");
+        assert_eq!(at("main.kt", &named, 3).as_deref(), Some("demo.Counters#hits"));
         assert_eq!(at("main.kt", text, 4).as_deref(), Some("demo.Counter#start"), "a constructor property");
         assert_eq!(at("main.kt", text, 5).as_deref(), Some("demo.Counter#count"));
         assert_eq!(at("main.kt", text, 6).as_deref(), Some("demo.Counter#name"));
