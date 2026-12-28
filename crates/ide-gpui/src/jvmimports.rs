@@ -8,7 +8,7 @@ pub fn is_jvm(language: &str) -> bool {
     matches!(language, "java" | "kotlin" | "groovy" | "scala")
 }
 
-static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.]+)").unwrap());
+static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w$.]+)").unwrap());
 /// An import's clauses; Scala's `{…}` selectors may span lines.
 static IMPORT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^[ \t]*import[ \t]+((?:[^\n;{]|\{[^{}]*\})+)").unwrap());
@@ -18,8 +18,8 @@ static COMMENT_OR_STRING: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""(?:[^"\\\n]|\\.)*"|//[^\n]*|(?s:/\*.*?\*/)"#).unwrap());
 /// `a.b.C`, `a.b.C as D`, `a.b.*`, `a.b._` or `a.b.{…}`.
 static CLAUSE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^([\w.]+?)(?:\.([*_])|\.\{([^}]*)\}|\s+as\s+(\w+))?$").unwrap());
-static SELECTOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\w+)(?:\s*(?:=>|\bas\b)\s*(\w+))?$").unwrap());
+    LazyLock::new(|| Regex::new(r"^([\w$.]+?)(?:\.([*_])|\.\{([^}]*)\}|\s+as\s+([\w$]+))?$").unwrap());
+static SELECTOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\w$]+)(?:\s*(?:=>|\bas\b)\s*([\w$]+))?$").unwrap());
 
 /// The package a JVM source file declares, or "" (the default package).
 pub fn package_of(text: &str) -> &str {
