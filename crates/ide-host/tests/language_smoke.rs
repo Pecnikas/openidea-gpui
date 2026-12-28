@@ -1592,7 +1592,8 @@ async fn fish() {
     smoke.format(typed(NOTE, CALL, "    set   -l  pair a   b"), Indent::Spaces(4), "    set -l pair a b").await;
     smoke.outline(NOTE, &["note"]).await;
     smoke.rename(number, "index", &[NOTE]).await;
-    smoke.shutdown().await;
+    let shutdown = smoke.host.project(WINDOW).unwrap().lsp.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), shutdown.shutdown_all()).await;
 }
 
 const RUBY: Checks = Checks {
