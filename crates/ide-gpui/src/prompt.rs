@@ -623,6 +623,7 @@ impl Render for Overlay {
                     .bg(p.scrim)
                     .track_focus(&self.focus)
                     .occlude()
+                    .on_action(cx.listener(|this, _: &crate::workspace::CloseTab, window, cx| this.dismiss(window, cx)))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let single = this.prompt.as_ref().is_some_and(|p| p.choices.len() == 1);
                         match event.keystroke.key.as_str() {

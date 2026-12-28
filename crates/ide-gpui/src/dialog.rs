@@ -5,7 +5,7 @@ use crate::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Lays `body` and `buttons` out as a dialog of `width` on a scrim. Escape and a click on the scrim call `close`.
+/// Lays `body` and `buttons` out as a dialog of `width` on a scrim. Escape, Close Tab and a click on the scrim call `close`.
 #[allow(clippy::too_many_arguments)]
 pub fn modal(
     id: &'static str,
@@ -20,6 +20,7 @@ pub fn modal(
     let p = *theme::palette(cx);
     let close = std::rc::Rc::new(close);
     let on_key = close.clone();
+    let on_shortcut = close.clone();
     div()
         .id(id)
         .debug_selector(move || id.to_string())
@@ -33,6 +34,7 @@ pub fn modal(
         .bg(p.scrim)
         .occlude()
         .track_focus(focus)
+        .on_action(move |_: &crate::workspace::CloseTab, window, cx| on_shortcut(window, cx))
         .on_key_down(move |event: &KeyDownEvent, window, cx| {
             if event.keystroke.key == "escape" {
                 cx.stop_propagation();
