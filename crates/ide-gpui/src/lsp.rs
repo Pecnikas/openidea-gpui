@@ -91,6 +91,8 @@ pub fn is_c_family(path: &Path) -> bool {
                 | "ipp"
                 | "inl"
                 | "tpp"
+                | "cu"
+                | "cuh"
                 | "m"
                 | "mm"
         )
