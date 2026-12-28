@@ -24,6 +24,11 @@ fn zoom_changes_the_row_height_of_open_editors(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.zoom_editors(4, cx)));
     rig.cx.run_until_parked();
     let after = state.read_with(&rig.cx, |s, _| s.line_height());
+    // The next start takes it again.
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_gpui::viewopts::set_editor_zoom(0);
+    ide_gpui::viewopts::restore_editor_zoom(&backend);
+    assert_eq!(ide_gpui::viewopts::editor_zoom(), 4);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.zoom_editors(0, cx)));
     assert!(after > before, "{before:?} -> {after:?}");
 }

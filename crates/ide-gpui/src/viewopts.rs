@@ -90,6 +90,18 @@ pub fn set_editor_zoom(zoom: i32) {
     ZOOM.set(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
 }
 
+/// Where the editor zoom is kept between sessions.
+const ZOOM_KEY: &str = "editor-zoom";
+
+/// Takes the editor zoom of the last session; Presentation mode keeps its own.
+pub fn restore_editor_zoom(backend: &crate::backend::Backend) {
+    if !crate::modes::presenting()
+        && let Some(zoom) = crate::session::ui_load(&backend.dirs.data, ZOOM_KEY)
+    {
+        set_editor_zoom(zoom);
+    }
+}
+
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
     px(line_height_for(f32::from(code_size())))
@@ -240,6 +252,9 @@ impl Workspace {
 
     pub fn zoom_editors(&mut self, step: i32, cx: &mut Context<Self>) {
         ZOOM.set(stepped(ZOOM.get(), step));
+        if !crate::modes::presenting() {
+            crate::session::ui_store(&self.backend().dirs.data, ZOOM_KEY, &ZOOM.get());
+        }
         cx.refresh_windows();
     }
 

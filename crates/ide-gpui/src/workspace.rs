@@ -607,6 +607,7 @@ impl Workspace {
         let debugger = cx.new(|cx| Debugger::new(backend.clone(), breakpoints.clone(), intel.clone(), cx));
         let bookmarks = cx.new(|_| crate::bookmarks::Bookmarks::new(backend.dirs.data.clone()));
         crate::settingsync::startup(&backend, cx);
+        crate::viewopts::restore_editor_zoom(&backend);
         let load_changes = cx.new(|_| crate::loadchanges::LoadChanges::default());
         let services = Services {
             backend: backend.clone(),
