@@ -1169,7 +1169,7 @@ impl PluginEngine {
     /// Whether the component exports the optional `interface` of the plugin API (`api-provider`).
     pub fn exports(&self, component: &Component, interface: &str) -> bool {
         let name = format!("{PLUGIN_PACKAGE_PREFIX}{interface}@");
-        component.component_type().exports(&self.engine).any(|(export, _)| export.starts_with(&name))
+        component.component_type().exports(component.engine()).any(|(export, _)| export.starts_with(&name))
     }
 }
 

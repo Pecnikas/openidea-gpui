@@ -168,6 +168,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(clippy::single_range_in_vec_init)]
     fn a_caret_gets_the_innermost_fix_and_a_problem_its_own() {
         let finding = |range: Range<usize>| {
             let reach = range.clone();
