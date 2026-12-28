@@ -199,7 +199,7 @@ impl AgentRig {
     }
 
     /// Clicks Send until the composer's text is taken (a late settings row can move the button under the pointer).
-    fn press_send(&mut self) {
+    pub fn press_send(&mut self) {
         self.click_until("agent-send", "the message taken", |p, cx| p.composer().read(cx).value().is_empty());
     }
 

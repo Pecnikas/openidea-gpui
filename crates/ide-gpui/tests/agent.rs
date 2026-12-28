@@ -442,7 +442,7 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
         overlay.read_with(&a.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>())
     };
     let badge = |a: &AgentRig| a.rig.ws.read_with(&a.rig.cx, |w, cx| w.badge(ToolId::Agent, cx));
-    assert!(balloons(&a).is_empty(), "a turn on the task on screen asks for nothing");
+    assert!(balloons(&a).is_empty(), "a turn on the task on screen asks for nothing: {:?}", balloons(&a));
     a.wait("the shown reply read", |p| p.task(&task).is_some_and(|t| !t.unread));
     assert_eq!(badge(&a), None);
 
@@ -478,6 +478,27 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
 
 fn said(a: &AgentRig, what: &str) -> bool {
     a.replies().iter().any(|r| r.contains(what))
+}
+
+#[gpui_kit::test]
+fn a_new_task_that_ends_before_it_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let (release, gate) = futures::channel::oneshot::channel();
+    a.update(|p, _, _| p.create_gate = Some(gate));
+    a.type_text("echo quick");
+    a.press_send();
+    a.wait("the turn's end", |p| p.tasks.first().is_some_and(|t| t.status == AgentStatus::Ready && t.unread));
+    a.rig.settle(std::time::Duration::from_millis(300));
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let balloons = |a: &AgentRig| {
+        overlay.read_with(&a.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(a.read(|p, _| p.selected.clone()), None, "the call has not returned yet");
+    assert!(balloons(&a).is_empty(), "{:?}", balloons(&a));
+    release.send(()).unwrap();
+    a.wait("the task on screen", |p| p.selected.is_some());
+    a.wait("the reply read", |p| p.tasks.first().is_some_and(|t| !t.unread));
+    assert!(balloons(&a).is_empty(), "{:?}", balloons(&a));
 }
 
 #[gpui_kit::test]
