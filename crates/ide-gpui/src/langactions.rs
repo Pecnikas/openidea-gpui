@@ -15,7 +15,7 @@ use std::path::PathBuf;
 pub const CARGO: &str = "cargo";
 
 pub fn supported(language: &str) -> bool {
-    matches!(language, "go" | "shellscript") || ide_language::takes_language_comments(language)
+    matches!(language, "go" | "shellscript" | "python") || ide_language::takes_language_comments(language)
 }
 
 /// `title` in the interface language; the catalog has `'{0}'` and `'{1}'` for what a title quotes of the code.
@@ -47,6 +47,8 @@ pub enum Special {
     ExplainShell(String),
     /// Reorders the fields of the Go struct at this offset once no usage depends on their order.
     StructLayout { at: usize, stamp: u64, name: String, before: u64, after: u64 },
+    /// Makes the Python method at this offset a property once every usage of it is a plain call.
+    MethodToProperty { at: usize, stamp: u64 },
     /// Asks for the language of the string at the caret.
     InjectLanguage,
 }
@@ -59,6 +61,10 @@ pub fn find(host: &ide_host::Host, language: &LanguageId, text: &str, range: Ran
             let fix = host.syntax().go_struct_layout(text, at)?;
             let ide_language::StructLayout { name, before, after, .. } = fix;
             Some(Special::StructLayout { at, stamp: stamp(text), name, before, after })
+        }),
+        "python" => caret.and_then(|at| {
+            host.syntax().python_property_method(text, at)?;
+            Some(Special::MethodToProperty { at, stamp: stamp(text) })
         }),
         _ => None,
     };
@@ -75,6 +81,7 @@ pub fn action(what: Special) -> lsp_types::CodeAction {
                 "Update struct '{name}' layout ({before} \u{2192} {after} bytes)",
                 &[("name", name), ("before", &before.to_string()), ("after", &after.to_string())],
             ),
+            Special::MethodToProperty { .. } => crate::locale::text("Convert method to property").to_string(),
             Special::InjectLanguage => crate::locale::text("Inject language…").to_string(),
         },
         kind: Some(lsp_types::CodeActionKind::REFACTOR_REWRITE),
@@ -95,6 +102,11 @@ pub fn perform(view: &WeakEntity<DocView>, action: &lsp_types::CodeAction, windo
             Special::StructLayout { at, stamp: asked, .. } => {
                 if stamp(&view.text(cx)) == asked {
                     update_layout(view, at, window, cx);
+                }
+            }
+            Special::MethodToProperty { at, stamp: asked } => {
+                if stamp(&view.text(cx)) == asked {
+                    crate::pyproperty::convert(view, at, window, cx);
                 }
             }
             Special::InjectLanguage => crate::langcomments::choose(window, cx),

@@ -33,7 +33,7 @@ fn unparenthesized(mut node: Node) -> Node {
     node
 }
 
-fn has_comment(root: Node, range: Range<usize>) -> bool {
+pub(super) fn has_comment(root: Node, range: Range<usize>) -> bool {
     let mut found = false;
     each(root, &mut |n| {
         found |= n.kind() == "comment" && range.contains(&n.start_byte());
@@ -401,13 +401,13 @@ fn needs_brackets(text: &str, root: Node, range: Range<usize>) -> bool {
 }
 
 /// `range` as written, in parentheses when it only spans lines thanks to the ones around it.
-fn operand_text(text: &str, root: Node, range: Range<usize>) -> String {
+pub(super) fn operand_text(text: &str, root: Node, range: Range<usize>) -> String {
     let own = &text[range.clone()];
     if needs_brackets(text, root, range) { format!("({own})") } else { own.to_owned() }
 }
 
 /// Whether `statement` has the start of its line to itself, also when a backslash joins the line before to it.
-fn starts_its_line(text: &str, statement: Node) -> bool {
+pub(super) fn starts_its_line(text: &str, statement: Node) -> bool {
     let line = line_start(text, statement.start_byte());
     if !text[line..statement.start_byte()].trim().is_empty() {
         return false;
@@ -720,6 +720,10 @@ const KEYWORDS: &[&str] = &[
     "yield",
     "__debug__",
 ];
+
+pub(super) fn is_keyword(word: &str) -> bool {
+    KEYWORDS.contains(&word)
+}
 
 fn dict_form(tree: &Tree, sides: &[Node], text: &str, at: usize) -> Vec<PythonIntention> {
     type Form = (&'static str, &'static str, fn(&str, Node) -> Option<Vec<Edit>>);
@@ -1045,12 +1049,13 @@ fn uses_name_bound_in(text: &str, binder: Node, user: Node) -> bool {
     used
 }
 
-fn flip_comparison(sides: &[Node], text: &str, at: usize) -> Option<PythonIntention> {
+/// The comparison at the caret, of two operands and one operator that has an opposite.
+pub(super) fn comparison_at<'t>(sides: &[Node<'t>]) -> Option<Node<'t>> {
     let comparable =
         |n: &Node| n.kind() == "comparison_operator" && children(*n).iter().any(|c| flipped(c.kind()).is_some());
     let node = sides.iter().find_map(|s| ancestors(*s).find(comparable))?;
-    // `a < b < c` compares `b` twice, so neither half can be flipped alone.
-    let [left, sign, right] = children(node)[..] else { return None };
+    // `a < b < c` compares `b` twice, so neither half can be changed alone.
+    let [left, _, right] = children(node)[..] else { return None };
     if [left, right].iter().any(|n| n.kind().starts_with("list_splat")) {
         return None;
     }
@@ -1059,10 +1064,13 @@ fn flip_comparison(sides: &[Node], text: &str, at: usize) -> Option<PythonIntent
         return None;
     }
     // A field like `{a < b=}` prints its own source.
-    if ancestors(node).any(|n| n.kind() == "ERROR" || (n.kind() == "interpolation" && child_of_kind(n, "=").is_some()))
-    {
-        return None;
-    }
+    let printed = |n: Node| n.kind() == "interpolation" && child_of_kind(n, "=").is_some();
+    (!ancestors(node).any(|n| n.is_error() || printed(n))).then_some(node)
+}
+
+fn flip_comparison(sides: &[Node], text: &str, at: usize) -> Option<PythonIntention> {
+    let node = comparison_at(sides)?;
+    let [left, sign, right] = children(node)[..] else { return None };
     // The other order would read the name before it is assigned, or assign it before it is read.
     if uses_name_bound_in(text, left, right) || uses_name_bound_in(text, right, left) {
         return None;

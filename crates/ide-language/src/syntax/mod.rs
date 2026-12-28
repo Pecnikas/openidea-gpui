@@ -37,6 +37,10 @@ mod php_rewrites;
 #[cfg(test)]
 mod php_rewrites_tests;
 mod property_keys;
+mod python_annotations;
+mod python_conversions;
+#[cfg(test)]
+mod python_conversions_tests;
 mod python_docs;
 mod python_docstring;
 mod python_exports;
@@ -45,6 +49,7 @@ mod python_fixtures;
 mod python_imports;
 mod python_intentions;
 mod python_models;
+mod python_property;
 mod python_rewrites;
 #[cfg(test)]
 mod python_rewrites_tests;
@@ -107,6 +112,7 @@ pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
 pub use php_align::PhpAlignment;
 pub use php_generate::{PhpClass, PhpGenerator, PhpProperty};
 pub use property_keys::PropertyKey;
+pub use python_conversions::PythonFile;
 pub use python_docs::{PythonImport, python_doc_url, python_import_of};
 pub use python_docstring::{DocstringStyle, python_docstring};
 pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
@@ -118,6 +124,7 @@ pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use python_property::PythonMethod;
 pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;

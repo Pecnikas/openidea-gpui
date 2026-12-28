@@ -14,7 +14,7 @@ use Is::{Absent, Contains, Lacks, Text};
 fn at_caret(marked: &str, level: Option<&str>) -> (String, Vec<Intention>) {
     let at = marked.find('‸').expect("a caret");
     let text = marked.replacen('‸', "", 1);
-    let style = IntentionStyle { unit: "    ".into(), php_level: level.map(str::to_owned) };
+    let style = IntentionStyle { unit: "    ".into(), php_level: level.map(str::to_owned), ..Default::default() };
     let found = Syntax::new().intentions(&LanguageId::new("php"), &text, at..at, &style);
     (text, found)
 }

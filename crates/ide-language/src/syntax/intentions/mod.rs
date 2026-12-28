@@ -54,6 +54,8 @@ pub struct IntentionStyle {
     pub unit: String,
     /// The project's PHP version (`8.1`), when it is set.
     pub php_level: Option<String>,
+    /// What Python's actions need to know about the file.
+    pub python: super::PythonFile,
 }
 
 /// What an action or a smart key does to a text: the edits and where the caret is afterwards.
@@ -172,7 +174,7 @@ fn finders(lang: &str) -> &'static [Finder] {
         "markdown" => &[markdown::find, tables::find],
         "mdx" => &[tables::find],
         "properties" => &[properties::find],
-        "python" => &[python::find],
+        "python" => &[python::find, super::python_conversions::find],
         "php" | "go" | "ruby" => &[super::rewrites::find],
         "html" | "vue" | "svelte" => &[javascript::find, tags::find, elements::find],
         "xml" | "axaml" | "uxml" | "astro" => &[tags::find, elements::find],
@@ -230,7 +232,7 @@ pub(crate) mod testing {
         thread_local!(static SYNTAX: Syntax = Syntax::new());
         let (text, selection) = marked(text);
         let found = {
-            let style = IntentionStyle { unit: "  ".into(), php_level: None };
+            let style = IntentionStyle { unit: "  ".into(), ..Default::default() };
             SYNTAX.with(|s| s.intentions(&LanguageId::new(lang), &text, selection, &style))
         };
         (text, found)

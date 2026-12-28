@@ -24,7 +24,7 @@ type Row = (&'static [&'static str], &'static str, &'static str, Option<&'static
 fn found(lang: &str, marked: &str) -> Vec<(String, String, usize)> {
     let caret = marked.find('¦').expect("a caret");
     let text = marked.replacen('¦', "", 1);
-    let style = IntentionStyle { unit: "  ".into(), php_level: None };
+    let style = IntentionStyle { unit: "  ".into(), ..Default::default() };
     Syntax::new()
         .intentions(&LanguageId::new(lang), &text, caret..caret, &style)
         .into_iter()
