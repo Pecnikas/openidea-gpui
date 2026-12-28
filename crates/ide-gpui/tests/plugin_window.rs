@@ -1244,7 +1244,9 @@ fn a_folder_a_setting_names_is_read_only_after_the_user_allows_it(cx: &mut TestA
     let package = tempfile::tempdir().unwrap();
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/net-setting");
     std::fs::create_dir(package.path().join("dist")).unwrap();
-    std::fs::copy(fixture.join("dist/plugin.wasm"), package.path().join("dist/plugin.wasm")).unwrap();
+    for file in ["dist/plugin.wasm", "settings.json"] {
+        std::fs::copy(fixture.join(file), package.path().join(file)).unwrap();
+    }
     let manifest = std::fs::read_to_string(fixture.join("plugin.toml"))
         .unwrap()
         .replace("engines.openidea = \"^1.18\"", "engines.openidea = \"^1.27\"")
@@ -1321,8 +1323,11 @@ fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContex
     rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
     let shown = body(&rig.cx).unwrap();
     assert!(shown.contains("Previous file") && shown.contains("New file"), "{shown}");
-    // Enter denies it.
+    // Enter does not allow it, Escape denies it.
     rig.cx.simulate_keystrokes("enter");
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(plugins.program_for(id, "checkstyle").is_err());
+    rig.cx.simulate_keystrokes("escape");
     rig.until("no question", |cx| body(cx).is_none());
     rig.settle(std::time::Duration::from_millis(200));
     assert!(plugins.program_for(id, "checkstyle").is_err());

@@ -103,6 +103,12 @@ struct Wanted(Option<(String, String)>);
 
 impl Global for Wanted {}
 
+/// Changes when applied settings changed what a plugin may reach, so its open page reads that again.
+#[derive(Default)]
+struct Reviewed(u64);
+
+impl Global for Reviewed {}
+
 /// How long a setting a plugin pointed at stays marked.
 const MARKED: Duration = Duration::from_millis(1600);
 
@@ -339,6 +345,7 @@ pub struct PluginSettings {
     marked: Option<(usize, bool, Task<()>)>,
     _draft: Subscription,
     _wanted: Subscription,
+    _reviewed: Subscription,
 }
 
 impl PluginSettings {
@@ -375,6 +382,7 @@ impl PluginSettings {
             cx.notify();
         });
         cx.default_global::<Wanted>();
+        cx.default_global::<Reviewed>();
         let mut this = Self {
             draft,
             content,
@@ -392,6 +400,7 @@ impl PluginSettings {
             marked: None,
             _draft: observed,
             _wanted: cx.observe_global::<Wanted>(|_, cx| cx.notify()),
+            _reviewed: cx.observe_global::<Reviewed>(|this, cx| this.reload(cx)),
         };
         this.reload(cx);
         this
@@ -1603,6 +1612,7 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
                 }
             }
         }
+        cx.update(|_, cx| cx.default_global::<Reviewed>().0 += 1).ok();
         stored
     })
 }

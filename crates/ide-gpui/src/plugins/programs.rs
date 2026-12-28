@@ -43,7 +43,7 @@ pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) ->
 }
 
 impl Workspace {
-    /// Asks whether the replaced executable may run; Enter and Escape deny it.
+    /// Asks whether the replaced executable may run; Escape denies it and Enter does not allow it.
     pub(super) fn ask_program_change(
         &mut self,
         plugin: &str,
