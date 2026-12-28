@@ -1062,8 +1062,6 @@ pub async fn build_sync(
         if selected.is_empty() {
             return Err(IdeError::not_found("Build project is no longer linked"));
         }
-        let mut profiles_changed = false;
-        let mut offline_changed = false;
         for scope in selected {
             if token.is_cancelled() {
                 return Err(IdeError::cancelled());
@@ -1078,11 +1076,9 @@ pub async fn build_sync(
                 if changed {
                     p.sink.emit(IdeEvent::ProjectRootsChanged { root: p.root.clone().into() });
                 }
-                profiles_changed |= changed;
-                offline_changed |= ide_build::save_maven_offline(cache, offline).unwrap_or_else(|e| {
+                if let Err(e) = ide_build::save_maven_offline(cache, offline) {
                     tracing::warn!("Maven offline mode not saved: {e}");
-                    false
-                });
+                }
             }
             let options = sync_options(root, settings, &current, offline, &profiles);
             let progress = |p: SyncProgress| {
@@ -1128,11 +1124,11 @@ pub async fn build_sync(
         } else {
             Vec::new()
         };
-        Ok::<_, IdeError>((model, profiles_changed || offline_changed, updates, reimports, snapshots))
+        Ok::<_, IdeError>((model, updates, reimports, snapshots))
     })
     .await;
     let result = async {
-        let (mut model, reconfigure, updates, reimports, snapshots) = result?;
+        let (mut model, updates, reimports, snapshots) = result?;
         if completion_token.is_cancelled() {
             return Err(IdeError::cancelled());
         }
@@ -1152,12 +1148,15 @@ pub async fn build_sync(
             bridge.configure_maven(offline, bridge_profiles.clone());
         }
         // groovy-language-server takes the libraries' classpath from its settings.
-        let reconfigure = reconfigure || project.lsp.servers().iter().any(|s| s.name == "groovy-language-server");
         if tool == BuildTool::Maven && model.maven.is_some() {
             // Sources a generator wrote since the language server last heard of them.
             let (lsp, root) = (project.lsp.clone(), project.root.clone());
             tokio::spawn(async move { lsp.notify_generated_sources(&root).await });
         }
+        // The Java servers take the profiles, offline mode and local repository of Maven from their
+        // configuration, groovy-language-server the libraries' classpath. Unchanged ones keep running.
+        let reconfigure =
+            tool == BuildTool::Maven || project.lsp.servers().iter().any(|s| s.name == "groovy-language-server");
         let lsp = project.lsp.clone();
         let documents = project.documents.clone();
         if snapshots.is_empty() {
@@ -1286,7 +1285,6 @@ async fn update_java_projects(
     wait: Option<&CancellationToken>,
 ) {
     if reconfigure {
-        // jdtls takes the profiles and offline mode from its Maven settings.
         lsp.reconfigure().await;
     }
     // java-analyzer re-imports everything it serves when one of its build files changes, so only
