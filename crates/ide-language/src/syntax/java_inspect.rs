@@ -559,7 +559,9 @@ impl<'a> Cx<'a> {
     /// The branch of `own` at the end of the `switch`, when that cannot change which branch runs.
     fn default_moved(&self, body: Node<'_>, own: &Label<'_>, next: &Label<'_>, follows: bool) -> Option<JavaFix> {
         if !own.is_rule() {
-            let last = |group: Node<'_>| codes(group).pop();
+            fn last(group: Node<'_>) -> Option<Node<'_>> {
+                codes(group).pop()
+            }
             let leaves =
                 |s: Option<Node<'_>>| s.is_some_and(|s| matches!(s.kind(), "break_statement" | "yield_statement"));
             // Labels that share a group run the same statements.
