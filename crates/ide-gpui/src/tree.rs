@@ -3913,28 +3913,19 @@ impl Tree {
             NESTING_RULES => {
                 let input = self.nesting_rules.iter().map(|(p, c)| format!("{p}={c}")).collect::<Vec<_>>().join(", ");
                 let tree = cx.weak_entity();
+                let generated = tree.clone();
                 let prompt = Prompt {
                     title: "File Nesting Rules".into(),
                     body: "Enter parent=child suffixes separated by commas, for example .js=.js.map, .ts=.js".into(),
                     input: Some(input),
                     choices: vec![
                         Choice::new("Save", move |typed, _, cx| {
-                            tree.update(cx, |t, cx| {
-                                let Some(rules) = nesting::parse(typed.as_deref().unwrap_or_default()) else {
-                                    return t
-                                        .overlay
-                                        .update(cx, |o, cx| o.notify(Level::Error, "Invalid file nesting rules", cx));
-                                };
-                                t.nesting_rules = rules;
-                                t.folded_files.clear();
-                                t.nesting = true;
-                                t.save_options();
-                                t.rebuild();
-                                cx.notify();
-                            })
-                            .ok();
+                            tree.update(cx, |t, cx| t.set_nesting_rules(typed, false, cx)).ok();
                         })
                         .primary(),
+                        Choice::new("Add Compiled and Minified Files", move |typed, _, cx| {
+                            generated.update(cx, |t, cx| t.set_nesting_rules(typed, true, cx)).ok();
+                        }),
                         Choice::cancel(),
                     ],
                 };
@@ -4092,6 +4083,19 @@ impl Tree {
         if let Some(dir) = dir {
             self.transfer(paths, dir, false, window, cx);
         }
+    }
+
+    /// Nests files by the rules `typed`; `generated` adds those for compiled and minified files.
+    fn set_nesting_rules(&mut self, typed: Option<String>, generated: bool, cx: &mut Context<Self>) {
+        let Some(rules) = nesting::parse(typed.as_deref().unwrap_or_default()) else {
+            return self.overlay.update(cx, |o, cx| o.notify(Level::Error, "Invalid file nesting rules", cx));
+        };
+        self.nesting_rules = if generated { nesting::with_generated(&rules) } else { rules };
+        self.folded_files.clear();
+        self.nesting = true;
+        self.save_options();
+        self.rebuild();
+        cx.notify();
     }
 
     fn transfer(&mut self, paths: Vec<PathBuf>, dir: PathBuf, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
