@@ -17,9 +17,11 @@ pub fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&
             let ready = g.busy.is_none() && done(g);
             let sync = g.info.as_ref().map(|i| (i.ahead, i.behind));
             let late = !ready && std::time::Instant::now() > end;
+            let changes: Vec<_> = g.changes.iter().map(|c| &c.rel_path).collect();
+            let shelves = g.shelves.len();
             assert!(
                 !late,
-                "timed out waiting for {what}: busy {:?}, ahead and behind {sync:?}, {:?}",
+                "timed out waiting for {what}: busy {:?}, ahead and behind {sync:?}, changes {changes:?}, {shelves} shelves, {:?}",
                 g.busy, g.output
             );
             ready
@@ -858,6 +860,8 @@ fn amend_prefills_the_message_of_head_not_of_the_newest_commit_of_another_branch
 
 fn answer(rig: &mut Rig, label: &'static str) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let offered = overlay.read_with(&rig.cx, |o, _| o.labels());
+    assert!(offered.contains(&label), "nothing asks for {label:?}, only {offered:?}");
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(label, window, cx)));
     rig.cx.run_until_parked();
 }
