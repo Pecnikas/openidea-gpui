@@ -163,9 +163,12 @@ fn tags(text: &str) -> Vec<(&str, Range<usize>, bool, bool)> {
     out
 }
 
+/// A `<properties>` element and where its closing tag starts, if it has one.
+type Properties = (Range<usize>, Option<usize>);
+
 /// The project's own `<properties>` (whole, and where its closing tag starts unless it closes itself), and where
 /// `</project>` starts. Those of a profile or a plugin's configuration are others.
-fn project_properties(text: &str) -> (Option<(Range<usize>, Option<usize>)>, Option<usize>) {
+fn project_properties(text: &str) -> (Option<Properties>, Option<usize>) {
     let (mut path, mut found, mut started) = (Vec::new(), None, None);
     for (name, range, closing, alone) in tags(text) {
         if closing {
