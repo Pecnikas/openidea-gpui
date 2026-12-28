@@ -419,7 +419,7 @@ fn the_task_list_filters_groups_and_changes_tasks(cx: &mut TestAppContext) {
 
     // Sort By lists the tasks by their last activity instead of their creation, and back.
     a.update(|p, _, cx| p.select(Some(first.clone()), cx));
-    a.turn("later");
+    a.turn("echo later");
     a.update(|p, _, cx| p.select(None, cx));
     let above = |p: &AgentPanel, cx: &App| {
         let order = p.listed(cx);
@@ -1113,10 +1113,10 @@ fn replies_are_copied_quoted_regenerated_forked_and_rolled_back(cx: &mut TestApp
     assert_eq!(a.composer_text(), "> You said: one\n\n");
     a.type_text("");
     // So can the user's own message.
-    let own = index_of(&a, |e| matches!(e, AgentEntry::User { text, .. } if text == "one"));
+    let own = index_of(&a, |e| matches!(e, AgentEntry::User { text, .. } if text == "echo one"));
     rig::hover(a.cx(), &format!("agent-entry-{own}"));
     click(a.cx(), &format!("agent-quote-{own}"));
-    assert_eq!(a.composer_text(), "> one\n\n");
+    assert_eq!(a.composer_text(), "> echo one\n\n");
     a.type_text("");
 
     // Regenerate drops the latest turn and sends its message again.
@@ -2091,6 +2091,9 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
         assert_eq!(title.as_deref(), Some("Sign In: Codex"));
 
         // Copilot asks for a GitHub Enterprise host first, and signs in there.
+        let search = a.read(|p, _| p.agents.as_ref().unwrap().search.clone());
+        a.cx().update(|window, cx| search.update(cx, |s, cx| s.set_value("copilot", window, cx)));
+        rig::refresh(a.cx());
         configure(&mut a, "copilot");
         click(a.cx(), "agent-agents-details-command");
         a.cx().simulate_input(&fake.display().to_string());
@@ -2131,7 +2134,7 @@ fn a_hidden_agent_is_not_offered_for_new_tasks(cx: &mut TestAppContext) {
     click(a.cx(), "agent-settings");
     assert!(!shown(&mut a));
     a.update(|p, _, cx| p.select(Some(task.clone()), cx));
-    a.turn("still here");
+    a.turn("echo still here");
 
     a.update(|p, _, cx| p.agent_set_hidden("scripted", false, cx));
     a.wait("the agent offered again", |p| p.offers("scripted"));
@@ -3452,7 +3455,7 @@ fn changed_files_show_in_the_session_and_go_back_or_into_the_project_at_once(cx:
     assert!(!rig::shown(a.cx(), "agent-strip-accept"), "a local task has nothing to accept");
     click(a.cx(), "agent-strip-hide");
     assert!(!rig::shown(a.cx(), "agent-strip"), "hidden until the next message");
-    a.turn("Thanks");
+    a.turn("echo Thanks");
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-strip"));
     click(a.cx(), "agent-strip-toggle");

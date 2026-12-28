@@ -178,10 +178,10 @@ def answer(message):
         result = {
             "categories": [
                 {"name": "System prompt", "tokens": 3000, "kind": None, "group": "System"},
-                {"name": "Messages", "tokens": 9000, "kind": None, "group": "User Context"},
-                {"name": "Free space", "tokens": 188000, "kind": "free"},
+                {"name": "Messages", "tokens": 147000, "kind": None, "group": "User Context"},
+                {"name": "Free space", "tokens": 50000, "kind": "free"},
             ],
-            "totalTokens": 12000,
+            "totalTokens": 150000,
             "maxTokens": 200000,
             "model": "scripted-model",
             "isAutoCompactEnabled": True,

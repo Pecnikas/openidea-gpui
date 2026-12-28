@@ -114,6 +114,7 @@ fn activity(conversation: &Conversation, cwd: &Path, root: &Path) -> Activity {
 impl TaskState {
     /// A local turn begins: what other turns do from now on overlaps it.
     pub(super) fn turn_began(&mut self, shared: &Shared) {
+        self.bump_context_usage_epoch();
         self.turn_start_seq = shared.next_turn_seq();
         self.turn_end_seq = None;
     }
