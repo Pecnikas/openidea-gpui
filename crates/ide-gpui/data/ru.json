@@ -561,6 +561,7 @@
   "Dropping": "Удаление",
   "duplicate key, the last value is used": "повторяющийся ключ, берётся последнее значение",
   "Duplicate Line or Selection": "Дублировать строку или выделение",
+  "Quote": "Цитировать",
   "Refresh Imported Session": "Обновить импортированный сеанс",
   "Review edits in the editor": "Проверять правки в редакторе",
   "Send to Agent": "Отправить агенту",

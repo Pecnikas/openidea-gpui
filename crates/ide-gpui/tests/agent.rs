@@ -1095,6 +1095,12 @@ fn replies_are_copied_quoted_regenerated_forked_and_rolled_back(cx: &mut TestApp
     click(a.cx(), &format!("agent-quote-{first}"));
     assert_eq!(a.composer_text(), "> You said: one\n\n");
     a.type_text("");
+    // So can the user's own message.
+    let own = index_of(&a, |e| matches!(e, AgentEntry::User { text, .. } if text == "one"));
+    rig::hover(a.cx(), &format!("agent-entry-{own}"));
+    click(a.cx(), &format!("agent-quote-{own}"));
+    assert_eq!(a.composer_text(), "> one\n\n");
+    a.type_text("");
 
     // Regenerate drops the latest turn and sends its message again.
     let prompts = a.received("session/prompt").len();
