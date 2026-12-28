@@ -1061,10 +1061,11 @@ impl Breakpoints {
     }
 
     /// The debugger set (or lost) a function breakpoint after it answered: java-debug sets one when its class loads.
-    /// `name` differs when the list was edited since it was sent.
+    /// `name` differs when the list was edited since it was sent. LLDB reports a breakpoint before it is bound: that
+    /// is no answer yet, and one without an answer is asked about at the stop ([`Self::verify_others`]).
     pub fn function_judged(&mut self, index: usize, name: &str, state: Verified, cx: &mut Context<Self>) {
         let entry = self.others.functions.get_mut(index).filter(|f| f.enabled && f.name == name);
-        if let Some(f) = entry.filter(|_| self.live && !self.muted) {
+        if let Some(f) = entry.filter(|f| self.live && !self.muted && (state.ok || f.state.is_some())) {
             f.state = Some(state);
             cx.notify();
         }
@@ -1073,7 +1074,7 @@ impl Breakpoints {
     /// The same for a watchpoint.
     pub fn watchpoint_judged(&mut self, index: usize, data_id: &str, state: Verified, cx: &mut Context<Self>) {
         let entry = self.others.watchpoints.get_mut(index).filter(|w| w.enabled && w.data_id == data_id);
-        if let Some(w) = entry.filter(|_| self.live && !self.muted) {
+        if let Some(w) = entry.filter(|w| self.live && !self.muted && (state.ok || w.state.is_some())) {
             w.state = Some(state);
             cx.notify();
         }

@@ -2802,15 +2802,18 @@ fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut
         b.add_function("com.acme.Order#total", cx);
         b.add_watchpoint("com.acme.Order#sum".into(), "sum".into(), "write", None, cx);
     });
+    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
+    let method =
+        |name: &str, verified| E::FunctionBreakpointChanged { index: 0, name: name.into(), verified, message: None };
+    // LLDB reports a breakpoint before it is bound: taken for the answer, the stop would not ask for one.
+    dbg.update(&mut rig.cx, |d, cx| d.deliver(session, &method("com.acme.Order#total", false), cx));
+    assert_eq!(bps.read_with(&rig.cx, |b, _| state(b)), None);
     let why = |what: &str| Some(format!("{what} are not supported by this debugger"));
     rig.until("the states", |cx| bps.read_with(cx, |b, _| watched(b).is_some()));
     bps.read_with(&rig.cx, |b, _| {
         assert_eq!((state(b), watched(b)), (Some((false, why("Method breakpoints"))), why("Field watchpoints")));
     });
 
-    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
-    let method =
-        |name: &str, verified| E::FunctionBreakpointChanged { index: 0, name: name.into(), verified, message: None };
     let field =
         E::DataBreakpointChanged { index: 0, data_id: "com.acme.Order#sum".into(), verified: true, message: None };
     dbg.update(&mut rig.cx, |d, cx| {
