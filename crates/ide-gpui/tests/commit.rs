@@ -49,7 +49,10 @@ pub fn repo(rig: &mut Rig) -> (Entity<Git>, PathBuf) {
     git_cli(&dir, &["add", "-A"]);
     git_cli(&dir, &["commit", "-m", "first"]);
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
-    wait(rig, &git, "a clean tree", |g| g.changes.is_empty() && g.branch_name().is_some());
+    // Not the state before the files, which has no commit: the commit window leaves a file it saw unversioned unticked.
+    wait(rig, &git, "a clean tree", |g| {
+        g.changes.is_empty() && g.info.as_ref().is_some_and(|i| i.head_commit.is_some())
+    });
     (git, dir)
 }
 
