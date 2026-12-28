@@ -9,10 +9,9 @@ use ide_gpui::editor::DocView;
 
 const RUST: &str = "struct Shop;\n\nimpl Shop {\n    fn open(&self) {\n        let a = 1;\n    }\n}\n\nfn main() {}\n";
 
+/// The test clock runs no faster than the wall clock: a request gives up once the host has not had an edit for two seconds.
 fn wait(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
-    let executor = rig.cx.executor();
-    rig.until(what, |cx| {
-        executor.advance_clock(std::time::Duration::from_millis(100));
+    rig.until_clocked(what, |cx| {
         cx.update(|window, _| window.refresh());
         done(cx)
     });
