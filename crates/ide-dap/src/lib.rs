@@ -12,6 +12,7 @@ pub mod adapter;
 pub mod attach;
 mod cargo;
 pub mod connection;
+mod console;
 pub mod coroutines;
 mod debugpy;
 mod disassembly;
@@ -44,6 +45,7 @@ mod utf8_console;
 
 use adapter::{AdapterIo, AdapterLauncher, AdapterSpec, ProcessLauncher};
 use connection::{Connection, DapError};
+pub use console::SessionConsole;
 pub use disassembly::{Instruction, MAX_INSTRUCTIONS};
 pub use exception_classes::{ExceptionClassBreakpoint, ExceptionClassSupport};
 use futures::future::join_all;
@@ -427,6 +429,7 @@ pub struct DebugManager {
     /// In-flight stops, by session: a second Stop sets `stop_force`, the waiting one kills.
     stopping: Mutex<HashMap<DebugSessionId, Arc<Session>>>,
     jvm_finder: Mutex<jvm_memory::JvmFinder>,
+    consoles: console::Consoles,
 }
 
 /// rdbg (Ruby's debug gem) starts the debuggee itself and ignores `launch`'s program,
@@ -1078,6 +1081,7 @@ impl DebugManager {
             exception_classes: Mutex::default(),
             stopping: Mutex::default(),
             jvm_finder: Mutex::new(Arc::new(jvm_memory::find_local_jvm)),
+            consoles: console::Consoles::default(),
         })
     }
 
@@ -1131,6 +1135,16 @@ impl DebugManager {
             .filter(|s| owner.is_none_or(|o| s.owner.key == o))
             .map(|s| SessionInfo { id: s.id, name: s.name.clone(), adapter: s.adapter.clone(), parent: s.parent })
             .collect()
+    }
+
+    /// The last output of `owner`'s session `s`, also for a while after it ended.
+    pub fn console(&self, owner: &str, s: DebugSessionId) -> Option<SessionConsole> {
+        self.consoles.get(owner, s)
+    }
+
+    /// Id and name of `owner`'s sessions whose output is kept, oldest first.
+    pub fn consoles(&self, owner: &str) -> Vec<(DebugSessionId, String)> {
+        self.consoles.list(owner)
     }
 
     /// Whether `s` is live and currently suspended (a breakpoint, step or manual pause).
@@ -1201,6 +1215,9 @@ impl DebugManager {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
+        // Child sessions take their parent's owner, recording included.
+        let sink = self.consoles.recording(&owner.key, owner.sink);
+        let owner = SessionOwner { sink, ..owner };
         let mut arguments = launch_arguments(&config)?;
         if debugpy::listens(&config.adapter, &config.request, &arguments) {
             debugpy::require_free_port(&arguments).await?;

@@ -3827,6 +3827,7 @@ async fn debugger_tools_are_registered_with_their_expected_metadata() {
         "xdebug_get_debugger_status",
         "xdebug_start_debugger_session",
         "xdebug_control_session",
+        "xdebug_get_console_output",
         "xdebug_list_breakpoints",
         "xdebug_set_breakpoint",
         "xdebug_remove_breakpoint",
