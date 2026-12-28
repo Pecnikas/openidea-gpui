@@ -88,6 +88,61 @@ fn listed(i: &Item, q: &str) -> bool {
     i.find.is_some() || i.pinned || i.label.to_lowercase().contains(q) || i.detail.to_lowercase().contains(q)
 }
 
+/// `name` as a path of the disk when it is pasted as one: absolute, `~/` or a `file://` URL.
+fn disk_path(name: &str) -> Option<String> {
+    if name.starts_with("file://") {
+        return Some(crate::lsp::path_of(&name.parse().ok()?).to_string_lossy().into_owned());
+    }
+    (name.starts_with("~/") || Path::new(name).is_absolute()).then(|| name.to_owned())
+}
+
+/// The symbols a query finds: the matches of the name as typed, then those of `latin`.
+pub async fn find_symbols(
+    host: &ide_host::Host,
+    window: &str,
+    name: String,
+    latin: Option<String>,
+    filter: SymbolFilter,
+    limit: u32,
+) -> ide_core::IdeResult<Vec<ide_index::SymbolMatch>> {
+    let mut found = ops::nav::find_symbols(host, window, name, filter, limit).await?;
+    if let Some(latin) = latin {
+        for m in ops::nav::find_symbols(host, window, latin, filter, limit).await? {
+            if !found.iter().any(|f| f.path == m.path && f.range == m.range) {
+                found.push(m);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The files a query finds: the file its path names, in the project or not, then the matches of the name as typed and
+/// those of `latin`, the same keys on a Latin keyboard.
+pub async fn find_files(
+    host: &ide_host::Host,
+    window: &str,
+    name: String,
+    latin: Option<String>,
+    limit: u32,
+) -> ide_core::IdeResult<Vec<ide_index::FileMatch>> {
+    let mut found = ops::nav::find_files(host, window, name.clone(), limit).await?;
+    if let Some(latin) = latin {
+        for m in ops::nav::find_files(host, window, latin, limit).await? {
+            if !found.iter().any(|f| f.path == m.path) {
+                found.push(m);
+            }
+        }
+    }
+    if let Some(path) = disk_path(&name)
+        && let Some(path) = ops::nav::find_file_at(host, path).await?
+        && !found.iter().any(|f| f.path == path)
+    {
+        let rel_path = path.to_string_lossy().into_owned();
+        found.insert(0, ide_index::FileMatch { path, rel_path, score: 0, indices: Default::default() });
+    }
+    Ok(found)
+}
+
 static LOCATION: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^(.*?)(?::(\d+)(?::(\d+))?|\((\d+)(?:[,:](\d+))?\)):?$").unwrap());
 
@@ -368,14 +423,17 @@ impl QuickOpen {
         let query = self.input.read(cx).value().to_string();
         if self.mode == Mode::List {
             let q = query.trim().to_lowercase();
-            self.items = self.all.iter().map(|(i, _)| i).filter(|i| listed(i, &q)).cloned().collect();
+            let latin = crate::typedlayout::alternative(&q, cx);
+            let shown = |i: &&Item| listed(i, &q) || latin.as_ref().is_some_and(|q| listed(i, q));
+            self.items = self.all.iter().map(|(i, _)| i).filter(shown).cloned().collect();
             self.load_preview(cx);
             return cx.notify();
         }
         if self.mode == Mode::Structure {
             let q = query.to_lowercase();
-            (self.items, self.icons) =
-                self.all.iter().filter(|(i, _)| i.label.to_lowercase().contains(&q)).cloned().unzip();
+            let latin = crate::typedlayout::alternative(&q, cx);
+            let shown = |label: &str| label.contains(&q) || latin.as_ref().is_some_and(|q| label.contains(q));
+            (self.items, self.icons) = self.all.iter().filter(|(i, _)| shown(&i.label.to_lowercase())).cloned().unzip();
             return cx.notify();
         }
         self.icons.clear();
@@ -386,6 +444,7 @@ impl QuickOpen {
                 let recent = self.mode == Mode::Recent;
                 let (name, pos) = if recent { ("", None) } else { split_location(&query) };
                 let filter = recent.then(|| query.to_lowercase());
+                let latin = crate::typedlayout::alternative(name, cx);
                 let name = name.to_owned();
                 let call = backend.call(cx, move |host, w| async move {
                     let root = host.project_root(&w)?;
@@ -393,7 +452,7 @@ impl QuickOpen {
                         let recent = ops::nav::recent_files(&host, &w)?;
                         recent.into_iter().take(LIMIT as usize).map(|p| (p.to_path_buf(), String::new())).collect()
                     } else {
-                        let found = ops::nav::find_files(&host, &w, name, LIMIT).await?;
+                        let found = find_files(&host, &w, name, latin, LIMIT).await?;
                         found.into_iter().map(|m| (m.path.to_path_buf(), m.rel_path)).collect::<Vec<_>>()
                     };
                     Ok(found
@@ -420,8 +479,9 @@ impl QuickOpen {
             }
             Mode::Symbols | Mode::Classes if !query.is_empty() => {
                 let filter = if self.mode == Mode::Classes { SymbolFilter::Types } else { SymbolFilter::All };
+                let latin = crate::typedlayout::alternative(&query, cx);
                 let call = backend.call(cx, move |host, w| async move {
-                    let found = ops::nav::find_symbols(&host, &w, query, filter, LIMIT).await?;
+                    let found = find_symbols(&host, &w, query, latin, filter, LIMIT).await?;
                     Ok(found
                         .into_iter()
                         .map(|m| Item {

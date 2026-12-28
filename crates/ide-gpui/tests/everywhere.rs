@@ -304,3 +304,50 @@ fn an_arithmetic_query_shows_its_result_first_and_enter_copies_it(cx: &mut TestA
     assert_eq!(rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("4096"));
     assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));
 }
+
+#[gpui_kit::test]
+fn a_pasted_path_outside_the_project_is_listed_first_and_opens_at_its_line(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("plan.md", b"inside\n")]);
+    let notes = rig.dir.path().join("my notes");
+    std::fs::create_dir(&notes).unwrap();
+    let file = notes.join("plan.md");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let url = url::Url::from_file_path(&file).unwrap().to_string();
+    let e = show(&mut rig);
+    let query = |rig: &mut Rig, text: String| {
+        let e = e.clone();
+        rig.cx.update(|window, cx| {
+            e.update(cx, |e, cx| e.input().clone().update(cx, |i, cx| i.set_value("", window, cx)))
+        });
+        rig.cx.simulate_input(&text);
+    };
+    for text in [file.display().to_string(), url, format!("{}:2", file.display())] {
+        query(&mut rig, text.clone());
+        let (probe, file) = (e.clone(), file.clone());
+        rig.until(&text, |cx| probe.read_with(cx, |e, _| e.entries(Sec::Files).first().is_some_and(|f| f.path == file)));
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let ws = rig.ws.clone();
+    rig.until("the caret in the file", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).path == file && v.read(cx).cursor(cx).line == 1)
+        })
+    });
+
+    let e = show(&mut rig);
+    rig.cx.simulate_input(&notes.join("gone.md").display().to_string());
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(e.read_with(&rig.cx, |e, _| e.entries(Sec::Files).is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_name_typed_in_the_wrong_keyboard_layout_is_found(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("main.txt", b"x\n"), ("ьфшт.txt", b"x\n")]);
+    let e = show(&mut rig);
+    rig.cx.simulate_keystrokes("m->ь a->ф i->ш n->т");
+    let probe = e.clone();
+    let labels = |e: &Everywhere| e.entries(Sec::Files).iter().map(|f| f.label.clone()).collect::<Vec<_>>();
+    rig.until("both files, the name as typed first", |cx| {
+        probe.read_with(cx, |e, _| labels(e) == ["ьфшт.txt", "main.txt"])
+    });
+}

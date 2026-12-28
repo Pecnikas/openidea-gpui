@@ -738,6 +738,7 @@ impl Everywhere {
             self.backend.host.cancel_request(id);
         }
         let backend = self.backend.clone();
+        let latin = crate::typedlayout::alternative(&query, cx);
         let off_types = self.filters.types.clone();
         let off_kinds = self.filters.kinds[usize::from(self.tab == Tab::Symbols)].clone();
         let mask = self.mask.read(cx).value().to_string();
@@ -770,7 +771,8 @@ impl Everywhere {
                     .into_iter()
                     .chain(self.here.clone())
                     .filter_map(|(title, name)| {
-                        match_title(&title, &query).map(|(score, at)| {
+                        let hit = match_title(&title, &query);
+                        hit.or_else(|| match_title(&title, latin.as_ref()?)).map(|(score, at)| {
                             (
                                 score,
                                 action_entry(
@@ -834,7 +836,12 @@ impl Everywhere {
                 let call = move |cx: &App| {
                     backend.call_trusted(cx, move |host, w| async move {
                         let root = host.project_root(&w)?;
-                        let found = ops::routes::routes_search(&host, &w, query, want).await?;
+                        let mut found = ops::routes::routes_search(&host, &w, query, want).await?;
+                        if let Some(latin) = latin {
+                            let more = ops::routes::routes_search(&host, &w, latin, want).await?;
+                            let seen: HashSet<_> = found.iter().map(|e| (e.path.clone(), e.line, e.col)).collect();
+                            found.extend(more.into_iter().filter(|e| !seen.contains(&(e.path.clone(), e.line, e.col))));
+                        }
                         Ok(found
                             .into_iter()
                             .map(|e| {
@@ -958,7 +965,7 @@ impl Everywhere {
                             .map(|p| file_entry(p.to_path_buf(), String::new(), &[], &root))
                             .collect(),
                         Sec::Files => {
-                            let mut found = ops::nav::find_files(&host, &w, query.clone(), want_files as u32).await?;
+                            let mut found = crate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32).await?;
                             if !libraries.is_empty() {
                                 let roots = libraries.into_iter().map(Into::into).collect();
                                 let entries =
@@ -973,7 +980,7 @@ impl Everywhere {
                         _ => {
                             let filter = if sec == Sec::Classes { SymbolFilter::Types } else { SymbolFilter::All };
                             let over = if sec == Sec::Symbols { want * 2 } else { want };
-                            ops::nav::find_symbols(&host, &w, query, filter, over as u32)
+                            crate::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
                                 .await?
                                 .into_iter()
                                 .filter(|m| (sec == Sec::Classes || !is_type(m.kind)) && !off_kinds.contains(&m.kind))
