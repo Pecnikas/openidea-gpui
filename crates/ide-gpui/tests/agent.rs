@@ -1848,6 +1848,12 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     until(a.cx(), "ticks in the tab", |cx| probe.read_with(cx, |p, _| ticks(p, "tick 3")));
     a.wait("ticks in the Agent window", |p| ticks(p, "tick 3"));
     a.wait("the message in the Agent window", |p| {
+    // It offers the rest of the task's menu too.
+    rig::right_click(a.cx(), &format!("extra-tab-{key}"));
+    click(a.cx(), "extra-tab-menu-10");
+    until(a.cx(), "the copied session id", |cx| {
+        cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| t == "scripted-1")
+    });
         p.entries
             .get(&task)
             .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "slow 30")))

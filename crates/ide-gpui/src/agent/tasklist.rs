@@ -376,6 +376,14 @@ impl AgentPanel {
         self.after(call, move |this, _, cx| this.load_entries(&id, cx), cx);
     }
 
+    /// The menu of a pinned task, for its editor tab: all but what opens the task or concerns one not shown.
+    pub fn tab_menu_rows(&self) -> Vec<ctxpop::Row> {
+        let Some(task) = self.pinned.as_deref().and_then(|id| self.task(id)) else { return Vec::new() };
+        let mut rows = self.menu_rows(task);
+        rows.retain(|row| !matches!(row, ctxpop::Row::Item { id: OPEN | IN_EDITOR | READ, .. }));
+        rows
+    }
+
     fn menu_rows(&self, task: &AgentTask) -> Vec<ctxpop::Row> {
         let archived = task.status == AgentStatus::Archived;
         let idle = !matches!(task.status, AgentStatus::Starting | AgentStatus::Running | AgentStatus::NeedsInput);

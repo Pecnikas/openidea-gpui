@@ -1396,8 +1396,8 @@ impl Workspace {
                         this.tree.update(cx, |t, cx| t.find_usages(path, window, cx));
                     }
                     AreaEvent::Created(path) => this.git_created(vec![path.clone()], true, window, cx),
-                    AreaEvent::RenameAgentTask(task) => {
-                        this.agent_panel().update(cx, |a, cx| a.rename(task, window, cx));
+                    AreaEvent::AgentTaskCommand(task, command) => {
+                        this.agent_panel().update(cx, |a, cx| a.task_command(task, *command, window, cx));
                     }
                     AreaEvent::Changed => this.schedule_session_save(cx),
                     AreaEvent::UndoFileMove(_) => {}

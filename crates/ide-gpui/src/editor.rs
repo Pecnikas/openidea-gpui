@@ -5202,7 +5202,8 @@ pub enum AreaEvent {
     /// Save As wrote this file.
     Created(PathBuf),
     /// Rename… on the tab of this agent task.
-    RenameAgentTask(String),
+    /// A command of the task's menu, by its number there.
+    AgentTaskCommand(String, usize),
 }
 
 impl EventEmitter<AreaEvent> for EditorArea {}
@@ -7881,10 +7882,11 @@ impl EditorArea {
     }
 
     fn extra_menu(&self, at: Point<Pixels>, key: String, cx: &mut Context<Self>) -> AnyElement {
-        const RENAME: usize = 1;
         let mut rows = vec![hinted(Row::item(cmd::CLOSE, "Close"), &crate::workspace::CloseTab, cx)];
-        if crate::agent::tab::tab_task(&key).is_some() {
-            rows.extend([Row::Sep, Row::item(RENAME, "Rename\u{2026}")]);
+        let panel = self.extra(&key).and_then(|view| view.downcast::<crate::agent::AgentPanel>().ok());
+        if let Some(task) = panel.map(|p| p.read(cx).tab_menu_rows()).filter(|rows| !rows.is_empty()) {
+            rows.push(Row::Sep);
+            rows.extend(task);
         }
         let (pick, close) = (cx.entity(), cx.entity());
         ctxpop::menu(
@@ -7897,7 +7899,7 @@ impl EditorArea {
                     area.update(cx, |a, cx| {
                         a.menu = None;
                         match crate::agent::tab::tab_task(&key) {
-                            Some(task) if id == RENAME => cx.emit(AreaEvent::RenameAgentTask(task.to_owned())),
+                            Some(task) if id != cmd::CLOSE => cx.emit(AreaEvent::AgentTaskCommand(task.to_owned(), id)),
                             _ => a.close_extra_asking(&key, window, cx),
                         }
                         cx.notify();
