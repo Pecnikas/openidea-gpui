@@ -1486,6 +1486,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn python_tells_statements_from_expressions() {
+        let at = |text: &str| python_context(&text.replace('\u{a6}', ""), text.find('\u{a6}').unwrap());
+        for text in ["pr\u{a6}", "def f():\n    pr\u{a6}\n", "x = 1; pr\u{a6}", "if x: pr\u{a6}", "f(\n  1,\n)\n\u{a6}"]
+        {
+            assert_eq!(at(text), Some(PYTHON_STATEMENT), "{text}");
+        }
+        for text in [
+            "x = pr\u{a6}",
+            "f(\n    pr\u{a6}\n)",
+            "x = [\n    pr\u{a6}",
+            "x = 1 + \\\n    pr\u{a6}",
+            "return pr\u{a6}",
+            "d = {'a': pr\u{a6}}",
+        ] {
+            assert_eq!(at(text), Some(PYTHON_EXPRESSION), "{text}");
+        }
+        for text in ["# pr\u{a6}", "x = 'pr\u{a6}'", "\"\"\"\npr\u{a6}\n\"\"\""] {
+            assert_eq!(at(text), None, "{text}");
+        }
+    }
+
+    #[test]
     fn the_settings_page_edits_deletes_and_restores_templates_in_the_user_file() {
         let edited =
             Live { body: "fn $NAME$() {}".into(), ..listed(None).into_iter().find(|t| t.id == "rust.fn").unwrap() };

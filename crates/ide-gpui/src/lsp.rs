@@ -648,8 +648,11 @@ impl Provider {
 
 /// What the place `offset` adds to `language` for the live templates.
 pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'static str> {
-    let request = language == "http" && crate::httpedit::starts_request(&text.to_string(), offset);
-    request.then_some(crate::httpedit::REQUEST)
+    match language {
+        "http" => crate::httpedit::starts_request(&text.to_string(), offset).then_some(crate::httpedit::REQUEST),
+        "python" => crate::templates::python_context(&text.to_string(), offset),
+        _ => None,
+    }
 }
 
 /// `Site::go_return` at `offset`, when a Go postfix key is typed there.
