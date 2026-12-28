@@ -1,6 +1,8 @@
 //! The .NET solutions of a project for the Solution pane: solution folders, projects and what the project files
 //! reference. Read from the files alone, without MSBuild, so it needs no SDK; conditions are not evaluated.
 
+pub mod folders;
+
 use crate::detect::{dotnet_files, dotnet_project_files};
 use crate::dotnet::{Element, elements, project_tags};
 use ide_core::IpcPath;

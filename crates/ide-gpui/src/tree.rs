@@ -144,6 +144,9 @@ pub mod cmd {
     pub const SOLUTION_PANE: usize = 104;
     pub const ADD_DOTNET_PROJECT: usize = 105;
     pub const OPEN_PROJECT_FILE: usize = 106;
+    pub const NEW_SOLUTION_FOLDER: usize = 108;
+    pub const RENAME_SOLUTION_FOLDER: usize = 109;
+    pub const REMOVE_SOLUTION_FOLDER: usize = 87;
     pub const UNMARK: usize = 82;
     pub const STICKY: usize = 83;
     pub const OPEN_PROJECT: usize = 84;
@@ -309,6 +312,8 @@ pub enum TreeEvent {
     Open(PathBuf),
     /// Add New Project on a solution or a solution folder.
     AddDotnetProject(solution::Place),
+    /// New Solution Folder in a solution or a solution folder, Rename and Remove on a solution folder.
+    SolutionFolder(crate::solutionfolders::Operation, solution::Place),
     /// Autoscroll to Source: the selected file shows in the editor, the focus stays in the tree.
     Peek(PathBuf),
     /// A single click opened the file: it shows in the preview tab.
@@ -3644,6 +3649,17 @@ impl Tree {
             ADD_DOTNET_PROJECT => {
                 if let Some(place) = self.solution_place() {
                     cx.emit(TreeEvent::AddDotnetProject(place));
+                }
+            }
+            NEW_SOLUTION_FOLDER | RENAME_SOLUTION_FOLDER | REMOVE_SOLUTION_FOLDER => {
+                use crate::solutionfolders::Operation;
+                let operation = match command {
+                    NEW_SOLUTION_FOLDER => Operation::New,
+                    RENAME_SOLUTION_FOLDER => Operation::Rename,
+                    _ => Operation::Remove,
+                };
+                if let Some(place) = self.solution_place() {
+                    cx.emit(TreeEvent::SolutionFolder(operation, place));
                 }
             }
             OPEN_PROJECT_FILE => {

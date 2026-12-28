@@ -4081,5 +4081,17 @@
   "Expand all collections inside": "Развернуть все вложенные коллекции",
   "Inline collection": "Свернуть коллекцию в строку",
   "File mask": "Маска файлов",
-  "Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.": "Имена проверяемых файлов, например *.py, !*.min.js. Пусто — все файлы."
+  "Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.": "Имена проверяемых файлов, например *.py, !*.min.js. Пусто — все файлы.",
+  "New Solution Folder": "Новая папка решения",
+  "Rename Solution Folder": "Переименование папки решения",
+  "Remove Solution Folder": "Удаление папки решения",
+  "Could not create the solution folder: {error}": "Не удалось создать папку решения: {error}",
+  "Could not rename the solution folder: {error}": "Не удалось переименовать папку решения: {error}",
+  "Could not remove the solution folder: {error}": "Не удалось удалить папку решения: {error}",
+  "The solution folder is no longer in the solution": "Этой папки решения больше нет в решении",
+  "The name can't contain any of these characters: {characters}": "Имя не может содержать символы: {characters}",
+  "A solution folder named '{typed}' already exists here": "Папка решения «{typed}» здесь уже есть",
+  "The level above already has a solution folder named '{conflict}'. Rename one of them first.": "Уровнем выше уже есть папка решения «{conflict}». Сначала переименуйте одну из них.",
+  "Remove '{name}' from the solution? Its projects and folders move up a level, and its solution items are removed from the solution. No files are deleted from disk.": "Удалить «{name}» из решения? Проекты и папки в ней перейдут на уровень выше, а элементы решения будут убраны из решения. Файлы на диске не удаляются.",
+  "Remove '{name}' from the solution? Its content moves up a level. No files are deleted from disk.": "Удалить «{name}» из решения? Содержимое перейдёт на уровень выше. Файлы на диске не удаляются."
 }
