@@ -223,16 +223,46 @@ fn the_tree_creates_and_renames_items(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn typing_replaces_the_value_a_question_starts_with(cx: &mut TestAppContext) {
-    let mut rig = rig(cx, &[("a.txt", "x")]);
-    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible() == ["a.txt"]));
-    let a = rig.project().join("a.txt");
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.select(a.clone(), cx))));
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.tree().update(cx, |t, cx| t.rename_selected(window, cx))));
+    let mut rig = rig(cx, &[("a.txt", "x"), (".gitignore", "x"), ("Makefile", "x"), ("lib.v2/b.tar.gz", "x")]);
+    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible().len() == 4));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the name field");
-    assert_eq!(input.read_with(&rig.cx, |i, _| (i.value().to_string(), i.selected_range())), ("a.txt".into(), 0..5));
-    rig.cx.simulate_input("new.md");
-    assert_eq!(input.read_with(&rig.cx, |i, _| i.value().to_string()), "new.md");
+    // A file keeps its extension; a folder, a dotfile and a name without a dot are replaced whole.
+    for (name, selected, typed) in
+        [("a.txt", 0..1, "new.txt"), (".gitignore", 0..10, "new"), ("Makefile", 0..8, "new"), ("lib.v2", 0..6, "new")]
+    {
+        let path = rig.project().join(name);
+        rig.cx.update(|window, cx| {
+            rig.ws.update(cx, |w, cx| {
+                w.tree().update(cx, |t, cx| {
+                    t.select(path, cx);
+                    t.rename_selected(window, cx);
+                })
+            })
+        });
+        let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the name field");
+        let start = input.read_with(&rig.cx, |i, _| (i.value().to_string(), i.selected_range()));
+        assert_eq!(start, (name.to_owned(), selected));
+        rig.cx.simulate_input("new");
+        assert_eq!(input.read_with(&rig.cx, |i, _| i.value().to_string()), typed);
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.dismiss(window, cx)));
+    }
+}
+
+#[gpui_kit::test]
+fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let prompt = ide_gpui::prompt::Prompt {
+        title: "Message".into(),
+        body: String::new(),
+        input: None,
+        choices: vec![ide_gpui::prompt::Choice::cancel()],
+    };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask_message(prompt, "Fix\n\nthe é", window, cx)));
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 11..11);
+    rig.cx.simulate_input("!");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!");
 }
 
 /// The default disks of macOS and Windows ignore case: README.md is Readme.md itself, not a file in the way.

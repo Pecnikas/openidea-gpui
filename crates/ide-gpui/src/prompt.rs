@@ -8,7 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::Path, rc::Rc};
 
 pub type Answer = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
 /// Says why the text typed into a question is refused, or `None`.
@@ -173,6 +173,15 @@ impl Overlay {
         cx.notify();
     }
 
+    /// As [`Self::ask`] for the name of a file, whose extension is left out of the selection.
+    pub fn ask_file_name(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+        let stem = prompt.input.as_ref().and_then(|name| Path::new(name).file_stem()).map_or(0, |stem| stem.len());
+        self.ask(prompt, window, cx);
+        if let Some(state) = &self.input {
+            state.update(cx, |state, cx| state.set_selected_range(0..stem, cx));
+        }
+    }
+
     /// As [`Self::ask`], with the typed text checked while it is typed: a refused one can't be chosen.
     pub fn ask_validated(&mut self, prompt: Prompt, check: Validate, window: &mut Window, cx: &mut Context<Self>) {
         self.ask(prompt, window, cx);
@@ -241,7 +250,10 @@ impl Overlay {
     pub fn ask_message(&mut self, prompt: Prompt, initial: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.restore = window.focused(cx).filter(|f| *f != self.focus);
         let state = cx.new(|cx| TextareaState::new(window, cx).default_value(initial.to_owned()));
-        state.update(cx, |s, cx| s.focus(window, cx));
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(initial.len()..initial.len(), cx);
+        });
         self.area = Some(state);
         (self.input, self.option, self.check, self.level) = (None, None, None, None);
         self.validation = None;

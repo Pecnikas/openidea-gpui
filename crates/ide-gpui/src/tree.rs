@@ -2792,6 +2792,7 @@ impl Tree {
         if self.blocked_by_unsaved(&path, cx) {
             return;
         }
+        let folder = self.rows.iter().any(|r| r.path == path && r.dir);
         let this = cx.entity();
         let current = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let prompt = Prompt {
@@ -2807,7 +2808,10 @@ impl Tree {
                 Choice::cancel(),
             ],
         };
-        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        self.overlay.update(cx, |o, cx| match folder {
+            true => o.ask(prompt, window, cx),
+            false => o.ask_file_name(prompt, window, cx),
+        });
     }
 
     fn rename(&mut self, from: PathBuf, name: String, window: &mut Window, cx: &mut Context<Self>) {
