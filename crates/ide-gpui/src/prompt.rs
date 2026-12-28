@@ -163,7 +163,10 @@ impl Overlay {
             state
         });
         match &self.input {
-            Some(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+            Some(state) => state.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.select_all(window, cx);
+            }),
             None => window.focus(&self.focus, cx),
         }
         self.prompt = Some(prompt);

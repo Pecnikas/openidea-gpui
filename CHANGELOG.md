@@ -54,6 +54,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 - A dialog blocks the shortcuts of the window beneath it.
+- A question that starts with a value, such as Rename, has it selected, so typing replaces it.
 
 ### Git and version control
 
