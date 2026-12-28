@@ -46,7 +46,11 @@ fn is_taken(tags: &[Tag], selected: &Range<usize>) -> bool {
 fn in_markup(text: &str, at: usize) -> bool {
     let mut markup = false;
     let mut end = 0;
-    let spans = template::elements(text).into_iter().map(|e| e.bytes).take_while(|s| s.end <= at).chain([at..at]);
+    let spans = template::elements(text)
+        .into_iter()
+        .map(|e| e.bytes)
+        .take_while(|s| s.end <= at)
+        .chain(std::iter::once(at..at));
     for span in spans {
         for (i, c) in text[end.min(span.start)..span.start].char_indices() {
             let next = text[end + i + 1..].chars().next();

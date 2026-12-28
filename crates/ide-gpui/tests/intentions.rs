@@ -211,10 +211,10 @@ fn convert_to_property(cx: &mut TestAppContext, usage: &str) -> (Rig, String, St
     run(&mut rig, &state, "Convert method to property");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the change or why not", |cx| {
-        overlay.read_with(cx, |o, _| o.notice().is_some()) || state.read_with(cx, |s, _| s.text().to_string() != shop)
+        overlay.read_with(cx, |o, _| o.notice().is_some()) || state.read_with(cx, |s, _| *s.text() != shop)
     });
     let written = || std::fs::read_to_string(&use_file).unwrap();
-    if state.read_with(&rig.cx, |s, _| s.text().to_string() != shop) {
+    if state.read_with(&rig.cx, |s, _| *s.text() != shop) {
         rig.until("the other file", |_| written() != code);
     }
     let shown = text(&rig, &state);
