@@ -18,6 +18,7 @@ The first word of a prompt picks what the agent does:
   steered into the turn or sent after it, is answered "Answer: <reply>".
 - `usage`: reports a context window use of 150000 of 200000 tokens costing $0.42, then replies.
 - `background`: starts a background task (`npm run watch`) that runs until it is stopped.
+- `output <file>`: starts the same task, which prints to <file>.
 - `retry [s]`: reports a pending API retry (attempt 2/5, Overloaded), waits `s` seconds (2), then replies.
 - `limits`: reports the account's usage limits (5-hour at 85%, weekly at 12%).
 - `suggest <text>`: replies, then suggests <text> as the next message.
@@ -486,6 +487,10 @@ def prompt(message):
         background["bg1"] = {"task_id": "bg1", "task_type": "local_bash", "description": "npm run watch"}
         if rest == "two":
             background["bg2"] = {"task_id": "bg2", "task_type": "local_bash", "description": "npm run lint"}
+        update(session, {"sessionUpdate": "openidea_background_tasks", "tasks": list(background.values())})
+        say(session, "Started a watcher.")
+    elif word == "output":
+        background["bg1"] = {"task_id": "bg1", "task_type": "local_bash", "description": "npm run watch", "outputPath": rest}
         update(session, {"sessionUpdate": "openidea_background_tasks", "tasks": list(background.values())})
         say(session, "Started a watcher.")
     elif word == "retry":

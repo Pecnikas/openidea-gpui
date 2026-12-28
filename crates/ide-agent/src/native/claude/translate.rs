@@ -5,10 +5,10 @@
 //! Agent tool use that launched them: their messages carry it as `parent_tool_use_id`.
 
 use super::tools;
-use crate::{BACKGROUND_TASKS_UPDATE, LIMITS_UPDATE, RETRY_UPDATE};
+use crate::{BACKGROUND_TASKS_UPDATE, LIMITS_UPDATE, OUTPUT_PATH, RETRY_UPDATE};
 use serde_json::{Value, json};
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// One `session/update`: the session it belongs to and the update object.
 #[derive(Debug, Clone, PartialEq)]
@@ -95,6 +95,10 @@ pub(super) struct Translator {
     /// The session's cost so far in USD, as the last `result` reported it.
     cost_usd: Option<f64>,
     compaction: Option<Compaction>,
+    /// The background tasks reported last.
+    background: Vec<Value>,
+    /// Output files of background commands by task id: the command's tool result names them.
+    outputs: HashMap<String, String>,
 }
 
 impl Translator {
@@ -115,6 +119,19 @@ impl Translator {
             context_max: None,
             cost_usd: None,
             compaction: None,
+            background: Vec::new(),
+            outputs: HashMap::new(),
+        }
+    }
+
+    fn background_update(&self) -> Update {
+        let mut tasks = self.background.clone();
+        for task in tasks.iter_mut().filter(|task| task["task_type"] == "local_bash") {
+            task[OUTPUT_PATH] = json!(task["task_id"].as_str().and_then(|id| self.outputs.get(id)));
+        }
+        Update {
+            session: self.root.clone(),
+            update: json!({ "sessionUpdate": BACKGROUND_TASKS_UPDATE, "tasks": tasks }),
         }
     }
 
@@ -368,6 +385,15 @@ impl Translator {
             return out;
         }
         let blocks = content.and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        if let Some((id, path)) = structured
+            .and_then(|s| s["backgroundTaskId"].as_str().zip(s["backgroundOutputPath"].as_str()))
+            .filter(|(_, path)| Path::new(path).is_absolute())
+        {
+            self.outputs.insert(id.to_owned(), path.to_owned());
+            if self.background.iter().any(|task| task["task_id"] == id) {
+                out.push(self.background_update());
+            }
+        }
         let results = blocks.iter().filter(|b| b.get("type").and_then(Value::as_str) == Some("tool_result")).count();
         for block in blocks {
             match block.get("type").and_then(Value::as_str) {
@@ -589,10 +615,8 @@ impl Translator {
             // the list and stays up while it isn't empty (see `Task::release_when_idle`).
             Some("background_tasks_changed") => {
                 let Some(tasks) = msg.get("tasks").and_then(Value::as_array).cloned() else { return Vec::new() };
-                vec![Update {
-                    session: self.root.clone(),
-                    update: json!({ "sessionUpdate": BACKGROUND_TASKS_UPDATE, "tasks": tasks }),
-                }]
+                self.background = tasks;
+                vec![self.background_update()]
             }
             _ => Vec::new(),
         }

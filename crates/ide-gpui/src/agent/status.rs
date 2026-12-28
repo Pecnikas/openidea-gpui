@@ -298,14 +298,20 @@ impl AgentPanel {
 
     /// The agent's background tasks, each with Stop.
     pub(super) fn background_rows(&self, task: &AgentTask, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if task.background.is_empty() {
+        let opened = self.output_of(&task.id);
+        let ended = opened.filter(|o| task.background.iter().all(|b| b.id != o.background.id));
+        if task.background.is_empty() && ended.is_none() {
             return None;
         }
         let p = *theme::palette(cx);
         let now = now_ms();
-        let several = task.background.len() > 1;
+        let several = task.background.len() + usize::from(ended.is_some()) > 1;
         let open = !several || self.background_open;
-        let rows = task.background.iter().filter(|_| open).map(|b| {
+        let listed: Vec<_> = ended.map(|o| &o.background).into_iter().chain(&task.background).collect();
+        let rows = listed.into_iter().filter(|_| open).map(|b| {
+            let runs = ended.is_none_or(|o| o.background.id != b.id);
+            let shown = opened.filter(|o| o.background.id == b.id);
+            let (toggled, toggle) = (b.clone(), format!("agent-background-output-{}", b.id));
             let id = b.id.clone();
             let stop = format!("agent-background-stop-{}", b.id);
             let kind = match b.kind.as_str() {
@@ -314,15 +320,42 @@ impl AgentPanel {
                 "monitor" => "Monitor",
                 other => other,
             };
-            div()
+            let row = div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_none().text_color(p.fg_muted).child(kind.to_owned()))
-                .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(b.description.clone()))
-                .child(div().flex_none().text_color(p.fg_muted).child(super::timeline::elapsed(now - b.started_ms)))
                 .child(
+                    div()
+                        .id(SharedString::from(toggle.clone()))
+                        .debug_selector(move || toggle)
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .when(b.has_output, |d| {
+                            d.rounded(metrics::control_radius())
+                                .cursor_pointer()
+                                .hover(|d| d.bg(p.hover))
+                                .tab_index(0)
+                                .focus_visible(|d| d.bg(p.hover))
+                                .child(crate::icons::icon(
+                                    if shown.is_some() { "chevron-down" } else { "chevron-right" },
+                                    px(12.),
+                                    cx,
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_output(&toggled, cx)))
+                        })
+                        .child(div().flex_none().text_color(p.fg_muted).child(kind.to_owned()))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(b.description.clone())),
+                )
+                .child(div().flex_none().text_color(p.fg_muted).child(match runs {
+                    true => super::timeline::elapsed(now - b.started_ms).into(),
+                    false => crate::locale::text("Finished"),
+                }))
+                .children(runs.then(|| {
                     div()
                         .id(SharedString::from(stop.clone()))
                         .debug_selector(move || stop)
@@ -333,8 +366,9 @@ impl AgentPanel {
                         .text_color(p.link)
                         .hover(|d| d.bg(p.hover))
                         .child("Stop")
-                        .on_click(cx.listener(move |this, _, _, cx| this.stop_background(&id, cx))),
-                )
+                        .on_click(cx.listener(move |this, _, _, cx| this.stop_background(&id, cx)))
+                }));
+            div().flex().flex_col().gap_0p5().child(row).children(shown.map(|o| self.output_view(o, cx)))
         });
         Some(
             div()

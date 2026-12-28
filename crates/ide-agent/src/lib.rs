@@ -12,6 +12,7 @@ mod async_questions;
 mod attempts;
 mod attribution;
 pub mod automation;
+mod background;
 mod catalogs;
 mod checkpoint_retention;
 mod cli_update;
@@ -229,6 +230,8 @@ pub(crate) const LIMITS_UPDATE: &str = "openidea_limits";
 /// A native agent's own update: the background tasks its session runs
 /// (see [`TaskState::background_tasks`]).
 pub(crate) const BACKGROUND_TASKS_UPDATE: &str = "openidea_background_tasks";
+/// The file a background task's output goes to; null until the agent reports it.
+pub(crate) const OUTPUT_PATH: &str = "outputPath";
 /// Marks a background task that keeps its task `Running`: a subagent whose end is always reported.
 pub(crate) const CHILD_SESSION: &str = "childSession";
 /// A turn the agent started on its own (for example, on a background wake) began or ended.
@@ -1143,6 +1146,8 @@ struct TaskState {
     /// the like), as it sent them: unlike a turn they outlive it, so an idle release
     /// waits for the last one. A (re)started process runs nothing yet.
     background_tasks: Vec<Value>,
+    /// The output files the agent reported for its background tasks, by task id; finished ones stay readable.
+    background_outputs: HashMap<String, PathBuf>,
     /// Set while subagents outlive the turn (see [`Task::rest`]): whether their end finishes the task.
     waits: Option<bool>,
     /// Shell commands the user ran with `!` since the last prompt, as the text block that
@@ -3647,6 +3652,20 @@ impl AgentManager {
         Ok(())
     }
 
+    /// What background task `background` of task `id` printed after byte `from`, or its last part.
+    pub async fn background_output(
+        &self,
+        id: &str,
+        background: &str,
+        from: Option<u64>,
+    ) -> IdeResult<AgentBackgroundOutput> {
+        let path = self.task(id)?.state.lock().background_outputs.get(background).cloned();
+        let path = path.ok_or_else(|| IdeError::not_found("the agent did not report where the output is"))?;
+        tokio::task::spawn_blocking(move || background::read(&path, from))
+            .await
+            .map_err(|e| IdeError::internal(e.to_string()))?
+    }
+
     /// Answers permission request `permission` with option `option` (`None` cancels it).
     pub fn respond(&self, id: &str, permission: u32, option: Option<String>) -> IdeResult<()> {
         let task = self.task(id)?;
@@ -4927,6 +4946,7 @@ impl Task {
                 pending_prompt: None,
                 active_scheduled_turn: None,
                 background_tasks: Vec::new(),
+                background_outputs: HashMap::new(),
                 waits: None,
                 shell_context: Vec::new(),
                 steers_requeued: Vec::new(),
@@ -5144,6 +5164,11 @@ impl Task {
             let background = shown_background(&tasks, &state.task.background);
             let shown = background != *state.task.background;
             *state.task.background = background;
+            for task in &tasks {
+                if let (Some(id), Some(path)) = (task["task_id"].as_str(), task[OUTPUT_PATH].as_str()) {
+                    state.background_outputs.insert(id.to_owned(), path.into());
+                }
+            }
             state.background_tasks = tasks;
             if emptied {
                 // Void a release scheduled while the tasks still ran: it would stop the
@@ -9754,7 +9779,13 @@ fn shown_background(tasks: &[Value], known: &[AgentBackgroundTask]) -> Vec<Agent
             let id = task.get("task_id")?.as_str()?.to_owned();
             let started_ms = known.iter().find(|seen| seen.id == id).map_or(now, |seen| seen.started_ms);
             let text = |key: &str| task.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
-            Some(AgentBackgroundTask { id, kind: text("task_type"), description: text("description"), started_ms })
+            Some(AgentBackgroundTask {
+                id,
+                kind: text("task_type"),
+                description: text("description"),
+                started_ms,
+                has_output: task.get(OUTPUT_PATH).is_some(),
+            })
         })
         .collect()
 }

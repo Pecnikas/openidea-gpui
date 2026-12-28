@@ -3595,3 +3595,39 @@ fn a_task_a_plugin_starts_waits_with_its_prompt_in_the_message_field(cx: &mut Te
     a.cx().run_until_parked();
     assert_eq!(a.composer_text(), "a note for no task", "what was being typed is kept");
 }
+
+/// The output of a background command opens below its row, follows what is added and stays when the command ends.
+#[gpui_kit::test]
+fn a_background_commands_output_is_followed_until_it_is_closed(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    let output = a.rig.dir.path().join("bg1.output");
+    std::fs::write(&output, "\u{1b}[32mready\u{1b}[0m\n").unwrap();
+    a.turn(&format!("output {}", output.display()));
+    let task = a.task().unwrap().id;
+    a.wait("the background command", |p| p.task(&task).is_some_and(|t| t.background.iter().any(|b| b.has_output)));
+    rig::refresh(a.cx());
+    assert!(!rig::shown(a.cx(), "agent-background-output"));
+    click(a.cx(), "agent-background-output-bg1");
+    let read = |a: &mut AgentRig, want: &str| {
+        let executor = a.cx().executor();
+        let panel = a.panel.clone();
+        rig::until(a.cx(), want, |cx| {
+            executor.advance_clock(std::time::Duration::from_millis(500));
+            panel.read_with(cx, |p, _| p.output.as_ref().is_some_and(|o| o.text().ends_with(want)))
+        });
+    };
+    read(&mut a, "ready\u{1b}[0m\n");
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-background-output"));
+    std::fs::write(&output, "\u{1b}[32mready\u{1b}[0m\nrebuilt\n").unwrap();
+    read(&mut a, "ready\u{1b}[0m\nrebuilt\n");
+
+    click(a.cx(), "agent-background-stop-bg1");
+    a.wait("the stopped command", |p| p.task(&task).is_some_and(|t| t.background.is_empty()));
+    rig::refresh(a.cx());
+    assert!(rig::shown(a.cx(), "agent-background-output"), "it stays readable");
+    assert!(!rig::shown(a.cx(), "agent-background-stop-bg1"));
+    click(a.cx(), "agent-background-output-bg1");
+    rig::refresh(a.cx());
+    assert!(!rig::shown(a.cx(), "agent-background"));
+}

@@ -7,6 +7,7 @@ mod approvals;
 mod ask;
 pub mod attempts;
 pub mod automations;
+pub mod bgoutput;
 pub mod changes;
 mod compose;
 pub mod composer;
@@ -343,6 +344,8 @@ pub struct AgentPanel {
     pub file_menu: Option<(PathBuf, Point<Pixels>)>,
     /// Several background tasks are listed one by one rather than counted.
     pub background_open: bool,
+    /// The background command whose output is open.
+    pub output: Option<bgoutput::Opened>,
     /// The parsed edit previews drawn so far, and those opened to show every line, by task, entry and diff.
     previews: HashMap<(String, usize, usize), std::rc::Rc<preview::Parsed>>,
     previews_open: HashSet<(String, usize, usize)>,
@@ -567,6 +570,7 @@ impl AgentPanel {
             message_menu: None,
             file_menu: None,
             background_open: false,
+            output: None,
             previews: HashMap::new(),
             previews_open: HashSet::new(),
             strip: Vec::new(),
