@@ -1258,7 +1258,8 @@ impl Git {
                 .await?
                 .ok_or_else(|| ide_core::IdeError::new(ErrorKind::Unavailable, "No remote is configured to push to"))?;
             let range = if upstream { "@{u}..HEAD" } else { "HEAD" };
-            let query = LogQuery { range: Some(range.into()), skip: 0, limit: 200, ..Default::default() };
+            let query =
+                LogQuery { range: Some(range.into()), skip: 0, limit: 200, list_only: true, ..Default::default() };
             let commits = vcs::vcs_log(&host, &w, None, query).await?;
             let mut remotes: Vec<String> =
                 vcs::vcs_remotes(&host, &w, None).await.unwrap_or_default().into_iter().map(|r| r.name).collect();
@@ -1283,7 +1284,7 @@ impl Git {
                     &host,
                     &w,
                     None,
-                    LogQuery { range: Some(range), skip: 0, limit: 200, ..Default::default() },
+                    LogQuery { range: Some(range), skip: 0, limit: 200, list_only: true, ..Default::default() },
                 )
             };
             match log(format!("{remote}/{target}..HEAD")).await {
@@ -1402,7 +1403,8 @@ impl Git {
             };
             let Some(to) = tip.filter(|t| !t.is_empty()).or(info.head_commit) else { return Ok(None) };
             let range = format!("{from}..{to}");
-            let query = LogQuery { range: Some(range.clone()), skip: 0, limit: 0, ..Default::default() };
+            let query =
+                LogQuery { range: Some(range.clone()), skip: 0, limit: 0, list_only: true, ..Default::default() };
             let count = vcs::vcs_log(&host, &w, None, query).await.map_or(0, |l| l.len());
             Ok(Some((range, count)))
         });
@@ -1750,7 +1752,7 @@ impl Git {
 
     /// The message of HEAD in the repository at `repo` (the primary one for `None`), whatever the log filter says.
     pub fn last_message(&self, repo: Option<PathBuf>, cx: &App) -> Task<Option<String>> {
-        let query = LogQuery { limit: 1, range: Some("HEAD".into()), ..Default::default() };
+        let query = LogQuery { limit: 1, branch: Some("HEAD".into()), list_only: true, ..Default::default() };
         let task = self.backend.call(cx, move |host, w| async move { vcs::vcs_log(&host, &w, repo, query).await });
         cx.spawn(async move |_| task.await.ok()?.into_iter().next().map(|c| c.message))
     }

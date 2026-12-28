@@ -381,6 +381,11 @@ pub struct LogQuery {
     pub request: Option<ide_core::RequestId>,
     #[serde(default)]
     pub summary_only: bool,
+    /// For lists that draw no graph: leaves out the graph parents, the current-branch mark and
+    /// the containing branches, which take a walk of the whole history. Pages by `skip` and
+    /// `limit` only.
+    #[serde(default)]
+    pub list_only: bool,
     /// Inclusive refresh boundary. Clients join only verified linear prefixes.
     #[serde(default)]
     pub stop_at: Option<String>,
@@ -1296,7 +1301,8 @@ mod clone_tests {
             ["-c", "core.hooksPath=/none", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
         );
         assert_eq!(
-            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true)).unwrap(),
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true))
+                .unwrap(),
             [
                 "-c",
                 "core.hooksPath=/none",
@@ -1312,7 +1318,9 @@ mod clone_tests {
                 "/tmp/repo",
             ]
         );
-        assert!(clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err());
+        assert!(
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err()
+        );
         let injected = options(None, Some("--upload-pack=x"), false);
         assert!(clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &injected).is_err());
     }

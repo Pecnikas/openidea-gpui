@@ -300,7 +300,7 @@ impl Blame {
     pub fn annotate_previous(&mut self, commit: String, cx: &mut Context<Self>) {
         let id = commit.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            let query = LogQuery { branch: Some(id), limit: 1, ..Default::default() };
+            let query = LogQuery { branch: Some(id), limit: 1, list_only: true, ..Default::default() };
             Ok(vcs::vcs_log(&host, &w, None, query).await?.pop().and_then(|c| c.parents.first().cloned()))
         });
         cx.spawn(async move |this, cx| {
@@ -424,7 +424,13 @@ impl Blame {
         if !self.message.contains_key(&commit) {
             let id = commit.clone();
             let task = self.backend.call(cx, move |host, w| async move {
-                vcs::vcs_log(&host, &w, None, LogQuery { branch: Some(id), limit: 1, ..Default::default() }).await
+                vcs::vcs_log(
+                    &host,
+                    &w,
+                    None,
+                    LogQuery { branch: Some(id), limit: 1, list_only: true, ..Default::default() },
+                )
+                .await
             });
             cx.spawn(async move |this, cx| {
                 if let Some(c) = task.await.ok().and_then(|mut v| v.pop()) {
