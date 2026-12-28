@@ -44,7 +44,7 @@ use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{self, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -620,6 +620,12 @@ impl AgentPanel {
         };
         this.load_automations(cx);
         this
+    }
+
+    /// What is copied from the message box is in Paste from History too.
+    fn remember_copied(&self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).selected_value().to_string();
+        cx.default_global::<crate::actions::ClipHistory>().record(text, false);
     }
 
     pub fn composer(&self) -> &Entity<TextareaState> {
@@ -2505,6 +2511,15 @@ impl Render for AgentPanel {
             .on_action(cx.listener(|this, _: &RecallPrevious, window, cx| this.recall(true, window, cx)))
             .on_action(cx.listener(|this, _: &RecallNext, window, cx| this.recall(false, window, cx)))
             .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))
+            .capture_action(cx.listener(|this, _: &input::Copy, _, cx| this.remember_copied(cx)))
+            .capture_action(cx.listener(|this, _: &input::Cut, _, cx| this.remember_copied(cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::PasteFromHistory, window, cx| {
+                let composer = this.composer.downgrade();
+                let paste = move |text: String, window: &mut Window, cx: &mut App| {
+                    composer.update(cx, |c, cx| c.replace(text, window, cx)).ok();
+                };
+                crate::pastehistory::choose(paste, window, cx);
+            }))
             .flex()
             .flex_col()
             .gap_1()

@@ -99,6 +99,9 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-shift-right", crate::actions::MoveElementRight, ed),
         KeyBinding::new("ctrl-shift-u", ToggleCase, ed),
         KeyBinding::new("ctrl-shift-v", PasteFromHistory, ed),
+        // Ctrl+Shift+V is the terminal's own paste.
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         KeyBinding::new("ctrl-alt-shift-c", CopyReference, ed),
         KeyBinding::new("ctrl-alt-shift-j", SelectAllOccurrences, ed),
         KeyBinding::new("ctrl-alt-shift-t", RefactorThis, ed),
@@ -370,6 +373,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook")),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook > Input")),
         KeyBinding::new("cmd-shift-v", PasteFromHistory, ed),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         // editor.copyReference
         KeyBinding::new("cmd-alt-shift-c", CopyReference, ed),
         // code.addCaretNextOccurrence, selectAllOccurrences, addCaretsToLineEnds

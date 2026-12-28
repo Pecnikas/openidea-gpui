@@ -3577,6 +3577,7 @@
   "End on blank line moves caret to indent position": "End на пустой строке переводит курсор на позицию отступа",
   "Expand tag": "Развернуть тег",
   "Find Usages in File": "Найти использования в файле",
+  "The clipboard history is empty": "История буфера обмена пуста",
   "Last Edit Location": "Место последней правки",
   "Next Edit Location": "Следующее место правки",
   "Find Usages Settings": "Параметры поиска использований",
