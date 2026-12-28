@@ -157,6 +157,7 @@ pub mod cmd {
     pub const GO_PLAYGROUND: usize = 103;
     pub const NEW_BUNDLE: usize = 107;
     /// `NEW_TEMPLATE + template * KINDS + kind`: an entry of `newfile::TEMPLATES`.
+    pub const SEND_TO_AGENT: usize = 108;
     pub const NEW_TEMPLATE: usize = 1000;
     pub const KINDS: usize = 16;
     /// `EXTERNAL_TOOL + i`: the `i`-th tool of `exttools::grouped`.
@@ -326,6 +327,7 @@ pub enum TreeEvent {
     CompareDirectories(PathBuf, PathBuf),
     CompareFiles(Vec<PathBuf>),
     Terminal(PathBuf),
+    SendToAgent(Vec<PathBuf>),
     /// Open In › OpenIDEA: the folder opens as a project of its own.
     OpenProject(PathBuf),
     Run(Box<ide_run::RunConfig>),
@@ -3231,6 +3233,7 @@ impl Tree {
         });
         let mut rows = vec![
             MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() },
+            MenuRow::item(SEND_TO_AGENT, "Send to Agent").when(inside && !sel.is_empty()),
             MenuRow::Sep,
             MenuRow::item(CUT, "Cut").when(!sel.is_empty()),
             MenuRow::item(COPY, "Copy").when(!sel.is_empty()),
@@ -3671,6 +3674,7 @@ impl Tree {
                 }
             }
             PASTE => self.paste(window, cx),
+            SEND_TO_AGENT => cx.emit(TreeEvent::SendToAgent(paths)),
             P_ABS => cx.write_to_clipboard(joined(paths.iter().map(|p| p.display().to_string()).collect())),
             P_NAME => cx.write_to_clipboard(joined(
                 paths.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect(),

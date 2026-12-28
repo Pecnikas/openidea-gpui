@@ -1085,6 +1085,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::agent::review::KeepAllAgentChanges>("Tools", "agents.review.keepAll", "Keep All Agent Changes"),
         a::<crate::agent::review::UndoAgentFile>("Tools", "agents.review.undoFile", "Undo Agent Changes in File"),
         a::<crate::agent::review::UndoAllAgentChanges>("Tools", "agents.review.undoAll", "Undo All Agent Changes"),
+        a::<crate::agent::SendToAgent>("Tools", "agents.sendToAgent", "Send to Agent"),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
         a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Stop Query"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),

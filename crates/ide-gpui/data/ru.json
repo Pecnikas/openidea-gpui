@@ -560,6 +560,8 @@
   "duplicate key, the last value is used": "повторяющийся ключ, берётся последнее значение",
   "Duplicate Line or Selection": "Дублировать строку или выделение",
   "Review edits in the editor": "Проверять правки в редакторе",
+  "Send to Agent": "Отправить агенту",
+  "Show the Send to Agent button next to selected code": "Показывать кнопку «Отправить агенту» рядом с выделенным кодом",
   "Some agent changes aren't marked for review. The changes waiting for Keep or Undo already take up 64 MB. Keep or undo some to make room for the next turn. Show changes in the task lists every file.": "Некоторые правки агента не отмечены для просмотра. Правки, ожидающие решения, уже занимают 64 МБ. Оставьте или отмените часть из них, чтобы освободить место для следующего хода. Все файлы показывает команда «Показать изменения» в задаче.",
   "Some changes are new since they were shown; they still wait": "Некоторые правки изменились после показа; они по-прежнему ждут решения",
   "The encoding, BOM or line endings changed, or the earlier text can't be read in full": "изменились кодировка, BOM или окончания строк либо прежний текст нельзя прочитать полностью",

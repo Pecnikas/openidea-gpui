@@ -142,6 +142,8 @@ pub fn menu_rows(at_revision: bool, ignore_whitespace: bool) -> Vec<crate::ctxpo
 }
 
 pub struct Blame {
+    /// What the Send to Agent button takes after the text of its line.
+    pub(crate) room: Option<(usize, Pixels)>,
     path: PathBuf,
     doc: DocId,
     state: Entity<EditorState>,
@@ -193,6 +195,7 @@ impl Blame {
             }),
         ];
         let mut this = Self {
+            room: None,
             path,
             doc,
             state,
@@ -602,6 +605,7 @@ impl Render for Blame {
                 let label = div()
                     .id("inline-blame")
                     .px(px(12.))
+                    .when_some(self.room.filter(|(row, _)| *row == caret), |d, (_, room)| d.ml(room))
                     .h(crate::viewopts::code_line_height())
                     .flex()
                     .items_center()

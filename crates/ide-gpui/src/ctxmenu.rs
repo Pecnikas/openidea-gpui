@@ -42,7 +42,11 @@ impl Entry {
 
 pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     let item = |label: &'static str, action: Box<dyn Action>| Entry::Item(label.into(), action, false);
-    let mut v = vec![item("Show Context Actions", Box::new(ToggleCodeActions)), Entry::Sep];
+    let mut v = vec![
+        item("Show Context Actions", Box::new(ToggleCodeActions)),
+        item("Send to Agent", Box::new(crate::agent::SendToAgent)),
+        Entry::Sep,
+    ];
     if selection {
         v.push(Entry::Item("Cut".into(), Box::new(Cut), read_only));
         v.push(item("Copy", Box::new(Copy)));

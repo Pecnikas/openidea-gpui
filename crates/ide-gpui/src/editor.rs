@@ -226,6 +226,7 @@ pub struct DocView {
     /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
     pub(crate) reviews: Entity<crate::agent::review::Queue>,
     pub review: crate::agent::review::Review,
+    pub send: crate::agent::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
@@ -640,6 +641,7 @@ impl DocView {
         let mut decor = state.update(cx, Decor::new);
         Self::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::rainbow::Look::of(&settings);
+        let agent_button = settings.editor.appearance.agent_selection_button;
         let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
         let lens = Lens::default();
         let review = crate::agent::review::Review::default();
@@ -762,6 +764,7 @@ impl DocView {
             load_changes,
             reviews,
             review,
+            send: crate::agent::sendto::Button::new(agent_button),
             bundle,
             edits: 0,
             edits_at_save: 0,
@@ -3714,6 +3717,7 @@ impl DocView {
                 self.hints.refilter_inlays(&settings.editor, &provider, &state, cx);
             }
             self.decor.look = crate::rainbow::Look::of(&settings);
+            self.send.on = settings.editor.appearance.agent_selection_button;
             crate::rainbow::set_look(self.decor.look, cx);
             cx.notify();
         }
@@ -4411,6 +4415,9 @@ impl Render for DocView {
         crate::vim::tick(self, window, cx);
         lens::tick(self, cx);
         crate::agent::review::hunks::tick(self, window, cx);
+        crate::agent::sendto::tick(self, window, cx);
+        let send = crate::agent::sendto::room(self, cx);
+        self.blame.update(cx, |b, _| b.room = send);
         crate::find::tick(self, cx);
         let find_bar = crate::find::bar(self, cx);
         let crumbs = deco_ui::breadcrumbs(self, cx);
@@ -4784,6 +4791,7 @@ impl Render for DocView {
                                 )
                                 .child(lens::paint(self, cx))
                                 .child(crate::agent::review::draw(self, cx))
+                                .children(crate::agent::sendto::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -5650,6 +5658,10 @@ impl EditorArea {
             })
             .detach();
         }
+    }
+
+    pub fn root(&self) -> Option<&Path> {
+        self.root.as_deref()
     }
 
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {

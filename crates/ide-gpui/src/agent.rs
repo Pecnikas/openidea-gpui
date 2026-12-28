@@ -30,6 +30,7 @@ mod remember;
 pub mod replies;
 pub mod review;
 pub mod rows;
+pub mod sendto;
 pub mod skills;
 pub mod status;
 pub mod strip;
@@ -87,7 +88,8 @@ actions!(
         CycleEffort,
         FocusComposer,
         AgentSettings,
-        ExportConversation
+        ExportConversation,
+        SendToAgent
     ]
 );
 

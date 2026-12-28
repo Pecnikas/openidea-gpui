@@ -938,6 +938,7 @@ impl Workspace {
                     });
                 }
                 TreeEvent::OpenProject(dir) => this.open_project(dir.clone(), None, window, cx),
+                TreeEvent::SendToAgent(paths) => this.send_to_agent(Some(paths.clone()), window, cx),
                 TreeEvent::Terminal(dir) => {
                     this.show_tool(ToolId::Terminal, cx);
                     let dir = dir.clone();

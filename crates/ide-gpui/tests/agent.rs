@@ -10,8 +10,8 @@ mod common;
 mod rig;
 
 use gpui_kit::{
-    AppContext as _, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, WindowOptions, point,
-    px,
+    App, AppContext as _, Entity, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+    WindowOptions, point, px,
 };
 use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
 use ide_core::settings::AgentSkillMode;
@@ -3630,4 +3630,51 @@ fn a_background_commands_output_is_followed_until_it_is_closed(cx: &mut TestAppC
     click(a.cx(), "agent-background-output-bg1");
     rig::refresh(a.cx());
     assert!(!rig::shown(a.cx(), "agent-background"));
+}
+
+/// Send to Agent puts the selection, or the files of the Project view, in the message; nothing is sent.
+#[gpui_kit::test]
+fn the_selection_goes_to_the_message_as_a_reference(cx: &mut TestAppContext) {
+    use ide_workspace::SettingsScope::Global;
+    let mut a = agent_rig(cx, &[("src/a.txt", b"one\ntwo\nthree\n"), ("b.txt", b"b\n")], true);
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let button = |on: &str| {
+        let key = "editor.appearance.agentSelectionButton".to_owned();
+        ide_host::ops::project::settings_set(&backend.host, &backend.window, Global, key, on.into()).unwrap();
+    };
+    a.type_text("look at");
+    let (ws, file) = (a.rig.ws.clone(), a.rig.project().join("src/a.txt"));
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let mut view = None;
+    rig::until(a.cx(), "the editor", |cx| {
+        view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some()
+    });
+    let view = view.unwrap();
+    let select = |a: &mut AgentRig, range: std::ops::Range<usize>| {
+        view.update_in(a.cx(), |v, window, cx| {
+            v.state.update(cx, |s, cx| {
+                s.focus(window, cx);
+                s.set_selected_range(range, cx)
+            })
+        });
+        for _ in 0..3 {
+            a.cx().executor().advance_clock(std::time::Duration::from_millis(400));
+            rig::refresh(a.cx());
+        }
+    };
+    select(&mut a, 0..8);
+    assert!(!rig::shown(a.cx(), "agent-send-selection"), "off until it is turned on");
+    button("true");
+    let v = view.clone();
+    rig::until(a.cx(), "the setting", |cx| v.read_with(cx, |v, _| v.send.on));
+    select(&mut a, 0..0);
+    assert!(!rig::shown(a.cx(), "agent-send-selection"));
+    select(&mut a, 0..8);
+    click(a.cx(), "agent-send-selection");
+    assert_eq!(a.composer_text(), "look at @src/a.txt:1-2 ");
+    assert!(a.received("session/prompt").is_empty());
+    let project = a.rig.project();
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.send_to_agent(Some(vec![project.join("b.txt")]), window, cx)));
+    assert_eq!(a.composer_text(), "look at @src/a.txt:1-2 @b.txt ");
 }

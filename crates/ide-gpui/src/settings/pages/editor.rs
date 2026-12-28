@@ -147,6 +147,10 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         .hint("Tints the whitespace of each level while the rainbow guides are on."),
                     Opt::toggle("editor.appearance.colorPreviewBackground", "Show CSS color preview as background"),
                     Opt::toggle("editor.folding.showBottomArrows", "Show a folding arrow at the last line of a block"),
+                    Opt::toggle(
+                        "editor.appearance.agentSelectionButton",
+                        "Show the Send to Agent button next to selected code",
+                    ),
                 ],
             ))
             .section(Section::new(

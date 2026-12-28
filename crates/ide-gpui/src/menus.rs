@@ -284,6 +284,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.new_task(window, cx))
     });
+    on!(project.is_some() && ws.active_editor(cx).is_some(), crate::agent::SendToAgent, |this, window, cx| {
+        this.send_to_agent(None, window, cx)
+    });
     on!(project == Some(true), crate::agent::AgentSettings, |this, window, cx| {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
