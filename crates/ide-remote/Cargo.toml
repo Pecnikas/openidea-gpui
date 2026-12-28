@@ -19,6 +19,7 @@ tracing.workspace = true
 parking_lot.workspace = true
 globset.workspace = true
 ignore.workspace = true
+percent-encoding = "2"
 
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
