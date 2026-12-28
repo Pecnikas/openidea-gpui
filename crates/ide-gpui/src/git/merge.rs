@@ -469,6 +469,8 @@ impl ConflictsDialog {
             let out = Out { edits: vec![(range, insert.to_owned())], sels: vec![caret] };
             result.update(cx, |r, cx| crate::actions::apply(r, out, window, cx));
         }
+        // Undo works right after a button of the toolbar.
+        result.update(cx, |r, cx| r.focus(window, cx));
         cx.notify();
     }
 

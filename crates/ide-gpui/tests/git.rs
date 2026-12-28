@@ -554,6 +554,7 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
     assert_eq!(conflicts.len(), 2, "{start}");
 
     // F7 walks them round, and the sides scroll along.
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let caret = |rig: &Rig| state.read_with(&rig.cx, |r, _| r.selected_range().start);
     rig.cx.simulate_keystrokes("f7");
     assert_eq!(caret(&rig), conflicts[0]);
@@ -573,15 +574,13 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
     assert!(simple.contains("\n1 two 3\n") && simple.matches("<<<<<<<").count() == 1, "{simple}");
     click(&mut rig, "merge-all-theirs");
     assert!(!text(&rig).contains("<<<<<<<") && text(&rig).contains("from side"));
-    rig.cx.update(|window, cx| state.update(cx, |r, cx| r.focus(window, cx)));
-    rig.cx.simulate_keystrokes("cmd-z");
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" });
     assert_eq!(text(&rig), simple, "Undo takes back one step");
     click(&mut rig, "merge-revert");
     assert_eq!(text(&rig), start);
-    rig.cx.simulate_keystrokes("cmd-z");
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" });
     assert_eq!(text(&rig), simple, "so does it the restored conflicts");
     click(&mut rig, "merge-all-both");
-    rig.cx.update(|window, cx| state.update(cx, |r, cx| r.focus(window, cx)));
     rig.cx.simulate_keystrokes("cmd-enter");
     wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
     let saved = std::fs::read_to_string(dir.join("a.txt")).unwrap();

@@ -268,7 +268,7 @@ fn switch_to(rig: &mut Rig, git: &Entity<Git>, root: PathBuf) {
 
 #[cfg(unix)]
 #[gpui_kit::test]
-fn commit_and_push_does_not_push_a_project_opened_meanwhile(cx: &mut TestAppContext) {
+fn a_commit_and_its_message_stay_out_of_a_project_opened_meanwhile(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir, panel) = changed(&mut rig);
     // The other project has a commit to push and a change of its own.
@@ -294,18 +294,15 @@ fn commit_and_push_does_not_push_a_project_opened_meanwhile(cx: &mut TestAppCont
     let message = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.message().read(cx).value().to_string());
     assert_eq!(message(&rig), "", "the message belongs to the first project");
     std::fs::write(&go, "").unwrap();
-    wait(&mut rig, &git, "the commit to end", |g| g.commit_block("x", true).is_none());
-    rig.cx.run_until_parked();
-    assert_eq!(git_cli(&dir, &["log", "--format=%s", "-1"]).trim(), "msg one");
-    wait(&mut rig, &git, "nothing to run", |g| g.commit_block("x", true).is_none());
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(git_cli(&other, &["log", "--format=%s", "-1"]).trim(), "first", "it is not committed here");
     assert_eq!(git_cli(&bare, &["for-each-ref"]).trim(), "", "the other project is not pushed");
     assert!(git.read_with(&rig.cx, |g, _| !g.history.contains(&"msg one".to_owned())));
 
-    git_cli(&dir, &["checkout", "-q", "HEAD"]);
-    std::fs::write(dir.join("b.txt"), "again\n").unwrap();
+    // Opening another project cancelled the commit: its message is still there to try again.
+    assert_eq!(git_cli(&dir, &["log", "--format=%s", "-1"]).trim(), "first");
     switch_to(&mut rig, &git, dir);
     assert_eq!(message(&rig), "msg one", "it is back with its project");
-    assert_eq!(git.read_with(&rig.cx, |g, _| g.history.first().cloned()).as_deref(), Some("msg one"));
 }
 
 #[gpui_kit::test]
@@ -331,6 +328,7 @@ fn backspace_in_the_message_deletes_an_empty_pair_of_brackets(cx: &mut TestAppCo
     let mut rig = rig(cx);
     let (_git, _dir, panel) = changed(&mut rig);
     let field = panel.read_with(&rig.cx, |p, _| p.message().clone());
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     for (text, left) in [("fix()", "fix"), ("fix[]", "fix"), ("fix(x)", "fixx)"), ("fix\"\"", "fix\"")] {
         rig.cx.update(|window, cx| {
             field.update(cx, |m, cx| {

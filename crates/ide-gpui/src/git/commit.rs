@@ -968,7 +968,7 @@ impl CommitPanel {
         cx.stop_propagation();
         self.message.update(cx, |m, cx| {
             m.set_selected_range(at.start - 1..at.end + 1, cx);
-            m.insert("", window, cx);
+            m.replace("", window, cx);
         });
     }
 
