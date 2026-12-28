@@ -236,6 +236,7 @@ pub struct DocView {
     /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
     step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
+    pub import_hint: crate::importhint::ImportHint,
     /// The conversion callback owns the transition from the Java tab to the Kotlin tab.
     pub(crate) converting_to_kotlin: bool,
     pub hier: Option<crate::pullup::Dialog>,
@@ -771,6 +772,7 @@ impl DocView {
             save_steps: None,
             step_at: 0,
             pasted: None,
+            import_hint: Default::default(),
             converting_to_kotlin: false,
             hier: None,
             cpp: Default::default(),
@@ -1137,6 +1139,7 @@ impl DocView {
         self.push_diags(cx);
         decor::stripe(self, cx);
         crate::importpaste::published(self, cx);
+        crate::importhint::schedule(self, cx);
     }
 
     /// Whether a problem the host reported at `line` still sits there: no edit since touched that line or changed the line count above it.
@@ -4358,6 +4361,8 @@ impl Render for DocView {
         if self.quick.stale(at) {
             self.quick.follow_caret(at, &cx.weak_entity(), cx);
         }
+        crate::importhint::tick(self, window, cx);
+        let import_hint = crate::importhint::render(self, window, cx);
         let quick_doc = self.quick.view(&self.state.clone(), cx);
         let macro_popup = crate::macroexp::view(self, cx);
         let token_panel = crate::tokeninfo::view(self, cx);
@@ -4616,6 +4621,11 @@ impl Render for DocView {
                     cx.stop_propagation();
                 }
             }))
+            .capture_action(cx.listener(|this, _: &ToggleCodeActions, w, cx| {
+                if this.focused(w, cx) && crate::importhint::accept(this, cx) {
+                    cx.stop_propagation();
+                }
+            }))
             .capture_action(cx.listener(|this, action: &gpui_kit::base::input::Escape, w, cx| {
                 if !this.focused(w, cx) {
                     return;
@@ -4766,6 +4776,7 @@ impl Render for DocView {
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
+                                .children(import_hint)
                                 .children(quick_doc)
                                 .children(macro_popup)
                                 .children(token_panel)

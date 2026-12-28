@@ -219,6 +219,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         "Insert imports on paste",
                         &[("ask", "Ask"), ("always", "All"), ("never", "None")],
                     ),
+                    Opt::toggle("editor.autoImport.showImportPopup", "Python: Show import popup"),
+                    Opt::select(
+                        "editor.autoImport.preferredImportStyle",
+                        "Python: Preferred import style",
+                        &[("from", "from <module> import <name>"), ("import", "import <module>.<name>")],
+                    ),
                 ],
             ))
             .section(Section::new(

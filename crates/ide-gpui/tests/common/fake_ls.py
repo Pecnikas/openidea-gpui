@@ -246,6 +246,13 @@ def handle(req):
         if bad:
             name = re.search(r"`(\w+)`", bad[0]["message"]).group(1)
             at0 = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+            if uri.endswith(".py"):
+                lines = ["import shop.%s" % name, "from shop import %s" % name]
+                if name != "UnresolvedTwice":
+                    lines = lines[1:]
+                reply(req, [{"title": line, "kind": "quickfix", "diagnostics": bad[:1],
+                             "edit": {"changes": {uri: [{"range": at0, "newText": line + "\n"}]}}} for line in lines])
+                return
             reply(req, [{"title": "Import `lib::%s`" % name, "kind": "quickfix", "diagnostics": bad[:1],
                          "edit": {"changes": {uri: [{"range": at0, "newText": "use lib::%s;\n" % name}]}}}])
             return

@@ -125,6 +125,7 @@ pub mod humps;
 pub mod icons;
 pub mod identcase;
 pub mod ignoredadd;
+pub mod importhint;
 pub mod importpaste;
 pub mod indent;
 pub mod inspect;
