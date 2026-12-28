@@ -1147,7 +1147,6 @@ pub async fn build_sync(
         {
             bridge.configure_maven(offline, bridge_profiles.clone());
         }
-        // groovy-language-server takes the libraries' classpath from its settings.
         if tool == BuildTool::Maven && model.maven.is_some() {
             // Sources a generator wrote since the language server last heard of them.
             let (lsp, root) = (project.lsp.clone(), project.root.clone());
