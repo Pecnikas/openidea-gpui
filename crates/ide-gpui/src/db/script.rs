@@ -45,7 +45,7 @@ impl DatabasePanel {
             let target = match node {
                 Node::Source(id) => (id, None),
                 Node::Schema(id, schema) => (id, Some(schema)),
-                Node::Table(id, ..) | Node::Column(id, ..) => (id, None),
+                Node::Table(id, ..) | Node::Column(id, ..) | Node::Partitions(id, ..) => (id, None),
             };
             if !out.contains(&target) {
                 out.push(target);

@@ -60,6 +60,10 @@ impl DatabasePanel {
                 let facts = facts(id, json!("schema"), &[("databaseSchema", json!(schema))]);
                 ("database.schema.context", facts, json!({"schemas": [arg]}))
             }
+            // The commands are for whole tables, not for a folder.
+            Node::Partitions(id, ..) => {
+                ("database.partitions.context", facts(id, json!("partitions"), &[]), json!({}))
+            }
             Node::Table(id, schema, table) => {
                 let tables = self.tables.get(&(id.clone(), schema.clone()));
                 let info = tables.and_then(|t| t.iter().find(|t| t.name == *table));
@@ -111,6 +115,7 @@ impl DatabasePanel {
                 self.load_tables(id.clone(), schema.clone(), cx);
             }
             Node::Table(..) => self.load_columns(node.clone(), cx),
+            Node::Partitions(id, schema, _) => self.load_tables(id.clone(), schema.clone(), cx),
             Node::Column(id, schema, table, _) => {
                 self.load_columns(Node::Table(id.clone(), schema.clone(), table.clone()), cx)
             }

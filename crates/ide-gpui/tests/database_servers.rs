@@ -312,5 +312,34 @@ fn postgresql(cx: &mut TestAppContext) {
     flows(&mut client, "select pg_sleep(60)");
     let left = "select count(*) from pg_stat_activity where state = 'active' and query like 'select pg_sleep(60)%'";
     assert_eq!(client.value(left), "0", "nothing keeps running in the server");
+    partitions(&mut client);
     client.run(&format!("drop schema {SCHEMA} cascade"));
+}
+
+/// The partitions of a table are in a folder under it, and revealing one opens the folders above it.
+fn partitions(client: &mut Client) {
+    client.run(&format!(
+        "create table {SCHEMA}.orders (id int, kind int) partition by range (id); \
+         create table {SCHEMA}.orders_a partition of {SCHEMA}.orders for values from (0) to (9) partition by list (kind); \
+         create table {SCHEMA}.orders_a1 partition of {SCHEMA}.orders_a for values in (1)"
+    ));
+    client.open("orders");
+    let table = |name: &str| Node::Table(client.id.clone(), SCHEMA.into(), name.into());
+    let (panel, inner) = (client.panel.clone(), table("orders_a1"));
+    let shown = |rig: &mut Rig, selector: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds(selector.to_owned().leak()).is_some()
+    };
+    let row = |name: &str| format!("db-node-server/{SCHEMA}/{name}");
+    assert!(shown(&mut client.rig, &row("orders")));
+    assert!(!shown(&mut client.rig, &row("orders_a")), "not next to its table");
+    panel.update(&mut client.rig.cx, |p, cx| p.reveal(inner.clone(), cx));
+    assert_eq!(panel.read_with(&client.rig.cx, |p, _| p.selected.clone()), Some(inner));
+    assert!(shown(&mut client.rig, &row("orders_a1")));
+    // The columns of the tables above are read on the way, so none stays half open.
+    client.rig.until("the columns", |cx| {
+        panel.read_with(cx, |p, _| ["orders", "orders_a"].iter().all(|t| p.columns(&client.id, SCHEMA, t).is_some()))
+    });
+    client.console.clone().read_with(&client.rig.cx, |c, _| assert_eq!(c.error, None));
 }

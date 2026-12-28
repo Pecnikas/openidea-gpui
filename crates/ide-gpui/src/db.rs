@@ -1006,13 +1006,19 @@ pub enum Node {
     Schema(String, String),
     Table(String, String, String),
     Column(String, String, String, String),
+    /// The folder with the partitions of a table.
+    Partitions(String, String, String),
 }
 
 impl Node {
     /// The data source the node belongs to.
     pub fn source(&self) -> &str {
         match self {
-            Node::Source(id) | Node::Schema(id, _) | Node::Table(id, ..) | Node::Column(id, ..) => id,
+            Node::Source(id)
+            | Node::Schema(id, _)
+            | Node::Table(id, ..)
+            | Node::Column(id, ..)
+            | Node::Partitions(id, ..) => id,
         }
     }
 
@@ -1021,7 +1027,7 @@ impl Node {
             Node::Source(_) => None,
             Node::Schema(id, _) => Some(Node::Source(id.clone())),
             Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
-            Node::Column(id, schema, table, _) => Some(Node::Table(id.clone(), schema.clone(), table.clone())),
+            Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => Some(Node::Table(id.clone(), schema.clone(), table.clone())),
         }
     }
 }
@@ -1319,7 +1325,7 @@ impl DatabasePanel {
                     cx.emit(DatabaseEvent::OpenTable(source, schema.clone(), table.clone(), column));
                 }
             }
-            Node::Schema(..) => self.toggle(node.clone(), cx),
+            Node::Schema(..) | Node::Partitions(..) => self.toggle(node.clone(), cx),
         }
     }
 

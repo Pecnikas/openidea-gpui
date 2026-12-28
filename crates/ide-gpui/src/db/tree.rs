@@ -487,17 +487,20 @@ impl DatabasePanel {
     /// Selects `node` in the tree, or its nearest ancestor that is listed; nothing is connected to for it.
     pub fn reveal(&mut self, node: Node, cx: &mut Context<Self>) {
         let mut path = vec![node];
-        while let Some(parent) = path.last().and_then(Node::parent) {
+        while let Some(parent) = path.last().and_then(|n| self.listed_under(n)) {
             path.push(parent);
         }
         for ancestor in &path[1..] {
             let listed = match ancestor {
                 Node::Source(id) => self.schemas.contains_key(id),
                 Node::Schema(id, schema) => self.tables.contains_key(&(id.clone(), schema.clone())),
-                _ => self.columns.contains_key(ancestor),
+                _ => true,
             };
             if listed {
                 self.expanded.insert(ancestor.clone());
+                if matches!(ancestor, Node::Table(..)) && !self.columns.contains_key(ancestor) {
+                    self.load_columns(ancestor.clone(), cx);
+                }
             }
         }
         let rows = self.rows();
@@ -545,38 +548,100 @@ impl DatabasePanel {
                 }
                 let key = (s.id.clone(), schema.clone());
                 let sizes = self.tree.sizes.get(&key).filter(|_| self.tree.show_sizes);
-                for t in self.tables.get(&key).into_iter().flatten() {
-                    let node = Node::Table(s.id.clone(), schema.clone(), t.name.clone());
-                    let open = self.expanded.contains(&node);
-                    rows.push(Row {
-                        depth: 2,
-                        label: t.name.clone(),
-                        detail: t.comment.clone(),
-                        size: sizes.and_then(|m| m.get(&t.name)).map(|t| size_text(t.total_bytes)),
-                        icon: if t.kind == DbTableKind::Table { "db-table" } else { "db-view" },
-                        expanded: Some(open),
-                        selector: format!("db-node-{}/{schema}/{}", s.name, t.name),
-                        node: node.clone(),
-                    });
-                    let Some(details) = self.columns.get(&node).filter(|_| open) else { continue };
-                    for c in &details.columns {
-                        let key = c.primary_key || menu::is_foreign(details, &c.name);
-                        rows.push(Row {
-                            depth: 3,
-                            label: c.name.clone(),
-                            detail: Some(column_detail(c)),
-                            size: None,
-                            icon: if key { "db-column-key" } else { "db-column" },
-                            expanded: None,
-                            selector: format!("db-node-{}/{schema}/{}/{}", s.name, t.name, c.name),
-                            node: Node::Column(s.id.clone(), schema.clone(), t.name.clone(), c.name.clone()),
-                        });
-                    }
+                let level = Shown { source: s, schema, sizes };
+                let tables = self.tables.get(&key).map_or(&[][..], Vec::as_slice);
+                for t in tables.iter().filter(|t| parent_of(schema, t, tables).is_none()) {
+                    self.table_rows(&level, t, tables, 2, &mut rows);
                 }
             }
         }
         rows
     }
+
+    /// A table with its columns, and its partitions in a folder of their own.
+    fn table_rows(&self, level: &Shown, t: &TableInfo, tables: &[TableInfo], depth: usize, rows: &mut Vec<Row>) {
+        let (s, schema) = (level.source, level.schema);
+        let at = || (s.id.clone(), schema.to_owned(), t.name.clone());
+        let (id, sc, name) = at();
+        let node = Node::Table(id, sc, name);
+        let open = self.expanded.contains(&node);
+        rows.push(Row {
+            depth,
+            label: t.name.clone(),
+            detail: t.comment.clone(),
+            size: level.sizes.and_then(|m| m.get(&t.name)).map(|t| size_text(t.total_bytes)),
+            icon: if t.kind == DbTableKind::Table { "db-table" } else { "db-view" },
+            expanded: Some(open),
+            selector: format!("db-node-{}/{schema}/{}", s.name, t.name),
+            node: node.clone(),
+        });
+        if !open {
+            return;
+        }
+        if let Some(details) = self.columns.get(&node) {
+            for c in &details.columns {
+                let key = c.primary_key || menu::is_foreign(details, &c.name);
+                let (id, sc, name) = at();
+                rows.push(Row {
+                    depth: depth + 1,
+                    label: c.name.clone(),
+                    detail: Some(column_detail(c)),
+                    size: None,
+                    icon: if key { "db-column-key" } else { "db-column" },
+                    expanded: None,
+                    selector: format!("db-node-{}/{schema}/{}/{}", s.name, t.name, c.name),
+                    node: Node::Column(id, sc, name, c.name.clone()),
+                });
+            }
+        }
+        let parts: Vec<_> = tables.iter().filter(|p| parent_of(schema, p, tables) == Some(t.name.as_str())).collect();
+        if parts.is_empty() {
+            return;
+        }
+        let (id, sc, name) = at();
+        let node = Node::Partitions(id, sc, name);
+        let open = self.expanded.contains(&node);
+        rows.push(Row {
+            depth: depth + 1,
+            label: locale::text("partitions").to_string(),
+            detail: Some(parts.len().to_string()),
+            size: None,
+            icon: "folder",
+            expanded: Some(open),
+            selector: format!("db-partitions-{}/{schema}/{}", s.name, t.name),
+            node,
+        });
+        if open {
+            for part in parts {
+                self.table_rows(level, part, tables, depth + 2, rows);
+            }
+        }
+    }
+
+    /// The node `node` is listed under: for a grouped partition the folder of its parent.
+    fn listed_under(&self, node: &Node) -> Option<Node> {
+        if let Node::Table(id, schema, name) = node
+            && let Some(tables) = self.tables.get(&(id.clone(), schema.clone()))
+            && let Some(parent) = tables.iter().find(|t| t.name == *name).and_then(|t| parent_of(schema, t, tables))
+        {
+            return Some(Node::Partitions(id.clone(), schema.clone(), parent.to_owned()));
+        }
+        node.parent()
+    }
+}
+
+/// What the rows of one schema share.
+struct Shown<'a> {
+    source: &'a DataSource,
+    schema: &'a str,
+    sizes: Option<&'a HashMap<String, TableSize>>,
+}
+
+/// The partitioned table of `tables` that `t` is a partition of; a partition of a table listed elsewhere has none.
+fn parent_of<'a>(schema: &str, t: &TableInfo, tables: &'a [TableInfo]) -> Option<&'a str> {
+    let name = t.parent.as_deref()?.strip_prefix(schema)?.strip_prefix('.')?;
+    let parent = tables.iter().find(|p| p.kind == DbTableKind::Table && p.name == name)?;
+    (parent.name != t.name).then_some(parent.name.as_str())
 }
 
 pub(super) fn source_icon(driver: DbDriver) -> &'static str {
@@ -762,6 +827,24 @@ impl Render for DatabasePanel {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn a_partition_is_grouped_only_under_a_listed_table() {
+        let table = |name: &str, parent: Option<&str>, kind| TableInfo {
+            name: name.into(),
+            kind,
+            comment: None,
+            parent: parent.map(Into::into),
+        };
+        let tables = [
+            table("orders", None, DbTableKind::Table),
+            table("orders_2024", Some("a.b.orders"), DbTableKind::Table),
+            table("away", Some("other.orders"), DbTableKind::Table),
+            table("hidden", Some("a.b.gone"), DbTableKind::Table),
+        ];
+        let parents: Vec<_> = tables.iter().map(|t| parent_of("a.b", t, &tables)).collect();
+        assert_eq!(parents, [None, Some("orders"), None, None]);
+    }
 
     #[test]
     fn sizes_and_defaults_read_short() {
