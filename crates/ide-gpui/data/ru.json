@@ -2295,6 +2295,7 @@
   "Image dimensions exceed the pixel comparison limit": "Изображение слишком велико для сравнения по пикселям",
   "Local History: Show History for Selection": "Локальная история выделенного фрагмента",
   "Pixel differences unavailable": "Сравнение по пикселям недоступно",
+  "Resolve Conflicts": "Разрешить конфликты",
   "Resolve Conflicts in Import Statements": "Разрешать конфликты в операторах импорта",
   "Resolve the conflicts to reformat the result.": "Чтобы переформатировать результат, разрешите конфликты.",
   "{at}/{count} files": "Файл {at} из {count}",

@@ -253,6 +253,8 @@ pub struct ConflictsDialog {
     plugin: Option<(String, crate::plugins::ui::RunCommand)>,
     /// The file a plugin marked resolved; the dialog comes back for the rest once the status says so.
     resolved: Option<PathBuf>,
+    /// What had the focus before the dialog; it gets it back.
+    restore: Option<FocusHandle>,
 }
 
 /// The language of the file, which the kit takes from its extension.
@@ -300,6 +302,7 @@ impl ConflictsDialog {
             notice: None,
             plugin: None,
             resolved: None,
+            restore: None,
         }
     }
 
@@ -342,11 +345,20 @@ impl ConflictsDialog {
     }
 
     pub fn show(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_file(None, window, cx);
+    }
+
+    /// Opens the dialog on `file`, or on the first one when it has no conflict.
+    pub fn show_file(&mut self, file: Option<&Path>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.open {
+            self.restore = window.focused(cx);
+        }
         self.open = true;
         self.error = None;
         window.focus(&self.focus, cx);
-        let first = Self::conflicted(self.git.read(cx)).into_iter().next().map(|f| f.0);
-        match first {
+        let files: Vec<PathBuf> = Self::conflicted(self.git.read(cx)).into_iter().map(|f| f.0).collect();
+        let at = files.iter().position(|f| Some(f.as_path()) == file).unwrap_or(0);
+        match files.into_iter().nth(at) {
             Some(path) => self.select(path, window, cx),
             None => cx.notify(),
         }
@@ -497,6 +509,7 @@ impl ConflictsDialog {
         let Some((_, run)) = self.plugin.take() else { return };
         let workspace = self.git.read(cx).workspace.clone();
         self.close(cx);
+        self.restore = None;
         cx.defer(move |cx| {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
         });
@@ -857,6 +870,12 @@ impl ConflictsDialog {
 impl Render for ConflictsDialog {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_rest(window, cx);
+        if !self.open
+            && let Some(before) = self.restore.take()
+            && window.focused(cx).is_none_or(|f| self.focus.contains(&f, window))
+        {
+            window.defer(cx, move |window, cx| window.focus(&before, cx));
+        }
         if !self.open || self.git.read(cx).repo != RepoState::Repo {
             return div().into_any_element();
         }

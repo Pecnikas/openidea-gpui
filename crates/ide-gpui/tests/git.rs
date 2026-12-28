@@ -621,6 +621,74 @@ fn a_file_that_holds_marker_lines_of_its_own_is_applied_without_a_question(cx: &
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), format!("{own}a\nb\nc\nfrom side\n"));
 }
 
+#[gpui_kit::test]
+fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppContext) {
+    use ide_gpui::workspace::ToolId;
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let base = git.read_with(&rig.cx, |g, _| g.branch_name().unwrap().to_owned());
+    let write = |text: &str| ["a.txt", "b.txt"].iter().for_each(|f| std::fs::write(dir.join(f), text).unwrap());
+    write("base\n");
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-qm", "base"]);
+    git_cli(&dir, &["checkout", "-q", "-b", "side"]);
+    write("side\n");
+    git_cli(&dir, &["commit", "-qam", "side"]);
+    git_cli(&dir, &["checkout", "-q", &base]);
+    write("main\n");
+    git_cli(&dir, &["commit", "-qam", "main"]);
+    git_conflict(&dir, &["merge", "side"]);
+    std::fs::write(dir.join("new.txt"), "x\n").unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflicts", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 2);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Commit, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
+    // Drawn again, as the rows move with the banner of the merge.
+    let at = |rig: &mut Rig, selector: &'static str| {
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center()
+    };
+    let shown = |rig: &Rig| {
+        let selected = dialog.read_with(&rig.cx, |d, _| d.selected().filter(|_| d.is_open()).cloned());
+        selected.map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+    };
+
+    let row = at(&mut rig, "commit-file-b.txt");
+    double_click(&mut rig, row);
+    assert_eq!(shown(&rig).as_deref(), Some("b.txt"), "a double click");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig), None);
+
+    // The keyboard is back in the list.
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig).as_deref(), Some("b.txt"), "Enter");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+
+    const RESOLVE: &str = "commit-menu-15";
+    for (target, first) in [("commit-file-b.txt", "b.txt"), ("commit-group-Changes", "a.txt")] {
+        let place = at(&mut rig, target);
+        rig.cx.simulate_mouse_down(place, MouseButton::Right, Modifiers::none());
+        rig.cx.simulate_mouse_up(place, MouseButton::Right, Modifiers::none());
+        let item = at(&mut rig, RESOLVE);
+        rig.cx.simulate_click(item, Modifiers::none());
+        rig.cx.run_until_parked();
+        assert_eq!(shown(&rig).as_deref(), Some(first), "the menu of {target}");
+        rig.cx.simulate_keystrokes("escape");
+    }
+    let place = at(&mut rig, "commit-file-new.txt");
+    rig.cx.simulate_mouse_down(place, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(place, MouseButton::Right, Modifiers::none());
+    at(&mut rig, "commit-menu-1");
+    assert!(rig.cx.debug_bounds(RESOLVE).is_none(), "nothing to resolve in another file");
+    assert!(panel.read_with(&rig.cx, |p, _| p.menu_open()));
+}
+
 fn click(rig: &mut Rig, selector: &'static str) {
     rig.cx.run_until_parked();
     let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();

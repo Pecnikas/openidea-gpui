@@ -266,6 +266,7 @@ mod cmd {
     pub const DELETE: usize = 12;
     pub const CREATE_PATCH: usize = 13;
     pub const ASSOCIATED_APP: usize = 14;
+    pub const RESOLVE: usize = 15;
     pub const MOVE: usize = 100;
     /// The entries of plugins start here.
     pub const PLUGIN: usize = 1_000_000;
@@ -1181,16 +1182,37 @@ impl CommitPanel {
         }
     }
 
-    /// Enter: the diff of a file, or fold a group.
+    /// Enter: the diff of a file or the merge editor when it has a conflict, or fold a group.
     pub fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(row) = self.selected.last().and_then(|k| self.rows.iter().find(|r| &r.key == k)).cloned() else {
             return;
         };
         match &row.item {
-            Item::File { path, .. } => self.open_diff(path.clone(), cx),
-            _ => self.fold(&row.key, !row.collapsed, cx),
+            Item::File { path, .. } => self.open_file(path.clone(), window, cx),
+            _ => {
+                self.fold(&row.key, !row.collapsed, cx);
+                window.focus(&self.focus, cx);
+            }
         }
+    }
+
+    /// The merge editor for a file with a conflict, the diff of any other.
+    fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
+        if self.first_conflict(std::slice::from_ref(&path), cx).is_some() {
+            self.resolve_conflicts(path, window, cx);
+        } else {
+            self.open_diff(path, cx);
+        }
+    }
+
+    fn first_conflict(&self, files: &[PathBuf], cx: &App) -> Option<PathBuf> {
+        let conflicted = super::ConflictsDialog::conflicted(self.git.read(cx));
+        conflicted.into_iter().map(|f| f.0).find(|f| files.contains(f))
+    }
+
+    fn resolve_conflicts(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |w, cx| w.conflicts().update(cx, |d, cx| d.show_file(Some(&path), window, cx))).ok();
     }
 
     /// Opens the diff of `path` as an editor tab.
@@ -1289,6 +1311,7 @@ impl CommitPanel {
             rows.push(MenuRow::item(cmd::UNSTAGE, "Unstage").when(can_unstage));
             rows.push(MenuRow::item(cmd::ROLLBACK, "Rollback\u{2026}").when(can_roll));
         };
+        let conflict = self.first_conflict(&menu.files, cx).is_some();
         if menu.list.is_some() {
             let active = menu.list.as_deref() == Some(git.lists.active.as_str());
             let mut rows = vec![
@@ -1298,14 +1321,22 @@ impl CommitPanel {
                 MenuRow::item(cmd::DELETE_LIST, "Delete Changelist").when(!active),
             ];
             common(&mut rows);
+            if conflict {
+                rows.insert(0, MenuRow::item(cmd::RESOLVE, "Resolve Conflicts\u{2026}"));
+                rows.insert(1, MenuRow::Sep);
+            }
             return rows;
         }
-        let mut rows = vec![
+        let mut rows = Vec::new();
+        if conflict {
+            rows.push(MenuRow::item(cmd::RESOLVE, "Resolve Conflicts\u{2026}"));
+        }
+        rows.extend([
             MenuRow::item(cmd::SHOW_DIFF, "Show Diff").when(menu.files.len() == 1),
             MenuRow::item(cmd::JUMP, "Jump to Source").when(menu.files.len() == 1),
             MenuRow::item(cmd::ASSOCIATED_APP, "Open in Associated Application")
                 .when(!self.selected_files(menu.staging).is_empty()),
-        ];
+        ]);
         common(&mut rows);
         rows.push(MenuRow::item(cmd::CREATE_PATCH, "Create Patch\u{2026}").when(!status.is_empty()));
         let on_disk = !menu.files.is_empty() && menu.files.iter().all(|f| git.backend.exists(f));
@@ -1370,6 +1401,11 @@ impl CommitPanel {
         let rels: Vec<String> = status.iter().map(|c| c.rel_path.clone()).collect();
         match command {
             cmd::SHOW_DIFF => menu.files.first().cloned().into_iter().for_each(|p| self.open_diff(p, cx)),
+            cmd::RESOLVE => {
+                if let Some(path) = self.first_conflict(&menu.files, cx) {
+                    self.resolve_conflicts(path, window, cx);
+                }
+            }
             cmd::JUMP => {
                 if let Some(path) = menu.files.first().cloned() {
                     self.workspace.update(cx, |w, cx| w.open_file(path, None, window, cx)).ok();
@@ -1660,7 +1696,7 @@ impl CommitPanel {
                 this.select(&click_key, event.modifiers().platform, cx);
                 if event.click_count() >= 2 {
                     if let Some(path) = path.clone() {
-                        this.open_diff(path, cx);
+                        this.open_file(path, window, cx);
                     }
                 } else if !is_file {
                     this.fold(&click_key, !collapsed, cx);

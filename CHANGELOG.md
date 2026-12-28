@@ -62,6 +62,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merging a pull request starts from the message GitHub proposes.
 - The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch and convert the working copy to a newer format.
 - Merge editor: Apply asks before it saves a result that still has lines like conflict markers, such as an indented marker or a conflict that lost one. Marker lines the versions of the file hold themselves are not taken for a conflict.
+- Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
 
 ### Run, debug and test
 
