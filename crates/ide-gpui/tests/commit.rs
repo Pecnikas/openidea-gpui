@@ -10,8 +10,21 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
     let git = git.clone();
-    rig.until(what, |cx| git.read_with(cx, |g, _| g.busy.is_none() && done(g)));
+    rig.until(what, |cx| {
+        git.read_with(cx, |g, _| {
+            let ready = g.busy.is_none() && done(g);
+            let sync = g.info.as_ref().map(|i| (i.ahead, i.behind));
+            let late = !ready && std::time::Instant::now() > end;
+            assert!(
+                !late,
+                "timed out waiting for {what}: busy {:?}, ahead and behind {sync:?}, {:?}",
+                g.busy, g.output
+            );
+            ready
+        })
+    });
 }
 
 /// A trusted project that is a repository with `a.txt` and `b.txt` committed.
@@ -443,6 +456,7 @@ fn the_push_dialog_lists_the_commits_and_pushes_only_on_its_button(cx: &mut Test
     rig.until("the plan again", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
     let at = bounds(&mut rig, "push-dialog-run").center();
     rig.cx.simulate_click(at, Modifiers::none());
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.mode()), None, "Push closes the dialog");
     wait(&mut rig, &git, "the push", |g| g.info.as_ref().is_some_and(|i| i.ahead == 0));
     assert_eq!(git_cli(&bare, &["log", "--format=%s", "-1", "--all"]).trim(), "third");
     assert!(notice(&rig).is_some_and(|n| n.starts_with("Pushed 2 commits to ")), "{:?}", notice(&rig));
