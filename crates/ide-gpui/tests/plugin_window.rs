@@ -1911,6 +1911,10 @@ fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext)
 
     // The same revision again is the same tab, what is being written in it included.
     write(&mut rig, &tab, Some(0), "Not sent");
+    // Another tab in front shows when the plugin has answered: a later answer would open the tab closed below again.
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).front_view().is_none()));
     assert_eq!(open(&mut rig, 1), tab);
     assert!(tab.read_with(&rig.cx, |t, cx| t.has_unsent_comment(cx)));
 
