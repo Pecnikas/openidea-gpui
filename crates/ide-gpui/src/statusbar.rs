@@ -743,7 +743,7 @@ impl StatusBar {
         let (backend, python) = (self.backend.clone(), self.python.clone());
         let dialog = cx.new(|cx| VenvDialog::new(backend, root, python, window, cx));
         cx.subscribe_in(&dialog, window, |this, _, event: &VenvEvent, window, cx| match event {
-            VenvEvent::Created(_) => {
+            VenvEvent::Started => {
                 this.venv = None;
                 window.close_dialog(cx);
             }
@@ -751,13 +751,11 @@ impl StatusBar {
         .detach();
         self.venv = Some(dialog.clone());
         let bar = cx.entity().downgrade();
-        window.open_dialog(cx, move |d, _, cx| {
-            let (create, cancel, close) = (dialog.clone(), dialog.clone(), bar.clone());
-            let busy = dialog.read(cx).busy();
+        window.open_dialog(cx, move |d, _, _| {
+            let (create, close) = (dialog.clone(), bar.clone());
             d.title("Create Virtual Environment")
                 .child(dialog.clone())
                 .on_close(move |_, _, cx| {
-                    cancel.update(cx, |d, cx| d.cancel(cx));
                     close.update(cx, |b, _| b.venv = None).ok();
                 })
                 .footer(
@@ -770,7 +768,7 @@ impl StatusBar {
                         .child(
                             Button::new("venv-create")
                                 .primary()
-                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .label("Create")
                                 .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
                         ),
                 )

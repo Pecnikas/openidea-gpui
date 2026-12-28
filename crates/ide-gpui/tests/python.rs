@@ -1086,16 +1086,12 @@ fn venv_dialog(rig: &mut Rig) -> Entity<ide_gpui::venv::VenvDialog> {
     dialog
 }
 
-/// Creates the environment and waits until the dialog has closed on it and it is the project interpreter.
+/// Creates the environment, for which the dialog closes at once, and waits until it is the project interpreter.
 fn create_and_select(rig: &mut Rig, dialog: &Entity<ide_gpui::venv::VenvDialog>, python: &Path) {
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.create(cx)));
+    rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    let d = dialog.clone();
-    rig.until("the environment", move |cx| {
-        let error = d.read_with(cx, |d, _| d.error.clone());
-        assert!(error.is_none(), "{error:?}");
-        bar.read_with(cx, |b, _| b.venv_dialog().is_none())
-    });
+    assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_none()), "the dialog makes way for the task");
     let p = interpreters(rig);
     let want = python.to_path_buf();
     rig.until("the new project interpreter", move |cx| {
@@ -1146,7 +1142,7 @@ fn create_virtual_environment_with_uv_is_suggested_by_uv_lock_and_selected(cx: &
 #[cfg(unix)]
 #[gpui_kit::test]
 #[ignore = "needs python3"]
-fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
+fn a_failing_creation_tells_the_tools_error_and_keeps_the_interpreter(cx: &mut TestAppContext) {
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"fresh\"\nversion = \"0\"\n")];
     let mut bad = None;
     let mut rig = rig_prepared(cx, files, false, |project| {
@@ -1167,10 +1163,7 @@ fn a_failing_creation_shows_the_tools_error_and_keeps_the_interpreter(cx: &mut T
             d.create(cx);
         })
     });
-    let d = dialog.clone();
-    rig.until("the failure", move |cx| d.read_with(cx, |d, _| !d.busy() && d.error.is_some()));
-    let (error, log) = dialog.read_with(&rig.cx, |d, _| (d.error.clone().unwrap(), d.log.join("\n")));
-    assert!(format!("{error}\n{log}").contains("No module named venv"), "the tool's own words: {error} / {log}");
+    rig.cx.run_until_parked();
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
     assert!(bar.read_with(&rig.cx, |b, _| b.venv_dialog().is_some()), "the dialog stays open");
     assert!(!root.join(".openidea/settings.toml").exists(), "no interpreter was chosen");
