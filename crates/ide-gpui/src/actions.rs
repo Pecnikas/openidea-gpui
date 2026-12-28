@@ -16,7 +16,9 @@ use gpui_kit::base::input::{
 };
 use gpui_kit::component::input::{Copy, Cut, EditorState, IndentInline, Paste};
 use gpui_kit::*;
+use regex::Regex;
 use std::ops::Range;
+use std::sync::LazyLock;
 
 actions!(
     edit,
@@ -58,6 +60,7 @@ actions!(
         Unwrap,
         NextEditPoint,
         PreviousEditPoint,
+        UpdateTag,
         FillParagraph,
         MoveElementLeft,
         MoveElementRight,
@@ -504,13 +507,86 @@ pub fn toggle_line_comment(t: &str, sels: &[Sel], token: &str) -> Option<Out> {
     Some(Out { edits, sels: out })
 }
 
+/// Opens a comment again after a `*/` in it. The second slash tells it from a comment of the user's.
+const REOPEN: &str = "/*/";
+
+/// Languages whose `/* */` ends at the first `*/`. In Rust, Kotlin, Swift, Scala and Dart comments nest.
+fn has_flat_comments(language: &str) -> bool {
+    !matches!(language, "rust" | "kotlin" | "swift" | "scala" | "dart")
+}
+
+fn is_slash_pair(open: &str) -> bool {
+    matches!(open, "/*" | "{/*")
+}
+
+fn is_markup_pair(open: &str) -> bool {
+    open == "<!--"
+}
+
+/// The length of the reopening at the start of `text`, also after the space gofmt adds between two comments.
+fn reopened(text: &str) -> Option<usize> {
+    let rest = text.trim_start_matches([' ', '\t']);
+    rest.starts_with(REOPEN).then(|| text.len() - rest.len() + REOPEN.len())
+}
+
+/// `body` as it goes into a comment of `open` so that all of it is commented out. A `*/` inside, of a comment or in a
+/// string, would end the comment, so a new one opens right after it. Markup comments can't do that in XML: their
+/// tokens are escaped, as in IDEA.
+fn nest_comments(body: &str, open: &str, flat: bool) -> String {
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("<!--|-->|&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+    if is_markup_pair(open) {
+        let escape = |m: &regex::Captures| match &m[0] {
+            "<!--" => "&lt;!&ndash;".to_owned(),
+            "-->" => "&ndash;&gt;".to_owned(),
+            token => format!("&amp;{}", &token[1..]),
+        };
+        return TOKEN.replace_all(body, escape).into_owned();
+    }
+    if is_slash_pair(open) && flat { body.replace("*/", &format!("*/{REOPEN}")) } else { body.to_owned() }
+}
+
+/// Takes `nest_comments` back; `None` when `body`, the text between two tokens, is not one comment.
+fn unnest_comments(body: &str, open: &str, flat: bool) -> Option<String> {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new("&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+    if is_markup_pair(open) {
+        let unescape = |m: &regex::Captures| match &m[0] {
+            "&lt;!&ndash;" => "<!--".to_owned(),
+            "&ndash;&gt;" => "-->".to_owned(),
+            token => format!("&{}", &token[5..]),
+        };
+        return (!body.contains("-->")).then(|| TOKEN.replace_all(body, unescape).into_owned());
+    }
+    if !is_slash_pair(open) {
+        return Some(body.to_owned());
+    }
+    let (mut out, mut rest) = (String::new(), body);
+    if flat {
+        while let Some(close) = rest.find("*/") {
+            out.push_str(&rest[..close + 2]);
+            rest = &rest[close + 2..];
+            rest = &rest[reopened(rest)?..];
+        }
+        return Some(out + rest);
+    }
+    let mut depth = 0;
+    while let Some(at) = rest.find("*/").into_iter().chain(rest.find("/*")).min() {
+        depth += if rest[at..].starts_with("/*") { 1 } else { -1 };
+        if depth < 0 {
+            return None;
+        }
+        rest = &rest[at + 2..];
+    }
+    Some(body.to_owned())
+}
+
 /// cmd-alt-/: wraps the selection in the block comment pair, or unwraps it when it is wrapped.
-pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str) -> Option<Out> {
-    toggle_block_comments(t, sels.iter().map(|&s| (s, (open, close))).collect())
+pub fn toggle_block_comment(t: &str, sels: &[Sel], open: &str, close: &str, flat: bool) -> Option<Out> {
+    toggle_block_comments(t, sels.iter().map(|&s| (s, (open, close))).collect(), flat)
 }
 
 /// [`toggle_block_comment`] where each selection has a pair of its own.
-fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>) -> Option<Out> {
+fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>, flat: bool) -> Option<Out> {
     sels.sort_by_key(|(s, _)| (s.range().start, s.range().end));
     let mut edits = Vec::new();
     let mut out = Vec::new();
@@ -533,19 +609,26 @@ fn toggle_block_comments(t: &str, mut sels: Vec<(Sel, (&str, &str))>) -> Option<
             out.push(Sel::caret((r.start as isize + added) as usize + open.len() + 1));
             added += (open.len() + close.len() + 2) as isize;
         } else if inner.starts_with(open) && inner.ends_with(close) && inner.len() >= open.len() + close.len() {
-            let body = inner[open.len()..inner.len() - close.len()]
-                .strip_prefix(' ')
-                .unwrap_or(&inner[open.len()..inner.len() - close.len()]);
+            let commented = &inner[open.len()..inner.len() - close.len()];
+            let body = commented.strip_prefix(' ').unwrap_or(commented);
             let body = body.strip_suffix(' ').unwrap_or(body);
             let start = (r.start as isize + added) as usize;
-            edits.push((r.clone(), body.to_owned()));
+            // Two comments side by side: without their outer tokens the code between them would be commented out.
+            let Some(body) = unnest_comments(body, open, flat) else {
+                out.push(Sel { anchor: start, head: start + inner.len() });
+                continue;
+            };
+            // The end token goes, and with it the need to open the comment around this one again.
+            let more = if is_slash_pair(open) && flat { reopened(&t[r.end..]).unwrap_or(0) } else { 0 };
             out.push(Sel { anchor: start, head: start + body.len() });
-            added += body.len() as isize - r.len() as isize;
+            added += body.len() as isize - (r.len() + more) as isize;
+            edits.push((r.start..r.end + more, body));
         } else {
             let start = (r.start as isize + added) as usize + o.len();
-            edits.push((r.clone(), format!("{o}{inner}{c}")));
-            out.push(Sel { anchor: start, head: start + inner.len() });
-            added += (o.len() + c.len()) as isize;
+            let body = nest_comments(inner, open, flat);
+            out.push(Sel { anchor: start, head: start + body.len() });
+            added += (o.len() + body.len() + c.len()) as isize - r.len() as isize;
+            edits.push((r, format!("{o}{body}{c}")));
         }
     }
     (!edits.is_empty()).then_some(Out { edits, sels: out })
@@ -578,7 +661,7 @@ fn blank_prefix(s: &str) -> usize {
 }
 
 /// ctrl-shift-J: joins every line a selection spans (a caret: the next line) with the next one; the leading blanks of the
-/// next line go and one space stays, except beside an opening bracket or before a closing one, `.`, `,`, `;`.
+/// next line go and one space stays, except where `join::tight` wants none.
 pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
     let mut joiner = join::Joiner::new(language, t);
     let mut eols = std::collections::BTreeSet::new();
@@ -594,7 +677,12 @@ pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
         }
     }
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    // The code above a run of blank lines that no space follows yet, and where the last joined line ended.
+    let (mut above, mut last) = ("", None);
     for eol in eols {
+        if last.replace(eol).is_none_or(|last| last + 1 != line_start(t, eol)) {
+            above = "";
+        }
         if let Some(seam) = joiner.string_seam(eol) {
             edits.push((seam, String::new()));
             continue;
@@ -604,15 +692,21 @@ pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
         let next = &t[eol + 1..line_end(t, eol + 1)];
         let lead = blank_prefix(next);
         let rest = &next[lead..];
-        let tight = kept.is_empty()
-            || rest.is_empty()
-            || kept.ends_with(['(', '[', '{'])
-            || rest.starts_with([')', ']', '}', '.', ',', ';']);
+        if !kept.is_empty() {
+            above = kept;
+        }
         let (start, separator) = match joiner.continuation(eol) {
-            Some((end, separator)) => (end, separator),
+            Some((end, separator)) => {
+                // The backslash is no code to look at.
+                above = t[line_start(t, eol)..end].trim_end();
+                (end, separator)
+            }
             None => (eol - (cur.len() - kept.len()), None),
         };
-        let separator = separator.unwrap_or(if tight { "" } else { " " });
+        let separator = separator.unwrap_or_else(|| if join::tight(language, above, rest) { "" } else { " " });
+        if !separator.is_empty() {
+            above = "";
+        }
         if edits.last().is_some_and(|(r, _)| r.end > start) {
             continue;
         }
@@ -801,6 +895,34 @@ pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::indent::In
     Some(Out { edits: vec![(r, block)], sels: vec![Sel::caret(caret)] })
 }
 
+/// [`reindent_paste`] where indentation alone ends a block: the text keeps the column it is pasted at, except below a
+/// line that opens a block, whose body it becomes.
+fn paste_at_column(t: &str, sel: &Sel, text: &str, indent: &crate::indent::Indent) -> Option<Out> {
+    static OPENS_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*(?:#.*)?$").unwrap());
+    let text = text.replace("\r\n", "\n");
+    let r = sel.range();
+    if !text.contains('\n') || text.trim().is_empty() {
+        return None;
+    }
+    let line = line_start(t, r.start);
+    let before = &t[line..r.start];
+    let (tabs, tab) = (!indent.insert_spaces, indent.tab_size);
+    let mut target = columns(if before.trim().is_empty() { before } else { &t[line..] }, tab);
+    let mut prefix = String::new();
+    let above = t[..line].lines().rev().find(|l| !l.trim().is_empty()).filter(|_| before.trim().is_empty());
+    if let Some(above) = above.filter(|l| OPENS_BLOCK.is_match(l)) {
+        let body = columns(above, tab) + indent.width();
+        if body > target {
+            (prefix, target) = (pad(body, tabs, tab), body);
+        }
+    }
+    let block = indent_pasted(&text, target, tabs, tab, indent.width());
+    let from = if prefix.is_empty() { r.start } else { line };
+    let block = if prefix.is_empty() { block } else { prefix + block.trim_start_matches([' ', '\t']) };
+    let caret = from + block.len();
+    Some(Out { edits: vec![(from..r.end, block)], sels: vec![Sel::caret(caret)] })
+}
+
 pub const MAX_CLIPS: usize = 30;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -918,8 +1040,14 @@ fn paste_text(
     let smart = if force { None } else { crate::smartkeys::paste(view, &doc, &sels, text) };
     let whole = crate::smartkeys::whole_block(&view.language, &doc, &sels, text, view.indent.width());
     let block = whole.as_deref().filter(|_| reformat && !linewise).unwrap_or(text);
+    let at_column = || match sels.as_slice() {
+        [one] if reformat && !linewise && matches!(view.language.as_str(), "python" | "gdscript") => {
+            paste_at_column(&doc, one, text, &view.indent)
+        }
+        _ => None,
+    };
     let planned = || plan_paste(&doc, &sels, block, linewise, &mode, reformat, &view.indent, force);
-    let Some(out) = list.or(literal).or(smart).or_else(planned) else { return false };
+    let Some(out) = list.or(literal).or(smart).or_else(at_column).or_else(planned) else { return false };
     let ranges = crate::importpaste::inserted(&out.edits);
     state.update(cx, |s, cx| apply(s, out, w, cx));
     crate::j2k::pasted(view, &ranges, w, cx);
@@ -1321,13 +1449,13 @@ fn comment(text: &str, sels: &[Sel], language: &str, block: bool) -> Option<Out>
         if children.contains(&true) || block {
             let pairs =
                 ranges.into_iter().zip(children).map(|(s, child)| (s, if child { CHILD } else { ("/*", "*/") }));
-            return toggle_block_comments(text, pairs.collect());
+            return toggle_block_comments(text, pairs.collect(), true);
         }
     }
     let language = if in_cfml_script(text, sels, language) { "cfscript" } else { language };
     match comment_tokens(language) {
         (Some(line), _) if !block => toggle_line_comment(text, sels, line),
-        (_, Some((open, close))) => toggle_block_comment(text, sels, open, close),
+        (_, Some((open, close))) => toggle_block_comment(text, sels, open, close, has_flat_comments(language)),
         (Some(line), None) => toggle_line_comment(text, sels, line),
         _ => None,
     }
@@ -1800,6 +1928,7 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
     .on_action(cx.listener(|this, _: &MoveLineDown, w, cx| edit(this, w, cx, |t, s, _| move_lines(t, s, false))))
     .on_action(cx.listener(|this, _: &NextEditPoint, _, cx| edit_point(this, true, cx)))
     .on_action(cx.listener(|this, _: &PreviousEditPoint, _, cx| edit_point(this, false, cx)))
+    .on_action(cx.listener(|this, _: &UpdateTag, w, cx| this.update_tag(w, cx)))
     .on_action(cx.listener(|this, _: &Unwrap, w, cx| crate::unwrap::run(this, w, cx)))
     .on_action(cx.listener(|this, _: &FillParagraph, w, cx| {
         let (width, tab) = (this.margin_column as usize, this.tab_size);
@@ -1930,7 +2059,9 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         if m.control || m.alt || m.platform || this.read_only {
             return;
         }
-        if ch == Some('}') && crate::goblocks::brace(this, w, cx) {
+        if ch == Some('}') && crate::goblocks::brace(this, w, cx)
+            || ch.is_some_and(|c| crate::blocktags::key(this, c, w, cx))
+        {
             cx.stop_propagation();
             return;
         }
@@ -2244,12 +2375,54 @@ mod tests {
     #[test]
     fn block_comment_wraps_and_unwraps() {
         let t = "x = a + b";
-        let o = toggle_block_comment(t, &[Sel { anchor: 4, head: 9 }], "/*", "*/").unwrap();
+        let o = toggle_block_comment(t, &[Sel { anchor: 4, head: 9 }], "/*", "*/", true).unwrap();
         assert_eq!(run(t, &o), "x = /* a + b */");
         assert_eq!(o.sels, vec![Sel { anchor: 7, head: 12 }]);
         let t2 = run(t, &o);
-        let o = toggle_block_comment(&t2, &[Sel { anchor: 4, head: t2.len() }], "/*", "*/").unwrap();
+        let o = toggle_block_comment(&t2, &[Sel { anchor: 4, head: t2.len() }], "/*", "*/", true).unwrap();
         assert_eq!(run(&t2, &o), t);
+    }
+
+    #[test]
+    fn a_block_comment_takes_in_the_comments_of_its_text() {
+        // `¦` on both ends of the selection, or once for a caret.
+        let toggle = |language: &str, text: &str, block: bool| {
+            let at: Vec<usize> = text.match_indices('¦').enumerate().map(|(n, (i, m))| i - n * m.len()).collect();
+            let plain = text.replace('¦', "");
+            let out = comment(&plain, &[Sel { anchor: at[0], head: *at.last().unwrap() }], language, block);
+            out.map_or((plain.clone(), Vec::new()), |o| (run(&plain, &o), o.sels))
+        };
+        for (language, block, text, expected) in [
+            ("css", false, "a {\n  ¦color: red; /* x */\n}", "a {\n  /* color: red; /* x *//*/ */\n}"),
+            ("html", false, "  ¦<p>a</p> <!-- x -->", "  <!-- <p>a</p> &lt;!&ndash; x &ndash;&gt; -->"),
+            ("java", true, "int a = ¦1 /* x */ + 2¦;", "int a = /* 1 /* x *//*/ + 2 */;"),
+            ("java", true, "f(¦a /* x *//* y */ + c¦);", "f(/* a /* x *//*//* y *//*/ + c */);"),
+            ("java", true, "¦f(\"**/a\")¦", "/* f(\"**//*/a\") */"),
+            ("rust", true, "f(¦a /* x */ + b¦);", "f(/* a /* x */ + b */);"),
+            (
+                "typescriptreact",
+                true,
+                "const a = <p>¦<b/>{/* x */}<i/>¦</p>;",
+                "const a = <p>{/* <b/>{/* x *//*/}<i/> */}</p>;",
+            ),
+            ("html", true, "¦<a>Next &ndash;&gt;</a>¦", "<!-- <a>Next &amp;ndash;&gt;</a> -->"),
+            ("html", true, "¦<i/><!--[if !IE]><!-->¦", "<!-- <i/>&lt;!&ndash;[if !IE]>&lt;!&ndash;> -->"),
+        ] {
+            let (commented, sels) = toggle(language, text, block);
+            assert_eq!(commented, expected, "{language}: {text}");
+            let undone = comment(&commented, &sels, language, true).unwrap();
+            assert_eq!(run(&commented, &undone), text.replace('¦', ""), "{language}: {text}");
+        }
+        for (language, text) in [
+            ("java", "/* a *//* b */"),
+            ("java", "/* a */ live(); /* b */"),
+            ("kotlin", "/* a */ live() /* b */"),
+            ("html", "<!-- a &ndash;&gt; --> <b>live</b> <!-- y -->"),
+        ] {
+            assert_eq!(toggle(language, &format!("¦{text}¦"), true).0, text, "separate comments stay apart");
+        }
+        assert_eq!(toggle("java", "/* a /* ¦x¦ *//*/ + c */", true).0, "/* a x + c */");
+        assert_eq!(toggle("java", "¦/* a /* x */ /*/ + c */¦", true).0, "a /* x */ + c");
     }
 
     #[test]
@@ -2407,6 +2580,25 @@ mod tests {
         let t = "one two three";
         let sels = [Sel { anchor: 8, head: 13 }, Sel { anchor: 0, head: 3 }];
         assert_eq!(selected_text(t, &sels), "one\nthree");
+    }
+
+    #[test]
+    fn a_paste_in_python_keeps_its_column_but_below_a_colon() {
+        let indent = crate::indent::Indent { tab_size: 4, insert_spaces: true, indent_size: None };
+        let pasted = |marked: &str, text: &str| {
+            let at = marked.find('|').unwrap();
+            let t = marked.replace('|', "");
+            splice(&t, &paste_at_column(&t, &caret(at), text, &indent).unwrap().edits)
+        };
+        let block = "def b():\n    return 2";
+        assert_eq!(pasted("def a():\n    return 1\n\n|\n", block), format!("def a():\n    return 1\n\n{block}\n"));
+        assert_eq!(
+            pasted("class A:\n    x = 1\n    |\n", block),
+            "class A:\n    x = 1\n    def b():\n        return 2\n"
+        );
+        for empty in ["class A:  # why\n|", "class A:  # why\n  |"] {
+            assert_eq!(pasted(empty, block), "class A:  # why\n    def b():\n        return 2");
+        }
     }
 
     #[test]

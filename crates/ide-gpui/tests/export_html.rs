@@ -44,3 +44,42 @@ fn the_selection_is_exported_and_an_existing_file_asks_first(cx: &mut TestAppCon
     export(false);
     assert!(std::fs::read_to_string(&target).unwrap().contains("// one"));
 }
+
+#[gpui_kit::test]
+fn the_project_view_exports_a_page_per_file(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("src/a.rs", b"fn one() {}\n"),
+        ("src/in/b.txt", b"two\n"),
+        ("src/pic.png", b"\x89PNG\0\0"),
+        ("src/skip.log", b"no\n"),
+        ("src/.gitignore", b"*.log\n"),
+        ("c.txt", b"three\n"),
+    ];
+    let mut rig = common::rig_prepared(cx, files, false, |project| {
+        let out = std::process::Command::new("git").args(["init", "-q"]).current_dir(project).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    });
+    let root = rig.project();
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let picked = vec![root.join("src"), root.join("c.txt")];
+    let export = |rig: &mut common::Rig| {
+        let dialog = tree.update_in(&mut rig.cx, |t, window, cx| t.export_pages(picked.clone(), window, cx)).unwrap();
+        dialog.update_in(&mut rig.cx, |d, window, cx| d.export(window, cx));
+        dialog
+    };
+    drop(export(&mut rig));
+    let out = root.join("exportToHTML");
+    rig.until("the last page", |_| out.join("c.txt.html").exists());
+    let page = std::fs::read_to_string(out.join("src/a.rs.html")).unwrap();
+    assert!(page.contains("one") && page.contains("<span style=\"color: #"), "the text has its colours: {page}");
+    assert!(out.join("src/in/b.txt.html").exists());
+    assert!(!out.join("src/pic.png.html").exists() && !out.join("src/skip.log.html").exists());
+
+    std::fs::write(out.join("c.txt.html"), "kept").unwrap();
+    let again = export(&mut rig);
+    let d = again.clone();
+    rig.until("the question", move |cx| d.read_with(cx, |d, _| d.existing() == 4));
+    assert_eq!(std::fs::read_to_string(out.join("c.txt.html")).unwrap(), "kept");
+    again.update_in(&mut rig.cx, |d, window, cx| d.export(window, cx));
+    rig.until("the page again", |_| std::fs::read_to_string(out.join("c.txt.html")).unwrap().contains("three"));
+}

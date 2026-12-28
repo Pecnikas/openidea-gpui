@@ -1,6 +1,7 @@
 //! The kind of an expression, read from its text alone: what a postfix template limited to some kinds is offered for.
 
 use regex::Regex;
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
 /// The kinds a template can be limited to: the id in the settings file and its name.
@@ -42,6 +43,14 @@ regex!(
     BOOLEAN,
     r"(?:^|[^=!<>])(?:===|!==|==|!=|&&|\|\|)(?:[^=]|$)|(?:^|[^<>])(?:<=|>=)(?:[^=]|$)|\s(?:and|or|is|in|instanceof|not\s+in|is\s+not)\s|(?:^|[^=!])!i[sn]\s|\s[<>]\s"
 );
+// Not an operator: the `?` of `a?.b` and `a?[0]`.
+regex!(OPTIONAL_ACCESS, r"\?(\.\D|\[)");
+regex!(
+    LOOSE_WORD,
+    r"(?:^|[^\p{L}\p{N}_$.])(?:and|or|not|in|is|as|satisfies|instanceof|if|lambda)(?:[^\p{L}\p{N}_$]|$)"
+);
+regex!(TYPE_ARGUMENTS, r"([\p{L}\p{N}_$])<[^<>]*>");
+regex!(ANGLE, r"(?:^|[^<>-])[<>](?:[^<>-]|$)");
 regex!(CALLED, r#"[)\]}>\p{L}\p{N}_$!?.'"`]\s*$"#);
 regex!(ACCESS, r"(?:^|[^.])\.(?:[^.]|$)|::|->|\?\.");
 regex!(DECIMAL, r"\d\.\d");
@@ -137,8 +146,24 @@ fn is_function(text: &str, c_family: bool) -> bool {
         || if c_family { CPP_LAMBDA.is_match(text) && text.ends_with('}') } else { ARROW.is_match(text) || lambda }
 }
 
+/// `a ?? b`, `a == b` and `a as T` need parentheses next to a comparison; `a + b` and `new T()` don't.
+pub fn binds_looser_than_comparison(expression: &str) -> bool {
+    let mut surface = outline(&OPTIONAL_ACCESS.replace_all(expression, "$1")).surface;
+    if surface.contains(['?', '&', '|', '^', '=']) || LOOSE_WORD.is_match(&surface) {
+        return true;
+    }
+    // Type arguments: `new Map<String, List<T>>()`.
+    while let Cow::Owned(next) = TYPE_ARGUMENTS.replace_all(&surface, "$1") {
+        surface = next;
+    }
+    ANGLE.is_match(&surface)
+}
+
 /// The kind of `expression`, one of [`KINDS`], when its text tells.
 pub fn kind(expression: &str, language: &str) -> Option<&'static str> {
+    if language == "php" {
+        return crate::phppostfix::kind(expression);
+    }
     let mut s = expression.trim();
     let shape = loop {
         s = s.strip_prefix("await").filter(|r| r.starts_with(char::is_whitespace)).map_or(s, str::trim_start);
@@ -258,6 +283,50 @@ mod tests {
         }
         for expression in ["", "a + b", "\"a\" + \"b\"", "()"] {
             assert_eq!(kind(expression, "java"), None, "{expression}");
+        }
+    }
+
+    #[test]
+    fn expressions_that_bind_looser_than_a_comparison() {
+        for text in [
+            "a ?? b",
+            "a || b",
+            "ok?a:b",
+            "a?.b ?? c",
+            "a ?: b",
+            "a == b",
+            "a < b",
+            "a<b",
+            "a & mask",
+            "x as Foo",
+            "a or b",
+            "a if ok else b",
+            "not a",
+            "x instanceof Foo",
+        ] {
+            assert!(binds_looser_than_comparison(text), "{text}");
+        }
+        for text in [
+            "a",
+            "a?.b?.[0]",
+            "rows?[0]",
+            "f(a ?? b)[i || j]",
+            "f(\"a || b\")",
+            "\"a or b\"",
+            "a + b * 2",
+            "1 << n",
+            "n >> 1",
+            "<-ch",
+            "p->next",
+            "await load()",
+            "new Map<String, List<T>>()",
+            "load<T>(x)",
+            "this.is.as(x)",
+            "not_found",
+            "user!!",
+            "(a || b)",
+        ] {
+            assert!(!binds_looser_than_comparison(text), "{text}");
         }
     }
 }

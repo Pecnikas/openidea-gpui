@@ -162,6 +162,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+### Emmet
+
+`crates/ide-gpui/data/emmet/emmet.js` is the engine of [Emmet](https://github.com/emmetio/emmet) 2.4.11
+(`dist/emmet.cjs` of the npm package, without its source map reference), Copyright (c) 2020 Sergey Chikuyonok, MIT;
+the licence text is `LICENSE` next to it.
+
 ## Tools downloaded on request (not bundled)
 
 The tool installer (`crates/ide-tools`, Settings › Languages & Frameworks ›

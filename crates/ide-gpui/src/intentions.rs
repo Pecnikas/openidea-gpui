@@ -101,7 +101,10 @@ impl CodeActionProvider for Intentions {
                         found.extend(removed.map(|change| ("Uninject language", change).into()));
                     }
                     if crate::cssactions::supported(language.as_str()) {
-                        found.extend(crate::cssactions::find(language.as_str(), &text, range));
+                        found.extend(crate::cssactions::find(language.as_str(), &text, range.clone()));
+                    }
+                    if range.is_empty() && language.as_str() == "markdown" {
+                        found.extend(crate::mdreference::find(&text, at));
                     }
                     // A read-only file has nothing to edit; what copies still works.
                     found.retain(|i| !read_only || i.copy.is_some());

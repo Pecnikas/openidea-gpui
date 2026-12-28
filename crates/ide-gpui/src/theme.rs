@@ -40,6 +40,7 @@ thread_local! {
         const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(CODE_FONT), DEFAULT_CODE_FONT_SIZE)) };
     static UI_FONT_IN_USE: std::cell::RefCell<(gpui_kit::SharedString, f32)> =
         const { std::cell::RefCell::new((gpui_kit::SharedString::new_static(UI_FONT), DEFAULT_UI_FONT_SIZE)) };
+    static LINE_RATIO: std::cell::Cell<f32> = const { std::cell::Cell::new(0.) };
     static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static ZOOM: std::cell::Cell<u32> = const { std::cell::Cell::new(100) };
     static GENERATION: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
@@ -63,6 +64,14 @@ pub const CODE_FONT_SIZES: std::ops::RangeInclusive<f32> = 6.0..=72.0;
 /// The editor font family and size in effect (`editor.fontFamily`, `editor.fontSize`); UI thread only.
 pub fn code_font() -> (gpui_kit::SharedString, f32) {
     CODE_FONT_IN_USE.with_borrow(Clone::clone)
+}
+
+/// The range of `editor.lineSpacing` above 0.
+pub const LINE_SPACINGS: std::ops::RangeInclusive<f32> = 0.5..=5.0;
+
+/// The editor's line height for one point of font size, when `editor.lineSpacing` sets one; UI thread only.
+pub fn line_ratio() -> Option<f32> {
+    Some(LINE_RATIO.get()).filter(|r| *r > 0.)
 }
 
 /// The UI font family and size in effect; read by the UI thread only.
@@ -908,6 +917,8 @@ pub struct Setting {
     pub ui_font: (String, f32),
     /// `editor.fontFamily` and `editor.fontSize`.
     pub code_font: (String, f32),
+    /// `editor.lineSpacing`: the line height as a multiple of the font height; 0 for the usual one.
+    pub line_spacing: f32,
     /// `editor.colorScheme`: a built-in scheme id, or `theme-default` for the theme's own.
     pub color_scheme: String,
     /// `editor.colorOverrides`: scheme id → attribute id → its colour and font style.
@@ -957,6 +968,7 @@ impl From<&AppearanceSettings> for Setting {
                 (UI_FONT.to_owned(), DEFAULT_UI_FONT_SIZE)
             },
             code_font: (CODE_FONT.to_owned(), DEFAULT_CODE_FONT_SIZE),
+            line_spacing: 0.,
             color_scheme: THEME_SCHEME.to_owned(),
             color_overrides: ColorOverrides::new(),
         }
@@ -977,6 +989,12 @@ impl Setting {
                 DEFAULT_CODE_FONT_SIZE
             },
         );
+        let spacing = settings.editor.line_spacing;
+        setting.line_spacing = if spacing.is_finite() && spacing > 0. {
+            spacing.clamp(*LINE_SPACINGS.start(), *LINE_SPACINGS.end())
+        } else {
+            0.
+        };
         setting.color_scheme = settings.editor.color_scheme.clone();
         setting.color_overrides = settings.editor.color_overrides.clone();
         setting
@@ -1847,7 +1865,7 @@ pub fn init(cx: &mut App) {
         (setting.theme_id(cx.window_appearance() == gpui_kit::WindowAppearance::Dark), setting.red_green);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
-    set_ui_font(&setting);
+    set_ui_font(&setting, cx);
     cx.set_global(setting);
     install(id, red_green, cx);
     Theme::update(cx, |theme| theme.cursor_blink = crate::gfx::caret_policy(crate::gfx::config()));
@@ -1858,7 +1876,16 @@ fn saved(cx: &App) -> Setting {
     crate::backend::Backend::settings(cx).map(|s| Setting::from_settings(&s)).unwrap_or_default()
 }
 
-fn set_ui_font(setting: &Setting) {
+fn set_ui_font(setting: &Setting, cx: &App) {
+    LINE_RATIO.set(if setting.line_spacing > 0. {
+        // Measured large, so that rounding to pixels does not count.
+        let (text, size) = (cx.text_system(), gpui_kit::px(1000.));
+        let font = text.resolve_font(&gpui_kit::font(setting.code_font.0.clone()));
+        let height = f32::from(text.ascent(font, size)) + f32::from(text.descent(font, size)).abs();
+        height / 1000. * setting.line_spacing
+    } else {
+        0.
+    });
     let (family, size) = &setting.ui_font;
     UI_FONT_IN_USE.set((gpui_kit::SharedString::from(family.clone()), *size));
     let (family, size) = &setting.code_font;
@@ -1911,7 +1938,7 @@ pub fn set_setting(setting: Setting, system_dark: bool, cx: &mut App) {
     let (id, red_green) = (setting.theme_id(system_dark), setting.red_green);
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
-    set_ui_font(&setting);
+    set_ui_font(&setting, cx);
     cx.set_global(setting);
     install(id, red_green, cx);
     for handle in cx.windows() {

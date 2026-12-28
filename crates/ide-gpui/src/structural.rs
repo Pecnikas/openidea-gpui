@@ -13,7 +13,7 @@ use ide_host::ops::{
     analysis::{self, StructuralEvent},
 };
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 mod render;
@@ -209,6 +209,20 @@ impl Drop for Panel {
 }
 
 impl Panel {
+    /// Whether there are results in `path` that can follow its edits. Those of a replacement cannot: they are of the text
+    /// the edit was made for.
+    pub(crate) fn has(&self, path: &Path) -> bool {
+        self.results.edit.files.is_empty() && self.results.hits.iter().any(|h| h.path == path)
+    }
+
+    /// The text of `path` changed: the results in it stay on their code.
+    pub(crate) fn follow(&mut self, path: &Path, change: &crate::search::Change, cx: &mut Context<Self>) {
+        for hit in self.results.hits.iter_mut().filter(|h| h.path == path) {
+            change.follow_range(&mut hit.range);
+        }
+        cx.notify();
+    }
+
     // The launch parameters belong to the caller. GPUI also supplies the window and entity context.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(

@@ -1099,3 +1099,30 @@ fn ctrl_shift_c_copies_and_asks_a_program_with_its_own_selection(cx: &mut TestAp
     s.cx.simulate_keystrokes("ctrl-shift-c");
     assert_eq!(s.sent.borrow().last().map(String::as_str), Some("\x03"));
 }
+
+#[gpui_kit::test]
+fn a_copied_text_is_pasted_from_history_into_the_shell(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.terminal().clone());
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.new_tab(common::test_shell(), window, cx)));
+    let p = panel.clone();
+    rig.until("the shell", |cx| p.read_with(cx, |p, _| p.active_view().is_some() && p.terminal_id(0).is_some()));
+    let view = view(&rig, &panel);
+    rig.cx.update(|window, cx| {
+        let history = cx.default_global::<ide_gpui::actions::ClipHistory>();
+        history.record("echo older-$((20+1))".into(), false);
+        history.record("newer".into(), false);
+        window.focus(&view.focus_handle(cx), cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-alt-shift-v" } else { "ctrl-alt-shift-v" });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.run_until_parked();
+    let focused = |rig: &mut Rig| rig.cx.update(|window, cx| view.focus_handle(cx).is_focused(window));
+    assert!(focused(&mut rig), "the terminal has the keyboard again");
+    rig.cx.simulate_keystrokes("enter");
+    wait_text(&mut rig, &view, "older-21");
+}

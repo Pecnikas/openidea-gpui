@@ -91,7 +91,7 @@ Brackets and quotes are paired as you type, and typing a quote or bracket over a
 
 - In Java, JavaScript and TypeScript, an integer is converted between decimal, hexadecimal, binary and octal.
 - In JSON, the properties of an object are sorted.
-- In Markdown, **Fix list item numbering** and **Reformat table**. In a table cell, columns are inserted, moved, removed and aligned, and **Remove row** deletes the row. **Code › Generate…** adds or updates a **Table of Contents**. **Omit heading from table of contents** on a heading adds `<!-- omit from toc -->` above it; the comment also works at the end of the heading itself, and `<!-- omit in toc -->` means the same.
+- In Markdown, **Fix list item numbering** and **Reformat table**. In a table cell, columns are inserted, moved, removed and aligned, and **Remove row** deletes the row. **Code › Generate…** adds or updates a **Table of Contents**. **Insert row above** / **below** and **Move row up** / **down** change its rows. **Convert to reference link** and **Convert to inline link** move the address of a link to a definition at the end of the file and back. **Copy code fence content to the clipboard** in a code block copies the code without its fence and indentation. **Omit heading from table of contents** on a heading adds `<!-- omit from toc -->` above it; the comment also works at the end of the heading itself, and `<!-- omit in toc -->` means the same.
 - With the caret in a string, **Inject language…** writes a `language=` comment for the language you pick, and **Uninject language** removes it. They work in Java, Kotlin, JavaScript, TypeScript, Python, Go, Rust, C, C++, PHP and YAML, except where the string already has a language.
 - In HTML, XML, JSX and component files, attributes are put on separate lines or on one line, and **Collapse empty tag** turns `<a></a>` into `<a/>` where that is valid; **Expand tag** does the reverse.
 - In HTML, XML, Vue and Svelte, **Split current tag** closes the element at the caret and opens another one with the same attributes, except the id. In XML, **Convert text to CDATA** and **Convert CDATA to text** change the text of an element, and an attribute and a child tag replace each other.
@@ -116,7 +116,7 @@ On a Java text block, **Show Context Actions** (`⌥↵` / `Alt+Enter`) › **Re
 
 In a YAML or JSON file, **Copy Reference** copies the path of the key at the caret (`servers[0].port`). **Copy JSON Pointer** in the editor's **Copy / Paste Special** menu copies its RFC 6901 pointer (`/servers/0/port`).
 
-**Paste from History…** lists the last 30 pieces of text you copied or cut in the window, newest first. Pick one with `↵` / `Enter`; `⌫` / `Delete` removes the selected entries. The history lives in memory and is cleared when the window closes.
+**Paste from History…** lists the last 30 pieces of text you copied or cut in the window, newest first. Pick one with `↵` / `Enter`; `⌫` / `Delete` removes the selected entries. In a terminal and in the message box of an agent the shortcut is `⌥⇧⌘V` / `Ctrl+Alt+Shift+V`. The history lives in memory and is cleared when the window closes.
 
 Copying from the editor puts rich text (with syntax colours) on the clipboard as well; turn this off in **Settings › Editor › General › Rich-Text Copy**. **Copy as Plain Text** and **Copy as Rich Text** copy the selection once in the other format without changing the setting; the editor's **Copy / Paste Special** menu shows the one the setting does not already give. They have no default shortcut.
 
@@ -225,7 +225,7 @@ As in IntelliJ IDEA, there is no per-file save: files are saved when you switch 
 
 If you keep typing during a save, edits not included in that write stay marked as unsaved.
 
-**File › Export to HTML…** saves the current file or the selected text as an HTML page in the editor's colors, optionally with line numbers, which are not copied when you select text on the page. The page needs no other files. It is written to the chosen output directory (`exportToHTML` in the project by default); when the file exists already, the button says **Overwrite**.
+**File › Export to HTML…** saves the current file or the selected text as an HTML page in the editor's colors, optionally with line numbers, which are not copied when you select text on the page. The page needs no other files. It is written to the chosen output directory (`exportToHTML` in the project by default); when the file exists already, the button says **Overwrite**. **Export to HTML…** in the context menu of the Project view writes one page per selected file and per file under the selected folders; ignored, excluded, binary and linked files are left out.
 
 **Tools › Export Markdown File to HTML…** saves the Markdown file in the editor as a rendered page in the colors of the current theme, with highlighted code. Local images are embedded in the page. Images from the web keep their address, so a browser loads them when it opens the page. Links to other files are adjusted to the folder you save the page in. Math and Mermaid diagrams stay as their source, and audio and video are left out. It has no default shortcut and is not offered for MDX.
 

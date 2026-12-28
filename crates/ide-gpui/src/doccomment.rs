@@ -113,7 +113,7 @@ regex!(
     C_TAIL,
     r"^\s*(const\s*)?(noexcept\s*)?(override\s*)?(final\s*)?(->\s*[^{;]+)?(:[^{;]*)?(=\s*(0|default|delete)\s*)?\s*(\{|;|$)"
 );
-regex!(PARAM_NAME, r"(\w+)\s*(?:\[[^\]]*\]\s*)*$");
+regex!(PARAM_NAME, r"([\w$]+)\s*(?:\[[^\]]*\]\s*)*$");
 // Words of a parameter that alone are not its type, so what follows them may be: `const Foo`, `_In_ HWND`.
 regex!(
     C_QUALIFIER,
@@ -234,12 +234,12 @@ pub fn c_doc_tags(text: &str) -> Vec<String> {
 }
 
 regex!(JAVA_LITERAL, r#"//[^\n]*|(?s:/\*.*?\*/)|(?s:"""(?:\\.|[^\\])*?""")|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'"#);
-regex!(JAVA_ANNOTATION, r"^@[\w.]+\s*");
+regex!(JAVA_ANNOTATION, r"^@[\w$.]+\s*");
 regex!(
     JAVA_MODIFIER,
     r"^(?:public|protected|private|static|final|abstract|synchronized|native|default|strictfp|sealed|non-sealed|transient|volatile)\s+"
 );
-regex!(JAVA_TYPE, r"^(class|interface|record|enum|@interface)\s+\w+\s*");
+regex!(JAVA_TYPE, r"^(class|interface|record|enum|@interface)\s+[\w$]+\s*");
 // `Type name` for a method, a lone `Name` for a constructor.
 regex!(JAVA_HEAD, r"^(?:([\w$.]+(?:\s*<.*>)?(?:\s*\[\s*\])*)\s+)?([\w$]+)$");
 regex!(JAVA_STATEMENT, r"^(?:return|throw|new|else|case|yield|assert)$");
@@ -290,7 +290,9 @@ fn read_java_tags(code: &str) -> Option<Vec<String>> {
         let end = closing(rest, 0)?;
         let list = inner(&rest[..end]);
         *rest = rest[end..].trim_start();
-        let name = |p: &str| p.trim_start().split(|c: char| !c.is_alphanumeric() && c != '_').next().map(str::to_owned);
+        let name = |p: &str| {
+            p.trim_start().split(|c: char| !c.is_alphanumeric() && !matches!(c, '_' | '$')).next().map(str::to_owned)
+        };
         let names = split_top_level(&list, true).into_iter().filter_map(name).filter(|n| !n.is_empty());
         Some(names.map(|n| format!("@param <{n}>")).collect())
     };
@@ -298,7 +300,8 @@ fn read_java_tags(code: &str) -> Option<Vec<String>> {
         let list = inner(list);
         let names =
             split_top_level(&list, true).into_iter().filter_map(|p| Some(PARAM_NAME.captures(p.trim())?[1].to_owned()));
-        names.map(|n| format!("@param {n}")).collect()
+        // `Foo this` is the receiver.
+        names.filter(|n| n != "this").map(|n| format!("@param {n}")).collect()
     };
     if let Some(kind) = JAVA_TYPE.captures(s) {
         let mut rest = &s[kind[0].len()..];
@@ -539,6 +542,17 @@ mod tests {
             ("private int count = 0;", ""),
             ("return foo(x);", ""),
             ("/** done */ int f(int a);", ""),
+            ("void f(int a, // first\n      int b // second\n) {", "@param a|@param b"),
+            ("void f(int /* width */ a, int[] b /* sizes */ []) {", "@param a|@param b"),
+            ("int f(/* nothing */) throws A /* x */, B {", "@return|@throws A|@throws B"),
+            (
+                "void f(List<String> $list, int a$b, String имя, int größe) throws Ошибка {",
+                "@param $list|@param a$b|@param имя|@param größe|@throws Ошибка",
+            ),
+            ("@Gr$ App(@Größe int a) {", "@param a"),
+            ("record Gr$<Ж, $T>(int $x) {", "@param $x|@param <Ж>|@param <$T>"),
+            ("void f(@A Foo this, int a) {", "@param a"),
+            ("Inner(Outer Outer.this, int a) {", "@param a"),
         ] {
             assert_eq!(java_doc_tags(code).join("|"), tags, "{code}");
         }

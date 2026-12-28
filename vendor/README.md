@@ -74,6 +74,8 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/highlighting.rs`, `src/input/base/state.rs`, `gpui-component/src/highlighter/input_adapter.rs` | `InputHighlighter::syntax_nodes`, `EditorState::syntax_nodes`: the tree's nodes over byte ranges, none while a background parse runs | plugins that colour text from the syntax tree |
 | `src/input/base/{state,element}.rs` | `InlayHint::color`: the text colour, without the chip | messages plugins write after line ends |
 | `src/input/editor/lsp/{mod,hover,overlay}.rs`, `gpui-component/src/input/{overlay,popovers/hover_popover}.rs` | `Lsp::hover_card` draws the host's buttons over its own hover, which loads no images; `replace_hover`; a hover with a new text at the same range is built again | hover cards of plugins |
+| `src/input/editor/lsp/{mod,hover,definitions}.rs` | `Lsp::_hover_definition_task`; `dismiss_hover_popover` also cancels the hover the pointer asked for | a late hover does not open over the target of Go to Declaration |
+| `src/input/base/state.rs` | `commits_a_bracket`: a composition that only adds one bracket is typed as a plain one | brackets pair with input methods that compose them |
 
 ## gpui-pre 0.3.15 (the `gpui` of gpui-kit's default feature)
 

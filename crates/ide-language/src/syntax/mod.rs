@@ -122,7 +122,7 @@ pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-pub use toc::heading_anchor;
+pub use toc::{OutdatedToc, heading_anchor};
 use tree_sitter::{Language, Parser, Tree};
 pub use variable_roles::{VariableRole, VariableRoles};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};

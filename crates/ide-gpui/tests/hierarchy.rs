@@ -54,6 +54,41 @@ fn ctrl_h_and_ctrl_alt_h_fill_the_window_and_a_click_opens_the_hit(cx: &mut Test
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 4, "the call site opens");
 }
 
+#[gpui_kit::test]
+fn the_rows_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", SOURCE)]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    wait(&mut rig, "the outline", |cx| view.read_with(cx, |v, _| v.decor.outline.len() == 4));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(2, 0), window, cx);
+    });
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    let callers = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["helper", "caller"]))
+    };
+    rig.cx.simulate_keystrokes("ctrl-alt-h");
+    wait(&mut rig, "the callers", callers);
+
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(0..0, "one\ntwo\n".to_owned())], &[(0..0, false)], window, cx)
+    });
+    rig.cx.run_until_parked();
+    let row = rig.cx.debug_bounds("hierarchy-row-caller").expect("the caller row").center();
+    rig.cx.simulate_click(row, Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 6, "the call site moved down");
+    panel.update_in(&mut rig.cx, |p, window, cx| p.refresh(window, cx));
+    wait(&mut rig, "the callers of the same function", callers);
+}
+
 const FAMILY: &[u8] = b"class Base\n  fn run()\nclass Zed < Base\n  fn run()\nclass Alpha < Base\n  fn other()\n";
 
 #[gpui_kit::test]

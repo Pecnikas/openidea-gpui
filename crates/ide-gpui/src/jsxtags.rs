@@ -55,6 +55,37 @@ fn partner<'a>(tag: &Node<'a>) -> Option<Node<'a>> {
     element.child_by_field_name(field).filter(|t| !t.is_missing() && !t.byte_range().is_empty())
 }
 
+/// Whether `range` is a JSX element or whole children of one; text may be cut.
+pub fn is_part(language: &str, text: &str, range: Range<usize>) -> bool {
+    fn at<'a>(root: Node<'a>, pos: usize, first: bool, within: Option<Node<'a>>) -> Option<Node<'a>> {
+        let byte = if first { pos } else { pos.checked_sub(1)? };
+        for node in ancestors(root.descendant_for_byte_range(byte, byte + 1)?) {
+            if node.kind() == "jsx_text" {
+                return Some(node);
+            }
+            if (if first { node.start_byte() } else { node.end_byte() }) != pos {
+                return None;
+            }
+            let part = matches!(node.kind(), "jsx_element" | "jsx_self_closing_element" | "jsx_expression")
+                && node.parent().is_some_and(|p| p.kind() == "jsx_element");
+            let whole = matches!(node.kind(), "jsx_element" | "jsx_self_closing_element");
+            if within.map_or(part || whole, |w| part && node.parent() == Some(w)) {
+                return Some(node);
+            }
+        }
+        None
+    }
+    !range.is_empty()
+        && parsed(language, text, |root, _| {
+            let first = at(root, range.start, true, None)?;
+            match first.parent().filter(|p| p.kind() == "jsx_element") {
+                None => Some(first.end_byte() == range.end),
+                parent => Some(at(root, range.end, false, parent)?.parent() == parent),
+            }
+        })
+        .unwrap_or(false)
+}
+
 /// `>` typed at `at - 1`: the closing tag of the opening tag it ends, unless the element already has one.
 pub fn close_on_gt(language: &str, text: &str, at: usize) -> Option<Follow> {
     if at < 2 || text.get(at - 1..at) != Some(">") || text.get(at - 2..at - 1) == Some("/") {
@@ -125,6 +156,22 @@ mod tests {
         out.replace_range(follow.range.clone(), &follow.insert);
         out.insert(follow.caret.unwrap_or(at), '|');
         Some(out)
+    }
+
+    #[test]
+    fn elements_and_whole_children_are_told_from_code() {
+        let text = "const a = <ul><li>one two</li>{b}<br/></ul>;\nconst c = b;\n";
+        let part = |s: &str| {
+            let at = text.find(s).unwrap();
+            is_part("typescriptreact", text, at..at + s.len())
+        };
+        for yes in ["<ul><li>one two</li>{b}<br/></ul>", "<li>one two</li>{b}", "<br/>", "two", "{b}<br/>"] {
+            assert!(part(yes), "{yes}");
+        }
+        for no in ["const a", "ul><li", "c = b", "li>{b}"] {
+            assert!(!part(no), "{no}");
+        }
+        assert!(!is_part("typescript", "<a>x</a>", 0..8));
     }
 
     #[test]

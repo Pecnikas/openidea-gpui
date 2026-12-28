@@ -3587,3 +3587,30 @@ fn a_task_a_plugin_starts_waits_with_its_prompt_in_the_message_field(cx: &mut Te
     a.cx().run_until_parked();
     assert_eq!(a.composer_text(), "a note for no task", "what was being typed is kept");
 }
+
+#[gpui_kit::test]
+fn copied_text_is_pasted_from_history_into_the_composer(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.cx().update(|_, cx| ide_gpui::keymap::bind(cx));
+    a.cx().simulate_keystrokes("cmd-shift-i");
+    a.cx().simulate_input("first");
+    let composer = a.read(|p, _| p.composer().clone());
+    a.cx().update(|window, cx| {
+        composer.update(cx, |c, cx| c.set_selected_range(0..5, cx));
+        window.dispatch_action(Box::new(gpui_kit::component::input::Copy), cx);
+    });
+    a.cx().run_until_parked();
+    a.cx().update(|_, cx| {
+        cx.default_global::<ide_gpui::actions::ClipHistory>().record("second".into(), false);
+        composer.update(cx, |c, cx| c.set_selected_range(5..5, cx));
+    });
+    a.cx().run_until_parked();
+    a.cx().simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-alt-shift-v" } else { "ctrl-alt-shift-v" });
+    a.cx().run_until_parked();
+    let chooser = a.rig.ws.read_with(&a.rig.cx, |w, _| w.chooser().clone());
+    assert_eq!(chooser.read_with(&a.rig.cx, |c, _| c.labels()), ["second", "first"]);
+    a.cx().simulate_keystrokes("down enter");
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "firstfirst");
+    assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
+}

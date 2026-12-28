@@ -190,3 +190,28 @@ fn a_right_click_closes_the_hover_popup(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(state.read_with(&rig.cx, |s, _| s.hover_popover().is_none()));
 }
+
+#[gpui_kit::test]
+fn a_caret_move_cancels_the_hover_the_pointer_waits_for(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\nlet other = 2;\n")]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.run_until_parked();
+    let at = state.read_with(&rig.cx, |s, _| s.range_to_bounds(&(6..6)).unwrap().center());
+    rig.cx.simulate_event(MouseMoveEvent { position: at, pressed_button: None, modifiers: Modifiers::default() });
+    rig.cx.executor().advance_clock(Duration::from_millis(300));
+    rig.cx.run_until_parked();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(1, 5), window, cx)
+    });
+    for _ in 0..40 {
+        rig.cx.executor().advance_clock(Duration::from_millis(50));
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(rig.asked("textDocument/hover"), 0, "it would open over the place the caret went to");
+}

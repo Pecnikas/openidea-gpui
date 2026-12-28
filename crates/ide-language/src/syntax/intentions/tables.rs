@@ -339,12 +339,83 @@ fn remove_column(table: &Table<'_>, column: usize, caret: usize) -> Option<Chang
     change(edits, caret)
 }
 
+/// A row of blank cells as wide as the header's, with both outer pipes.
+fn empty_row(table: &Table<'_>) -> String {
+    let header = &table.rows[0];
+    let blanks: Vec<String> = header
+        .cells
+        .iter()
+        .map(|c| {
+            let open = header.pipes.iter().rev().find(|&&p| p < c.range.start);
+            let close = header.pipes.iter().find(|&&p| p >= c.range.end);
+            // Without a pipe on a side, a space takes the place of the one before it.
+            let width = match (open, close) {
+                (Some(open), Some(close)) => width(&table.text[open + 1..*close]),
+                _ => width(c.text) + 2,
+            };
+            " ".repeat(width.max(1))
+        })
+        .collect();
+    format!("|{}|", blanks.join("|"))
+}
+
+/// The row below the delimiter row that the caret is in, as an index into the table's rows.
+fn row_at(table: &Table<'_>, caret: usize) -> Option<usize> {
+    let line = line_at(table.text, caret);
+    let within = |r: &Row<'_>| line.start <= r.range.start && r.range.end <= line.end;
+    table.rows[1..].iter().position(within).map(|i| i + 1)
+}
+
+/// The caret stays in its cell; Start New Line is the one that moves it to the new row.
+fn insert_row(table: &Table<'_>, below: bool, caret: usize) -> Option<Change> {
+    let index = row_at(table, caret);
+    if !below && index.is_none() {
+        return None;
+    }
+    // Below the header comes the delimiter row, so the first place for a row is after that.
+    let row = index.map_or(&table.delimiter, |i| &table.rows[i]);
+    let line = line_at(table.text, row.range.start);
+    // The quote marks or the indent of a table in a quote or a list item come along.
+    let new = format!("{}{}", &table.text[line.start..row.range.start], empty_row(table));
+    Some(if below {
+        Change { edits: vec![(line.end..line.end, format!("\n{new}"))], caret }
+    } else {
+        Change { caret: caret + new.len() + 1, edits: vec![(line.start..line.start, format!("{new}\n"))] }
+    })
+}
+
+/// The neighbor changes sides, so the caret stays in its row.
+fn move_row(table: &Table<'_>, down: bool, caret: usize) -> Option<Change> {
+    let index = row_at(table, caret)?;
+    let other = if down { index + 1 } else { index - 1 };
+    if other == 0 {
+        return None;
+    }
+    let (row, other) = (&table.rows[index].range, &table.rows.get(other)?.range);
+    let text = table.text;
+    // A caret before or after the row's own text goes to that end of it.
+    let caret = caret.clamp(row.start, row.end);
+    Some(if down {
+        let above = format!("{}{}", &text[other.clone()], &text[row.end..other.start]);
+        Change {
+            caret: caret + above.len(),
+            edits: vec![(row.start..row.start, above), (row.end..other.end, String::new())],
+        }
+    } else {
+        let below = format!("{}{}", &text[other.end..row.start], &text[other.clone()]);
+        Change {
+            caret: caret - (row.start - other.start),
+            edits: vec![(other.start..row.start, String::new()), (row.end..row.end, below)],
+        }
+    })
+}
+
 fn remove_row(table: &Table<'_>, caret: usize) -> Option<Change> {
     let text = table.text;
     let line = line_at(text, caret);
-    let index = table.rows[1..].iter().position(|r| line.start <= r.range.start && r.range.end <= line.end)?;
+    let index = row_at(table, caret)?;
     // The caret goes to the next row, or to the line above from the last one.
-    let last = index + 2 == table.rows.len();
+    let last = index + 1 == table.rows.len();
     let target = line_at(text, if last { line.start - 1 } else { line.end + 1 });
     let offset = text[line.start..caret].chars().count();
     let at = text[target.clone()].char_indices().nth(offset).map_or(target.len(), |(i, _)| i);
@@ -431,6 +502,10 @@ fn intentions(text: &str, caret: usize) -> Vec<(&'static str, Change)> {
         add("Move column right", move_column(&table, column, true, caret));
         add("Remove column", remove_column(&table, column, caret));
     }
+    add("Insert row above", insert_row(&table, false, caret));
+    add("Insert row below", insert_row(&table, true, caret));
+    add("Move row up", move_row(&table, false, caret));
+    add("Move row down", move_row(&table, true, caret));
     add("Remove row", remove_row(&table, caret));
     out
 }
@@ -468,24 +543,9 @@ pub fn new_row(text: &str, caret: usize) -> Option<Change> {
     let row = std::iter::once(&table.delimiter)
         .chain(&table.rows[1..])
         .find(|r| line.start <= r.range.start && r.range.start <= line.end)?;
-    let header = &table.rows[0];
-    let blanks: Vec<String> = header
-        .cells
-        .iter()
-        .map(|c| {
-            let open = header.pipes.iter().rev().find(|&&p| p < c.range.start);
-            let close = header.pipes.iter().find(|&&p| p >= c.range.end);
-            // Without a pipe on a side, a space takes the place of the one before it.
-            let width = match (open, close) {
-                (Some(open), Some(close)) => width(&text[open + 1..*close]),
-                _ => width(c.text) + 2,
-            };
-            " ".repeat(width.max(1))
-        })
-        .collect();
     // The quote marks or the indent of a table in a quote or a list item.
     let prefix = &text[line.start..row.range.start];
-    let insert = format!("\n{prefix}|{}|", blanks.join("|"));
+    let insert = format!("\n{prefix}{}", empty_row(&table));
     // After the first cell's leading space.
     Some(Change { edits: vec![(line.end..line.end, insert)], caret: line.end + 1 + prefix.len() + 2 })
 }
@@ -547,6 +607,29 @@ mod tests {
         assert_eq!(on("Remove row", t).as_deref(), Some("| a |\n|---|\n| 2¦2 |\n"));
         assert_eq!(on("Remove row", "| a |\n|---|\n| 1¦ |").as_deref(), Some("| a |\n|--¦-|"));
         assert_eq!(on("Remove row", "| a¦ |\n|---|\n| 1 |\n"), None);
+    }
+
+    #[test]
+    fn inserts_and_moves_rows() {
+        let t = "> | ab | c |\n> |-|-|\n> | 1 | 2¦ |\n> | 3 | 4 |\n";
+        assert_eq!(
+            on("Insert row above", t).as_deref(),
+            Some("> | ab | c |\n> |-|-|\n> |    |   |\n> | 1 | 2¦ |\n> | 3 | 4 |\n")
+        );
+        assert_eq!(
+            on("Insert row below", t).as_deref(),
+            Some("> | ab | c |\n> |-|-|\n> | 1 | 2¦ |\n> |    |   |\n> | 3 | 4 |\n")
+        );
+        assert_eq!(on("Move row down", t).as_deref(), Some("> | ab | c |\n> |-|-|\n> | 3 | 4 |\n> | 1 | 2¦ |\n"));
+        assert_eq!(on("Move row up", t), None);
+        let header = "| a¦ |\n|---|\n| 1 |";
+        assert_eq!(on("Insert row below", header).as_deref(), Some("| a¦ |\n|---|\n|   |\n| 1 |"));
+        for title in ["Insert row above", "Move row up", "Move row down"] {
+            assert_eq!(on(title, header), None, "{title}");
+        }
+        let last = "| a |\n|---|\n| 1 |\n  ¦| 22 |";
+        assert_eq!(on("Move row up", last).as_deref(), Some("| a |\n|---|\n¦| 22 |\n  | 1 |"));
+        assert_eq!(on("Move row down", last), None);
     }
 
     #[test]

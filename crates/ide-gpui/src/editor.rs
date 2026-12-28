@@ -23,7 +23,7 @@ use crate::lsp::{
     RefactorPushDown, RefactorSafeDelete, RefactorSignature, RefactorSuperclass, RefactorThis, RefactorTypeAlias,
     RefactorVariable, RenameSymbol, ShowUsages,
 };
-use crate::nav::{History, Place, Visit, Visits};
+use crate::nav::{Edits, History, Place, Visit, Visits};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::quick::OpenFile;
 use crate::recovery::{self, BUSY, Found, QUIET, Recovery};
@@ -265,6 +265,7 @@ pub struct DocView {
     pub httpjson: Option<Task<()>>,
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
+    pub mdproblems: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -279,6 +280,8 @@ pub struct DocView {
     mirrored: usize,
     /// The next edits come from the host, not from typing here.
     replaced: Option<Replaced>,
+    /// The text as [`Self::on_edits`] left it: where the next edit starts.
+    last_text: gpui_kit::component::input::Rope,
     hints: Hints,
     /// The newer-version check of a `Cargo.toml`.
     manifest: Option<crate::manifest::Check>,
@@ -608,6 +611,15 @@ impl DocView {
                 state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
             }
         }
+        if info.language.as_str() == "markdown" {
+            for producer in crate::mdproblems::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+            if !info.read_only {
+                let fixes = crate::mdproblems::Fixes { backend: backend.clone() };
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+            }
+        }
         if crate::httpjson::applies(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::httpjson::PRODUCER, intel.clone(), cx);
         }
@@ -729,6 +741,7 @@ impl DocView {
         }
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
+        let last_text = state.read(cx).text().clone();
         let mut this = Self {
             fields: None,
             blame,
@@ -786,6 +799,7 @@ impl DocView {
             httpjson: None,
             workflow_needs: None,
             editorconfig: None,
+            mdproblems: None,
             pomdup: Default::default(),
             cucumber: Default::default(),
             snippet: None,
@@ -794,6 +808,7 @@ impl DocView {
             list_open: false,
             mirrored: 0,
             replaced: None,
+            last_text,
             hints,
             manifest,
             diags: Vec::new(),
@@ -878,6 +893,7 @@ impl DocView {
         crate::httpjson::schedule(&mut this, true, cx);
         crate::workflowneeds::schedule(&mut this, true, cx);
         crate::editorconfig::schedule(&mut this, true, cx);
+        crate::mdproblems::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -1267,21 +1283,43 @@ impl DocView {
         self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
     }
 
-    fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
         let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
         let python = self.language == "python";
+        let options = crate::usagesettings::options(&self.backend);
+        let (asked, text) = (self.path.clone(), word.clone());
         self.ask(
             move |host, w, id, doc, pos| async move {
-                match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, false).await,
-                    false => hints::references(&host, &w, id, doc, pos, false).await,
+                let mut found = match python {
+                    true => crate::python::references(&host, &w, id, doc, pos, false).await?,
+                    false => hints::references(&host, &w, id, doc, pos, false).await?,
+                };
+                if options.text_occurrences && !text.is_empty() {
+                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
                 }
+                // One hidden by the filters may be left: what the window would show decides.
+                let mut listed = Vec::new();
+                if options.skip_single {
+                    let project = host.project(&w)?;
+                    let class = |l: &ide_core::Location| {
+                        found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone())
+                    };
+                    let places = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range, class(l))).collect();
+                    listed = crate::search::references_in(&host, &project.root, Some(&project.roots()), places);
+                }
+                Ok((found, listed))
             },
-            move |this, found, _, cx| {
+            move |this, (found, listed), window, cx| {
                 if found.locations.is_empty() {
                     return this.say(Level::Info, format!("No references to {word}"), cx);
+                }
+                if options.skip_single
+                    && let Some(ws) = crate::workspace::Workspace::of_window(window, cx)
+                    && let Some((path, at)) = ws.read(cx).search_panel().read(cx).single(&listed)
+                {
+                    return intel.update(cx, |i, cx| i.open(path, Some(at), cx));
                 }
                 let locations = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect();
                 let access = found
@@ -1512,13 +1550,18 @@ impl DocView {
     fn show_usages_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let intel = self.intel.clone();
         let word = self.word(cx);
+        let text_occurrences = crate::usagesettings::options(&self.backend).text_occurrences;
+        let (asked, text) = (self.path.clone(), word.clone());
         let python = self.language == "python";
         self.ask(
             move |host, w, id, doc, pos| async move {
-                let found = match python {
+                let mut found = match python {
                     true => crate::python::references(&host, &w, id, doc, pos, true).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
+                if text_occurrences && !text.is_empty() {
+                    found = crate::usagesettings::with_text(&host, &w, id, &asked, &text, found).await?;
+                }
                 Ok(hints::usage_items(&host, &found.locations))
             },
             move |this, items, _, cx| match items.len() {
@@ -2704,6 +2747,8 @@ impl DocView {
                 let new = self.text(cx);
                 self.breakpoints.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
                 self.bookmarks.update(cx, |b, cx| b.replaced(&path, &old, &new, cx));
+                let texts = std::rc::Rc::new((old, new));
+                self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Replaced(path, texts)));
             }
             None => {
                 if self.breakpoints.read(cx).has_lost(&path, self.state.read(cx).text().len()) {
@@ -2724,6 +2769,7 @@ impl DocView {
         crate::httpjson::schedule(self, false, cx);
         crate::workflowneeds::schedule(self, false, cx);
         crate::editorconfig::schedule(self, false, cx);
+        crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         let mut last = None;
@@ -2747,6 +2793,7 @@ impl DocView {
             self.state.update(cx, |s, _| s.take_accepted_data()).and_then(|d| d.as_u64()).map(|n| n as usize);
         let mut late = None;
         let mut typed = None;
+        let mut before = std::mem::replace(&mut self.last_text, self.state.read(cx).text().clone());
         for (edit, after) in event.edits() {
             let own = self.mirrored > 0;
             self.mirrored = self.mirrored.saturating_sub(1);
@@ -2772,7 +2819,16 @@ impl DocView {
             if replaced.is_none() {
                 breakpoints.update(cx, |b, cx| b.shift(&path, row_edit, cx));
                 bookmarks.update(cx, |b, cx| b.shift(&path, row_edit, cx));
+                let change = ide_core::TextEdit {
+                    range: ide_core::Range::new(
+                        lsp::pos_at(&before, edit.start_byte),
+                        lsp::pos_at(&before, edit.old_end_byte),
+                    ),
+                    new_text: after.slice(edit.start_byte..edit.new_end_byte).to_string(),
+                };
+                self.intel.update(cx, |_, cx| cx.emit(lsp::IntelEvent::Edited(path.clone(), change)));
             }
+            before = after.clone();
             let bottom = if row_edit.old_end.0 == row_edit.new_end.0 { row_edit.old_end.0 } else { usize::MAX };
             for source in self.intel.read(cx).producers(&self.path) {
                 let parts = match self.touched.get_mut(source) {
@@ -3308,7 +3364,21 @@ impl DocView {
         let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let entries = t::surround_entries(&user, &self.language, lines, inline, !indent.is_empty(), templates_only);
+        let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
+        let indented = !indent.is_empty();
+        let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
+        if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
+            entries.push(t::Entry {
+                id: crate::emmet::wrap::ENTRY.into(),
+                label: "Emmet".into(),
+                description: crate::locale::text("Surround with an Emmet abbreviation").to_string(),
+                body: String::new(),
+                variables: Vec::new(),
+                mnemonic: None,
+                template: true,
+            });
+        }
         if entries.is_empty() {
             return;
         }
@@ -3323,6 +3393,91 @@ impl DocView {
             rev: None,
         });
         cx.notify();
+    }
+
+    /// Asks for the abbreviation that goes around the text of `pop`; one with no place for it is asked for again.
+    fn ask_emmet_wrap(
+        &mut self,
+        pop: crate::tplui::Surround,
+        typed: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::prompt::{Choice, Prompt};
+        let ask = crate::locale::text("Abbreviation, e.g.");
+        let mut body = format!("{ask} ul>li*");
+        if !typed.is_empty() {
+            let refused = crate::locale::text("This abbreviation has no place for the selected text.");
+            body = format!("{refused}\n{body}");
+        }
+        let (view, rev) = (cx.weak_entity(), self.decor.rev);
+        let ok = Choice::new("OK", move |abbreviation, window, cx| {
+            let done = |this: &mut Self, cx: &mut Context<Self>| {
+                let abbreviation = abbreviation.unwrap_or_default();
+                if abbreviation.trim().is_empty() || this.read_only || this.decor.rev != rev {
+                    return;
+                }
+                let text = this.state.read(cx).text().to_string();
+                let whole = this.state.read(cx).selected_range().is_empty();
+                let syntax = crate::emmet::wrap::syntax(&this.language, &text, pop.range.clone(), whole);
+                let selection = crate::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
+                let wrapped = syntax.and_then(|s| crate::emmet::wrap::wrap(&abbreviation, &selection, s));
+                let Some(wrapped) = wrapped else { return this.ask_emmet_wrap(pop, abbreviation, window, cx) };
+                let snippet = crate::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
+                this.replace_with_snippet(pop.range, crate::snippet::parse(&snippet), window, cx);
+            };
+            view.update(cx, done).ok();
+        });
+        let prompt = Prompt {
+            title: "Surround with Emmet".into(),
+            body,
+            input: Some(typed),
+            choices: vec![Choice::cancel(), ok.primary()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Update Tag with Emmet: asks for an abbreviation and applies it to the element around the caret.
+    pub(crate) fn update_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::prompt::{Choice, Prompt};
+        if self.read_only || !crate::emmet::Options::load(&self.backend.dirs.config).enabled {
+            return;
+        }
+        let find = |this: &Self, cx: &App| {
+            let state = this.state.read(cx);
+            let text = state.text().to_string();
+            let tag = crate::emmet::tag::enclosing(&text, state.cursor(), &this.language);
+            tag.map(|t| (text, t))
+        };
+        let Some((text, tag)) = find(self, cx) else {
+            return self.say(Level::Info, "No tag at the caret".into(), cx);
+        };
+        let ask = crate::locale::text("Abbreviation for <{0}>, e.g.").replace("{0}", &text[tag.name]);
+        let view = cx.weak_entity();
+        let ok = Choice::new("OK", move |abbreviation, window, cx| {
+            let done = |this: &mut Self, cx: &mut Context<Self>| {
+                let abbreviation = abbreviation.unwrap_or_default();
+                let Some((text, tag)) = find(this, cx).filter(|_| !abbreviation.trim().is_empty()) else { return };
+                let Some(edits) = crate::emmet::tag::update(&text, &this.language, &tag, &abbreviation) else {
+                    let refused = crate::locale::text("'{0}' does not describe a single element.");
+                    return this.say(Level::Warning, refused.replace("{0}", abbreviation.trim()), cx);
+                };
+                let caret = this.state.read(cx).cursor();
+                let mut at = caret;
+                for (range, new) in edits.iter().filter(|(r, _)| r.start < caret) {
+                    at = if range.end <= caret { at + new.len() - range.len() } else { at + range.start - caret };
+                }
+                this.state.update(cx, |s, cx| s.edit_atomic(&edits, &[(at..at, false)], window, cx));
+            };
+            view.update(cx, done).ok();
+        });
+        let prompt = Prompt {
+            title: "Update Tag with Emmet".into(),
+            body: format!("{ask} section.card#main[data-x=1]"),
+            input: Some(String::new()),
+            choices: vec![Choice::cancel(), ok.primary()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     pub(crate) fn surround_pick(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -3342,6 +3497,9 @@ impl DocView {
         let text = state.text().clone();
         if text.slice(pop.range.clone()) != pop.selection {
             return;
+        }
+        if entry.id == crate::emmet::wrap::ENTRY {
+            return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
@@ -3499,14 +3657,49 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         use crate::templates as t;
+        self.replace_with_snippet(t::spans(row, caret), t::snippet_of(row), window, cx);
+    }
+
+    /// The Emmet abbreviation before the caret becomes markup or CSS when `key` is the one that expands it.
+    fn expand_emmet(&mut self, key: crate::emmet::Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::templates as t;
+        if self.read_only || self.provider.is_none() || self.snippet.is_some() || !crate::emmet::applies(&self.language)
+        {
+            return false;
+        }
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if !range.is_empty() || state.completion_menu_state().open || crate::actions::selections(state).len() > 1 {
+            return false;
+        }
+        let options = crate::emmet::Options::load(&self.backend.dirs.config);
+        if options.expand_key != key {
+            return false;
+        }
+        let text = state.text().to_string();
+        let found = crate::emmet::expand(&self.language, &text, range.start, &options);
+        let Some((at, snippet)) = found else { return false };
+        let line = &text[text[..at.start].rfind('\n').map_or(0, |i| i + 1)..];
+        let indent = t::indentation(line);
+        let snippet = crate::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
+        self.replace_with_snippet(at, snippet, window, cx);
+        true
+    }
+
+    /// One edit; the caret then walks the tab stops of `snippet`.
+    fn replace_with_snippet(
+        &mut self,
+        at: std::ops::Range<usize>,
+        snippet: crate::snippet::Snippet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(provider) = self.provider.clone() else { return };
-        let text = self.state.read(cx).text().clone();
-        let at = t::spans(row, caret);
-        let snippet = t::snippet_of(row);
         provider.extras.expect(at.start, snippet.clone());
         self.state.update(cx, |s, cx| {
-            let units = |b: usize| text.offset_to_offset_utf16(b);
-            s.replace_text_in_range_silent(Some(units(at.start)..units(at.end)), &snippet.text, window, cx);
+            let units = |b: usize| s.text().offset_to_offset_utf16(b);
+            let range = units(at.start)..units(at.end);
+            s.replace_text_in_range_silent(Some(range), &snippet.text, window, cx);
         });
     }
 
@@ -4393,6 +4586,9 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &FindReferences, window, cx| this.find_references(window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsages, window, cx| this.show_usages_popup(window, cx)))
+            .on_action(cx.listener(|this, _: &crate::usagesettings::FindUsagesSettings, window, cx| {
+                this.usages_settings(window, cx)
+            }))
             .on_action(cx.listener(|this, _: &crate::fileusages::FindUsagesInFile, _, cx| {
                 crate::fileusages::find(this, cx);
             }))
@@ -4585,9 +4781,11 @@ impl Render for DocView {
                         cx.stop_propagation();
                     }
                 } else if !this.state.read(cx).code_action_menu_state().open
-                    && (crate::smartkeys::enter(this, w, cx)
+                    && (this.expand_emmet(crate::emmet::Key::Enter, w, cx)
+                        || crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
-                        || crate::goblocks::enter(this, w, cx))
+                        || crate::goblocks::enter(this, w, cx)
+                        || crate::blocktags::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }
@@ -4640,6 +4838,7 @@ impl Render for DocView {
                     this.rename_key(true, w, cx);
                 } else if this.snippet_step(true, cx)
                     || this.expand_template(w, cx)
+                    || this.expand_emmet(crate::emmet::Key::Tab, w, cx)
                     || crate::smartkeys::table_tab(this, true, cx)
                 {
                     cx.stop_propagation();
@@ -5416,6 +5615,9 @@ pub struct EditorArea {
     seen_versions: HashMap<PathBuf, u32>,
     /// The file Back or Forward is opening: the history waits until it is shown.
     nav_target: Option<PathBuf>,
+    edit_places: Edits,
+    /// The file Last Edit Location is opening.
+    edit_target: Option<PathBuf>,
     restoring: Restoring,
     /// The second views of a file, by group and tab: only the first group that shows a file shows the tab's own view.
     mirrors: HashMap<(usize, EntityId), Entity<DocView>>,
@@ -5445,6 +5647,8 @@ pub struct EditorArea {
     moved: HashMap<PathBuf, (u32, bool)>,
     /// Paths of the documents closed last, newest at the end.
     closed: Vec<PathBuf>,
+    /// Where the caret and the scroll were in the files whose tab was closed.
+    left_at: HashMap<PathBuf, crate::session::View>,
 }
 
 impl EditorArea {
@@ -5522,6 +5726,8 @@ impl EditorArea {
             visits: Visits::default(),
             seen_versions: HashMap::new(),
             nav_target: None,
+            edit_places: Edits::default(),
+            edit_target: None,
             restoring: Restoring::default(),
             mirrors: HashMap::new(),
             diff_wanted: Default::default(),
@@ -5541,6 +5747,7 @@ impl EditorArea {
             library_files: Default::default(),
             other_java_said: false,
             closed: Vec::new(),
+            left_at: HashMap::new(),
         }
     }
 
@@ -6141,6 +6348,13 @@ impl EditorArea {
         if changed || latest.is_none_or(|l| l.place != place || l.text != text) {
             self.visits.record(Visit { place: place.clone(), text, changed, at: std::time::SystemTime::now() });
         }
+        if changed {
+            self.edit_places.record(place.clone());
+        }
+        if self.edit_target.as_ref() == Some(&place.path) {
+            self.edit_target = None;
+            self.edit_places.arrived(place.clone());
+        }
         if let Some(target) = &self.nav_target {
             if *target != place.path {
                 return;
@@ -6186,6 +6400,28 @@ impl EditorArea {
         if let Some(place) = target {
             self.nav_target = Some(place.path.clone());
             self.open(place.path, Some(Pos::new(place.line, place.col)), window, cx);
+        }
+    }
+
+    /// Last Edit Location, or Next Edit Location (`forward`).
+    pub fn go_to_edit(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav_tick(cx);
+        let caret = self.active().map(|v| {
+            let v = v.read(cx);
+            let state = v.state.read(cx);
+            let pos = lsp::pos_at(state.text(), state.cursor());
+            Place { path: v.path.clone(), line: pos.line, col: pos.col }
+        });
+        let backend = self.services.backend.clone();
+        let reachable = |p: &Place| backend.exists(&p.path);
+        let target = match forward {
+            true => self.edit_places.forward(caret.as_ref(), reachable),
+            false => self.edit_places.back(caret.as_ref(), reachable),
+        };
+        if let Some(place) = target {
+            self.edit_target = Some(place.path.clone());
+            self.open(place.path, Some(Pos::new(place.line, place.col)), window, cx);
+            self.nav_tick(cx);
         }
     }
 
@@ -6636,6 +6872,9 @@ impl EditorArea {
                                     cx.notify()
                                 })
                                 .detach();
+                                if let Some(place) = this.left_at.get(&path).copied().filter(|_| pos.is_none()) {
+                                    view.update(cx, |v, cx| v.set_view_state(place, cx));
+                                }
                                 this.tabs.push(view.clone());
                                 if this.diff_wanted.remove(&path) {
                                     this.diff_opened.push(view.clone());
@@ -7090,6 +7329,8 @@ impl EditorArea {
         let gone = self.tabs.remove(i);
         gone.update(cx, |v, _| v.recovery_discard());
         let doc = gone.read(cx).doc;
+        let place = gone.read(cx).view_state(cx);
+        self.left_at.insert(gone.read(cx).path.clone(), place);
         self.pinned.remove(&gone.entity_id());
         self.preview = self.preview.filter(|id| *id != gone.entity_id());
         if gone.read(cx).backend.exists(&gone.read(cx).path) {

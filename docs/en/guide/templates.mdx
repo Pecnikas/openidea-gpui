@@ -42,13 +42,23 @@ user.name.nn      →  if (user.name != null) { … }
 items.for         →  for (var item : items) { … }
 ```
 
-Postfix templates are available for JavaScript / TypeScript, Rust, Python, Go, Zig, Java, Kotlin, C#, C and C++. Common keys are `if`, `else`, `not`, `var`, `return`, `for`, `fori`, `nn` (not null), `null`, `par` (wrap in parentheses) and `try`; each language adds its own, such as `match`, `ok` and `some` in Rust, `sout` in Java and Kotlin, `when` in Kotlin, `await` in JavaScript / TypeScript and Python.
+Postfix templates are available for JavaScript / TypeScript, Rust, Python, Go, Zig, Java, Kotlin, C#, C, C++ and PHP. Common keys are `if`, `else`, `not`, `var`, `return`, `for`, `fori`, `nn` (not null), `null`, `par` (wrap in parentheses) and `try`; each language adds its own, such as `match`, `ok` and `some` in Rust, `sout` in Java and Kotlin, `when` in Kotlin, `await` in JavaScript / TypeScript and Python.
+
+In PHP, `foreach` and `forek` (with the key) loop over a collection, `nn` and `null` compare with `!== null` and `=== null`, and there are also `isset`, `empty`, `count`, `echo`, `var_dump`, `while`, `switch`, `match` and `throw`. `$user->getName().var` gives `$name = $user->getName();`.
 
 Enable or disable postfix completion, individual templates, `Tab` expansion and whether postfix templates appear in the completion list in **Settings › Editor › General › Postfix Completion**.
 
 Built-in templates can be edited in place; **Restore Default** undoes your changes, and **Add as New** makes a copy in the same language group. Use **Expression types** to limit a template to matching expressions, such as string or number literals, arrays, functions or calls; with none checked it applies to any expression.
 
-## Emmet edit points
+## Emmet
+
+In HTML, Vue, Svelte, Django, Jinja and Go templates, in JSX and TSX, and in CSS, SCSS, Less and Sass rules, `⇥` / `Tab` expands Emmet abbreviations, for example `ul>li*3` or `m10`. Live templates and postfix completion go first.
+
+In markup files, the editor's context menu also has **Update Tag with Emmet…**, which rewrites the tag at the caret from an abbreviation: `section.card#main` renames it, adds the class and sets the `id`.
+
+To wrap markup in new tags, select it, press `⌥⌘J` / `Ctrl+Alt+J`, choose **Emmet** and enter an abbreviation. The selection goes into the innermost element: `section>div.card` puts it in the `div`. A `*` without a number repeats the element for each selected line, so `ul>li*` turns lines of text into a list.
+
+In **Settings › Editor › General › Emmet** you can turn Emmet off, choose `Tab` or `Enter` as the expansion key, and decide whether CSS properties Emmet does not know expand as written (`foo-bar` → `foo: bar;`) or are ignored.
 
 **Next Emmet Edit Point** (`⌃⌥→` / `Alt+Shift+]`) and **Previous Emmet Edit Point** (`⌃⌥←` / `Alt+Shift+[`) move the caret between the places still to fill in HTML, XML and JSX markup: empty attribute values, adjacent tags such as `<li></li>`, and blank lines in the content.
 
@@ -67,7 +77,8 @@ To start from existing code, select it and choose **Tools › Save as Live Templ
     text being surrounded and `$$` for a literal dollar sign. Leading tabs in the body are indent units.
   </Step>
   <Step title="Choose contexts">
-    Pick the languages where the template applies. Check **Also expand in comments and strings** if it should expand
+    Pick the languages where the template applies: type their ids or tick them under **Define**. Python also has
+    **Statement** and **Expression**, for templates that fit only one of the two. Check **Also expand in comments and strings** if it should expand
     there too.
   </Step>
   <Step title="Give fields values (optional)">

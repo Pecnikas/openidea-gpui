@@ -456,3 +456,46 @@ fn the_library_banner_offers_download_and_choose_as_the_web_does() {
     assert_eq!(busy.links(), ["Cancel"]);
     assert!(Library::default().links().is_empty());
 }
+
+#[gpui_kit::test]
+fn last_edit_location_walks_back_until_the_caret_moves(cx: &mut TestAppContext) {
+    let lines = "word\n".repeat(30);
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes()), ("b.fk", lines.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let type_at = |rig: &mut Rig, line: usize| {
+        let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            let at = s.text().to_string().split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+            s.set_selected_range(at..at, cx);
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_input("x");
+        rig.cx.run_until_parked();
+    };
+    open(&mut rig, "a.fk");
+    type_at(&mut rig, 3);
+    type_at(&mut rig, 20);
+    open(&mut rig, "b.fk");
+    let key = if cfg!(target_os = "macos") { "cmd-shift-backspace" } else { "ctrl-shift-backspace" };
+    let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
+    let go = |rig: &mut Rig, line: u32| {
+        rig.cx.simulate_keystrokes(key);
+        let (ws, a) = (rig.ws.clone(), a.clone());
+        rig.until("the edit", move |cx| {
+            ws.read_with(cx, |w, cx| {
+                let v = w.active_editor(cx).unwrap().read(cx);
+                v.path == a && v.state.read(cx).cursor_position().line == line
+            })
+        });
+        rig.cx.run_until_parked();
+    };
+    assert_eq!(active(&rig), b);
+    go(&mut rig, 20);
+    go(&mut rig, 3);
+    let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(s.text().len()..s.text().len(), cx));
+    rig.cx.run_until_parked();
+    go(&mut rig, 20);
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string().matches("xword").count()), 2, "nothing is deleted");
+}

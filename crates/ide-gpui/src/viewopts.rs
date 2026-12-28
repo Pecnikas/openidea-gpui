@@ -77,8 +77,12 @@ fn zoomed_size(base: f32, zoom: i32) -> f32 {
     (base + zoom as f32).round().max(MIN_CODE_SIZE)
 }
 
-fn line_height_for(size: f32) -> f32 {
-    (f32::from(metrics::LH_CODE) * size / DEFAULT_CODE_SIZE).round()
+/// `ratio` is what `editor.lineSpacing` asks for one point of the font size.
+fn line_height_for(size: f32, ratio: Option<f32>) -> f32 {
+    match ratio {
+        Some(ratio) => (ratio * size).ceil(),
+        None => (f32::from(metrics::LH_CODE) * size / DEFAULT_CODE_SIZE).round(),
+    }
 }
 
 /// The editor zoom in points over the default size; UI thread only.
@@ -90,9 +94,21 @@ pub fn set_editor_zoom(zoom: i32) {
     ZOOM.set(zoom.clamp(MIN_ZOOM, MAX_ZOOM));
 }
 
+/// Where the editor zoom is kept between sessions.
+const ZOOM_KEY: &str = "editor-zoom";
+
+/// Takes the editor zoom of the last session; Presentation mode keeps its own.
+pub fn restore_editor_zoom(backend: &crate::backend::Backend) {
+    if !crate::modes::presenting()
+        && let Some(zoom) = crate::session::ui_load(&backend.dirs.data, ZOOM_KEY)
+    {
+        set_editor_zoom(zoom);
+    }
+}
+
 /// Rows grow with the font, rounded to whole pixels.
 pub fn code_line_height() -> Pixels {
-    px(line_height_for(f32::from(code_size())))
+    px(line_height_for(f32::from(code_size()), crate::theme::line_ratio()))
 }
 
 /// Wrapped continuation lines keep the indent of the first line when `editor.general.softWrapIndent` is on.
@@ -240,6 +256,9 @@ impl Workspace {
 
     pub fn zoom_editors(&mut self, step: i32, cx: &mut Context<Self>) {
         ZOOM.set(stepped(ZOOM.get(), step));
+        if !crate::modes::presenting() {
+            crate::session::ui_store(&self.backend().dirs.data, ZOOM_KEY, &ZOOM.get());
+        }
         cx.refresh_windows();
     }
 
@@ -349,10 +368,11 @@ mod tests {
 
     #[test]
     fn rows_follow_the_effective_font_size_and_never_collapse() {
-        assert_eq!(line_height_for(13.), 22.);
-        assert!(line_height_for(48.) > 48.);
+        assert_eq!(line_height_for(13., None), 22.);
+        assert!(line_height_for(48., None) > 48.);
         assert_eq!(zoomed_size(6., -6), MIN_CODE_SIZE);
-        assert!(line_height_for(zoomed_size(6., -6)) >= 10.);
+        assert!(line_height_for(zoomed_size(6., -6), None) >= 10.);
+        assert_eq!([13., 26.].map(|size| line_height_for(size, Some(1.5))), [20., 39.]);
     }
 
     #[test]

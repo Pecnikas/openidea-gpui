@@ -311,6 +311,12 @@ fn collect(view: &mut DocView, id: u64, settle: u64, cx: &mut Context<DocView>) 
     if problems.is_empty() {
         return;
     }
+    // A list names the class each Java fix is for.
+    let name = |d: &ide_core::Diagnostic| match view.language.as_str() {
+        "java" => text.slice(lsp::offset_of(&text, d.range.start)..lsp::offset_of(&text, d.range.end)).to_string(),
+        _ => String::new(),
+    };
+    let problems: Vec<_> = problems.into_iter().map(|d| (name(&d), d)).collect();
     p.running = true;
     let (slot, path, len) = (p.slot.clone(), view.path.clone(), text.len());
     let Some(provider) = view.provider.clone() else { return };
@@ -331,11 +337,11 @@ async fn find(
     request: RequestId,
     doc: DocId,
     path: &Path,
-    problems: Vec<ide_core::Diagnostic>,
+    problems: Vec<(String, ide_core::Diagnostic)>,
 ) -> IdeResult<Vec<Fix>> {
     let mut found: Vec<Fix> = Vec::new();
     let mut seen = std::collections::HashSet::new();
-    for d in problems {
+    for (name, d) in problems {
         if !seen.insert(format!("{:?}", (d.range, &d.message, &d.code, &d.source))) {
             continue;
         }
@@ -361,10 +367,25 @@ async fn find(
         let mut all: Vec<&CodeAction> = found.iter().map(|f| &f.action).collect();
         all.push(&fix);
         if merge(path, &all).is_some() {
-            found.push(Fix { title: fix.title.clone(), action: fix });
+            found.push(Fix { title: import_title(&name, &fix), action: fix });
         }
     }
     Ok(found)
+}
+
+/// What the list calls `fix`: the class a Java fix imports for `name`, else the server's title, which jdtls writes in
+/// English or Chinese only.
+fn import_title(name: &str, fix: &CodeAction) -> String {
+    let files = fix.edit.iter().flat_map(|e| &e.files);
+    let added = files.flat_map(|f| match f {
+        FileEdit::Edit { edits, .. } => edits.as_slice(),
+        _ => &[],
+    });
+    let added: Vec<&str> = added.map(|e| e.new_text.as_str()).collect();
+    match crate::jvmimports::imported_names(&added.join("\n"), name, None).as_slice() {
+        [class] => class.clone(),
+        _ => fix.title.clone(),
+    }
 }
 
 /// A later edit of the pasted text drops the pending import.
@@ -537,5 +558,12 @@ mod tests {
         let lifted = with_command_edit(a.clone(), Path::new("/p/a.rs"));
         assert_eq!(merge(Path::new("/p/a.rs"), &[&lifted]).unwrap().files.len(), 1);
         assert!(with_command_edit(a, Path::new("/p/b.rs")).edit.is_none());
+    }
+
+    #[test]
+    fn a_java_import_is_listed_by_the_class_it_imports() {
+        let fix = action("导入“Größe$A”(com.größe)", (0, 0), "import java.util.List;\nimport com.größe.Größe$A;\n");
+        assert_eq!(import_title("Größe$A", &fix), "com.größe.Größe$A");
+        assert_eq!(import_title("", &fix), fix.title, "the server's title for the other languages");
     }
 }

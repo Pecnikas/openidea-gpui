@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Rig, rig_with};
+use common::{Rig, rig_fake, rig_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::search::{DEBOUNCE, FUNCTIONS_AFTER, Scope, SearchPanel};
 
@@ -96,6 +96,47 @@ fn open_in_find_window_and_usages_make_tabs_and_excluded_rows_stay(cx: &mut Test
     rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.references("Usages of x".into(), places, cx)));
     rig.until("a second tab", |cx| main.read_with(cx, |p, _| p.tab_labels().len() == 2));
     assert_eq!(main.read_with(&rig.cx, |p, _| p.tab_labels()[0].clone()), "Find");
+}
+
+#[gpui_kit::test]
+fn usages_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", "one\ntwo é needle\nneedle\n".as_bytes())]);
+    rig.trust();
+    let file = rig.project().join("a.txt");
+    let (ws, intel, panel) =
+        rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.intel().clone(), w.search_panel().clone()));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let w = ws.clone();
+    rig.until("the editor", move |cx| w.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let at = |line, col| ide_core::Range::new(ide_core::Pos::new(line, col), ide_core::Pos::new(line, col + 6));
+    let places = vec![(file.clone(), at(1, 6)), (file.clone(), at(2, 0))];
+    rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.references("Usages of x".into(), places, cx)));
+    let p = panel.clone();
+    rig.until("the usages", move |cx| p.read_with(cx, |p, _| p.listed_hits().len() == 2 && !p.is_running()));
+
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let edit = |rig: &mut Rig, range: std::ops::Range<usize>, text: &str| {
+        let edits = [(range, text.to_owned())];
+        state.update_in(&mut rig.cx, |s, window, cx| s.edit_atomic(&edits, &[(0..0, false)], window, cx));
+        rig.cx.run_until_parked();
+    };
+    edit(&mut rig, 0..0, "new\nlines\n");
+    // Only the text before the match on its line changes.
+    let start = "new\nlines\none\ntwo ".len();
+    edit(&mut rig, start..start + "é".len(), "");
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "new\nlines\none\ntwo  needle\nneedle\n");
+    let lines = panel.read_with(&rig.cx, |p, _| p.listed_hits().iter().map(|h| h.1).collect::<Vec<_>>());
+    assert_eq!(lines, [3, 4]);
+    rig.cx.update(|_, cx| {
+        panel.update(cx, |p, cx| {
+            p.select(1, cx);
+            p.open_selected(cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    let caret = view.read_with(&rig.cx, |v, cx| v.state.read(cx).cursor_position());
+    assert_eq!((caret.line, caret.character), (3, 5));
 }
 
 /// The end of a replace searches again; it must not do so in the usages the user opened while it ran.
@@ -531,4 +572,58 @@ fn a_popup_row_names_the_function_its_match_is_in(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("search-function-2").is_some(), "the row shows it");
     assert!(rig.cx.debug_bounds("search-function-1").is_none(), "a match outside any function has none");
+}
+
+#[gpui_kit::test]
+fn the_settings_of_find_usages_decide_what_is_listed(cx: &mut TestAppContext) {
+    // The server knows one usage: the start of the file asked about.
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", b"word one\nword two\n"), ("notes.md", b"the word\nwords\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the editor", move |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let focus = |rig: &mut Rig, at: usize| {
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(at..at, cx);
+        });
+        rig.cx.run_until_parked();
+    };
+    let open = |rig: &mut Rig, checks: &[&'static str]| {
+        rig.cx.update(|window, cx| {
+            window.dispatch_action(Box::new(ide_gpui::usagesettings::FindUsagesSettings), cx);
+        });
+        rig.cx.run_until_parked();
+        for name in checks {
+            rig.cx.update(|window, _| window.refresh());
+            rig.cx.run_until_parked();
+            let row = rig.cx.debug_bounds(name).expect("the check box");
+            let at = gpui_kit::point(row.left() + gpui_kit::px(8.), row.center().y);
+            rig.cx.simulate_click(at, gpui_kit::Modifiers::none());
+        }
+    };
+    let main = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+
+    focus(&mut rig, 10);
+    open(&mut rig, &["usages-text"]);
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(rig.asked("textDocument/references"), 0, "Escape does not search");
+
+    open(&mut rig, &["usages-text"]);
+    rig.cx.simulate_keystrokes("enter");
+    let p = main.clone();
+    rig.until("the usages", move |cx| p.read_with(cx, |p, _| p.listed_hits().len() == 2));
+    let listed = main.read_with(&rig.cx, |p, _| p.listed_hits());
+    assert_eq!(listed, [("a.fk".to_owned(), 0), ("notes.md".to_owned(), 0)], "code is the server's to answer for");
+
+    focus(&mut rig, 10);
+    open(&mut rig, &["usages-text", "usages-skip"]);
+    rig.cx.simulate_keystrokes("enter");
+    let s = state.clone();
+    rig.until("the only usage", move |cx| s.read_with(cx, |s, _| s.cursor() == 0));
+    assert_eq!(main.read_with(&rig.cx, |p, _| p.listed_hits().len()), 2, "the list before stays");
 }

@@ -10,6 +10,7 @@ pub mod cmake;
 mod code_style;
 pub mod dotnet;
 mod editor;
+pub mod emmet;
 pub mod files;
 mod go;
 mod import;
@@ -69,6 +70,7 @@ pub(super) fn ensure_builtins(cx: &mut App) {
     builtins.extend(files::pages());
     builtins.extend(templates::pages());
     builtins.extend(postfix::pages());
+    builtins.extend(emmet::pages());
     builtins.extend(vcs::pages());
     builtins.extend(build::pages());
     builtins.extend(cmake::pages());

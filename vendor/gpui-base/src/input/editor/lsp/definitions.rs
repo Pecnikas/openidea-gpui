@@ -63,7 +63,8 @@ impl InputBaseState<EditorMode> {
         let task = provider.definitions(&self.text, offset, window, cx);
         let mut symbol_range = self.text.word_range(offset).unwrap_or(offset..offset);
         let editor = cx.entity();
-        self.extras.lsp._hover_task = cx.spawn_in(window, async move |_, cx| {
+        self.extras.lsp._hover_task = Task::ready(Ok(()));
+        self.extras.lsp._hover_definition_task = cx.spawn_in(window, async move |_, cx| {
             let locations = task.await?;
 
             _ = editor.update(cx, |editor, cx| {

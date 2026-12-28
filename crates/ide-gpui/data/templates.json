@@ -3212,7 +3212,8 @@
     "vue",
     "svelte",
     "markdown",
-    "mdx"
+    "mdx",
+    "jsx"
    ]
   },
   {
@@ -4100,6 +4101,7 @@
      "defaultValue": "\"i\""
     }
    ],
+   "wrapCompound": "loose",
    "id": "ts.fori",
    "langs": [
     "typescript",
@@ -4115,6 +4117,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "ts.nn",
    "langs": [
     "typescript",
@@ -4130,6 +4133,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "ts.notnull",
    "langs": [
     "typescript",
@@ -4145,6 +4149,7 @@
    "description": "if (expr == null)",
    "body": "if ($EXPR$ == null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "ts.null",
    "langs": [
     "typescript",
@@ -4174,6 +4179,7 @@
    "key": "cast",
    "description": "(expr as Type)",
    "body": "($EXPR$ as $TYPE$)$END$",
+   "wrapCompound": "loose",
    "id": "ts.cast",
    "langs": [
     "typescript",
@@ -4440,6 +4446,7 @@
    "description": "if expr is None:",
    "body": "if $EXPR$ is None:\n\t$END$",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "py.ifn",
    "langs": [
     "python"
@@ -4450,6 +4457,7 @@
    "description": "if expr is not None:",
    "body": "if $EXPR$ is not None:\n\t$END$",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "py.ifnn",
    "langs": [
     "python"
@@ -4460,6 +4468,7 @@
    "description": "if expr is not None:",
    "body": "if $EXPR$ is not None:\n\t$END$",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "py.nn",
    "langs": [
     "python"
@@ -4470,6 +4479,7 @@
    "description": "if expr is None:",
    "body": "if $EXPR$ is None:\n\t$END$",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "py.null",
    "langs": [
     "python"
@@ -4717,6 +4727,7 @@
      "defaultValue": "\"i\""
     }
    ],
+   "wrapCompound": "loose",
    "id": "go.fori",
    "langs": [
     "go"
@@ -4727,6 +4738,7 @@
    "description": "if expr != nil",
    "body": "if $EXPR$ != nil {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "go.nn",
    "langs": [
     "go"
@@ -4737,6 +4749,7 @@
    "description": "if expr == nil",
    "body": "if $EXPR$ == nil {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "go.null",
    "langs": [
     "go"
@@ -4747,6 +4760,7 @@
    "description": "if expr != nil",
    "body": "if $EXPR$ != nil {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "go.notnil",
    "langs": [
     "go"
@@ -4757,6 +4771,7 @@
    "description": "if expr == nil",
    "body": "if $EXPR$ == nil {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "go.nil",
    "langs": [
     "go"
@@ -4951,6 +4966,7 @@
    "description": "if (expr == null)",
    "body": "if ($EXPR$ == null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "zig.null",
    "langs": [
     "zig"
@@ -5119,6 +5135,7 @@
      "defaultValue": "\"i\""
     }
    ],
+   "wrapCompound": "loose",
    "id": "java.fori",
    "langs": [
     "java"
@@ -5146,6 +5163,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "java.nn",
    "langs": [
     "java"
@@ -5156,6 +5174,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "java.notnull",
    "langs": [
     "java"
@@ -5166,6 +5185,7 @@
    "description": "if (expr == null)",
    "body": "if ($EXPR$ == null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "java.null",
    "langs": [
     "java"
@@ -5415,6 +5435,7 @@
      "defaultValue": "\"i\""
     }
    ],
+   "wrapCompound": true,
    "id": "kt.fori",
    "langs": [
     "kotlin"
@@ -5425,6 +5446,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "kt.nn",
    "langs": [
     "kotlin"
@@ -5435,6 +5457,7 @@
    "description": "if (expr == null)",
    "body": "if ($EXPR$ == null) {\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "kt.null",
    "langs": [
     "kotlin"
@@ -5473,6 +5496,7 @@
    "key": "cast",
    "description": "(expr as Type)",
    "body": "($EXPR$ as $TYPE$)$END$",
+   "wrapCompound": true,
    "id": "kt.cast",
    "langs": [
     "kotlin"
@@ -5534,6 +5558,7 @@
    "description": "if (expr == null)",
    "body": "if ($EXPR$ == null)\n{\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "cs.null",
    "langs": [
     "csharp"
@@ -5544,6 +5569,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null)\n{\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "cs.notnull",
    "langs": [
     "csharp"
@@ -5554,6 +5580,7 @@
    "description": "if (expr != null)",
    "body": "if ($EXPR$ != null)\n{\n\t$END$\n}",
    "statement": true,
+   "wrapCompound": "loose",
    "id": "cs.nn",
    "langs": [
     "csharp"
@@ -6276,6 +6303,263 @@
    "langs": [
     "cpp",
     "objective-cpp"
+   ]
+  },
+  {
+   "key": "if",
+   "description": "if (expr)",
+   "body": "if ($EXPR$) {\n\t$END$\n}",
+   "statement": true,
+   "id": "php.if",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "else",
+   "description": "if (!expr)",
+   "body": "if (!$EXPR$) {\n\t$END$\n}",
+   "statement": true,
+   "wrapCompound": true,
+   "id": "php.else",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "not",
+   "description": "!expr",
+   "body": "!$EXPR$$END$",
+   "wrapCompound": true,
+   "id": "php.not",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "nn",
+   "description": "if (expr !== null)",
+   "body": "if ($EXPR$ !== null) {\n\t$END$\n}",
+   "statement": true,
+   "wrapCompound": true,
+   "id": "php.nn",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "notnull",
+   "description": "if (expr !== null)",
+   "body": "if ($EXPR$ !== null) {\n\t$END$\n}",
+   "statement": true,
+   "wrapCompound": true,
+   "id": "php.notnull",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "null",
+   "description": "if (expr === null)",
+   "body": "if ($EXPR$ === null) {\n\t$END$\n}",
+   "statement": true,
+   "wrapCompound": true,
+   "id": "php.null",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "isset",
+   "description": "isset(expr)",
+   "body": "isset($EXPR$)$END$",
+   "expressionTypes": [
+    "identifier",
+    "member"
+   ],
+   "id": "php.isset",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "empty",
+   "description": "empty(expr)",
+   "body": "empty($EXPR$)$END$",
+   "id": "php.empty",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "var",
+   "description": "$name = expr;",
+   "body": "$$$NAME$ = $EXPR$;$END$",
+   "statement": true,
+   "variables": [
+    {
+     "name": "NAME",
+     "expression": "suggestVariableName()",
+     "defaultValue": "\"value\""
+    }
+   ],
+   "id": "php.var",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "return",
+   "description": "return expr;",
+   "body": "return $EXPR$;$END$",
+   "statement": true,
+   "id": "php.return",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "echo",
+   "description": "echo expr;",
+   "body": "echo $EXPR$;$END$",
+   "statement": true,
+   "id": "php.echo",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "var_dump",
+   "description": "var_dump(expr);",
+   "body": "var_dump($EXPR$);$END$",
+   "statement": true,
+   "id": "php.var_dump",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "foreach",
+   "description": "foreach (expr as $item)",
+   "body": "foreach ($EXPR$ as $$$ITEM$) {\n\t$END$\n}",
+   "statement": true,
+   "variables": [
+    {
+     "name": "ITEM",
+     "expression": "unusedVariable(\"item\", \"child\")",
+     "defaultValue": "\"item\""
+    }
+   ],
+   "id": "php.foreach",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "forek",
+   "description": "foreach (expr as $key => $item)",
+   "body": "foreach ($EXPR$ as $$$KEY$ => $$$ITEM$) {\n\t$END$\n}",
+   "statement": true,
+   "variables": [
+    {
+     "name": "KEY",
+     "expression": "unusedVariable(\"key\", \"childKey\")",
+     "defaultValue": "\"key\""
+    },
+    {
+     "name": "ITEM",
+     "expression": "unusedVariable(\"item\", \"child\")",
+     "defaultValue": "\"item\""
+    }
+   ],
+   "id": "php.forek",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "fori",
+   "description": "for ($i = 0; $i < expr; $i++)",
+   "body": "for ($$$I$ = 0; $$$I$ < $EXPR$; $$$I$++) {\n\t$END$\n}",
+   "statement": true,
+   "wrapCompound": true,
+   "variables": [
+    {
+     "name": "I",
+     "expression": "unusedVariable(\"i\", \"j\", \"k\")",
+     "defaultValue": "\"i\""
+    }
+   ],
+   "id": "php.fori",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "while",
+   "description": "while (expr)",
+   "body": "while ($EXPR$) {\n\t$END$\n}",
+   "statement": true,
+   "id": "php.while",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "switch",
+   "description": "switch (expr)",
+   "body": "switch ($EXPR$) {\n\t$END$\n}",
+   "statement": true,
+   "id": "php.switch",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "match",
+   "description": "match (expr)",
+   "body": "match ($EXPR$) {\n\t$END$\n}",
+   "id": "php.match",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "count",
+   "description": "count(expr)",
+   "body": "count($EXPR$)$END$",
+   "id": "php.count",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "par",
+   "description": "(expr)",
+   "body": "($EXPR$)$END$",
+   "id": "php.par",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "try",
+   "description": "try { expr } catch",
+   "body": "try {\n\t$EXPR$;$END$\n} catch (\\Exception $$e) {\n\tthrow $$e;\n}",
+   "statement": true,
+   "id": "php.try",
+   "langs": [
+    "php"
+   ]
+  },
+  {
+   "key": "throw",
+   "description": "throw expr;",
+   "body": "throw $EXPR$;$END$",
+   "statement": true,
+   "id": "php.throw",
+   "langs": [
+    "php"
    ]
   }
  ],
@@ -7962,6 +8246,134 @@
     "body": "($SELECTION$)$END$",
     "kind": "expression",
     "id": "ruby.7"
+   }
+  ],
+  "django-html": [
+   {
+    "description": "if",
+    "body": "{% if $COND$ %}\n\t$SELECTION$\n{% endif %}$END$",
+    "variables": [
+     {
+      "name": "COND",
+      "defaultValue": "\"condition\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.0"
+   },
+   {
+    "description": "for",
+    "body": "{% for $ITEM$ in $ITEMS$ %}\n\t$SELECTION$\n{% endfor %}$END$",
+    "variables": [
+     {
+      "name": "ITEM",
+      "defaultValue": "\"item\""
+     },
+     {
+      "name": "ITEMS",
+      "defaultValue": "\"items\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.1"
+   },
+   {
+    "description": "with",
+    "body": "{% with $NAME$=$VALUE$ %}\n\t$SELECTION$\n{% endwith %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"name\""
+     },
+     {
+      "name": "VALUE",
+      "defaultValue": "\"value\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.2"
+   },
+   {
+    "description": "block",
+    "body": "{% block $NAME$ %}\n\t$SELECTION$\n{% endblock %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"block\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.3"
+   },
+   {
+    "description": "{{ }}",
+    "body": "{{ $SELECTION$ }}$END$",
+    "kind": "expression",
+    "id": "template.4"
+   }
+  ],
+  "jinja-html": [
+   {
+    "description": "if",
+    "body": "{% if $COND$ %}\n\t$SELECTION$\n{% endif %}$END$",
+    "variables": [
+     {
+      "name": "COND",
+      "defaultValue": "\"condition\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.0"
+   },
+   {
+    "description": "for",
+    "body": "{% for $ITEM$ in $ITEMS$ %}\n\t$SELECTION$\n{% endfor %}$END$",
+    "variables": [
+     {
+      "name": "ITEM",
+      "defaultValue": "\"item\""
+     },
+     {
+      "name": "ITEMS",
+      "defaultValue": "\"items\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.1"
+   },
+   {
+    "description": "with",
+    "body": "{% with $NAME$=$VALUE$ %}\n\t$SELECTION$\n{% endwith %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"name\""
+     },
+     {
+      "name": "VALUE",
+      "defaultValue": "\"value\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.2"
+   },
+   {
+    "description": "block",
+    "body": "{% block $NAME$ %}\n\t$SELECTION$\n{% endblock %}$END$",
+    "variables": [
+     {
+      "name": "NAME",
+      "defaultValue": "\"block\""
+     }
+    ],
+    "kind": "statement",
+    "id": "template.3"
+   },
+   {
+    "description": "{{ }}",
+    "body": "{{ $SELECTION$ }}$END$",
+    "kind": "expression",
+    "id": "template.4"
    }
   ]
  }

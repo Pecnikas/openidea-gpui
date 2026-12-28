@@ -627,6 +627,7 @@ impl TermView {
 
     pub fn copy(&mut self, cx: &mut Context<Self>) {
         if let Some(text) = self.term.selection_to_string().filter(|t| !t.is_empty()) {
+            cx.default_global::<crate::actions::ClipHistory>().record(text.clone(), false);
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         } else if !cfg!(target_os = "macos") && self.term.mode().intersects(TermMode::MOUSE_MODE) {
             // A program that tracks the mouse keeps its own selection and copies it on ^C.
@@ -646,6 +647,10 @@ impl TermView {
 
     pub fn paste(&mut self, cx: &mut Context<Self>) {
         let Some(text) = cx.read_from_clipboard().and_then(|c| c.text()) else { return };
+        self.paste_text(&text, cx);
+    }
+
+    fn paste_text(&mut self, text: &str, cx: &mut Context<Self>) {
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
             // An embedded end marker would let pasted text escape the bracket.
@@ -1199,6 +1204,13 @@ impl Render for TermView {
             .on_action(cx.listener(|this, _: &Interrupt, _, cx| this.write("\x03".into(), cx)))
             .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
+            .on_action(cx.listener(|_, _: &crate::actions::PasteFromHistory, window, cx| {
+                let view = cx.weak_entity();
+                let paste = move |text: String, _: &mut Window, cx: &mut App| {
+                    view.update(cx, |v, cx| v.paste_text(&text, cx)).ok();
+                };
+                crate::pastehistory::choose(paste, window, cx);
+            }))
             .on_mouse_down_out(cx.listener(|this, _, _, _| this.selecting = false))
             .on_mouse_down(
                 MouseButton::Left,

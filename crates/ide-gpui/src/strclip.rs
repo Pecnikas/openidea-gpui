@@ -2,7 +2,7 @@
 //! quoted string is escaped, several lines become one string per line joined with `+` where a concatenation can stand,
 //! and what is copied from a string loses its escapes. JSX attributes have no escapes and stay as they are. In C# and
 //! Swift the same is done for plain strings, on one line; verbatim, raw, multi-line and interpolated ones stay as they
-//! are.
+//! are. Ruby's `"…"` and `'…'` keep to the escapes that each of them has.
 
 use crate::actions::{Out, Sel};
 use std::ops::Range;
@@ -16,6 +16,9 @@ enum Escapes {
     Js,
     CSharp,
     Swift,
+    Ruby,
+    /// Ruby's `'…'`, where only `\\` and `\'` are escapes.
+    RubySingle,
 }
 
 fn escapes(language: &str) -> Option<Escapes> {
@@ -23,12 +26,14 @@ fn escapes(language: &str) -> Option<Escapes> {
         "javascript" | "javascriptreact" | "typescript" | "typescriptreact" => Some(Escapes::Js),
         "csharp" => Some(Escapes::CSharp),
         "swift" => Some(Escapes::Swift),
+        "ruby" => Some(Escapes::Ruby),
         _ => None,
     }
 }
 
 struct Literal {
     quote: char,
+    kind: Escapes,
     /// The indentation of the following lines when several lines may become a concatenation.
     split: Option<String>,
 }
@@ -55,7 +60,7 @@ fn literals(language: &str, text: &str, sels: &[Sel], unit: &str) -> Option<Vec<
 fn literal(kind: Escapes, root: Node, text: &str, range: Range<usize>, unit: &str) -> Option<Literal> {
     let mut node = root.descendant_for_byte_range(range.start, range.end)?;
     let string = match kind {
-        Escapes::Js => "string",
+        Escapes::Js | Escapes::Ruby | Escapes::RubySingle => "string",
         Escapes::CSharp => "string_literal",
         Escapes::Swift => "line_string_literal",
     };
@@ -72,16 +77,32 @@ fn literal(kind: Escapes, root: Node, text: &str, range: Range<usize>, unit: &st
     let cut = |n: Node| [range.start, range.end].iter().any(|at| n.start_byte() < *at && *at < n.end_byte());
     let mut parts = node.children(&mut cursor);
     if parts.any(|n| {
-        n.kind() == "interpolated_expression" || matches!(n.kind(), "escape_sequence" | "str_escaped_char") && cut(n)
+        matches!(n.kind(), "interpolated_expression" | "interpolation")
+            || matches!(n.kind(), "escape_sequence" | "str_escaped_char") && cut(n)
     }) {
         return None;
+    }
+    if kind == Escapes::Ruby {
+        let joined = node.parent().is_some_and(|p| p.kind() == "chained_string");
+        let cut = |at: usize| {
+            let before = &text[node.start_byte() + 1..at];
+            (before.len() - before.trim_end_matches('\\').len()) % 2 == 1
+        };
+        if joined || source.contains('\n') || cut(range.start) || cut(range.end) {
+            return None;
+        }
+        return match quote {
+            '"' => Some(Literal { quote, kind, split: None }),
+            '\'' => Some(Literal { quote, kind: Escapes::RubySingle, split: None }),
+            _ => None,
+        };
     }
     if kind != Escapes::Js {
         // The path of a `#line` has no escapes; an empty `$""` reads as a `$` and a string.
         let marked = text[..node.start_byte()].ends_with(['$', '@', '#']);
         let directive = node.parent().is_some_and(|p| p.kind().starts_with("preproc_"));
         let plain = !marked && !directive && !source.contains('\n');
-        return (plain && quote == '"').then_some(Literal { quote, split: None });
+        return (plain && quote == '"').then_some(Literal { quote, kind, split: None });
     }
     // Markup without a closing tag yet reads as plain code.
     let before = text[..node.start_byte()].strip_suffix('=');
@@ -96,7 +117,7 @@ fn literal(kind: Escapes, root: Node, text: &str, range: Range<usize>, unit: &st
         let code = &text[line..];
         format!("{}{unit}", &code[..code.len() - code.trim_start_matches([' ', '\t']).len()])
     });
-    Some(Literal { quote, split })
+    Some(Literal { quote, kind, split })
 }
 
 /// Whether the file has markup at all, or an error that may be markup being typed.
@@ -149,10 +170,34 @@ fn concatenable(node: Node, parent: Node, text: &str) -> bool {
     }
 }
 
+/// What starts an interpolation in Ruby after a `#`.
+const INTERPOLATES: [char; 3] = ['{', '$', '@'];
+
+/// `insert` without the interpolation its ends would start in Ruby with the `#`, or the name or brace, next to `range`.
+fn keep_literal(doc: &str, range: &Range<usize>, mut insert: String, kind: Escapes) -> String {
+    if kind != Escapes::Ruby {
+        return insert;
+    }
+    if insert.ends_with('#') && doc[range.end..].starts_with(INTERPOLATES) {
+        insert.insert(insert.len() - 1, '\\');
+    }
+    if doc[..range.start].ends_with('#') && insert.starts_with(INTERPOLATES) {
+        insert.insert(0, '\\');
+    }
+    insert
+}
+
 fn escaped(text: &str, quote: char, kind: Escapes) -> String {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
+            '\\' | '\'' if kind == Escapes::RubySingle => out.extend(['\\', c]),
+            _ if kind == Escapes::RubySingle => out.push(c),
+            // `#{x}`, `#$x` and `#@x` interpolate.
+            '#' if kind == Escapes::Ruby && chars.peek().is_some_and(|c| INTERPOLATES.contains(c)) => {
+                out.push_str("\\#");
+            }
             '\\' => out.push_str("\\\\"),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
@@ -170,7 +215,6 @@ fn escaped(text: &str, quote: char, kind: Escapes) -> String {
 
 /// What pasting `text` does when every selection is inside a string; `None` leaves the paste as it is.
 pub fn paste(language: &str, doc: &str, sels: &[Sel], text: &str, unit: &str) -> Option<Out> {
-    let kind = escapes(language)?;
     let text = text.replace("\r\n", "\n");
     let mut sels = sels.to_vec();
     sels.sort_by_key(|s| s.range().start);
@@ -178,13 +222,19 @@ pub fn paste(language: &str, doc: &str, sels: &[Sel], text: &str, unit: &str) ->
     let insert = |l: &Literal| match &l.split {
         // A line break at the end stays in the last string instead of adding an empty one.
         Some(indent) => {
-            let lines: Vec<String> = text.split_inclusive('\n').map(|line| escaped(line, l.quote, kind)).collect();
+            let lines: Vec<String> = text.split_inclusive('\n').map(|line| escaped(line, l.quote, l.kind)).collect();
             lines.join(&format!("{0} +\n{indent}{0}", l.quote))
         }
-        None => escaped(&text, l.quote, kind),
+        None => escaped(&text, l.quote, l.kind),
     };
-    let edits: Vec<(Range<usize>, String)> = sels.iter().zip(&literals).map(|(s, l)| (s.range(), insert(l))).collect();
-    if edits.iter().all(|(_, insert)| *insert == text) {
+    let edits: Vec<(Range<usize>, String)> = sels
+        .iter()
+        .zip(&literals)
+        .map(|(s, l)| (s.range(), keep_literal(doc, &s.range(), insert(l), l.kind)))
+        .collect();
+    // Lines in a `'…'` are its text: they get no indentation.
+    let lines = text.contains('\n') && literals.iter().any(|l| l.kind == Escapes::RubySingle);
+    if !lines && edits.iter().all(|(_, insert)| *insert == text) {
         return None;
     }
     let mut grown = 0isize;
@@ -204,9 +254,8 @@ pub fn copied(language: &str, doc: &str, sels: &[Sel]) -> Option<String> {
     if sels.iter().any(Sel::empty) || !sels.iter().any(|s| doc[s.range()].contains('\\')) {
         return None;
     }
-    literals(language, doc, &sels, "")?;
-    let kind = escapes(language)?;
-    Some(sels.iter().map(|s| unescaped(&doc[s.range()], kind)).collect::<Vec<_>>().join("\n"))
+    let literals = literals(language, doc, &sels, "")?;
+    Some(sels.iter().zip(&literals).map(|(s, l)| unescaped(&doc[s.range()], l.kind)).collect::<Vec<_>>().join("\n"))
 }
 
 fn unescaped(text: &str, kind: Escapes) -> String {
@@ -221,6 +270,11 @@ fn unescaped(text: &str, kind: Escapes) -> String {
         }
         let (len, value) = match kind {
             Escapes::Js => escape(&rest[1..]),
+            Escapes::Ruby => ruby_escape(&rest[1..]),
+            Escapes::RubySingle => match rest[1..].chars().next() {
+                Some(c @ ('\\' | '\'')) => (1, Some(vec![c as u16])),
+                c => (c.map_or(0, char::len_utf8), None),
+            },
             _ => strict_escape(&rest[1..], kind),
         };
         match value {
@@ -261,6 +315,69 @@ fn escape(rest: &str) -> (usize, Option<Vec<u16>>) {
         _ => c,
     };
     (c.len_utf8(), unit(simple))
+}
+
+/// [`escape`] in Ruby's `"…"`, which drops the backslash before a character that has no escape. `\cx`, `\C-x` and `\M-x`
+/// are control characters and stay.
+fn ruby_escape(rest: &str) -> (usize, Option<Vec<u16>>) {
+    let Some(c) = rest.chars().next() else { return (0, None) };
+    let units = |c: char| Some(c.encode_utf16(&mut [0; 2]).to_vec());
+    let simple = match c {
+        'n' => '\n',
+        'r' => '\r',
+        't' => '\t',
+        'a' => '\x07',
+        'b' => '\x08',
+        'e' => '\x1b',
+        'f' => '\x0c',
+        'v' => '\x0b',
+        's' => ' ',
+        'c' | 'C' | 'M' => return (1, None),
+        'u' => {
+            let braced = rest[1..].starts_with('{');
+            let hex = if braced {
+                rest.find('}').map(|end| (rest[2..end].trim(), end + 1))
+            } else {
+                rest.get(1..5).map(|digits| (digits, 5))
+            };
+            let hex = hex.filter(|(d, _)| (1..=6).contains(&d.len()) && d.bytes().all(|b| b.is_ascii_hexdigit()));
+            let value = hex.and_then(|(d, end)| Some((end, char::from_u32(u32::from_str_radix(d, 16).ok()?)?)));
+            return value.map_or((1, None), |(end, c)| (end, units(c)));
+        }
+        'x' | '0'..='7' => {
+            // The bytes of one character may take several escapes: `\xC3\xA9`.
+            let Some((first, mut end)) = ruby_byte(rest) else { return (1, None) };
+            let mut bytes = vec![first];
+            let len = match first {
+                0..0x80 => 1,
+                0xc2..0xe0 => 2,
+                0xe0..0xf0 => 3,
+                0xf0..0xf5 => 4,
+                _ => return (end, None),
+            };
+            while bytes.len() < len {
+                let next = rest[end..].strip_prefix('\\').and_then(ruby_byte);
+                let Some((byte, more)) = next else { return (ruby_byte(rest).map_or(1, |b| b.1), None) };
+                bytes.push(byte);
+                end += 1 + more;
+            }
+            return match std::str::from_utf8(&bytes) {
+                Ok(text) => (end, Some(text.encode_utf16().collect())),
+                Err(_) => (ruby_byte(rest).map_or(1, |b| b.1), None),
+            };
+        }
+        '\n' => return (1, Some(Vec::new())),
+        _ => c,
+    };
+    (c.len_utf8(), units(simple))
+}
+
+/// The byte `x41` or `101` stands for and the length of its digits.
+fn ruby_byte(rest: &str) -> Option<(u8, usize)> {
+    let (from, most, radix) = if rest.starts_with('x') { (1, 2, 16) } else { (0, 3, 8) };
+    let digits = rest[from..].chars().take(most).take_while(|c| c.is_digit(radix)).count();
+    let value = u32::from_str_radix(&rest[from..from + digits], radix).ok()?;
+    Some((value as u8, from + digits))
 }
 
 /// [`escape`] in C# and Swift, where a backslash before any other character is an error and stays.
@@ -431,6 +548,82 @@ mod tests {
             "s.first{/\"¦\"/}",
         ] {
             assert_eq!(pasted("swift", code, "\"\\"), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_paste_into_a_ruby_string_is_escaped_and_copied_back() {
+        for (source, text, escaped) in [
+            (
+                "a = \"|\"",
+                "say \"it's\" \\d\t#{b} #$c #@d #1 $e {f}\n",
+                "say \\\"it's\\\" \\\\d\\t\\#{b} \\#$c \\#@d #1 $e {f}\\n",
+            ),
+            ("a = '|'", "say \"it's\" \\d\t#{b} #$c", "say \"it\\'s\" \\\\d\t#{b} #$c"),
+        ] {
+            let done = source.replace('|', escaped);
+            assert_eq!(pasted("ruby", &source.replace('|', "¦"), text).unwrap().replace('¦', ""), done);
+            assert_eq!(copy("ruby", &source.replace('|', &format!("¦{escaped}¦"))).as_deref(), Some(text));
+        }
+        assert_eq!(pasted("ruby", "b '¦'", "one\ntwo").as_deref(), Some("b 'one\ntwo¦'"), "the lines stay as they are");
+    }
+
+    #[test]
+    fn a_copy_from_a_ruby_string_reads_its_own_escapes() {
+        for (source, text) in [
+            (r#"a = "¦\a\e\s\0\101\x4a\u0042\u{1F600}¦""#, "\x07\x1b \0AJB\u{1F600}"),
+            (r#"a = "¦\xC3\xA9\303\251¦""#, "éé"),
+            (r#"a = "¦\q\#{b}\é\😀¦""#, "q#{b}é😀"),
+            (r#"a = "¦\cx\C-x\M-x\xFF\uD800\u{41 42}¦""#, r"\cx\C-x\M-x\xFF\uD800\u{41 42}"),
+            (r#"a = '¦\n\x41\"\\\'¦'"#, r#"\n\x41\"\'"#),
+        ] {
+            assert_eq!(copy("ruby", source).as_deref().unwrap_or(&source.split('¦').nth(1).unwrap()), text, "{source}");
+        }
+    }
+
+    #[test]
+    fn the_ends_of_a_paste_start_no_ruby_interpolation() {
+        for (source, clip, expected) in [
+            ("a = \"#¦\"", "{b}", "a = \"#\\{b}¦\""),
+            ("a = \"#¦\"", "@b", "a = \"#\\@b¦\""),
+            ("a = \"¦{b}\"", "#", "a = \"\\#¦{b}\""),
+            ("a = \"¦c¦$b\"", "x#", "a = \"x\\#¦$b\""),
+        ] {
+            assert_eq!(pasted("ruby", source, clip).as_deref(), Some(expected), "{source}");
+        }
+        assert_eq!(pasted("ruby", "a = \"#¦ c\"", "1 #"), None);
+        assert_eq!(pasted("ruby", "a = '#¦'", "{b}"), None);
+    }
+
+    #[test]
+    fn only_plain_ruby_strings_take_an_escaped_paste() {
+        for source in [
+            "x = ok ? \"|\" : \"b\"",
+            "x = ok ? \"b\" : \"|\"",
+            "h = {\"a\":\"|\"}",
+            "h = {a:\"|\"}",
+            "\"|\".b",
+            "a = \"#{b[\"|\"]}\"",
+            "a = b / 2; c = \"|\"",
+        ] {
+            let done = pasted("ruby", &source.replace('|', "¦"), "\"").map(|t| t.replace('¦', ""));
+            assert_eq!(done, Some(source.replace('|', "\\\"")), "{source}");
+        }
+        for source in [
+            "a = \"#{b} |\"",
+            "a = `|`",
+            "a = %q(|)",
+            "a = %q(\"|\")",
+            "a = \"\n|\"",
+            "a = <<~EOS\n  \"|\"\nEOS\n",
+            "a = /\"|\"/",
+            "a = \"b\"\"|\"",
+            "a = 'b\\|c'",
+            "# \"|\"",
+            "=begin\n b \"|\"\n=end\n",
+            "__END__\n<a href=\"|\">",
+        ] {
+            assert_eq!(pasted("ruby", &source.replace('|', "¦"), "\"'\\"), None, "{source}");
         }
     }
 }

@@ -599,6 +599,12 @@ impl InspectPanel {
         intel: Entity<Intel>,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&intel, |this, _, event, cx| {
+            if let Some((path, change)) = crate::search::Change::of(event) {
+                this.follow(path, change, cx);
+            }
+        })
+        .detach();
         Self {
             workspace,
             analysis: None,
@@ -624,6 +630,30 @@ impl InspectPanel {
             task: None,
             fixing: None,
         }
+    }
+
+    /// The text of `path` changed: what was found in it stays on its code.
+    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> crate::search::Change<'a>, cx: &mut Context<Self>) {
+        let here = |found: &&mut Found| found.path == path;
+        let mut found: Vec<&mut Found> = self.files.get_mut(path).into_iter().collect();
+        found.extend(self.incoming.iter_mut().filter(here));
+        let analysis = self.analysis.clone().filter(|panel| panel.read(cx).has(path));
+        if found.is_empty() && analysis.is_none() {
+            return;
+        }
+        let change = change();
+        for problem in found.into_iter().flat_map(|f| &mut f.diagnostics) {
+            change.follow_range(&mut problem.range);
+        }
+        if let Some(Node::Problem(_, _, file, at, _)) = &mut self.selected
+            && file == path
+        {
+            *at = change.follow(*at);
+        }
+        if let Some(panel) = analysis {
+            panel.update(cx, |panel, cx| panel.follow(path, &change, cx));
+        }
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {

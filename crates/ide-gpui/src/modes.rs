@@ -197,6 +197,11 @@ impl Workspace {
     }
 }
 
+/// Whether a window is in Presentation mode.
+pub(crate) fn presenting() -> bool {
+    PRESENTING.get().0 > 0
+}
+
 fn enter_presentation() -> i32 {
     let (windows, saved) = PRESENTING.get();
     let saved = if windows == 0 { crate::viewopts::editor_zoom() } else { saved };

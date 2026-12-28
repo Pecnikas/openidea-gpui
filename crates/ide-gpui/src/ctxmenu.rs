@@ -201,6 +201,13 @@ pub fn with_http_items(mut v: Vec<Entry>) -> Vec<Entry> {
     v
 }
 
+/// Markup also has Update Tag with Emmet, after Generate.
+pub fn with_markup_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
+    let at = v.iter().position(|e| e.label() == Some("Generate\u{2026}")).map_or(v.len(), |i| i + 1);
+    v.insert(at, Entry::Item("Update Tag with Emmet\u{2026}".into(), Box::new(crate::actions::UpdateTag), read_only));
+    v
+}
+
 /// Run '<name>' and Debug '<name>' for what Run Context Configuration runs here, before Split Right.
 pub fn with_run_items(mut v: Vec<Entry>, name: &str, debug: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Split Right")).unwrap_or(v.len());
@@ -427,6 +434,9 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             }
             if view.language == "go" {
                 list = with_go_items(list, view.read_only);
+            }
+            if crate::marktags::is_markup(&view.language) && view.language != "php" {
+                list = with_markup_items(list, view.read_only);
             }
             if view.path.extension().is_some_and(|e| e == "http" || e == "rest") {
                 list = with_http_items(list);

@@ -79,6 +79,7 @@ pub struct Mapping {
 #[derive(Default)]
 pub struct Vim {
     pub mode: Mode,
+    options: SearchCase,
     /// The keys of the command being typed.
     pending: Vec<String>,
     /// Keys held while they may still become a mapping.
@@ -87,6 +88,8 @@ pub struct Vim {
     /// `/` or `?` and the pattern while it is typed.
     pub cmdline: Option<String>,
     search: Option<(String, bool)>,
+    /// The search is of `*` or `#`, which `smartcase` does not look at.
+    word_search: bool,
     anchor: usize,
     want_col: Option<usize>,
     last_find: Option<(char, char)>,
@@ -99,6 +102,30 @@ pub struct Vim {
     action: Option<String>,
     /// Keys mappings may still produce for the key being handled: a mapping that expands into itself stops here.
     budget: usize,
+}
+
+/// `ignorecase` and `smartcase` of `set`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct SearchCase {
+    pub ignore: bool,
+    pub smart: bool,
+}
+
+impl SearchCase {
+    /// Applies the words of a `set` command; `None` when one of them is not supported.
+    pub fn set(&mut self, words: &str) -> Option<()> {
+        let mut new = *self;
+        for word in words.split_whitespace() {
+            let (name, on) = word.strip_prefix("no").map_or((word, true), |name| (name, false));
+            match name {
+                "ignorecase" | "ic" => new.ignore = on,
+                "smartcase" | "scs" => new.smart = on,
+                _ => return None,
+            }
+        }
+        *self = new;
+        Some(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -201,6 +228,11 @@ impl Vim {
 
     pub fn set_maps(&mut self, maps: HashMap<MapMode, Vec<Mapping>>) {
         self.maps = maps;
+    }
+
+    /// What the rc file sets; an option its text no longer has is off again.
+    pub fn set_search_case(&mut self, options: SearchCase) {
+        self.options = options;
     }
 
     pub fn reset(&mut self) {
@@ -419,7 +451,7 @@ impl Vim {
         match kind {
             "/" | "?" => {
                 if !rest.is_empty() {
-                    self.search = Some((rest.to_owned(), kind == "?"));
+                    (self.search, self.word_search) = (Some((rest.to_owned(), kind == "?")), false);
                 }
                 if let Some(at) = self.find_match(false, 1) {
                     self.cur = at;
@@ -431,6 +463,8 @@ impl Vim {
                     self.cur = first_non_blank(&self.text, start_of_line(&self.text, n.saturating_sub(1)));
                 } else if let Some(id) = cmd.strip_prefix("action ") {
                     self.action = Some(id.trim().to_owned());
+                } else if let Some(words) = cmd.strip_prefix("set ") {
+                    self.options.set(words);
                 } else {
                     match cmd {
                         "w" | "write" => self.action = Some("SaveDocument".into()),
@@ -487,6 +521,17 @@ impl Vim {
         let back = *back != reverse;
         let t = &self.text;
         let mut at = self.cur;
+        let capital = self.options.smart && !self.word_search && pattern.chars().any(char::is_uppercase);
+        if self.options.ignore && !capital {
+            let any_case = regex::RegexBuilder::new(&regex::escape(pattern)).case_insensitive(true).build().ok()?;
+            let found: Vec<usize> = any_case.find_iter(t).map(|m| m.start()).collect();
+            for _ in 0..count.max(1) {
+                let next = found.partition_point(|m| *m <= at);
+                let before = found.partition_point(|m| *m < at);
+                at = *if back { found[..before].last().or(found.last())? } else { found.get(next).or(found.first())? };
+            }
+            return Some(at);
+        }
         for _ in 0..count.max(1) {
             at = if back {
                 t[..at].rfind(pattern.as_str()).or_else(|| t.rfind(pattern.as_str()))?
@@ -1151,7 +1196,7 @@ impl Vim {
                 if word.trim().is_empty() {
                     return Some(Parsed::Bad);
                 }
-                self.search = Some((word, k == "#"));
+                (self.search, self.word_search) = (Some((word, k == "#")), true);
                 self.cur = r.start;
                 if let Some(at) = self.find_match(false, n) {
                     self.cur = at;
@@ -1616,6 +1661,23 @@ mod tests {
         typing.key("/", t, 0..0, false);
         typing.key("f", t, 0..0, false);
         assert_eq!(typing.status(), "/f");
+    }
+
+    #[test]
+    fn ignorecase_and_smartcase_decide_what_a_search_finds() {
+        let t = "foo Foo FOO foo";
+        let mut vim = Vim::new();
+        let find = |vim: &mut Vim, at: usize, keys: &str| play(vim, t, at, keys).1;
+        assert_eq!(find(&mut vim, 0, "/foo<CR>"), 12);
+        vim.set_search_case(SearchCase { ignore: true, smart: true });
+        assert_eq!(find(&mut vim, 0, "/foo<CR>"), 4);
+        assert_eq!(find(&mut vim, 4, "2n"), 12);
+        assert_eq!(find(&mut vim, 12, "n"), 0, "wraps around");
+        assert_eq!(find(&mut vim, 0, "N"), 12);
+        assert_eq!(find(&mut vim, 0, "/FOO<CR>"), 8, "a capital makes the case count");
+        assert_eq!(find(&mut vim, 4, "*"), 8, "but not for the word at the caret");
+        find(&mut vim, 0, ":set noic<CR>");
+        assert_eq!(find(&mut vim, 0, "/foo<CR>"), 12);
     }
 
     #[test]

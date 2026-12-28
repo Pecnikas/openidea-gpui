@@ -113,6 +113,7 @@ pub fn load_rc(home: &Path, cx: &mut App) -> usize {
     }
     let state = cx.global_mut::<State>();
     state.engine.set_maps(parsed.maps);
+    state.engine.set_search_case(parsed.search_case);
     state.rc = found.map(|(p, _)| p);
     state.loaded = true;
     parsed.ignored.len()

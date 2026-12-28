@@ -45,6 +45,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("ctrl-alt-left", NavBack, ws),
         KeyBinding::new("ctrl-alt-right", NavForward, ws),
+        KeyBinding::new("ctrl-shift-backspace", crate::lsp::LastEditLocation, ws),
         KeyBinding::new("ctrl-n", OpenClass, ws),
         KeyBinding::new("ctrl-shift-n", OpenFile, ws),
         KeyBinding::new("ctrl-alt-shift-n", OpenSymbol, ws),
@@ -54,6 +55,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", GotoSuperMethod, ws),
         KeyBinding::new("ctrl-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("ctrl-alt-f7", ShowUsages, ws),
+        KeyBinding::new("ctrl-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("ctrl-f7", FindUsagesInFile, ed),
         KeyBinding::new("ctrl-f12", FileStructure, ws),
         KeyBinding::new("f11", crate::bookmarks::ToggleBookmark, ws),
@@ -97,6 +99,9 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-shift-right", crate::actions::MoveElementRight, ed),
         KeyBinding::new("ctrl-shift-u", ToggleCase, ed),
         KeyBinding::new("ctrl-shift-v", PasteFromHistory, ed),
+        // Ctrl+Shift+V is the terminal's own paste.
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         KeyBinding::new("ctrl-alt-shift-c", CopyReference, ed),
         KeyBinding::new("ctrl-alt-shift-j", SelectAllOccurrences, ed),
         KeyBinding::new("ctrl-alt-shift-t", RefactorThis, ed),
@@ -173,6 +178,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        KeyBinding::new("cmd-shift-backspace", crate::lsp::LastEditLocation, ws),
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
@@ -319,6 +325,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
+        KeyBinding::new("cmd-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("cmd-f7", FindUsagesInFile, ed),
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
@@ -366,6 +373,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook")),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook > Input")),
         KeyBinding::new("cmd-shift-v", PasteFromHistory, ed),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         // editor.copyReference
         KeyBinding::new("cmd-alt-shift-c", CopyReference, ed),
         // code.addCaretNextOccurrence, selectAllOccurrences, addCaretsToLineEnds
@@ -701,6 +710,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<NavigationBar>("Navigate", "navigate.navigationBar", "Navigation Bar"),
         a::<NavBack>("Navigate", "navigate.back", "Back"),
         a::<NavForward>("Navigate", "navigate.forward", "Forward"),
+        a::<crate::lsp::LastEditLocation>("Navigate", "navigate.lastEditLocation", "Last Edit Location"),
+        a::<crate::lsp::NextEditLocation>("Navigate", "navigate.nextEditLocation", "Next Edit Location"),
         a::<GoToDefinition>("Navigate", "navigate.declaration", "Declaration or Usages"),
         a::<GotoImplementation>("Navigate", "navigate.implementation", "Implementation(s)"),
         a::<GotoTypeDeclaration>("Navigate", "navigate.typeDeclaration", "Type Declaration"),
@@ -773,6 +784,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
         a::<FindUsagesInFile>("Find", "find.usagesInFile", "Find Usages in File"),
+        a::<crate::usagesettings::FindUsagesSettings>("Find", "find.usagesSettings", "Find Usages Settings\u{2026}"),
         a::<crate::lsp::ChooseLookupItemReplace>(
             "Code",
             "editor.chooseLookupItemReplace",
@@ -859,6 +871,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::actions::MoveElementRight>("Code", "code.moveElementRight", "Move Element Right"),
         a::<crate::actions::FillParagraph>("Edit", "code.fillParagraph", "Fill Paragraph"),
         a::<crate::actions::NextEditPoint>("Navigate", "emmet.nextEditPoint", "Next Emmet Edit Point"),
+        a::<crate::actions::UpdateTag>("Edit", "emmet.updateTag", "Update Tag with Emmet\u{2026}"),
         a::<crate::actions::PreviousEditPoint>("Navigate", "emmet.previousEditPoint", "Previous Emmet Edit Point"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<crate::actions::CompleteStatement>("Code", "code.completeStatement", "Complete Current Statement"),

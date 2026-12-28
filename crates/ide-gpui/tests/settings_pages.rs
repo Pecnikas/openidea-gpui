@@ -479,6 +479,9 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
         view.update(cx, |v, cx| {
             v.select(&main, window, cx);
             v.set_body("fn main() {\n    println!(\"edited\");$END$\n}", window, cx);
+            v.toggle_context("python-statement", window, cx);
+            v.toggle_context("python-expression", window, cx);
+            v.toggle_context("python-expression", window, cx);
             v.save(cx);
         })
     });
@@ -500,6 +503,7 @@ fn an_edited_live_template_expands_with_its_new_text_after_apply(cx: &mut TestAp
         .find(|t| t.abbrev == "main")
         .unwrap();
     assert!(main.body.contains("edited"), "{}", main.body);
+    assert_eq!(main.contexts, ["rust", "python-statement"]);
     assert!(!rig.cx.update(|_, cx| draft.read(cx).modified()));
 }
 

@@ -240,6 +240,8 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     f64::from(*crate::theme::CODE_FONT_SIZES.end()),
                     1.,
                 ),
+                Opt::float("editor.lineSpacing", "Line height", 0., f64::from(*crate::theme::LINE_SPACINGS.end()), 0.1)
+                    .hint("A multiple of the font height; it follows the font, its size and the zoom. 0 is automatic."),
                 Opt::toggle("editor.ligatures", "Enable ligatures"),
             ])),
         PageSpec::new("editor.colorScheme", groups::EDITOR, "Color Scheme")

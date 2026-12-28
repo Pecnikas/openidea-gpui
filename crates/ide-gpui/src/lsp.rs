@@ -15,12 +15,13 @@ use ide_core::event::ServerStatus;
 use ide_core::{DocId, IdeEvent, Location, Pos, RequestId, Severity};
 use ide_host::Host;
 use ide_lsp::types::{CompletionItem, GotoKind, Hover};
+use regex::Regex;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 pub mod cells;
@@ -43,6 +44,8 @@ actions!(
         ExternalDocumentation,
         NavBack,
         NavForward,
+        LastEditLocation,
+        NextEditLocation,
         RecentLocations,
         ShowUsages,
         GotoSuperMethod,
@@ -647,8 +650,11 @@ impl Provider {
 
 /// What the place `offset` adds to `language` for the live templates.
 pub fn template_context(language: &str, text: &Rope, offset: usize) -> Option<&'static str> {
-    let request = language == "http" && crate::httpedit::starts_request(&text.to_string(), offset);
-    request.then_some(crate::httpedit::REQUEST)
+    match language {
+        "http" => crate::httpedit::starts_request(&text.to_string(), offset).then_some(crate::httpedit::REQUEST),
+        "python" => crate::templates::python_context(&text.to_string(), offset),
+        _ => None,
+    }
 }
 
 /// `Site::go_return` at `offset`, when a Go postfix key is typed there.
@@ -1068,12 +1074,10 @@ fn lsp_item(
     let (range, snippet) = insertion(item, text, offset, parens);
     let range = lsp_types::Range::new(text.offset_to_position(range.start), text.offset_to_position(range.end));
     let new_text = snippet.text;
+    let (detail, description) = label_columns(item);
     lsp_types::CompletionItem {
         label: item.label.clone(),
-        label_details: Some(lsp_types::CompletionItemLabelDetails {
-            detail: item.label_detail.clone(),
-            description: item.label_description.clone().or_else(|| item.detail.clone()),
-        }),
+        label_details: Some(lsp_types::CompletionItemLabelDetails { detail, description }),
         detail: item.detail.clone(),
         filter_text: item.filter_text.clone(),
         sort_text: item.sort_text.clone(),
@@ -1086,6 +1090,31 @@ fn lsp_item(
         text_edit: Some(lsp_types::CompletionTextEdit::Edit(lsp_types::TextEdit { range, new_text })),
         ..Default::default()
     }
+}
+
+/// rust-analyzer's note of the import an item brings: ` (use std::time::Duration)`.
+static RUST_IMPORT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\(use ([^\s,()]+)[^()]*\)").unwrap());
+
+/// What stands beside the label and in the type column. An item that brings an import names its module there: types of
+/// the same name are told apart by it.
+fn label_columns(item: &CompletionItem) -> (Option<String>, Option<String>) {
+    let described = item.label_description.clone().or_else(|| item.detail.clone());
+    let detail = item.label_detail.as_deref().unwrap_or_default();
+    let Some(path) = RUST_IMPORT.captures(detail).map(|c| c[1].to_owned()) else {
+        return (item.label_detail.clone(), described);
+    };
+    let bare = |label: &str| label.trim().split(['(', '<', '!']).next().unwrap_or_default().to_owned();
+    // The whole path when it names something else: the trait of a method.
+    let module = match path.rsplit_once("::") {
+        Some((module, name)) if name == bare(&item.label) => module.to_owned(),
+        _ => path,
+    };
+    let detail = Some(RUST_IMPORT.replace(detail, "").into_owned()).filter(|d| !d.is_empty());
+    let described = match described {
+        Some(d) if bare(&d) != bare(&item.label) => format!("{d} ({module})"),
+        _ => module,
+    };
+    (detail, Some(described))
 }
 
 fn documentation(item: &CompletionItem) -> Option<lsp_types::Documentation> {
@@ -1291,12 +1320,10 @@ impl CompletionProvider for Provider {
             .filter(|_| !only_templates)
             .filter(|v| v.read(cx).language == "http")
             .and_then(|_| crate::httpedit::complete(&text.to_string(), offset, explicit));
-        let expression = self
-            .view
-            .upgrade()
-            .filter(|_| !only_templates)
-            .and_then(|v| crate::workflowexpr::file(&v.read(cx).path))
-            .map(|file| (file, text.clone()));
+        let expression = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let path = &v.read(cx).path;
+            Some((crate::workflowexpr::file(path)?, path.clone(), text.clone()))
+        });
         // The rest of an answer whose first items are on screen.
         let arrived = match self.remainder.take() {
             Remainder::Arrived(asked, at, list) if at == offset && asked == text => Some(list),
@@ -1333,10 +1360,15 @@ impl CompletionProvider for Provider {
                     let items = items.unwrap_or_default();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
-                if let Some((file, rope)) = expression {
+                if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
+                    let documents = host.project(&w)?.documents.clone();
                     let found = tokio::task::spawn_blocking(move || {
-                        crate::workflowexpr::complete(&whole, offset, file, explicit)
+                        let read = |uses: &str| {
+                            let used = crate::workflows::local_file(&path, uses)?;
+                            documents.text_of(&used).or_else(|| std::fs::read_to_string(used).ok())
+                        };
+                        crate::workflowexpr::complete(&whole, offset, file, explicit, &read)
                     });
                     if let Ok(Some(found)) = found.await {
                         let range = found.range;
@@ -1844,7 +1876,20 @@ impl Provider {
         if !crate::workflows::applies(&path) {
             return None;
         }
-        let (origin, target) = crate::workflows::target(&path, &text.to_string(), offset)?;
+        let lsp_range =
+            |r: Range<usize>| lsp_types::Range::new(text.offset_to_position(r.start), text.offset_to_position(r.end));
+        let whole = text.to_string();
+        let Some((origin, target)) = crate::workflows::target(&path, &whole, offset) else {
+            let (origin, target) = crate::workflowexpr::declaration(&whole, offset, crate::workflowexpr::file(&path)?)?;
+            let range = ide_core::Range { start: pos_at(text, target.start), end: pos_at(text, target.end) };
+            *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
+            return Some(lsp_types::LocationLink {
+                origin_selection_range: Some(lsp_range(origin)),
+                target_uri: uri_of(&path)?,
+                target_range: lsp_range(target.clone()),
+                target_selection_range: lsp_range(target),
+            });
+        };
         let target_uri = match target {
             crate::workflows::Target::Url(url) => {
                 self.definitions.borrow_mut().clear();
@@ -1856,10 +1901,9 @@ impl Provider {
                 uri_of(&file)?
             }
         };
-        let origin = lsp_types::Range::new(text.offset_to_position(origin.start), text.offset_to_position(origin.end));
         let start = lsp_types::Range::default();
         Some(lsp_types::LocationLink {
-            origin_selection_range: Some(origin),
+            origin_selection_range: Some(lsp_range(origin)),
             target_uri,
             target_range: start,
             target_selection_range: start,
@@ -2319,6 +2363,10 @@ pub enum IntelEvent {
         Option<(PathBuf, Pos)>,
         Vec<Option<ide_lsp::types::ReferenceAccess>>,
     ),
+    /// The text of an open file changed at one place: lists of places in it follow.
+    Edited(PathBuf, ide_core::TextEdit),
+    /// A reload or a refactoring replaced the text of an open file: its path, the old text and the new one.
+    Replaced(PathBuf, Rc<(String, String)>),
     /// Asks the editor of the file to list the usages at the place again.
     Usages(PathBuf, Pos),
     /// Opens the file at the place and lists its code actions, as alt-enter does.
@@ -2652,8 +2700,8 @@ pub fn server_text(name: &str, status: ServerStatus, message: Option<&str>) -> S
 #[cfg(test)]
 mod tests {
     use super::{
-        Path, PathBuf, Pos, Rope, ServerStatus, Severity, diags_in, include_span, is_c_family, offset_of, path_of,
-        pick_item, pos_at, server_text, shift, uri_of,
+        Path, PathBuf, Pos, Rope, ServerStatus, Severity, diags_in, include_span, is_c_family, label_columns,
+        offset_of, path_of, pick_item, pos_at, server_text, shift, uri_of,
     };
 
     #[test]
@@ -2666,6 +2714,27 @@ mod tests {
         assert_eq!(include_span("#define INCLUDE \"x\""), None);
         assert_eq!(include_span("#include MACRO_HEADER"), None);
         assert!(is_c_family(Path::new("a/lib.hpp")) && !is_c_family(Path::new("a/lib.rs")));
+    }
+
+    #[test]
+    fn a_rust_completion_names_the_module_it_is_imported_from() {
+        let columns = |label: &str, detail: &str, description: &str| {
+            let item = serde_json::json!({
+                "label": label, "labelDetail": detail, "labelDescription": description, "detail": null, "kind": "struct",
+                "documentation": null, "preselect": false, "deprecated": false, "insertText": label, "isSnippet": false,
+                "additionalEdits": [], "commitCharacters": [], "server": 1,
+            });
+            let (detail, description) = label_columns(&serde_json::from_value(item).unwrap());
+            (detail.unwrap_or_default(), description.unwrap_or_default())
+        };
+        let own = |d: &str, t: &str| (d.to_owned(), t.to_owned());
+        assert_eq!(columns("Duration", " (use std::time::Duration)", "Duration"), own("", "std::time"));
+        assert_eq!(columns("HashMap", "(use std::collections::HashMap)", "HashMap<K, V>"), own("", "std::collections"));
+        assert_eq!(
+            columns("write_str", "(…) (use std::fmt::Write)", "fn(&mut self, &str)"),
+            own("(…)", "fn(&mut self, &str) (std::fmt::Write)")
+        );
+        assert_eq!(columns("push", "(…)", "fn(&mut self, T)"), own("(…)", "fn(&mut self, T)"));
     }
 
     #[test]

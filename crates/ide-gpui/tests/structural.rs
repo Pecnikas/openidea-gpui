@@ -108,6 +108,28 @@ fn replace_structurally_honours_selection_and_undoes_two_files_at_once(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn results_stay_on_their_code_while_the_file_is_edited(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.rs", A.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.dispatch_action(structural::SearchStructurally);
+    rig.cx.run_until_parked();
+    let panel = current(&rig);
+    panel.update_in(&mut rig.cx, |p, window, cx| {
+        p.pattern.update(cx, |s, cx| s.set_value("$e$.unwrap()", window, cx));
+    });
+    rig.cx.run_until_parked();
+    run(&mut rig, &panel);
+    open(&mut rig, &panel, 0, "x . unwrap()");
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(0..0, "// one\n// two\n".to_owned())], &[(0..0, false)], window, cx)
+    });
+    rig.cx.run_until_parked();
+    open(&mut rig, &panel, 1, "y.unwrap()");
+}
+
+#[gpui_kit::test]
 fn cancel_and_stale_preview_never_write(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.rs", A.as_bytes()), ("b.rs", B.as_bytes())]);
     let panel = replace(&mut rig);
