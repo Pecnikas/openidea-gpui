@@ -126,7 +126,10 @@ impl FindPreview {
     }
 
     fn mount(&mut self, view: Entity<DocView>, cx: &mut Context<Self>) {
-        let state = view.read(cx).state.clone();
+        let state = view.update(cx, |v, _| {
+            v.in_preview = true;
+            v.state.clone()
+        });
         let marks = state.update(cx, |s, cx| s.create_range_decorations_collection(Vec::new(), cx));
         self.mounted = Some(Mounted { view, marks });
         self.reveal(cx);

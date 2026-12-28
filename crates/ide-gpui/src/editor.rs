@@ -374,6 +374,8 @@ pub struct DocView {
     client: u64,
     /// Set on a second view of a document: the view that owns recovery, saving and closing.
     owner: Option<WeakEntity<DocView>>,
+    /// The preview below a list of usages: what the project lacks is said in the editor tabs only.
+    pub(crate) in_preview: bool,
     /// Versions of patches that come from a sibling view; they stay out of the undo history.
     quiet: Vec<u32>,
     /// Set while this view has edits the host has not acknowledged; the owner reads it through `siblings`.
@@ -959,6 +961,7 @@ impl DocView {
             features,
             client: cx.entity_id().as_u64(),
             owner: None,
+            in_preview: false,
             quiet: Vec::new(),
             unsent: Rc::default(),
             offline: false,
@@ -4731,6 +4734,7 @@ impl Render for DocView {
                         .on_click(cx.listener(|this, _, _, cx| this.keep_mine(cx))),
                 )
         });
+        let preview = self.in_preview;
         let tidy = self.tidy_due.then(|| {
             div()
                 .id("go-tidy-banner")
@@ -5204,14 +5208,24 @@ impl Render for DocView {
                     && crate::flutter::is_pubspec(&self.path, &self.text(cx)))
                 .then(|| crate::flutter::banner(cx)),
             )
-            .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
-            .children(self.missing_interpreter(cx).map(|text| crate::python::banner(text, cx)))
-            .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
+            .children(
+                self.requirements
+                    .clone()
+                    .filter(|_| !preview)
+                    .and_then(|r| crate::requirements::banner(&r, &self.path, cx)),
+            )
+            .children(self.missing_interpreter(cx).filter(|_| !preview).map(|text| crate::python::banner(text, cx)))
+            .children(
+                self.load_changes
+                    .clone()
+                    .filter(|_| !preview)
+                    .and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)),
+            )
             .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
             .children(gone)
-            .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
+            .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::bundler::banner(&b, cx)))
             .children(crate::blame::banner(&self.blame.clone(), cx))
-            .children(self.unlinked.clone().and_then(|u| crate::unlinked::banner(&u, cx)))
+            .children(self.unlinked.clone().filter(|_| !preview).and_then(|u| crate::unlinked::banner(&u, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)
