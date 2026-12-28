@@ -10,7 +10,7 @@ use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 mod elements;
-mod javascript;
+pub(super) mod javascript;
 mod json;
 mod jsx;
 mod markdown;

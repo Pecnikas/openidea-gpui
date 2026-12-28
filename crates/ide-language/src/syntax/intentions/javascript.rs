@@ -11,29 +11,40 @@ use tree_sitter::Node;
 
 type Edit = (Range<usize>, String);
 
-/// The actions at the caret of a script, or of a `<script>` in a page or a Vue or Svelte component.
-pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
-    let Some(caret) = ask.caret() else { return };
-    let unit = &ask.style.unit;
+/// Goes through the script of the file, or each `<script>` of a page or a Vue or Svelte component: its root node, its
+/// text and where that starts in the file.
+pub(in crate::syntax) fn each_script(ask: &Ask, visit: &mut dyn FnMut(Node, &str, usize)) {
     if !matches!(ask.lang, "vue" | "svelte" | "html") {
-        out.extend(ask.tree.into_iter().flat_map(|tree| intentions(tree.root_node(), ask.text, caret, unit)));
+        if let Some(tree) = ask.tree {
+            visit(tree.root_node(), ask.text, 0);
+        }
         return;
     }
     let html = LanguageId::new("html");
     let regions = ask.syntax.analyze(&html, ask.text, |_, tree, text| Some(script_regions(tree, text)));
-    let region = regions.into_iter().flatten().find(|r| r.base <= caret && caret <= r.base + r.text.len());
-    let Some(region) = region else { return };
-    let base = region.base;
-    let found = ask.syntax.analyze(&region.language, &region.text, |_, tree, text| {
-        Some(intentions(tree.root_node(), text, caret - base, unit))
-    });
-    out.extend(found.into_iter().flatten().map(|mut intention| {
-        intention.select = intention.select.start + base..intention.select.end + base;
-        for (range, _) in &mut intention.edits {
-            *range = range.start + base..range.end + base;
+    for region in regions.into_iter().flatten() {
+        ask.syntax.analyze(&region.language, &region.text, |_, tree, text| {
+            visit(tree.root_node(), text, region.base);
+            Some(())
+        });
+    }
+}
+
+/// The actions at the caret of a script, or of a `<script>` in a page or a Vue or Svelte component.
+pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
+    let Some(caret) = ask.caret() else { return };
+    each_script(ask, &mut |root, text, base| {
+        if caret < base || base + text.len() < caret {
+            return;
         }
-        intention
-    }));
+        out.extend(intentions(root, text, caret - base, &ask.style.unit).into_iter().map(|mut intention| {
+            intention.select = intention.select.start + base..intention.select.end + base;
+            for (range, _) in &mut intention.edits {
+                *range = range.start + base..range.end + base;
+            }
+            intention
+        }));
+    });
 }
 
 fn intentions(root: Node, text: &str, caret: usize, unit: &str) -> Vec<Intention> {
@@ -168,7 +179,7 @@ fn swapped(operator: &str) -> Option<(&'static str, &'static str)> {
     })
 }
 
-fn is_comment(node: Node) -> bool {
+pub(in crate::syntax) fn is_comment(node: Node) -> bool {
     matches!(node.kind(), "comment" | "html_comment")
 }
 
@@ -178,11 +189,11 @@ fn end(node: Node) -> usize {
     last.map_or(node.end_byte(), end)
 }
 
-fn range(node: Node) -> Range<usize> {
+pub(in crate::syntax) fn range(node: Node) -> Range<usize> {
     node.start_byte()..end(node)
 }
 
-fn children(node: Node) -> Vec<Node> {
+pub(in crate::syntax) fn children(node: Node) -> Vec<Node> {
     let mut cursor = node.walk();
     node.children(&mut cursor).collect()
 }
@@ -196,7 +207,7 @@ fn walk<'t>(node: Node<'t>, f: &mut impl FnMut(Node<'t>) -> bool) {
     }
 }
 
-fn any<'t>(node: Node<'t>, test: impl Fn(Node<'t>) -> bool) -> bool {
+pub(in crate::syntax) fn any<'t>(node: Node<'t>, test: impl Fn(Node<'t>) -> bool) -> bool {
     let mut found = false;
     walk(node, &mut |n| {
         found = found || test(n);
@@ -206,11 +217,11 @@ fn any<'t>(node: Node<'t>, test: impl Fn(Node<'t>) -> bool) -> bool {
 }
 
 /// The expression in `parentheses`, after any comments.
-fn content(parentheses: Node) -> Option<Node> {
+pub(in crate::syntax) fn content(parentheses: Node) -> Option<Node> {
     children(parentheses).into_iter().find(|n| n.is_named() && !is_comment(*n))
 }
 
-fn without_parentheses(mut node: Node) -> Node {
+pub(in crate::syntax) fn without_parentheses(mut node: Node) -> Node {
     while node.kind() == "parenthesized_expression" {
         let Some(inner) = content(node) else { break };
         node = inner;

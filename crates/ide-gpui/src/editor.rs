@@ -267,6 +267,7 @@ pub struct DocView {
     pub editorconfig: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
     pub cucumber: crate::cucumber::Check,
+    pub text_inspections: crate::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
@@ -622,6 +623,9 @@ impl DocView {
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
         }
+        if provider.is_some() && !info.read_only {
+            crate::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
+        }
         let find = crate::find::Find::new(&state, window, cx);
         let rename_marks = crate::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
@@ -788,6 +792,7 @@ impl DocView {
             editorconfig: None,
             pomdup: Default::default(),
             cucumber: Default::default(),
+            text_inspections: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
@@ -880,6 +885,7 @@ impl DocView {
         crate::editorconfig::schedule(&mut this, true, cx);
         crate::pomdup::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
+        crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.
@@ -1267,35 +1273,73 @@ impl DocView {
         self.goto_kind(ide_lsp::types::GotoKind::Implementation, "Implementations", window, cx);
     }
 
+    /// Lists the usages in the Search window; those a server finds early are shown while it searches on.
     fn find_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = self.provider.clone() else { return };
         let intel = self.intel.clone();
         let word = self.word(cx);
-        let origin = (self.path.clone(), lsp::pos_at(self.state.read(cx).text(), self.state.read(cx).cursor()));
+        let state = self.state.read(cx);
+        let (len, pos) = (state.text().len(), lsp::pos_at(state.text(), state.cursor()));
+        let origin = (self.path.clone(), pos);
         let python = self.language == "python";
-        self.ask(
-            move |host, w, id, doc, pos| async move {
-                match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, false).await,
-                    false => hints::references(&host, &w, id, doc, pos, false).await,
+        use futures::StreamExt as _;
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        let task = provider.ask(&provider.usages, len, cx, move |host, w, id, doc| async move {
+            let partial = move |found| {
+                tx.unbounded_send((id, found)).ok();
+            };
+            match python {
+                true => crate::python::references(&host, &w, id, doc, pos, false, partial).await,
+                false => hints::references_so_far(&host, &w, id, doc, pos, false, partial).await,
+            }
+        });
+        let title = format!("References to {word}");
+        let list = move |found: &ide_lsp::types::References| lsp::UsageList {
+            title: title.clone(),
+            places: found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect(),
+            origin: origin.clone(),
+            access: found
+                .locations
+                .iter()
+                .map(|l| found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone()))
+                .collect(),
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let mut shown = None;
+            while let Some((request, mut found)) = rx.next().await {
+                while let Ok((_, newer)) = rx.try_recv() {
+                    found = newer;
                 }
-            },
-            move |this, found, _, cx| {
-                if found.locations.is_empty() {
-                    return this.say(Level::Info, format!("No references to {word}"), cx);
+                if !found.locations.is_empty() {
+                    let first = shown.replace(request).is_none();
+                    intel.update(cx, |i, cx| i.some_references(request, first, list(&found), cx));
                 }
-                let locations = found.locations.iter().map(|l| (l.path.to_path_buf(), l.range)).collect();
-                let access = found
-                    .locations
-                    .iter()
-                    .map(|l| found.classified.iter().find(|c| c.location == *l).and_then(|c| c.access.clone()))
-                    .collect();
-                intel.update(cx, |i, cx| {
-                    i.references_classified(format!("References to {word}"), locations, Some(origin), access, cx)
-                });
-            },
-            window,
-            cx,
-        );
+            }
+            let result = task.await;
+            if let Some(request) = shown {
+                let all = result.as_ref().ok().map(&list);
+                intel.update(cx, |_, cx| cx.emit(IntelEvent::ReferencesDone(request, all)));
+            }
+            this.update(cx, |this, cx| match result {
+                Ok(found) if found.locations.is_empty() => {
+                    this.say(Level::Info, format!("No references to {word}"), cx);
+                }
+                Ok(found) if shown.is_none() => {
+                    let lsp::UsageList { title, places, origin, access } = list(&found);
+                    intel.update(cx, |i, cx| i.references_classified(title, places, Some(origin), access, cx));
+                }
+                Ok(_) => {}
+                Err(e) => {
+                    let error = hints::failure(e.as_ref());
+                    // Cancel in the Search window, or a newer Find Usages.
+                    if shown.is_none() || error.kind != ide_core::error::ErrorKind::Cancelled {
+                        this.say(Level::Error, error.message, cx);
+                    }
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// Download Sources / Choose Sources of a library class: asks the host for the sources and opens them in its place.
@@ -1516,7 +1560,7 @@ impl DocView {
         self.ask(
             move |host, w, id, doc, pos| async move {
                 let found = match python {
-                    true => crate::python::references(&host, &w, id, doc, pos, true).await?,
+                    true => crate::python::references(&host, &w, id, doc, pos, true, |_| {}).await?,
                     false => hints::references(&host, &w, id, doc, pos, true).await?,
                 };
                 Ok(hints::usage_items(&host, &found.locations))
@@ -2726,6 +2770,7 @@ impl DocView {
         crate::editorconfig::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
+        crate::textinspect::schedule(self, false, cx);
         let mut last = None;
         let mut typed_here = false;
         let mut pasted_cr = false;
@@ -3635,6 +3680,7 @@ impl DocView {
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
+        crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
             event
             && (self.path.extension().is_some_and(|e| e == "dart")

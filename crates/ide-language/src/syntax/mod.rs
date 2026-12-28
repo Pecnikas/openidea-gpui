@@ -16,6 +16,7 @@ mod go_tags;
 mod grammars;
 mod highlight;
 mod inheritance;
+mod inspections;
 mod intentions;
 mod java_embedded;
 mod java_recursion;
@@ -33,6 +34,7 @@ mod outline;
 mod php_align;
 mod php_generate;
 mod php_quotes;
+mod php_keywords;
 mod php_rewrites;
 mod php_keywords;
 #[cfg(test)]

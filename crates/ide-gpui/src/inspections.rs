@@ -126,10 +126,142 @@ pub const BUILTINS: &[Builtin] = &[
         "Gherkin",
         Some(InspectionLevel::Warning),
     ),
+    builtin(
+        "builtin:js-shorthand-object-property",
+        "js-shorthand-object-property",
+        "Property can be replaced with shorthand",
+        "JavaScript and TypeScript",
+        Some(InspectionLevel::None),
+    ),
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:js-operator-assignment",
+            "js-operator-assignment",
+            "Assignment can be replaced with operator assignment",
+            "JavaScript and TypeScript",
+            Some(InspectionLevel::Warning),
+        )
+    },
+    builtin(
+        "builtin:js-arrow-function-braces",
+        "js-arrow-function-braces",
+        "Redundant braces around arrow function body",
+        "JavaScript and TypeScript",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
+        "builtin:js-string-concatenation-template",
+        "js-string-concatenation-template",
+        "String concatenation is used instead of template literal",
+        "JavaScript and TypeScript",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
+        "builtin:php-unnecessary-stop-statement",
+        "php-unnecessary-stop-statement",
+        "Unnecessary 'return/continue' statement",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:php-traditional-array-literal",
+            "php-traditional-array-literal",
+            "Traditional syntax array literal detected",
+            "PHP",
+            Some(InspectionLevel::WeakWarning),
+        )
+    },
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:php-unnecessary-double-quotes",
+            "php-unnecessary-double-quotes",
+            "Double quotes are unnecessary",
+            "PHP",
+            Some(InspectionLevel::WeakWarning),
+        )
+    },
+    builtin(
+        "builtin:php-isset-nested-access",
+        "php-isset-nested-access",
+        "'isset' can check nested array access and sub properties directly",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-array-push-single-element",
+        "php-array-push-single-element",
+        "'array_push()' with single element",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-unnecessary-else-branch",
+        "php-unnecessary-else-branch",
+        "Unnecessary 'else'",
+        "PHP",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
+        "builtin:html-required-alt-attribute",
+        "html-required-alt-attribute",
+        "Missing required 'alt' attribute",
+        "HTML",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:html-extra-closing-tag",
+        "html-extra-closing-tag",
+        "Redundant closing tag",
+        "HTML",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:html-required-title-element",
+        "html-required-title-element",
+        "Missing required 'title' element",
+        "HTML",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:html-empty-self-closing-tag",
+        "html-empty-self-closing-tag",
+        "Empty tag",
+        "HTML",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:yaml-recursive-alias",
+        "yaml-recursive-alias",
+        "Recursive alias",
+        "YAML",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
+        "builtin:yaml-incompatible-types",
+        "yaml-incompatible-types",
+        "Suspicious type mismatch",
+        "YAML",
+        Some(InspectionLevel::Warning),
+    ),
 ];
 
 fn by_producer(producer: &str) -> Option<&'static Builtin> {
     BUILTINS.iter().find(|b| b.producer == producer)
+}
+
+/// The group of a built-in check, as the source of its problems.
+pub fn producer_name(producer: &str) -> Option<&'static str> {
+    by_producer(producer).map(|b| b.group)
+}
+
+/// Whether the built-in check `producer` marks what it finds: at the level None it only offers its fixes.
+pub fn is_shown(profile: &Profile, producer: &str) -> bool {
+    let level = profile.get(&producer_id(producer)).and_then(|o| o.severity);
+    level.or(by_producer(producer).and_then(|b| b.level)) != Some(InspectionLevel::None)
 }
 
 /// Inspection id of everything `producer` reports.

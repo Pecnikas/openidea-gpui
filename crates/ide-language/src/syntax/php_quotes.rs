@@ -6,13 +6,13 @@ use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
 /// One character of a literal's value and where the body spells it.
-struct Char {
-    value: char,
-    range: Range<usize>,
+pub(super) struct Char {
+    pub value: char,
+    pub range: Range<usize>,
 }
 
 /// The value of a single-quoted body: only `\\` and `\'` are escapes.
-fn single_quoted(body: &str) -> Option<Vec<Char>> {
+pub(super) fn single_quoted(body: &str) -> Option<Vec<Char>> {
     let mut out = Vec::new();
     let mut chars = body.char_indices().peekable();
     while let Some((at, c)) = chars.next() {
@@ -42,7 +42,7 @@ fn double_quoted(body: &str) -> Option<Vec<Char>> {
                 at += 2;
                 continue;
             }
-            ('\\', Some(next)) if starts_escape(next, after) => return None,
+            ('\\', Some(next)) if double_quoted_escape(next, after) => return None,
             // PHP names may start with any non-ASCII letter.
             ('$', Some(next)) if next.is_ascii_alphabetic() || matches!(next, '_' | '{') || !next.is_ascii() => {
                 return None;
@@ -57,7 +57,7 @@ fn double_quoted(body: &str) -> Option<Vec<Char>> {
 }
 
 /// Whether a backslash before `next` and `after` is a double-quoted escape other than `\\`, `\"` or `\$`.
-fn starts_escape(next: char, after: Option<char>) -> bool {
+pub(super) fn double_quoted_escape(next: char, after: Option<char>) -> bool {
     match next {
         'n' | 'r' | 't' | 'v' | 'e' | 'f' | '0'..='7' => true,
         'x' => after.is_some_and(|c| c.is_ascii_hexdigit()),
@@ -67,7 +67,7 @@ fn starts_escape(next: char, after: Option<char>) -> bool {
 }
 
 /// How `chars[k]` is spelled in a literal quoted with `quote`.
-fn spelled(chars: &[Char], k: usize, quote: char) -> String {
+pub(super) fn spelled(chars: &[Char], k: usize, quote: char) -> String {
     let c = chars[k].value;
     let next = chars.get(k + 1).map(|c| c.value);
     let doubled = match (quote, c) {
@@ -76,7 +76,7 @@ fn spelled(chars: &[Char], k: usize, quote: char) -> String {
         ('\'', '\\') => matches!(next, None | Some('\\' | '\'')),
         ('"', '\\') => {
             let after = chars.get(k + 2).map(|c| c.value);
-            matches!(next, None | Some('\\' | '"' | '$')) || next.is_some_and(|n| starts_escape(n, after))
+            matches!(next, None | Some('\\' | '"' | '$')) || next.is_some_and(|n| double_quoted_escape(n, after))
         }
         _ => false,
     };
@@ -96,7 +96,7 @@ pub(super) fn replace(tree: &Tree, text: &str, caret: usize) -> Option<Vec<(Rang
     })
 }
 
-fn swap(node: Node, text: &str) -> Option<Vec<(Range<usize>, String)>> {
+pub(super) fn swap(node: Node, text: &str) -> Option<Vec<(Range<usize>, String)>> {
     let source = &text[node.byte_range()];
     let open = usize::from(source.starts_with(['b', 'B']));
     let quote = source[open..].chars().next().filter(|c| matches!(c, '\'' | '"'))?;
