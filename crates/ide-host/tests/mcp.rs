@@ -1757,6 +1757,66 @@ async fn execute_reports_output_exit_code_and_requires_confirmation() {
     assert_eq!(tabs[0].name, "MCP test");
 }
 
+/// The Run tool window prepares a Java launch itself: a classpath resolved for it already would hide
+/// that the run uses the test classpath, and a rerun of its tab would keep the old classes.
+#[tokio::test(flavor = "multi_thread")]
+async fn execute_hands_a_java_launch_to_the_window_unresolved() {
+    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
+    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
+        eprintln!("skipped: needs JAVA_HOME and mvn");
+        return;
+    }
+    let h = Harness::new();
+    h.trust().await;
+    std::fs::write(
+        h.root.join("pom.xml"),
+        "<project><modelVersion>4.0.0</modelVersion><groupId>demo</groupId><artifactId>app</artifactId>\
+         <version>1</version><properties><maven.compiler.release>11</maven.compiler.release></properties></project>",
+    )
+    .unwrap();
+    std::fs::create_dir_all(h.root.join("src/main/java/demo")).unwrap();
+    std::fs::write(
+        h.root.join("src/main/java/demo/Main.java"),
+        "package demo;\npublic class Main { public static void main(String[] a) {} }\n",
+    )
+    .unwrap();
+    let project = h.host.project("main").unwrap();
+    project.index.update(&[h.root.join("src/main/java/demo/Main.java")], &[]);
+    assert!(project.index.wait_idle(std::time::Duration::from_secs(10)));
+    let args = vec!["-cp".to_owned(), "${testClasspath}".to_owned(), "demo.Main".to_owned()];
+    let config = ide_run::RunConfig {
+        kind: "application".into(),
+        command: "java".into(),
+        args: args.clone(),
+        ..windowless_config()
+    };
+    ide_run::save_user_configs(&h.root, &[config]).unwrap();
+    h.set("runWithoutConfirmation", json!(true));
+    h.host.mcp_requests.set_ready("main", true);
+    let call = h.error("execute_run_configuration", json!({"configurationName": "MCP test"}));
+    tokio::pin!(call);
+    // Maven's first build can take longer than `request_in` waits.
+    let window = async {
+        loop {
+            if let Some(shown) = h.shown("main").pop() {
+                return shown;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    };
+    let (id, request) = tokio::select! {
+        shown = window => shown,
+        error = &mut call => panic!("{error}"),
+    };
+    h.host.mcp_requests.answer("main", id, false, Some("not started".into())).unwrap();
+    let refused = call.await;
+    assert!(refused.contains("not started"), "{refused}");
+    let McpUiRequest::RunConfiguration { config, .. } = request else { panic!("{request:?}") };
+    let config: ide_run::RunConfig = serde_json::from_value(config).unwrap();
+    assert_eq!((config.command.as_str(), &config.args), ("java", &args));
+    assert_eq!(config.extras.module.as_deref(), Some(""));
+}
+
 /// A shell configuration named `MCP test` that prints `windowless` and exits with 3.
 fn windowless_config() -> ide_run::RunConfig {
     ide_run::RunConfig {
@@ -5231,4 +5291,31 @@ async fn automation_tools_are_gated_by_session_context_in_tools_list() {
     assert!(external_tools.iter().any(|t| t.name == "save_automation"));
     assert!(external_tools.iter().any(|t| t.name == "control_automation"));
     assert!(!registry.tools_without_project().iter().any(|t| t.name == "schedule_next_run"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn java_run_points_come_from_the_window() {
+    let h = Harness::new();
+    h.trust().await;
+    std::fs::write(h.root.join("App.java"), "class App {\n  public static void main(String[] a) {}\n}\n").unwrap();
+    // Without a window there is no parser for Java.
+    let none = h.json("get_run_configurations", json!({"filePath": "App.java"})).await;
+    assert_eq!(none["runPoints"], json!([]));
+    h.host.mcp_requests.set_ready("main", true);
+    let answer = json!([{"line": 2, "elementText": "main", "config": {
+        "id": "app", "name": "App", "kind": "application", "command": "java",
+        "args": ["-cp", "${classpath}", "App"], "cwd": null, "env": {}, "detected": true, "isTest": false,
+        "debugAdapter": "java-debug",
+    }}]);
+    let call = h.json("get_run_configurations", json!({"filePath": "App.java"}));
+    let window = async {
+        let (id, request) = h.request_in("main").await;
+        h.host.mcp_requests.answer_with("main", id, true, None, Some(answer.to_string())).unwrap();
+        request
+    };
+    let (found, request) = tokio::join!(call, window);
+    assert_eq!(found["runPoints"], json!([{"line": 2, "description": "Run 'App'", "elementText": "main"}]));
+    let McpUiRequest::RunPoints { text, line, .. } = request else { panic!("not a run points request") };
+    assert!(text.contains("class App"));
+    assert_eq!(line, None);
 }

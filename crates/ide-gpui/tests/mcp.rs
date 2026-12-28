@@ -410,3 +410,23 @@ fn an_agent_sets_the_branch_and_paths_filters_of_the_git_log(cx: &mut TestAppCon
     assert_eq!((query.branches.len(), query.paths.len()), (0, 2));
     stop(&mut rig);
 }
+
+#[gpui::test]
+fn an_agent_finds_the_run_points_of_a_java_file(cx: &mut TestAppContext) {
+    let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
+    let test =
+        "package acme;\nimport org.junit.jupiter.api.Test;\nclass CartTest {\n  @Test\n  void adds() {\n  }\n}\n";
+    let mut rig = rig_with(
+        cx,
+        &[("pom.xml", b"<project><artifactId>cart</artifactId></project>"), ("CartTest.java", test.as_bytes())],
+    );
+    rig.trust();
+    let (url, token) = serve(&mut rig);
+    let answer = call(&url, &token, 1, "get_run_configurations", serde_json::json!({ "filePath": "CartTest.java" }));
+    let found = tool_text(&wait(&mut rig, &answer).expect("an answer"));
+    let found: serde_json::Value = serde_json::from_str(&found).unwrap_or_else(|_| panic!("{found}"));
+    let points: Vec<_> = found["runPoints"].as_array().expect("run points").iter().collect();
+    let shown: Vec<_> = points.iter().map(|p| (p["line"].as_u64(), p["elementText"].as_str())).collect();
+    assert_eq!(shown, [(Some(3), Some("CartTest")), (Some(5), Some("CartTest.adds"))], "{found}");
+    stop(&mut rig);
+}
