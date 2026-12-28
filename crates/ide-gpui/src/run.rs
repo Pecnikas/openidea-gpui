@@ -1402,13 +1402,23 @@ impl Run {
             None => user.push(config.clone()),
         }
         let id = config.id;
-        self.selected = Some(id.clone());
+        let previous = self.selected.replace(id.clone());
         let asked = self.key.clone();
         let task = self
             .backend
             .call_trusted(cx, move |host, w| async move { ops::run::run_save_configs(&host, &w, user, None).await });
         cx.spawn(async move |this, cx| {
-            task.await?;
+            if let Err(e) = task.await {
+                // Not saved: the picker goes back to the selection before.
+                this.update(cx, |this, cx| {
+                    if this.key == asked && this.selected.as_ref() == Some(&id) {
+                        this.selected = previous;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return Err(e);
+            }
             this.update(cx, |this, cx| {
                 // A reload asked before the save answers without this configuration and selects another one.
                 if this.key == asked {

@@ -2402,3 +2402,36 @@ fn an_edit_of_the_local_run_configurations_reloads_the_list(cx: &mut TestAppCont
     std::fs::write(local, text).unwrap();
     rig.until_clocked("the edited list", |cx| run.read_with(cx, |r, _| r.configs().iter().any(|c| c.name == "Mine")));
 }
+
+/// A `run.toml` that cannot be read keeps its bytes, the user hears why, and the picker keeps its selection.
+#[gpui_kit::test]
+fn a_damaged_configuration_file_is_never_saved_over(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    saved(&mut rig, sh("Alpha", "true"));
+    let run = run(&rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let file = rig.project().join(".openidea/run.toml");
+    let damaged: [&[u8]; 3] = [
+        b"[[configurations]\nname = \"Mine\"\n",
+        b"[[configurations]]\nname = \"Mine\"\nargs = \"run\"\n",
+        b"[[configurations]]\nname = \"\xff\"\n",
+    ];
+    for bytes in damaged {
+        std::fs::write(&file, bytes).unwrap();
+        for (what, save) in [("save", true), ("delete", false)] {
+            let told = |cx: &gpui_kit::App| {
+                let text = format!("Cannot {what} the configuration: ");
+                overlay.read(cx).log().iter().filter(|e| e.text.starts_with(&text)).count()
+            };
+            let before = rig.cx.update(|_, cx| told(cx));
+            rig.cx.update(|_, cx| {
+                run.update(cx, |r, cx| if save { r.save(sh("Beta", "true"), cx) } else { r.delete("test:Alpha", cx) })
+            });
+            rig.until("the error", |cx| cx.update(|_, cx| told(cx)) > before);
+            let selected = run.read_with(&rig.cx, |r, _| r.selected_config().map(|c| c.id.clone()));
+            assert_eq!(selected.as_deref(), Some("test:Alpha"), "{what}");
+            assert_eq!(std::fs::read(&file).unwrap(), bytes, "{what}");
+        }
+    }
+}
