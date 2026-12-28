@@ -141,7 +141,7 @@ pub fn popup_row(
 }
 
 pub fn popup_rule(cx: &App) -> Div {
-    div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(theme::palette(cx).border)
+    div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(theme::palette(cx).border_popup)
 }
 
 /// The avatar of a project: its colour gradient behind the initials.

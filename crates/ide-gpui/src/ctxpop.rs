@@ -348,7 +348,7 @@ fn rows(
             .into_any_element()
     });
     let rows = list.iter().enumerate().filter(|(_, row)| kept(row, query)).map(|(n, row)| match row {
-        Row::Sep => div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(p.border).into_any_element(),
+        Row::Sep => div().flex_none().h(px(1.)).mx(px(4.)).my(px(4.)).bg(p.border_popup).into_any_element(),
         Row::Item { id, hint, enabled, active, key, .. } => {
             let key = key.clone().unwrap_or_else(|| format!("{prefix}-{id}"));
             let check = format!("{key}-check");
