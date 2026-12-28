@@ -1956,7 +1956,7 @@ pub fn attach(window: &mut Window, cx: &mut App) {
 pub fn tooltip(
     text: impl Into<gpui_kit::SharedString>,
 ) -> impl Fn(&mut Window, &mut App) -> gpui_kit::AnyView + 'static {
-    tooltip_raw(crate::locale::text(&text.into()))
+    tooltip_raw(crate::ctxmenu::key_names(&crate::locale::text(&text.into())))
 }
 
 /// [`tooltip`] for text that is data (a variable's value), shown as it is.

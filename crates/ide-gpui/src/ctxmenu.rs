@@ -280,6 +280,53 @@ pub fn gutter_rows(annotating: bool, bookmarked: bool, field: bool) -> Vec<Row> 
     rows
 }
 
+/// `text` with the key symbols of macOS written as the names of the keys elsewhere: `⇧F6` is `Shift+F6`.
+pub fn key_names(text: &str) -> String {
+    if cfg!(target_os = "macos") { text.to_owned() } else { spelled(text) }
+}
+
+fn spelled(text: &str) -> String {
+    const MODIFIERS: [(&str, &str); 3] = [("\u{2303}\u{2318}", "Ctrl+"), ("\u{2325}", "Alt+"), ("\u{21E7}", "Shift+")];
+    let mut out = String::new();
+    let mut held = [false; 3];
+    for c in text.chars() {
+        if let Some(i) = MODIFIERS.iter().position(|(symbols, _)| symbols.contains(c)) {
+            held[i] = true;
+            continue;
+        }
+        for (held, (_, name)) in held.iter_mut().zip(MODIFIERS) {
+            if std::mem::take(held) {
+                out.push_str(name);
+            }
+        }
+        match c {
+            '\u{21A9}' => out.push_str("Enter"),
+            '\u{238B}' => out.push_str("Esc"),
+            '\u{232B}' => out.push_str("Backspace"),
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// The system's file manager.
+pub const FILE_MANAGER: &str = if cfg!(target_os = "macos") {
+    "Finder"
+} else if cfg!(windows) {
+    "Explorer"
+} else {
+    "Files"
+};
+
+/// What the action that shows a file in the system's file manager is called.
+pub const REVEAL: &str = if cfg!(target_os = "macos") {
+    "Reveal in Finder"
+} else if cfg!(windows) {
+    "Show in Explorer"
+} else {
+    "Show in Files"
+};
+
 /// Match the keymap settings on Linux and Windows and the native menu symbols on macOS.
 pub fn keystroke_label(key: &Keystroke) -> String {
     if !cfg!(target_os = "macos") {
@@ -593,6 +640,13 @@ mod tests {
         assert_eq!(label("ctrl-e"), "Ctrl+E");
         assert_eq!(label("cmd-e"), "Super+E");
         assert_eq!(label("f12"), "F12");
+    }
+
+    #[test]
+    fn key_symbols_are_spelled_out() {
+        assert_eq!(super::spelled("\u{21e7}F6"), "Shift+F6");
+        assert_eq!(super::spelled("Reformat (\u{21e7}\u{2318}L)"), "Reformat (Ctrl+Shift+L)");
+        assert_eq!(super::spelled("Next (\u{21a9}), \u{238b}"), "Next (Enter), Esc");
     }
 
     #[cfg(target_os = "macos")]

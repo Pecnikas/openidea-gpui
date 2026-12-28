@@ -3297,8 +3297,12 @@ impl Tree {
                 }))
                 .collect(),
             },
-            MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}").hint("\u{2318}\u{232B}").when(!sel.is_empty()),
-            MenuRow::item(DELETE, "Delete\u{2026}").hint("\u{232B}").when(!sel.is_empty()),
+            MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}")
+                .hint(if cfg!(target_os = "macos") { "\u{2318}\u{232B}" } else { "Alt+Delete" })
+                .when(!sel.is_empty()),
+            MenuRow::item(DELETE, "Delete\u{2026}")
+                .hint(if cfg!(target_os = "macos") { "\u{232B}" } else { "Delete" })
+                .when(!sel.is_empty()),
             MenuRow::Sep,
             MenuRow::item(REFORMAT, "Reformat Code").hint("\u{2325}\u{2318}L").when(file),
             MenuRow::item(OPTIMIZE_IMPORTS, "Optimize Imports").hint("\u{2303}\u{2325}O").when(file),
@@ -3311,7 +3315,7 @@ impl Tree {
             MenuRow::Sub {
                 label: "Open In".into(),
                 rows: vec![
-                    MenuRow::item(FINDER, "Finder").when(single && !self.backend.is_remote()),
+                    MenuRow::item(FINDER, crate::ctxmenu::FILE_MANAGER).when(single && !self.backend.is_remote()),
                     MenuRow::item(ASSOCIATED_APP, "Associated Application").when(file && !self.backend.is_remote()),
                     MenuRow::item(TERMINAL, "Terminal").when(single),
                 ]

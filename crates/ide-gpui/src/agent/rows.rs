@@ -227,7 +227,7 @@ impl AgentPanel {
         let there = path.exists();
         let rows = [
             ctxpop::Row::item(OPEN, "Open").when(there),
-            ctxpop::Row::item(REVEAL, "Reveal in Finder").when(there),
+            ctxpop::Row::item(REVEAL, crate::ctxmenu::REVEAL).when(there),
             ctxpop::Row::item(COPY_PATH, "Copy Path"),
         ];
         let (pick, close) = (cx.entity(), cx.entity());

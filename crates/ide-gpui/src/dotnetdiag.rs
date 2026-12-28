@@ -432,7 +432,7 @@ impl Render for HeapView {
                     .when(again, |d| d.on_click(cx.listener(|this, _, _, cx| this.capture(cx)))),
             )
             .children(file.map(|file| {
-                button("heap-reveal", "folder", "Reveal in Finder", true, cx)
+                button("heap-reveal", "folder", crate::ctxmenu::REVEAL, true, cx)
                     .on_click(move |_, _, cx| cx.reveal_path(&file))
             }))
             .child(div().flex_1().min_w_0().truncate().child(status))

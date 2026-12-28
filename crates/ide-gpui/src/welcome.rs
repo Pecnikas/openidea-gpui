@@ -134,8 +134,11 @@ impl Render for Welcome {
                     .flex_row()
                     .gap(px(10.))
                     .text_color(p.fg_faint)
-                    .child("Open a folder")
-                    .child(div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child("\u{2318}O")),
+                    .child(crate::locale::text("Open a folder"))
+                    .children(
+                        crate::ctxmenu::keys(&crate::workspace::OpenFolder, cx)
+                            .map(|keys| div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child(keys)),
+                    ),
             )
             .child(
                 div()

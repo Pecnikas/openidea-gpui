@@ -1138,7 +1138,7 @@ impl Render for HierarchyPanel {
             } else {
                 "Use Call Hierarchy (\u{2303}\u{2325}H), Type Hierarchy (\u{2303}H) or Method Hierarchy (\u{2303}\u{21e7}H) on a symbol to see its hierarchy here"
             };
-            let text = crate::locale::text(text);
+            let text = crate::ctxmenu::key_names(&crate::locale::text(text));
             return div().id("hierarchy-empty").p(px(12.)).text_color(p.fg_muted).child(text).into_any_element();
         }
         let button = |id: &'static str, icon: &'static str, tip: &'static str, on: bool| {

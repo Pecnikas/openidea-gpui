@@ -24,7 +24,7 @@ impl Row {
 
     pub fn hint(mut self, text: &str) -> Self {
         if let Row::Item { hint, .. } = &mut self {
-            *hint = Some(text.to_owned());
+            *hint = Some(crate::ctxmenu::key_names(text));
         }
         self
     }

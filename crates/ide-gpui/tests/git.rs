@@ -2444,7 +2444,7 @@ fn a_saved_patch_only_says_so_by_default(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_saved_patch_offers_the_file_manager_when_asked(cx: &mut TestAppContext) {
-    assert_eq!(patch_notice_actions(cx, Some("ask")), ["Finder"]);
+    assert_eq!(patch_notice_actions(cx, Some("ask")), [ide_gpui::ctxmenu::FILE_MANAGER]);
 }
 
 fn commit_all(dir: &Path, message: &str) -> String {

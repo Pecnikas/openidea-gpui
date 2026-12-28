@@ -7674,7 +7674,7 @@ impl EditorArea {
             hinted(Row::item(REOPEN, "Reopen Closed Tab"), &crate::workspace::ReopenClosedTab, cx)
                 .when(!self.closed.is_empty()),
             Row::Sep,
-            Row::item(REVEAL, "Reveal in Finder").when(!self.services.backend.is_remote()),
+            Row::item(REVEAL, crate::ctxmenu::REVEAL).when(!self.services.backend.is_remote()),
             Row::Sep,
             Row::item(BOOKMARK_TABS, "Bookmark Open Tabs\u{2026}"),
         ]);
