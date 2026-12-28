@@ -746,7 +746,7 @@ impl Host {
         for repo in repos.read().all() {
             repo.set_execution_allowed(trusted.load(Ordering::Acquire));
         }
-        let git_metadata = git_metadata_watch(&root, &sink, &repos);
+        let git_metadata = Some(git_metadata_watch(&root, &sink, &repos));
         if let Some(watch) = &git_metadata {
             watch.set_repos(repos.read().all(), &root);
         }
@@ -4720,16 +4720,12 @@ mod maven_linkage_tests {
 
 /// Commits, checkouts and resets made outside the IDE in a git directory the project
 /// watcher doesn't see (the project is a subfolder of its repository, or a linked worktree).
-fn git_metadata_watch(
-    root: &Path,
-    sink: &SharedSink,
-    repos: &Arc<RwLock<Repos>>,
-) -> Option<Arc<ide_vcs::MetadataWatch>> {
+fn git_metadata_watch(root: &Path, sink: &SharedSink, repos: &Arc<RwLock<Repos>>) -> Arc<ide_vcs::MetadataWatch> {
     let (root, sink, repos) = (root.to_path_buf(), sink.clone(), Arc::downgrade(repos));
     let this = Arc::new(std::sync::OnceLock::<std::sync::Weak<ide_vcs::MetadataWatch>>::new());
     let watch = {
         let this = this.clone();
-        ide_vcs::MetadataWatch::new(move |paths| {
+        Arc::new(ide_vcs::MetadataWatch::new(move |paths| {
             let changed: Vec<PathBuf> = paths.iter().filter(|p| vcs_path_changed(p)).cloned().collect();
             if changed.is_empty() {
                 return;
@@ -4743,13 +4739,10 @@ fn git_metadata_watch(
             } else {
                 sink.emit(IdeEvent::VcsChanged { root: root.clone().into() });
             }
-        })
-        .map(Arc::new)
-        .map_err(|e| tracing::warn!("{}", e.message))
-        .ok()?
+        }))
     };
     let _ = this.set(Arc::downgrade(&watch));
-    Some(watch)
+    watch
 }
 
 /// Emits one `VcsChanged` per repository affected by `paths`, falling back to `project_root`
