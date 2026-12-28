@@ -2108,7 +2108,7 @@ impl AgentPanel {
                     AgentSubagentStatus::Failed => ("Failed", p.danger),
                 };
                 let live = matches!(status, AgentSubagentStatus::Running | AgentSubagentStatus::NeedsInput);
-                let status::SubagentText { name, kind, facts } = status::subagent_text(&entry, now_ms());
+                let status::SubagentText { name, kind, facts } = status::subagent_text(entry, now_ms());
                 let tip = [Some(name.clone()), activity.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 let subagent = id.clone();
                 base.child(
