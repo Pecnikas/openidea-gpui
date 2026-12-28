@@ -6887,8 +6887,16 @@ impl Render for Workspace {
         let lost = self.remote_banner(cx);
         let setting = cx.global::<theme::Setting>().clone();
         let layout = toolbar::layout(setting.main_toolbar.as_ref());
+        let border = theme::palette(cx).border;
+        let separator = || {
+            let line = div().debug_selector(|| "title-separator".into()).w(px(1.)).h(px(16.)).mx(px(4.)).bg(border);
+            line.into_any_element()
+        };
         let zone = |ids: &[String], cx: &mut Context<Self>| -> Vec<AnyElement> {
-            toolbar::known(ids).filter_map(|id| self.title_widget(id, cx)).collect()
+            toolbar::drawn(ids, |id| self.title_widget(id, cx))
+                .into_iter()
+                .map(|widget| widget.unwrap_or_else(separator))
+                .collect()
         };
         let mut row = div().flex().flex_row().items_center().size_full().gap(px(4.)).px(px(10.));
         if setting.show_main_toolbar {
