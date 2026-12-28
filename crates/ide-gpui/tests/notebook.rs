@@ -1007,3 +1007,28 @@ fn a_cell_is_split_at_the_caret_and_merged_with_its_neighbour(cx: &mut TestAppCo
     rig.cx.run_until_parked();
     assert_eq!(order(&view, &rig.cx).len(), 4, "code is not merged into Markdown");
 }
+
+/// Brackets and quotes typed in a cell pair as in a Python file, before any such file was open.
+#[gpui_kit::test]
+fn a_code_cell_pairs_brackets_and_quotes(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("sums.ipynb", NOTEBOOK.as_bytes())]);
+    let path = rig.project().join("sums.ipynb");
+    let (ws, p) = (rig.ws.clone(), path.clone());
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(p, None, window, cx)));
+    let p = path.clone();
+    rig.until("the notebook", |cx| {
+        ws.read_with(cx, |w, cx| w.notebook(&p, cx).is_some_and(|n| n.read(cx).snapshot.is_some()))
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.notebook(&path, cx)).unwrap();
+    let editor = view.read_with(&rig.cx, |v, _| v.editor("sum").cloned()).unwrap();
+    for (typed, expected) in [("f(", "f()"), ("x = [", "x = []"), ("f\"", "f\"\""), ("\"\"\"", "\"\"\"\"\"\"")] {
+        editor.update_in(&mut rig.cx, |e, window, cx| {
+            e.set_value("", window, cx);
+            e.focus(window, cx);
+        });
+        for key in typed.chars() {
+            rig.cx.simulate_input(&key.to_string());
+        }
+        assert_eq!(editor.read_with(&rig.cx, |e, _| e.text().to_string()), expected, "typed {typed}");
+    }
+}
