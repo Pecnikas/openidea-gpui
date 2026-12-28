@@ -377,7 +377,8 @@ impl Repo {
             return Err(IdeError::unavailable("Git LFS requires a trusted project"));
         }
         let (remote, branch) = (arg(remote, "remote name")?, arg(branch, "branch")?);
-        let args = ["-c", "core.hooksPath=", "lfs", "push", "--", remote.as_str(), branch.as_str()];
+        let no_hooks = cli::no_hooks();
+        let args = ["-c", no_hooks.as_str(), "lfs", "push", "--", remote.as_str(), branch.as_str()];
         let env: Vec<(&str, &std::ffi::OsStr)> =
             env.iter().map(|(k, v)| (k.as_str(), std::ffi::OsStr::new(v))).collect();
         cli::run_streaming_env(self.root(), &args, &env, cancel, on_output)

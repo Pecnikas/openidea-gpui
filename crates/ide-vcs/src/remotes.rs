@@ -314,10 +314,11 @@ impl Repo {
         if refspecs.iter().any(|r| r.trim().is_empty() || r.starts_with('-') || r.contains(char::is_whitespace)) {
             return Err(IdeError::invalid("invalid refspec"));
         }
+        let no_hooks = cli::no_hooks();
         let mut args = Vec::new();
         // Off Linux a credential ticket's caller is not verified: no hook may redeem it.
         if env.iter().any(|(key, _)| key == ide_core::process::ASKPASS_SCOPE_ENV) {
-            args.extend(["-c", "core.hooksPath="]);
+            args.extend(["-c", no_hooks.as_str()]);
         }
         args.extend(["fetch", "--progress", "--no-tags", "--", remote]);
         args.extend(refspecs.iter().map(String::as_str));

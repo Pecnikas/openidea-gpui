@@ -1134,11 +1134,11 @@ pub struct CloneOptions {
     pub recurse_submodules: bool,
 }
 
-fn clone_args(url: &str, dest: &str, options: &CloneOptions) -> IdeResult<Vec<String>> {
+fn clone_args(no_hooks: String, url: &str, dest: &str, options: &CloneOptions) -> IdeResult<Vec<String>> {
     if options.depth == Some(0) {
         return Err(IdeError::invalid("clone depth must be greater than zero"));
     }
-    let mut args = vec!["-c".into(), "core.hooksPath=".into(), "clone".into(), "--progress".into()];
+    let mut args = vec!["-c".into(), no_hooks, "clone".into(), "--progress".into()];
     if options.recurse_submodules {
         args.push("--recurse-submodules".into());
     }
@@ -1218,13 +1218,13 @@ fn run_clone(
 ) -> IdeResult<()> {
     #[cfg(windows)]
     if let Some(target) = wsl_clone_target(dest) {
-        let args = clone_args(url, &target.dest, options)?;
+        let args = clone_args(cli::no_hooks_wsl(), url, &target.dest, options)?;
         let mut cmd = cli::wsl_git_command(&target.distro, &target.cwd, env);
         cmd.args(&args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         return cli::run_streaming_prepared(cmd, &args, cancel, on_output);
     }
-    let args = clone_args(url, &dest.to_string_lossy(), options)?;
+    let args = clone_args(cli::no_hooks(), url, &dest.to_string_lossy(), options)?;
     // Cloning must not inherit an enclosing project's executable Git settings.
     let cwd = tempfile::tempdir()?;
     // No repository's config applies in that empty folder, so the user's git runs as it is.
@@ -1285,17 +1285,21 @@ mod clone_tests {
         assert_eq!(wsl_clone_target(Path::new(r"\\wsl.localhost\-x\app")), None);
     }
 
+    fn none() -> String {
+        "core.hooksPath=/none".into()
+    }
+
     #[test]
     fn builds_full_and_shallow_clone_commands() {
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", &options(None, Some(" "), false)).unwrap(),
-            ["-c", "core.hooksPath=", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(None, Some(" "), false)).unwrap(),
+            ["-c", "core.hooksPath=/none", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
         );
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true)).unwrap(),
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true)).unwrap(),
             [
                 "-c",
-                "core.hooksPath=",
+                "core.hooksPath=/none",
                 "clone",
                 "--progress",
                 "--recurse-submodules",
@@ -1308,9 +1312,9 @@ mod clone_tests {
                 "/tmp/repo",
             ]
         );
-        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err());
+        assert!(clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err());
         let injected = options(None, Some("--upload-pack=x"), false);
-        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &injected).is_err());
+        assert!(clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &injected).is_err());
     }
 }
 
@@ -1318,7 +1322,7 @@ mod clone_tests {
 pub fn init(dir: &Path) -> IdeResult<()> {
     let _scope = ExecutionScope::enter_with(true, opening_git_executable());
     // Writing the first `HEAD` runs the `reference-transaction` hook of a `.git` that was already there.
-    cli::run(dir, &["-c", "core.hooksPath=", "init", "-q"], None).map(|_| ())
+    cli::run(dir, &["-c", &cli::no_hooks(), "init", "-q"], None).map(|_| ())
 }
 
 /// Whether git knows who would author a commit made in `dir` (`git var GIT_COMMITTER_IDENT`).
