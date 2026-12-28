@@ -31,6 +31,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const LIMITS: &str = "The value exceeds this setting's limits.";
+const BAD_FOLDER: &str = "Enter an absolute folder path (or ~/\u{2026}).";
 const BAD_HOST: &str = "Enter a host (example.com) or a URL (https://example.com/).";
 /// How many rows an array setting may hold.
 const MAX_ROWS: usize = 1000;
@@ -509,7 +510,7 @@ impl PluginSettings {
 
     /// What is wrong with the approved executables of `cap`, with the approval of a new file.
     fn program_rows(&self, cap: &str, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let error = theme::palette(cx).error;
+        let error = cx.theme().danger;
         let mut rows = Vec::new();
         for (_, scope, state) in self.programs.iter().filter(|(c, _, _)| c == cap) {
             let name = if *scope == SettingsScope::Project { "Project" } else { "Global" };
@@ -622,7 +623,7 @@ impl PluginSettings {
     /// Stages `value` for a control, or says why it can't be.
     fn put(&mut self, path: Path, value: Option<Json>, cx: &mut Context<Self>) {
         let problem = match &value {
-            Some(v) if self.schema(path).accepts(v) => self.refused_host(path, v, cx).then_some(BAD_HOST),
+            Some(v) if self.schema(path).accepts(v) => self.refused(path, v, cx),
             _ => Some(LIMITS),
         };
         let was = !self.invalid.is_empty();
@@ -670,14 +671,18 @@ impl PluginSettings {
         self.stage(i, Json::Array(rows), cx);
     }
 
-    /// Whether a setting a network permission reads its host from would hold none.
-    fn refused_host(&self, path: Path, value: &Json, cx: &App) -> bool {
+    /// Why a setting a permission reads its host or folder from can't hold `value`.
+    fn refused(&self, path: Path, value: &Json, cx: &App) -> Option<&'static str> {
         let Some(text) = value.as_str().map(str::trim).filter(|t| !t.is_empty() && path.cell.is_none()) else {
-            return false;
+            return None;
         };
         let (plugin, key) = (&self.content.plugin, &self.content.properties[path.setting].key);
-        ui::reads_host_of(plugin, key, cx)
-            && self.backend(cx).plugins().is_some_and(|p| p.net_setting_host(plugin, key, text).is_err())
+        let plugins = self.backend(cx).plugins()?;
+        if ui::reads_host_of(plugin, key, cx) && plugins.net_setting_host(plugin, key, text).is_err() {
+            return Some(BAD_HOST);
+        }
+        let folder = ui::reads_folder_of(plugin, key, cx);
+        (folder && plugins.fs_read_setting_path(plugin, key, text).is_err()).then_some(BAD_FOLDER)
     }
 
     /// The state of the control at `path`, made for its value and told a value it does not have yet.
@@ -715,6 +720,8 @@ impl PluginSettings {
 
     fn text_control(&mut self, path: Path, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let (label, multiline) = (self.schema(path).title.clone(), self.schema(path).multiline);
+        let key = self.schema(path).key.clone();
+        let browses = path.cell.is_none() && ui::reads_folder_of(&self.content.plugin, &key, cx);
         let control = self.held(path, window, cx, |value, window, cx| {
             let text = as_text(value);
             if multiline {
@@ -739,7 +746,25 @@ impl PluginSettings {
         match control {
             Control::Area(state) => Textarea::new(state).small().w_full().h(px(96.)).into_any_element(),
             Control::Line(state) => {
-                Input::new(state).small().aria_label(SharedString::from(label)).w_full().into_any_element()
+                let input = Input::new(state).small().aria_label(SharedString::from(label)).w_full();
+                if !browses {
+                    return input.into_any_element();
+                }
+                let (id, state) = (format!("plugin-setting-browse-{key}"), state.clone());
+                let browse = Button::new(SharedString::from(id.clone()))
+                    .debug_selector(move || id)
+                    .small()
+                    .ghost()
+                    .icon(gpui_kit::component::IconName::FolderOpen)
+                    .tooltip(tr("Browse\u{2026}"))
+                    .on_click(move |_, window, cx| pick_folder(state.clone(), window, cx));
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(div().flex_1().min_w_0().child(input))
+                    .child(browse)
+                    .into_any_element()
             }
             _ => div().into_any_element(),
         }
@@ -1388,8 +1413,52 @@ impl PluginSettings {
                     .into_any_element(),
             );
         }
+        for entry in &info.fs_read_settings {
+            let (key, held, pending) = (entry.setting.clone(), entry.path.clone(), entry.pending.clone());
+            let Some(path) = pending.clone().or(held) else { continue };
+            let (text, label, id) = match pending {
+                Some(_) => ("{path} is not approved yet", "Allow", format!("plugin-folder-approve-{key}")),
+                None => ("Reads files under {path}", "Remove", format!("plugin-folder-remove-{key}")),
+            };
+            let row = div().flex().flex_wrap().items_center().gap_2().child(
+                div().min_w_0().child(message(text, "path", &path)),
+            );
+            let allow = pending.is_some();
+            let button = Button::new(SharedString::from(id.clone()))
+                .debug_selector(move || id)
+                .label(tr(label))
+                .small()
+                .disabled(self.busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let (key, path) = (key.clone(), path.clone());
+                    this.change(
+                        move |plugins, id| match allow {
+                            true => plugins.approve_fs_read_setting(id, &key, &path).map(drop),
+                            false => plugins.forget_fs_read_setting(id, &key).map(drop),
+                        },
+                        cx,
+                    );
+                }));
+            rows.push(row.child(button).into_any_element());
+        }
         rows
     }
+}
+
+/// Lets the user choose the folder `field` holds.
+fn pick_folder(field: Entity<InputState>, window: &mut Window, cx: &mut App) {
+    let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+    let chosen = cx.prompt_for_paths(options);
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(paths))) = chosen.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            cx.update(|window, cx| {
+                field.update(cx, |f, cx| f.set_value(path.to_string_lossy().into_owned(), window, cx))
+            })
+            .ok();
+        })
+        .detach();
 }
 
 /// A new row of an array setting.
@@ -1454,15 +1523,15 @@ impl Render for PluginSettings {
     }
 }
 
-/// Applies `draft` (closing the window after it with `close`), then asks about each host a plugin would reach through
-/// a setting that changed; whether everything was stored.
+/// Applies `draft` (closing the window after it with `close`), then asks about each host or folder a plugin would
+/// reach through a setting that changed; whether everything was stored.
 pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut App) -> Task<bool> {
     let changed: Vec<(String, String, bool)> = draft
         .read(cx)
         .changes()
         .into_iter()
         .filter_map(|(_, key, value)| match key_segments(&key)[..] {
-            ["plugins", plugin, key] if ui::reads_host_of(plugin, key, cx) => {
+            ["plugins", plugin, key] if ui::reads_host_of(plugin, key, cx) || ui::reads_folder_of(plugin, key, cx) => {
                 Some((plugin.to_owned(), key.to_owned(), value.as_str().is_none_or(|v| v.trim().is_empty())))
             }
             _ => None,
@@ -1480,6 +1549,32 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
         let infos = cx.background_spawn(async move { read.list(project.as_deref()).plugins }).await;
         for (plugin, key, cleared) in changed {
             let Some(info) = infos.iter().find(|p| p.id == plugin) else { continue };
+            if let Some(folder) = info.fs_read_settings.iter().find(|f| f.setting == key) {
+                let capability = format!("fs.read:setting:{key}");
+                if info.capabilities.iter().any(|c| c.id == capability && c.granted) {
+                    let allowed = match &folder.pending {
+                        Some(path) => {
+                            let asked = cx.update(|window, cx| ask_folder(&info.name, &key, path, window, cx));
+                            let Ok(answer) = asked else { return stored };
+                            answer.await.unwrap_or(false).then(|| path.clone())
+                        }
+                        None => None,
+                    };
+                    // As for a host: the one approved before goes unless this one takes its place.
+                    let forget = cleared || folder.pending.is_some();
+                    let (plugins, plugin, key) = (plugins.clone(), plugin.clone(), key.clone());
+                    let done = cx.background_spawn(async move {
+                        match allowed {
+                            Some(path) => plugins.approve_fs_read_setting(&plugin, &key, &path).map(drop),
+                            None if forget => plugins.forget_fs_read_setting(&plugin, &key).map(drop),
+                            None => Ok(()),
+                        }
+                    });
+                    if let Err(e) = done.await {
+                        tracing::warn!("folder permission of a plugin: {}", e.message);
+                    }
+                }
+            }
             for net in info.net_settings.iter().filter(|n| n.setting == key) {
                 let capability = format!("{}:setting:{key}", if net.http { "net.http" } else { "net" });
                 if !info.capabilities.iter().any(|c| c.id == capability && c.granted) {
@@ -1539,6 +1634,24 @@ fn ask(
     .join(" ");
     let allow = if http { "Allow unencrypted HTTP" } else { "Allow" };
     question(title, body, ("plugin-host", allow), window, cx)
+}
+
+/// Asks whether `plugin` may read the folder `path`; closing the question leaves it unapproved.
+fn ask_folder(
+    plugin: &str,
+    setting: &str,
+    path: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> futures::channel::oneshot::Receiver<bool> {
+    let title = messages("Allow {name} to read files under {path}?", &[("name", plugin), ("path", path)]);
+    let body = [
+        message("This folder comes from the plugin's \u{201c}{setting}\u{201d} setting.", "setting", setting),
+        tr("The plugin will be able to read any file inside this folder, outside the project.").to_string(),
+        tr("Deny leaves the folder unapproved; you can approve it any time in the plugin's permissions.").to_string(),
+    ]
+    .join(" ");
+    question(title, body, ("plugin-folder", "Allow"), window, cx)
 }
 
 /// A yes or no where Enter, Escape and closing mean Deny. `allow`: the start of the buttons' ids and the Allow label.

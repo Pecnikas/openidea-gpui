@@ -462,6 +462,7 @@ machine. Users can revoke optional capabilities in Settings › Plugins.
 | `project.read`           | low    | `Project::root`, `read_file`, `read_bytes`, `find_files`, `symbols`, `search_text`, `host::projects`, `publish_diagnostics`, `problems`, editor opening and decorations                                                                |
 | `project.write`          | high   | `Project::write_file` — creates and replaces text files inside the open projects, the settings and build scripts a trusted project runs included                                                                                       |
 | `fs.read:<path>`         | high   | `host::fs::read_file`, `read_bytes`, `stat`, `read_dir` — files outside the projects, under the grant's directory                                                                                                                      |
+| `fs.read:setting:<key>`  | high   | API 1.27: `host::fs` reads outside the projects, under the folder of the plugin's `string` setting `<key>`, approved when the user applies the value in Settings                                                                       |
 | `fs.write:<path>`        | high   | `host::fs::write_file`, `write_bytes` — files under that path; doesn't imply reading                                                                                                                                                   |
 | `editor.read`            | low    | `TextEditor::document`, `selections`, `host::open_editors`                                                                                                                                                                             |
 | `editor.write`           | medium | `TextEditor::apply_edits`                                                                                                                                                                                                              |
@@ -552,6 +553,7 @@ open editors for a plugin's inlay hints again when its data for them changed.
 A Project view pane shows a folder as its contents with `ProjectViewProvider::inline_folders`.
 A plugin answers calls from others with `ApiProvider` and calls theirs with
 `Project::call_plugin_api`; the user allows each API on its own.
+`fs.read:setting:<key>` grants reads under the folder the user picked in a setting.
 `host::set_editor_notice` puts a notice with up to three actions above the editors of a file.
 
 ### API 1.26

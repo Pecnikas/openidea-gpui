@@ -1239,6 +1239,108 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_folder_a_setting_names_is_read_only_after_the_user_allows_it(cx: &mut TestAppContext) {
+    let package = tempfile::tempdir().unwrap();
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/net-setting");
+    std::fs::create_dir(package.path().join("dist")).unwrap();
+    std::fs::copy(fixture.join("dist/plugin.wasm"), package.path().join("dist/plugin.wasm")).unwrap();
+    let manifest = std::fs::read_to_string(fixture.join("plugin.toml"))
+        .unwrap()
+        .replace("engines.openidea = \"^1.18\"", "engines.openidea = \"^1.27\"")
+        .replace("\"net:setting:server\", \"net.http:setting:server\"", "\"fs.read:setting:server\"");
+    std::fs::write(package.path().join("plugin.toml"), manifest).unwrap();
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], package.path().to_str().unwrap());
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let folder = {
+        let plugins = plugins.clone();
+        move || plugins.info_of("netsetting").unwrap().fs_read_settings.into_iter().next().map(|f| (f.path, f.pending))
+    };
+    let (one, two) = (package.path().join("one"), package.path().join("two"));
+    let text = |p: &Path| p.to_str().unwrap().to_owned();
+    std::fs::create_dir(&one).unwrap();
+    std::fs::create_dir(&two).unwrap();
+    grant(&mut rig, "netsetting", "fs.read:setting:server", true);
+    let view = plugin_page(&mut rig, "netsetting");
+    let write = |rig: &mut Rig, value: &str| {
+        refresh(rig);
+        let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
+        rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
+        rig.cx.simulate_keystrokes("ctrl-a");
+        rig.cx.simulate_input(value);
+    };
+    assert!(rig.cx.debug_bounds("plugin-setting-browse-server").is_some());
+    write(&mut rig, "relative/dir");
+    apply_settings(&mut rig, &view);
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(!stored(&rig, "netsetting").to_string().contains("relative"), "a relative folder can't be applied");
+    write(&mut rig, &text(&one));
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-folder-allow");
+    rig.until("the approval", |_| folder() == Some((Some(text(&one)), None)));
+
+    // Another folder is asked about again, and denying it drops the first.
+    write(&mut rig, &text(&two));
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-folder-deny");
+    rig.until("no approval", |_| folder() == Some((None, Some(text(&two)))));
+    // The permissions on the page can still allow it, and take it back.
+    choose(&mut rig, "plugin-folder-approve-server");
+    rig.until("the late approval", |_| folder() == Some((Some(text(&two)), None)));
+    choose(&mut rig, "plugin-folder-remove-server");
+    rig.until("no approval left", |_| folder() == Some((None, Some(text(&two)))));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let mut rig = with_plugin(cx, &[("A.java", b"class A {}\n")], "checkstyle");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let tools = tempfile::tempdir().unwrap();
+    let tool = tools.path().join("checkstyle");
+    let replace = |text: &str| {
+        std::fs::write(&tool, format!("#!/bin/sh\n# {text}\necho '<checkstyle/>'\n")).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    replace("one");
+    let (id, cap) = ("test.checkstyle", "process:checkstyle");
+    plugins.choose_program(id, cap, None, Some(&tool)).unwrap();
+    let ws = rig.ws.clone();
+    let path = rig.project().join("A.java");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    rig.until("the editor", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let check = |rig: &mut Rig| {
+        let run = RunCommand { plugin: id.into(), command: "check".into(), ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    };
+    let body = |cx: &gpui_kit::VisualTestContext| overlay.read_with(cx, |o, _| o.body().map(str::to_owned));
+    replace("the second version");
+    check(&mut rig);
+    rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
+    let shown = body(&rig.cx).unwrap();
+    assert!(shown.contains("Previous file") && shown.contains("New file"), "{shown}");
+    // Enter denies it.
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("no question", |cx| body(cx).is_none());
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(plugins.program_for(id, "checkstyle").is_err());
+
+    // The plugin's page lists it and approves the file that is there now.
+    plugin_page(&mut rig, id);
+    choose(&mut rig, "plugin-program-approve-process:checkstyle-global");
+    choose(&mut rig, "plugin-program-allow");
+    let approved = plugins.clone();
+    rig.until("the approval", move |_| approved.program_for(id, "checkstyle").is_ok());
+    refresh(&mut rig);
+    rig.until("nothing to approve", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-program-approve-process:checkstyle-global").is_none()
+    });
+}
+
+#[gpui_kit::test]
 fn a_plugins_secret_is_typed_on_its_page_and_never_shown(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "api14");
     let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();

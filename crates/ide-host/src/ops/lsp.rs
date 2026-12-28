@@ -1916,7 +1916,11 @@ pub async fn lsp_rename_policy(
     };
     let project = host.project(window)?;
     let version = d.version;
-    let invocation = plugin_invocation(host, window, &d.path);
+    let invocation = ide_plugin::Invocation {
+        client: Some(window.to_owned()),
+        workspace_root: Some(project.root.clone()),
+        ..Default::default()
+    };
     let symbol = indexed_symbol(host, window, doc, pos).await?;
     blocking(move || {
         let mut check = plugins.check_rename_policy(&d, pos, new_name.as_deref(), invocation.clone())?;
@@ -1963,8 +1967,6 @@ pub async fn lsp_rename_policy(
                         "indexed rename target changed; wait for indexing",
                     ));
                 }
-                let def_invocation =
-                    ide_plugin::Invocation { workspace_root: Some(project.tool_root(path)), ..invocation.clone() };
                 for definition in &file.definitions {
                     if dunce::simplified(&target.path) == dunce::simplified(&d.path)
                         && definition.start <= pos
@@ -1981,7 +1983,7 @@ pub async fn lsp_rename_policy(
                         &target,
                         definition.start,
                         new_name.as_deref(),
-                        def_invocation.clone(),
+                        invocation.clone(),
                     )?;
                     check.applies |= decision.applies;
                     if decision.reason.is_some() {
