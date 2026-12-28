@@ -776,6 +776,7 @@ mod tests {
             default: None,
             primary_key: true,
             comment: None,
+            default_constraint: None,
         };
         assert_eq!(column_detail(&c), "bigint");
         c.default = Some("nextval('s')".into());
