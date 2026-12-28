@@ -1291,7 +1291,7 @@ impl LspManager {
 
     /// Drops the sources jdtls decompiled: it keeps them by path, also when the class file is built
     /// again.
-    pub(crate) async fn clear_decompiled(&self, target: &Target) {
+    pub(crate) async fn clear_decompiled(&self, target: &crate::Target) {
         // Any archive makes the command drop them.
         let params = json!({ "command": "openidea.java.refreshArchives", "arguments": ["recompiled.class"] });
         let cancel = CancellationToken::new();
