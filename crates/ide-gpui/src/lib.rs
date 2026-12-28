@@ -274,6 +274,7 @@ pub mod strclip;
 pub mod structural;
 pub mod structure;
 pub mod swift;
+mod swiftsource;
 pub mod swifttest;
 pub mod syncoutput;
 pub mod syntax;
