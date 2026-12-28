@@ -90,7 +90,9 @@ actions!(
         FocusComposer,
         AgentSettings,
         ExportConversation,
-        SendToAgent
+        SendToAgent,
+        SortTasksByCreated,
+        SortTasksByUpdated
     ]
 );
 
@@ -366,6 +368,7 @@ pub struct AgentPanel {
     /// The agent display settings in effect, and where their menu is open.
     pub display: ide_core::settings::AgentSettings,
     pub view_menu: Option<Point<Pixels>>,
+    sort_menu: Option<Point<Pixels>>,
     /// Thoughts folded while they stream, when the setting keeps those open.
     folded_live: HashSet<(String, usize)>,
     statusline: view::Statusline,
@@ -590,6 +593,7 @@ impl AgentPanel {
             strip_hidden: HashMap::new(),
             strip_asked: 0,
             view_menu: None,
+            sort_menu: None,
             folded_live: HashSet::new(),
             statusline: view::Statusline::default(),
             display_saves: Default::default(),

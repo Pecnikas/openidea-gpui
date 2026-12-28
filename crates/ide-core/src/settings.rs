@@ -153,6 +153,10 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = bool)]
     pub review_edits: bool,
+    /// List tasks by their last activity instead of when they were created.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = bool)]
+    pub sort_tasks_by_updated: bool,
     /// How long an in-flight turn hit by a transient network outage waits and probes for
     /// connectivity before degrading to a manual Resume prompt.
     #[serde(deserialize_with = "or_default")]
@@ -232,6 +236,7 @@ impl Default for AgentSettings {
             attach_open_file: false,
             new_task_approvals: NewTaskApprovals::Bypass,
             review_edits: false,
+            sort_tasks_by_updated: false,
             network_retry_window: NetworkRetryWindow::Hour1,
             resume_interrupted: ResumeInterruptedPolicy::Ask,
             confirm_terminate_on_close: true,

@@ -2,7 +2,7 @@
 //! (archived ones folded), a context menu per task, and the keyboard.
 
 use super::organize::{self, Group};
-use super::{AgentPanel, AgentPanelEvent, busy, status_label};
+use super::{AgentPanel, AgentPanelEvent, busy, icon_button, status_label};
 use crate::ctxpop;
 use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
@@ -87,7 +87,7 @@ impl AgentPanel {
     /// The tasks in list order, as the keyboard walks them (archived ones only while their section is open).
     pub fn listed(&self, cx: &App) -> Vec<String> {
         let query = self.search.read(cx).value().to_string();
-        organize::sections(&self.tasks, &query)
+        organize::sections(&self.tasks, &query, self.display.sort_tasks_by_updated)
             .into_iter()
             .filter(|(group, _)| *group != Group::Archived || self.show_archived)
             .flat_map(|(_, tasks)| tasks.into_iter().map(|t| t.id.clone()))
@@ -522,12 +522,47 @@ impl AgentPanel {
             .into_any_element()
     }
 
+    /// Lists tasks by last activity, or by when they were created.
+    pub fn sort_by_updated(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.set_display("sortTasksByUpdated", on.into(), cx);
+        cx.notify();
+    }
+
+    fn sort_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.sort_menu?;
+        let updated = self.display.sort_tasks_by_updated;
+        let rows = [ctxpop::Row::item(0, "Created").active(!updated), ctxpop::Row::item(1, "Updated").active(updated)];
+        let (pick, close) = (cx.entity(), cx.entity());
+        let menu = ctxpop::menu(
+            "agent-sort-menu",
+            at,
+            &rows,
+            move |item| {
+                let panel = pick.clone();
+                Box::new(move |_, _, cx| {
+                    panel.update(cx, |this, cx| {
+                        this.sort_menu = None;
+                        this.sort_by_updated(item == 1, cx)
+                    })
+                })
+            },
+            move |_, cx| {
+                close.update(cx, |this, cx| {
+                    this.sort_menu = None;
+                    cx.notify()
+                })
+            },
+            cx,
+        );
+        Some(menu.into_any_element())
+    }
+
     /// The search box, the sections and the context menu of the task list.
     pub(super) fn task_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let query = self.search.read(cx).value().to_string();
         let tasks = self.tasks.clone();
-        let sections = organize::sections(&tasks, &query);
+        let sections = organize::sections(&tasks, &query, self.display.sort_tasks_by_updated);
         let mut rows: Vec<AnyElement> = Vec::new();
         for (group, members) in &sections {
             let folded = *group == Group::Archived && !self.show_archived;
@@ -612,9 +647,24 @@ impl AgentPanel {
             .child(
                 div()
                     .debug_selector(|| "agent-search".into())
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_1()
                     .px_2()
                     .py_1()
-                    .child(gpui_kit::component::input::Input::new(&self.search).cleanable(true)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(gpui_kit::component::input::Input::new(&self.search).cleanable(true)),
+                    )
+                    .child(icon_button("agent-sort", "sort", "Sort By", cx).on_click(cx.listener(
+                        |this, e: &ClickEvent, _, cx| {
+                            this.sort_menu = Some(e.position());
+                            cx.notify();
+                        },
+                    ))),
             )
             .child(
                 div()
@@ -651,6 +701,7 @@ impl AgentPanel {
                     .children(rows),
             )
             .children(menu)
+            .children(self.sort_menu(cx))
             .into_any_element()
     }
 }

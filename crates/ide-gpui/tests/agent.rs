@@ -417,6 +417,23 @@ fn the_task_list_filters_groups_and_changes_tasks(cx: &mut TestAppContext) {
     click(a.cx(), "agent-task-menu-5");
     a.wait("unarchived", |p| p.task(&second).is_some_and(|t| t.status != AgentStatus::Archived));
 
+    // Sort By lists the tasks by their last activity instead of their creation, and back.
+    a.update(|p, _, cx| p.select(Some(first.clone()), cx));
+    a.turn("later");
+    a.update(|p, _, cx| p.select(None, cx));
+    let above = |p: &AgentPanel, cx: &App| {
+        let order = p.listed(cx);
+        order.iter().position(|t| *t == first) < order.iter().position(|t| *t == second)
+    };
+    assert!(!a.read(above), "the older task is below");
+    click(a.cx(), "agent-sort");
+    click(a.cx(), "agent-sort-menu-1");
+    a.wait("the last used task on top", |p| p.display.sort_tasks_by_updated);
+    assert!(a.read(above));
+    a.cx().dispatch_action(ide_gpui::agent::SortTasksByCreated);
+    a.wait("the newest task on top", |p| !p.display.sort_tasks_by_updated);
+    assert!(!a.read(above));
+
     // The keyboard: Down walks the list, F2 renames, Delete asks and deletes.
     click(a.cx(), &format!("agent-task-{fork}"));
     a.update(|p, _, cx| p.select(None, cx));
@@ -1831,6 +1848,12 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     click(a.cx(), "extra-tab-menu-1");
     a.answer(Some("Named in the tab"), "Rename");
     a.wait("the new title", |p| p.task(&task).is_some_and(|t| t.title == "Named in the tab"));
+    // It offers the rest of the task's menu too.
+    rig::right_click(a.cx(), &format!("extra-tab-{key}"));
+    click(a.cx(), "extra-tab-menu-10");
+    until(a.cx(), "the copied session id", |cx| {
+        cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| t == "scripted-1")
+    });
 
     // A message sent from the tab streams in both places, and the dot shows the running turn.
     let release = hold_turn(&a);
@@ -1848,12 +1871,6 @@ fn a_task_opens_in_an_editor_tab_in_step_with_the_agent_window(cx: &mut TestAppC
     until(a.cx(), "ticks in the tab", |cx| probe.read_with(cx, |p, _| ticks(p, "tick 3")));
     a.wait("ticks in the Agent window", |p| ticks(p, "tick 3"));
     a.wait("the message in the Agent window", |p| {
-    // It offers the rest of the task's menu too.
-    rig::right_click(a.cx(), &format!("extra-tab-{key}"));
-    click(a.cx(), "extra-tab-menu-10");
-    until(a.cx(), "the copied session id", |cx| {
-        cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| t == "scripted-1")
-    });
         p.entries
             .get(&task)
             .is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "slow 30")))

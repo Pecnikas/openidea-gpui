@@ -317,6 +317,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         });
         on!(waiting, review::UndoAllAgentChanges, |this, window, cx| this.undo_all_agent_changes(window, cx));
     }
+    on!(project.is_some(), crate::agent::SortTasksByCreated, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| a.sort_by_updated(false, cx));
+    });
+    on!(project.is_some(), crate::agent::SortTasksByUpdated, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| a.sort_by_updated(true, cx));
+    });
     on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
         this.agent_panel().update(cx, |a, cx| {
             if let Some(task) = a.selected_task().map(|t| t.id.clone()) {
