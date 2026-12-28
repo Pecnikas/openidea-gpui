@@ -224,3 +224,31 @@ serde = { version = \"1.0\", features = [\"\"] }\n";
         s.read_with(cx, |s, _| s.text().to_string().contains("features = [\"derive\"]"))
     });
 }
+
+#[gpui_kit::test]
+fn blocked_background_requests_ask_nothing_until_they_are_allowed_again(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/lib.rs", b"")]);
+    seed(&rig, "crates-io-anyhow", &["1.0.99", "1.0.1"]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let block = |on: bool| {
+        let settings = &backend.host.global_settings;
+        let scope = ide_workspace::settings::SettingsScope::Global;
+        settings.set(scope, "general.blockBackgroundRequests", on.into()).unwrap();
+    };
+    block(true);
+    rig.trust();
+    let path = rig.project().join("Cargo.toml");
+    open(&mut rig);
+    let end = Instant::now() + Duration::from_secs(3);
+    rig.until("time for a check", |cx| {
+        settle(cx);
+        Instant::now() >= end
+    });
+    assert!(hints(&rig, &path).is_empty(), "the hint needs a request the user did not ask for");
+    block(false);
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until("the hint", |cx| {
+        settle(cx);
+        intel.read_with(cx, |i, _| i.diagnostics_for(&path)).iter().any(|d| d.message.starts_with("A newer"))
+    });
+}

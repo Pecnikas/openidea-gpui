@@ -126,6 +126,14 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 &["ssh host", "port", "user name", "key file"],
                 SSH,
             )])),
+        PageSpec::new("general.network", groups::APPEARANCE, "System Settings › Network")
+            .order(11)
+            .keywords(&["network", "privacy", "offline", "background", "updates"])
+            .section(Section::plain(vec![
+                Opt::toggle("general.blockBackgroundRequests", "Block background network requests").hint(
+                    "OpenIDEA stops looking on its own for new versions of dependencies, language servers, plugins and agents. What you open or start still connects, and completion of versions does when you ask for it with its shortcut.",
+                ),
+            ])),
         PageSpec::new("general.proxy", groups::APPEARANCE, "System Settings › HTTP Proxy")
             .order(12)
             .keywords(&["proxy", "http proxy", "socks", "no proxy"])

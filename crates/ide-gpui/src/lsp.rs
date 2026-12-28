@@ -1351,7 +1351,9 @@ impl CompletionProvider for Provider {
                     let items = found.into_iter().filter_map(|i| request.item(i)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
-                if let Some(whole) = coordinates {
+                // What pops up while typing waits for the user to ask when background requests are blocked.
+                let online = explicit || !host.background_requests_blocked();
+                if let Some(whole) = coordinates.filter(|_| online) {
                     let at = whole[..offset.min(whole.len())].encode_utf16().count() as u32;
                     let found =
                         ide_host::ops::build::maven_dependency_completion(&host, &w, doc, at, RequestId::next()).await;
@@ -1361,7 +1363,7 @@ impl CompletionProvider for Provider {
                         return Ok((coordinate_items(&whole, pom, found), false));
                     }
                 }
-                if let Some(whole) = package_json {
+                if let Some(whole) = package_json.filter(|_| online) {
                     let at = crate::manifest::units(&whole, offset);
                     let found = ide_host::ops::dependencies::dependency_versions(&host, &w, doc, Some(at), id).await;
                     if let Some(item) =
@@ -1372,7 +1374,7 @@ impl CompletionProvider for Provider {
                 }
                 // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.
                 let cargo = ide_host::ops::dependencies::cargo_completion;
-                if let Some(offset) = manifest
+                if let Some(offset) = manifest.filter(|_| online)
                     && let Ok(Some(found)) = cargo(&host, &w, doc, offset, id).await
                 {
                     return Ok((crate::manifest::completion_list(found), true));

@@ -180,8 +180,9 @@ impl Check {
         state: &Entity<EditorState>,
         cx: &mut Context<DocView>,
     ) {
+        let blocked = provider.intel().read(cx).backend().is_some_and(|b| b.host.background_requests_blocked());
         let rope = state.read(cx).text();
-        if rope.len() > MAX_LEN {
+        if rope.len() > MAX_LEN || blocked {
             return;
         }
         if self.seen.as_ref().is_some_and(|seen| seen.len() == rope.len() && *rope == *seen) {

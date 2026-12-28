@@ -115,6 +115,8 @@ const USER_ONLY: &[&[&str]] = &[
     &["keymap"],
     &["keymapOverrides"],
     &["customKeymaps"],
+    // A project must not let the IDE connect again.
+    &["general", "blockBackgroundRequests"],
     &["agentSecurity", "allowedCommands"],
     &["agents", "defaults"],
     &["agents", "customModels"],

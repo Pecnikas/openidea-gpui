@@ -1273,6 +1273,9 @@ pub struct GeneralSettings {
     /// Where updates come from: `auto` (the CNB mirror for the Chinese UI, else GitHub) | `github` | `cnb`.
     pub update_source: String,
     pub auto_check_updates: bool,
+    /// System Settings › Block background network requests: OpenIDEA itself connects only for what
+    /// the user opened or started. The settings of the individual checks keep their values.
+    pub block_background_requests: bool,
     /// System Settings › Updates: open the What's New page after the app starts a new version.
     pub show_whats_new_after_update: bool,
     /// The version the app last started with, so the first start after an update is recognisable.
@@ -1297,6 +1300,7 @@ impl Default for GeneralSettings {
             recent_projects_limit: 0,
             update_source: "auto".into(),
             auto_check_updates: true,
+            block_background_requests: false,
             show_whats_new_after_update: true,
             last_run_version: String::new(),
         }

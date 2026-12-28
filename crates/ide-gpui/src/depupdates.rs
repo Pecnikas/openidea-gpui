@@ -68,6 +68,10 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         if !now {
             cx.background_executor().timer(DELAY).await;
         }
+        let blocked = |v: &DocView| v.backend.host.background_requests_blocked();
+        if this.read_with(cx, |v, _| blocked(v)).unwrap_or(true) {
+            return;
+        }
         let Ok(task) = this.update(cx, |v, cx| {
             let len = v.state.read(cx).text().len();
             provider.ask(&slot, len, cx, |host, w, id, doc| async move {
