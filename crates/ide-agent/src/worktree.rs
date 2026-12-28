@@ -1924,6 +1924,10 @@ fn line_stats(old: Option<&[u8]>, new: Option<&[u8]>) -> (u32, u32) {
         .fold((0, 0), |(added, removed), h| (added + h.lines, removed + h.old_lines))
 }
 
+/// The files a turn's summary reads at most. Past this, or once its byte budget is spent, the rest are listed from
+/// their metadata alone, so that a turn that rewrote thousands of files does not stall its end.
+const MAX_SUMMARY_FILES: usize = 256;
+
 /// The files among `changed` that differ from how they were as the turn `start` began. With `budget`, the bytes that
 /// may be compared: the files beyond it are listed without line counts, and unread when they are larger than all of it.
 pub(crate) fn turn_changes(
@@ -1936,9 +1940,21 @@ pub(crate) fn turn_changes(
     let Some(at) = TurnRepos::of(cwd)? else { return Ok(Vec::new()) };
     let mut out = Vec::new();
     let mut left = budget.unwrap_or(usize::MAX);
+    let mut inspected = 0;
     for rel in changed {
         let path = at.base.join(rel);
         let repo = at.nested.then(|| at.owner(&path).map(|r| IpcPath(r.root().to_path_buf()))).flatten();
+        if budget.is_some() && (left == 0 || inspected >= MAX_SUMMARY_FILES) {
+            let kind = match std::fs::symlink_metadata(&path) {
+                Ok(m) if m.is_dir() => continue,
+                Ok(_) => ChangeKind::Modified,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => ChangeKind::Deleted,
+                Err(_) => continue,
+            };
+            let path = IpcPath(path);
+            out.push(AgentChange { rel_path: rel.clone(), kind, added: 0, removed: 0, old_path: None, repo, path });
+            continue;
+        }
         if budget.is_some_and(|b| std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() > b as u64)) {
             let path = IpcPath(path);
             let kind =
@@ -1948,6 +1964,7 @@ pub(crate) fn turn_changes(
         }
         // A folder (a submodule, say) or a file that can't be read has nothing to compare.
         let Some(now) = on_disk(&path, rel) else { continue };
+        inspected += 1;
         let (kind, (added, removed)) = match at_turn_start(&at, rel, start, dir) {
             Ok(then) if then == now => continue,
             Ok(then) => {
@@ -3725,5 +3742,32 @@ mod tests {
             assert_eq!(saved.iter().filter(|rel| snapshot.untracked.contains(*rel)).count(), UNTRACKED_COPIES_MAX);
             assert!(own.iter().all(|rel| saved.contains(rel)));
         }
+    }
+
+    #[test]
+    fn a_turn_summary_stops_reading_files_once_its_budget_is_spent() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (repo, dir) = (tmp.path().join("repo"), tmp.path().join("turn"));
+        std::fs::create_dir(&repo).unwrap();
+        ide_vcs::init(&repo).unwrap();
+        let start = start_turn(&repo, &dir).unwrap();
+        let summarized = |files: usize, text: &str, budget| {
+            let changed: BTreeSet<String> = (0..files).map(|n| format!("{n:04}.txt")).collect();
+            changed.iter().for_each(|rel| std::fs::write(repo.join(rel), text).unwrap());
+            std::fs::remove_file(repo.join(changed.last().unwrap())).unwrap();
+            turn_changes(&repo, &start, &dir, &changed, budget).unwrap()
+        };
+
+        let many = MAX_SUMMARY_FILES + 3;
+        let out = summarized(many, "line\n", Some(1024 * 1024));
+        assert_eq!(out.len(), many);
+        assert_eq!((out[0].kind, out[0].added), (ChangeKind::Added, 1));
+        assert_eq!((out[MAX_SUMMARY_FILES].kind, out[MAX_SUMMARY_FILES].added), (ChangeKind::Modified, 0));
+        assert_eq!(out[many - 1].kind, ChangeKind::Deleted);
+        assert_eq!(summarized(many, "line\n", None)[MAX_SUMMARY_FILES].added, 1, "the Changes tab counts them all");
+
+        let out = summarized(5, &"a\n".repeat(20), Some(100));
+        assert_eq!(out[..4].iter().map(|c| c.added).collect::<Vec<_>>(), [20, 20, 0, 0]);
+        assert_eq!(out[3].kind, ChangeKind::Modified, "its baseline is not read");
     }
 }
