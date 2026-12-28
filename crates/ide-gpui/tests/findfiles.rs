@@ -70,11 +70,14 @@ fn open_in_find_window_and_usages_make_tabs_and_excluded_rows_stay(cx: &mut Test
     let p = main.clone();
     rig.until("the window search", move |cx| p.read_with(cx, |p, _| p.groups().len() == 2 && !p.is_running()));
 
-    // rows: head a, hit, hit, head b, hit; leave out the second hit of a.txt and all of sub/b.txt
+    // Files are listed as their search ends: head a, hit, hit, head b, hit or head b, hit, head a, hit, hit.
+    // Leave out the second hit of a.txt and all of sub/b.txt.
+    let a_first = main.read_with(&rig.cx, |p, _| p.groups()[0].rel == "a.txt");
+    let (second_hit, other_file) = if a_first { (2, 3) } else { (4, 0) };
     rig.cx.update(|_, cx| {
         main.update(cx, |p, cx| {
-            p.toggle_exclude(2, cx);
-            p.toggle_exclude(3, cx);
+            p.toggle_exclude(second_hit, cx);
+            p.toggle_exclude(other_file, cx);
         })
     });
     assert_eq!(main.read_with(&rig.cx, |p, _| p.excluded_count()), 2);
@@ -559,4 +562,47 @@ fn results_follow_the_edits_of_an_open_file_and_replace_there(cx: &mut TestAppCo
     confirm_replace(&mut rig, &panel, "Replaced 1 ");
     let v = view.clone();
     rig.until("the replacement", |cx| v.read_with(cx, |v, cx| v.text(cx)) == "x\ny\nhead\nold needle\npin two\n");
+}
+
+#[gpui_kit::test]
+fn the_preview_edits_the_document_of_the_open_file_and_f4_opens_the_source_at_its_caret(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x 0\nx 1\nx 2\n"), ("b.txt", b"x b\n")]);
+    rig.trust();
+    let (a, b) = (rig.project().join("a.txt"), rig.project().join("b.txt"));
+    let panel = usages(&mut rig, vec![(a.clone(), 0), (a.clone(), 1), (b.clone(), 0)]);
+    let shown = |path: std::path::PathBuf| {
+        let panel = panel.clone();
+        move |cx: &mut gpui_kit::VisualTestContext| {
+            panel.read_with(cx, |p, cx| p.editor_preview().unwrap().read(cx).view(&path).cloned())
+        }
+    };
+    click(&mut rig, "search-hit-2", RIGHT);
+    rig.cx.simulate_keystrokes("escape");
+    let first = shown(a.clone());
+    rig.until_clocked("the editor of the preview", |cx| first(cx).is_some());
+    let view = first(&mut rig.cx).unwrap();
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 1, "on the selected usage");
+    let marked = panel.read_with(&rig.cx, |p, cx| p.editor_preview().unwrap().read(cx).marked(cx));
+    assert_eq!(marked, vec![4..5]);
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).is_none()), "no tab is opened for it");
+
+    // Typing goes to the document, not to the list, and the results follow it.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_input("new\n");
+    rig.until("the results below the typed line", |cx| panel.read_with(cx, |p, _| p.listed_hits()[1].1) == 2);
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.cursor(cx).line), 2, "the caret stays where it was typing");
+    assert_eq!(std::fs::read_to_string(&a).unwrap(), "x 0\nx 1\nx 2\n", "unsaved");
+
+    rig.cx.simulate_keystrokes("f4");
+    let ws = rig.ws.clone();
+    rig.until("the source", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+    let tab = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    assert_eq!(tab.read_with(&rig.cx, |v, cx| (v.text(cx), v.cursor(cx).line)), ("x 0\nnew\nx 1\nx 2\n".into(), 2));
+
+    // Another file takes the place of the first.
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(4, cx)));
+    let second = shown(b);
+    rig.until_clocked("the other file", |cx| second(cx).is_some());
 }

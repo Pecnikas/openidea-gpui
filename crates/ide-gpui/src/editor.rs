@@ -2428,7 +2428,7 @@ impl DocView {
     }
 
     /// `goto` for a list that shows its rows in the editor: the keyboard stays where it is.
-    fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
+    pub(crate) fn show_at(&mut self, pos: Pos, cx: &mut Context<Self>) {
         self.state.update(cx, |state, cx| {
             let at = lsp::offset_of(state.text(), pos);
             state.set_selected_range(at..at, cx);
@@ -6448,6 +6448,18 @@ impl EditorArea {
     pub fn claim_doc(&mut self, tab: &Entity<DocView>) -> std::rc::Rc<()> {
         let token = std::rc::Rc::new(());
         self.claims.push((tab.clone(), std::rc::Rc::downgrade(&token)));
+        token
+    }
+
+    /// As [`Self::claim_doc`]; a document only the viewer wanted has no tab until it is opened or keeps unsaved text.
+    pub(crate) fn claim_hidden(&mut self, tab: &Entity<DocView>, cx: &mut Context<Self>) -> std::rc::Rc<()> {
+        let token = self.claim_doc(tab);
+        if self.diff_opened.contains(tab) {
+            for id in self.groups.iter().map(|g| g.id).collect::<Vec<_>>() {
+                self.detach(tab, id);
+            }
+            self.changed(cx);
+        }
         token
     }
 

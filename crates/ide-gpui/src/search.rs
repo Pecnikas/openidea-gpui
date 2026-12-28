@@ -1,6 +1,7 @@
 //! Find and replace in files; also lists the references the editor asks for.
 
 use crate::backend::Backend;
+use crate::findpreview::{FindPreview, Place};
 use crate::lsp::{self, Intel, IntelEvent};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use futures::StreamExt as _;
@@ -376,6 +377,8 @@ pub struct SearchPanel {
     active: Option<PathBuf>,
     open_files: Vec<PathBuf>,
     preview: Option<Preview>,
+    /// The editor shown in place of the copy in `preview` as soon as it is ready.
+    editor_preview: Option<Entity<FindPreview>>,
     preview_task: Option<Task<()>>,
     /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
     functions: HashMap<PathBuf, Vec<FunctionExtent>>,
@@ -485,6 +488,7 @@ impl SearchPanel {
             active: None,
             open_files: Vec::new(),
             preview: None,
+            editor_preview: None,
             preview_task: None,
             functions: HashMap::new(),
             functions_asked: HashSet::new(),
@@ -549,6 +553,12 @@ impl SearchPanel {
         cx.notify();
     }
 
+    /// Starts with `text` as the query.
+    pub fn seed(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |q, cx| q.set_value(text, window, cx));
+        self.changed(window, cx);
+    }
+
     pub fn set_popup(&mut self, popup: bool) {
         self.popup = popup;
     }
@@ -592,6 +602,34 @@ impl SearchPanel {
 
     pub fn preview_lines(&self) -> Vec<String> {
         self.preview.as_ref().map(|p| p.lines.clone()).unwrap_or_default()
+    }
+
+    /// The editors whose documents the preview shares.
+    pub fn set_editors(&mut self, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) {
+        let preview = cx.new(|_| FindPreview::new(editors));
+        cx.observe(&preview, |_, _, cx| cx.notify()).detach();
+        self.editor_preview = Some(preview);
+    }
+
+    pub fn editor_preview(&self) -> Option<&Entity<FindPreview>> {
+        self.editor_preview.as_ref()
+    }
+
+    /// The selected match, for the editor of the preview.
+    fn selected_place(&self) -> Option<Place> {
+        let Some(Row::Hit(g, h)) = self.rows.get(self.selected).copied() else { return None };
+        let (group, hit) = (&self.groups[g], &self.groups[g].hits[h]);
+        let ranges = hit.ranges.iter().map(|&(a, b)| (hit.offset + a, hit.offset + b)).collect();
+        Some(Place { path: group.path.clone(), line: hit.line, ranges })
+    }
+
+    /// Opens the source at the caret of the preview.
+    fn open_from_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.selected_place().map(|p| p.path) else { return };
+        let Some(view) = self.editor_preview.as_ref().and_then(|p| p.read(cx).view(&path).cloned()) else { return };
+        let [_, at] = view.read(cx).selection_ends(cx);
+        self.intel.update(cx, |i, cx| i.open(path, Some(at), cx));
+        cx.emit(PanelEvent::Opened);
     }
 
     /// The hits the usages window lists now, as (file, line).
@@ -858,6 +896,14 @@ impl SearchPanel {
         }
         self.task = None;
         self.running = false;
+    }
+
+    /// The popup closed: nothing runs or stays open for it.
+    pub fn closed(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        if let Some(preview) = &self.editor_preview {
+            preview.update(cx, |p, cx| p.clear(cx));
+        }
     }
 
     /// Starts a search; one still running is cancelled first.
@@ -1131,6 +1177,9 @@ impl SearchPanel {
         }
         if !followed {
             return;
+        }
+        if let (Some(preview), Some(place)) = (&self.editor_preview, self.selected_place()) {
+            preview.update(cx, |p, _| p.moved(place));
         }
         if matches!(self.rows.get(self.selected), Some(Row::Hit(g, _)) if self.groups[*g].path == path) {
             // The preview reads the host's text, which has the edit a moment later.
@@ -1891,7 +1940,33 @@ impl SearchPanel {
         self.preview.as_ref().map(|p| p.styles.clone()).unwrap_or_default()
     }
 
-    fn preview_pane(&self, cx: &App) -> Option<Stateful<Div>> {
+    fn preview_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let pane = |cx: &App| {
+            div()
+                .id("search-preview")
+                .debug_selector(|| "search-preview".to_owned())
+                .h(px(160.))
+                .min_h(px(40.))
+                .flex_shrink(1.)
+                .border_t_1()
+                .border_color(cx.theme().border)
+        };
+        let place = self.selected_place();
+        if let Some(preview) = &self.editor_preview {
+            let view = preview.update(cx, |p, cx| {
+                let Some(place) = place else {
+                    p.clear(cx);
+                    return None;
+                };
+                let path = place.path.clone();
+                p.show(place, window, cx);
+                p.view(&path).cloned()
+            });
+            if let Some(view) = view {
+                let open = cx.listener(|this, _: &ResultOpen, _, cx| this.open_from_preview(cx));
+                return Some(pane(cx).overflow_hidden().on_action(open).child(view));
+            }
+        }
         let p = self.preview.as_ref()?;
         let theme = cx.theme();
         let lines = p.lines.iter().zip(&p.styles).enumerate().map(|(n, (text, styles))| {
@@ -1915,20 +1990,13 @@ impl SearchPanel {
                 )
         });
         Some(
-            div()
-                .id("search-preview")
-                .debug_selector(|| "search-preview".to_owned())
-                .h(px(160.))
-                .min_h(px(40.))
-                .flex_shrink(1.)
+            pane(cx)
                 .flex()
                 .flex_col()
                 .font_family(theme.mono_font_family.clone())
                 .overflow_x_hidden()
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll)
-                .border_t_1()
-                .border_color(theme.border)
                 .children(lines),
         )
     }
@@ -1972,7 +2040,7 @@ impl Render for SearchPanel {
             self.controls(cx).into_any_element()
         };
         let tabs = self.tab_strip(cx);
-        let preview = self.preview_pane(cx);
+        let preview = self.preview_pane(window, cx);
         let marking = self.replacing || !(self.popup || self.title.is_some());
         let popup = self.popup;
         let list = uniform_list(

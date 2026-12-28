@@ -88,7 +88,7 @@ impl FindPopup {
 
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
-        self.panel.update(cx, |p, _| p.cancel());
+        self.panel.update(cx, |p, cx| p.closed(cx));
         if let Some(handle) = self.restore.take() {
             window.focus(&handle, cx);
         }
