@@ -2046,6 +2046,58 @@ fn a_plugin_hears_which_files_changed_their_problems(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_plugins_notice_stands_above_the_file_until_it_is_dismissed(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"let value = 1;\nnext\n"), ("b.txt", b"b\n")], "decorations");
+    let ws = rig.ws.clone();
+    let path = rig.project().join("a.txt");
+    let open = |rig: &mut Rig, path: PathBuf| {
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
+        rig.until("the editor", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == path))
+        });
+        ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+    };
+    let command = |rig: &mut Rig, command: &str| {
+        let arg = Some(path.to_string_lossy().into_owned());
+        let run = RunCommand { plugin: "decorations".into(), command: command.into(), arg, ..RunCommand::default() };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+    };
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-notice-0").is_some()
+    };
+    let view = open(&mut rig, path.clone());
+    command(&mut rig, "thread");
+    rig.until("the mark", |cx| view.read_with(cx, |v, _| v.plugin_marked()) == [Range { start: 4, end: 9 }]);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_cursor_position(gpui_kit::component::input::Position::new(0, 0), window, cx);
+        })
+    });
+    rig.cx.simulate_input("  ");
+    command(&mut rig, "notice");
+    rig.until("the notice", shown);
+    let marked = view.read_with(&rig.cx, |v, _| v.plugin_marked());
+    assert_eq!(marked, [Range { start: 6, end: 11 }], "a notice does not place the marks anew");
+    assert!(rig.cx.debug_bounds("plugin-notice-0-0").is_some(), "its action");
+
+    let b = rig.project().join("b.txt");
+    open(&mut rig, b);
+    assert!(!shown(&mut rig.cx), "another file has none");
+    open(&mut rig, path.clone());
+    assert!(shown(&mut rig.cx));
+    choose(&mut rig, "plugin-notice-close-0");
+    rig.until("no notice", |cx| !shown(cx));
+    command(&mut rig, "notice");
+    rig.until("the notice set again", shown);
+    command(&mut rig, "clear-notice");
+    rig.until("no notice", |cx| !shown(cx));
+}
+
+#[gpui_kit::test]
 fn a_plugin_hears_when_its_window_takes_the_focus(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "window-focus");
     let name = rig.project().file_name().unwrap().to_string_lossy().into_owned();

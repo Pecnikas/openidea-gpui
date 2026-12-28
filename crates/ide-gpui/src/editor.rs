@@ -708,6 +708,7 @@ impl DocView {
                 this.show_plugin_messages(cx);
             }),
             crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
+            crate::plugins::decorations::observe_notices(cx),
         ];
         let load_changes = crate::loadchanges::applies(&info.path).then_some(load_changes);
         subscriptions.extend(load_changes.as_ref().map(|l| cx.observe(l, |_, _, cx| cx.notify())));
@@ -4695,6 +4696,7 @@ impl Render for DocView {
             .children(self.requirements.clone().and_then(|r| crate::requirements::banner(&r, &self.path, cx)))
             .children(self.missing_interpreter(cx).map(|text| crate::python::banner(text, cx)))
             .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
+            .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
             .children(bar)

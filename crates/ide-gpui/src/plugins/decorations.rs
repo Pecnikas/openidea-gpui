@@ -15,10 +15,11 @@ use gpui_kit::component::{
     Sizable as _,
     button::{Button, ButtonVariants as _},
 };
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_host::plugins::commands;
 use ide_host::plugins::ui_points::file_icon_asset;
-use ide_host::plugins::{DecorationSet, PluginHost};
+use ide_host::plugins::{DecorationSet, PluginHost, PublishedNotice};
 use ide_plugin::{
     CardAction, Decoration, DecorationColors, DecorationFont, DecorationFontFamily, DecorationFontStyle,
     DecorationFontWeight, FileDecoration, SyntaxNodeSnapshot,
@@ -48,14 +49,30 @@ struct Published {
 
 impl Global for Published {}
 
+/// The notices above editors by plugin. Apart from the rest: a notice alone must not place marks anew that have moved
+/// with the edits since.
+#[derive(Default)]
+struct Notices(BTreeMap<String, Vec<DecorationSet>>);
+
+impl Global for Notices {}
+
 /// Replaces what `plugin` published.
 pub fn set(plugins: &PluginHost, plugin: &str, mut sets: Vec<DecorationSet>, cx: &mut App) {
     sets.retain(|s| plugins.is_enabled_for_path(plugin, Some(&s.root)));
-    let known = cx.try_global::<Published>().and_then(|p| p.sets.get(plugin));
-    if known == Some(&sets) || (known.is_none() && sets.is_empty()) {
-        return;
+    let (notices, sets): (Vec<_>, Vec<_>) = sets.into_iter().partition(|s| s.notice.is_some());
+    if differs(cx.try_global::<Notices>().map(|n| &n.0), plugin, &notices) {
+        put(&mut cx.default_global::<Notices>().0, plugin, notices);
     }
-    let all = &mut cx.default_global::<Published>().sets;
+    if differs(cx.try_global::<Published>().map(|p| &p.sets), plugin, &sets) {
+        put(&mut cx.default_global::<Published>().sets, plugin, sets);
+    }
+}
+
+fn differs(all: Option<&BTreeMap<String, Vec<DecorationSet>>>, plugin: &str, sets: &[DecorationSet]) -> bool {
+    all.and_then(|all| all.get(plugin)).map_or(&[][..], Vec::as_slice) != sets
+}
+
+fn put(all: &mut BTreeMap<String, Vec<DecorationSet>>, plugin: &str, sets: Vec<DecorationSet>) {
     if sets.is_empty() {
         all.remove(plugin);
     } else {
@@ -65,11 +82,16 @@ pub fn set(plugins: &PluginHost, plugin: &str, mut sets: Vec<DecorationSet>, cx:
 
 /// Catches up with everything published, for a window opened later or a plugin that went away.
 pub fn refresh(plugins: &PluginHost, cx: &mut App) {
-    let mut sets: BTreeMap<_, _> = plugins.decoration_sets().into_iter().collect();
-    for (plugin, sets) in &mut sets {
-        sets.retain(|s| plugins.is_enabled_for_path(plugin, Some(&s.root)));
+    let (mut sets, mut notices) = (BTreeMap::new(), BTreeMap::new());
+    for (plugin, mut all) in plugins.decoration_sets() {
+        all.retain(|s| plugins.is_enabled_for_path(&plugin, Some(&s.root)));
+        let (above, inside) = all.into_iter().partition(|s| s.notice.is_some());
+        put(&mut notices, &plugin, above);
+        put(&mut sets, &plugin, inside);
     }
-    sets.retain(|_, s| !s.is_empty());
+    if cx.try_global::<Notices>().map_or(!notices.is_empty(), |n| n.0 != notices) {
+        cx.default_global::<Notices>().0 = notices;
+    }
     let languages = plugins.syntax_decoration_languages();
     let known = cx.try_global::<Published>();
     let same = known.map_or(sets.is_empty() && languages.is_empty(), |p| {
@@ -80,6 +102,84 @@ pub fn refresh(plugins: &PluginHost, cx: &mut App) {
         (all.sets, all.languages) = (sets, languages);
         all.rev += 1;
     }
+}
+
+/// Calls `f` when a plugin sets or withdraws a notice.
+pub fn observe_notices<T: 'static>(cx: &mut Context<T>) -> Subscription {
+    cx.default_global::<Notices>();
+    cx.observe_global::<Notices>(|_, cx| cx.notify())
+}
+
+/// The notices plugins put above the editors of `path`.
+pub fn notices(path: &Path, cx: &mut Context<DocView>) -> Vec<AnyElement> {
+    let Some(all) = cx.try_global::<Notices>() else { return Vec::new() };
+    let here: Vec<(String, PublishedNotice)> = all
+        .0
+        .iter()
+        .flat_map(|(plugin, sets)| sets.iter().map(move |s| (plugin, s)))
+        .filter(|(_, s)| *s.path == *path)
+        .filter_map(|(plugin, s)| Some((plugin.clone(), s.notice.clone()?)))
+        .collect();
+    here.into_iter().enumerate().map(|(i, (plugin, notice))| notice_banner(i, plugin, notice, cx)).collect()
+}
+
+fn notice_banner(at: usize, plugin: String, notice: PublishedNotice, cx: &mut Context<DocView>) -> AnyElement {
+    let PublishedNotice { token, source, content } = notice;
+    let p = *theme::palette(cx);
+    let (level, background) = match content.level.as_str() {
+        "error" => ("error", p.feedback_error),
+        "warning" => ("warning", p.feedback_warning),
+        _ => ("info", p.feedback_info),
+    };
+    let icon = content.icon.as_deref().filter(|name| crate::icons::known(name)).unwrap_or(level);
+    let actions = content.actions.iter().enumerate().map(|(i, action)| {
+        let (id, run) = (format!("plugin-notice-{at}-{i}"), command_of(&plugin, action));
+        let known = action.icon.as_deref().filter(|name| crate::icons::known(name));
+        Button::new(SharedString::from(id.clone()))
+            .debug_selector(move || id)
+            .small()
+            .label(action.label.clone())
+            .when_some(known, |b, name| b.child(crate::icons::icon(name, metrics::ICON, cx)))
+            .when_some(action.tooltip.clone(), |b, tip| b.tooltip(tip))
+            .on_click(move |_, window, cx| window.dispatch_action(run.boxed_clone(), cx))
+    });
+    let actions: Vec<_> = actions.collect();
+    let close = format!("plugin-notice-close-{at}");
+    div()
+        .debug_selector(move || format!("plugin-notice-{at}"))
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap_2()
+        .px_3()
+        .py_1()
+        .flex_none()
+        .bg(background)
+        .child(crate::icons::icon(icon, metrics::ICON, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(120.))
+                .flex()
+                .gap_1()
+                .child(div().flex_none().text_color(p.fg_secondary).child(format!("{source} \u{b7}")))
+                .child(div().min_w_0().whitespace_normal().child(content.text)),
+        )
+        .children(actions)
+        .child(
+            Button::new(SharedString::from(close.clone()))
+                .debug_selector(move || close)
+                .ghost()
+                .small()
+                .child(crate::icons::icon("close", metrics::ICON, cx))
+                .tooltip(crate::locale::text("Dismiss"))
+                .on_click(cx.listener(move |this, _, _, _| {
+                    let Some(plugins) = this.backend.plugins() else { return };
+                    commands::plugin_dismiss_editor_notice(&plugins, plugin.clone(), token.clone())
+                        .ok();
+                })),
+        )
+        .into_any_element()
 }
 
 /// Calls `f` when a plugin publishes.
