@@ -651,6 +651,8 @@ pub trait HostApi: Send + Sync {
     fn refresh_line_markers(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
     /// Invalidate this plugin's cached editor tab titles.
     fn refresh_tab_titles(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
+    /// Ask visible editors for this plugin's inlay hints again (API 1.27).
+    fn refresh_inlay_hints(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
     /// Applies edits to the open document at `path` if it is still at `version`.
     fn apply_edits(
         &self,

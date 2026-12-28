@@ -339,3 +339,38 @@ fn a_plugins_rename_policy_checks_the_name_and_refuses_protected_elements(cx: &m
     });
     assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
 }
+
+/// A plugin whose hints come from data it fetched asks the open editors to show them again.
+#[gpui_kit::test]
+fn a_plugins_inlay_hints_come_again_when_it_asks(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let text = b"<?php\nfunction total(): int {}\n$x = $o->total();\n";
+    let mut rig = rig_with(cx, &[("a.php", text)]);
+    rig.trust();
+    install(&mut rig, "inlay-hints");
+    let view = opened(&mut rig, "a.php");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let shown = |cx: &gpui_kit::VisualTestContext| {
+        state.read_with(cx, |s, _| s.inlay_hints().iter().any(|h| h.label.as_ref() == ": int"))
+    };
+    rig.until_clocked("the hint", |cx| shown(cx));
+    let ws = rig.ws.clone();
+    for (arg, comes) in [(Some("other.php"), false), (Some("a.php"), true), (None, true)] {
+        state.update(&mut rig.cx, |s, cx| s.set_inlay_hints(Vec::new(), cx));
+        let run = RunCommand {
+            plugin: "test.inlay-hints".into(),
+            command: "refresh".into(),
+            arg: arg.map(Into::into),
+            ..RunCommand::default()
+        };
+        rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.run_plugin(run, cx)));
+        if comes {
+            rig.until_clocked("the hint again", |cx| shown(cx));
+        } else {
+            for _ in 0..10 {
+                rig.settle(std::time::Duration::from_millis(100));
+            }
+            assert!(!shown(&rig.cx), "a request for another file");
+        }
+    }
+}

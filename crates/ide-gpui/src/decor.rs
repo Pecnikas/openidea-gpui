@@ -532,6 +532,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use ide_core::IdeEvent;
     crate::plugins::markers::on_event(view, event, cx);
     crate::plugins::tabtitles::on_event(view, event, cx);
+    crate::hints::backend_event(view, event, cx);
     match event {
         BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {

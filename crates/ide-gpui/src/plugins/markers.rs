@@ -12,7 +12,7 @@ use ide_host::plugins::index_ops;
 use ide_host::plugins::navigation::IndexedMarker;
 use ide_host::plugins::{LineMarkerInfo, LineMarkers, PluginEvent};
 use ide_plugin::language_features::GutterAction;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -350,8 +350,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
         BackendEvent::Saved { doc, result: Ok(()) } => after_save(view, *doc, cx),
         BackendEvent::Plugin(event) => match &**event {
             PluginEvent::LineMarkersChanged { root, path, languages, .. } => {
-                let here = path.as_ref().map_or(view.path.starts_with(&**root), |p| **p == *view.path);
-                if here && declared(languages, &view.language) {
+                if covers(view, root, path.as_deref(), languages) {
                     later(view, AFTER, cx);
                 }
             }
@@ -364,6 +363,11 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
         },
         _ => {}
     }
+}
+
+/// Whether a plugin's request to ask again, for `path` or for all of `root`, means this editor.
+pub fn covers(view: &DocView, root: &Path, path: Option<&Path>, languages: &[String]) -> bool {
+    path.map_or_else(|| view.path.starts_with(root), |p| p == view.path) && declared(languages, &view.language)
 }
 
 fn declared(languages: &[String], language: &str) -> bool {

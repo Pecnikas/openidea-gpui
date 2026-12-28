@@ -202,6 +202,7 @@ pub fn forwarded(event: &PluginEvent) -> bool {
             | PluginEvent::ClipboardRequested { .. }
             | PluginEvent::LineMarkersChanged { .. }
             | PluginEvent::TabTitleProvidersChanged
+            | PluginEvent::InlayHintsChanged { .. }
             | PluginEvent::TabTitlesChanged { .. }
             | PluginEvent::EndpointsChanged { .. }
     )

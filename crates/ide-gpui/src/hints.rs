@@ -997,6 +997,19 @@ fn shorten(label: &str) -> String {
     label.chars().take(INLAY_MAX - 1).chain(std::iter::once('\u{2026}')).collect()
 }
 
+/// A plugin has other inlay hints now.
+pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
+    use ide_host::plugins::PluginEvent;
+    let crate::backend::BackendEvent::Plugin(event) = event else { return };
+    let PluginEvent::InlayHintsChanged { root, path, languages, .. } = &**event else { return };
+    if !crate::plugins::markers::covers(view, root, path.as_deref(), languages) {
+        return;
+    }
+    let Some(provider) = view.provider.clone() else { return };
+    let state = view.state.clone();
+    view.hints_mut().lookup_inlay(&provider, &state, INLAY_DELAY, INLAY_RETRIES, cx);
+}
+
 impl Default for Hints {
     fn default() -> Self {
         Self::new()
