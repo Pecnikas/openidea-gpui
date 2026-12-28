@@ -44,6 +44,7 @@ fn has_word_blocks(language: &str) -> bool {
             | "elixir"
             | "haskell"
             | "shellscript"
+            | "fish"
             | "julia"
             | "erlang"
             | "fsharp"

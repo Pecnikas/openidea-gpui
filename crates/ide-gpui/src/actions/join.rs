@@ -129,7 +129,7 @@ impl<'a> Joiner<'a> {
     /// no text: the usual separator. Not an escaped backslash, and not one in a comment or a string.
     pub fn continuation(&self, eol: usize) -> Option<(usize, Option<&'static str>)> {
         let kind = match self.language {
-            "shellscript" | "bash" | "sh" | "dockerfile" | "c" | "cpp" => Continued::Splice,
+            "shellscript" | "bash" | "sh" | "fish" | "dockerfile" | "c" | "cpp" => Continued::Splice,
             "python" => Continued::Token,
             "properties" => Continued::Value,
             _ => return None,
@@ -388,6 +388,7 @@ mod tests {
         for (language, text, expected) in [
             ("shellscript", "docker run \\\n  -it alpine", "docker run¦ -it alpine"),
             ("shellscript", "docker build \\\n  .", "docker build¦ ."),
+            ("fish", "docker build \\\n  .", "docker build¦ ."),
             ("shellscript", "[ \\\n  -f a ]", "[¦ -f a ]"),
             ("shellscript", "echo foo\\\nbar", "echo foo¦bar"),
             ("shellscript", "echo foo\\\n  bar", "echo foo¦ bar"),
