@@ -5964,7 +5964,7 @@ impl Task {
             let send_now = self.send_now.swap(false, Ordering::AcqRel);
             // A Stop before the turn began is known only from its cancel.
             let mut stopped = explicit_stop || cancelled && !send_now;
-            let (changed, next, archived) = {
+            let (changed, next, archived, had_background) = {
                 let mut s = self.state.lock();
                 while s.has_child_sessions() && (stopped || self.explicit_stop.swap(false, Ordering::AcqRel)) {
                     drop(s);
@@ -6002,11 +6002,13 @@ impl Task {
                     };
                 let next = (go_on && !s.task.queue.is_empty()).then(|| s.task.queue.remove(0));
                 s.turn_ended(&self.shared);
+                // Read before the task is free: they can end while the turn is being saved.
+                let had_background = !s.background_tasks.is_empty();
                 if next.is_none() {
                     s.busy = false;
                     s.active_scheduled_turn = None;
                 }
-                (changed, next, archived)
+                (changed, next, archived, had_background)
             };
             self.mark_dirty(changed);
             // The turn's end goes out ahead of the status that announces it, not one flush later.
@@ -6047,7 +6049,8 @@ impl Task {
                     if !self.finish_turn(Some(stop != "cancelled"), epoch) {
                         return;
                     }
-                    if self.recycle_if_pending() {
+                    // With background work the recycle waits for the next turn: a report may still come.
+                    if !had_background && self.recycle_if_pending() {
                         return;
                     }
                     return self.release_when_idle();
