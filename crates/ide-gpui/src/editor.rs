@@ -1457,7 +1457,11 @@ impl DocView {
             }
             this.update_in(cx, |this, window, cx| match result {
                 Ok((found, _)) if found.locations.is_empty() => {
-                    this.say(Level::Info, format!("No references to {word}"), cx);
+                    let text = match word.is_empty() {
+                        true => "No symbol at the caret".to_owned(),
+                        false => format!("No references to {word}"),
+                    };
+                    this.say(Level::Info, text, cx);
                 }
                 Ok((found, listed)) if shown.is_none() => {
                     if options.skip_single

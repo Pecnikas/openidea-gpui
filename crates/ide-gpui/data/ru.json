@@ -4179,6 +4179,7 @@
   "Abbreviation for <{0}>, e.g.": "Аббревиатура для <{0}>, например",
   "This abbreviation has no place for the selected text.": "В этой аббревиатуре нет места для выделенного текста.",
   "'{0}' does not describe a single element.": "«{0}» не описывает один элемент.",
+  "No symbol at the caret": "У курсора нет символа",
   "No tag at the caret": "Рядом с курсором нет тега",
   "Enable Emmet": "Включить Emmet",
   "Expand abbreviation with": "Раскрывать аббревиатуру клавишей",
