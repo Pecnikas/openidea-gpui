@@ -66,6 +66,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             if !is_pom(&v.path) && !is_pom_text(&text) {
                 return None;
             }
+            crate::pommodel::check(v, cx);
             let pom = v.path.to_string_lossy().into_owned();
             let task = provider.ask(&slot, text.len(), cx, |host, w, id, _| async move {
                 ide_host::ops::build::maven_duplicate_dependencies(&host, &w, pom, id).await
@@ -125,7 +126,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     }
 }
 
-fn offset(text: &str, pos: Pos) -> usize {
+pub fn offset(text: &str, pos: Pos) -> usize {
     let start = text.split_inclusive('\n').take(pos.line as usize).map(str::len).sum::<usize>();
     let mut units = 0;
     let line = &text[start..];
@@ -138,7 +139,7 @@ fn offset(text: &str, pos: Pos) -> usize {
 }
 
 /// The bytes that go with the element at `from..to`: its whole lines when nothing else is on them.
-fn removal(text: &str, from: usize, to: usize) -> Range<usize> {
+pub fn removal(text: &str, from: usize, to: usize) -> Range<usize> {
     let start = text[..from].rfind('\n').map_or(0, |i| i + 1);
     let end = text[to..].find('\n').map(|i| to + i);
     let blank = |s: &str| s.chars().all(|c| matches!(c, ' ' | '\t' | '\r'));
@@ -158,7 +159,9 @@ pub struct Fix {
 impl Fix {
     pub fn install(view: WeakEntity<DocView>, path: &Path, state: &mut EditorState) {
         if is_xml(path) {
-            state.lsp_mut().code_action_providers.push(std::rc::Rc::new(Fix { view }));
+            let providers = &mut state.lsp_mut().code_action_providers;
+            providers.push(std::rc::Rc::new(crate::pommodel::Fix { view: view.clone() }));
+            providers.push(std::rc::Rc::new(Fix { view }));
         }
     }
 }

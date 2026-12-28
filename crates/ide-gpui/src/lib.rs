@@ -217,6 +217,7 @@ pub mod plots;
 pub mod plugins;
 pub mod pomcomplete;
 pub mod pomdup;
+pub mod pommodel;
 pub mod postfixscan;
 pub mod postfixtypes;
 pub mod problems;

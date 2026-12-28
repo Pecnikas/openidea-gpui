@@ -266,6 +266,7 @@ pub struct DocView {
     pub workflow_needs: Option<Task<()>>,
     pub editorconfig: Option<Task<()>>,
     pub pomdup: crate::pomdup::Check,
+    pub pommodel: crate::pommodel::Check,
     pub cucumber: crate::cucumber::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
@@ -617,7 +618,9 @@ impl DocView {
             }
         }
         if crate::pomdup::is_xml(&info.path) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::pomdup::PRODUCER, intel.clone(), cx);
+            for producer in std::iter::once(crate::pomdup::PRODUCER).chain(crate::pommodel::PRODUCERS) {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
         }
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
@@ -796,6 +799,7 @@ impl DocView {
             workflow_needs: None,
             editorconfig: None,
             pomdup: Default::default(),
+            pommodel: Default::default(),
             cucumber: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
