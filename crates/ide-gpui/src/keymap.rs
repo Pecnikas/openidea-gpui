@@ -28,7 +28,7 @@ use crate::workspace::{
     SaveAll, SplitRight,
 };
 use gpui_kit::component::input::{
-    GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
+    self, GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };
 use gpui_kit::*;
 
@@ -39,6 +39,8 @@ pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
 const ALWAYS: &str = "Workspace";
 const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
+
+const MAC: bool = cfg!(target_os = "macos");
 
 /// The Windows and Linux shortcuts for actions whose macOS shortcut uses Command (Super there), as
 /// listed in docs/en/reference/shortcuts.mdx. Keys another action already has are left out.
@@ -543,6 +545,9 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-space", crate::git::CompleteMessage, Some("CommitMessage")),
         // project view: project.rename, project.open, project.delete
         KeyBinding::new("enter", tree::Open, Some("Tree")),
+        KeyBinding::new(if MAC { "cmd-x" } else { "ctrl-x" }, input::Cut, Some("Tree && !Input")),
+        KeyBinding::new(if MAC { "cmd-c" } else { "ctrl-c" }, input::Copy, Some("Tree && !Input")),
+        KeyBinding::new(if MAC { "cmd-v" } else { "ctrl-v" }, input::Paste, Some("Tree && !Input")),
         KeyBinding::new("f4", tree::Open, Some("Tree")),
         KeyBinding::new("cmd-down", tree::Open, Some("Tree")),
         KeyBinding::new("shift-f6", tree::Rename, Some("Tree")),

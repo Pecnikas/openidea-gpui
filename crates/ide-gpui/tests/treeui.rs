@@ -436,6 +436,49 @@ fn f6_and_f5_open_the_move_and_copy_dialogs_of_the_tree(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+fn the_clipboard_shortcuts_copy_and_move_the_selected_files(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let key = |k: &str| format!("{}-{k}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" });
+    let (copy, cut, paste) = (key("c"), key("x"), key("v"));
+    let press = |rig: &mut Rig, file: &str, keys: &str| {
+        let (tree, path) = (rig.tree(), rig.project.join(file));
+        rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.select(path, cx)));
+        rig.focus_tree();
+        rig.cx.simulate_keystrokes(keys);
+        rig.cx.run_until_parked();
+    };
+    press(&mut rig, "a.txt", &copy);
+    press(&mut rig, "sub", &paste);
+    rig.until("the copy", |r| r.project.join("sub/a.txt").is_file());
+    assert!(rig.project.join("a.txt").is_file());
+
+    press(&mut rig, "bee.txt", &cut);
+    press(&mut rig, "sub", &paste);
+    rig.until("the move", |r| r.project.join("sub/bee.txt").is_file() && !r.project.join("bee.txt").exists());
+
+    // In the name editor the same keys work on its text.
+    press(&mut rig, "b.txt", &copy);
+    let tree = rig.tree();
+    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_item(false, window, cx)));
+    rig.cx.simulate_input("one");
+    let input = tree.read_with(&rig.cx, |t, _| t.inline_input()).expect("the name editor");
+    let value = |rig: &Rig| input.read_with(&rig.cx, |i, _| i.value().to_string());
+    rig.cx.simulate_keystrokes(&key("a"));
+    rig.cx.simulate_keystrokes(&cut);
+    assert_eq!(value(&rig), "");
+    // With nothing selected they do not fall through to the files either.
+    rig.cx.simulate_keystrokes(&cut);
+    rig.cx.simulate_keystrokes(&copy);
+    rig.cx.simulate_keystrokes(&paste);
+    rig.cx.simulate_keystrokes(&paste);
+    assert_eq!(value(&rig), "oneone");
+    rig.cx.simulate_keystrokes("escape");
+    press(&mut rig, "sub", &paste);
+    rig.until("the file copied before", |r| r.project.join("sub/b.txt").is_file());
+    assert!(rig.project.join("b.txt").is_file());
+}
+
+#[gpui_kit::test]
 fn the_context_menu_of_a_file_with_main_runs_it_and_a_folder_opens_a_terminal(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.trust_project(cx)));

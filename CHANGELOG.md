@@ -55,6 +55,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 - A dialog blocks the shortcuts of the window beneath it.
 - A question that starts with a value, such as Rename, has it selected, so typing replaces it.
+- Cut, Copy and Paste in the Project view have their usual shortcuts.
 
 ### Git and version control
 
