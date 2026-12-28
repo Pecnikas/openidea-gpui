@@ -252,6 +252,7 @@ impl SettingItem {
 
     pub(super) fn render_item(
         self,
+        query: &str,
         options: &RenderOptions,
         window: &mut Window,
         cx: &mut App,
@@ -297,7 +298,25 @@ impl SettingItem {
                                         this.w_full()
                                     }
                                 })
-                                .child(Label::new(title.clone()).text_sm())
+                                .child(
+                                    div()
+                                        .when(
+                                            !query.is_empty()
+                                                && title
+                                                    .to_lowercase()
+                                                    .contains(&query.to_lowercase()),
+                                            |this| {
+                                                this.debug_selector(|| {
+                                                    format!("setting-match-{title}")
+                                                })
+                                            },
+                                        )
+                                        .child(
+                                            Label::new(title.clone())
+                                                .text_sm()
+                                                .highlights(query.to_string()),
+                                        ),
+                                )
                                 .when_some(description, |this, description| {
                                     this.child(
                                         div()
