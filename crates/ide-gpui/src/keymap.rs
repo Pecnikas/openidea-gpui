@@ -122,6 +122,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-l", crate::agent::FocusComposer, Some("AgentPanel")),
         KeyBinding::new("ctrl-f", crate::agent::FindInConversation, Some("AgentTimeline")),
+        KeyBinding::new("ctrl-f", crate::services::logfind::FindInLog, Some("ServicesPanel")),
         KeyBinding::new("ctrl-f5", RerunDebug, Some("DebugPanel")),
         KeyBinding::new("ctrl-shift-t", crate::term::NewTab, Some("Terminal")),
         KeyBinding::new("ctrl--", tree::CollapseAll, Some("Tree")),
@@ -473,6 +474,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-f", crate::term::Find, Some("Terminal")),
         KeyBinding::new("cmd-t", crate::term::NewTab, Some("Terminal")),
         KeyBinding::new("escape", QuickClose, Some("FindBar")),
+        KeyBinding::new("cmd-f", crate::services::logfind::FindInLog, Some("ServicesPanel")),
         // Ctrl+F2 off macOS, where cmd is the Windows/Super key; menus show the first binding.
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", StopSelected, ws),

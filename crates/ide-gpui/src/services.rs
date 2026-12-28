@@ -20,6 +20,7 @@ use std::time::Duration;
 pub mod create;
 pub mod image;
 pub mod limits;
+pub mod logfind;
 mod tasks;
 mod usage;
 
@@ -112,6 +113,7 @@ pub struct ServicesPanel {
     started: bool,
     focus: FocusHandle,
     log_scroll: ScrollHandle,
+    find: logfind::LogFind,
     /// Scroll to End: new lines keep the log at its end until the user scrolls up.
     pub follow_end: bool,
     /// Where the context menu stands, and its row.
@@ -148,6 +150,7 @@ impl ServicesPanel {
             started: false,
             focus: cx.focus_handle(),
             log_scroll: ScrollHandle::new(),
+            find: Default::default(),
             follow_end: true,
             menu: None,
             task: None,
@@ -293,6 +296,7 @@ impl ServicesPanel {
         self.log_request = Some(request);
         self.log = Some((id.clone(), Vec::new()));
         self.follow_end = true;
+        self.find_again(cx);
         let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<DockerLogLine>>();
         let call = self.backend.call_trusted(cx, move |host, _| async move {
             let sink = Channel::new(move |lines| {
@@ -305,9 +309,11 @@ impl ServicesPanel {
             while let Some(batch) = rx.next().await {
                 let alive = this.update(cx, |this, cx| {
                     if let Some((_, lines)) = &mut this.log {
+                        let from = lines.len();
                         lines.extend(batch);
                         let over = lines.len().saturating_sub(MAX_LOG_LINES);
                         lines.drain(..over);
+                        this.find.grown(lines, from, over);
                         if this.follow_end {
                             this.log_scroll.scroll_to_bottom();
                         }
@@ -320,6 +326,16 @@ impl ServicesPanel {
             }
         }));
         cx.notify();
+    }
+
+    /// The log of the selected container, while it is on screen.
+    fn shown_log(&self) -> Option<&Vec<DockerLogLine>> {
+        let (log_id, lines) = self.log.as_ref()?;
+        let shown = match self.selected.as_ref()? {
+            Node::Container(id) => id == log_id,
+            node => tasks::log_id(node).as_ref() == Some(log_id),
+        };
+        shown.then_some(lines)
     }
 
     /// Folds or unfolds `node`.
@@ -617,6 +633,17 @@ impl Render for ServicesPanel {
                         .when(self.follow_end, |d| d.bg(p.selected))
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_follow_end(cx))),
                 )
+                .child(
+                    tool("svc-log-search", "search", "Find in Log", self.shown_log().is_some(), cx)
+                        .when(self.log_find_status().is_some(), |d| d.bg(p.selected))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.log_find_status().is_some() {
+                                this.close_log_find(window, cx)
+                            } else {
+                                this.find_in_log(window, cx)
+                            }
+                        })),
+                )
                 .when_some(self.task, |d, request| {
                     d.child(
                         tool("svc-cancel", "close", "Cancel", true, cx)
@@ -630,6 +657,7 @@ impl Render for ServicesPanel {
                 });
         let menu = self.context_menu(cx);
         let rows = self.rows();
+        let find_bar = self.shown_log().and_then(|_| self.find_bar(cx));
         let tree = rows.into_iter().enumerate().map(|(i, row)| {
             let selected = self.selected.as_ref() == Some(&row.node);
             let node = row.node.clone();
@@ -678,11 +706,7 @@ impl Render for ServicesPanel {
                     }),
                 )
         });
-        let shown_log = match (&self.selected, &self.log) {
-            (Some(Node::Container(id)), Some((log_id, lines))) if id == log_id => Some(lines),
-            (Some(node), Some((log_id, lines))) if tasks::log_id(node).as_ref() == Some(log_id) => Some(lines),
-            _ => None,
-        };
+        let shown_log = self.shown_log();
         let details: AnyElement = match shown_log {
             Some(lines) => div()
                 .id("svc-logs")
@@ -695,8 +719,15 @@ impl Render for ServicesPanel {
                 .py_1()
                 .font_family(theme::CODE_FONT)
                 .text_size(metrics::fs_ui())
-                .children(lines.iter().map(|l| {
-                    div().whitespace_nowrap().text_color(if l.stderr { p.danger } else { p.fg }).child(l.text.clone())
+                .children(lines.iter().enumerate().map(|(i, l)| {
+                    let marks = self.find.marks(i).map(|(range, current)| {
+                        let color = if current { p.search_result } else { p.search_match };
+                        (range, HighlightStyle { background_color: Some(color), ..Default::default() })
+                    });
+                    div()
+                        .whitespace_nowrap()
+                        .text_color(if l.stderr { p.danger } else { p.fg })
+                        .child(StyledText::new(l.text.clone()).with_highlights(marks))
                 }))
                 .when(lines.is_empty(), |d| d.child(div().text_color(p.fg_muted).child("The log is empty")))
                 .into_any_element(),
@@ -716,6 +747,7 @@ impl Render for ServicesPanel {
             .id("services-panel")
             .key_context("ServicesPanel")
             .track_focus(&self.focus)
+            .on_action(cx.listener(|this, _: &logfind::FindInLog, window, cx| this.find_in_log(window, cx)))
             .size_full()
             .flex()
             .flex_row()
@@ -744,6 +776,7 @@ impl Render for ServicesPanel {
                     .flex()
                     .flex_col()
                     .when(selected_running.is_some(), |d| d.child(self.charts(cx)))
+                    .children(find_bar)
                     .child(div().flex_1().min_h_0().child(details)),
             )
     }
