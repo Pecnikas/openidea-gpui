@@ -470,6 +470,7 @@ are always available. Calling a gated function without its capability returns
 Use `engines.openidea = "^1.27"` and the matching SDK. Plugins for 1.26 and earlier keep
 working. New in 1.27: _Rename policy_ below, and `Project::refresh_inlay_hints`, which asks the
 open editors for a plugin's inlay hints again when its data for them changed.
+A Project view pane shows a folder as its contents with `ProjectViewProvider::inline_folders`.
 `host::set_editor_notice` puts a notice with up to three actions above the editors of a file.
 
 ### API 1.26
@@ -2950,6 +2951,21 @@ For example, use a separate action to mark a file as reviewed.
 
 File names, toolbar labels and status text are shown as the plugin gives them. The
 toolbar has View Options, Preview Diff, Select Opened File, Expand All and Collapse All.
+
+### Folders shown as their contents in a Project view pane (API 1.27)
+
+`ProjectViewProvider::inline_folders` (optional) names folders by path, below
+the parent, whose own rows disappear from a `[[contributes.projectViewPanes]]`
+pane: their children, arranged by their own `modify_children` call, show in
+their place. Inlining `src` puts the source sets directly below their module.
+The project's own row always stays. An older IDE ignores the export and keeps
+the rows.
+
+The call shares the time budget of `modify_children` and has the same limits. If
+it fails, takes too long or names too many folders, every folder keeps its row.
+So does a folder that is empty, still loading or cannot be read. Rows with the
+same name show the folder they come from. They are still real files and folders:
+**New**, **Paste** and a drop on the parent's row act on the parent.
 
 ### Views and custom editors
 

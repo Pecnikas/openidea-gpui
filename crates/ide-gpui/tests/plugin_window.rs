@@ -700,6 +700,33 @@ fn a_pane_of_a_plugin_groups_the_project_view(cx: &mut TestAppContext) {
     wait(&mut rig, &["sub", "mod_c.go", "mod_a.go", "mod_b.go", "other.go"]);
 }
 
+#[gpui_kit::test]
+fn a_pane_shows_a_folder_as_its_contents(cx: &mut TestAppContext) {
+    let files: [(&str, &[u8]); 5] =
+        [("a/one.go", b""), ("a/src/one.go", b""), ("a/src/two.go", b""), ("empty.go", b""), ("src/three.go", b"")];
+    let mut rig = with_plugin(cx, &files, "project-view");
+    std::fs::create_dir(rig.project().join("a/src/deep")).unwrap();
+    let ws = rig.ws.clone();
+    let tree = ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let names = |cx: &mut gpui_kit::VisualTestContext| tree.read_with(cx, |t, _| t.visible());
+    rig.until("the project", |cx| names(cx) == ["a", "src", "empty.go"]);
+    let pane = Some(("test.project-view".to_owned(), "grouped".to_owned()));
+    rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.choose_pane(pane, cx)));
+    rig.until("src as its contents", |cx| names(cx) == ["a", "three.go", "empty.go"]);
+    click(&mut rig, "tree-row-0");
+    let wanted = ["a", "deep", "one.go", "two.go", "one.go", "three.go", "empty.go"];
+    rig.until("the module's src too", |cx| names(cx) == wanted);
+    let origins = tree.read_with(&rig.cx, |t, _| t.details());
+    assert_eq!(origins, [None, None, Some("src".to_owned()), None, None, None, None], "which of the two it is");
+    // The rows are the real files.
+    click(&mut rig, "tree-row-2");
+    let file = rig.project().join("a/src/one.go");
+    assert_eq!(tree.read_with(&rig.cx, |t, _| t.selected().map(Into::into)), Some(file));
+
+    rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.choose_pane(None, cx)));
+    rig.until("the folders", |cx| names(cx).contains(&"src".to_owned()));
+}
+
 fn view_panel(rig: &Rig, key: &str) -> gpui_kit::Entity<ide_gpui::plugins::view::PluginViewPanel> {
     let ws = rig.ws.clone();
     ws.read_with(&rig.cx, |w, _| w.plugin_panel(key).cloned()).expect("the plugin's tool window")
