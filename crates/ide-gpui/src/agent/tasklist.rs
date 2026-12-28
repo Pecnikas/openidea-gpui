@@ -10,7 +10,7 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_agent::{AgentStatus, AgentTask, Isolation};
+use ide_agent::{AgentEntry, AgentStatus, AgentTask, Isolation};
 use ide_host::ops;
 
 const OPEN: usize = 0;
@@ -25,6 +25,7 @@ const AUTOMATION: usize = 8;
 const TOGGLE_SCHEDULE: usize = 9;
 const COPY_SESSION: usize = 10;
 const EXPORT: usize = 11;
+const REFRESH: usize = 12;
 
 impl AgentPanel {
     /// Whether `task` has a reply the user hasn't seen, or was marked so.
@@ -335,6 +336,7 @@ impl AgentPanel {
             DELETE => self.delete(task, window, cx),
             COPY_SESSION => self.copy_session_id(task, cx),
             EXPORT => self.export_markdown(task, cx),
+            REFRESH => self.refresh_session(task, cx),
             IN_EDITOR => cx.emit(AgentPanelEvent::OpenInEditor { task: task.to_owned() }),
             AUTOMATION | TOGGLE_SCHEDULE => {
                 let Some(id) = self.task(task).and_then(|t| t.automation.as_ref()).map(|a| a.automation_id.clone())
@@ -350,6 +352,28 @@ impl AgentPanel {
             _ => {}
         }
         cx.notify();
+    }
+
+    /// Whether `task` is an imported session that was not continued here.
+    pub fn can_refresh(&self, task: &AgentTask) -> bool {
+        // The message can be in the conversation before the task says it was continued.
+        let sent = |e: &AgentEntry| matches!(e, AgentEntry::User { sent_ms: Some(_), .. });
+        task.imported
+            && task.status == AgentStatus::Ready
+            && !self.entries.get(&task.id).is_some_and(|entries| entries.iter().any(sent))
+    }
+
+    /// Takes over what the agent's own app added to an imported session since.
+    pub fn refresh_session(&mut self, task: &str, cx: &mut Context<Self>) {
+        if !self.task(task).is_some_and(|t| self.can_refresh(t)) {
+            return;
+        }
+        let id = task.to_owned();
+        let call = self.backend.call_trusted(cx, {
+            let id = id.clone();
+            move |host, w| async move { ops::agent::agent_refresh_session(&host, &w, id).await }
+        });
+        self.after(call, move |this, _, cx| this.load_entries(&id, cx), cx);
     }
 
     fn menu_rows(&self, task: &AgentTask) -> Vec<ctxpop::Row> {
@@ -371,6 +395,9 @@ impl AgentPanel {
             },
             ctxpop::Row::item(DELETE, "Delete\u{2026}").hint("Delete").when(idle),
         ];
+        if self.can_refresh(task) {
+            rows.insert(3, ctxpop::Row::item(REFRESH, "Refresh Imported Session"));
+        }
         // The automation this run belongs to, while it exists.
         if let Some(active) = task.automation.as_ref().and_then(|a| self.automation_active(&a.automation_id)) {
             let toggle = if active { "Pause Schedule" } else { "Resume Schedule" };

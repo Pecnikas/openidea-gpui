@@ -612,6 +612,13 @@ pub async fn agent_import_session(
     blocking(move || agents.import_session(&provider, &session_id)).await
 }
 
+/// Re-read the agent's recording of an imported task.
+#[command(trust = trusted)]
+pub async fn agent_refresh_session(host: &Host, window: &str, task: String) -> IdeResult<()> {
+    host.require_trust(window)?;
+    host.project(window)?.agents.refresh_session(&task).await
+}
+
 /// Forks a recorded external session into a new task: its first turn continues the recording
 /// as the agent's own fork, under an id the host chooses. `cwd` must be where it was recorded.
 #[command(trust = trusted)]
@@ -3402,6 +3409,7 @@ ide_command::domain!(
     agent_hermes_profiles,
     agent_import_listed_session,
     agent_import_session,
+    agent_refresh_session,
     agent_listed_sessions,
     agent_login_spawn,
     agent_mark_read,

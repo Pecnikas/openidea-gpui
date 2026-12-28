@@ -1669,6 +1669,7 @@ fn claude_transcript(
 #[gpui_kit::test]
 fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let ws = a.rig.ws.clone();
     let config = a.rig.dir.path().join("claude-config");
     // As the host spells the project: `std` gives a `\\?\` path on Windows, which names another transcript folder.
     let root = dunce::canonicalize(a.rig.project()).unwrap();
@@ -1715,6 +1716,26 @@ fn sessions_from_other_apps_are_imported_and_forked(cx: &mut TestAppContext) {
                 e.iter().any(|e| matches!(e, AgentEntry::User { text, .. } if text == "Fix the parser please"))
                     && replies(e).iter().any(|r| r == "The parser is fixed.")
             })
+    });
+
+    // What the session's own app adds later comes with Refresh, until the task goes on here.
+    let imported = a.task().unwrap().id;
+    let refresh = |a: &mut AgentRig| {
+        let id = imported.clone();
+        a.cx().update(|window, cx| ws.read(cx).agent_panel().update(cx, |p, cx| p.task_command(&id, 12, window, cx)));
+    };
+    let more = [
+        serde_json::json!({"type": "user", "uuid": "u2", "parentUuid": "a1", "sessionId": older,
+            "message": {"role": "user", "content": "And the lexer"}}),
+        serde_json::json!({"type": "assistant", "uuid": "a2", "parentUuid": "u2", "sessionId": older,
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "The lexer too."}]}}),
+    ];
+    let text = std::fs::read_to_string(&old_file).unwrap() + &more.map(|l| format!("{l}\n")).concat();
+    std::fs::write(&old_file, text).unwrap();
+    assert!(a.read(|p, _| p.can_refresh(p.task(&imported).unwrap())));
+    refresh(&mut a);
+    a.wait("the new answer", |p| {
+        p.entries.get(&imported).is_some_and(|e| replies(e) == ["The parser is fixed.", "The lexer too."])
     });
 
     // The imported session leaves the list; Fork copies the other one into a new task.

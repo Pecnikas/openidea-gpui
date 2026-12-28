@@ -162,6 +162,10 @@ pub struct AgentTask {
     #[serde(default, skip_serializing_if = "is_false")]
     #[specta(optional)]
     pub turn_ended: bool,
+    /// This task was imported from an external session.
+    #[serde(default)]
+    #[specta(optional)]
+    pub imported: bool,
     /// Next prompts the agent suggests (`prompt_suggestions_update`); gone once a turn starts, never saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub prompt_suggestions: Box<Vec<String>>,
