@@ -971,6 +971,7 @@ impl Breakpoints {
                 .iter()
                 .map(|f| ide_dap::FunctionBreakpoint {
                     name: f.name.clone(),
+                    path: None,
                     condition: None,
                     hit_condition: None,
                     enabled: f.enabled,
@@ -981,6 +982,7 @@ impl Breakpoints {
                 .iter()
                 .map(|w| ide_dap::DataBreakpoint {
                     data_id: w.data_id.clone(),
+                    path: None,
                     access_type: Some(w.access.clone()),
                     condition: None,
                     hit_condition: None,

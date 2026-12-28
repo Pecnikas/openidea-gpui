@@ -2725,6 +2725,29 @@ fn resume_waits_until_the_adapter_has_the_removed_watchpoint(cx: &mut TestAppCon
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
 }
 
+/// java-debug sets a method breakpoint when its class loads; an adapter without them never does.
+#[gpui_kit::test]
+fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let (dbg, bps) = (debugger(&mut rig), breakpoints(&mut rig));
+    let state = |b: &Breakpoints| b.functions()[0].state.as_ref().map(|s| (s.ok, s.message.clone()));
+    let watched = |b: &Breakpoints| b.watchpoints()[0].state.as_ref().and_then(|s| s.message.clone());
+    common::dap::scripted(&mut rig, order_frame);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    bps.update(&mut rig.cx, |b, cx| {
+        b.add_function("com.acme.Order#total", cx);
+        b.add_watchpoint("com.acme.Order#sum".into(), "sum".into(), "write", None, cx);
+    });
+    let why = |what: &str| Some(format!("{what} are not supported by this debugger"));
+    rig.until("the states", |cx| bps.read_with(cx, |b, _| watched(b).is_some()));
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!((state(b), watched(b)), (Some((false, why("Method breakpoints"))), why("Field watchpoints")));
+    });
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
 #[gpui_kit::test]
 fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;

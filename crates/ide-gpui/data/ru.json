@@ -352,6 +352,8 @@
   "Destination": "Куда",
   "Extract Type Alias": "Выделить псевдоним типа",
   "Field": "Поле",
+  "Field watchpoints are not supported by this debugger": "Этот отладчик не поддерживает точки наблюдения за полями",
+  "Method breakpoints are not supported by this debugger": "Этот отладчик не поддерживает точки останова на методах",
   "Move Instance Method {name}": "Переместить метод экземпляра {name}",
   "Move {name} to a new file": "Переместить {name} в новый файл",
   "Move {name} to another class": "Переместить {name} в другой класс",
