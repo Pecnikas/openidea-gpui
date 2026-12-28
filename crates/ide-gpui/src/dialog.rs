@@ -5,8 +5,8 @@ use crate::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// Makes `scrim` a barrier for the keyboard: under the key context `Modal` the shortcuts of the workspace and of the
-/// editor beneath are off, Close Tab calls `close`, and Shift or Ctrl twice open nothing.
+/// Makes `scrim` a barrier for the keyboard: under the key context `Modal` the shortcuts of the workspace
+/// beneath are off, Close Tab calls `close`, and Shift or Ctrl twice open nothing.
 pub fn shield<E: InteractiveElement>(scrim: E, close: impl Fn(&mut Window, &mut App) + 'static) -> E {
     shield_in("Modal", scrim, close)
 }

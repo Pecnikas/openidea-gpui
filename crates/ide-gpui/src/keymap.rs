@@ -32,9 +32,9 @@ use gpui_kit::component::input::{
 };
 use gpui_kit::*;
 
-/// The editor text field, without the single-line fields of dialogs and search boxes. A dialog over the workspace
-/// (`dialog::shield`) turns these and the workspace's off: they would act on the file beneath it.
-pub const EDITOR: &str = "Input && mode == editor && !Modal";
+/// The editor text field, without the single-line fields of dialogs and search boxes.
+pub const EDITOR: &str = "Input && mode == editor";
+/// Off while a dialog is over the workspace (`dialog::shield`): these would act on what is beneath it.
 pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
 const ALWAYS: &str = "Workspace";
