@@ -3604,6 +3604,7 @@
   "Insert row below": "Вставить строку ниже",
   "Move row up": "Переместить строку вверх",
   "Move row down": "Переместить строку вниз",
+  "Copy code fence content to the clipboard": "Скопировать содержимое блока кода в буфер обмена",
   "Replace attribute with tag": "Заменить атрибут тегом",
   "Replace tag with attribute": "Заменить тег атрибутом",
   "Smart Keys by language": "Умные клавиши для языков",
