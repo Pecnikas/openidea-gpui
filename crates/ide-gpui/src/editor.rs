@@ -157,7 +157,7 @@ struct Refactor {
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
-fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
+pub(crate) fn reveal_caret(state: &mut EditorState, cx: &mut Context<EditorState>) {
     let at = state.text().offset_to_position(state.selected_range().start);
     let row = state
         .display_map()
@@ -4940,6 +4940,7 @@ impl Render for DocView {
             .children(self.load_changes.clone().and_then(|c| crate::loadchanges::banner(&c, &self.path, cx)))
             .children(gone)
             .children(self.bundle.clone().and_then(|b| crate::bundler::banner(&b, cx)))
+            .children(crate::blame::banner(&self.blame.clone(), cx))
             .children(bar)
             .children(tidy)
             .children(find_bar)

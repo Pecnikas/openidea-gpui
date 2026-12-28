@@ -510,6 +510,83 @@ fn the_resolver_lists_conflicts_resolves_a_block_and_apply_marks_it_resolved(cx:
     assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
 }
 
+fn click(rig: &mut Rig, selector: &'static str) {
+    rig.cx.run_until_parked();
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let base = git.read_with(&rig.cx, |g, _| g.branch_name().unwrap().to_owned());
+    // Line 5 changes in different words, line 60 in the same one; the sides differ in length above it.
+    let write = |five: &str, sixty: &str, extra: &str| {
+        let line = |i| match i {
+            5 => format!("{five}\n"),
+            30 => format!("line 30\n{extra}"),
+            60 => format!("{sixty}\n"),
+            _ => format!("line {i}\n"),
+        };
+        std::fs::write(dir.join("a.txt"), (1..=100).map(line).collect::<String>()).unwrap();
+    };
+    write("one two three", "sixty", "");
+    git_cli(&dir, &["commit", "-qam", "base"]);
+    git_cli(&dir, &["checkout", "-q", "-b", "side"]);
+    write("one two 3", "from side", &"added\n".repeat(12));
+    git_cli(&dir, &["commit", "-qam", "side edit"]);
+    git_cli(&dir, &["checkout", "-q", &base]);
+    write("1 two three", "from main", "");
+    git_cli(&dir, &["commit", "-qam", "main edit"]);
+    git_conflict(&dir, &["merge", "side"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
+    rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
+    rig.cx.run_until_parked();
+    let state = dialog.read_with(&rig.cx, |d, _| d.result().unwrap().clone());
+    let text = |rig: &Rig| state.read_with(&rig.cx, |r, _| r.value().to_string());
+    let start = text(&rig);
+    let conflicts: Vec<usize> = start.match_indices("<<<<<<<").map(|m| m.0).collect();
+    assert_eq!(conflicts.len(), 2, "{start}");
+
+    // F7 walks them round, and the sides scroll along.
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let caret = |rig: &Rig| state.read_with(&rig.cx, |r, _| r.selected_range().start);
+    rig.cx.simulate_keystrokes("f7");
+    assert_eq!(caret(&rig), conflicts[0]);
+    rig.cx.simulate_keystrokes("f7");
+    assert_eq!(caret(&rig), conflicts[1]);
+    settle_log(&mut rig);
+    let tops = dialog.read_with(&rig.cx, |d, cx| d.top_lines(cx));
+    assert!(tops[1] > 30, "the result shows the second conflict: {tops:?}");
+    assert_eq!(tops[2], tops[0] + 12, "the sides are level with each other: {tops:?}");
+    rig.cx.simulate_keystrokes("f7");
+    assert_eq!(caret(&rig), conflicts[0], "round the end");
+    rig.cx.simulate_keystrokes("shift-f7");
+    assert_eq!(caret(&rig), conflicts[1]);
+
+    click(&mut rig, "merge-simple");
+    let simple = text(&rig);
+    assert!(simple.contains("\n1 two 3\n") && simple.matches("<<<<<<<").count() == 1, "{simple}");
+    click(&mut rig, "merge-all-theirs");
+    assert!(!text(&rig).contains("<<<<<<<") && text(&rig).contains("from side"));
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" });
+    assert_eq!(text(&rig), simple, "Undo takes back one step");
+    click(&mut rig, "merge-revert");
+    assert_eq!(text(&rig), start);
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" });
+    assert_eq!(text(&rig), simple, "so does it the restored conflicts");
+    click(&mut rig, "merge-all-both");
+    rig.cx.simulate_keystrokes("cmd-enter");
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    let saved = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    assert!(saved.contains("1 two 3\n") && saved.contains("from main\nfrom side\n"), "{saved}");
+}
+
 #[gpui_kit::test]
 fn the_merge_editor_of_a_plugin_resolves_a_file_when_settings_choose_it(cx: &mut TestAppContext) {
     use ide_workspace::settings::SettingsScope::Global;

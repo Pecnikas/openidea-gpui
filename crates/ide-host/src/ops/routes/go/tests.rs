@@ -769,6 +769,118 @@ func (a *App) routes() {
     );
 }
 
+/// Method, URL and the line each route is on.
+fn placed(text: &str) -> Vec<String> {
+    let line = |r: &Endpoint| text.lines().nth(r.line as usize).unwrap_or_default().trim().to_owned();
+    all(&[("main.go", text)]).iter().map(|r| format!("{} {} {}", r.method, r.url, line(r))).collect()
+}
+
+#[test]
+fn reads_the_paths_a_generic_helper_is_given_at_the_call_that_gives_them() {
+    let text = r#"package main
+
+import (
+	"net/http"
+	"os"
+)
+
+func register[T any](mux *http.ServeMux, value T, paths ...string) {
+	for _, path := range paths {
+		mux.Handle("GET "+path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	}
+}
+
+func registerDomain(mux *http.ServeMux) {
+	const prefix = "/api/items"
+	register(mux, 1, prefix, prefix+"/{id}")
+	register[int](mux, 2)
+	register(mux, 3, paths...)
+	register(mux, 4, os.Args...)
+	register(mux, 5, "/known", os.Getenv("ROUTE"))
+}
+
+var paths = []string{"/a", "/b"}
+
+func main() {
+	mux := http.NewServeMux()
+	registerDomain(mux)
+}"#;
+    assert_eq!(
+        placed(text),
+        [
+            r#"GET /api/items register(mux, 1, prefix, prefix+"/{id}")"#,
+            r#"GET /api/items/{id} register(mux, 1, prefix, prefix+"/{id}")"#,
+            "GET /a register(mux, 3, paths...)",
+            "GET /b register(mux, 3, paths...)",
+            r#"GET /known register(mux, 5, "/known", os.Getenv("ROUTE"))"#,
+        ]
+    );
+}
+
+#[test]
+fn follows_a_path_through_several_wrappers() {
+    let text = r#"package main
+
+import (
+	"net/http"
+)
+
+func handle(mux *http.ServeMux, method, path string, h http.HandlerFunc) {
+	mux.HandleFunc(method+" "+path, h)
+}
+
+func resource(mux *http.ServeMux, path string, list, get http.HandlerFunc) {
+	handle(mux, "GET", path, list)
+	handle(mux, "GET", path+"/{id}", get)
+	handle(mux, "GET", "/health", health)
+}
+
+func again(mux *http.ServeMux, path string) { again(mux, path+"/x"); resource(mux, path, nil, nil) }
+
+func main() {
+	mux := http.NewServeMux()
+	resource(mux, "/users", listUsers, getUser)
+	resource(mux, "/posts", listPosts, getPost)
+}"#;
+    let found: Vec<String> = all(&[("main.go", text)]).iter().map(|r| format!("{} {}", r.url, r.method_name)).collect();
+    assert_eq!(
+        found,
+        ["/health health", "/users listUsers", "/users/{id} getUser", "/posts listPosts", "/posts/{id} getPost"]
+    );
+    assert_eq!(placed(text)[1], r#"GET /users resource(mux, "/users", listUsers, getUser)"#);
+}
+
+#[test]
+fn goes_through_each_item_of_a_list_the_same_one_wherever_it_is_used() {
+    let text = r#"package main
+
+import (
+	"github.com/gin-gonic/gin"
+	"os"
+)
+
+func main() {
+	r := gin.New()
+	for _, name := range []string{"users", "posts"} {
+		for _, method := range []string{"GET", "POST"} {
+			r.Handle(method, "/"+name+"/by-"+name, h)
+		}
+	}
+	for i := range []string{"/index"} {
+		r.GET(i, h)
+	}
+	some := []string{"/x"}
+	some = append(some, os.Args...)
+	for _, path := range some {
+		r.GET(path, h)
+	}
+}"#;
+    assert_eq!(
+        sorted(urls(&[("main.go", text)])),
+        ["GET /posts/by-posts", "GET /users/by-users", "POST /posts/by-posts", "POST /users/by-users"]
+    );
+}
+
 #[test]
 fn reads_a_prefix_passed_as_an_argument() {
     let files = [(

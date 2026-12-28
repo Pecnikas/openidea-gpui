@@ -126,12 +126,29 @@ You can also click the run icon in the gutter next to a request line. The editor
 - Starting a new run cancels the one in progress.
 - **Run All** runs requests in order. It stops if a request can't be prepared (for example, an unresolved variable); network errors are recorded and the next request runs.
 
+## gRPC requests
+
+```http
+### Say hello
+GRPC localhost:9003/example.Greeter/SayHello
+Authorization: Bearer {{token}}
+
+{ "name": "World" }
+```
+
+- The request line is `GRPC host:port/package.Service/Method`. Without a scheme, or with `grpc://` or `http://`, the connection is plaintext; `grpcs://` and `https://` use TLS.
+- Headers are sent as metadata. The body is the request message as JSON, with the field names of the `.proto` file or their camelCase form; an empty body sends an empty message. Variables and `< ./file` work as in HTTP requests. `>>` / `>>!` saves the JSON response to a file. Saved cookies are not sent, and `# @timeout` and `# @connection-timeout` do not apply.
+- Message types come from the server's reflection service. When the server has none, the IDE reads the `.proto` file in the project that declares the service; its imports resolve against the file's folder and each folder above it, up to the project root.
+- The response shows the gRPC status (`OK`, `NOT_FOUND: message`) in place of the HTTP status, and the message as JSON. A server-streaming method shows its messages as a JSON array once the stream ends; **Stop Request** cancels a stream that does not end. Trailers are listed after the headers under **Headers**.
+- **Convert to cURL and Copy** copies a `grpcurl` command.
+
 ## Responses
 
 The **HTTP Client** tab in the Services tool window lists past exchanges on the left, newest first, with status, method, name and time. For the selected one it shows:
 
 - The status, HTTP version, total time (hover for the time to headers) and size.
-- **Response**: the body. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off.
+- **Response**: the body. Streaming responses (such as `text/event-stream` and chunked transfers) show as they arrive; stopping one after its headers came keeps what was received and saves it in the history, without running the response handler. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off.
+- To save a response to a file of the project, without the size limit of the viewer, add `>> ./path/file.ext` below the request (a numbered copy such as `file-1.ext` when the file exists) or `>>! ./path/file.ext` (overwrites). Paths may use `{{variables}}` and must stay in the project. **Saved to** opens the file. **Save Response…** saves any response shown; binary and cut-off responses are kept with the history for that (up to 256 MiB each and 1 GiB per project), except those of requests that use scripts or `client.global` values.
 - For an HTML body, **Open in Browser** in the toolbar opens the response in your default browser, where its scripts run (the collapsible nodes of Laravel's `dd()`, for example). Styles and scripts the page refers to by a relative address don't load there. **Copy** copies the body or the headers, whichever is shown.
 - **Headers**: the response headers.
 - **Request**: the request as it was sent, after variable substitution.
@@ -293,7 +310,7 @@ Go routes are indexed too, from the `.go` files that import a router of `net/htt
 - Chi: `Get` / `Post` / …, `Method`, `MethodFunc`, `Handle` and `HandleFunc`, under the prefixes of `Route` and `Mount`, inside `Group` and after `With`.
 - Gorilla mux: `HandleFunc` and `Handle` with the methods given by `Methods`, `PathPrefix(…).Subrouter()` and routes built from `Path(…)`.
 - A router is followed through variables, struct fields, function parameters and results, also into the other packages of the project: `users.Register(r.Group("/users"))` puts the routes of `Register` under `/users`.
-- A path may be a string literal, a constant, a function parameter that callers give one of these, or a `+` of them. Routes registered through a function of your own (`a.Get("/users", h)`) are listed where it is called. A route whose path, method or prefix is only known at runtime (a configuration value, a loop over a table of routes) is left out rather than shown under a wrong URL. So is a route on a Gin group that nothing in the project passes in.
+- A path may be a string literal, a constant, a function parameter that callers give one of these, an item of a string list written out in the code (`for _, path := range paths`, `paths ...string`), or a `+` of them. Routes registered through functions of your own (`a.Get("/users", h)`) are listed where the path is passed in. A route whose path, method or prefix is only known at runtime (a configuration value, a loop over a list of structs) is left out rather than shown under a wrong URL. So is a route on a Gin group that nothing in the project passes in.
 - Path parameters are written `{name}` (`:id`, `*path`, `{id:[0-9]+}` and `{path...}` become `{id}` and `{path}`). The routes show in the **Endpoints** tool window and Search Everywhere's **Endpoints** tab; requests go to `http://localhost:8080`.
 
 Plugins can contribute endpoints of other frameworks; they get an **Open in HTTP Client** gutter icon.
@@ -320,7 +337,8 @@ Environment files are looked up from the destination's folder, so requests moved
 
 ## Not supported
 
-- Saving responses with `>>` / `>>!`, and `<>` references to previous responses (skipped).
-- WebSocket, gRPC and GraphQL requests in `.http` files. GraphQL has its own support in `.graphql` files.
+- `<>` references to previous responses (skipped).
+- WebSocket and GraphQL requests in `.http` files. GraphQL has its own support in `.graphql` files.
+- gRPC methods that take a stream of messages (client and bidirectional streaming), and showing a server stream while it runs.
 - Per-request SSL options and client certificates.
 - `sleep()`, `setTimeout()`, top-level `await`, and network or file access in scripts.

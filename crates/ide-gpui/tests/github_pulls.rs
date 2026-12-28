@@ -213,14 +213,48 @@ fn an_approving_review_shows_as_approved(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("gh-pr-reviewer-alice").is_some());
 }
 
+/// Squash and Merge with the proposed message replaced by `message`.
+fn squash(rig: &mut Rig, message: &str) {
+    click(rig, "gh-pr-merge-squash");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("the message", |cx| overlay.read_with(cx, |o, _| o.area().is_some()));
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
+    rig.cx.update(|window, cx| area.update(cx, |a, cx| a.set_value(message.to_owned(), window, cx)));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Squash and Merge", window, cx)));
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_squash_starts_from_the_message_github_proposes(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    let start = |rig: &mut Rig| {
+        click(rig, "gh-pr-merge-squash");
+        let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        rig.until("the message", |cx| overlay.read_with(cx, |o, _| o.area().is_some()));
+        let text = overlay.read_with(&rig.cx, |o, cx| o.area().unwrap().read(cx).value().to_string());
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.dismiss(window, cx)));
+        rig.cx.run_until_parked();
+        text
+    };
+    open_seven(&mut rig, &panel);
+    let own = start(&mut rig);
+    assert!(own.contains("(#7)"), "a server without one: {own}");
+    gh.edit(|s| s["squash_message"] = json!({"title": "Proposed (#7)", "body": "By the settings"}));
+    assert_eq!(start(&mut rig), "Proposed (#7)\n\nBy the settings");
+    assert!(gh.read()["merges"].is_null(), "nothing is merged without the answer");
+}
+
 #[gpui_kit::test]
 fn merge_from_the_window_completes(cx: &mut TestAppContext) {
     let (mut rig, gh, _git, panel) = open(cx, true);
     open_seven(&mut rig, &panel);
     assert!(rig.cx.debug_bounds("gh-pr-merge-rebase").is_none(), "the repository does not allow rebase merges");
-    click(&mut rig, "gh-pr-merge-squash");
+    squash(&mut rig, "Fix it (#7)\n\nAll of it");
     idle(&mut rig, &panel, "the merge", |p| p.details().is_some_and(|d| d.summary.state == PrState::Merged));
-    assert_eq!(gh.read()["merges"], json!([{"number": 7, "method": "squash"}]));
+    assert_eq!(
+        gh.read()["merges"],
+        json!([{"number": 7, "method": "squash", "title": "Fix it (#7)", "message": "All of it"}])
+    );
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.notice().map(str::to_owned)), Some("#7 merged".to_owned()));
     assert!(rig.cx.debug_bounds("gh-pr-merge-squash").is_none(), "no merge for a merged pull request");
     idle(&mut rig, &panel, "the list", |p| p.list().is_empty());
@@ -349,9 +383,12 @@ fn merge_goes_to_the_repository_the_pull_request_was_read_from(cx: &mut TestAppC
     gh.edit(|s| s["repo"] = json!("other/app"));
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.check(cx)));
     idle(&mut rig, &panel, "the check", |p| p.repo().is_some_and(|r| r.name_with_owner == "other/app"));
-    click(&mut rig, "gh-pr-merge-squash");
+    squash(&mut rig, "Fix it (#7)\n\nAll of it");
     idle(&mut rig, &panel, "the merge", |p| p.details().is_some_and(|d| d.summary.state == PrState::Merged));
-    assert_eq!(gh.read()["merges"], json!([{"number": 7, "method": "squash"}]));
+    assert_eq!(
+        gh.read()["merges"],
+        json!([{"number": 7, "method": "squash", "title": "Fix it (#7)", "message": "All of it"}])
+    );
 }
 
 #[gpui_kit::test]
@@ -374,7 +411,7 @@ fn merge_is_refused_when_the_head_moved_since_it_was_shown(cx: &mut TestAppConte
     let (mut rig, gh, _git, panel) = open(cx, true);
     open_seven(&mut rig, &panel);
     gh.edit(|s| s["pulls"][0]["headRefOid"] = json!("ffffffffffffffffffffffffffffffffffffffff"));
-    click(&mut rig, "gh-pr-merge-squash");
+    squash(&mut rig, "Fix it (#7)\n\nAll of it");
     idle(&mut rig, &panel, "the new head", |p| {
         p.details().is_some_and(|d| d.head_oid == "ffffffffffffffffffffffffffffffffffffffff")
     });

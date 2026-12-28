@@ -315,7 +315,13 @@ pub async fn pending_patch(
 }
 
 async fn recent_subjects(host: &Host, window: &str) -> Vec<String> {
-    let query = LogQuery { branch: Some("HEAD".into()), skip: 0, limit: RECENT_SUBJECTS, ..Default::default() };
+    let query = LogQuery {
+        branch: Some("HEAD".into()),
+        skip: 0,
+        limit: RECENT_SUBJECTS,
+        list_only: true,
+        ..Default::default()
+    };
     match vcs::vcs_log(host, window, None, query).await {
         Ok(commits) => commits.into_iter().map(|c| c.summary).filter(|s| !s.is_empty()).collect(),
         Err(_) => Vec::new(),

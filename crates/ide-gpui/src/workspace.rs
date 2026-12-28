@@ -3253,6 +3253,7 @@ impl Workspace {
                 SVN_UNLOCK => g.ask_svn_unlock(paths, window, cx),
                 SVN_LINE => g.ask_svn_line(root, window, cx),
                 SVN_MERGE => g.ask_svn_merge(root, window, cx),
+                SVN_SWITCH => g.ask_svn_switch(root, window, cx),
                 SVN_RELOCATE => g.ask_svn_relocate(root, window, cx),
                 SVN_CLEANUP => g.svn_cleanup(root, cx),
                 _ => {}

@@ -133,9 +133,15 @@ impl Git {
                 futures::future::Either::Left(..) => Ok(None),
             }
         });
+        let key = self.key.clone();
         cx.spawn(async move |this, cx| {
             if let Ok(Some(text)) = task.await {
-                this.update(cx, |_, cx| cx.emit(super::GitEvent::MergeMessage(text))).ok();
+                this.update(cx, |this, cx| {
+                    if this.still_in(key.as_ref(), cx) {
+                        cx.emit(super::GitEvent::MergeMessage(text));
+                    }
+                })
+                .ok();
             }
         })
         .detach();

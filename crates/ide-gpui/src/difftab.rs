@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 mod imagediff;
 mod options;
-mod panes;
+pub(crate) mod panes;
 pub mod review;
 mod three;
 mod words;

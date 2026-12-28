@@ -115,6 +115,7 @@ pub mod cmd {
     pub const SVN_RELOCATE: usize = 71;
     pub const SVN_CLEANUP: usize = 72;
     pub const SVN_MERGE: usize = 73;
+    pub const SVN_SWITCH: usize = 74;
     pub const BOOKMARK: usize = 40;
     pub const COMPACT: usize = 41;
     pub const FLATTEN: usize = 86;
@@ -3334,6 +3335,7 @@ impl Tree {
                     MenuRow::item(SVN_PROPERTIES, "Properties").when(single),
                     MenuRow::Sep,
                     MenuRow::item(SVN_LINE, "Create Branch or Tag\u{2026}"),
+                    MenuRow::item(SVN_SWITCH, "Switch\u{2026}"),
                     MenuRow::item(SVN_MERGE, "Merge From\u{2026}"),
                     MenuRow::item(SVN_RELOCATE, "Relocate\u{2026}"),
                     MenuRow::item(SVN_CLEANUP, "Cleanup"),
@@ -3763,7 +3765,7 @@ impl Tree {
                 let kind = if command == PUT_LABEL { GitCommand::PutLabel } else { GitCommand::LocalHistory };
                 cx.emit(TreeEvent::Git(kind, paths));
             }
-            SVN_UPDATE..=SVN_MERGE => cx.emit(TreeEvent::Git(GitCommand::Svn(command), paths)),
+            SVN_UPDATE..=SVN_SWITCH => cx.emit(TreeEvent::Git(GitCommand::Svn(command), paths)),
             GIT_ADD | GIT_UNSTAGE | GIT_ROLLBACK | GIT_HISTORY | GIT_COMPARE => {
                 let kind = match command {
                     GIT_ADD => GitCommand::Add,

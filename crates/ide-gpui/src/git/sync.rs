@@ -11,6 +11,7 @@ use gpui_kit::component::radio::{Radio, RadioGroup};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_vcs::PushTags;
+use std::path::PathBuf;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -36,11 +37,19 @@ pub struct SyncDialog {
     generation: u64,
     counting: bool,
     task: Option<Task<()>>,
+    /// The project the dialog was opened for; it closes with it.
+    project: Option<PathBuf>,
+    _follow: Subscription,
 }
 
 impl SyncDialog {
     pub fn new(git: Entity<Git>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let target = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::text("Branch on the remote")));
+        let follow = cx.observe(&git, |this: &mut Self, _, cx| {
+            if this.mode.is_some() && !this.current(cx) {
+                this.close(cx);
+            }
+        });
         Self {
             git,
             mode: None,
@@ -57,7 +66,14 @@ impl SyncDialog {
             generation: 0,
             counting: false,
             task: None,
+            project: None,
+            _follow: follow,
         }
+    }
+
+    /// Whether the project the dialog was opened for is still open.
+    fn current(&self, cx: &App) -> bool {
+        self.git.read(cx).root() == self.project.as_deref()
     }
 
     pub fn mode(&self) -> Option<Mode> {
@@ -84,6 +100,7 @@ impl SyncDialog {
 
     pub fn open_push(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Some(Mode::Push);
+        self.project = self.git.read(cx).root().map(Into::into);
         (self.plan, self.error, self.counting) = (None, None, false);
         (self.tags, self.all_tags, self.hooks, self.force, self.remote) = (false, false, true, false, None);
         self.generation += 1;
@@ -112,6 +129,7 @@ impl SyncDialog {
 
     pub fn open_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.mode = Some(Mode::Update);
+        self.project = self.git.read(cx).root().map(Into::into);
         window.focus(&self.focus, cx);
         cx.notify();
     }
@@ -206,7 +224,9 @@ impl SyncDialog {
     }
 
     fn push_now(&mut self, plan: PushPlan, options: PushOptions, cx: &mut Context<Self>) {
-        self.git.update(cx, |g, cx| g.push_with(plan, options, cx));
+        if self.current(cx) {
+            self.git.update(cx, |g, cx| g.push_with(plan, options, cx));
+        }
         self.close(cx);
     }
 
@@ -216,7 +236,9 @@ impl SyncDialog {
 
     pub fn run_update(&mut self, cx: &mut Context<Self>) {
         let rebase = self.rebase;
-        self.git.update(cx, |g, cx| g.pull_with(rebase, cx));
+        if self.current(cx) {
+            self.git.update(cx, |g, cx| g.pull_with(rebase, cx));
+        }
         self.close(cx);
     }
 

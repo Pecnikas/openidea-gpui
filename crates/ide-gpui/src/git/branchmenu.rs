@@ -168,10 +168,9 @@ impl Git {
         let workspace = self.workspace.clone();
         cx.spawn_in(window, async move |this, cx| {
             if shown.await.unwrap_or(true) {
-                this.update_in(cx, |_, window, cx| {
-                    workspace.update(cx, |w, cx| w.sync_dialog().update(cx, |d, cx| d.open_update(window, cx))).ok();
-                })
-                .ok();
+                workspace
+                    .update_in(cx, |w, window, cx| w.sync_dialog().update(cx, |d, cx| d.open_update(window, cx)))
+                    .ok();
             } else {
                 this.update(cx, |this, cx| this.update_current(cx)).ok();
             }
