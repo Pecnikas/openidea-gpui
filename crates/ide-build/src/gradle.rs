@@ -838,7 +838,11 @@ pub fn internal_build_dirs(root: &Path, settings: &ide_core::settings::GradleSet
     let base = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let mut out = Vec::new();
     for dir in linked_dirs_cached(root, settings) {
-        let Ok(path) = dunce::canonicalize(base.join(dir)) else { continue };
+        let path = base.join(dir);
+        if !crate::may_be_inside(&base, &path) {
+            continue;
+        }
+        let Ok(path) = dunce::canonicalize(path) else { continue };
         if path != base && path.starts_with(&base) && !out.contains(&path) {
             out.push(path);
         }
