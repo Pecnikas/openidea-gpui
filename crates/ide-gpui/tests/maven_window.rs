@@ -257,6 +257,11 @@ fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut 
     };
     let of = |version: &str| Some(("Effective POM (app/pom.xml)".to_owned(), module("app", version) + "\n"));
     rig.until("the effective POM", |cx| shown(cx) == of("1"));
+    let path = rig.ws.read_with(&rig.cx, |w, cx| {
+        let view = w.active_editor(cx).unwrap();
+        ide_gpui::deco_ui::crumbs(view.read(cx), None, cx).into_iter().next().map(|c| c.label)
+    });
+    assert_eq!(path.as_deref(), Some("Effective POM (app/pom.xml)"), "not the code its path carries");
     maven_says("2");
     reload(&mut rig);
     rig.until("the new effective POM", |cx| shown(cx) == of("2"));

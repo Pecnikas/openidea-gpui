@@ -132,10 +132,22 @@ pub enum HostError {
     Failed(String),
 }
 
+/// The sentence in what a `Denied` error carries: `process:lint: /bin/lint changed …` or a sentence alone;
+/// `None` for the name of a capability.
+pub(crate) fn denied_reason(denied: &str) -> Option<&str> {
+    match denied.split_once(": ") {
+        Some((_, reason)) => Some(reason),
+        None => (denied.contains(' ') && !denied.contains(':')).then_some(denied),
+    }
+}
+
 impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Denied(c) => write!(f, "permission denied: {c} is not granted"),
+            Self::Denied(c) => match denied_reason(c) {
+                Some(reason) => f.write_str(reason),
+                None => write!(f, "permission denied: {c} is not granted"),
+            },
             Self::Stale => f.write_str("the document changed"),
             Self::NotFound(m) => write!(f, "not found: {m}"),
             Self::Invalid(m) => write!(f, "invalid: {m}"),
@@ -1875,6 +1887,16 @@ pub struct EditorTabPresentation {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_denied_error_says_its_reason_or_names_the_capability() {
+        let said = |c: &str| HostError::Denied(c.into()).to_string();
+        assert_eq!(said("process:lint: /bin/lint changed; review it"), "/bin/lint changed; review it");
+        assert_eq!(said("project is not trusted"), "project is not trusted");
+        for cap in ["project.read", "process:lint", "net:http://a.dev:80"] {
+            assert_eq!(said(cap), format!("permission denied: {cap} is not granted"));
+        }
+    }
+
     #[test]
     fn the_restart_backoff_doubles_up_to_a_minute() {
         let limits = Limits { restart_backoff: Duration::from_millis(150), ..Limits::default() };

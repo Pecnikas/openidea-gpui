@@ -30,7 +30,7 @@ fn framed(id: &'static str, p: &theme::Palette) -> Stateful<Div> {
         .overflow_y_scroll()
         .rounded(metrics::control_radius())
         .border_1()
-        .border_color(p.border)
+        .border_color(p.border_popup)
 }
 
 fn row(id: String, on: bool, p: &theme::Palette) -> Stateful<Div> {
@@ -1349,7 +1349,7 @@ impl Browser {
                 .p_2()
                 .rounded(metrics::control_radius())
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.border_popup)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(locale::message(title, "url", &form.url)))
                 .children(asked.map(|name| field(name, "svn-change-target", &form.target)))
                 .child(field("Commit message:", "svn-change-message", &form.message))

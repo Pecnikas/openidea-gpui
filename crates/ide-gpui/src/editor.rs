@@ -1461,7 +1461,11 @@ impl DocView {
             }
             this.update_in(cx, |this, window, cx| match result {
                 Ok((found, _)) if found.locations.is_empty() => {
-                    this.say(Level::Info, format!("No references to {word}"), cx);
+                    let text = match word.is_empty() {
+                        true => "No symbol at the caret".to_owned(),
+                        false => format!("No references to {word}"),
+                    };
+                    this.say(Level::Info, text, cx);
                 }
                 Ok((found, listed)) if shown.is_none() => {
                     if options.skip_single
@@ -2471,8 +2475,8 @@ impl DocView {
 
     /// What its tab is called: as a plugin names it, else the file's name.
     pub fn tab_name(&self) -> String {
-        if let Some(pom) = crate::maven::effective_pom_of(&self.path) {
-            return format!("Effective POM ({pom})");
+        if let Some(title) = crate::maven::effective_title(&self.path) {
+            return title;
         }
         self.tab_title.title().map_or_else(|| self.name(), str::to_owned)
     }
@@ -7281,7 +7285,11 @@ impl EditorArea {
                                 e.message,
                                 found.file.display()
                             ),
-                            None => format!("Cannot open {}: {}", path.display(), e.message),
+                            None => {
+                                let name = crate::maven::effective_title(&path);
+                                let name = name.unwrap_or_else(|| path.display().to_string());
+                                format!("Cannot open {name}: {}", e.message)
+                            }
                         };
                         this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx))
                     })

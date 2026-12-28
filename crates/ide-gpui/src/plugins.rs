@@ -336,7 +336,8 @@ pub fn consent_text(preview: &InstallPreview) -> String {
         lines.push("The package is signed by another key than the installed copy.".into());
     }
     if preview.capabilities.is_empty() {
-        lines.push(if preview.has_code { "It asks for no permissions." } else { "It holds no code." }.into());
+        let none = if preview.has_code { "It asks for no permissions." } else { "It holds no code." };
+        lines.push(crate::locale::text(none).to_string());
     } else {
         lines.extend(asked_lines(&preview.capabilities));
     }
@@ -737,7 +738,7 @@ pub fn set_text(set: &PackageSet) -> String {
         let mut body = consent_text(&shown);
         if updates && shown.capabilities.is_empty() {
             let none = if shown.has_code { "It asks for no permissions." } else { "It holds no code." };
-            body = body.replace(none, &text("No new permissions."));
+            body = body.replace(text(none).as_ref(), &text("No new permissions."));
         }
         parts.push(format!("{} {}\n{body}", preview.name, preview.version));
     }

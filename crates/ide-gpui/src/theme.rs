@@ -6,7 +6,9 @@
 use gpui_kit::component::highlighter::HighlightTheme;
 use gpui_kit::component::input::{GutterColumn, GutterStyle};
 use gpui_kit::component::{Theme, ThemeConfig, ThemeMode};
-use gpui_kit::{App, FontFeatures, Global, Hsla, Rgba, Styled as _, Window, rgb, rgba};
+use gpui_kit::{
+    App, FontFeatures, Global, Hsla, InteractiveElement as _, ParentElement as _, Rgba, Styled as _, Window, rgb, rgba,
+};
 use ide_core::settings::AppearanceSettings;
 use std::rc::Rc;
 
@@ -1993,13 +1995,16 @@ pub fn tooltip_raw(
     let text = text.into();
     move |window, cx| {
         let p = *palette(cx);
-        gpui_kit::component::tooltip::Tooltip::new(text.clone())
-            .bg(p.tooltip_bg)
-            .text_color(p.tooltip_fg)
-            .border_1()
-            .border_color(p.tooltip_border)
-            .rounded(metrics::TOOLTIP_RADIUS)
-            .build(window, cx)
+        let text = text.clone();
+        gpui_kit::component::tooltip::Tooltip::element(move |_, _| {
+            gpui_kit::div().debug_selector(|| "tooltip".into()).child(text.clone())
+        })
+        .bg(p.tooltip_bg)
+        .text_color(p.tooltip_fg)
+        .border_1()
+        .border_color(p.tooltip_border)
+        .rounded(metrics::TOOLTIP_RADIUS)
+        .build(window, cx)
     }
 }
 

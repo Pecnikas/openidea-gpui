@@ -132,6 +132,8 @@ fn the_task_popup_cancels_a_cancellable_task(cx: &mut TestAppContext) {
     let selector: &'static str = Box::leak(format!("task-cancel-{id:?}").into_boxed_str());
     click(&mut rig, selector);
     assert!(cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds(selector).is_none(), "it is cancelled once");
 }
 
 #[gpui_kit::test]

@@ -144,6 +144,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Partial staging and patches work with unusual file names and folder prefixes.
 - A restricted project restricts its whole workspace window. An export that fails keeps the file it would have replaced.
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
+- Menus keep visible separators in the dark themes, and a tooltip no longer covers the menu its button opened. Git banners wrap in a narrow Commit window.
+- The debugger no longer shows a session as running after its start was rejected.
 
 ## [0.3.0] - 2026-12-23
 

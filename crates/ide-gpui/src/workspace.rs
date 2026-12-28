@@ -325,7 +325,7 @@ impl ToolId {
             ToolId::PythonConsole => "file-python",
             ToolId::Plots => "file-image",
             ToolId::Pipelines => "toolwindow-services",
-            ToolId::MergeRequests => "branch",
+            ToolId::MergeRequests => "toolwindow-pull-requests",
             ToolId::Actions => "github",
             ToolId::PullRequests => "toolwindow-pull-requests",
             ToolId::Search => "toolwindow-find",
@@ -7385,7 +7385,8 @@ impl Render for Workspace {
         let lost = self.remote_banner(cx);
         let setting = cx.global::<theme::Setting>().clone();
         let layout = toolbar::layout(setting.main_toolbar.as_ref());
-        let border = theme::palette(cx).border;
+        // Mixed with what is behind it: the hairline colour is lost on the frame and on the project's tint.
+        let border = theme::palette(cx).fg_muted.opacity(0.4);
         let separator = || {
             let line = div().debug_selector(|| "title-separator".into()).w(px(1.)).h(px(16.)).mx(px(4.)).bg(border);
             line.into_any_element()

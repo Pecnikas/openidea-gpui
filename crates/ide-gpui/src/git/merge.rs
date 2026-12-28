@@ -753,6 +753,7 @@ impl ConflictsDialog {
         simple: bool,
         changed: bool,
         p: &theme::Palette,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         type Run = fn(&mut ConflictsDialog, &mut Window, &mut Context<ConflictsDialog>);
@@ -766,8 +767,13 @@ impl ConflictsDialog {
             )
         };
         let text = crate::locale::text;
-        let icon = |id: &'static str, name, tip: &str, enabled: bool, run: Run, cx: &mut Context<Self>| {
-            crate::find::icon_button(id, name, text(tip).to_string(), false, cx)
+        // The keys of the dialog: a diff has others for the same actions.
+        let tip = |label: &str, action: &dyn Action| match crate::ctxmenu::shortcut(window, action, Some(&self.focus)) {
+            Some(keys) => format!("{} ({keys})", text(label)),
+            None => text(label).to_string(),
+        };
+        let icon = |id: &'static str, name, tip: String, enabled: bool, run: Run, cx: &mut Context<Self>| {
+            crate::find::icon_button(id, name, tip, false, cx)
                 .debug_selector(move || id.to_owned())
                 .when(!enabled, |el| el.opacity(0.4))
                 .when(enabled, |el| el.on_click(cx.listener(move |this, _, window, cx| run(this, window, cx))))
@@ -788,7 +794,7 @@ impl ConflictsDialog {
             .child(icon(
                 "merge-previous",
                 "arrow-up",
-                "Previous Conflict",
+                tip("Previous Conflict", &PreviousChange),
                 any,
                 |this, window, cx| this.step(false, window, cx),
                 cx,
@@ -796,7 +802,7 @@ impl ConflictsDialog {
             .child(icon(
                 "merge-next",
                 "arrow-down",
-                "Next Conflict",
+                tip("Next Conflict", &NextChange),
                 any,
                 |this, window, cx| this.step(true, window, cx),
                 cx,
@@ -831,7 +837,7 @@ impl ConflictsDialog {
                 Self::resolve_simple,
                 cx,
             ))
-            .child(icon("merge-revert", "revert", "Restore All Conflicts", changed, Self::revert, cx))
+            .child(icon("merge-revert", "revert", text("Restore All Conflicts").to_string(), changed, Self::revert, cx))
     }
 
     fn pane(&self, id: &'static str, title: String, state: &Entity<EditorState>, readonly: bool, cx: &App) -> Div {
@@ -972,7 +978,7 @@ impl Render for ConflictsDialog {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(self.toolbar(blocks.len(), simple, changed, &p, cx))
+                    .child(self.toolbar(blocks.len(), simple, changed, &p, window, cx))
                     .child(
                         div()
                             .flex_none()
