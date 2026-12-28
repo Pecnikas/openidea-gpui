@@ -180,6 +180,10 @@ const FLUSH_DELAY: Duration = Duration::from_millis(40);
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 /// Updates that arrive this late after `session/load` returns are still replayed history.
 const REPLAY_GRACE: Duration = Duration::from_millis(300);
+/// Below the time a user waits for a conversation to open.
+const HISTORY_LOAD_WAIT: Duration = Duration::from_secs(15);
+/// Reads this soon after a failed load get its error instead of starting the agent again.
+const HISTORY_RETRY_AFTER: Duration = Duration::from_secs(1);
 /// Agents whose recorded sessions can become tasks (import, fork).
 const RECORDED_SESSION_AGENTS: [&str; 4] = ["claude", "codex", "copilot", "jcode"];
 /// Notifications are delivered on their own thread: the last `session/update`s of a turn
@@ -423,6 +427,7 @@ struct Shared {
     /// Latest usage-limit windows reported by each provider for the configured account.
     limits: RwLock<HashMap<String, ProviderLimits>>,
     limits_changed_hook: RwLock<Option<LimitsChangedHook>>,
+    history_loads: Arc<HistoryLoads>,
     /// `type: "terminal"` login arguments reported during `initialize`, by provider id.
     terminal_auth_args: RwLock<HashMap<String, Vec<String>>>,
     /// Copilot CLI installs where `--headless` failed and fell back to `--acp`.
@@ -1311,8 +1316,8 @@ struct Task {
     /// The task has a session but none of its history (an imported session): the next load's
     /// replay becomes the task's history instead of being dropped.
     adopting_replay: AtomicBool,
-    /// A background load of the recorded session started in this run (see `load_recorded_session`).
-    recorded_load_started: AtomicBool,
+    /// The background load of the recorded session in this run (see `load_recorded_session`).
+    recorded_load: tokio::sync::watch::Sender<RecordedLoad>,
     /// The saved session failed to load and the user was told: the next start opens a new one.
     start_fresh: AtomicBool,
     /// The current turn is being cancelled to send the first queued message right away.
@@ -1515,6 +1520,7 @@ impl AgentManager {
             limits: RwLock::new(HashMap::new()),
             limits_changed_hook: RwLock::new(None),
             terminal_auth_args: RwLock::new(HashMap::new()),
+            history_loads: Arc::default(),
             copilot_acp_fallback: Mutex::new(HashSet::new()),
             idle_release_hook: RwLock::new(None),
             mcp_servers_hook: RwLock::new(None),
@@ -1959,6 +1965,15 @@ impl AgentManager {
         self.tasks.read().get(id).cloned().ok_or_else(|| IdeError::not_found(format!("no agent task {id}")))
     }
 
+    /// Loads the history of an imported task being opened, and waits for it a moment; a longer load
+    /// shows its entries as they arrive. Fails when the agent couldn't load it; the next call
+    /// tries again.
+    pub async fn load_history(&self, id: &str) -> IdeResult<()> {
+        let task = self.task(id)?;
+        let epoch = self.shared.shutdown_epoch();
+        task.load_missing_history(epoch, HISTORY_LOAD_WAIT).await.map_err(IdeError::unavailable)
+    }
+
     /// The entries of the task's conversation, or of its subagent `subagent`'s. A task that
     /// holds a recorded session without its history starts loading it.
     pub fn entries(&self, id: &str, subagent: Option<String>) -> IdeResult<Vec<AgentEntry>> {
@@ -2042,13 +2057,13 @@ impl AgentManager {
         }
     }
 
-    /// Imports an external session as a task, loading it in the background to show its history (#312).
+    /// Imports an external session as a task. Its history is loaded once the task is opened (see
+    /// [`Self::load_history`]): each load starts an agent, and an import can bring in dozens.
     pub fn import_session(&self, provider: &str, session_id: &str) -> IdeResult<AgentTask> {
         let found = self.local_recording(provider, session_id)?;
-        let (task, handle, epoch) = self.register_import(found, false)?;
+        let (task, handle, _) = self.register_import(found, false)?;
         handle.emit_task();
         handle.persist();
-        handle.load_recorded_session(epoch);
         Ok(task)
     }
 
@@ -4820,7 +4835,7 @@ impl Task {
             replaying: AtomicBool::new(false),
             loading_session: Mutex::new(None),
             adopting_replay: AtomicBool::new(adopt),
-            recorded_load_started: AtomicBool::new(false),
+            recorded_load: tokio::sync::watch::Sender::new(RecordedLoad::NotStarted),
             start_fresh: AtomicBool::new(false),
             send_now: AtomicBool::new(false),
             cancel_pending: AtomicBool::new(false),
@@ -6455,29 +6470,34 @@ impl Task {
                     return;
                 }
             }
-            let live = {
-                let mut live = task.live.lock();
-                let mut state = task.state.lock();
-                if is_stale()
-                    || state.busy
-                    || state.task.status == AgentStatus::Archived
-                    || !state.background_tasks.is_empty()
-                    || !task.permissions.lock().is_empty()
-                {
-                    None
-                } else if live.as_ref().is_some_and(|l| l.resumable && !l.peer.is_closed()) {
-                    state.idle_since = None;
-                    live.take()
-                } else {
-                    None
-                }
-            };
-            if let Some(live) = live {
-                tracing::debug!("agent task {}: idle, stopping the agent until the next message", task.id);
-                live.peer.kill();
-                task.clear_shown_background();
-            }
+            task.stop_idle_agent(is_stale);
         });
+    }
+
+    /// Stops the process of an idle agent that reloads its session with the next message.
+    fn stop_idle_agent(&self, is_stale: impl Fn() -> bool) {
+        let live = {
+            let mut live = self.live.lock();
+            let mut state = self.state.lock();
+            if is_stale()
+                || state.busy
+                || state.task.status == AgentStatus::Archived
+                || !state.background_tasks.is_empty()
+                || !self.permissions.lock().is_empty()
+            {
+                None
+            } else if live.as_ref().is_some_and(|l| l.resumable && !l.peer.is_closed()) {
+                state.idle_since = None;
+                live.take()
+            } else {
+                None
+            }
+        };
+        if let Some(live) = live {
+            tracing::debug!("agent task {}: idle, stopping the agent until the next message", self.id);
+            live.peer.kill();
+            self.clear_shown_background();
+        }
     }
 
     /// Ends a turn that failed: nothing it started stays open.
@@ -7037,7 +7057,11 @@ impl Task {
     /// A task holding a recorded session but none of its history (an import whose load failed or
     /// was cut short) that is idle and not yet loading it in this run.
     fn awaits_recorded_history(&self) -> bool {
-        if self.recorded_load_started.load(Ordering::Acquire) || !self.adopts_replay() || self.live.lock().is_some() {
+        *self.recorded_load.borrow() == RecordedLoad::NotStarted && self.lacks_recorded_history()
+    }
+
+    fn lacks_recorded_history(&self) -> bool {
+        if !self.adopts_replay() || self.live.lock().is_some() {
             return false;
         }
         let provider = self.state.lock().task.provider.clone();
@@ -7046,22 +7070,85 @@ impl Task {
         !s.busy
             && s.session_id.is_some()
             && s.pending_native_fork.is_none()
-            && RECORDED_SESSION_AGENTS.contains(&base.as_str())
+            // An import from an agent's own list keeps the title it had there.
+            && (RECORDED_SESSION_AGENTS.contains(&base.as_str()) || s.title_renamed)
     }
 
     /// Opens the recorded session in the background, once per run: its replay shows the history
     /// before a first message (#312).
     fn load_recorded_session(self: &Arc<Self>, epoch: u64) {
-        if self.recorded_load_started.swap(true, Ordering::AcqRel) {
+        let started = self.recorded_load.send_if_modified(|load| {
+            let start = *load == RecordedLoad::NotStarted;
+            if start {
+                *load = RecordedLoad::Running;
+            }
+            start
+        });
+        if !started {
             return;
         }
         let task = self.clone();
+        let slots = self.shared.history_loads.clone();
         self.shared.runtime.spawn(async move {
-            match task.ensure_session_for(epoch, OpenFor::History).await {
-                Ok(_) => task.release_when_idle(),
-                Err(e) => tracing::warn!("agent task {}: loading its recorded session failed: {e}", task.id),
-            }
+            // Every load runs an agent process with its MCP servers: a batch of them takes turns.
+            let slot = slots.running.acquire().await;
+            let loaded = task.ensure_session_for(epoch, OpenFor::History).await;
+            let end = match loaded {
+                Ok(_) => {
+                    task.release_when_idle();
+                    // Kept until their release, the processes of a batch would still pile up.
+                    let oldest = {
+                        let mut kept = slots.kept.lock();
+                        kept.push_back((Arc::downgrade(&task), task.turns.load(Ordering::Acquire)));
+                        if kept.len() > MAX_HISTORY_LOADS { kept.pop_front() } else { None }
+                    };
+                    if let Some((oldest, turn)) = oldest
+                        && let Some(oldest) = oldest.upgrade()
+                    {
+                        oldest.stop_idle_agent(|| oldest.turns.load(Ordering::Acquire) != turn);
+                    }
+                    RecordedLoad::Done
+                }
+                Err(e) => {
+                    tracing::warn!("agent task {}: loading its recorded session failed: {e}", task.id);
+                    RecordedLoad::Failed(e, std::time::Instant::now())
+                }
+            };
+            drop(slot);
+            task.recorded_load.send_replace(end);
         });
+    }
+
+    /// Loads the history of a task that holds a recorded session without it, or joins the load
+    /// under way, and waits for it up to `wait`. An earlier failure is tried again, but not the one
+    /// that just happened: clearing what it replayed makes the UI read the conversation again.
+    async fn load_missing_history(self: &Arc<Self>, epoch: u64, wait: Duration) -> Result<(), String> {
+        if !self.adopts_replay() {
+            return Ok(());
+        }
+        if self.lacks_recorded_history() {
+            self.recorded_load.send_if_modified(|load| {
+                if matches!(load, RecordedLoad::Failed(_, at) if at.elapsed() >= HISTORY_RETRY_AFTER) {
+                    *load = RecordedLoad::NotStarted;
+                }
+                false
+            });
+            self.load_recorded_session(epoch);
+        }
+        let mut load = self.recorded_load.subscribe();
+        let deadline = tokio::time::Instant::now() + wait;
+        while *load.borrow_and_update() == RecordedLoad::Running {
+            // A message sent meanwhile shows at once.
+            if self.state.lock().busy || tokio::time::Instant::now() >= deadline {
+                return Ok(());
+            }
+            let _ = tokio::time::timeout(Duration::from_millis(200), load.changed()).await;
+        }
+        let end = load.borrow().clone();
+        match end {
+            RecordedLoad::Failed(e, _) if self.lacks_recorded_history() => Err(e),
+            _ => Ok(()),
+        }
     }
 
     async fn ensure_session(self: &Arc<Self>, epoch: u64) -> Result<Live, String> {
@@ -10065,6 +10152,30 @@ impl SessionOpenError {
     fn no_fallback(message: impl Into<String>) -> Self {
         Self { message: message.into(), acp_fallback: native::copilot::AcpFallback::None }
     }
+}
+
+/// Background loads of recorded sessions at the same time, and agents left running after one.
+const MAX_HISTORY_LOADS: usize = 2;
+
+/// Limits the agents started only to read a recorded history.
+struct HistoryLoads {
+    running: tokio::sync::Semaphore,
+    /// Tasks whose agent still runs after a load, oldest first, with their turn count then.
+    kept: Mutex<VecDeque<(std::sync::Weak<Task>, u64)>>,
+}
+
+impl Default for HistoryLoads {
+    fn default() -> Self {
+        Self { running: tokio::sync::Semaphore::new(MAX_HISTORY_LOADS), kept: Mutex::default() }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+enum RecordedLoad {
+    NotStarted,
+    Running,
+    Done,
+    Failed(String, std::time::Instant),
 }
 
 /// Why a session opens: for a message, whose failure the user sees, or to show the recorded history.
