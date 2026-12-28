@@ -7,6 +7,7 @@ use crate::backend::Backend;
 use crate::deco_ui::symbol_icon;
 use crate::editor::{DocView, EditorArea};
 use crate::icons;
+use crate::search::Change;
 use crate::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -253,6 +254,8 @@ pub struct HierarchyPanel {
     next_id: usize,
     loading: bool,
     view: Option<WeakEntity<DocView>>,
+    /// Where the shown hierarchy was asked from; a refresh asks there again, wherever the caret is.
+    origin: Option<Pos>,
     /// Method hierarchy: the signature of the method.
     method: Option<String>,
     options: Options,
@@ -605,7 +608,18 @@ async fn level(
 }
 
 impl HierarchyPanel {
-    pub fn new(editors: Entity<EditorArea>, backend: Backend) -> Self {
+    pub fn new(
+        editors: Entity<EditorArea>,
+        backend: Backend,
+        intel: &Entity<crate::lsp::Intel>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.subscribe(intel, |this, _, event, cx| {
+            if let Some((path, change)) = Change::of(event) {
+                this.follow(path, change, cx);
+            }
+        })
+        .detach();
         let options = crate::session::ui_load(&backend.dirs.data, OPTIONS_KEY).unwrap_or_default();
         Self {
             editors,
@@ -618,11 +632,36 @@ impl HierarchyPanel {
             next_id: 0,
             loading: false,
             view: None,
+            origin: None,
             method: None,
             options,
             scope: String::new(),
             scope_menu: None,
             expanding: None,
+        }
+    }
+
+    /// The text of `path` changed: the rows in it stay on their code.
+    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> Change<'a>, cx: &mut Context<Self>) {
+        let at_origin = self.view.as_ref().and_then(|v| v.upgrade()).is_some_and(|v| v.read(cx).path == path);
+        let origin = self.origin.as_mut().filter(|_| at_origin);
+        let mut items: Vec<&mut HierarchyItem> =
+            self.nodes.iter_mut().map(|n| &mut n.item).filter(|item| *item.path == *path).collect();
+        if origin.is_none() && items.is_empty() {
+            return;
+        }
+        let change = change();
+        if let Some(at) = origin {
+            *at = change.follow(*at);
+        }
+        // The places of a callee's calls are in the file of its caller.
+        let call_sites = (self.mode, self.direction) == (Mode::Call, HierarchyDirection::Incoming);
+        for item in &mut items {
+            change.follow_range(&mut item.range);
+            change.follow_range(&mut item.selection_range);
+            if call_sites {
+                item.from_ranges.iter_mut().for_each(|r| change.follow_range(r));
+            }
         }
     }
 
@@ -798,6 +837,8 @@ impl HierarchyPanel {
         };
         self.mode = mode;
         self.view = Some(view.downgrade());
+        let state = view.read(cx).state.read(cx);
+        self.origin = Some(crate::lsp::pos_at(state.text(), state.cursor()));
         self.reload(view, window, cx);
     }
 
@@ -812,8 +853,11 @@ impl HierarchyPanel {
         let panel = cx.entity();
         let path = view.read(cx).path.clone();
         cx.notify();
+        let state = view.read(cx).state.read(cx);
+        let origin = self.origin.map(|at| crate::lsp::offset_of(state.text(), at));
         view.update(cx, |v, cx| {
-            v.ask(
+            v.ask_at(
+                origin,
                 move |host, w, _, doc, at| async move {
                     if mode != Mode::Method {
                         return Ok((query(&host, &w, doc, &path, at, mode, direction).await?, None));
@@ -996,7 +1040,7 @@ impl HierarchyPanel {
         self.refresh(window, cx);
     }
 
-    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(view) = self.view.as_ref().and_then(|v| v.upgrade()) {
             self.reload(&view, window, cx);
         }

@@ -64,6 +64,23 @@ fn inspect_code_groups_opens_and_fixes_all_problems_of_an_inspection(cx: &mut Te
         ws.read_with(&r.cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("src/a.fk")))
     });
 
+    // Its rows follow an edit of the file.
+    let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    let lines = |rig: &mut Rig| -> Vec<u32> {
+        let groups = panel.read_with(&rig.cx, |p, _| p.groups());
+        groups[0].kinds[0].files[0].problems.iter().map(|d| d.range.start.line).collect()
+    };
+    let before = lines(&mut rig);
+    let edit = |rig: &mut Rig, range: std::ops::Range<usize>, text: &str| {
+        let edits = [(range, text.to_owned())];
+        state.update_in(&mut rig.cx, |s, window, cx| s.edit_atomic(&edits, &[(0..0, false)], window, cx));
+        rig.cx.run_until_parked();
+    };
+    edit(&mut rig, 0..0, "// x\n");
+    assert_eq!(lines(&mut rig), before.iter().map(|l| l + 1).collect::<Vec<_>>());
+    edit(&mut rig, 0..5, "");
+    assert_eq!(lines(&mut rig), before);
+
     // Fix All on the inspection: the import fix of each problem; b.fk, which no editor has open, is saved.
     let kind_row = Node::Kind(Severity::Error, "fake(E0425)".to_owned());
     panel.update(&mut rig.cx, |p, cx| {

@@ -724,7 +724,7 @@ impl Workspace {
             ),
             (
                 ToolId::Hierarchy,
-                cx.new(|_| crate::hierarchy::HierarchyPanel::new(editors.clone(), backend.clone())).into(),
+                cx.new(|cx| crate::hierarchy::HierarchyPanel::new(editors.clone(), backend.clone(), &intel, cx)).into(),
             ),
             (ToolId::Commit, cx.new(|cx| CommitPanel::new(git.clone(), weak.clone(), window, cx)).into()),
             (
