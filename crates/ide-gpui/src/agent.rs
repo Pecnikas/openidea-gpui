@@ -1064,22 +1064,21 @@ impl AgentPanel {
 
     /// Follows a link of a reply: a file of the project opens in the editor, a web link in the browser.
     pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        match timeline::parse_file_link(url) {
-            Some((path, line, column)) => {
-                let cwd = self.cwd().unwrap_or_default();
-                let Some(path) = within(&cwd, &path) else { return };
-                if let (Ok(real), Ok(root)) = (path.canonicalize(), cwd.canonicalize())
-                    && !real.starts_with(root)
-                {
-                    return;
-                }
-                cx.emit(AgentPanelEvent::OpenFile { path, line, column });
-            }
-            None if url.starts_with("http://") || url.starts_with("https://") => {
-                cx.emit(AgentPanelEvent::OpenUrl(url.to_owned()))
-            }
-            None => {}
+        if url.starts_with("http://") || url.starts_with("https://") {
+            cx.emit(AgentPanelEvent::OpenUrl(url.to_owned()));
+            return;
         }
+        let Some((path, line, column)) = timeline::parse_file_link(url).or_else(|| timeline::file_href(url)) else {
+            return;
+        };
+        let cwd = self.cwd().unwrap_or_default();
+        let Some(path) = within(&cwd, &path) else { return };
+        if let (Ok(real), Ok(root)) = (path.canonicalize(), cwd.canonicalize())
+            && !real.starts_with(root)
+        {
+            return;
+        }
+        cx.emit(AgentPanelEvent::OpenFile { path, line, column });
     }
 
     /// Shows the full output of a tool call or a whole thought, or folds it again.

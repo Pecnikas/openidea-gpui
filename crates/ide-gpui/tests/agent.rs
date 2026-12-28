@@ -234,6 +234,14 @@ fn the_conversation_renders_markdown_folds_tools_follows_and_finds(cx: &mut Test
     };
     let probe = opened.clone();
     until(a.cx(), "README.md at line 2", |cx| probe(cx) == Some(("README.md".into(), 1)));
+    // The agent's own link to a local file opens it too; one to another host opens nothing.
+    let main = a.task().unwrap().cwd.0.join("src/main.rs").to_string_lossy().replace('\\', "/");
+    a.update(|p, _, cx| {
+        p.open_link(&format!("file://server/{main}"), cx);
+        p.open_link(&format!("file:///{}#L1", main.trim_start_matches('/')), cx);
+    });
+    let probe = opened.clone();
+    until(a.cx(), "src/main.rs", |cx| probe(cx) == Some(("main.rs".into(), 0)));
 
     // A tool call's output is folded until clicked; the diff row of an edit opens the file.
     a.send("Say hi");
