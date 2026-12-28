@@ -495,7 +495,7 @@ pub enum ReferencesIncomplete {
     TooManyFiles,
     /// Files that mention the name were too large or unreadable to check.
     FilesSkipped,
-    /// A native query failed; indexed anchors are still available.
+    /// A server's search failed or ran out of time; the usages found until then are still listed.
     ServerFailed,
 }
 
