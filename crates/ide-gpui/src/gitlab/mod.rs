@@ -73,11 +73,11 @@ fn no_account(tool: ToolId, gitlab: &Entity<GitLab>, focus: &FocusHandle, cx: &A
         .justify_center()
         .gap(px(8.))
         .text_color(p.fg_muted)
-        .child(text)
+        .child(crate::locale::text(text))
         .child(
             Button::new("gitlab-open-accounts")
                 .small()
-                .label("GitLab Accounts\u{2026}")
+                .label(crate::locale::text("GitLab Accounts\u{2026}"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowAccounts), cx)),
         )
         .into_any_element()
