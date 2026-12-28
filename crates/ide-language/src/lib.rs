@@ -45,7 +45,7 @@ pub use syntax::{
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{
-    FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
+    FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};

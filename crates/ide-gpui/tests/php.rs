@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::rig_with;
+use common::{rig_fake_with, rig_with, toml_str};
 use gpui_kit::TestAppContext;
 
 #[gpui_kit::test]
@@ -61,5 +61,43 @@ fn the_keywords_no_server_lists_are_completed_where_they_fit(cx: &mut TestAppCon
             let menu = s.completion_menu_state();
             menu.open && menu.items.iter().any(|i| i.label == "finally")
         })
+    });
+}
+
+/// Phoxite and the other servers answer nothing on the tag.
+#[gpui_kit::test]
+fn go_to_declaration_on_inherit_doc_goes_to_the_super_method(cx: &mut TestAppContext) {
+    let source = concat!(
+        "<?php\nclass Base\n{\n    /** Runs. */\n    public function run(): void {}\n}\n\n",
+        "class Derived extends Base\n{\n    /** {@inheritDoc} */\n    public function run(): void {}\n}\n",
+    );
+    let (mut rig, _) = rig_fake_with(cx, &[("a.php", source.as_bytes())], |root| {
+        let fake = toml_str(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/common/fake_ls.py"));
+        std::fs::create_dir_all(root.join(".openidea")).unwrap();
+        let server = format!("[languageServers.intelephense]\ncommand = \"python3\"\nargs = [{fake}]\n");
+        std::fs::write(root.join(".openidea/settings.toml"), server).unwrap();
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.php");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let caret = source.find("inheritDoc").unwrap() + 2;
+    let mut asked = std::time::Instant::now() - std::time::Duration::from_secs(60);
+    let base = source.find("run").unwrap();
+    rig.until("the super method", |cx| {
+        // The server may not have started yet.
+        if asked.elapsed() > std::time::Duration::from_secs(2) {
+            state.update_in(cx, |s, window, cx| {
+                s.set_selected_range(caret..caret, cx);
+                s.focus(window, cx);
+            });
+            cx.simulate_keystrokes("cmd-b");
+            asked = std::time::Instant::now();
+        }
+        cx.executor().advance_clock(std::time::Duration::from_millis(20));
+        state.read_with(cx, |s, _| s.cursor() == base)
     });
 }

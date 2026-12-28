@@ -1541,6 +1541,29 @@ pub async fn super_methods(
     Ok(supers.iter().filter(|s| s.uri.is_none()).filter_map(|s| method_in(host, s, name)).collect())
 }
 
+/// What `{@inheritDoc}` on `member` stands for: the method in the supertypes, or the supertypes themselves.
+pub async fn inherited_doc(
+    host: &ide_host::Host,
+    window: &str,
+    doc: ide_core::DocId,
+    owner: Pos,
+    method: Option<String>,
+) -> ide_core::IdeResult<Vec<ide_core::Location>> {
+    let place = |path: std::path::PathBuf, at| ide_core::Location {
+        path: path.into(),
+        range: ide_core::Range::new(at, at),
+        uri: None,
+    };
+    if let Some(method) = method {
+        let found = super_methods(host, window, doc, owner, &method).await?;
+        return Ok(found.into_iter().map(|(_, path, at)| place(path, at)).collect());
+    }
+    let (id, up) = (ide_core::RequestId::next(), ide_lsp::types::HierarchyDirection::Incoming);
+    let supers = ide_host::ops::lsp::lsp_type_hierarchy(host, window, id, doc, owner, up).await?;
+    let own = supers.into_iter().filter(|s| s.uri.is_none());
+    Ok(own.map(|s| place(s.path.to_path_buf(), s.selection_range.start)).collect())
+}
+
 pub const GOTO_IMPLEMENTATION: GotoKind = GotoKind::Implementation;
 pub const GOTO_TYPE: GotoKind = GotoKind::TypeDefinition;
 

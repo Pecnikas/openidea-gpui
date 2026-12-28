@@ -14,6 +14,7 @@ use gpui_kit::*;
 use ide_core::event::ServerStatus;
 use ide_core::{DocId, IdeEvent, Location, Pos, RequestId, Severity};
 use ide_host::Host;
+use ide_language::InheritDoc;
 use ide_lsp::types::{CompletionItem, GotoKind, Hover};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -1988,6 +1989,12 @@ impl Provider {
 
     /// Go to Declaration by Rails conventions (`rails.rs`), which ruby-lsp does not know: a callback's method
     /// symbol, a route's controller action. The targets and the byte range of the name it was asked on.
+    /// PHPDoc's `{@inheritDoc}` at `offset`.
+    fn inherit_doc(&self, text: &Rope, offset: usize, cx: &App) -> Option<InheritDoc> {
+        let php = self.view.upgrade().is_some_and(|v| v.read(cx).language == "php");
+        php.then(|| self.backend.host.syntax().php_inherit_doc(&text.to_string(), offset)).flatten()
+    }
+
     fn rails_definition(path: &Path, text: &Rope, offset: usize) -> Option<(Vec<Location>, Range<usize>)> {
         let source = text.to_string();
         let routes = crate::rails::is_routes(path).is_some();
@@ -2027,15 +2034,25 @@ impl DefinitionProvider for Provider {
         if let Some(view) = self.view.upgrade()
             && let path = view.read(cx).path.clone()
             && let cucumber = crate::cucumber::may_navigate(&path, text)
-            && (cucumber || path.extension().is_some_and(|e| e == "rb"))
+            && let inherited = self.inherit_doc(text, offset, cx)
+            && (cucumber || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
             let version = view.read(cx).sync_version();
             let index = view.read(cx).intel.read(cx).cucumber.clone();
             let (view, text) = (self.view.clone(), text.clone());
-            let (file, source) = (path.clone(), text.clone());
+            let (file, source, doc) = (path.clone(), text.clone(), self.doc);
             let lookup = self.backend.call(cx, move |host, w| async move {
-                Ok(if cucumber {
+                Ok(if let Some(InheritDoc { tag, member }) = inherited {
+                    let found = match member {
+                        Some((owner, method)) => {
+                            let owner = pos_at(&source, owner);
+                            crate::hints::inherited_doc(&host, &w, doc, owner, method).await.unwrap_or_default()
+                        }
+                        None => Vec::new(),
+                    };
+                    Some((found, tag))
+                } else if cucumber {
                     crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
                 } else {
                     let look = tokio::task::spawn_blocking(move || Self::rails_definition(&file, &source, offset));

@@ -489,7 +489,7 @@ def handle(req):
         uri = params["item"]["uri"]
         ls = lines_of(uri)
         n = params["item"]["range"]["start"]["line"]
-        base = re.match(r"class \w+ < (\w+)", ls[n])
+        base = re.match(r"class \w+ (?:<|extends) (\w+)", ls[n])
         out = []
         for i, l in enumerate(ls):
             if base and l.startswith("class " + base.group(1)):
