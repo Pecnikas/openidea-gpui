@@ -252,7 +252,7 @@ impl Workspace {
                 let body = crate::locale::messages(text, &[("name", &plugin), ("selected", &path)]);
                 let allow = self.answering("Allow", reply, |_| "allow".to_owned(), cx).danger();
                 let title = crate::locale::text("Approve plugin executable").to_string();
-                let question = Question { title, body, input: None, choices: vec![allow, Choice::cancel()] };
+                let question = Question { title, body, input: None, choices: vec![Choice::cancel().primary(), allow] };
                 self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
             }
             Prompt::ProgramChanged { change } => {

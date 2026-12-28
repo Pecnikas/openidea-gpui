@@ -1,10 +1,10 @@
 use std::rc::Rc;
 
 use gpui::{
-    Action, AnyElement, App, AppContext, Context, DismissEvent, Empty, Entity, EventEmitter,
-    Half as _, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, RenderOnce,
-    Styled, StyledText, Subscription, WeakEntity, Window, deferred, div, prelude::FluentBuilder,
-    px,
+    Action, AnyElement, App, AppContext, Context, DismissEvent, Empty, Entity, EventEmitter, Font,
+    FontWeight, Half as _, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels,
+    Render, RenderOnce, SharedString, Styled, StyledText, Subscription, TextRun, WeakEntity, Window,
+    deferred, div, prelude::FluentBuilder, px,
 };
 use gpui_base::TestSupportExt as _;
 pub(crate) use gpui_base::input::CodeActionItem;
@@ -307,13 +307,27 @@ impl CodeActionMenu {
             .upgrade()
             .map(|state| state.read(cx).lsp().code_action_menu)
             .unwrap_or_default();
-        // The list is as wide as the measured row: the longest title, counted wider when it is bold.
-        let widest = (0..items.len())
-            .max_by_key(|&ix| {
-                let item = &items[ix].action;
-                item.title.chars().count() * if item.is_preferred == Some(true) { 12 } else { 10 }
-            })
-            .unwrap_or(0);
+        // The list is as wide as the measured row: the one whose title takes the most room.
+        let mut font = window.text_style().font();
+        if let Some(family) = options.font_family {
+            font.family = family.into();
+        }
+        let title_width = |item: &CodeActionItem| {
+            let bold = item.action.is_preferred == Some(true);
+            let weight = if bold { FontWeight::SEMIBOLD } else { FontWeight::default() };
+            let text = SharedString::from(item.action.title.replace('\n', " "));
+            let run = TextRun {
+                len: text.len(),
+                font: Font { weight, ..font.clone() },
+                color: Hsla::default(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            window.text_system().shape_line(text, options.text_size, &[run], None).width
+        };
+        let widths: Vec<Pixels> = items.iter().map(title_width).collect();
+        let widest = (0..widths.len()).max_by_key(|&ix| widths[ix]).unwrap_or(0);
         self.list.update(cx, |this, cx| {
             this.delegate_mut().options = options;
             this.delegate_mut().set_items(items);

@@ -15,7 +15,10 @@ pub mod share;
 pub mod snippet;
 
 use crate::backend::Backend;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
+use crate::workspace::ToolId;
+use gpui_kit::component::Sizable as _;
+use gpui_kit::component::button::Button;
 use gpui_kit::*;
 use ide_core::IdeResult;
 use ide_gitlab::{Account, AccountList, Client};
@@ -44,6 +47,40 @@ pub fn menu() -> Menu {
         ],
         disabled: false,
     }
+}
+
+/// What the merge request and pipeline windows show while no account serves the project.
+fn no_account(tool: ToolId, gitlab: &Entity<GitLab>, focus: &FocusHandle, cx: &App) -> AnyElement {
+    let (p, g) = (theme::palette(cx), gitlab.read(cx));
+    let (selector, add) = match tool {
+        ToolId::Pipelines => ("gitlab-pipelines-empty", "Add a GitLab account to see the pipelines of this project."),
+        _ => ("gitlab-mr-empty", "Add a GitLab account to see the merge requests of this project."),
+    };
+    let text = if !g.loaded {
+        "Loading\u{2026}"
+    } else if g.list.accounts.is_empty() {
+        add
+    } else {
+        "No GitLab account serves this project's remotes."
+    };
+    div()
+        .debug_selector(|| selector.to_owned())
+        .track_focus(focus)
+        .size_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.))
+        .text_color(p.fg_muted)
+        .child(crate::locale::text(text))
+        .child(
+            Button::new("gitlab-open-accounts")
+                .small()
+                .label(crate::locale::text("GitLab Accounts\u{2026}"))
+                .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowAccounts), cx)),
+        )
+        .into_any_element()
 }
 
 pub struct GitLab {

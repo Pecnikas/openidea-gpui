@@ -71,6 +71,19 @@ fn the_fix_list_is_as_wide_as_its_longest_bold_title(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     let row = rig.cx.debug_bounds("code-action-0").expect("the first row");
     assert!(row.size.width > gpui_kit::px(250.), "{:?}", row.size.width);
+
+    // Fewer characters can take more room.
+    let (wide, narrow) = ("WWWWWWWWWWWWWWWWWWWW", "iiiiiiiiiiiiiiiiiiiiiiiiii");
+    let mut width = |titles: &[&str]| {
+        let items = titles.iter().map(|t| item(t, false)).collect();
+        state.update(&mut rig.cx, |s, cx| s.present_code_actions(items, cx));
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds("code-action-0").expect("the first row").size.width
+    };
+    let alone = width(&[wide]);
+    assert!(width(&[wide, narrow]) >= alone, "the widest title fits");
 }
 
 #[gpui_kit::test]

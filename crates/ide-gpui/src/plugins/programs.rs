@@ -43,7 +43,7 @@ pub(super) fn change_text(plugin: &str, change: &ProgramChange, remote: bool) ->
 }
 
 impl Workspace {
-    /// Asks whether the replaced executable may run; Escape denies it and Enter does not allow it.
+    /// Asks whether the replaced executable may run; Escape denies it, and the keyboard reaches Deny first.
     pub(super) fn ask_program_change(
         &mut self,
         plugin: &str,
@@ -57,7 +57,7 @@ impl Workspace {
             title: tr("Approve plugin executable").to_string(),
             body: change_text(&plugin, change, self.backend.is_remote()),
             input: None,
-            choices: vec![allow.danger(), Choice::new("Deny", |_, _, _| {}).primary()],
+            choices: vec![Choice::new("Deny", |_, _, _| {}).primary(), allow.danger()],
         };
         self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
     }

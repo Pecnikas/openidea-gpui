@@ -1431,7 +1431,10 @@ impl GuestError {
 impl std::fmt::Display for GuestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Denied(c) => write!(f, "permission {c} was not granted"),
+            Self::Denied(c) => match crate::types::denied_reason(c) {
+                Some(reason) => f.write_str(reason),
+                None => write!(f, "permission {c} was not granted"),
+            },
             Self::Stale => f.write_str("the document changed meanwhile"),
             Self::NotFound(m) => write!(f, "not found: {m}"),
             Self::Invalid(m) => write!(f, "invalid: {m}"),
