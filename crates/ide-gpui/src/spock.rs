@@ -101,8 +101,8 @@ fn blank_strings(src: &str) -> String {
             blank(&mut out, &src[i..line_end()]);
             continue;
         }
-        if rest.starts_with("/*") {
-            let end = rest[2..].find("*/").map_or(src.len(), |n| i + n + 4);
+        if let Some(comment) = rest.strip_prefix("/*") {
+            let end = comment.find("*/").map_or(src.len(), |n| i + n + 4);
             blank(&mut out, &src[i..end]);
             continue;
         }
