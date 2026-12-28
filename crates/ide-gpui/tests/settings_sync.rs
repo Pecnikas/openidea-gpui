@@ -128,3 +128,58 @@ fn a_question_after_a_sync_from_settings_is_told_again(cx: &mut TestAppContext) 
     });
     assert_eq!(font_size(&mut rig.cx), 25.0, "nothing is applied before the user answers");
 }
+
+#[gpui_kit::test]
+fn an_overwrite_is_confirmed_and_takes_one_side_as_it_is(cx: &mut TestAppContext) {
+    let origin = tempfile::tempdir().unwrap();
+    let remote = origin.path().join("settings.git");
+    let work = origin.path().join("work");
+    git(origin.path(), &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    git(origin.path(), &["clone", "-q", remote.to_str().unwrap(), work.to_str().unwrap()]);
+    std::fs::write(work.join("editor.json"), "{\n  \"editor\": { \"fontSize\": 21 }\n}\n").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "settings"]);
+    git(&work, &["push", "-q", "origin", "HEAD:main"]);
+    let settings = format!(
+        "[settingsSync]\nauto = false\nrepository = {:?}\n\n[editor]\nfontSize = 17\n",
+        remote.to_str().unwrap()
+    );
+    let mut rig = rig_prepared(cx, &[], false, |project| {
+        let config = project.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("settings.toml"), &settings).unwrap();
+    });
+    let font_size = |cx: &mut VisualTestContext| cx.update(|_, cx| Backend::settings(cx).unwrap().editor.font_size);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let page = backend.clone();
+    rig.cx.update(|window, cx| ide_gpui::settings::open(page, Some("tools.settingsSync"), window, cx));
+    let view = rig.cx.update(|_, cx| ide_gpui::settings::dialog_view(cx)).expect("Settings");
+    view.update_in(&mut rig.cx, |v, window, cx| v.search("sync now", window, cx));
+    rig.until("the page", |cx| shown(cx, "settings-sync-overwrite-remote"));
+
+    // Asks first, and Cancel changes nothing.
+    click(&mut rig.cx, "settings-sync-overwrite-remote");
+    rig.until("the question", |cx| shown(cx, "settings-sync-question"));
+    click(&mut rig.cx, "settings-sync-overwrite-cancel");
+    rig.until("Sync Now", |cx| shown(cx, "settings-sync-now"));
+
+    // This computer's value goes to the repository, without the first-sync question.
+    click(&mut rig.cx, "settings-sync-overwrite-remote");
+    click(&mut rig.cx, "settings-sync-overwrite");
+    let pushed = || {
+        git(&work, &["pull", "-q", "--ff-only", "origin", "main"]);
+        std::fs::read_to_string(work.join("editor.json")).unwrap()
+    };
+    rig.until("the push", |_| pushed().contains("17"));
+    rig.until("Sync Now", |cx| shown(cx, "settings-sync-now"));
+
+    // Both sides change: the repository's value is taken without a merge.
+    std::fs::write(work.join("editor.json"), "{\n  \"editor\": { \"fontSize\": 30 }\n}\n").unwrap();
+    git(&work, &["commit", "-qam", "elsewhere"]);
+    git(&work, &["push", "-q", "origin", "HEAD:main"]);
+    let scope = ide_workspace::settings::SettingsScope::Global;
+    backend.host.global_settings.set(scope, "editor.fontSize", 25.into()).unwrap();
+    click(&mut rig.cx, "settings-sync-overwrite-local");
+    click(&mut rig.cx, "settings-sync-overwrite");
+    rig.until("the repository's value", |cx| font_size(cx) == 30.0);
+}

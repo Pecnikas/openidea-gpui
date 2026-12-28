@@ -331,6 +331,8 @@ struct SyncState {
     /// The repository that asked for the choice.
     repository: String,
     review: Option<String>,
+    /// The overwrite waiting for a confirmation, and the repository it is about.
+    overwrite: Option<(SettingsSyncMode, String)>,
 }
 
 impl SyncState {
@@ -410,6 +412,7 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
     let current = current_repository(cx);
     let state = cx.default_global::<SyncState>();
     let (running, message, needs_choice) = (state.running, state.message.clone(), state.choice_pending(&current));
+    let overwrite = state.overwrite.clone().filter(|(_, repository)| *repository == current);
     let d = draft.read(cx);
     // Sync works on what is saved: Apply first.
     let unsaved = d.modified() || d.applying();
@@ -426,13 +429,63 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
             .on_click(move |_, _, cx| sync(&draft, mode, cx))
     };
     let mut row = div().flex().items_center().gap_2().flex_wrap();
-    if needs_choice {
+    if let Some((mode, _)) = overwrite.filter(|_| !needs_choice) {
+        let local = mode == SettingsSyncMode::ReplaceLocal;
+        let (question, label) = if local {
+            (
+                "Replace the settings on this computer with the ones in the repository? Changes made here since the last sync are lost. Passwords, paths and other machine-specific settings stay on this computer.",
+                "Overwrite This Computer",
+            )
+        } else {
+            (
+                "Replace the settings in the repository with this computer's? Settings only other computers have are removed from the repository. Those computers keep their values and may push them back on their next sync.",
+                "Overwrite Repository",
+            )
+        };
+        let cancel = Button::new("settings-sync-overwrite-cancel")
+            .debug_selector(|| "settings-sync-overwrite-cancel".into())
+            .label(crate::locale::text("Cancel"))
+            .small()
+            .on_click(|_, _, cx| {
+                cx.default_global::<SyncState>().overwrite = None;
+                cx.refresh_windows();
+            });
+        row = row
+            .child(
+                div().w_full().debug_selector(|| "settings-sync-question".into()).child(crate::locale::text(question)),
+            )
+            .child(button("settings-sync-overwrite", label, Some(mode)).danger())
+            .child(cancel);
+    } else if needs_choice {
         row = row
             .child(button("settings-sync-merge", "Merge", Some(SettingsSyncMode::Merge)).primary())
             .child(button("settings-sync-pull", "Use Repository Settings", Some(SettingsSyncMode::ReplaceLocal)))
             .child(button("settings-sync-push", "Use This Computer's Settings", Some(SettingsSyncMode::ReplaceRemote)));
     } else {
-        row = row.child(button("settings-sync-now", "Sync Now", None));
+        let ask = |id: &'static str, label: &'static str, mode: SettingsSyncMode| {
+            let current = current.clone();
+            Button::new(id)
+                .debug_selector(move || id.to_owned())
+                .label(crate::locale::text(label))
+                .small()
+                .disabled(running || !configured || unsaved)
+                .on_click(move |_, _, cx| {
+                    cx.default_global::<SyncState>().overwrite = Some((mode, current.clone()));
+                    cx.refresh_windows();
+                })
+        };
+        row = row
+            .child(button("settings-sync-now", "Sync Now", None))
+            .child(ask(
+                "settings-sync-overwrite-local",
+                "Overwrite This Computer's Settings\u{2026}",
+                SettingsSyncMode::ReplaceLocal,
+            ))
+            .child(ask(
+                "settings-sync-overwrite-remote",
+                "Overwrite Repository Settings\u{2026}",
+                SettingsSyncMode::ReplaceRemote,
+            ));
     }
     let note = if running {
         Some((muted, crate::locale::text("Syncing…").to_string()))
@@ -447,7 +500,8 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
 fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     let repository = current_repository(cx);
     let state = cx.default_global::<SyncState>();
-    if mode.is_some() && !state.choice_pending(&repository) {
+    let overwrite = state.overwrite.take().is_some_and(|(chosen, r)| Some(chosen) == mode && r == repository);
+    if mode.is_some() && !overwrite && !state.choice_pending(&repository) {
         state.needs_choice = false;
         state.message = Some((false, Note::Fixed("The settings repository changed: sync again.")));
         cx.refresh_windows();
@@ -461,7 +515,11 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     let task = backend.call(cx, move |host, _| async move {
         let host2 = host.clone();
         tokio::task::spawn_blocking(move || {
-            ide_host::ops::settings_sync::sync_native_reviewed(&host2, &expected, mode, review.as_deref())
+            use ide_host::ops::settings_sync::{overwrite_native, sync_native_reviewed};
+            match mode.filter(|_| overwrite) {
+                Some(mode) => overwrite_native(&host2, &expected, mode).map(|result| (result, None)),
+                None => sync_native_reviewed(&host2, &expected, mode, review.as_deref()),
+            }
         })
         .await
         .map_err(|e| ide_core::IdeError::invalid(e.to_string()))?
