@@ -109,9 +109,8 @@ pub fn shown(cx: &mut VisualTestContext, selector: &str) -> bool {
 }
 
 pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
-    refresh(cx);
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    let at = crate::common::settled(cx, selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
     cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
     cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
     cx.run_until_parked();
@@ -119,9 +118,8 @@ pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
 
 /// Puts the pointer over `selector`, so what shows on hover is drawn.
 pub fn hover(cx: &mut VisualTestContext, selector: &str) {
-    refresh(cx);
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    let at = crate::common::settled(cx, selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
     cx.simulate_mouse_move(at, None, Modifiers::default());
     cx.run_until_parked();
     refresh(cx);
@@ -132,10 +130,12 @@ pub fn click(cx: &mut VisualTestContext, selector: &str) {
 }
 
 pub fn click_with(cx: &mut VisualTestContext, selector: &str, modifiers: Modifiers) {
-    refresh(cx);
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    let at = cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
-    cx.simulate_click(at, modifiers);
+    let at = crate::common::settled(cx, selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    cx.simulate_mouse_down(at, MouseButton::Left, modifiers);
+    // The button of a list that follows its end can still move while it is pressed; released beside it, it is no click.
+    let at = cx.debug_bounds(selector).map_or(at, |b| b.center());
+    cx.simulate_mouse_up(at, MouseButton::Left, modifiers);
     // The pointer leaves for the empty editor area, so no tooltip of what it clicked covers the next target.
     cx.simulate_mouse_move(point(px(300.), px(500.)), None, Modifiers::default());
     cx.run_until_parked();

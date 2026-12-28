@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
+use gpui_kit::{AppContext as _, Bounds, Entity, Pixels, TestAppContext, VisualTestContext, WindowOptions};
 use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::workspace::Workspace;
 use std::path::{Path, PathBuf};
@@ -59,6 +59,23 @@ impl Rig {
         let ws = self.ws.clone();
         self.until("trust", |cx| ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.trusted)));
     }
+}
+
+/// Where `selector` is once two frames in a row agree: a list that follows its end, for one, is laid out in one frame
+/// and scrolled in the next, and a click at the first place misses.
+pub fn settled(cx: &mut VisualTestContext, selector: &'static str) -> Option<Bounds<Pixels>> {
+    let mut last = None;
+    for frame in 0..20 {
+        cx.run_until_parked();
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let now = cx.debug_bounds(selector);
+        if frame > 0 && now == last {
+            break;
+        }
+        last = now;
+    }
+    last
 }
 
 pub fn rig(cx: &mut TestAppContext) -> Rig {

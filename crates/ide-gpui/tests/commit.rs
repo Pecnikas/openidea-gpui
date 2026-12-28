@@ -62,10 +62,7 @@ pub fn panel(rig: &mut Rig) -> Entity<CommitPanel> {
 }
 
 pub fn bounds(rig: &mut Rig, selector: &'static str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    rig.cx.run_until_parked();
-    rig.cx.update(|window, _| window.refresh());
-    rig.cx.run_until_parked();
-    rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("no element {selector}"))
+    common::settled(&mut rig.cx, selector).unwrap_or_else(|| panic!("no element {selector}"))
 }
 
 fn ticked(rig: &Rig, panel: &Entity<CommitPanel>, suffix: &str) -> Option<bool> {

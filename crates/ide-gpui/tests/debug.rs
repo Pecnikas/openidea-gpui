@@ -1138,7 +1138,7 @@ fn a_gutter_test_session_that_ended_is_rerun_from_the_kept_configuration(cx: &mu
 }
 
 fn at(rig: &mut Rig, s: &'static str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    rig.cx.debug_bounds(s).unwrap_or_else(|| panic!("no {s}"))
+    common::settled(&mut rig.cx, s).unwrap_or_else(|| panic!("no {s}"))
 }
 
 fn leak(s: String) -> &'static str {
@@ -1663,7 +1663,8 @@ fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_i
     let d = dbg.clone();
     rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "boxed").is_some()));
     show_debug(&mut rig);
-    assert!(rig.cx.debug_bounds("dbg-tab-memory").is_some() && rig.cx.debug_bounds("dbg-tab-disassembly").is_some());
+    at(&mut rig, "dbg-tab-memory");
+    at(&mut rig, "dbg-tab-disassembly");
 
     // Show in Memory View on the slice: its bytes, not the pointer and length on the stack.
     let var = |rig: &mut Rig, name: &str| {
