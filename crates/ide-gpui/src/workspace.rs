@@ -3796,7 +3796,7 @@ impl Workspace {
     pub fn search_everywhere(&mut self, tab: crate::everywhere::Tab, window: &mut Window, cx: &mut Context<Self>) {
         self.publish_plugin_facts(cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
-        let libraries = self.tree.read(cx).library_archives();
+        let libraries = self.tree.read(cx).library_folders();
         self.everywhere.update(cx, |e, cx| {
             e.set_libraries(libraries);
             e.show(tab, active, window, cx)

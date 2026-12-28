@@ -351,3 +351,30 @@ fn a_name_typed_in_the_wrong_keyboard_layout_is_found(cx: &mut TestAppContext) {
         probe.read_with(cx, |e, _| labels(e) == ["ьфшт.txt", "main.txt"])
     });
 }
+
+#[gpui_kit::test]
+fn files_with_non_project_items_list_the_files_of_library_folders(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("gadget.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let library = rig.dir.path().join("site-packages");
+    std::fs::create_dir_all(library.join("acme")).unwrap();
+    std::fs::write(library.join("acme/gadget.py"), "").unwrap();
+    let e = show(&mut rig);
+    let project = rig.project();
+    rig.cx.update(|window, cx| {
+        e.update(cx, |e, cx| {
+            // The project itself, as a library folder in it that is not excluded.
+            e.set_libraries(vec![library.clone(), project]);
+            e.set_tab(Tab::Files, window, cx);
+        })
+    });
+    rig.cx.simulate_input("gadget");
+    rig.cx.simulate_keystrokes("alt-n");
+    let probe = e.clone();
+    rig.until("the library's file, and the project's once", |cx| {
+        probe.read_with(cx, |e, _| {
+            let labels: Vec<_> = e.entries(Sec::Files).iter().map(|f| f.label.as_str()).collect();
+            labels == ["gadget.txt", "gadget.py"]
+        })
+    });
+}

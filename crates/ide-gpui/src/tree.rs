@@ -1022,14 +1022,22 @@ impl Tree {
         holders.max_by_key(|r| r.path.len()).is_some_and(|r| r.kind == RootKind::Excluded).then_some(path)
     }
 
-    /// The archives under External Libraries, as the folders their entries are listed in.
+    /// The library archives, in the order of the libraries.
     pub fn library_archives(&self) -> Vec<PathBuf> {
-        let archives = self.libs.iter().flatten().filter(|(_, dir)| !dir).map(|(path, _)| path);
-        let archives = archives.filter(|p| ide_vfs::is_archive_file(p)).map(|p| ide_vfs::archive_root(p));
+        self.library_folders().into_iter().filter(|p| ide_vfs::split_archive_path(p).is_some()).collect()
+    }
+
+    /// The folders and archives under External Libraries, an archive as the folder its entries are listed in.
+    pub fn library_folders(&self) -> Vec<PathBuf> {
+        let libs = self.libs.iter().flatten().filter_map(|(path, dir)| {
+            if *dir { Some(path.clone()) } else { ide_vfs::is_archive_file(path).then(|| ide_vfs::archive_root(path)) }
+        });
         // Several roots of an SDK are packages of one archive.
-        let sdks = self.sdks.iter().flatten().flat_map(|g| &g.roots);
-        let sdks = sdks.filter_map(|r| ide_vfs::split_archive_path(&r.path)).map(|(a, _)| ide_vfs::archive_root(&a));
-        archives.chain(sdks.collect::<std::collections::BTreeSet<_>>()).collect()
+        let sdks = self.sdks.iter().flatten().flat_map(|g| &g.roots).map(|r| {
+            ide_vfs::split_archive_path(&r.path)
+                .map_or_else(|| r.path.to_path_buf(), |(a, _)| ide_vfs::archive_root(&a))
+        });
+        libs.chain(sdks.collect::<std::collections::BTreeSet<_>>()).collect()
     }
 
     /// The name and the path (home as `~`) the root row shows.
@@ -3052,7 +3060,7 @@ impl Tree {
             let (refused, failures): (Vec<_>, Vec<_>) = failures.into_iter().partition(|(_, e)| no_trash(e));
             // What the Trash refused is still there, and stays selected.
             this.selected = refused.first().map(|(path, _)| path.clone());
-            for path in &gone {
+            for path in gone.iter() {
                 editors.update(cx, |a, cx| a.forget_under(path, window, cx));
             }
             for parent in paths.iter().filter_map(|p| p.parent()).collect::<std::collections::BTreeSet<_>>() {

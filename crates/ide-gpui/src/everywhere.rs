@@ -970,7 +970,9 @@ impl Everywhere {
                                 let roots = libraries.into_iter().map(Into::into).collect();
                                 let entries =
                                     ops::nav::find_library_files(&host, &w, roots, query, want_files as u32).await?;
-                                found.extend(entries);
+                                // A library folder may be part of the project, as a virtualenv that is not excluded.
+                                let listed: HashSet<_> = found.iter().map(|m| m.path.clone()).collect();
+                                found.extend(entries.into_iter().filter(|m| !listed.contains(&m.path)));
                             }
                             found
                         }
