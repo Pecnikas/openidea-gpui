@@ -577,7 +577,7 @@ mod tests {
             (r#"a = "¦\cx\C-x\M-x\xFF\uD800\u{41 42}¦""#, r"\cx\C-x\M-x\xFF\uD800\u{41 42}"),
             (r#"a = '¦\n\x41\"\\\'¦'"#, r#"\n\x41\"\'"#),
         ] {
-            assert_eq!(copy("ruby", source).as_deref().unwrap_or(&source.split('¦').nth(1).unwrap()), text, "{source}");
+            assert_eq!(copy("ruby", source).as_deref().unwrap_or(source.split('¦').nth(1).unwrap()), text, "{source}");
         }
     }
 

@@ -335,7 +335,7 @@ pub fn fill(text: &str, sels: &[Sel], language: &str, width: usize, tab: usize, 
         if n < caret {
             before += solid(text_of);
         } else if n == caret {
-            before += text.get(page.lines[n].start + marker.len()..head).map_or(0, solid);
+            before += text.get(page.lines[caret].start + marker.len()..head).map_or(0, solid);
         }
         all.extend(words(if n == first { &text_of[item.len().min(text_of.len())..] } else { text_of }));
     }

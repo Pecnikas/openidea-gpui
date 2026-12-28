@@ -47,7 +47,7 @@ fn attributes(masked: &str, within: Range<usize>) -> Vec<Attr> {
                 (Some(v), ..) => (Some(place(v)), "\""),
                 (_, Some(v), _) => (Some(place(v)), "'"),
                 (.., Some(v)) => (Some(place(v)), ""),
-                _ => (c[0].ends_with('=').then(|| range.end..range.end), ""),
+                _ => (c[0].ends_with('=').then_some(range.end..range.end), ""),
             };
             Attr { name: place(c.get(1).unwrap()), value, quote, range }
         })
