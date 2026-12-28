@@ -131,7 +131,7 @@ You can also click the run icon in the gutter next to a request line. The editor
 The **HTTP Client** tab in the Services tool window lists past exchanges on the left, newest first, with status, method, name and time. For the selected one it shows:
 
 - The status, HTTP version, total time (hover for the time to headers) and size.
-- **Response**: the body. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off.
+- **Response**: the body. Streaming responses (such as `text/event-stream` and chunked transfers) show as they arrive; stopping one after its headers came keeps what was received and saves it in the history, without running the response handler. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off.
 - For an HTML body, **Open in Browser** in the toolbar opens the response in your default browser, where its scripts run (the collapsible nodes of Laravel's `dd()`, for example). Styles and scripts the page refers to by a relative address don't load there. **Copy** copies the body or the headers, whichever is shown.
 - **Headers**: the response headers.
 - **Request**: the request as it was sent, after variable substitution.

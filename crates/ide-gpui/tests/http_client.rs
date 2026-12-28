@@ -168,6 +168,86 @@ fn a_broken_json_body_is_a_problem_until_it_is_right(cx: &mut TestAppContext) {
     rig.until_clocked("no problem", |cx| found(cx, &ws).is_empty());
 }
 
+/// Answers with an event stream: one event for each thing sent to the returned channel, until it is closed.
+fn serve_events() -> (u16, std::sync::mpsc::Sender<&'static str>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (tx, rx) = std::sync::mpsc::channel::<&'static str>();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.read(&mut [0u8; 4096]).unwrap();
+        let head = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n";
+        stream.write_all(head.as_bytes()).ok();
+        for event in rx {
+            stream.write_all(format!("{:x}\r\n{event}\r\n", event.len()).as_bytes()).ok();
+        }
+        stream.write_all(b"0\r\n\r\n").ok();
+    });
+    (port, tx)
+}
+
+/// Sends the request and waits for the start of its answer.
+fn stream(rig: &mut Rig, port: u16) -> Entity<ResponseView> {
+    let (ws, path) = (rig.ws.clone(), rig.project().join("r.http"));
+    let source = Source { path, text: format!("GET http://127.0.0.1:{port}/events\n"), index: 0 };
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.http_send(source, window, cx)));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(TAB_KEY)).unwrap();
+    let view = view.downcast::<ResponseView>().unwrap();
+    lines(rig, &view, "data: 1");
+    view
+}
+
+/// Waits until the shown body has the line `wanted`, and returns its lines.
+fn lines(rig: &mut Rig, view: &Entity<ResponseView>, wanted: &str) -> Vec<String> {
+    let all = |cx: &mut VisualTestContext| cx.update(|_, cx| view.update(cx, |v, cx| v.body(cx).0.to_vec()));
+    rig.until(wanted, |cx| {
+        settle(cx);
+        all(cx).iter().any(|l| l == wanted)
+    });
+    all(&mut rig.cx)
+}
+
+#[gpui_kit::test]
+fn a_response_is_shown_while_it_arrives_and_stop_keeps_it(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let (port, events) = serve_events();
+    events.send("data: 1\n\n").unwrap();
+    let view = stream(&mut rig, port);
+    assert!(view.read_with(&rig.cx, |v, _| v.running && v.live));
+    assert!(rig.cx.debug_bounds("http-ending").is_some(), "it says that more is coming");
+    events.send("data: 2\n\n").unwrap();
+    let shown = lines(&mut rig, &view, "data: 2");
+    assert_eq!(shown, ["data: 1", "", "data: 2", "", ""]);
+
+    click(&mut rig, "http-stop");
+    rig.until("the end", |cx| view.read_with(cx, |v, _| !v.running));
+    view.read_with(&rig.cx, |v, _| {
+        let exchange = v.exchange.as_ref().unwrap();
+        let response = exchange.response.as_ref().unwrap();
+        assert!(response.stopped && !v.live && v.error.is_none());
+        assert_eq!(response.body.as_deref(), Some("data: 1\n\ndata: 2\n\n"));
+    });
+    drop(events);
+}
+
+#[gpui_kit::test]
+fn a_stream_that_ends_becomes_an_exchange_of_the_history(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let (port, events) = serve_events();
+    events.send("data: 1\n\n").unwrap();
+    let view = stream(&mut rig, port);
+    events.send("data: 2\n").unwrap();
+    drop(events);
+    rig.until("the end", |cx| view.read_with(cx, |v, _| !v.running));
+    view.read_with(&rig.cx, |v, _| {
+        let exchange = v.exchange.as_ref().unwrap();
+        assert!(!v.live && !exchange.entry.id.starts_with("live"), "{}", exchange.entry.id);
+        assert_eq!(exchange.response.as_ref().unwrap().body.as_deref(), Some("data: 1\n\ndata: 2\n"));
+    });
+}
+
 /// Opens `name` with the caret at the byte `at`.
 fn open_at(rig: &mut Rig, name: &str, at: usize) -> Entity<EditorState> {
     let (ws, path) = (rig.ws.clone(), rig.project().join(name));

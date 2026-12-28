@@ -9,16 +9,19 @@ use crate::prompt::Level;
 use crate::syntax::LineStyles;
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
+use futures::StreamExt as _;
+use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
-use ide_core::{IdeResult, RequestId};
+use ide_core::{IdeResult, IpcPath, RequestId};
 use ide_host::ops;
-use ide_http::{HttpEnvironmentSource, HttpExchange};
+use ide_http::{HistoryEntry, HttpEnvironmentSource, HttpExchange, HttpResponse, HttpStreamEvent};
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::Duration;
 
 actions!(http_client, [SelectHttpEnvironment, ShowHttpHistory, ShowHttpCookies, ConvertToCurl]);
 
@@ -34,6 +37,9 @@ pub struct Source {
 
 /// Larger bodies are shown without colours.
 const MAX_COLOURED: usize = 200_000;
+
+/// Shortest time between two updates of a response that is arriving; what comes in between is joined.
+const UPDATE_EVERY: Duration = Duration::from_millis(50);
 
 /// What the window keeps for the HTTP client.
 #[derive(Default)]
@@ -109,10 +115,19 @@ pub fn headers_text(exchange: &HttpExchange) -> String {
 }
 
 /// The page of an HTML response.
-pub fn html_page(exchange: &HttpExchange) -> Option<String> {
+pub fn html_page(exchange: &HttpExchange) -> Option<&str> {
     let response = exchange.response.as_ref()?;
     let html = response.content_type.as_deref().and_then(body_language) == Some("html");
-    response.body.clone().filter(|body| html && !body.is_empty())
+    response.body.as_deref().filter(|body| html && !body.is_empty())
+}
+
+/// How a response that did not come whole ended.
+fn ending(exchange: &HttpExchange) -> Option<&'static str> {
+    let response = exchange.response.as_ref()?;
+    if response.stopped {
+        return Some("Stopped");
+    }
+    exchange.entry.error.as_ref().map(|_| "Incomplete")
 }
 
 /// The grammar a body of `content_type` is coloured with.
@@ -161,9 +176,13 @@ pub struct ResponseView {
     body: Option<Body>,
     pub error: Option<String>,
     pub running: bool,
+    /// The exchange shown is still arriving: its body is shown as it comes.
+    pub live: bool,
     pub env: Option<String>,
     pub pane: Pane,
     pub sends: u64,
+    /// The lines of the body.
+    list: ListState,
 }
 
 impl ResponseView {
@@ -176,14 +195,18 @@ impl ResponseView {
             body: None,
             error: None,
             running: false,
+            live: false,
             env: None,
             pane: Pane::Body,
             sends: 0,
+            list: ListState::new(0, ListAlignment::Top, px(200.)),
         }
     }
 
     /// Shows what came back: the last exchange, and the list of them when a `run` sent several.
-    fn show(&mut self, result: IdeResult<Sent>) {
+    fn show(&mut self, result: IdeResult<Sent>, cx: &App) {
+        let live = std::mem::take(&mut self.live);
+        let (following, top) = (self.list.is_following_tail(), self.list.logical_scroll_top());
         (self.running, self.request) = (false, None);
         (self.exchange, self.error, self.steps) = match result {
             Ok(mut sent) => {
@@ -193,6 +216,95 @@ impl ResponseView {
             Err(e) if e.kind == ErrorKind::Cancelled => (None, Some("The request was stopped".into()), Vec::new()),
             Err(e) => (None, Some(e.message), Vec::new()),
         };
+        // The reader of an event stream stays where they were; any other body starts at its top.
+        let events = self.exchange.as_ref().and_then(|e| e.response.as_ref()).is_some_and(|r| {
+            r.stopped || r.content_type.as_deref().is_some_and(|t| t.starts_with("text/event-stream"))
+        });
+        if live && events {
+            self.body(cx);
+            match following {
+                true => self.list.scroll_to_end(),
+                false => self.list.scroll_to(top),
+            }
+        }
+    }
+
+    /// Shows what arrived of the response on its way.
+    fn receive(&mut self, request: RequestId, events: Vec<HttpStreamEvent>) {
+        for event in events {
+            match event {
+                HttpStreamEvent::Head {
+                    request: sent,
+                    status,
+                    status_text,
+                    version,
+                    headers,
+                    content_type,
+                    redirects,
+                    ttfb_ms,
+                    binary,
+                } => {
+                    let entry = HistoryEntry {
+                        id: format!("live-{}", request.0),
+                        time_ms: 0.0,
+                        name: sent.name.clone(),
+                        method: sent.method.clone(),
+                        url: sent.url.clone(),
+                        status: Some(status),
+                        total_ms: Some(ttfb_ms),
+                        file: None,
+                        error: None,
+                    };
+                    let response = HttpResponse {
+                        status,
+                        status_text,
+                        version,
+                        headers,
+                        content_type,
+                        redirects,
+                        body: (!binary).then(String::new),
+                        size: 0.0,
+                        truncated: false,
+                        stopped: false,
+                        ttfb_ms,
+                        total_ms: ttfb_ms,
+                    };
+                    self.body = Some(Body { exchange: entry.id.clone(), lines: Vec::new(), styles: Vec::new() });
+                    self.exchange = Some(HttpExchange {
+                        entry,
+                        request: *sent,
+                        response: Some(response),
+                        script: None,
+                        pre_script: None,
+                    });
+                    self.live = true;
+                    self.list.reset(0);
+                    self.list.set_follow_mode(FollowMode::Tail);
+                }
+                HttpStreamEvent::Chunk { text, size, truncated, elapsed_ms } => {
+                    let Some(response) = self.exchange.as_mut().filter(|_| self.live).and_then(|e| e.response.as_mut())
+                    else {
+                        continue;
+                    };
+                    (response.size, response.truncated, response.total_ms) = (size, truncated, elapsed_ms);
+                    match text {
+                        Some(text) => {
+                            response.body.get_or_insert_default().push_str(&text);
+                            let body = self.body.as_mut().expect("made with the head");
+                            let old = body.lines.len();
+                            append(&mut body.lines, &text);
+                            let kept = old.saturating_sub(1);
+                            self.list.splice(kept..old, body.lines.len() - kept);
+                        }
+                        // Bytes that turned out to be no text.
+                        None if !truncated && size > 0.0 && response.body.as_deref() == Some("") => {
+                            response.body = None;
+                        }
+                        None => {}
+                    }
+                }
+            }
+        }
     }
 
     /// The lines of the shown body and their colours.
@@ -208,6 +320,8 @@ impl ResponseView {
                 .and_then(body_language)
                 .filter(|_| text.len() <= MAX_COLOURED);
             let styles = language.map(|l| crate::syntax::line_styles(l, &lines, cx)).unwrap_or_default();
+            self.list.set_follow_mode(FollowMode::Normal);
+            self.list.reset(lines.len());
             self.body = Some(Body { exchange: id, lines, styles });
         }
         let body = self.body.as_ref().expect("made above");
@@ -219,16 +333,41 @@ impl ResponseView {
         let exchange = self.exchange.as_ref()?;
         let response = exchange.response.as_ref()?;
         let text = match self.pane {
+            Pane::Body if self.live => response.body.clone()?,
             Pane::Body => response.body.as_ref().map(|_| body_text(exchange))?,
             Pane::Headers => headers_text(exchange),
         };
         Some(text).filter(|text| !text.is_empty())
     }
 
+    /// Whether the pane shows something to copy.
+    fn copyable(&self) -> bool {
+        self.exchange.as_ref().and_then(|e| e.response.as_ref()).is_some_and(|r| match self.pane {
+            Pane::Body => r.body.as_ref().is_some_and(|b| !b.is_empty()),
+            Pane::Headers => !r.headers.is_empty(),
+        })
+    }
+
     pub fn title(&self) -> String {
         match &self.exchange {
             Some(e) => format!("Response: {}", e.entry.name.clone().unwrap_or_else(|| e.entry.method.clone())),
             None => "Response".into(),
+        }
+    }
+}
+
+/// Puts `text` after what `lines` hold; the last line is the one still being written.
+fn append(lines: &mut Vec<String>, text: &str) {
+    for (i, part) in text.split('\n').enumerate() {
+        if i > 0 {
+            if let Some(ended) = lines.last_mut().filter(|l| l.ends_with('\r')) {
+                ended.pop();
+            }
+            lines.push(part.to_owned());
+        } else if let Some(last) = lines.last_mut() {
+            last.push_str(part);
+        } else {
+            lines.push(part.to_owned());
         }
     }
 }
@@ -266,8 +405,7 @@ impl Render for ResponseView {
                 .disabled(self.source.is_none())
                 .on_click(cx.listener(|_, _, _, cx| cx.emit(ResponseEvent::Rerun))),
         };
-        let page = self.exchange.as_ref().and_then(html_page);
-        let copied = self.shown_text();
+        let page = !self.live && self.exchange.as_ref().is_some_and(|e| html_page(e).is_some());
         let truncated = self.pane == Pane::Body
             && self.exchange.as_ref().and_then(|e| e.response.as_ref()).is_some_and(|r| r.truncated);
         let copy = if self.pane == Pane::Body { "Copy Response Body" } else { "Copy Response Headers" };
@@ -277,14 +415,19 @@ impl Render for ResponseView {
             .flex_row()
             .items_center()
             .gap_2()
-            .children(page.map(|page| {
-                tool("http-open-page", "toolwindow-remote-host", "Open in Browser", cx)
-                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ResponseEvent::OpenInBrowser(page.clone()))))
-            }))
-            .child(tool("http-copy", "copy", copy, cx).disabled(copied.is_none()).on_click(cx.listener(
-                move |_, _, _, cx| {
-                    if let Some(text) = &copied {
-                        cx.emit(ResponseEvent::Copy(text.clone(), truncated));
+            .when(page, |d| {
+                d.child(tool("http-open-page", "toolwindow-remote-host", "Open in Browser", cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if let Some(page) = this.exchange.as_ref().and_then(html_page).map(str::to_owned) {
+                            cx.emit(ResponseEvent::OpenInBrowser(page));
+                        }
+                    },
+                )))
+            })
+            .child(tool("http-copy", "copy", copy, cx).disabled(!self.copyable()).on_click(cx.listener(
+                move |this, _, _, cx| {
+                    if let Some(text) = this.shown_text() {
+                        cx.emit(ResponseEvent::Copy(text, truncated));
                     }
                 },
             )))
@@ -368,20 +511,9 @@ impl Render for ResponseView {
                 .collect();
         let error = self.error.clone();
         let pane = self.pane;
-        let body: Vec<AnyElement> = if pane == Pane::Body && self.exchange.is_some() {
-            let (lines, styles) = self.body(cx);
-            lines
-                .iter()
-                .enumerate()
-                .map(|(i, l)| match styles.get(i) {
-                    Some(own) => div().child(StyledText::new(l.clone()).with_highlights(own.clone())),
-                    None => div().child(l.clone()),
-                })
-                .map(IntoElement::into_any_element)
-                .collect()
-        } else {
-            Vec::new()
-        };
+        if pane == Pane::Body && self.exchange.is_some() {
+            self.body(cx);
+        }
         let content: AnyElement = match (&self.exchange, &self.error) {
             (None, Some(_)) => div().into_any_element(),
             (None, None) => div()
@@ -391,7 +523,10 @@ impl Render for ResponseView {
                 .into_any_element(),
             (Some(exchange), _) => {
                 let ok = exchange.response.as_ref().is_some_and(|r| r.status < 400);
+                let ending = if self.live { Some("Streaming") } else { ending(exchange) };
                 let head = div()
+                    .flex_none()
+                    .px_3()
                     .flex()
                     .flex_col()
                     .gap_1()
@@ -413,18 +548,58 @@ impl Render for ResponseView {
                                     .text_color(if ok { p.success } else { p.danger })
                                     .child(status_line(exchange)),
                             )
-                            .child(div().text_color(p.fg_muted).child(summary(exchange))),
+                            .child(div().text_color(p.fg_muted).child(summary(exchange)))
+                            .children(ending.map(|ending| {
+                                div()
+                                    .debug_selector(|| "http-ending".into())
+                                    .text_color(if ending == "Incomplete" { p.danger } else { p.fg_muted })
+                                    .child(crate::locale::text(ending))
+                            })),
+                    )
+                    .children(
+                        exchange
+                            .entry
+                            .error
+                            .clone()
+                            .filter(|_| exchange.response.is_some())
+                            .map(|e| div().text_color(p.danger).child(e)),
                     );
                 let pane: AnyElement = match pane {
-                    Pane::Body => div()
+                    Pane::Body if self.live && exchange.response.as_ref().is_some_and(|r| r.body.is_none()) => div()
                         .debug_selector(|| "http-body".into())
-                        .font_family(theme::CODE_FONT)
-                        .text_size(metrics::fs_ui())
-                        .whitespace_normal()
-                        .children(body)
+                        .px_3()
+                        .text_color(p.fg_muted)
+                        .child(crate::locale::text("Receiving binary response"))
                         .into_any_element(),
+                    Pane::Body => {
+                        let this = cx.entity();
+                        let row = move |i: usize, _: &mut Window, cx: &mut App| {
+                            let Some(body) = &this.read(cx).body else { return div().into_any_element() };
+                            let line = body.lines.get(i).cloned().unwrap_or_default();
+                            let text = match body.styles.get(i) {
+                                Some(own) => StyledText::new(line).with_highlights(own.clone()).into_any_element(),
+                                None => line.into_any_element(),
+                            };
+                            div().px_3().whitespace_normal().child(text).into_any_element()
+                        };
+                        div()
+                            .debug_selector(|| "http-body".into())
+                            .flex_1()
+                            .min_h_0()
+                            .flex()
+                            .flex_col()
+                            .font_family(theme::CODE_FONT)
+                            .text_size(metrics::fs_ui())
+                            .child(list(self.list.clone(), row).flex_1().min_h_0())
+                            .into_any_element()
+                    }
                     Pane::Headers => div()
+                        .id("http-headers")
                         .debug_selector(|| "http-headers".into())
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .px_3()
                         .flex()
                         .flex_col()
                         .font_family(theme::CODE_FONT)
@@ -440,7 +615,8 @@ impl Render for ResponseView {
                         .into_any_element(),
                 };
                 div()
-                    .p_3()
+                    .size_full()
+                    .py_3()
                     .flex()
                     .flex_col()
                     .gap_3()
@@ -448,7 +624,12 @@ impl Render for ResponseView {
                     .when(exchange.script.is_some() || exchange.pre_script.is_some(), |d| {
                         d.child(
                             div()
+                                .id("http-handler-results")
                                 .debug_selector(|| "http-handler-results".into())
+                                .flex_none()
+                                .max_h(px(168.))
+                                .overflow_y_scroll()
+                                .px_3()
                                 .text_color(p.fg_muted)
                                 .child(crate::locale::text("Session only \u{b7} excluded from history"))
                                 .children(script_lines(exchange).into_iter().map(|(failed, s)| {
@@ -484,7 +665,7 @@ impl Render for ResponseView {
             .when_some(error, |d, e| {
                 d.child(div().debug_selector(|| "http-error".into()).p_3().text_color(p.danger).child(e))
             })
-            .child(div().id("http-response-scroll").flex_1().min_h_0().overflow_y_scroll().child(content))
+            .child(div().flex_1().min_h_0().child(content))
     }
 }
 
@@ -494,6 +675,48 @@ pub struct Sent {
     pub error: Option<String>,
 }
 
+/// One request, whose response is told to `events` while it arrives.
+#[allow(clippy::too_many_arguments)]
+async fn execute(
+    host: &ide_host::Host,
+    w: &str,
+    request: RequestId,
+    path: Option<IpcPath>,
+    text: String,
+    index: u32,
+    env: Option<String>,
+    env_path: Option<IpcPath>,
+    overrides: Vec<(String, String)>,
+    env_dir: Option<IpcPath>,
+    events: &UnboundedSender<HttpStreamEvent>,
+) -> IdeResult<HttpExchange> {
+    let events = events.clone();
+    let on_event = ops::Channel::new(move |event| {
+        events.unbounded_send(event).ok();
+    });
+    let sent = ops::http::http_execute_stream(
+        host,
+        w,
+        request,
+        path.clone(),
+        text.clone(),
+        index,
+        env.clone(),
+        env_path.clone(),
+        overrides.clone(),
+        env_dir.clone(),
+        on_event,
+    );
+    match sent.await {
+        // An older remote server says so before it sends anything; after any other error the request may have been
+        // sent, and is not sent again.
+        Err(e) if e.message.starts_with("command http_execute_stream is not available") => {
+            ops::http::http_execute(host, w, request, path, text, index, env, env_path, overrides, env_dir).await
+        }
+        sent => sent,
+    }
+}
+
 /// Sends request `index` of `text` with `env`, or the requests its `run` line names; `request` cancels it.
 pub fn send(
     backend: &Backend,
@@ -501,6 +724,7 @@ pub fn send(
     request: RequestId,
     env: Option<String>,
     env_dir: Option<PathBuf>,
+    events: UnboundedSender<HttpStreamEvent>,
     cx: &App,
 ) -> Task<IdeResult<Sent>> {
     backend.call_trusted(cx, move |host, w| async move {
@@ -508,24 +732,14 @@ pub fn send(
         let path = Some(source.path.clone().into());
         let run = ide_http::parse::requests(&source.text)?.get(source.index as usize).is_some_and(|r| r.kind == "run");
         if !run {
-            let sent = ops::http::http_execute(
-                &host,
-                &w,
-                request,
-                path,
-                source.text,
-                source.index,
-                env,
-                None,
-                Vec::new(),
-                env_dir,
-            );
+            let (text, index) = (source.text, source.index);
+            let sent = execute(&host, &w, request, path, text, index, env, None, Vec::new(), env_dir, &events);
             return Ok(Sent { exchanges: vec![sent.await?], error: None });
         }
         let steps = ops::http::http_run_steps(&host, &w, request, path.clone(), source.text, source.index).await?;
         let mut exchanges = Vec::new();
         for step in steps {
-            let sent = ops::http::http_execute(
+            let sent = execute(
                 &host,
                 &w,
                 request,
@@ -536,6 +750,7 @@ pub fn send(
                 path.clone(),
                 step.overrides,
                 env_dir.clone(),
+                &events,
             );
             match sent.await {
                 Ok(exchange) => exchanges.push(exchange),
@@ -668,6 +883,7 @@ impl Workspace {
         let request = RequestId::next();
         let previous = view.update(cx, |v, cx| {
             (v.source, v.running, v.error, v.env) = (Some(source.clone()), true, None, env.clone());
+            v.live = false;
             v.steps.clear();
             v.sends += 1;
             cx.notify();
@@ -678,18 +894,44 @@ impl Workspace {
             self.backend().host.cancel_request(previous);
         }
         let sent = view.read(cx).sends;
-        let task = send(self.backend(), source, request, env, env_dir, cx);
+        let (events, mut arriving) = futures::channel::mpsc::unbounded();
+        let task = send(self.backend(), source, request, env, env_dir, events, cx);
+        let view = view.downgrade();
+        let (live, host) = (view.clone(), self.backend().host.clone());
+        cx.spawn(async move |_, cx| {
+            while let Some(first) = arriving.next().await {
+                // An answer that is complete by then is shown at once, as it ends up.
+                cx.background_executor().timer(UPDATE_EVERY).await;
+                let mut events = vec![first];
+                while let Ok(event) = arriving.try_recv() {
+                    events.push(event);
+                }
+                let shown = live.update(cx, |v, cx| {
+                    if v.sends == sent && v.running {
+                        v.receive(request, events);
+                        cx.notify();
+                    }
+                    v.sends == sent
+                });
+                // Closed, or showing something else: a stream without an end would go on unseen.
+                if !shown.unwrap_or(false) {
+                    host.cancel_request(request);
+                    return;
+                }
+            }
+        })
+        .detach();
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let title = view.update(cx, |v, cx| {
                 if v.sends != sent {
                     return None;
                 }
-                v.show(result);
+                v.show(result, cx);
                 cx.notify();
                 Some(v.title())
             });
-            let Some(title) = title else { return };
+            let Ok(Some(title)) = title else { return };
             this.update(cx, |this, cx| {
                 this.editors().clone().update(cx, |a, cx| a.set_extra_title(TAB_KEY, title, cx))
             })
@@ -864,10 +1106,14 @@ impl Workspace {
 
     fn http_show_history(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.http_view(cx);
-        let fetch = view.update(cx, |v, _| {
+        let (fetch, live) = view.update(cx, |v, _| {
             v.sends += 1;
-            v.sends
+            (v.sends, v.request.filter(|_| std::mem::take(&mut v.live)))
         });
+        // Nothing shows it any more; what arrived is kept in the history.
+        if let Some(live) = live {
+            self.backend().host.cancel_request(live);
+        }
         let task = self
             .backend()
             .call_trusted(cx, move |host, w| async move { ops::http::http_history_get(&host, &w, id).await });
@@ -926,6 +1172,7 @@ mod tests {
                 body: Some(body.into()),
                 size: 2048.0,
                 truncated: false,
+                stopped: false,
                 ttfb_ms: 5.0,
                 total_ms: 12.4,
             }),
@@ -978,8 +1225,17 @@ mod tests {
     }
 
     #[test]
+    fn lines_grow_with_the_text_that_arrives() {
+        let mut lines = Vec::new();
+        for part in ["da", "ta: 1\r", "\n\nda", "ta: 2\n"] {
+            append(&mut lines, part);
+        }
+        assert_eq!(lines, ["data: 1", "", "data: 2", ""]);
+    }
+
+    #[test]
     fn only_html_responses_are_pages() {
-        assert_eq!(html_page(&exchange("<p>1</p>", "text/html; charset=utf-8")).as_deref(), Some("<p>1</p>"));
+        assert_eq!(html_page(&exchange("<p>1</p>", "text/html; charset=utf-8")), Some("<p>1</p>"));
         assert_eq!(html_page(&exchange("{}", "application/json")), None);
         assert_eq!(html_page(&exchange("", "text/html")), None);
     }
