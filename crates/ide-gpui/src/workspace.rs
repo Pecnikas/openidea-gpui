@@ -3825,6 +3825,10 @@ impl Workspace {
     }
 
     pub fn search_everywhere(&mut self, tab: crate::everywhere::Tab, window: &mut Window, cx: &mut Context<Self>) {
+        // It would open behind the question.
+        if self.overlay.read(cx).title().is_some() {
+            return;
+        }
         self.publish_plugin_facts(cx);
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let libraries = self.tree.read(cx).library_folders();
@@ -3839,6 +3843,9 @@ impl Workspace {
     }
 
     pub fn quick_open(&mut self, mode: Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if self.overlay.read(cx).title().is_some() {
+            return;
+        }
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
     }

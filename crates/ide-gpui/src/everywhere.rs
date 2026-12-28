@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
-actions!(everywhere, [SearchEverywhere, SearchActions, ToggleNonProject]);
+actions!(everywhere, [SearchEverywhere, SearchActions, ToggleNonProject, NextScope, PrevScope]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sec {
@@ -700,6 +700,12 @@ impl Everywhere {
         self.tab = tab;
         self.filter_open = false;
         self.query_changed(window, cx);
+    }
+
+    /// Tab and Shift+Tab: the tab `by` places on, around the end.
+    fn step_tab(&mut self, by: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let at = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0);
+        self.set_tab(TABS[(at + by) % TABS.len()].0, window, cx);
     }
 
     fn cancel_all(&mut self) {
@@ -1500,6 +1506,8 @@ impl Render for Everywhere {
         .h(px(height));
         div()
             .key_context("QuickOpen")
+            .on_action(cx.listener(|this, _: &NextScope, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevScope, window, cx| this.step_tab(TABS.len() - 1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleNonProject, window, cx| this.toggle_non_project(window, cx)))
             .on_action(cx.listener(|this, _: &QuickUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &QuickDown, _, cx| this.step(1, cx)))

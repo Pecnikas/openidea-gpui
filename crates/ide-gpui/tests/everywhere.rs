@@ -419,3 +419,39 @@ fn a_query_that_ends_with_a_separator_looks_for_folders() {
     assert_eq!(directories(Tab::All, "src/"), Some("src"));
     assert_eq!(directories(Tab::Files, "src\\"), cfg!(windows).then_some("src"));
 }
+
+#[gpui_kit::test]
+fn tab_moves_through_the_tabs_and_keeps_the_query(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let e = show(&mut rig);
+    rig.cx.simulate_input("a");
+    let tab = |rig: &Rig| e.read_with(&rig.cx, |e, cx| (e.tab(), e.input().read(cx).value().to_string()));
+    rig.cx.simulate_keystrokes("tab tab");
+    assert_eq!(tab(&rig), (Tab::Files, "a".into()));
+    rig.cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
+    assert_eq!(tab(&rig), (Tab::Text, "a".into()), "around the end");
+    rig.cx.simulate_keystrokes("tab");
+    assert_eq!(tab(&rig).0, Tab::All);
+}
+
+/// The popups are drawn under a question: they stay closed until it is answered.
+#[gpui_kit::test]
+fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let (ws, overlay) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()));
+    let choices = vec![ide_gpui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::prompt::Prompt { title: "Allow?".into(), body: String::new(), input: None, choices };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
+    let open = |rig: &mut Rig| {
+        rig.cx.update(|window, cx| {
+            ws.update(cx, |w, cx| w.quick_open(ide_gpui::quick::Mode::Line, window, cx));
+        });
+        let line = rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open());
+        let e = show(rig);
+        (line, e.read_with(&rig.cx, |e, _| e.is_open()))
+    };
+    assert_eq!(open(&mut rig), (false, false));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    assert_eq!(open(&mut rig), (true, true));
+}

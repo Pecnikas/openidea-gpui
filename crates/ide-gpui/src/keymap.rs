@@ -579,6 +579,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("left", QuickLeft, Some("QuickOpen > Input")),
         KeyBinding::new("right", QuickRight, Some("QuickOpen > Input")),
         KeyBinding::new("escape", QuickClose, Some("QuickOpen > Input")),
+        KeyBinding::new("tab", crate::everywhere::NextScope, Some("QuickOpen > Input")),
+        KeyBinding::new("shift-tab", crate::everywhere::PrevScope, Some("QuickOpen > Input")),
         KeyBinding::new("tab", crate::quick::TickRow, Some("TickList > Input")),
         KeyBinding::new("up", ResultUp, Some("SearchResults")),
         KeyBinding::new("down", ResultDown, Some("SearchResults")),
