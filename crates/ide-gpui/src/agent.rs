@@ -797,13 +797,25 @@ impl AgentPanel {
         if asked != self.providers_asked {
             return;
         }
-        if self.provider.as_ref().is_none_or(|p| !providers.iter().any(|q| q.id == *p)) {
-            self.provider = providers.iter().find(|p| p.installed).map(|p| p.id.clone());
-        }
         self.providers = providers;
+        self.keep_offered_provider();
         self.restore_new_task(cx);
         self.load_accounts(cx);
         cx.notify();
+    }
+
+    /// Whether `id` is offered where an agent is chosen: the user can hide the ones they don't use.
+    pub fn offers(&self, id: &str) -> bool {
+        !self.display.hidden_providers.iter().any(|h| h == id)
+    }
+
+    /// The agent of new tasks, or the first one offered when it is gone or hidden.
+    fn keep_offered_provider(&mut self) {
+        let known = |p: &String| self.offers(p) && self.providers.iter().any(|q| q.id == *p);
+        if !self.providers.is_empty() && !self.provider.as_ref().is_some_and(known) {
+            self.provider = self.providers.iter().find(|p| p.installed && self.offers(&p.id)).map(|p| p.id.clone());
+            self.new_config.clear();
+        }
     }
 
     fn apply(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
@@ -1589,6 +1601,7 @@ impl AgentPanel {
             Some(Picker::Providers) => self
                 .providers
                 .iter()
+                .filter(|p| self.offers(&p.id))
                 .map(|provider| {
                     let id = provider.id.clone();
                     let detail = if provider.installed { "" } else { "not installed" };

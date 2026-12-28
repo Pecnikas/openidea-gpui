@@ -921,6 +921,17 @@ impl AgentPanel {
         );
     }
 
+    /// Leaves agent `id` out where one is chosen for new work, or offers it again.
+    pub fn agent_set_hidden(&mut self, id: &str, hide: bool, cx: &mut Context<Self>) {
+        let mut hidden = self.display.hidden_providers.clone();
+        hidden.retain(|h| h != id);
+        if hide {
+            hidden.push(id.to_owned());
+            hidden.sort();
+        }
+        self.set_display("hiddenProviders", hidden.into(), cx);
+    }
+
     /// Runs the agent's sign-in in a Terminal tab.
     pub fn agent_sign_in(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(agent) = self.providers.iter().find(|p| p.id == id) else { return };
@@ -1205,6 +1216,10 @@ impl AgentPanel {
         if current {
             pills.push("New tasks".into());
         }
+        let hidden = !self.offers(&agent.id);
+        if hidden {
+            pills.push(crate::locale::text("Hidden").to_string());
+        }
         if let AgentSource::Registry { update: Some(version), .. } = &agent.source {
             pills.push(format!("{version} is available"));
         }
@@ -1230,7 +1245,7 @@ impl AgentPanel {
                 .label(crate::locale::text(label))
         };
         let mut actions = Vec::new();
-        if agent.installed && !current {
+        if agent.installed && !current && !hidden {
             let id = agent.id.clone();
             actions.push(
                 button("use", "Use for New Tasks", &agent.id)
@@ -1253,6 +1268,18 @@ impl AgentPanel {
                 button("configure", "Configure\u{2026}", &agent.id)
                     .ghost()
                     .on_click(cx.listener(move |this, _, window, cx| this.agent_open_details(&id, window, cx)))
+                    .into_any_element(),
+            );
+        }
+        if agent.installed || hidden {
+            let id = agent.id.clone();
+            actions.push(
+                button("visibility", if hidden { "Show in Pickers" } else { "Hide from Pickers" }, &agent.id)
+                    .ghost()
+                    .tooltip(crate::locale::text(
+                        "Whether this agent is offered where one is chosen; the tasks it has keep working",
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| this.agent_set_hidden(&id, !hidden, cx)))
                     .into_any_element(),
             );
         }

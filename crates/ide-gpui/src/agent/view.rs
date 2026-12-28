@@ -165,6 +165,7 @@ impl AgentPanel {
         } else {
             self.display = display;
         }
+        self.keep_offered_provider();
         self.rows.0 = None;
         cx.notify();
     }

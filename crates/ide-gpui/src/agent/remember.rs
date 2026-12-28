@@ -71,7 +71,7 @@ impl AgentPanel {
         let all: Remembered = crate::session::ui_load(&Backend::data_dir(cx), KEY).unwrap_or_default();
         let choice = all.of(&project).clone();
         self.set_isolation(choice.isolation, cx);
-        if self.providers.iter().any(|p| p.installed && Some(&p.id) == choice.provider.as_ref()) {
+        if self.providers.iter().any(|p| p.installed && self.offers(&p.id) && Some(&p.id) == choice.provider.as_ref()) {
             self.provider = choice.provider;
             self.new_config = choice.config;
         }

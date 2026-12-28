@@ -2108,6 +2108,38 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     }
 }
 
+/// Hiding an agent in the settings takes it out of the pickers and out of new tasks; showing it offers it again.
+#[gpui_kit::test]
+fn a_hidden_agent_is_not_offered_for_new_tasks(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    let task = a.new_task("echo before");
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    let shown = |a: &mut AgentRig| {
+        click(a.cx(), "agent-provider");
+        let shown = rig::shown(a.cx(), "agent-provider-scripted");
+        click(a.cx(), "agent-provider");
+        shown
+    };
+    assert!(shown(&mut a));
+    click(a.cx(), "agent-settings");
+    click(a.cx(), "agent-agents-search");
+    a.cx().simulate_input("scripted");
+    rig::refresh(a.cx());
+    click(a.cx(), "agent-agents-visibility-scripted");
+    a.wait("another agent for new tasks", |p| !p.offers("scripted") && p.provider.as_deref() != Some("scripted"));
+    click(a.cx(), "agent-settings");
+    assert!(!shown(&mut a));
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    a.turn("still here");
+
+    a.update(|p, _, cx| p.agent_set_hidden("scripted", false, cx));
+    a.wait("the agent offered again", |p| p.offers("scripted"));
+    a.update(|p, _, cx| p.select(None, cx));
+    rig::refresh(a.cx());
+    assert!(shown(&mut a));
+}
+
 /// Opens Configure of agent `id`. The providers and the installs come in on their own and move the page's buttons, so a
 /// click before that can miss.
 fn configure(a: &mut AgentRig, id: &str) {

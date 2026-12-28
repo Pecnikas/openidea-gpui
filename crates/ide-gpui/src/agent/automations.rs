@@ -1821,25 +1821,29 @@ impl AgentPanel {
         let row = || div().flex().flex_row().flex_wrap().items_center().gap_1();
         let weak = cx.weak_entity();
         let set = |f: fn(&mut AutomationForm), _: &mut Context<Self>| form_setter(f, weak.clone());
-        let agents = row().children(self.providers.iter().map(|pr| {
-            let id = pr.id.clone();
-            choice(
-                format!("agent-automation-form-agent-{}", pr.id),
-                pr.name.clone(),
-                form.provider.as_deref() == Some(pr.id.as_str()),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(form) = this.automation_form()
-                    && form.provider.as_ref() != Some(&id)
-                {
-                    form.provider = Some(id.clone());
-                    form.catalog = None;
-                    form.config.clear();
-                    this.automation_load_catalog(cx);
-                }
-                cx.notify();
-            }))
-        }));
+        let agents = row().children(
+            self.providers.iter().filter(|pr| self.offers(&pr.id) || form.provider.as_ref() == Some(&pr.id)).map(
+                |pr| {
+                    let id = pr.id.clone();
+                    choice(
+                        format!("agent-automation-form-agent-{}", pr.id),
+                        pr.name.clone(),
+                        form.provider.as_deref() == Some(pr.id.as_str()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(form) = this.automation_form()
+                            && form.provider.as_ref() != Some(&id)
+                        {
+                            form.provider = Some(id.clone());
+                            form.catalog = None;
+                            form.config.clear();
+                            this.automation_load_catalog(cx);
+                        }
+                        cx.notify();
+                    }))
+                },
+            ),
+        );
         let options = form.catalog.as_ref().map(|c| form_options(c, &form.config)).unwrap_or_default();
         let settings = row().children(options.into_iter().map(|option| {
             let name = option

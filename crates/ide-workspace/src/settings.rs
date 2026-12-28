@@ -126,6 +126,7 @@ const USER_ONLY: &[&[&str]] = &[
     // Projects cannot override that permission.
     &["agents", "showClaudeStatusLine"],
     &["agents", "idleReleaseMinutes"],
+    &["agents", "hiddenProviders"],
     // OS notification centre: machine-local; projects must not enable/disable.
     &["notifications", "systemNotifications"],
     // MDX JSX execution policy: projects must never opt themselves into automatic execution.
