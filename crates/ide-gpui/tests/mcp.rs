@@ -411,7 +411,7 @@ fn an_agent_sets_the_branch_and_paths_filters_of_the_git_log(cx: &mut TestAppCon
     stop(&mut rig);
 }
 
-#[gpui::test]
+#[gpui_kit::test]
 fn an_agent_finds_the_run_points_of_a_java_file(cx: &mut TestAppContext) {
     let _server = SERVER.lock().unwrap_or_else(|e| e.into_inner());
     let test =
