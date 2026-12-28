@@ -367,7 +367,7 @@ fn slug(text: &str) -> String {
 pub fn find(text: &str, caret: usize) -> Vec<Intention> {
     // The caret has to be next to brackets: most of a file is never parsed.
     let paragraph =
-        text[..caret].rfind("\n\n").map_or(0, |i| i)..text[caret..].find("\n\n").map_or(text.len(), |i| caret + i);
+        text[..caret].rfind("\n\n").unwrap_or(0)..text[caret..].find("\n\n").map_or(text.len(), |i| caret + i);
     if text.len() > MAX_TEXT || !text[paragraph].contains('[') {
         return Vec::new();
     }

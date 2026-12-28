@@ -264,11 +264,10 @@ fn pairs<'t>(text: &str, node: Option<Node<'t>>) -> Vec<(String, Option<Node<'t>
 fn find_key(text: &str, node: Option<Node<'_>>, matches: &dyn Fn(&str) -> bool) -> Option<Range<usize>> {
     let node = node.filter(|n| matches!(n.kind(), "block_mapping" | "flow_mapping"))?;
     let mut cursor = node.walk();
-    let found = node.named_children(&mut cursor).find_map(|pair| {
+    node.named_children(&mut cursor).find_map(|pair| {
         let key = scalar_range(text, value_in(pair.child_by_field_name("key")?)?)?;
         matches(&text[key.clone()]).then_some(key)
-    });
-    found
+    })
 }
 
 fn is_item(node: Node<'_>) -> bool {
