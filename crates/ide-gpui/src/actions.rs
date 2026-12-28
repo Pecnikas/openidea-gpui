@@ -578,7 +578,7 @@ fn blank_prefix(s: &str) -> usize {
 }
 
 /// ctrl-shift-J: joins every line a selection spans (a caret: the next line) with the next one; the leading blanks of the
-/// next line go and one space stays, except beside an opening bracket or before a closing one, `.`, `,`, `;`.
+/// next line go and one space stays, except where `join::tight` wants none.
 pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
     let mut joiner = join::Joiner::new(language, t);
     let mut eols = std::collections::BTreeSet::new();
@@ -594,7 +594,12 @@ pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
         }
     }
     let mut edits: Vec<(Range<usize>, String)> = Vec::new();
+    // The code above a run of blank lines that no space follows yet, and where the last joined line ended.
+    let (mut above, mut last) = ("", None);
     for eol in eols {
+        if last.replace(eol).is_none_or(|last| last + 1 != line_start(t, eol)) {
+            above = "";
+        }
         if let Some(seam) = joiner.string_seam(eol) {
             edits.push((seam, String::new()));
             continue;
@@ -604,15 +609,21 @@ pub fn join_lines(t: &str, sels: &[Sel], language: &str) -> Option<Out> {
         let next = &t[eol + 1..line_end(t, eol + 1)];
         let lead = blank_prefix(next);
         let rest = &next[lead..];
-        let tight = kept.is_empty()
-            || rest.is_empty()
-            || kept.ends_with(['(', '[', '{'])
-            || rest.starts_with([')', ']', '}', '.', ',', ';']);
+        if !kept.is_empty() {
+            above = kept;
+        }
         let (start, separator) = match joiner.continuation(eol) {
-            Some((end, separator)) => (end, separator),
+            Some((end, separator)) => {
+                // The backslash is no code to look at.
+                above = t[line_start(t, eol)..end].trim_end();
+                (end, separator)
+            }
             None => (eol - (cur.len() - kept.len()), None),
         };
-        let separator = separator.unwrap_or(if tight { "" } else { " " });
+        let separator = separator.unwrap_or_else(|| if join::tight(language, above, rest) { "" } else { " " });
+        if !separator.is_empty() {
+            above = "";
+        }
         if edits.last().is_some_and(|(r, _)| r.end > start) {
             continue;
         }
@@ -799,6 +810,34 @@ pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::indent::In
     let block = if prefix.is_empty() { block } else { prefix + block.trim_start_matches([' ', '\t']) };
     let caret = r.start + block.len();
     Some(Out { edits: vec![(r, block)], sels: vec![Sel::caret(caret)] })
+}
+
+/// [`reindent_paste`] where indentation alone ends a block: the text keeps the column it is pasted at, except below a
+/// line that opens a block, whose body it becomes.
+fn paste_at_column(t: &str, sel: &Sel, text: &str, indent: &crate::indent::Indent) -> Option<Out> {
+    static OPENS_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*(?:#.*)?$").unwrap());
+    let text = text.replace("\r\n", "\n");
+    let r = sel.range();
+    if !text.contains('\n') || text.trim().is_empty() {
+        return None;
+    }
+    let line = line_start(t, r.start);
+    let before = &t[line..r.start];
+    let (tabs, tab) = (!indent.insert_spaces, indent.tab_size);
+    let mut target = columns(if before.trim().is_empty() { before } else { &t[line..] }, tab);
+    let mut prefix = String::new();
+    let above = t[..line].lines().rev().find(|l| !l.trim().is_empty()).filter(|_| before.trim().is_empty());
+    if let Some(above) = above.filter(|l| OPENS_BLOCK.is_match(l)) {
+        let body = columns(above, tab) + indent.width();
+        if body > target {
+            (prefix, target) = (pad(body, tabs, tab), body);
+        }
+    }
+    let block = indent_pasted(&text, target, tabs, tab, indent.width());
+    let from = if prefix.is_empty() { r.start } else { line };
+    let block = if prefix.is_empty() { block } else { prefix + block.trim_start_matches([' ', '\t']) };
+    let caret = from + block.len();
+    Some(Out { edits: vec![(from..r.end, block)], sels: vec![Sel::caret(caret)] })
 }
 
 pub const MAX_CLIPS: usize = 30;
