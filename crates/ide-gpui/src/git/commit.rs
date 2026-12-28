@@ -299,6 +299,9 @@ pub struct CommitPanel {
     amend: bool,
     /// The message Amend filled in and the text it replaced.
     amended: Option<Amended>,
+    /// The project the message is for, and the unfinished messages of those open in this window before.
+    project: Option<PathBuf>,
+    drafts: HashMap<PathBuf, String>,
     sign_off: bool,
     /// The Sign-off default the panel last read from the settings.
     sign_off_setting: bool,
@@ -355,7 +358,8 @@ impl CommitPanel {
         let sign_off = Self::sign_off_default(&backend);
         let agent_button = Self::agent_button_shown(&backend);
         let subscriptions = vec![
-            cx.observe(&git, |this, _, cx| {
+            cx.observe_in(&git, window, |this, _, window, cx| {
+                this.follow_project(window, cx);
                 this.close_committed_diffs(cx);
                 cx.notify()
             }),
@@ -428,6 +432,8 @@ impl CommitPanel {
             committed_diffs: Vec::new(),
             amend: false,
             amended: None,
+            project: None,
+            drafts: HashMap::new(),
             sign_off,
             sign_off_setting: sign_off,
             settings: backend.effective().vcs,
@@ -538,10 +544,35 @@ impl CommitPanel {
         &self.message
     }
 
+    /// Another project opened: the message stays with its own project, and nothing is carried over to this one.
+    fn follow_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.git.read(cx).root().map(Path::to_path_buf);
+        if open == self.project {
+            return;
+        }
+        let Some(left) = std::mem::replace(&mut self.project, open) else { return };
+        let shown = self.message.read(cx).value().to_string();
+        // What Amend filled in is the last commit's; the text it replaced is the draft.
+        let draft = match self.amended.take() {
+            Some(Amended { filled, before, .. }) if filled == shown => before,
+            _ => shown,
+        };
+        if !draft.trim().is_empty() {
+            self.drafts.insert(left, draft);
+        }
+        self.amend = false;
+        if let Some(generating) = self.generating.take() {
+            generating.cancel.cancel();
+        }
+        let own = self.project.as_ref().and_then(|p| self.drafts.remove(p)).unwrap_or_default();
+        self.message.update(cx, |m, cx| m.set_value(own, window, cx));
+    }
+
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.amend = amend;
         if amend {
             let from = self.commit_repositories(cx);
+            let project = self.project.clone();
             let git = self.git.read(cx);
             let last: Vec<_> = from.iter().map(|root| git.last_message(Some(root.clone()), cx)).collect();
             cx.spawn_in(window, async move |this, cx| {
@@ -553,6 +584,9 @@ impl CommitPanel {
                 }
                 let text = messages.join("\n\n");
                 this.update_in(cx, |this, window, cx| {
+                    if this.project != project {
+                        return;
+                    }
                     let before = this.message.read(cx).value().to_string();
                     if this.amend && this.amended.is_none() && !text.is_empty() {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));

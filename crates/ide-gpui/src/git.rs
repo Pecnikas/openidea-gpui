@@ -509,7 +509,15 @@ impl Git {
         .detach();
     }
 
-    /// Runs `task` as the one busy operation; its error is kept in full, the list is refreshed after.
+    /// Whether the project of `key` is still the open one. A step that follows a wait must not act on another project
+    /// opened in this window meanwhile.
+    pub(crate) fn still_in(&self, key: Option<&PathBuf>, cx: &App) -> bool {
+        let open = self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone()));
+        self.key.as_ref() == key && open.is_ok_and(|open| open.as_ref() == key)
+    }
+
+    /// Runs `task` as the one busy operation; its error is kept in full, the list is refreshed after. `then` does not
+    /// run when another project was opened meanwhile.
     fn exec<T: 'static>(
         &mut self,
         label: &str,
@@ -517,6 +525,7 @@ impl Git {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
     ) {
+        let key = self.key.clone();
         self.busy = Some(label.to_owned());
         self.output.clear();
         cx.notify();
@@ -526,7 +535,8 @@ impl Git {
                 this.busy = None;
                 this.committing = None;
                 match result {
-                    Ok(value) => then(this, value, cx),
+                    Ok(value) if this.still_in(key.as_ref(), cx) => then(this, value, cx),
+                    Ok(_) => {}
                     Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
                     Err(e) => this.fail(e.message, cx),
                 }
@@ -558,7 +568,12 @@ impl Git {
         let Some(editors) = editors.filter(|e| !e.read(cx).to_save(cx).is_empty()) else {
             return run(self, cx);
         };
-        let git = cx.entity();
+        let (git, key) = (cx.entity(), self.key.clone());
+        let run = move |g: &mut Self, cx: &mut Context<Self>| {
+            if g.key == key {
+                run(g, cx)
+            }
+        };
         editors.update(cx, |a, cx| a.save_all_then(move |_, cx| git.update(cx, |g, cx| run(g, cx)), cx));
     }
 
@@ -742,9 +757,13 @@ impl Git {
             }
             Ok(found)
         });
+        let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
             let found = task.await.unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
+                if !this.still_in(key.as_ref(), cx) {
+                    return;
+                }
                 if found.is_empty() {
                     this.commit_large_checked(request, window, cx);
                 } else {
@@ -775,7 +794,7 @@ impl Git {
         if found.len() > 5 {
             items.push(crate::locale::message("and {count} more", "count", &(found.len() - 5).to_string()));
         }
-        let git = cx.entity();
+        let (git, key) = (cx.entity(), self.key.clone());
         let prompt = Prompt {
             title: if found.len() == 1 {
                 crate::locale::text("1 TODO item found").to_string()
@@ -786,7 +805,11 @@ impl Git {
             input: None,
             choices: vec![
                 Choice::new("Commit Anyway", move |_, window, cx| {
-                    git.update(cx, |g, cx| g.commit_large_checked(request, window, cx))
+                    git.update(cx, |g, cx| {
+                        if g.still_in(key.as_ref(), cx) {
+                            g.commit_large_checked(request, window, cx);
+                        }
+                    })
                 }),
                 Choice::cancel(),
             ],
@@ -811,9 +834,13 @@ impl Git {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             large_files(&host, &w, &roots, include, staged, u64::from(limit_mb) * 1024 * 1024).await
         });
+        let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
             let large = task.await.unwrap_or_default();
             this.update_in(cx, |this, window, cx| {
+                if !this.still_in(key.as_ref(), cx) {
+                    return;
+                }
                 if large.is_empty() {
                     this.commit_plugin_checked(request, window, cx);
                 } else {
@@ -846,7 +873,7 @@ impl Git {
         if large.len() > 5 {
             names.push(crate::locale::message("and {count} more", "count", &(large.len() - 5).to_string()));
         }
-        let git = cx.entity();
+        let (git, key) = (cx.entity(), self.key.clone());
         let prompt = Prompt {
             title: if large.len() == 1 {
                 crate::locale::text("Commit a large file?").to_string()
@@ -860,7 +887,11 @@ impl Git {
             input: None,
             choices: vec![
                 Choice::new("Commit Anyway", move |_, window, cx| {
-                    git.update(cx, |g, cx| g.commit_plugin_checked(request, window, cx))
+                    git.update(cx, |g, cx| {
+                        if g.still_in(key.as_ref(), cx) {
+                            g.commit_plugin_checked(request, window, cx);
+                        }
+                    })
                 }),
                 Choice::cancel(),
             ],
@@ -942,9 +973,13 @@ impl Git {
             found.truncate(5);
             found.push(crate::locale::message("and {count} more", "count", &(count - 5).to_string()));
         }
-        let git = cx.entity();
+        let (git, key) = (cx.entity(), self.key.clone());
         let mut choices = vec![Choice::new("Commit Anyway", move |_, _, cx| {
-            git.update(cx, |g, cx| g.commit_with(request, cx));
+            git.update(cx, |g, cx| {
+                if g.still_in(key.as_ref(), cx) {
+                    g.commit_with(request, cx);
+                }
+            });
         })];
         if let Some((path, at)) = first {
             let workspace = self.workspace.clone();
@@ -965,18 +1000,27 @@ impl Git {
 
     fn do_commit(&mut self, request: CommitRequest, cx: &mut Context<Self>) {
         let options = request.options();
-        let (message, push) = (request.message.clone(), request.push);
+        let push = request.push;
         let include = request.include.clone();
         let roots = self.root_paths();
         let merging = self.merging();
         let id = RequestId::next();
         let stop = CancellationToken::new();
         let stopped = stop.clone();
+        // The message goes to the history of its project, also when another one is open by then.
+        let (key, committed) = (self.key.clone(), request.message.clone());
+        let amend = request.amend;
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             let planned = commit_plan(&host, &w, &roots, include, options, merging).await?;
             commit_planned(&host, &w, planned, request.message, id, &stop).await
         });
-        let amend = request.amend;
+        let task = cx.spawn(async move |this, cx| {
+            let commits = task.await?;
+            if commits.stopped.is_none() {
+                this.update(cx, |this, _| this.remember_for(key.as_deref(), committed)).ok();
+            }
+            Ok(commits)
+        });
         self.exec("Committing\u{2026}", task, cx, move |this, commits, cx| {
             if !commits.made.is_empty() {
                 this.log_wanted.then(|| this.reload_log(cx));
@@ -984,7 +1028,6 @@ impl Git {
             if let Some(stopped) = commits.stopped {
                 return this.fail(this.stopped_commit_text(amend, &commits.made, &stopped), cx);
             }
-            this.remember(message);
             this.before_commit = this.changes.iter().map(|c| c.path.0.clone()).collect();
             cx.emit(GitEvent::Committed);
             if push {
@@ -1075,11 +1118,22 @@ impl Git {
     }
 
     fn remember(&mut self, message: String) {
+        let key = self.key.clone();
+        self.remember_for(key.as_deref(), message);
+    }
+
+    /// Puts `message` first in the message history of the project `key`.
+    fn remember_for(&mut self, key: Option<&Path>, message: String) {
+        let own = self.key.as_deref() == key;
+        let mut history = if own { std::mem::take(&mut self.history) } else { key_history(&self.backend, key) };
         let message = message.trim().to_owned();
-        self.history.retain(|m| *m != message);
-        self.history.insert(0, message);
-        self.history.truncate(50);
-        save_history(&self.backend, self.key.as_deref(), &self.history);
+        history.retain(|m| *m != message);
+        history.insert(0, message);
+        history.truncate(50);
+        save_history(&self.backend, key, &history);
+        if own {
+            self.history = history;
+        }
     }
 
     /// Changes the change lists; files not yet assigned are pinned to the active list first so a
