@@ -1,6 +1,7 @@
 //! Review of an agent's edits in the editor (`agents.reviewEdits`), against a scripted agent that edits files.
 
 mod common;
+#[allow(dead_code)]
 #[path = "common/agent.rs"]
 mod rig;
 
