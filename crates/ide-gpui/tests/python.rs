@@ -2554,6 +2554,55 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
     assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
 }
 
+/// A project with a settings file and no interpreter.
+fn without_interpreter(cx: &mut TestAppContext) -> Rig {
+    let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
+    let mut rig = rig_prepared(cx, &[("app.py", b"x = 1\n"), (".openidea/settings.toml", gone)], false, |_| {});
+    rig.trust();
+    rig
+}
+
+/// Clicks the button `id` once a tool window shows it, and waits for the project's settings file.
+fn opens_the_settings_file(rig: &mut Rig, id: &'static str) {
+    rig.until(id, |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds(id).is_some()
+    });
+    let at = rig.cx.debug_bounds(id).unwrap().center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    settings_file_shown(rig);
+}
+
+fn settings_file_shown(rig: &mut Rig) {
+    let ws = rig.ws.clone();
+    rig.until("the settings file", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with(".openidea/settings.toml"))
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_action_opens_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::python::PythonInterpreterSettings);
+    settings_file_shown(&mut rig);
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_of_the_console_open_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pyconsole::ShowPythonConsole);
+    opens_the_settings_file(&mut rig, "console-interpreter-settings");
+}
+
+#[gpui_kit::test]
+fn the_interpreter_settings_of_the_packages_open_the_settings_file(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    opens_the_settings_file(&mut rig, "packages-interpreter-settings");
+}
+
 /// A Python file open at `caret`, as F6 finds it.
 fn python_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], caret: &str) -> (Rig, Entity<DocView>) {
     let mut rig = rig_prepared(cx, files, false, |_| {});
@@ -2685,9 +2734,8 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     let code = "import os\n\nOrdinary = 1\n";
     let models = "class OrderBook: ...\nclass Shelf:\n    class OrderInner: ...\n";
     let files: &[(&str, &[u8])] = &[("a.py", code.as_bytes()), ("shop/models.py", models.as_bytes())];
-    let mut rig = rig_with(cx, files);
+    let (mut rig, _) = common::rig_fake_with(cx, files, common::fake_python);
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    rig.trust();
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let index = backend.host.project(&backend.window).unwrap();
     rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
@@ -2708,6 +2756,8 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.simulate_keystrokes("ctrl-space");
     rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
     assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
+    let at = labels(&state, &rig.cx).iter().position(|l| l == "OrderBook").unwrap();
+    (0..at).for_each(|_| rig.cx.simulate_keystrokes("down"));
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     let text = rig_text(&mut rig.cx, &view);

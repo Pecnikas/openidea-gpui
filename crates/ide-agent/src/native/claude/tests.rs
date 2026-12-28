@@ -650,8 +650,15 @@ async fn a_compaction_without_its_token_count_reads_the_context_usage() {
     assert!(cli.errors.lock().is_empty(), "{:?}", cli.errors.lock());
     assert_eq!(usage.last().map(|u| (u["used"].clone(), u["size"].clone())), Some((json!(4200), json!(200000))));
     // The compaction's row learns it too.
-    let row = h.updates(&session, "tool_call_update").pop().unwrap();
-    assert_eq!(row["_meta"]["openidea"]["compaction"]["postTokens"], 4200);
+    let mut row = None;
+    for _ in 0..100 {
+        row = h.updates(&session, "tool_call_update").pop();
+        if row.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert_eq!(row.unwrap()["_meta"]["openidea"]["compaction"]["postTokens"], 4200);
 }
 
 /// A reloaded session shows the compaction its transcript records, once.

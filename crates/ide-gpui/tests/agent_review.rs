@@ -302,3 +302,19 @@ fn a_narrow_bar_moves_its_answers_to_a_menu(cx: &mut TestAppContext) {
     click(a.cx(), "agent-review-menu-2");
     queued(&mut a, &[]);
 }
+
+#[gpui_kit::test]
+fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
+    use ide_gpui::theme::{self, Palette, Setting};
+    let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
+    let view = open(&mut a, "a.txt");
+    a.new_task(&format!("edit a.txt {EDITED}"));
+    edits(&mut a, &view, 2);
+    let hue = |a: &AgentRig| view.read_with(&a.rig.cx, |v, _| v.review.word_colour()).unwrap().opacity(1.);
+    let stripe = |dark| Palette::of(dark).diff_inserted_stripe.opacity(1.);
+    let base = |c: gpui_kit::Hsla| (c.h, c.s, c.l);
+    assert_eq!(base(hue(&a)), base(stripe(false)));
+    a.cx().update(|_, cx| theme::set_setting(Setting { theme: "dark".into(), ..Setting::default() }, false, cx));
+    a.cx().run_until_parked();
+    assert_eq!(base(hue(&a)), base(stripe(true)));
+}

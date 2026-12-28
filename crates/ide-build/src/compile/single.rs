@@ -542,17 +542,22 @@ fn run_probe(
     );
     args.extend([build_classpath.as_str(), output_arg.as_str(), scope_arg.as_str(), "-q"]);
     let top_dir = subdir(root, &top.dir);
-    let mut owned_args: Vec<String> = args.into_iter().map(str::to_owned).collect();
+    let mut step = maven_build_step(&top.command, &args, &top_dir);
+    step.env = top.env.clone();
     if compile_first && targets.iter().any(|target| has_reactor_test_jar(root, model, &target.module)) {
-        add_test_jar_extension(&mut owned_args)?;
+        add_test_jar_extension(&mut step)?;
     }
-    let out = process::run_bounded(&top.command, &owned_args, &top_dir, &top.env, cancel, |_, _| {}).map_err(|e| {
-        if e.kind == ide_core::error::ErrorKind::Cancelled {
-            e
-        } else {
-            IdeError::internal(format!("cannot resolve the compile classpath: {}", e.message))
-        }
-    })?;
+    if compile_first && model.maven.as_ref().is_some_and(|m| has_shaded_module(root, m, top)) {
+        add_shaded_jars(&mut step)?;
+    }
+    let out =
+        process::run_bounded(&step.program, &step.args, &step.cwd, &step.env, cancel, |_, _| {}).map_err(|e| {
+            if e.kind == ide_core::error::ErrorKind::Cancelled {
+                e
+            } else {
+                IdeError::internal(format!("cannot resolve the compile classpath: {}", e.message))
+            }
+        })?;
     if !out.success {
         // Maven reports reactor/dependency failures on stdout, not only stderr.
         let tail: Vec<&str> = out.text.lines().filter(|l| !l.trim().is_empty()).collect();

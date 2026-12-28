@@ -34,6 +34,7 @@ pub use up_to_date::{forget_menu_builds, menu_up_to_date, record_menu_build};
 use crate::process::{self, Stream};
 use crate::{BuildModel, maven};
 use ide_core::build_jobs::append_default_jobs;
+use ide_core::maven_config::MavenConfig;
 use ide_core::settings::{CMakeProfile, split_build_args};
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity};
 use parse::{ColUnit, Format, OutputParser, RawMessage};
@@ -435,7 +436,7 @@ pub(super) fn maven_steps(
     if tops.is_empty() {
         return Err(IdeError::not_found("no Maven project found"));
     }
-    let step = |p: &maven::MavenProject, extra: &[String]| {
+    let step = |p: &maven::MavenProject, extra: &[String]| -> IdeResult<BuildStep> {
         let mut s = BuildStep::new(
             &p.command,
             &["-B", "-Dstyle.color=never", maven::LOCAL_REPO_TRACKING_ARG],
@@ -450,7 +451,10 @@ pub(super) fn maven_steps(
         s.args.extend(extra.iter().cloned());
         s.args.extend(goals.iter().map(|g| (*g).to_owned()));
         s.env = p.env.clone();
-        s
+        if kind != BuildKind::Artifacts && has_shaded_module(root, m, p) {
+            add_shaded_jars(&mut s)?;
+        }
+        Ok(s)
     };
     let Some(module) = module else {
         if kind == BuildKind::Build
@@ -459,7 +463,7 @@ pub(super) fn maven_steps(
         {
             return Ok(steps);
         }
-        return Ok(tops.iter().map(|p| step(p, &[])).collect());
+        return tops.iter().map(|p| step(p, &[])).collect();
     };
     // The reactor root containing the module builds it with what it depends on (`-pl … -am`).
     let rel = rel_str(root, module);
@@ -468,9 +472,9 @@ pub(super) fn maven_steps(
     };
     let top = maven_reactor(m, &rel).ok_or_else(|| IdeError::not_found("no linked Maven project found for module"))?;
     if let Some(pl) = maven::module_selector(root, top, target) {
-        return Ok(vec![step(top, &["-pl".into(), pl, "-am".into()])]);
+        return Ok(vec![step(top, &["-pl".into(), pl, "-am".into()])?]);
     }
-    Ok(vec![step(top, &[])])
+    Ok(vec![step(top, &[])?])
 }
 
 fn gradle_steps(root: &Path, model: &BuildModel, kind: BuildKind, module: Option<&Path>) -> IdeResult<Vec<BuildStep>> {
@@ -1673,8 +1677,61 @@ fn has_reactor_test_jar(root: &Path, model: &BuildModel, module: &Path) -> bool 
 
 const LAUNCH_TEST_JARS: &str = "-Dopenidea.launch.testJars=true";
 
+/// Whether a module that the reactor `top` depends on looks like one whose classes exist only in
+/// the jar the shade plugin makes: it has no sources. The extension knows for sure (#13612).
+fn has_shaded_module(root: &Path, m: &maven::MavenModel, top: &maven::MavenProject) -> bool {
+    let shaded = |p: &maven::MavenProject| {
+        p.packaging == "jar"
+            && p.plugins.iter().any(|plugin| plugin.artifact_id == "maven-shade-plugin")
+            && !subdir(root, &p.dir).join("src/main/java").exists()
+    };
+    if !m.projects.iter().any(shaded) {
+        return false;
+    }
+    let reactor = reactor_projects(m, top);
+    let mut dependencies = reactor.iter().flat_map(|p| &p.dependencies);
+    dependencies.any(|dep| reactor_dependency(&reactor, dep).is_some_and(shaded))
+}
+
+/// Before the goals: callers replace the last argument.
+fn add_shaded_jars(step: &mut BuildStep) -> IdeResult<()> {
+    // This option replaces the project's own.
+    if !step.args.iter().any(|arg| arg.starts_with(EXTENSIONS)) {
+        step.args.extend(own_extensions(step).map(|paths| format!("{EXTENSIONS}{paths}")));
+    }
+    add_extension(step)?;
+    step.args.insert(0, "-Dopenidea.build.shadedJars=true".into());
+    Ok(())
+}
+
+const EXTENSIONS: &str = "-Dmaven.ext.class.path=";
+
+/// The extensions the project or its environment gives Maven with `-Dmaven.ext.class.path`, from the
+/// place Maven takes it from: `MAVEN_ARGS`, `.mvn/maven.config`, then the options of its JVM.
+fn own_extensions(step: &BuildStep) -> Option<String> {
+    let named =
+        |text: &str| text.split_whitespace().rev().find_map(|word| word.strip_prefix(EXTENSIONS)).map(str::to_owned);
+    let config = MavenConfig::file(&step.cwd);
+    let [opts, args] = fingerprint::option_vars(step).map(|v| v.unwrap_or_default().to_string_lossy().into_owned());
+    let jvm = || {
+        let text = std::fs::read_to_string(config.with_file_name("jvm.config")).unwrap_or_default();
+        let base = config.parent()?.parent()?.to_string_lossy();
+        Some(named(&text)?.replace("${MAVEN_PROJECTBASEDIR}", &base))
+    };
+    named(&args)
+        .or_else(|| MavenConfig::read(&config).properties.remove("maven.ext.class.path"))
+        .or_else(|| named(&opts))
+        .or_else(jvm)
+}
+
 /// The same extension as the IDE's Java build, here only to extend the producers' lifecycle.
-fn add_test_jar_extension(args: &mut Vec<String>) -> IdeResult<()> {
+fn add_test_jar_extension(step: &mut BuildStep) -> IdeResult<()> {
+    add_extension(step)?;
+    step.args.push(LAUNCH_TEST_JARS.into());
+    Ok(())
+}
+
+fn add_extension(step: &mut BuildStep) -> IdeResult<()> {
     use std::io::Write;
 
     const JAR: &[u8] = include_bytes!("../../../../java/java-build/openidea-java-build.jar");
@@ -1686,17 +1743,17 @@ fn add_test_jar_extension(args: &mut Vec<String>) -> IdeResult<()> {
         ide_core::replace::persist(file, &jar)?;
     }
     let mut extensions = vec![jar];
-    args.retain(|arg| {
-        if let Some(paths) = arg.strip_prefix("-Dmaven.ext.class.path=") {
-            extensions.extend(std::env::split_paths(paths));
-            false
-        } else {
-            true
+    step.args.retain(|arg| {
+        let Some(paths) = arg.strip_prefix(EXTENSIONS) else { return true };
+        for path in std::env::split_paths(paths) {
+            if !extensions.contains(&path) {
+                extensions.push(path);
+            }
         }
+        false
     });
     let paths = std::env::join_paths(extensions).map_err(|e| IdeError::invalid(e.to_string()))?;
-    args.push(format!("-Dmaven.ext.class.path={}", paths.to_string_lossy()));
-    args.push(LAUNCH_TEST_JARS.into());
+    step.args.insert(0, format!("{EXTENSIONS}{}", paths.to_string_lossy()));
     Ok(())
 }
 
@@ -1729,7 +1786,7 @@ fn launch_plan(
                 *goal = if test { "process-test-classes" } else { "process-classes" }.into();
             }
             if !test && has_reactor_test_jar(root, model, module) {
-                add_test_jar_extension(&mut step.args)?;
+                add_test_jar_extension(step)?;
             }
         }
     }
