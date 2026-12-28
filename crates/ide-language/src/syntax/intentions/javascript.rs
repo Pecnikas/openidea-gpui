@@ -9,6 +9,8 @@ use std::collections::HashSet;
 use std::ops::Range;
 use tree_sitter::Node;
 
+mod rewrites;
+
 type Edit = (Range<usize>, String);
 
 /// Goes through the script of the file, or each `<script>` of a page or a Vue or Svelte component: its root node, its
@@ -83,6 +85,7 @@ fn intentions(root: Node, text: &str, caret: usize, unit: &str) -> Vec<Intention
     }
     add(replace("switch", "if"), s.switch_to_if(caret));
     add(replace("if", "switch"), s.if_to_switch(caret));
+    rewrites::find(&s, caret).into_iter().for_each(|(title, change)| add(title, change));
     out
 }
 
