@@ -22,7 +22,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
 - Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
 - Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name.
-- Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Maven: Show Effective POM and checks for newer versions.
+- Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
 
