@@ -1069,11 +1069,11 @@ fn common_prefix(a: &str, b: &str) -> String {
     a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x).collect()
 }
 
-fn indentation(line: &str) -> &str {
+pub(crate) fn indentation(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
+pub(crate) fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.len() > 1 && lines[lines.len() - 1].trim().is_empty() {
         lines.pop();

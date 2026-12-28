@@ -170,6 +170,11 @@ fn expressions(text: &str) -> Vec<Expression> {
     out
 }
 
+/// Where the finished `{…}` of a component are.
+pub fn ranges(text: &str) -> Vec<std::ops::Range<usize>> {
+    expressions(text).iter().filter(|e| e.closed).map(|e| e.from..e.to).collect()
+}
+
 /// The finished block tags of the component `text`.
 pub fn tags(text: &str) -> Vec<Tag> {
     let tag = |e: &Expression| {

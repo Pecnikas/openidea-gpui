@@ -3,10 +3,11 @@
 use super::{Files, Host, IdeError, IdeResult, Json, Storage};
 use ide_core::error::ErrorKind;
 
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 4] = [
     ("openidea.liveTemplates.v1", "live-templates.json"),
     ("openidea.liveTemplates.options.v1", "live-template-options.json"),
     ("openidea.postfix.v1", "postfix-templates.json"),
+    ("openidea.emmet.settings", "emmet.json"),
 ];
 
 fn known(key: &str) -> bool {

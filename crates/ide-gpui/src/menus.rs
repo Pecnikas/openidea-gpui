@@ -196,6 +196,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             CycleCase,
             crate::actions::CompleteStatement,
             crate::actions::Unwrap,
+            crate::actions::UpdateTag,
             crate::actions::NextEditPoint,
             crate::actions::PreviousEditPoint,
             crate::actions::FillParagraph,

@@ -67,6 +67,7 @@ const IDEA: &[(&str, &str)] = &[
     ("EditorUnSelectWord", "code.shrinkSelection"),
     ("EditorUp", "input::MoveUp"),
     ("EmmetNextEditPoint", "emmet.nextEditPoint"),
+    ("EmmetUpdateTag", "emmet.updateTag"),
     ("EmmetPreviousEditPoint", "emmet.previousEditPoint"),
     ("EscapeEntities", "code.escapeEntities"),
     ("EvaluateExpression", "debug.evaluate"),

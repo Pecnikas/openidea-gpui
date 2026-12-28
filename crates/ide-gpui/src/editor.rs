@@ -3366,7 +3366,19 @@ impl DocView {
         let user = t::User::load(&self.backend.dirs.config);
         let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
-        let entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
+        if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
+            entries.push(t::Entry {
+                id: crate::emmet::wrap::ENTRY.into(),
+                label: "Emmet".into(),
+                description: crate::locale::text("Surround with an Emmet abbreviation").to_string(),
+                body: String::new(),
+                variables: Vec::new(),
+                mnemonic: None,
+                template: true,
+            });
+        }
         if entries.is_empty() {
             return;
         }
@@ -3381,6 +3393,91 @@ impl DocView {
             rev: None,
         });
         cx.notify();
+    }
+
+    /// Asks for the abbreviation that goes around the text of `pop`; one with no place for it is asked for again.
+    fn ask_emmet_wrap(
+        &mut self,
+        pop: crate::tplui::Surround,
+        typed: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::prompt::{Choice, Prompt};
+        let ask = crate::locale::text("Abbreviation, e.g.");
+        let mut body = format!("{ask} ul>li*");
+        if !typed.is_empty() {
+            let refused = crate::locale::text("This abbreviation has no place for the selected text.");
+            body = format!("{refused}\n{body}");
+        }
+        let (view, rev) = (cx.weak_entity(), self.decor.rev);
+        let ok = Choice::new("OK", move |abbreviation, window, cx| {
+            let done = |this: &mut Self, cx: &mut Context<Self>| {
+                let abbreviation = abbreviation.unwrap_or_default();
+                if abbreviation.trim().is_empty() || this.read_only || this.decor.rev != rev {
+                    return;
+                }
+                let text = this.state.read(cx).text().to_string();
+                let whole = this.state.read(cx).selected_range().is_empty();
+                let syntax = crate::emmet::wrap::syntax(&this.language, &text, pop.range.clone(), whole);
+                let selection = crate::templates::dedent_selection(&pop.selection, &pop.indent).join("\n");
+                let wrapped = syntax.and_then(|s| crate::emmet::wrap::wrap(&abbreviation, &selection, s));
+                let Some(wrapped) = wrapped else { return this.ask_emmet_wrap(pop, abbreviation, window, cx) };
+                let snippet = crate::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
+                this.replace_with_snippet(pop.range, crate::snippet::parse(&snippet), window, cx);
+            };
+            view.update(cx, done).ok();
+        });
+        let prompt = Prompt {
+            title: "Surround with Emmet".into(),
+            body,
+            input: Some(typed),
+            choices: vec![Choice::cancel(), ok.primary()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Update Tag with Emmet: asks for an abbreviation and applies it to the element around the caret.
+    pub(crate) fn update_tag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::prompt::{Choice, Prompt};
+        if self.read_only || !crate::emmet::Options::load(&self.backend.dirs.config).enabled {
+            return;
+        }
+        let find = |this: &Self, cx: &App| {
+            let state = this.state.read(cx);
+            let text = state.text().to_string();
+            let tag = crate::emmet::tag::enclosing(&text, state.cursor(), &this.language);
+            tag.map(|t| (text, t))
+        };
+        let Some((text, tag)) = find(self, cx) else {
+            return self.say(Level::Info, "No tag at the caret".into(), cx);
+        };
+        let ask = crate::locale::text("Abbreviation for <{0}>, e.g.").replace("{0}", &text[tag.name]);
+        let view = cx.weak_entity();
+        let ok = Choice::new("OK", move |abbreviation, window, cx| {
+            let done = |this: &mut Self, cx: &mut Context<Self>| {
+                let abbreviation = abbreviation.unwrap_or_default();
+                let Some((text, tag)) = find(this, cx).filter(|_| !abbreviation.trim().is_empty()) else { return };
+                let Some(edits) = crate::emmet::tag::update(&text, &this.language, &tag, &abbreviation) else {
+                    let refused = crate::locale::text("'{0}' does not describe a single element.");
+                    return this.say(Level::Warning, refused.replace("{0}", abbreviation.trim()), cx);
+                };
+                let caret = this.state.read(cx).cursor();
+                let mut at = caret;
+                for (range, new) in edits.iter().filter(|(r, _)| r.start < caret) {
+                    at = if range.end <= caret { at + new.len() - range.len() } else { at + range.start - caret };
+                }
+                this.state.update(cx, |s, cx| s.edit_atomic(&edits, &[(at..at, false)], window, cx));
+            };
+            view.update(cx, done).ok();
+        });
+        let prompt = Prompt {
+            title: "Update Tag with Emmet".into(),
+            body: format!("{ask} section.card#main[data-x=1]"),
+            input: Some(String::new()),
+            choices: vec![Choice::cancel(), ok.primary()],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     pub(crate) fn surround_pick(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -3400,6 +3497,9 @@ impl DocView {
         let text = state.text().clone();
         if text.slice(pop.range.clone()) != pop.selection {
             return;
+        }
+        if entry.id == crate::emmet::wrap::ENTRY {
+            return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
         let before = lsp::text_before(&text, pop.range.start);
@@ -3557,14 +3657,49 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         use crate::templates as t;
+        self.replace_with_snippet(t::spans(row, caret), t::snippet_of(row), window, cx);
+    }
+
+    /// The Emmet abbreviation before the caret becomes markup or CSS when `key` is the one that expands it.
+    fn expand_emmet(&mut self, key: crate::emmet::Key, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        use crate::templates as t;
+        if self.read_only || self.provider.is_none() || self.snippet.is_some() || !crate::emmet::applies(&self.language)
+        {
+            return false;
+        }
+        let state = self.state.read(cx);
+        let range = state.selected_range();
+        if !range.is_empty() || state.completion_menu_state().open || crate::actions::selections(state).len() > 1 {
+            return false;
+        }
+        let options = crate::emmet::Options::load(&self.backend.dirs.config);
+        if options.expand_key != key {
+            return false;
+        }
+        let text = state.text().to_string();
+        let found = crate::emmet::expand(&self.language, &text, range.start, &options);
+        let Some((at, snippet)) = found else { return false };
+        let line = &text[text[..at.start].rfind('\n').map_or(0, |i| i + 1)..];
+        let indent = t::indentation(line);
+        let snippet = crate::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
+        self.replace_with_snippet(at, snippet, window, cx);
+        true
+    }
+
+    /// One edit; the caret then walks the tab stops of `snippet`.
+    fn replace_with_snippet(
+        &mut self,
+        at: std::ops::Range<usize>,
+        snippet: crate::snippet::Snippet,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(provider) = self.provider.clone() else { return };
-        let text = self.state.read(cx).text().clone();
-        let at = t::spans(row, caret);
-        let snippet = t::snippet_of(row);
         provider.extras.expect(at.start, snippet.clone());
         self.state.update(cx, |s, cx| {
-            let units = |b: usize| text.offset_to_offset_utf16(b);
-            s.replace_text_in_range_silent(Some(units(at.start)..units(at.end)), &snippet.text, window, cx);
+            let units = |b: usize| s.text().offset_to_offset_utf16(b);
+            let range = units(at.start)..units(at.end);
+            s.replace_text_in_range_silent(Some(range), &snippet.text, window, cx);
         });
     }
 
@@ -4646,7 +4781,8 @@ impl Render for DocView {
                         cx.stop_propagation();
                     }
                 } else if !this.state.read(cx).code_action_menu_state().open
-                    && (crate::smartkeys::enter(this, w, cx)
+                    && (this.expand_emmet(crate::emmet::Key::Enter, w, cx)
+                        || crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
                         || crate::goblocks::enter(this, w, cx)
                         || crate::blocktags::enter_key(this, w, cx))
@@ -4702,6 +4838,7 @@ impl Render for DocView {
                     this.rename_key(true, w, cx);
                 } else if this.snippet_step(true, cx)
                     || this.expand_template(w, cx)
+                    || this.expand_emmet(crate::emmet::Key::Tab, w, cx)
                     || crate::smartkeys::table_tab(this, true, cx)
                 {
                     cx.stop_propagation();

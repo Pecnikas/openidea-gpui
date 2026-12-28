@@ -69,6 +69,7 @@ pub mod editor;
 pub mod editorconfig;
 pub mod editpoints;
 pub mod editpreview;
+pub mod emmet;
 pub mod endpoints;
 pub mod entities;
 pub mod envdialog;

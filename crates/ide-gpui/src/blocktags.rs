@@ -9,6 +9,8 @@ use gpui_kit::{Context, Window};
 mod svelte;
 mod twig;
 
+pub(crate) use svelte::ranges as svelte_expressions;
+
 pub fn applies(language: &str) -> bool {
     matches!(language, "svelte" | "twig")
 }

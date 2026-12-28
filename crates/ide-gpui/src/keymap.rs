@@ -871,6 +871,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::actions::MoveElementRight>("Code", "code.moveElementRight", "Move Element Right"),
         a::<crate::actions::FillParagraph>("Edit", "code.fillParagraph", "Fill Paragraph"),
         a::<crate::actions::NextEditPoint>("Navigate", "emmet.nextEditPoint", "Next Emmet Edit Point"),
+        a::<crate::actions::UpdateTag>("Edit", "emmet.updateTag", "Update Tag with Emmet\u{2026}"),
         a::<crate::actions::PreviousEditPoint>("Navigate", "emmet.previousEditPoint", "Previous Emmet Edit Point"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
         a::<crate::actions::CompleteStatement>("Code", "code.completeStatement", "Complete Current Statement"),

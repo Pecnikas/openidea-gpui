@@ -337,3 +337,120 @@ fn surrounding_ruby_code_takes_the_text_of_its_heredoc_along(cx: &mut TestAppCon
     assert_eq!(text(&rig, &state).0, "if \n  a\n  x = <<~X\n    text\n  X\nend\n");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
+
+const HTML: &[u8] = b"<body>\n    \n</body>\n";
+
+fn open_html(cx: &mut TestAppContext, options: Option<&'static str>) -> (Rig, Entity<EditorState>) {
+    let (mut rig, _) = rig_fake_with(cx, &[("a.html", HTML)], move |project| {
+        let config = project.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        if let Some(options) = options {
+            std::fs::write(config.join("emmet.json"), options).unwrap();
+        }
+    });
+    let file = rig.project().join("a.html");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(11..11, cx);
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    (rig, state)
+}
+
+/// Types an abbreviation at once and closes a completion list, which would take the key.
+fn type_abbreviation(rig: &mut Rig, state: &Entity<EditorState>, abbreviation: &str) {
+    state.update_in(&mut rig.cx, |s, window, cx| s.insert(abbreviation.to_owned(), window, cx));
+    rig.cx.run_until_parked();
+    if state.read_with(&rig.cx, |s, _| s.completion_menu_state().open) {
+        rig.cx.simulate_keystrokes("escape");
+    }
+}
+
+#[gpui_kit::test]
+fn tab_expands_an_emmet_abbreviation_and_walks_its_stops(cx: &mut TestAppContext) {
+    let (mut rig, state) = open_html(cx, None);
+    type_abbreviation(&mut rig, &state, "ul>li.a*2");
+    rig.cx.simulate_keystrokes("tab");
+    let list = |first: &str| {
+        let row = |t: &str| format!("      <li class=\"a\">{t}</li>\n");
+        format!("<body>\n    <ul>\n{}{}    </ul>\n</body>\n", row(first), row(""))
+    };
+    assert_eq!(text(&rig, &state).0, list(""));
+    type_abbreviation(&mut rig, &state, "one");
+    rig.cx.simulate_keystrokes("tab");
+    let (now, caret) = text(&rig, &state);
+    assert_eq!(now, list("one"));
+    assert_eq!(caret.start, now.rfind("</li>").unwrap(), "Tab goes to the second item");
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn the_emmet_settings_choose_the_key_and_turn_it_off(cx: &mut TestAppContext) {
+    let (mut rig, state) = open_html(cx, Some(r#"{"expandKey":"Enter"}"#));
+    type_abbreviation(&mut rig, &state, "b");
+    rig.cx.simulate_keystrokes("tab");
+    assert!(!text(&rig, &state).0.contains("<b>"), "{:?}", text(&rig, &state));
+    state.update_in(&mut rig.cx, |s, window, cx| s.set_value("<body>\n    b\n</body>\n", window, cx));
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(12..12, cx));
+    rig.cx.simulate_keystrokes("enter");
+    assert_eq!(text(&rig, &state).0, "<body>\n    <b></b>\n</body>\n");
+    let config = rig.project().parent().unwrap().join("config/emmet.json");
+    std::fs::write(config, r#"{"enabled":false}"#).unwrap();
+    state.update_in(&mut rig.cx, |s, window, cx| s.set_value("i", window, cx));
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(1..1, cx));
+    rig.cx.simulate_keystrokes("tab");
+    assert!(!text(&rig, &state).0.contains('<'), "{:?}", text(&rig, &state));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+fn answer(rig: &mut Rig, abbreviation: &str) {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let abbreviation = abbreviation.to_owned();
+    rig.cx.update(|window, cx| {
+        let input = overlay.read(cx).input().cloned().expect("the prompt");
+        input.update(cx, |s, cx| s.set_value(abbreviation, window, cx));
+        overlay.update(cx, |o, cx| o.choose("OK", window, cx));
+    });
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn update_tag_with_emmet_changes_both_tags_in_one_step(cx: &mut TestAppContext) {
+    let (mut rig, state) = open_html(cx, None);
+    rig.cx.dispatch_action(ide_gpui::actions::UpdateTag);
+    rig.cx.run_until_parked();
+    answer(&mut rig, "main.page#top");
+    assert_eq!(text(&rig, &state).0, "<main class=\"page\" id=\"top\">\n    \n</main>\n");
+    rig.cx.simulate_keystrokes(common::UNDO);
+    assert_eq!(text(&rig, &state).0.as_bytes(), HTML);
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn surround_with_emmet_asks_until_the_text_has_a_place(cx: &mut TestAppContext) {
+    let (mut rig, state) = open_html(cx, None);
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.insert("one\n    two", window, cx);
+        s.set_selected_range(11..22, cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::templates::SurroundWithLiveTemplate);
+    rig.cx.run_until_parked();
+    // Emmet is the last row.
+    let row = |i: usize| Box::leak(format!("surround-menu-{i}").into_boxed_str());
+    let at = (0..60).map_while(|i| rig.cx.debug_bounds(row(i))).last().expect("the popup");
+    rig.cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
+    rig.cx.run_until_parked();
+    answer(&mut rig, "br");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    assert!(overlay.read_with(&rig.cx, |o, _| o.body().is_some_and(|b| b.contains("no place"))));
+    answer(&mut rig, "ul>li*");
+    let expected = "<body>\n    <ul>\n      <li>one</li>\n      <li>two</li>\n    </ul>\n</body>\n";
+    assert_eq!(text(&rig, &state).0, expected);
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
