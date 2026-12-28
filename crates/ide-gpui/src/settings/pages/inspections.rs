@@ -503,10 +503,10 @@ impl InspectionsView {
         let asked = cx.prompt_for_new_path(&dir, Some(&format!("{name}.json")));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let written = cx.background_spawn(async move { std::fs::write(path, text) }).await;
+            let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             this.update(cx, |this, cx| {
                 this.error =
-                    written.err().map(|e| message("Cannot export the inspection profile: {e}", "e", &e.to_string()));
+                    written.err().map(|e| message("Cannot export the inspection profile: {e}", "e", &e.message));
                 cx.notify();
             })
             .ok();

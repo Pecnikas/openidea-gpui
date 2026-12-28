@@ -5409,7 +5409,7 @@ impl Workspace {
             let page = target.clone();
             let written = cx.background_spawn(async move {
                 let made = crate::mdexport::export(&text, &file, &page, &look);
-                std::fs::write(&page, made.html).map(|()| made.missing)
+                ide_vfs::replace_file_bytes(&page, made.html.as_bytes()).map(|()| made.missing)
             });
             let written = written.await;
             this.update(cx, |this, cx| {
@@ -5426,7 +5426,7 @@ impl Workspace {
                         this.notify(level, text, cx);
                     }
                     Err(e) => {
-                        let text = crate::locale::message("Cannot export to HTML: {e}", "e", &e.to_string());
+                        let text = crate::locale::message("Cannot export to HTML: {e}", "e", &e.message);
                         this.notify(Level::Error, text, cx);
                     }
                 }

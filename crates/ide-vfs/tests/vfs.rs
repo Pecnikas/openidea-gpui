@@ -839,3 +839,41 @@ fn windows_junctions_list_like_folders() {
     assert_eq!((dangling.kind, dangling.target_kind), (EntryKind::Symlink, None));
     assert_ne!(dangling.size, 0, "a dangling junction must not look like a folder");
 }
+
+#[test]
+fn replacing_a_file_keeps_its_name_mode_and_neighbours() {
+    let (_tmp, root) = root();
+    // Longer than a name with a temporary file's suffix may be.
+    let file = root.join("out").join(format!("{}.txt", "n".repeat(240)));
+    replace_file_bytes(&file, b"\x89PNG\xff").unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"\x89PNG\xff");
+    set_writable(&file, false).unwrap();
+    replace_file_bytes(&file, b"new").unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+    assert!(fs::metadata(&file).unwrap().permissions().readonly());
+    assert_eq!(fs::read_dir(root.join("out")).unwrap().count(), 1);
+    assert!(replace_file_bytes(&root.join("out"), b"x").is_err(), "a folder is refused");
+    assert_eq!(fs::read(&file).unwrap(), b"new");
+}
+
+#[cfg(unix)]
+#[test]
+fn replacing_a_link_leaves_what_it_points_to() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (_tmp, root) = root();
+    let at = |name: &str| root.join(name);
+    fs::write(at("own"), "old").unwrap();
+    fs::set_permissions(at("own"), fs::Permissions::from_mode(0o640)).unwrap();
+    replace_file_bytes(&at("own"), b"new").unwrap();
+    assert_eq!(fs::metadata(at("own")).unwrap().permissions().mode() & 0o777, 0o640);
+
+    fs::write(at("target"), "old").unwrap();
+    for (link, target) in [("link", "target"), ("dangling", "gone")] {
+        symlink(at(target), at(link)).unwrap();
+        replace_file_bytes(&at(link), b"new").unwrap();
+        assert!(!at(link).is_symlink());
+        assert_eq!(fs::read(at(link)).unwrap(), b"new");
+    }
+    assert_eq!(fs::read(at("target")).unwrap(), b"old");
+    assert!(!at("gone").exists());
+}

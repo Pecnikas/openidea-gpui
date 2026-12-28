@@ -253,9 +253,10 @@ impl ExportHtmlDialog {
         self.writing = true;
         cx.notify();
         let file = target.clone();
-        let task = cx.background_spawn(async move {
-            std::fs::create_dir_all(file.parent().unwrap_or(&file)).and_then(|()| std::fs::write(&file, body))
-        });
+        let task =
+            cx.background_spawn(
+                async move { ide_vfs::replace_file_bytes(&file, body.as_bytes()).map_err(|e| e.message) },
+            );
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {

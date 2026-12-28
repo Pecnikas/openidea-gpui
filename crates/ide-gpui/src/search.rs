@@ -1227,9 +1227,9 @@ impl SearchPanel {
         let asked = cx.prompt_for_new_path(&dir.unwrap_or_else(|_| std::env::temp_dir()), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let written = cx.background_spawn(async move { std::fs::write(path, text) }).await;
+            let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             if let Err(e) = written {
-                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.to_string());
+                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.message);
                 this.update(cx, |this, cx| this.overlay.update(cx, |o, cx| o.notify(Level::Error, text, cx))).ok();
             }
         })

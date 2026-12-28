@@ -150,9 +150,9 @@ fn export(csv: String, name: String, backend: &Backend, window: &mut Window, cx:
     window
         .spawn(cx, async move |_| {
             if let Ok(Ok(Some(path))) = asked.await {
-                match std::fs::write(&path, csv) {
+                match ide_vfs::replace_file_bytes(&path, csv.as_bytes()) {
                     Ok(()) => crate::session::ui_store(&data, EXPORT_KEY, &path.parent()),
-                    Err(e) => tracing::warn!("export to {}: {e}", path.display()),
+                    Err(e) => tracing::warn!("export to {}: {}", path.display(), e.message),
                 }
             }
         })
