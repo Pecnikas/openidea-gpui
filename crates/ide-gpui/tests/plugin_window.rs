@@ -1323,10 +1323,22 @@ fn a_replaced_executable_is_reviewed_before_it_runs_again(cx: &mut TestAppContex
     rig.until("the review", |cx| body(cx).is_some_and(|b| b.contains("changed since you approved it")));
     let shown = body(&rig.cx).unwrap();
     assert!(shown.contains("Previous file") && shown.contains("New file"), "{shown}");
-    // Enter does not allow it, Escape denies it.
+    // Enter does not allow it, and Tab goes to Deny first.
     rig.cx.simulate_keystrokes("enter");
     rig.settle(std::time::Duration::from_millis(200));
     assert!(plugins.program_for(id, "checkstyle").is_err());
+    rig.cx.simulate_keystrokes("tab enter");
+    rig.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("enter").unwrap() });
+    rig.until("no question", |cx| body(cx).is_none());
+    let said = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect::<Vec<_>>())
+    };
+    rig.until("why it did not run", |cx| said(cx).iter().any(|t| t.contains("changed since it was approved")));
+    assert!(!said(&rig.cx).iter().any(|t| t.contains("granted")), "{:?}", said(&rig.cx));
+    // Escape denies the next version.
+    replace("another second version");
+    check(&mut rig);
+    rig.until("the next review", |cx| body(cx).is_some());
     rig.cx.simulate_keystrokes("escape");
     rig.until("no question", |cx| body(cx).is_none());
     rig.settle(std::time::Duration::from_millis(200));

@@ -1686,7 +1686,7 @@ fn question(
         alert
             .title(title.clone())
             .description(body.clone())
-            .footer(DialogFooter::new().child(allow).child(deny))
+            .footer(DialogFooter::new().child(deny).child(allow))
             // Enter and Escape both leave it unapproved.
             .on_ok(|_, _, _| true)
             .on_close(move |_, _, _| drop(closed.take()))
