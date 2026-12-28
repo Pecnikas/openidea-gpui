@@ -332,7 +332,7 @@ struct RawDep {
     classifier: Option<String>,
     scope: Option<String>,
     system_path: Option<String>,
-    optional: bool,
+    optional: Option<String>,
 }
 
 impl RawDep {
@@ -468,7 +468,7 @@ fn read_dep(e: &Element) -> Option<RawDep> {
         classifier: e.text_of("classifier"),
         scope: e.text_of("scope"),
         system_path: e.text_of("systemPath"),
-        optional: e.text_of("optional").is_some_and(|o| o == "true"),
+        optional: e.text_of("optional"),
     })
 }
 
@@ -2092,7 +2092,7 @@ pub(crate) fn load_from_poms(
                 kind: d.kind.as_deref().map(i).unwrap_or_else(|| "jar".into()),
                 classifier: d.classifier.as_deref().map(i),
                 scope: scope(d),
-                optional: d.optional,
+                optional: d.optional.as_deref().is_some_and(|v| i(v).eq_ignore_ascii_case("true")),
                 ..MavenDependency::default()
             })
             .collect();
@@ -2426,7 +2426,7 @@ pub fn parse_effective_pom_in(
                     kind: d.kind.clone().unwrap_or_else(|| "jar".into()),
                     classifier: d.classifier.clone(),
                     scope: d.scope.clone().unwrap_or_else(|| "compile".into()),
-                    optional: d.optional,
+                    optional: d.optional.as_deref().is_some_and(|v| v.eq_ignore_ascii_case("true")),
                     ..MavenDependency::default()
                 })
                 .collect();
@@ -4905,6 +4905,28 @@ mod tests {
         assert_eq!(encodings(&root.join("bare")), [(String::new(), None)]);
     }
 
+    #[test]
+    fn interpolates_optional_before_reading_the_dependency_flag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let pom = r#"<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>app</artifactId><version>1</version>
+              <properties><opt.in>true</opt.in><opt.out>false</opt.out></properties>
+              <dependencies>
+                <dependency><groupId>g</groupId><artifactId>a</artifactId><version>1</version><optional>${opt.in}</optional></dependency>
+                <dependency><groupId>g</groupId><artifactId>b</artifactId><version>1</version><optional>${opt.out}</optional></dependency>
+                <dependency><groupId>g</groupId><artifactId>c</artifactId><version>1</version><optional>TRUE</optional></dependency>
+                <dependency><groupId>g</groupId><artifactId>d</artifactId><version>1</version></dependency>
+              </dependencies>
+            </project>"#;
+        write(tmp.path(), "pom.xml", pom);
+        let model = load_with_repo(tmp.path(), None);
+        let flags = |deps: &[MavenDependency]| deps.iter().map(|d| d.optional).collect::<Vec<_>>();
+        assert_eq!(flags(&model.projects[0].dependencies), [true, false, true, false]);
+
+        let effective = pom.replace("${opt.in}", "true").replace("${opt.out}", "false");
+        assert_eq!(flags(&parse_effective_pom(&effective)[0].2), [true, false, true, false]);
+    }
+
+    #[test]
     fn interpolates_dependency_keys_before_looking_up_managed_versions_and_scopes() {
         let tmp = tempfile::tempdir().unwrap();
         write(
