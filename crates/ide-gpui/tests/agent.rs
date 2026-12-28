@@ -3678,3 +3678,24 @@ fn the_selection_goes_to_the_message_as_a_reference(cx: &mut TestAppContext) {
     a.cx().update(|window, cx| ws.update(cx, |w, cx| w.send_to_agent(Some(vec![project.join("b.txt")]), window, cx)));
     assert_eq!(a.composer_text(), "look at @src/a.txt:1-2 @b.txt ");
 }
+
+/// A subagent's row names what it was asked to do, its type, its model and how full it is.
+#[gpui_kit::test]
+fn a_running_subagent_shows_its_task_model_and_context(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    a.turn("helper");
+    let found = |a: &AgentRig| a.entries().iter().position(|e| matches!(e, AgentEntry::Subagent { .. }));
+    a.wait("the subagent", |p| {
+        let entries = p.selected.as_ref().and_then(|t| p.entries.get(t));
+        entries.is_some_and(|e| e.iter().any(|e| matches!(e, AgentEntry::Subagent { .. })))
+    });
+    let index = found(&a).unwrap();
+    rig::refresh(a.cx());
+    for part in ["name", "facts"] {
+        assert!(rig::shown(a.cx(), &format!("agent-subagent-{part}-{index}")), "{part}");
+    }
+    let text = ide_gpui::agent::status::subagent_text(&a.entries()[index], 0.);
+    assert_eq!((text.name.as_str(), text.kind.as_deref()), ("Find the callers", Some("Explore")));
+    assert_eq!(text.facts[0].0, "Haiku 5.5");
+    assert_eq!(text.facts.last().unwrap(), &("150k/200k (75%)".to_owned(), 75));
+}

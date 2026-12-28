@@ -359,6 +359,8 @@ impl Timeline {
                     reply: None,
                     tools: 0,
                     activity: None,
+                    model: None,
+                    context: None,
                     started_ms: now,
                     ended_ms: None,
                     cancellable: false,
@@ -381,7 +383,7 @@ impl Timeline {
                 i
             }
         };
-        let AgentEntry::Subagent { title, description, status, error, ended_ms, cancellable, .. } =
+        let AgentEntry::Subagent { title, description, status, error, ended_ms, cancellable, model, context, .. } =
             &mut self.entries[index]
         else {
             return (index, false, false);
@@ -406,6 +408,23 @@ impl Timeline {
         }
         if let Some(v) = update.get("capabilities") {
             *cancellable = v.get("cancel").is_some_and(Value::is_object);
+        }
+        if let Some(v) = update.get("model") {
+            *model = v.as_str().map(str::to_owned);
+        }
+        if let Some(v) = update.get("context") {
+            *context = if v.is_null() {
+                None
+            } else {
+                match serde_json::from_value(v.clone()) {
+                    Ok(parsed) => Some(parsed),
+                    // Keep the last known context when the agent sends a malformed one.
+                    Err(error) => {
+                        tracing::warn!("subagent {id}: ignoring malformed context {v}: {error}");
+                        *context
+                    }
+                }
+            };
         }
         let mut stopped = false;
         let mut resumed = false;
@@ -650,6 +669,41 @@ fn tail(mut text: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::AgentSubagentContext;
+    use serde_json::json;
+
+    #[test]
+    fn subagent_updates_patch_model_and_context_and_keep_the_last_on_malformed_input() {
+        let mut t = Timeline::default();
+        let card = |t: &Timeline| match &t.entries[0] {
+            AgentEntry::Subagent { model, context, .. } => (model.clone(), *context),
+            _ => panic!(),
+        };
+        t.subagent(
+            "child",
+            &json!({"sessionUpdate": "subagent_update", "sessionId": "child",
+                "model": "claude-sonnet-5-5", "context": {"used": 100, "size": 200_000}}),
+            1.0,
+        );
+        assert_eq!(
+            card(&t),
+            (Some("claude-sonnet-5-5".into()), Some(AgentSubagentContext { used: 100, size: Some(200_000) }))
+        );
+        t.subagent(
+            "child",
+            &json!({"sessionUpdate": "subagent_update", "sessionId": "child", "context": {"used": 150}}),
+            1.0,
+        );
+        assert_eq!(card(&t).1, Some(AgentSubagentContext { used: 150, size: None }));
+        t.subagent(
+            "child",
+            &json!({"sessionUpdate": "subagent_update", "sessionId": "child", "context": {"used": "broken"}}),
+            1.0,
+        );
+        assert_eq!(card(&t).1, Some(AgentSubagentContext { used: 150, size: None }));
+        t.subagent("child", &json!({"sessionUpdate": "subagent_update", "sessionId": "child", "context": null}), 1.0);
+        assert_eq!(card(&t).1, None);
+    }
 
     #[test]
     fn drops_the_url_slash_before_a_drive_letter() {

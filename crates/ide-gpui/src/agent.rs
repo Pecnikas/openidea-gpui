@@ -2063,7 +2063,7 @@ impl AgentPanel {
             AgentEntry::Plan { items, explanation } => {
                 base.child(self.plan_row(index, items, explanation.as_deref(), expanded, cx)).into_any_element()
             }
-            AgentEntry::Subagent { id, title, description, status, error, tools, activity, cancellable, .. } => {
+            AgentEntry::Subagent { id, status, error, tools, activity, cancellable, .. } => {
                 let (label, color) = match status {
                     AgentSubagentStatus::Running => ("Running", p.accent),
                     AgentSubagentStatus::NeedsInput => ("Needs input", p.warning),
@@ -2072,7 +2072,8 @@ impl AgentPanel {
                     AgentSubagentStatus::Failed => ("Failed", p.danger),
                 };
                 let live = matches!(status, AgentSubagentStatus::Running | AgentSubagentStatus::NeedsInput);
-                let name = title.clone().or_else(|| description.clone()).unwrap_or_else(|| "Subagent".into());
+                let status::SubagentText { name, kind, facts } = status::subagent_text(&entry, now_ms());
+                let tip = [Some(name.clone()), activity.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 let subagent = id.clone();
                 base.child(
                     div()
@@ -2090,7 +2091,19 @@ impl AgentPanel {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(name))
+                                .child(
+                                    div()
+                                        .id(("agent-subagent-name", index))
+                                        .debug_selector(move || format!("agent-subagent-name-{index}"))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_row()
+                                        .gap_1p5()
+                                        .tooltip(theme::tooltip(tip))
+                                        .child(div().min_w_0().truncate().text_color(p.fg).child(name))
+                                        .children(kind.map(|k| small(k, p.fg_muted).flex_none())),
+                                )
                                 .child(small(label.into(), color))
                                 .when(live && *cancellable, |d| {
                                     let selector = format!("agent-subagent-stop-{index}");
@@ -2114,6 +2127,17 @@ impl AgentPanel {
                             },
                             p.fg_muted,
                         ))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("agent-subagent-facts-{index}"))
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .children(
+                                    facts.into_iter().map(|(text, percent)| small(text, status::tone(percent, &p))),
+                                ),
+                        )
                         .children(error.clone().map(|e| small(e, p.danger))),
                 )
                 .into_any_element()

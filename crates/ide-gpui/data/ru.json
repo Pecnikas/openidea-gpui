@@ -1963,6 +1963,7 @@
   "{text} · stopped": "{text} · остановлено",
   "{text} · {count} conflicts": "{text} · конфликтов: {count}",
   "{text}, {count} skipped": "{text}, пропущено: {count}",
+  "{tokens} tokens": "Токенов: {tokens}",
   "{tool} is not installed": "{tool} не установлен",
   "“{name}” comes from this project's files and has not been approved.\n": "«{name}» взят из файлов проекта и не был одобрен.\n",
   "“{port}” is not a port number": "«{port}» — не номер порта",
