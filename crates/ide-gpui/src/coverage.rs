@@ -1314,6 +1314,7 @@ mod tests {
     fn coverage_runs_tests_of_known_runners() {
         assert!(supports(&config("/p/gradlew", &["test"])));
         let php = |kind: &str, command: &str, args: &[&str]| RunConfig { kind: kind.into(), ..config(command, args) };
+        assert!(supports(&php("jar-application", "java", &["-jar", "app.jar"])));
         assert!(supports(&php("phpunit", "/p/vendor/bin/phpunit", &["tests"])));
         assert!(supports(&php("phpunit", "php", &["/p/vendor/bin/pest"])));
         assert!(!supports(&php("php", "php", &["index.php"])));

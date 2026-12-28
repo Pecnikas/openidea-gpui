@@ -2684,14 +2684,32 @@ impl Workspace {
             return self.notify(Level::Info, "Select files in the Project view or open a file in the editor", cx);
         }
         let Some(server) = self.deploy_server(cx) else { return };
+        self.upload_to(server, paths, None, window, cx);
+    }
+
+    /// Uploads `paths` to `server`: as they are on disk, or as they were in the commit `revision`.
+    pub fn upload_to(
+        &mut self,
+        server: ide_core::remote_settings::DeploymentServer,
+        paths: Vec<PathBuf>,
+        revision: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (id, name, files) = (server.id.clone(), server.name.clone(), crate::deploy::ipc(&paths));
         let shown = id.clone();
         let task = self.with_ssh(
             crate::deploy::secret_key(&server),
             move |backend, cx| {
-                let (files, id) = (files.clone(), id.clone());
+                let (files, id, revision) = (files.clone(), id.clone(), revision.clone());
                 backend.call_trusted(cx, move |host, w| async move {
-                    ops::deploy::deploy_upload(&w, &host, files, Some(id), ide_core::RequestId::next()).await
+                    let request = ide_core::RequestId::next();
+                    let Some(revision) = revision else {
+                        return ops::deploy::deploy_upload(&w, &host, files, Some(id), request).await;
+                    };
+                    let of = |path| ops::deploy::RevisionFile { path, revision: Some(revision.clone()) };
+                    let files = files.into_iter().map(of).collect();
+                    ops::deploy::deploy_upload_revisions(&w, &host, files, Some(id), request).await
                 })
             },
             window,
@@ -7588,6 +7606,7 @@ impl Render for Workspace {
                 )
                 .children(crate::look::background(&self.background_image(cx), window.viewport_size()))
                 .children(self.quick_list_popup(window, cx))
+                .children(self.debugger.read(cx).evaluate_box().cloned())
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
@@ -7645,6 +7664,7 @@ impl Render for Workspace {
             .children(options_menu)
             .children(stripe_menu)
             .children(self.quick_list_popup(window, cx))
+            .children(self.debugger.read(cx).evaluate_box().cloned())
             .child(self.quick.clone())
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())

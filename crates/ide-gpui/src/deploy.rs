@@ -234,6 +234,7 @@ pub fn server_from(
         key_file: String::new(),
         save_secret: form.save_password,
         start_directory: String::new(),
+        proxy: Default::default(),
     };
     let server = DeploymentServer {
         kind: DeploymentType::Sftp,

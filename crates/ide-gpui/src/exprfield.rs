@@ -5,7 +5,7 @@ use crate::dbgdata;
 use crate::debug::Debugger;
 use crate::icons;
 use crate::theme;
-use gpui_kit::component::input::{Input, InputEvent, InputState, Position};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Position, TextDecoration};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_dap::DebugCompletion;
@@ -22,6 +22,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", ExprUp, field),
         KeyBinding::new("down", ExprDown, field),
         KeyBinding::new("tab", ExprAccept, field),
+        KeyBinding::new("escape", ExprClose, Some("EvaluateBox")),
         KeyBinding::new("escape", ExprClose, field),
         KeyBinding::new("cmd-shift-enter", ExprWatch, field),
         KeyBinding::new("ctrl-space", ExprAccept, field),
@@ -47,6 +48,9 @@ pub struct ExprField {
     task: Option<Task<()>>,
     history: bool,
     recall: Option<usize>,
+    /// The language its text is coloured in, for a field of code.
+    code: Option<String>,
+    _colours: Option<Subscription>,
     _sub: Subscription,
 }
 
@@ -83,7 +87,45 @@ impl ExprField {
             task: None,
             history: false,
             recall: None,
+            code: None,
+            _colours: None,
             _sub: sub,
+        }
+    }
+
+    /// Colours the expression in the language of the selected frame's file. A step keeps the colours until it stops.
+    pub fn code(mut self, cx: &mut Context<Self>) -> Self {
+        self._colours = Some(cx.observe(&self.debugger, |this, _, cx| this.colour(cx)));
+        self.colour(cx);
+        self
+    }
+
+    fn colour(&mut self, cx: &mut Context<Self>) {
+        let debugger = self.debugger.read(cx);
+        if let Some((path, _)) = debugger.location() {
+            self.code = path.extension().map(|e| e.to_string_lossy().to_lowercase());
+        } else if !debugger.is_live() {
+            self.code = None;
+        }
+        let text = self.text(cx);
+        let styles = match &self.code {
+            // An expression has no `<?php` before it.
+            Some(language) if language == "php" => {
+                const OPEN: &str = "<?php ";
+                let styles = crate::syntax::line_styles(language, &[format!("{OPEN}{text}")], cx).remove(0);
+                let own = styles.into_iter().filter(|(r, _)| r.end > OPEN.len());
+                own.map(|(r, style)| (r.start.saturating_sub(OPEN.len())..r.end - OPEN.len(), style)).collect()
+            }
+            Some(language) => crate::syntax::line_styles(language, std::slice::from_ref(&text), cx).remove(0),
+            None => Vec::new(),
+        };
+        let styles = styles.into_iter().map(|(range, style)| TextDecoration::new(range, style)).collect();
+        self.input.update(cx, |s, cx| s.set_decorations(styles, cx));
+    }
+
+    fn recolour(&mut self, cx: &mut Context<Self>) {
+        if self._colours.is_some() {
+            self.colour(cx);
         }
     }
 
@@ -101,6 +143,7 @@ impl ExprField {
             s.set_value(text, window, cx);
             s.set_cursor_position(Position { line: 0, character: text.encode_utf16().count() as u32 }, window, cx);
         });
+        self.recolour(cx);
     }
 
     /// The completions on offer.
@@ -115,7 +158,13 @@ impl ExprField {
         self.shown.clear();
     }
 
+    pub fn close_list(&mut self, cx: &mut Context<Self>) {
+        self.close();
+        cx.notify();
+    }
+
     fn typed(&mut self, cx: &mut Context<Self>) {
+        self.recolour(cx);
         self.history = false;
         let (text, caret) = self.state(cx);
         let recalled = self.recall.and_then(|i| self.debugger.read(cx).history(true).get(i));
@@ -181,7 +230,8 @@ impl ExprField {
 
     fn submit(&mut self, watch: bool, window: &mut Window, cx: &mut Context<Self>) {
         let text = self.text(cx).trim().to_owned();
-        if text.is_empty() {
+        // While the program runs there is no frame: the expression stays for the next stop.
+        if text.is_empty() || (self._colours.is_some() && !self.debugger.read(cx).is_stopped()) {
             return;
         }
         self.debugger.update(cx, |d, _| d.remember(self.console, &text));

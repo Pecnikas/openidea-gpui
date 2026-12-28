@@ -4,7 +4,11 @@
 //! when the UI falls behind, so a flood (`yes`) costs time, not memory. The view drains the pipe
 //! in budgeted batches, one repaint per batch; the grid keeps at most [`SCROLLBACK`] lines.
 
+pub mod completion;
 mod images;
+mod replay;
+
+pub use replay::{replayed, without_queries};
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ctxpop;
@@ -48,6 +52,7 @@ const BATCH_BYTES: usize = 256 * 1024;
 const FRAME: Duration = Duration::from_millis(8);
 
 actions!(terminal, [Tab, BackTab, Interrupt, Find, NewTab]);
+actions!(terminal, [CompletionUp, CompletionDown, CompletionEnter, CompletionTab, CompletionCancel, CompleteCommand]);
 
 /// Key bindings that must beat the root's (tab moves focus, ctrl-c / cmd-c copy there).
 fn bind_keys(cx: &mut App) {
@@ -60,6 +65,12 @@ fn bind_keys(cx: &mut App) {
         KeyBinding::new("tab", Tab, ctx),
         KeyBinding::new("shift-tab", BackTab, ctx),
         KeyBinding::new("ctrl-c", Interrupt, ctx),
+        KeyBinding::new("ctrl-space", CompleteCommand, ctx),
+        KeyBinding::new("up", CompletionUp, Some("TerminalCompletion")),
+        KeyBinding::new("down", CompletionDown, Some("TerminalCompletion")),
+        KeyBinding::new("enter", CompletionEnter, Some("TerminalCompletion")),
+        KeyBinding::new("tab", CompletionTab, Some("TerminalCompletion")),
+        KeyBinding::new("escape", CompletionCancel, Some("TerminalCompletion")),
         // Ctrl+C and Ctrl+V belong to the shell.
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-shift-c", input::Copy, ctx),
@@ -226,6 +237,7 @@ pub struct TermView {
     /// The query of the find bar: every match of it on screen is tinted, the selected one stronger.
     found: String,
     prefs: Prefs,
+    completion: completion::Completion,
 }
 
 /// Settings › Tools › Terminal options a view applies as it runs.
@@ -242,6 +254,8 @@ pub struct Prefs {
     pub line_height: f32,
     /// Lines kept above the screen.
     pub scrollback: usize,
+    /// When the command completion popup opens by itself.
+    pub popups: completion::Popups,
 }
 
 impl Default for Prefs {
@@ -253,6 +267,7 @@ impl Default for Prefs {
             font: None,
             line_height: 1.,
             scrollback: SCROLLBACK,
+            popups: Default::default(),
         }
     }
 }
@@ -278,6 +293,7 @@ impl Prefs {
                 settings.line_height.clamp(0.5, 3.)
             },
             scrollback: settings.scrollback_lines.min(MAX_SCROLLBACK) as usize,
+            popups: completion::Popups::of(&settings.completion_popup),
         }
     }
 
@@ -348,6 +364,7 @@ impl TermView {
             follow: true,
             found: String::new(),
             prefs: Prefs::default(),
+            completion: Default::default(),
         }
     }
 
@@ -432,7 +449,7 @@ impl TermView {
     }
 
     fn advance_text(&mut self, bytes: &[u8]) {
-        if self.pictures.is_empty() {
+        if self.pictures.is_empty() && self.completion.prompt.is_none() {
             self.parser.advance(&mut self.term, bytes);
             return;
         }
@@ -450,21 +467,31 @@ impl TermView {
             let lines = bytes.iter().filter(|b| **b == b'\n').count();
             let capacity = history + self.size().1 as usize;
             if lines >= capacity {
+                self.completion.prompt = None;
                 self.evict(|_| false);
                 return;
             }
             let Some(moved) =
                 (shift..capacity).take(bytes.len() + 1).find(|&n| cell(self.grid(), last - n as i32) == bottom)
             else {
+                self.completion.prompt = None;
                 self.evict(|_| false);
                 return;
             };
             shift = moved;
         }
+        self.move_prompt(-(shift as i32));
         self.evict(|picture| {
             picture.row -= shift as i32;
             picture.row + picture.rows as i32 > -(history as i32)
         });
+    }
+
+    /// The prompt moves with the grid, until it leaves the history.
+    fn move_prompt(&mut self, rows: i32) {
+        let top = -(self.history() as i32);
+        self.completion.prompt =
+            self.completion.prompt.map(|(row, col)| (row + rows, col)).filter(|(row, _)| *row >= top);
     }
 
     fn evict(&mut self, mut keep: impl FnMut(&mut InlinePicture) -> bool) {
@@ -546,7 +573,11 @@ impl TermView {
             for part in self.graphics.feed(text.as_bytes()) {
                 match part {
                     images::Part::Text(bytes) => self.advance_text(&bytes),
-                    images::Part::Clear => self.evict(|_| false),
+                    images::Part::Clear => {
+                        self.completion.prompt = None;
+                        self.evict(|_| false)
+                    }
+                    images::Part::Mark(mark) => self.shell_mark(&mark),
                     images::Part::Reply(reply) => (self.send)(reply, cx),
                     images::Part::Picture(picture) => self.place_picture(picture, cx),
                 }
@@ -583,6 +614,7 @@ impl TermView {
         if self.evicted.len() > 8 {
             self.release_pictures(None, cx);
         }
+        self.completion_echoed(cx);
         cx.emit(());
         cx.notify();
     }
@@ -593,6 +625,7 @@ impl TermView {
     }
 
     pub fn write(&mut self, text: String, cx: &mut Context<Self>) {
+        self.completion_input(&text);
         self.marked = None;
         self.term.selection = None;
         self.follow = true;
@@ -663,16 +696,27 @@ impl TermView {
 
     pub fn resize(&mut self, cols: u16, rows: u16, cx: &mut App) {
         if self.size() != (cols, rows) {
-            if cols != self.size().0 {
+            let reflows = cols != self.size().0;
+            if reflows {
                 // Reflow can split the anchor's logical line at an arbitrary cell.
                 self.evict(|_| false);
             }
-            let cursor = self.grid().cursor.point.line.0;
+            self.completion.close();
+            let point = self.grid().cursor.point;
+            let cursor = point.line.0;
+            // Nothing is typed yet: the prompt ends where the cursor goes. Else the shell draws a new one.
+            let fresh = self.completion.prompt == Some((cursor, point.column.0));
             let before = self.history();
             self.term.resize(Dims { cols: cols as usize, rows: rows as usize });
             self.reclaim_blank_rows(before, cols as usize, rows as usize);
             let shift = self.grid().cursor.point.line.0 - cursor;
             let history = self.history() as i32;
+            if reflows {
+                let point = self.grid().cursor.point;
+                self.completion.prompt = fresh.then_some((point.line.0, point.column.0));
+            } else {
+                self.move_prompt(shift);
+            }
             self.evict(|picture| {
                 picture.row += shift;
                 picture.row < rows as i32 && picture.row + picture.rows as i32 > -history
@@ -1136,6 +1180,7 @@ impl TermView {
     }
 
     fn on_wheel(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+        self.completion.close();
         let sideways = event.delta.pixel_delta(self.cell.w).x / self.cell.w;
         if self.no_wrap && sideways.abs() >= 1. {
             self.hscroll = (self.hscroll as i32 - sideways as i32).clamp(0, self.max_hscroll() as i32) as usize;
@@ -1190,10 +1235,14 @@ impl Render for TermView {
         let width = window.text_system().advance(font_id, size, 'm').map_or(size * 0.6, |s| s.width);
         let cell = Size2 { w: width, h: (size * 1.3 * self.prefs.line_height).round() };
         let focused = self.focus.is_focused(window);
+        if !focused && self.completion.is_open() {
+            self.completion.close();
+        }
+        let completions = self.completion_popup(window, cx);
         div()
             .id("terminal")
             .relative()
-            .key_context("Terminal")
+            .key_context(if completions.is_some() { "Terminal TerminalCompletion" } else { "Terminal" })
             .track_focus(&self.focus)
             .size_full()
             .overflow_hidden()
@@ -1202,6 +1251,20 @@ impl Render for TermView {
             .on_action(cx.listener(|this, _: &Tab, _, cx| this.write("\t".into(), cx)))
             .on_action(cx.listener(|this, _: &BackTab, _, cx| this.write("\x1b[Z".into(), cx)))
             .on_action(cx.listener(|this, _: &Interrupt, _, cx| this.write("\x03".into(), cx)))
+            .on_action(cx.listener(|this, _: &CompletionUp, _, cx| this.step_completion(false, cx)))
+            .on_action(cx.listener(|this, _: &CompletionDown, _, cx| this.step_completion(true, cx)))
+            .on_action(cx.listener(|this, _: &CompletionEnter, _, cx| this.accept_completion(None, "\r", cx)))
+            .on_action(cx.listener(|this, _: &CompletionTab, _, cx| this.accept_completion(None, "\t", cx)))
+            .on_action(cx.listener(|this, _: &CompletionCancel, _, cx| this.close_completions(cx)))
+            .on_action(cx.listener(|this, _: &CompleteCommand, _, cx| {
+                // Without a prompt the key is the program's.
+                if !this.show_completions(cx) {
+                    this.write("\0".into(), cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &input::ShowCompletions, _, cx| {
+                this.show_completions(cx);
+            }))
             .on_action(cx.listener(|this, _: &input::Copy, _, cx| this.copy(cx)))
             .on_action(cx.listener(|this, _: &input::Paste, _, cx| this.paste(cx)))
             .on_action(cx.listener(|_, _: &crate::actions::PasteFromHistory, window, cx| {
@@ -1238,6 +1301,7 @@ impl Render for TermView {
                 )
                 .size_full(),
             )
+            .children(completions)
             .children(self.pictures.iter().filter_map(|p| {
                 let row = p.row + self.display_offset() as i32;
                 if row + p.rows as i32 <= 0 || row >= self.size().1 as i32 {
@@ -1821,6 +1885,38 @@ pub fn shell_labels(paths: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Asks the project's machine what continues the word at the prompt of `terminal`.
+fn complete(
+    backend: &Backend,
+    terminal: Option<TerminalId>,
+    lookup: completion::Lookup,
+    cx: &mut App,
+) -> Task<completion::Found> {
+    let asked = backend.call(cx, move |host, w| async move {
+        let completion::Lookup { word, line, cwd, path, fish, history } = lookup;
+        let past = match history {
+            Some(source) => ops::term::term_history(&host, source, line.clone()).await?,
+            None => Vec::new(),
+        };
+        let Some(word) = word else { return Ok((Vec::new(), past)) };
+        let request = ide_terminal::TerminalCompletionRequest {
+            cwd,
+            path,
+            word: word.value,
+            command: word.command,
+            directories_only: word.directories_only,
+            fish: terminal.filter(|_| fish).map(|terminal| ide_terminal::FishLine { terminal, line }),
+        };
+        Ok((ops::term::term_completions(&host, &w, request).await?, past))
+    });
+    cx.spawn(async move |_| {
+        asked.await.unwrap_or_else(|error| {
+            tracing::warn!(%error, "terminal completion failed");
+            Default::default()
+        })
+    })
+}
+
 pub struct TermPanel {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -2224,7 +2320,7 @@ impl TermPanel {
                 this.update(cx, |this, cx| match result {
                     Ok(attached) => {
                         view.update(cx, |v, cx| v.reset(cx));
-                        sink.try_send(attached.buffered);
+                        sink.try_send(without_queries(&attached.buffered).into_owned());
                         let mut gate = live.lock().unwrap();
                         ready.try_iter().for_each(|chunk| sink.try_send(chunk));
                         *gate = None;
@@ -2369,6 +2465,7 @@ impl TermPanel {
         let view = cx.new(|cx| {
             let (send_id, resize_id) = (id.clone(), id.clone());
             let resize_backend = backend.clone();
+            let (complete_backend, complete_id) = (backend.clone(), id.clone());
             let input = Serial::new(backend.clone(), cx, |host, _, (id, text): (TerminalId, String)| async move {
                 ops::term::term_write(&host, id, text)
             });
@@ -2391,6 +2488,7 @@ impl TermPanel {
             view.apply_prefs(prefs);
             view.attach(feed, cx);
             view.check_files(Rc::new(move |path| files_backend.is_file(&links::join_path(&files_base, path))));
+            view.completes_with(Rc::new(move |lookup, cx| complete(&complete_backend, complete_id.get(), lookup, cx)));
             view.on_link(Rc::new(move |link, cx| {
                 crate::run::open_link(link, &workspace, handle.get(), &link_backend, cwd.clone(), cx)
             }));

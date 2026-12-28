@@ -1126,3 +1126,146 @@ fn a_copied_text_is_pasted_from_history_into_the_shell(cx: &mut TestAppContext) 
     rig.cx.simulate_keystrokes("enter");
     wait_text(&mut rig, &view, "older-21");
 }
+
+/// A view at a bash prompt whose popup opens as `popups` says; the names for `m…` are `main.rs` and `my docs/`. The
+/// lines looked up are returned too.
+fn prompted(
+    cx: &mut TestAppContext,
+    popups: ide_gpui::term::completion::Popups,
+) -> (Standalone, Rc<RefCell<Vec<String>>>) {
+    use ide_terminal::{TerminalSuggestion, TerminalSuggestionKind::*};
+    let mut s = standalone(cx);
+    s.cx.update(|_, cx| ide_gpui::theme::init(cx));
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    s.cx.update(|_, cx| {
+        s.view.update(cx, |v, cx| {
+            v.set_prefs(ide_gpui::term::Prefs { popups, ..Default::default() }, cx);
+            v.completes_with(Rc::new(move |lookup, _| {
+                log.borrow_mut().push(lookup.line.clone());
+                let name = |name: &str, kind| TerminalSuggestion { name: name.into(), kind, description: None };
+                let names = match lookup.word {
+                    Some(word) if word.value.starts_with('m') => {
+                        vec![name("main.rs", File), name("my docs", Directory)]
+                    }
+                    _ => Vec::new(),
+                };
+                let past = lookup.history.map(|_| vec![format!("{}ain.rs | wc", lookup.line)]).unwrap_or_default();
+                gpui_kit::Task::ready((names, past))
+            }));
+        })
+    });
+    s.feed("\x1b]133;D;0\x07\x1b]7;file://h/tmp\x07\x1b]133;OpenIDEA;History;bash;/h\x07$ \x1b]133;B\x07");
+    (s, asked)
+}
+
+impl Standalone {
+    /// Types `text`, which the shell echoes.
+    fn types(&mut self, text: &str) {
+        self.cx.simulate_input(text);
+        self.feed(text);
+        self.cx.executor().advance_clock(std::time::Duration::from_millis(100));
+        self.cx.run_until_parked();
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.view.read_with(&self.cx, |v, _| {
+            v.completions().map(|(names, _)| names.into_iter().map(str::to_owned).collect()).unwrap_or_default()
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn ctrl_space_completes_the_word_at_the_prompt(cx: &mut TestAppContext) {
+    let (mut s, asked) = prompted(cx, Default::default());
+    s.types("cat m");
+    assert!(s.names().is_empty() && asked.borrow().is_empty(), "nothing opens by itself unless the setting says so");
+    s.sent.borrow_mut().clear();
+    s.cx.simulate_keystrokes("ctrl-space");
+    assert_eq!(s.names(), ["main.rs", "my docs", "cat main.rs | wc"]);
+    assert!(s.cx.debug_bounds("terminal-completions").is_some());
+    s.cx.simulate_keystrokes("down enter");
+    assert_eq!(*s.sent.borrow(), ["\x7f'my docs/'"], "typed as the shell reads it, and not run");
+    assert!(s.names().is_empty());
+    s.sent.borrow_mut().clear();
+    s.cx.simulate_keystrokes("ctrl-space");
+    s.cx.simulate_keystrokes("escape enter");
+    assert_eq!(*s.sent.borrow(), ["\r"], "Escape closes the popup, then the keys are the shell's");
+}
+
+#[gpui_kit::test]
+fn the_completion_popup_opens_while_a_parameter_is_typed(cx: &mut TestAppContext) {
+    let (mut s, asked) = prompted(cx, ide_gpui::term::completion::Popups::Parameters);
+    s.types("m");
+    assert!(asked.borrow().is_empty(), "the command itself is left alone");
+    s.types(" ");
+    s.types("m");
+    assert_eq!(s.names(), ["main.rs", "my docs"], "past commands show on the shortcut only");
+    s.sent.borrow_mut().clear();
+    // The shell has not echoed this one yet: the names are for another word.
+    s.cx.simulate_input("x");
+    s.cx.simulate_keystrokes("enter");
+    assert_eq!(*s.sent.borrow(), ["x", "\r"]);
+}
+
+#[gpui_kit::test]
+fn ctrl_space_goes_to_a_running_program(cx: &mut TestAppContext) {
+    let (mut s, asked) = prompted(cx, Default::default());
+    s.feed("cat\r\n\x1b]133;C\x07");
+    s.cx.simulate_keystrokes("ctrl-space");
+    assert_eq!(*s.sent.borrow(), ["\0"]);
+    assert!(asked.borrow().is_empty());
+}
+
+#[gpui_kit::test]
+fn the_typed_line_follows_its_prompt(cx: &mut TestAppContext) {
+    let (mut s, _) = prompted(cx, Default::default());
+    let line = |s: &Standalone| s.view.read_with(&s.cx, |v, _| v.typed_line());
+    // An autosuggestion after the cursor is not typed; a cursor inside a word completes nothing.
+    s.feed("ls s\x1b[90mrc\x1b[0m\x1b[2D");
+    assert_eq!(line(&s).as_deref(), Some("ls s"));
+    s.feed("rc\x1b[1D");
+    assert_eq!(line(&s), None);
+    s.feed("\r\n".repeat(200).as_str());
+    s.feed("$ \x1b]133;B\x07ab");
+    assert_eq!(line(&s).as_deref(), Some("ab"));
+    s.feed(&"\u{8}".repeat(2));
+    let (cols, _) = s.view.read_with(&s.cx, |v, _| v.size());
+    let long = "x".repeat(cols as usize + 5);
+    s.feed(&long);
+    assert_eq!(line(&s).as_deref(), Some(long.as_str()), "across the rows it wraps to");
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_real_bash_completes_a_file_of_its_folder(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    std::fs::create_dir(rig.project().join("sub")).unwrap();
+    std::fs::write(rig.project().join("sub/un nom.txt"), "contents").unwrap();
+    let weak = rig.ws.downgrade();
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    // The shell integration marks the prompt.
+    let (key, global) = ("terminal.shellIntegration".to_owned(), ide_workspace::settings::SettingsScope::Global);
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, global, key, "true".into()).unwrap();
+    let panel = rig.cx.update(|window, cx| {
+        let panel = cx.new(|cx| TermPanel::new(weak, backend, cx));
+        panel.update(cx, |p, cx| p.new_tab(Some("/bin/bash".into()), window, cx));
+        panel
+    });
+    let view = view(&rig, &panel);
+    let at_prompt = |rig: &mut Rig, line: &'static str| {
+        let view = view.clone();
+        rig.until("the prompt", move |cx| view.read_with(cx, |v, _| v.typed_line().as_deref() == Some(line)));
+    };
+    at_prompt(&mut rig, "");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write("cd sub\r".into(), cx)));
+    at_prompt(&mut rig, "");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write("cat u".into(), cx)));
+    at_prompt(&mut rig, "cat u");
+    assert!(rig.cx.update(|_, cx| view.update(cx, |v, cx| v.show_completions(cx))));
+    let shown = view.clone();
+    rig.until("the names", move |cx| {
+        shown.read_with(cx, |v, _| v.completions().is_some_and(|(names, _)| names == ["un nom.txt"]))
+    });
+}

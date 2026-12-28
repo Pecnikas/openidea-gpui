@@ -48,7 +48,7 @@ fn outside_literals(text: &str) -> Cow<'_, str> {
 }
 
 /// Whether the brackets outside `text`'s string and character literals are paired.
-fn is_balanced(text: &str) -> bool {
+pub(super) fn is_balanced(text: &str) -> bool {
     let mut open = Vec::new();
     for c in outside_literals(text).chars() {
         match c {

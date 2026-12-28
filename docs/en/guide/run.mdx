@@ -97,7 +97,7 @@ Open **Run › Edit Configurations…** (also in the run widget menu). The **Run
 
 - **Add New Configuration** (`⌘N` / `Ctrl+N`, or `Alt+Insert`) opens the list of configuration types.
 - **Copy Configuration**, **Create New Folder**, **Move Up** / **Move Down** organize the list. `Delete` removes the selection.
-- **Edit configuration templates…** sets the starting values for new configurations of each type.
+- **Edit configuration templates…** sets the starting values for new configurations of each type. The test options of a Cargo template that runs `test`, such as `--nocapture`, also apply to tests run from the gutter.
 - **Store as project file** decides where the configuration is saved (see [Where configurations are stored](#where-configurations-are-stored)).
 - **Modify options** (`⌥M` / `Alt+M`) adds optional fields to the form.
 
@@ -177,7 +177,7 @@ A **Compound** configuration starts several configurations at once. Run it to st
 
 Each launch opens a tab in the **Run** tool window (bottom). The toolbar has **Rerun**, **Debug**, **Rerun Failed Tests** (for test runs), **Update Application**, **Find…**, **Scroll to End**, **Soft-Wrap**, **Clear All** and **Edit Configurations…**.
 
-- File paths and stack trace frames in the output are links. In a log line of a Java or Kotlin program, the logger's class name (`com.acme.OrderService`, also shortened to `c.a.OrderService`) becomes a link to the class while the pointer is on the line. **Up the Stack Trace** / **Down the Stack Trace** in the toolbar (or **Previous / Next Occurrence**, `⌥⌘↑` / `⌥⌘↓`, `Ctrl+Alt+↑` / `Ctrl+Alt+↓` on Windows and Linux) select the previous / next one and open it; links in collapsed folds are skipped. In a test run these keys go through the failed tests instead.
+- File paths and stack trace frames in the output are links. In a log line of a Java or Kotlin program, the logger's class name (`com.acme.OrderService`, also shortened to `c.a.OrderService`) becomes a link while the pointer is on the line. It opens the line the log prints after the class, else the logging statement that wrote the line, or lists the statements when several can have written it, and opens the class when none is found; classes from libraries are linked too. **Up the Stack Trace** / **Down the Stack Trace** in the toolbar (or **Previous / Next Occurrence**, `⌥⌘↑` / `⌥⌘↓`, `Ctrl+Alt+↑` / `Ctrl+Alt+↓` on Windows and Linux) select the previous / next one and open it; links in collapsed folds are skipped. In a test run these keys go through the failed tests instead.
 - **Compare with Clipboard** in the console's context menu opens a diff of the clipboard against the selected output, or against all of it when nothing is selected. The menu also has **Copy**, **Select All** and **Clear All**; a program that tracks the mouse gets the right click itself, so hold Shift there.
 - Repeated lines can be folded; configure the patterns in **Settings › Build, Execution, Deployment › Console**, along with the buffer size and the console encoding. **Fold Lines Like This** in the console's context menu opens that page with the selected text (or the clicked line) added as a pattern.
 - **Search with Google** in the console's context menu searches the web for the selected output, such as an error message, in the browser.
@@ -191,7 +191,7 @@ Each launch opens a tab in the **Run** tool window (bottom). The toolbar has **R
 Two actions in Find Action (also linked from the dialog) import existing configurations:
 
 - **Import Run Configurations from .vscode/launch.json**: Python and Node.js launches and attaches, Dart launches (Flutter apps as Flutter configurations), plus compounds. Fixed variables such as `${workspaceFolder}` and `${env:NAME}` are replaced; entries that use `${file}`, `${input:…}` or `${command:…}` are skipped.
-- **Import Run Configurations from JetBrains (.run, .idea)**: reads `.run/*.run.xml`, `.idea/runConfigurations/*.xml` and `.idea/workspace.xml`. Python, Django, pytest, npm, Jest, Vitest, Node.js, Shell Script, Application, JAR Application, Spring Boot, Go, Flutter and compound configurations are converted; other types are skipped. An entry that runs the same command as an existing configuration, such as the detected `flutter run`, is skipped.
+- **Import Run Configurations from JetBrains (.run, .idea)**: reads `.run/*.run.xml`, `.idea/runConfigurations/*.xml` and `.idea/workspace.xml`. Python, Django, pytest, npm, Jest, Vitest, Node.js, Shell Script, Application, JAR Application, Spring Boot, Maven, Go, Flutter and compound configurations are converted; other types are skipped. An entry that runs the same command as an existing configuration, such as the detected `flutter run`, is skipped.
 
 A notification says how many were imported and why others were left out.
 

@@ -204,31 +204,51 @@ pub fn discover_matching_skipping(
     found
 }
 
-/// Expands workspace member patterns one level deep: `dir`, `dir/*`, `dir/**`.
+/// Expands workspace member patterns: `dir`, `dir/*`, `dir/v?/web`; `dir/**` goes one level deep. `!dir` leaves
+/// folders out.
 pub fn expand_members(root: &Path, patterns: &[String], marker: &str) -> Vec<PathBuf> {
-    let mut dirs = Vec::new();
-    for pattern in patterns {
-        let pattern = pattern.trim().trim_start_matches("./").trim_end_matches('/');
-        if pattern.is_empty() || pattern.starts_with('!') {
-            continue;
+    let patterns = || patterns.iter().map(|p| p.trim());
+    let expand = |pattern: &str| {
+        let pattern = pattern.trim_start_matches("./").trim_end_matches('/');
+        let mut dirs = if pattern.is_empty() { Vec::new() } else { vec![root.to_path_buf()] };
+        for part in pattern.split('/') {
+            dirs = if part.contains(['*', '?']) {
+                let named = |d: &PathBuf| {
+                    let name = d.file_name().map(|n| n.to_string_lossy().chars().collect::<Vec<_>>());
+                    name.is_some_and(|name| wildcard(&part.chars().collect::<Vec<_>>(), &name))
+                };
+                dirs.iter().flat_map(|d| children(d)).filter(named).collect()
+            } else {
+                dirs.into_iter().map(|d| d.join(part)).collect()
+            };
         }
-        let base = pattern.strip_suffix("/**").or_else(|| pattern.strip_suffix("/*"));
-        match base {
-            Some(base) if !base.contains('*') => {
-                dirs.extend(children(&root.join(base)).into_iter().filter(|d| d.join(marker).is_file()))
-            }
-            None if !pattern.contains('*') => {
-                let dir = root.join(pattern);
-                if dir.join(marker).is_file() {
-                    dirs.push(dir);
-                }
-            }
-            _ => {}
+        dirs
+    };
+    let excluded: HashSet<PathBuf> = patterns().filter_map(|p| p.strip_prefix('!')).flat_map(expand).collect();
+    let mut dirs: Vec<PathBuf> = patterns().filter(|p| !p.starts_with('!')).flat_map(expand).collect();
+    let mut seen = HashSet::new();
+    dirs.retain(|d| !excluded.contains(d) && seen.insert(d.clone()) && d.join(marker).is_file());
+    dirs
+}
+
+/// Whether `name` matches `pattern`, where `*` stands for any text and `?` for one character.
+fn wildcard(pattern: &[char], name: &[char]) -> bool {
+    // The last `*`, and how much of the name it has taken so far.
+    let (mut p, mut n, mut star) = (0, 0, None);
+    while n < name.len() {
+        if pattern.get(p) == Some(&'*') {
+            star = Some((p, n));
+            p += 1;
+        } else if pattern.get(p).is_some_and(|c| *c == '?' || *c == name[n]) {
+            (p, n) = (p + 1, n + 1);
+        } else if let Some((at, taken)) = star {
+            star = Some((at, taken + 1));
+            (p, n) = (at + 1, taken + 1);
+        } else {
+            return false;
         }
     }
-    let mut seen = HashSet::new();
-    dirs.retain(|d| seen.insert(d.clone()));
-    dirs
+    pattern[p..].iter().all(|c| *c == '*')
 }
 
 pub fn node_workspace_members(root: &Path) -> Vec<PathBuf> {
@@ -249,23 +269,98 @@ fn node_workspace_patterns(root: &Path, pkg: &serde_json::Value) -> Vec<String> 
         patterns.extend(list.iter().filter_map(serde_json::Value::as_str).map(str::to_owned));
     }
     if let Ok(yaml) = std::fs::read_to_string(root.join("pnpm-workspace.yaml")) {
-        let mut in_packages = false;
-        for line in yaml.lines() {
-            let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with('#') {
+        patterns.extend(pnpm_packages(&yaml));
+    }
+    // Only a `!` before the whole pattern excludes: `{!a,b}` takes `b` alone.
+    patterns
+        .iter()
+        .flat_map(|p| expand_braces(p).into_iter().filter(|glob| glob.starts_with('!') == p.starts_with('!')))
+        .collect()
+}
+
+/// The `packages` items of `pnpm-workspace.yaml` (pnpm also keeps its settings there).
+fn pnpm_packages(yaml: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut lines = yaml.lines();
+    while let Some(line) = lines.next() {
+        let Some(rest) = line.strip_prefix("packages:") else { continue };
+        let mut rest = rest.trim_start().to_owned();
+        for line in lines.by_ref() {
+            let text = line.trim();
+            if text.is_empty() || text.starts_with('#') {
                 continue;
             }
-            if !line.starts_with([' ', '\t', '-']) {
-                in_packages = trimmed.starts_with("packages:");
-                continue;
-            }
-            if in_packages && let Some(item) = trimmed.strip_prefix('-') {
+            if rest.starts_with('[') {
+                rest.push('\n');
+                rest.push_str(line);
+            } else if !line.starts_with([' ', '\t', '-', '[']) {
+                break;
+            } else if text.starts_with('[') {
+                rest = text.to_owned();
+            } else if let Some(item) = text.strip_prefix('-') {
                 let item = item.split(" #").next().unwrap_or_default().trim().trim_matches(['"', '\'']);
-                patterns.push(item.to_owned());
+                items.push(item.to_owned());
             }
         }
+        if let Some(list) = rest.strip_prefix('[') {
+            items = flow_items(list);
+        }
+        break;
     }
-    patterns
+    items
+}
+
+/// The items of the flow list (`[a, 'b']`) whose `[` is before `text`; none while it is unclosed.
+fn flow_items(text: &str) -> Vec<String> {
+    let mut items = Vec::new();
+    let mut item = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' | '\'' if item.trim().is_empty() => item = chars.by_ref().take_while(|next| *next != c).collect(),
+            '#' if item.is_empty() || item.ends_with(char::is_whitespace) => {
+                while chars.next_if(|next| *next != '\n').is_some() {}
+            }
+            ',' | ']' => {
+                let done = std::mem::take(&mut item);
+                items.extend(Some(done.trim().to_owned()).filter(|done| !done.is_empty()));
+                if c == ']' {
+                    return items;
+                }
+            }
+            _ => item.push(c),
+        }
+    }
+    Vec::new()
+}
+
+/// `glob` with its `{a,b}` groups written out, nested ones included.
+fn expand_braces(glob: &str) -> Vec<String> {
+    let mut globs = vec![glob.to_owned()];
+    loop {
+        let next: Vec<String> = globs
+            .iter()
+            .flat_map(|glob| {
+                // An innermost group with alternatives.
+                let group = glob.match_indices('}').find_map(|(end, _)| {
+                    let start = glob[..end].rfind('{')?;
+                    glob[start..end].contains(',').then_some((start, end))
+                });
+                match group {
+                    Some((start, end)) => glob[start + 1..end]
+                        .split(',')
+                        .map(|part| format!("{}{part}{}", &glob[..start], &glob[end + 1..]))
+                        .collect(),
+                    None => vec![glob.clone()],
+                }
+            })
+            .collect();
+        // Each group multiplies the globs: a file with dozens of them must not hang the check.
+        if next.len() == globs.len() || next.len() > 1_000 {
+            return globs;
+        }
+        globs = next;
+    }
 }
 
 /// The closest package manager declaration or lockfile, shared by build and run.
@@ -436,7 +531,8 @@ mod tests {
 
 #[cfg(test)]
 mod linked_worktree_tests {
-    use super::{discover_jvm, is_linked_worktree};
+    use super::{discover_jvm, is_linked_worktree, node_workspace_members, pnpm_packages};
+    use std::path::PathBuf;
 
     /// Fabricates the gitdir wiring of a linked worktree the way Git writes it: the worktree's
     /// `.git` file points at `<main>/.git/worktrees/<name>`, whose `commondir` names
@@ -504,5 +600,53 @@ mod linked_worktree_tests {
         assert!(!is_linked_worktree(&root.join("repo/lib")));
         assert!(!is_linked_worktree(&root.join("plain")));
         assert!(!is_linked_worktree(&root.join("repo")));
+    }
+
+    #[test]
+    fn pnpm_members_come_from_every_way_to_write_the_list() {
+        assert_eq!(
+            pnpm_packages("packages: ['packages/*', \"apps/web\", libs/*]\n"),
+            ["packages/*", "apps/web", "libs/*"]
+        );
+        let lines = [
+            "catalog: { react: ^19.0.0 }",
+            "packages: # members",
+            "  [",
+            "    'packages/{a,b}', # one, two ]",
+            "    my apps/* # three, four",
+            "    , '!packages/#old',",
+            "  ]",
+            "onlyBuiltDependencies: ['esbuild']",
+            "",
+        ];
+        for end in ["\n", "\r\n"] {
+            assert_eq!(pnpm_packages(&lines.join(end)), ["packages/{a,b}", "my apps/*", "!packages/#old"]);
+        }
+        assert!(pnpm_packages("packages: []\nonlyBuiltDependencies:\n  - esbuild\n").is_empty());
+        assert!(pnpm_packages("packages: ['apps/*'\nonlyBuiltDependencies:\n  - esbuild\n").is_empty());
+        assert_eq!(pnpm_packages("packages: # [old]\n  - 'apps/*' # all\n\nother:\n  - x\n"), ["apps/*"]);
+    }
+
+    #[test]
+    fn workspace_members_match_brace_groups_question_marks_and_exclusions() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        for dir in ["packages/ui", "packages/web", "packages/old", "apps/v1", "apps/v10", "libs/a/core"] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            std::fs::write(root.join(dir).join("package.json"), "{}").unwrap();
+        }
+        let members = |list: &str| {
+            std::fs::write(root.join("pnpm-workspace.yaml"), format!("packages: [{list}]\n")).unwrap();
+            let relative = |d: PathBuf| d.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/");
+            let mut found: Vec<String> = node_workspace_members(root).into_iter().map(relative).collect();
+            found.sort();
+            found.join(" ")
+        };
+        assert_eq!(members("'packages/{ui,web}'"), "packages/ui packages/web");
+        assert_eq!(members("'{apps,packages/{ui,web}}/', libs/*/core"), "libs/a/core packages/ui packages/web");
+        assert_eq!(members("apps/v?"), "apps/v1");
+        assert_eq!(members("'packages/*', '!packages/{old,web}'"), "packages/ui");
+        assert_eq!(members("'packages/*', '{!packages/web,apps/v1}'"), "apps/v1 packages/old packages/ui packages/web");
+        assert_eq!(members(&format!("'packages/ui', '{}'", "{a,b}".repeat(40))), "packages/ui");
     }
 }

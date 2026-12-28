@@ -359,6 +359,8 @@ pub struct DocView {
     pub(crate) overlay: Entity<Overlay>,
     pub(crate) intel: Entity<Intel>,
     breakpoints: Entity<Breakpoints>,
+    /// The line of the breakpoint pressed in the gutter: released there it goes, on another line it moves.
+    pressed_breakpoint: Option<u32>,
     pub(crate) bookmarks: Entity<crate::bookmarks::Bookmarks>,
     backend_dirty: bool,
     pub(crate) features: FontFeatures,
@@ -929,6 +931,7 @@ impl DocView {
             overlay,
             intel,
             breakpoints: breakpoints.clone(),
+            pressed_breakpoint: None,
             bookmarks: bookmarks.clone(),
             backend_dirty: info.dirty,
             features,
@@ -2375,10 +2378,60 @@ impl DocView {
         cx.stop_propagation();
         let line = row as u32;
         if event.button == MouseButton::Left {
+            if self.breakpoints.read(cx).in_file(&path).iter().any(|b| b.line == line) {
+                self.pressed_breakpoint = Some(line);
+                let focus = self.state.read(cx).focus_handle(cx);
+                window.focus(&focus, cx);
+                return;
+            }
             self.breakpoints.update(cx, |b, cx| b.toggle(&path, line, cx));
         } else {
             debug::edit_breakpoint(self.breakpoints.clone(), path, line, window, cx);
         }
+    }
+
+    /// The line of the gutter at `position` that can take the pressed breakpoint: not blank, and without one.
+    fn drop_line(&self, position: Point<Pixels>, cx: &App) -> Option<u32> {
+        let state = self.state.read(cx);
+        let hit = state.hit_test(position)?;
+        let (InputHitArea::Gutter { .. }, Some(row)) = (hit.area, hit.row) else { return None };
+        let text = state.text();
+        let blank = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string().trim().is_empty();
+        let taken = self.breakpoints.read(cx).in_file(&self.path).iter().any(|b| b.line as usize == row);
+        (!blank && !taken).then_some(row as u32)
+    }
+
+    fn drag_breakpoint(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.pressed_breakpoint.is_none() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            return self.cancel_breakpoint_drag(cx);
+        }
+        cx.stop_propagation();
+        let line = self.drop_line(event.position, cx);
+        self.breakpoints.update(cx, |b, cx| b.show_drop(&self.path, line, cx));
+    }
+
+    fn drop_breakpoint(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let Some(from) = self.pressed_breakpoint.filter(|_| event.button == MouseButton::Left) else { return };
+        self.cancel_breakpoint_drag(cx);
+        let row = self.state.read(cx).hit_test(event.position).and_then(|hit| match hit.area {
+            InputHitArea::Gutter { .. } => hit.row,
+            _ => None,
+        });
+        let to = self.drop_line(event.position, cx);
+        let copy = if cfg!(target_os = "macos") { event.modifiers.alt } else { event.modifiers.control };
+        self.breakpoints.update(cx, |b, cx| match to {
+            Some(to) => b.move_to(&self.path, from, to, copy, cx),
+            None if row == Some(from as usize) => b.toggle(&self.path, from, cx),
+            None => {}
+        });
+    }
+
+    fn cancel_breakpoint_drag(&mut self, cx: &mut Context<Self>) {
+        self.pressed_breakpoint = None;
+        self.breakpoints.update(cx, |b, cx| b.show_drop(&self.path, None, cx));
     }
 
     pub fn name(&self) -> String {
@@ -5106,6 +5159,22 @@ impl Render for DocView {
                                 .relative()
                                 .font_features(self.features.clone())
                                 .capture_any_mouse_down(cx.listener(Self::gutter_click))
+                                .capture_any_mouse_up(cx.listener(Self::drop_breakpoint))
+                                .on_mouse_up_out(
+                                    MouseButton::Left,
+                                    cx.listener(|this, _, _, cx| {
+                                        if this.pressed_breakpoint.is_some() {
+                                            this.cancel_breakpoint_drag(cx)
+                                        }
+                                    }),
+                                )
+                                .on_mouse_move(cx.listener(Self::drag_breakpoint))
+                                .capture_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+                                    if this.pressed_breakpoint.is_some() && event.keystroke.key == "escape" {
+                                        cx.stop_propagation();
+                                        this.cancel_breakpoint_drag(cx)
+                                    }
+                                }))
                                 .id("doc-text")
                                 .on_mouse_move(
                                     cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),

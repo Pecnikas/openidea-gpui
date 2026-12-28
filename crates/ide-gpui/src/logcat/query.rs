@@ -5,6 +5,7 @@
 //! process:MyApp        the tag before " (": an iOS Simulator line's process
 //! subsystem:com.apple  the tag's "(subsystem:category)" part on iOS Simulator lines
 //! message:boom         the message contains "boom"
+//! line:boom            any part of the line (time, pid, tag, process or message) contains "boom"
 //! pid:4242             the process (or thread) id is 4242
 //! level:error          the level is error or above; a list is exact (`level:warn,error`, names or letters), as is
 //!                      one level with a comma (`level:error,`)
@@ -38,6 +39,7 @@ pub enum Field {
     Process,
     Subsystem,
     Message,
+    Line,
     Pid,
     Level,
     Age,
@@ -144,6 +146,7 @@ fn field_of(key: &str) -> Option<Field> {
         "process" => Field::Process,
         "subsystem" => Field::Subsystem,
         "message" | "msg" => Field::Message,
+        "line" => Field::Line,
         "pid" => Field::Pid,
         "level" => Field::Level,
         "age" => Field::Age,
@@ -406,7 +409,7 @@ fn matcher(term: Term, applied: civil::DateTime) -> Result<Matcher, String> {
 }
 
 /// "MyApp (com.example:net)" → ("MyApp", "com.example:net"); a plain tag has no subsystem.
-fn tag_parts(tag: &str) -> (&str, &str) {
+pub(super) fn tag_parts(tag: &str) -> (&str, &str) {
     match tag.find(" (") {
         Some(open) if tag.ends_with(')') => (&tag[..open], &tag[open + 2..tag.len() - 1]),
         _ => (tag, ""),
@@ -424,7 +427,7 @@ impl Test {
 }
 
 /// The package of the process `pid`: `com.example.app:remote` belongs to `com.example.app`.
-fn package_of<'a>(pid: i32, lookup: &Lookup<'a>) -> Option<&'a str> {
+pub(super) fn package_of<'a>(pid: i32, lookup: &Lookup<'a>) -> Option<&'a str> {
     let name = lookup.processes?.get(&pid)?;
     Some(name.split(':').next().unwrap_or(name))
 }
@@ -447,6 +450,14 @@ impl Matcher {
                 Field::Process => test.hit(tag_parts(&line.tag).0),
                 Field::Subsystem => test.hit(tag_parts(&line.tag).1),
                 Field::Message => test.hit(&line.message),
+                Field::Line => {
+                    let process = lookup.processes.and_then(|p| p.get(&line.pid));
+                    test.hit(&line.message)
+                        || test.hit(&line.tag)
+                        || process.is_some_and(|p| test.hit(p))
+                        || test.hit(&line.time)
+                        || test.hit(&line.pid.to_string())
+                }
                 _ => {
                     test.hit(&line.message)
                         || test.hit(&line.tag)
@@ -531,6 +542,9 @@ mod tests {
         assert_eq!(kept("pid:301"), ["Tile failed: two words"], "a thread id matches too");
         assert_eq!(kept("level:warn,e"), ["uid=1000 expire 3 lines", "Tile failed: two words"]);
         assert_eq!(kept("process:myapp"), ["request sent"]);
+        assert_eq!(kept("line:glide"), ["loaded image"]);
+        assert_eq!(kept("line:tile"), ["Tile failed: two words"]);
+        assert_eq!(kept("line~:^20"), ["uid=1000 expire 3 lines"]);
         assert_eq!(kept("subsystem:com.example"), ["request sent"]);
     }
 

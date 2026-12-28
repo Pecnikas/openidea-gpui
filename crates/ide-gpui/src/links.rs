@@ -32,6 +32,8 @@ pub enum Link {
         start: usize,
         end: usize,
         name: String,
+        /// What the line prints after the class, to find the statement that logged it.
+        logged: String,
     },
     /// Text a plugin made clickable: runs its command.
     Plugin {
@@ -89,6 +91,14 @@ static JVM: LazyLock<Regex> =
 static NODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9}):(\d+):(\d+)").unwrap());
 static GENERIC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(\.[A-Za-z][A-Za-z0-9_]{0,9})(?::\[?(\d+)(?::(\d+)|,(\d+)\])?|\((\d+)(?:,(\d+))?\))").unwrap()
+});
+
+/// `c.a.Foo:42`, `c.a.Foo.save:42` in a log line: a class and a line rather than a file name.
+static LOGGER_LOCATION: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+    fancy_regex::Regex::new(
+        r"^(?:[\p{Ll}_][\p{L}\p{M}\p{N}_$]*\.)+\p{Lu}[\p{L}\p{M}\p{N}_$]*(?:\.(?!(?:java|kts?|scala|groovy|clj)$)[\p{L}\p{M}\p{N}_$]+)?$",
+    )
+    .unwrap()
 });
 
 fn is_word(c: char) -> bool {
@@ -380,8 +390,15 @@ pub fn find_links(text: &str) -> Vec<Link> {
             if ps > 0 && is_generic_block(t[ps - 1]) {
                 continue;
             }
+            let path: String = t[ps..ext_end].iter().collect();
+            if m.get(2).is_some()
+                && LOGGER_LOCATION.is_match(&path).unwrap_or(false)
+                && crate::loggerlinks::LEVEL.is_match(text)
+            {
+                continue;
+            }
             let target = FileTarget {
-                path: t[ps..ext_end].iter().collect(),
+                path,
                 line: num(m.get(2).or(m.get(5))),
                 col: num(m.get(3).or(m.get(4)).or(m.get(6))),
                 by_name: false,
@@ -543,6 +560,14 @@ mod tests {
         let Some(Link::File { start, .. }) = find_links(text).into_iter().next() else { panic!("no link") };
         assert_eq!(start, text.find("src/main.rs").unwrap());
         assert!(find_links("   --> Finished at 12:30:45").is_empty());
+    }
+
+    #[test]
+    fn a_logged_class_and_line_are_no_file() {
+        assert!(find_links("INFO com.acme.Shop:42 - saved").is_empty());
+        let t = file("ERROR in com.acme.Shop.java:42");
+        assert_eq!((t.path.as_str(), t.line), ("com.acme.Shop.java", Some(42)));
+        assert_eq!(file("see com.acme.Shop:42").line, Some(42));
     }
 
     #[test]

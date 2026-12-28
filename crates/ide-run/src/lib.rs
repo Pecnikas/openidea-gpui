@@ -41,7 +41,7 @@ pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUI
 pub use detect::{uses_pytest, uses_rspec};
 pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, StartOptions};
 #[cfg(windows)]
-pub use windows_console::run_interrupt_helper;
+pub use windows_console::{interrupt, run_interrupt_helper};
 
 use ide_core::{IdeResult, RunId};
 use serde::{Deserialize, Serialize};
@@ -515,6 +515,11 @@ pub fn import_configs(
 /// Path of the user run configuration file for `root`.
 pub fn user_configs_path(root: &Path) -> PathBuf {
     config::config_path(root)
+}
+
+/// The project's local run configurations, which Git ignores (`run.local.toml`).
+pub fn local_configs_path(root: &Path) -> PathBuf {
+    config::local_path(root)
 }
 
 #[cfg(test)]

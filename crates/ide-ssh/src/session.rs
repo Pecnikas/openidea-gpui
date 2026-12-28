@@ -1,5 +1,5 @@
 //! An authenticated SSH connection (russh), optionally through `ProxyJump`
-//! hosts or a `ProxyCommand`, and what runs over it: commands, processes, SFTP
+//! hosts, a `ProxyCommand` or an HTTP / SOCKS5 proxy, and what runs over it: commands, processes, SFTP
 //! and TCP channels.
 //!
 //! Host keys are checked against `known_hosts`; an unknown key fails the
@@ -7,6 +7,7 @@
 //! (or is recorded silently under `StrictHostKeyChecking accept-new`), and a
 //! changed key is refused unless host key checking is off.
 
+use crate::proxy::Proxy;
 use crate::target::{
     ForwardDirection, Hop, HostKeyPolicy, PortForward, SshFiles, SshTarget, expand, home, resolve_hops,
 };
@@ -24,6 +25,9 @@ use std::time::Duration;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
+
+#[cfg(target_os = "macos")]
+mod gssapi;
 
 /// Generous: a relayed VPN path (e.g. Tailscale via DERP) can take ~1 s per round trip.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(45);
@@ -233,7 +237,7 @@ impl Session {
         for (i, hop) in hops.iter().enumerate() {
             let last = i == hops.len() - 1;
             let mut handle = match sessions.last() {
-                None => connect_first_hop(hop, &files.known_hosts).await?,
+                None => connect_first_hop(hop, target.proxy.as_ref(), &files.known_hosts).await?,
                 Some(prev) => {
                     let channel = prev
                         .channel_open_direct_tcpip(hop.host.as_str(), u32::from(hop.port), "127.0.0.1", 0)
@@ -868,8 +872,15 @@ fn spawn_proxy_command(command: &str) -> Result<ProxyStream, std::io::Error> {
     Ok(ProxyStream { child, stdin, stdout, stderr: stderr_buf })
 }
 
-async fn connect_first_hop(hop: &Hop, known_hosts: &Path) -> Result<Handle<Client>, ConnectError> {
-    if let Some(command) = hop.proxy_command.as_deref() {
+async fn connect_first_hop(
+    hop: &Hop,
+    proxy: Option<&Proxy>,
+    known_hosts: &Path,
+) -> Result<Handle<Client>, ConnectError> {
+    if let Some(proxy) = proxy {
+        let stream = proxy.connect(&hop.host, hop.port).await?;
+        connect(hop, known_hosts, Some(stream)).await
+    } else if let Some(command) = hop.proxy_command.as_deref() {
         let stream = spawn_proxy_command(command).map_err(|e| {
             ConnectError::Other(io(format!("cannot start ProxyCommand for {}:{}: {e}", hop.host, hop.port)))
         })?;
@@ -1108,10 +1119,16 @@ async fn authenticate(
             with_key(handle, user, key).await
         }
         SshAuth::OpenSsh => {
-            if let Ok(result) = handle.authenticate_none(user).await
-                && auth_progress(&result)
-            {
-                return Ok(result);
+            if let Ok(result) = handle.authenticate_none(user).await {
+                if auth_progress(&result) {
+                    return Ok(result);
+                }
+                #[cfg(target_os = "macos")]
+                if let client::AuthResult::Failure { remaining_methods, .. } = result
+                    && let Some(auth) = gssapi::authenticate(handle, hop, &remaining_methods).await?
+                {
+                    return Ok(auth);
+                }
             }
             let refused = match with_agent(handle, hop).await {
                 AgentAuth::Accepted(result) => return Ok(result),

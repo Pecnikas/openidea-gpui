@@ -1,23 +1,27 @@
 //! Classes a JVM logger printed in the Run and Debug consoles, `com.acme.OrderService` or shortened as Logback and Log4j
 //! do, `c.a.OrderService`. They become links only once the pointer is on their line and the project turned out to have
-//! them: looking names up while output streams in would slow a busy console down.
+//! them: looking names up while output streams in would slow a busy console down. A class opens at the line the layout
+//! printed, else at the statement that logged the line.
 
 use crate::backend::Backend;
 use crate::links::Link;
 use crate::workspace::Workspace;
 use gpui_kit::{AnyWindowHandle, App, Task, WeakEntity};
-use ide_core::{IdeResult, Pos};
+use ide_core::{IdeResult, Pos, RequestId};
 use ide_host::{Host, ops};
+use ide_lsp::types::WorkspaceSymbol;
 use regex::Regex;
+use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 /// A lower-case package, in full or shortened, and a class.
 static CLASS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|[^\p{L}\p{M}\p{N}_$./\\-])((?:[\p{Ll}_][\p{L}\p{M}\p{N}_$]*\.)+\p{Lu}[\p{L}\p{M}\p{N}_$]*)")
         .unwrap()
 });
-static LEVEL: LazyLock<Regex> =
+pub(crate) static LEVEL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)\b(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b").unwrap());
 static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*at\s").unwrap());
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.`]+)").unwrap());
@@ -37,7 +41,7 @@ pub fn find(text: &str, links: &[Link]) -> Vec<Link> {
         from = m.end();
         let (start, end) = (chars(m.start()), chars(m.end()));
         if links.iter().all(|l| end <= l.range().0 || l.range().1 <= start) {
-            found.push(Link::Class { start, end, name: m.as_str().to_owned() });
+            found.push(Link::Class { start, end, name: m.as_str().to_owned(), logged: text[m.end()..].to_owned() });
         }
     }
     found
@@ -89,13 +93,82 @@ fn class_line(text: &str, name: &str) -> u32 {
     declared.map_or(0, |at| text[..at].matches('\n').count() as u32)
 }
 
-/// Those of `classes` that the project has.
+/// How long an answer of the language server is good: a log names the same few classes on every line, and hovering must
+/// not ask each time.
+const LIBRARY_CLASS_TTL: Duration = Duration::from_secs(60);
+type LibraryClasses = HashMap<(PathBuf, String), (Instant, Vec<WorkspaceSymbol>)>;
+static LIBRARY_CLASSES: LazyLock<Mutex<LibraryClasses>> = LazyLock::new(Default::default);
+
+/// The library classes `name` can be, by the rule of [`files`].
+async fn library_classes(host: &Host, window: &str, name: &str) -> IdeResult<Vec<WorkspaceSymbol>> {
+    let outer = name.split('$').next().unwrap_or(name);
+    let Some((package, class)) = outer.rsplit_once('.') else { return Ok(Vec::new()) };
+    host.require_trust(window)?;
+    let key = (host.project(window)?.root.clone(), outer.to_owned());
+    {
+        let mut cache = LIBRARY_CLASSES.lock().unwrap();
+        cache.retain(|_, (asked, _)| asked.elapsed() < LIBRARY_CLASS_TTL);
+        if let Some((_, found)) = cache.get(&key) {
+            return Ok(found.clone());
+        }
+    }
+    let symbols = ops::lsp::lsp_workspace_symbols(host, window, RequestId::next(), class.to_owned()).await?;
+    let found = declared_in(symbols, package, class);
+    LIBRARY_CLASSES.lock().unwrap().insert(key, (Instant::now(), found.clone()));
+    Ok(found)
+}
+
+fn declared_in(symbols: Vec<WorkspaceSymbol>, package: &str, class: &str) -> Vec<WorkspaceSymbol> {
+    use ide_core::SymbolKind::{Class, Enum, Interface, Struct};
+    let types = symbols.into_iter().filter(|s| s.name == class && matches!(s.kind, Class | Enum | Interface | Struct));
+    let (exact, others): (Vec<_>, Vec<_>) = types.partition(|s| s.container.as_deref().unwrap_or_default() == package);
+    if !exact.is_empty() {
+        return exact;
+    }
+    others.into_iter().filter(|s| s.container.as_deref().is_some_and(|c| shortens(package, c))).collect()
+}
+
+/// A place a logger's class leads to; `label` is the statement when it is one.
+struct Place {
+    path: PathBuf,
+    line: u32,
+    label: Option<String>,
+}
+
+/// The printed line, else the statements that can have logged the line, else the class.
+fn places_in(path: PathBuf, text: &str, name: &str, logged: &str) -> Vec<Place> {
+    if let Some(line) = printed_line(logged) {
+        return vec![Place { path, line, label: None }];
+    }
+    let calls = crate::logcalls::lines(text, logged);
+    if calls.is_empty() {
+        return vec![Place { path, line: class_line(text, name), label: None }];
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let statement = |line: u32| lines.get(line as usize).map(|l| l.trim().to_owned()).unwrap_or_default();
+    calls.into_iter().map(|line| Place { path: path.clone(), line, label: Some(statement(line)) }).collect()
+}
+
+/// The 0-based line a layout prints after the class: `Foo:42`, `Foo.save:42`, `Foo.save - [save,42]`.
+fn printed_line(logged: &str) -> Option<u32> {
+    static LINE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
+        const NAME: &str = r"[\p{L}_$<][\p{L}\p{M}\p{N}_$>]*";
+        fancy_regex::Regex::new(&format!(r"^(?:\.{NAME})?(?::(\d+)(?![\d:.])|\s*(?:-\s*)?\[{NAME}[,:]\s?(\d+)\])"))
+            .unwrap()
+    });
+    let found = LINE.captures(logged).ok()??;
+    let line: u32 = found.get(1).or(found.get(2))?.as_str().parse().ok()?;
+    Some(line.saturating_sub(1))
+}
+
+/// Those of `classes` that the project or its libraries have.
 pub fn known(classes: Vec<Link>, backend: &Backend, cx: &App) -> Task<Vec<Link>> {
     let found = backend.call(cx, move |host, w| async move {
         let mut known = Vec::new();
         for link in classes {
             if let Link::Class { name, .. } = &link
-                && !files(&host, &w, name).await?.is_empty()
+                && (!files(&host, &w, name).await?.is_empty()
+                    || library_classes(&host, &w, name).await.is_ok_and(|found| !found.is_empty()))
             {
                 known.push(link);
             }
@@ -105,36 +178,56 @@ pub fn known(classes: Vec<Link>, backend: &Backend, cx: &App) -> Task<Vec<Link>>
     cx.background_executor().spawn(async move { found.await.unwrap_or_default() })
 }
 
-/// Goes to the class, or asks which one when a shortened name means several.
+/// Goes to where the class `name` logged the line, or to the class; asks which when there are several. `logged` is what
+/// the line prints after the class.
 pub fn open(
-    name: String,
+    (name, logged): (String, String),
     focus: bool,
     workspace: &WeakEntity<Workspace>,
     window: Option<AnyWindowHandle>,
     backend: &Backend,
     cx: &mut App,
 ) {
-    let class = name.clone();
     let found = backend.call(cx, move |host, w| async move {
-        let files = files(&host, &w, &class).await?;
-        Ok(files.into_iter().map(|(path, text)| (path, Pos::new(class_line(&text, &class), 0))).collect::<Vec<_>>())
+        let files = files(&host, &w, &name).await?;
+        let mut places: Vec<_> =
+            files.into_iter().flat_map(|(path, text)| places_in(path, &text, &name, &logged)).collect();
+        // Of several classes a shortened name can mean, one that logs this line is the one.
+        if places.iter().any(|p| p.label.is_some()) {
+            places.retain(|p| p.label.is_some());
+        }
+        if places.is_empty() {
+            let line = printed_line(&logged);
+            let place = |s: WorkspaceSymbol| Place {
+                line: line.unwrap_or(s.location.range.start.line),
+                path: s.location.path.0,
+                label: None,
+            };
+            places.extend(library_classes(&host, &w, &name).await?.into_iter().map(place));
+        }
+        Ok(places)
     });
     let workspace = workspace.clone();
     cx.spawn(async move |cx| {
         let Ok(mut places) = found.await else { return };
         cx.update(|cx| {
             if places.len() == 1 {
-                let (path, pos) = places.remove(0);
-                return crate::run::show(workspace, window, path, Some(pos), focus, cx);
+                let Place { path, line, .. } = places.remove(0);
+                return crate::run::show(workspace, window, path, Some(Pos::new(line, 0)), focus, cx);
             }
             let Some(workspace) = workspace.upgrade().filter(|_| !places.is_empty()) else { return };
             let root = workspace.read(cx).project().map(|p| p.root.clone());
-            let item = |(path, pos): (PathBuf, Pos)| {
+            let item = |Place { path, line, label }: Place| {
                 let shown = root.as_ref().and_then(|r| path.strip_prefix(r).ok()).unwrap_or(&path);
+                let detail = match label {
+                    Some(_) => format!("{}:{}", shown.display(), line + 1),
+                    None => shown.parent().unwrap_or(shown).display().to_string(),
+                };
+                let file = || path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 crate::quick::Item {
-                    label: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
-                    detail: shown.parent().unwrap_or(shown).display().to_string(),
-                    pos: Some(pos),
+                    label: label.unwrap_or_else(file),
+                    detail,
+                    pos: Some(Pos::new(line, 0)),
                     path,
                     find: None,
                     run: None,
@@ -175,6 +268,63 @@ mod tests {
         assert!(names("INFO OrderService saved").is_empty(), "no package");
         assert!(names("INFO /srv/com.acme.OrderService started").is_empty(), "part of a path");
         assert!(names("\tat com.acme.Error.info(Error.java:4)").is_empty(), "a frame links its file");
+    }
+
+    #[test]
+    fn a_layout_prints_the_line_after_the_class() {
+        for (text, line) in [
+            ("INFO com.acme.OrderService:42 - saved", Some(41)),
+            ("10:00:00 INFO c.a.OrderService.save:42 - saved", Some(41)),
+            ("10:00:00.123 [main] DEBUG c.a.M.selectOrders - [debug,143] - ==> Preparing", Some(142)),
+            ("INFO com.acme.OrderService [save:7] saved", Some(6)),
+            ("INFO com.acme.Shop:42 - saved", Some(41)),
+            ("INFO com.acme.OrderService : took 42 ms", None),
+            ("INFO com.acme.OrderService - [main] 42", None),
+            ("INFO com.acme.OrderService:10:42:07 started", None),
+        ] {
+            let found = find(text, &crate::links::find_links(text));
+            let [Link::Class { logged, .. }] = found.as_slice() else { panic!("{text}: {found:?}") };
+            assert_eq!(printed_line(logged), line, "{text}");
+        }
+    }
+
+    #[test]
+    fn the_statement_that_logged_the_line_comes_before_the_class() {
+        let text = "package a;\nclass Shop {\n  void f() {\n    log.info(\"Saved {}\", 1);\n    log.info(\"Done\");\n    log.warn(\"Done\");\n  }\n}\n";
+        let places = |logged: &str| {
+            let found = places_in("/p/Shop.java".into(), text, "a.Shop", logged);
+            found.into_iter().map(|p| (p.line, p.label)).collect::<Vec<_>>()
+        };
+        assert_eq!(places(" - Saved 7"), [(3, Some("log.info(\"Saved {}\", 1);".to_owned()))]);
+        assert_eq!(places(" - Done").iter().map(|p| p.0).collect::<Vec<_>>(), [4, 5]);
+        assert_eq!(places(" - elsewhere"), [(1, None)]);
+        assert_eq!(places(":5 - Saved 7"), [(4, None)]);
+    }
+
+    #[test]
+    fn a_library_class_is_in_the_package_the_logger_printed() {
+        let symbol = |container: &str, kind| WorkspaceSymbol {
+            name: "Converter".into(),
+            kind,
+            container: Some(container.into()),
+            location: ide_core::Location {
+                path: PathBuf::from("jdt://contents/x.jar/Converter.class").into(),
+                range: Default::default(),
+                uri: None,
+            },
+        };
+        use ide_core::SymbolKind::{Class, Method};
+        let symbols =
+            [symbol("com.ulises.jasypt", Class), symbol("org.other", Class), symbol("com.ulises.json", Method)];
+        let found = |package: &str| {
+            declared_in(symbols.to_vec(), package, "Converter")
+                .into_iter()
+                .map(|s| s.container.unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(found("c.u.j"), ["com.ulises.jasypt"]);
+        assert_eq!(found("org.other"), ["org.other"]);
+        assert!(found("a.b").is_empty());
     }
 
     #[test]

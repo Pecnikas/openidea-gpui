@@ -18,6 +18,8 @@ pub(super) enum Part {
     Text(Vec<u8>),
     Picture(Picture),
     Clear,
+    /// An `OSC 133` or `OSC 7` of the shell integration, without its escapes.
+    Mark(String),
     /// The answer to a Kitty query, written back to the program.
     Reply(String),
 }
@@ -87,6 +89,8 @@ impl Picture {
 const KITTY: &[u8] = b"\x1b_G";
 const ITERM: &[u8] = b"\x1b]1337;File=";
 const DCS: &[u8] = b"\x1bP";
+const MARKS: [&[u8]; 2] = [b"\x1b]133;", b"\x1b]7;"];
+const STRINGS: [&[u8]; 5] = [KITTY, ITERM, DCS, MARKS[0], MARKS[1]];
 const RESET: [&[u8]; 5] = [b"\x1bc", b"\x1b[2J", b"\x1b[3J", b"\x1b[?1049h", b"\x1b[?1049l"];
 
 impl Decoder {
@@ -115,7 +119,7 @@ impl Decoder {
             // the output after it instead of swallowing it until the next terminator.
             if b != b'\\' && self.pending.len() > 2 && self.pending.last() == Some(&27) {
                 let frame = &self.pending[..self.pending.len() - 1];
-                if [KITTY, ITERM, DCS].iter().any(|r| frame.starts_with(r)) {
+                if STRINGS.iter().any(|r| frame.starts_with(r)) {
                     let graphics = self.in_graphics();
                     let mut frame = std::mem::replace(&mut self.pending, vec![27]);
                     frame.pop();
@@ -138,17 +142,28 @@ impl Decoder {
                 continue;
             }
             if p.len() <= ITERM.len()
-                && (RESET.iter().any(|r| r.starts_with(p)) || [KITTY, ITERM, DCS].iter().any(|r| r.starts_with(p)))
+                && (RESET.iter().any(|r| r.starts_with(p)) || STRINGS.iter().any(|r| r.starts_with(p)))
             {
                 continue;
             }
-            if ![KITTY, ITERM, DCS].iter().any(|r| p.starts_with(r)) {
+            if !STRINGS.iter().any(|r| p.starts_with(r)) {
                 ordinary.append(&mut self.pending);
                 continue;
             }
             if p.ends_with(b"\x1b\\") || b == 7 || matches!(b, 0x18 | 0x1a) {
                 let mut control = std::mem::take(&mut self.pending);
                 let discard = std::mem::take(&mut self.dropping);
+                if MARKS.iter().any(|r| control.starts_with(r)) {
+                    let end = control.len() - if b == 7 { 1 } else { 2 };
+                    if !discard
+                        && matches!(b, 7 | b'\\')
+                        && let Ok(mark) = std::str::from_utf8(&control[2..end])
+                    {
+                        out.push(Part::Text(std::mem::take(&mut ordinary)));
+                        out.push(Part::Mark(mark.to_owned()));
+                    }
+                    continue;
+                }
                 if discard || !matches!(b, 7 | b'\\') || frames >= 32 {
                     self.kitty = None;
                     continue;
@@ -367,7 +382,7 @@ mod tests {
                 match part {
                     Part::Picture(picture) => images.push(picture.decode().unwrap()),
                     Part::Text(bytes) => plain.extend(bytes),
-                    Part::Clear | Part::Reply(_) => (),
+                    Part::Clear | Part::Mark(_) | Part::Reply(_) => (),
                 }
             }
         }

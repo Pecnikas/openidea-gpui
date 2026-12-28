@@ -296,6 +296,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("refresh", "expui/general/refresh"),
     ("regex", "expui/inline/regex"),
     ("rerun", "expui/run/rerun"),
+    ("restart-debug", "expui/run/restartDebug"),
     ("reset-frame", "expui/run/restartFrame"),
     ("resume", "expui/run/resume"),
     ("revert", "expui/vcs/revert"),

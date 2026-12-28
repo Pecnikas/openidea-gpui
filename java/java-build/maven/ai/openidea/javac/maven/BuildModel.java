@@ -29,6 +29,7 @@ import org.apache.maven.execution.MojoExecutionEvent;
 import org.apache.maven.execution.MojoExecutionListener;
 import org.apache.maven.execution.ProjectExecutionEvent;
 import org.apache.maven.execution.ProjectExecutionListener;
+import org.apache.maven.lifecycle.LifecycleExecutionException;
 import org.apache.maven.lifecycle.LifecycleExecutor;
 import org.apache.maven.lifecycle.MavenExecutionPlan;
 import org.apache.maven.model.ConfigurationContainer;
@@ -87,6 +88,7 @@ import org.eclipse.aether.resolution.DependencyResult;
 @Singleton
 public final class BuildModel extends AbstractMavenLifecycleParticipant
         implements ProjectExecutionListener, MojoExecutionListener {
+    private static final String LAUNCH_TEST_JARS = "openidea.launch.testJars";
     private static final String COMPILER = "org.apache.maven.plugins:maven-compiler-plugin";
     private static final String RESOURCES = "org.apache.maven.plugins:maven-resources-plugin";
     private static final String ADD_TEST_SOURCE = "org.codehaus.mojo:build-helper-maven-plugin:add-test-source";
@@ -144,6 +146,7 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
      * apart from what a terminal build or the language server writes to {@code target}.
      */
     @Override public void afterProjectsRead(MavenSession session) {
+        if (session.getUserProperties().containsKey(LAUNCH_TEST_JARS)) markTestJarProducers(session);
         String output = session.getUserProperties().getProperty("openidea.build.output");
         if (output == null) return;
         // A pom aggregator has no default resources binding. Without a version Maven still
@@ -343,8 +346,6 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
 
     @Override public void afterExecutionFailure(MojoExecutionEvent event) {}
 
-    @Override public void beforeProjectLifecycleExecution(ProjectExecutionEvent event) {}
-
     @Override public void beforeProjectExecution(ProjectExecutionEvent event) {
         workspace.open(resolving.contains(key(event.getProject())));
     }
@@ -359,6 +360,48 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
 
     private static Path path(String file) {
         return new File(file).toPath().normalize();
+    }
+
+    // Maven has applied profiles, dependency management and -pl/-am selection here.
+    private static void markTestJarProducers(MavenSession session) {
+        Map<String, MavenProject> projects = reactorProjects(session);
+        for (MavenProject consumer : session.getProjects()) {
+            for (Dependency dep : consumer.getDependencies()) {
+                if ("system".equals(dep.getScope())) continue;
+                String classifier = dep.getClassifier();
+                boolean tests = "test-jar".equals(dep.getType())
+                    ? classifier == null || "tests".equals(classifier)
+                    : "jar".equals(dep.getType()) && "tests".equals(classifier);
+                if (!tests) continue;
+                MavenProject producer = projects.get(dep.getGroupId() + ":" + dep.getArtifactId() + ":" + dep.getVersion());
+                if (producer != null) producer.setContextValue(LAUNCH_TEST_JARS, true);
+            }
+        }
+    }
+
+    // ReactorReader needs test-compile in this session. Extend only the producer's lifecycle,
+    // ahead of any command-line goal such as dependency:build-classpath (#13612).
+    @Override public void beforeProjectLifecycleExecution(ProjectExecutionEvent event) throws LifecycleExecutionException {
+        if (!Boolean.TRUE.equals(event.getProject().getContextValue(LAUNCH_TEST_JARS))) return;
+        List<MojoExecution> plan = event.getExecutionPlan();
+        int index = 0;
+        for (int i = 0; i < plan.size(); i++) {
+            String phase = plan.get(i).getLifecyclePhase();
+            if ("test-compile".equals(phase)) return;
+            if ("compile".equals(phase) || "process-classes".equals(phase)) index = i + 1;
+        }
+        if (index == 0) return;
+        try {
+            MavenExecutionPlan tests = lifecycle.calculateExecutionPlan(event.getSession(), true, "test-compile");
+            for (MojoExecution execution : tests.getMojoExecutions()) {
+                String phase = execution.getLifecyclePhase();
+                if (TEST_GENERATE_PHASES.contains(phase) || "test-compile".equals(phase)) {
+                    plan.add(index++, execution);
+                }
+            }
+        } catch (Exception e) {
+            throw new LifecycleExecutionException(e);
+        }
     }
 
     private static void supplyResourcesVersion(MavenProject project, String version) {
@@ -675,9 +718,7 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
      * IDE compiles against them: before (and without) any packaging, and even before they exist.
      */
     private static RepositorySystemSession reactorSession(MavenSession session) {
-        final Map<String, MavenProject> byKey = new HashMap<>();
-        for (MavenProject p : session.getProjects())
-            byKey.put(p.getGroupId() + ":" + p.getArtifactId() + ":" + p.getVersion(), p);
+        final Map<String, MavenProject> byKey = reactorProjects(session);
         final WorkspaceReader fallback = session.getRepositorySession().getWorkspaceReader();
         final WorkspaceRepository repository = new WorkspaceRepository("openidea-reactor");
         WorkspaceReader reader = new WorkspaceReader() {

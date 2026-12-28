@@ -10,6 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;
+use ide_core::remote_settings::{SshProxy, SshProxyKind};
 use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult};
 use serde_json::Value as Json;
 
@@ -40,6 +41,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     Opt::toggle("terminal.mouseReporting", "Mouse reporting")
                         .hint("Clicks and the wheel go to programs that ask for them; Shift keeps them for selection."),
                     Opt::toggle("terminal.copyOnSelection", "Copy to clipboard on selection"),
+                    Opt::select(
+                        "terminal.completionPopup",
+                        "Show completion popup automatically",
+                        &[("parameters", "Only for parameters"), ("always", "Always"), ("never", "Never")],
+                    )
+                    .hint("In bash, zsh and fish with shell integration. Ctrl+Space opens it at any time."),
                     Opt::select(
                         "terminal.cursorShape",
                         "Cursor shape",
@@ -118,7 +125,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             )])),
         PageSpec::new("tools.ssh", groups::TOOLS, "SSH Configurations")
             .order(30)
-            .keywords(&["ssh", "remote host", "private key", "sftp"])
+            .keywords(&["ssh", "remote host", "private key", "sftp", "proxy", "socks"])
             .section(Section::plain(vec![rows_with(
                 "SSH configurations",
                 "ssh.configs",
@@ -215,16 +222,51 @@ const SSH_COLUMNS: &[Column] = &[
     ("user", "User name"),
     ("keyFile", "Private key file; empty: ~/.ssh/config and the agent"),
     ("startDirectory", "Start directory of a session; empty: the home folder"),
+    ("proxy", "Proxy, e.g. http://login@host:80 or socks5://host:1080; empty: none"),
 ];
 
 /// SSH configurations as rows. A row keeps the id (deployment servers name it), the authentication and the
-/// saved-password choice of the configuration it shows; a key file makes it a key pair configuration.
+/// saved-password choice of the configuration it shows; a key file makes it a key pair configuration. A proxy's
+/// password is asked for by the first connection through it.
 pub const SSH: Codec = Codec { read: read_ssh, write: write_ssh };
 
 fn ssh_cells(item: &Json) -> Vec<String> {
     let text = |f: &str| item.get(f).and_then(Json::as_str).unwrap_or_default().to_owned();
     let port = item.get("port").and_then(Json::as_u64).map(|p| p.to_string()).unwrap_or_default();
-    vec![text("name"), text("host"), port, text("user"), text("keyFile"), text("startDirectory")]
+    vec![text("name"), text("host"), port, text("user"), text("keyFile"), text("startDirectory"), proxy_text(item)]
+}
+
+/// The proxy of a configuration as one address; empty for a direct connection.
+fn proxy_text(item: &Json) -> String {
+    let proxy: SshProxy = item.get("proxy").cloned().and_then(|p| serde_json::from_value(p).ok()).unwrap_or_default();
+    let scheme = match proxy.kind {
+        SshProxyKind::None => return String::new(),
+        SshProxyKind::Http => "http",
+        SshProxyKind::Socks => "socks5",
+    };
+    let login = if proxy.login.is_empty() { String::new() } else { format!("{}@", proxy.login) };
+    let port = proxy.port.map(|p| format!(":{p}")).unwrap_or_default();
+    format!("{scheme}://{login}{}{port}", proxy.host)
+}
+
+/// The proxy written as `text` ([`proxy_text`]). A password in it is dropped, so that it never reaches the settings;
+/// a port that is none stays part of the host, so the connection fails instead of leaving the proxy out.
+fn parse_proxy(text: &str) -> SshProxy {
+    let text = text.trim().trim_end_matches('/');
+    if text.is_empty() {
+        return SshProxy::default();
+    }
+    let (scheme, rest) = text.split_once("://").unwrap_or(("http", text));
+    let kind = if scheme.to_ascii_lowercase().starts_with("socks") { SshProxyKind::Socks } else { SshProxyKind::Http };
+    let (login, address) = rest.rsplit_once('@').unwrap_or(("", rest));
+    let login = login.split_once(':').map_or(login, |(login, _)| login).to_owned();
+    // A bare IPv6 address has no port: `[::1]:1080` does.
+    let port = address
+        .rsplit_once(':')
+        .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
+        .and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)));
+    let (host, port) = port.map_or((address, None), |(host, port)| (host, Some(port)));
+    SshProxy { kind, host: host.to_owned(), port, login }
 }
 
 fn read_ssh(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
@@ -243,6 +285,10 @@ fn new_ssh_id(taken: &[String]) -> String {
     }
 }
 
+fn proxy_json(cell: Option<&String>) -> Json {
+    serde_json::to_value(parse_proxy(cell.map_or("", String::as_str))).unwrap_or_default()
+}
+
 fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
     let mut old: Vec<Option<&Json>> = current.as_array().into_iter().flatten().map(Some).collect();
     let mut taken: Vec<String> =
@@ -254,11 +300,12 @@ fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
             if let Some(same) = same {
                 return same.clone();
             }
-            // Another start directory is the same configuration: servers that use it keep it.
+            // Another start directory or proxy is the same configuration: servers that use it keep it.
             let moved = old.iter_mut().find(|c| c.is_some_and(|c| ssh_cells(c)[..5] == row[..row.len().min(5)]));
             if let Some(moved) = moved.and_then(Option::take) {
                 let mut moved = moved.clone();
                 moved["startDirectory"] = row.get(5).map(|d| d.trim()).unwrap_or_default().into();
+                moved["proxy"] = proxy_json(row.get(6));
                 return moved;
             }
             let cell = |i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
@@ -277,6 +324,7 @@ fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
                 "keyFile": key,
                 "saveSecret": true,
                 "startDirectory": cell(5),
+                "proxy": proxy_json(row.get(6)),
             })
         })
         .collect();
@@ -590,7 +638,7 @@ mod tests {
              "keyFile": "", "saveSecret": true},
         ]);
         let mut rows = read_ssh(&current, SSH_COLUMNS);
-        assert_eq!(rows[0], ["prod", "p.example", "2222", "deploy", "", ""]);
+        assert_eq!(rows[0], ["prod", "p.example", "2222", "deploy", "", "", ""]);
         rows.remove(1);
         rows.push(["", "new.example", "2200", "me", "~/.ssh/id_ed25519"].map(str::to_owned).to_vec());
         rows.push(["agent", "a.example", "x", "", ""].map(str::to_owned).to_vec());
@@ -607,6 +655,33 @@ mod tests {
         assert_ne!(configs[2].id, new.id);
         assert_eq!(configs[2].port, None, "not a port: the default");
         assert_eq!(configs[2].auth, ide_core::remote_settings::SshAuth::OpenSsh);
+    }
+
+    #[test]
+    fn a_proxy_is_written_as_an_address_and_never_with_its_password() {
+        let current = serde_json::json!([
+            {"id": "ssh-1", "name": "prod", "host": "p.example", "port": null, "user": "me", "auth": "password",
+             "keyFile": "", "saveSecret": false},
+        ]);
+        let write = |proxy: &str| {
+            let mut rows = read_ssh(&current, SSH_COLUMNS);
+            rows[0][6] = proxy.into();
+            let written = write_ssh(rows, SSH_COLUMNS, &current);
+            assert_eq!((&written[0]["id"], &written[0]["auth"]), (&"ssh-1".into(), &"password".into()));
+            (read_ssh(&written, SSH_COLUMNS)[0][6].clone(), written[0].to_string())
+        };
+        for address in
+            ["http://proxy.test", "http://me@proxy.test:3128", "socks5://proxy.test:1080", "socks5://[::1]:9"]
+        {
+            assert_eq!(write(address).0, address);
+        }
+        assert_eq!(write("proxy.test:8080/").0, "http://proxy.test:8080");
+        assert_eq!(write("socks5h://::1").0, "socks5://::1");
+        assert_eq!(write("http://proxy.test:port").0, "http://proxy.test:port", "never a direct connection");
+        let (shown, stored) = write("http://me:s3cret@proxy.test");
+        assert_eq!(shown, "http://me@proxy.test");
+        assert!(!stored.contains("s3cret"), "{stored}");
+        assert_eq!(write("").0, "");
     }
 
     #[test]

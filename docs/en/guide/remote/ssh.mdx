@@ -44,6 +44,12 @@ through the app-wide SSH configurations.
 | **Key pair (OpenSSH or PuTTY)**             | A **Private key file** (for example `~/.ssh/id_ed25519`) and its **Passphrase**, which **Save passphrase** keeps in the credential store.                            |
 | **OpenSSH config and authentication agent** | `HostName`, `User`, `Port`, `IdentityFile` and `ProxyJump` from `~/.ssh/config`, and the keys of the SSH agent. **Host** can be a `Host` alias from `~/.ssh/config`. |
 
+To reach the host through a proxy, fill in **Proxy** of the configuration: `http://host:port` or `socks5://host:port`,
+with `login@` before the host when the proxy needs a login. OpenIDEA asks for the proxy's password on the first
+connection; tick **Remember for this host** to keep it in the credential store. The proxy resolves the host name. For a host of
+`~/.ssh/config`, the proxy is used for the first connection (the host, or its first `ProxyJump`) and takes the place of
+`ProxyCommand`.
+
 Saved passwords and passphrases go to the macOS Keychain, Windows Credential Manager or the Secret Service on Linux,
 never to a settings file. The **+**, **−** and copy buttons above the list add, remove and duplicate configurations.
 
