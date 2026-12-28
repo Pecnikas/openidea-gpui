@@ -278,7 +278,7 @@ fn ask(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         move |host, w, _, ()| async move { ops::agent::agent_review_hunks(&host, &w, path).await },
         |view, answer, cx| match answer {
             // Its line numbers are for the text it was made from: one the editor has yet to take over asks again.
-            Some(answer) if *view.state.read(cx).text() != answer.text => {}
+            Some(answer) if *view.state.read(cx).text() != *answer.text => {}
             answer => show(view, answer, cx),
         },
     ));
@@ -584,7 +584,7 @@ pub fn undo(view: &mut DocView, index: Option<usize>, window: &mut Window, cx: &
             };
             let text = view.state.read(cx).text().clone();
             // Edits of another text than the buffer's would replace the wrong lines.
-            let same = answer.path == file.path && answer.text == text;
+            let same = answer.path == file.path && text == *answer.text;
             if same && !answer.exact {
                 let why = "The encoding, BOM or line endings changed, or the earlier text can't be read in full";
                 return warn(view, FAILED, why, cx);
