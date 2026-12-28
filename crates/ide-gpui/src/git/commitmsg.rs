@@ -1,12 +1,14 @@
 //! Generate Commit Message with Agent: the coding agent the user works with reads the changes about to be
 //! committed and writes their message. It runs as a throwaway task (`NewAgentTask::ephemeral`) that is
-//! deleted once its reply is read, so it leaves nothing in the Agent window's task list.
+//! deleted once its reply is read, so it leaves nothing in the Agent window's task list. A provider's model chosen
+//! in the settings is asked directly instead: one request, no agent, tools or task.
 
 use super::submodules;
 use futures::StreamExt as _;
 use ide_agent::{
     AgentConfigChoice, AgentConfigOption, AgentEntry, AgentEvent, AgentPrompt, AgentStatus, Isolation, NewAgentTask,
 };
+use ide_ai::{AiModel, AiProtocol};
 use ide_core::error::ErrorKind;
 use ide_core::workflow_settings::CommitSettings;
 use ide_core::{CancellationToken, IdeError, IdeResult};
@@ -217,6 +219,30 @@ pub fn asking_choices(options: &[AgentConfigOption]) -> Vec<AgentConfigChoice> {
     out
 }
 
+const PROVIDER_PREFIX: &str = "service:";
+
+/// The `vcs.commit.agent` value that asks a model of provider `service` directly.
+pub fn provider_value(service: &str) -> String {
+    format!("{PROVIDER_PREFIX}{service}")
+}
+
+/// The provider a `vcs.commit.agent` value names; `None` for an agent.
+pub fn provider_of(agent: &str) -> Option<&str> {
+    agent.strip_prefix(PROVIDER_PREFIX)
+}
+
+/// The `vcs.commit.agentModel` value of a provider's model: `<protocol>:<model>`, as the same model can be offered
+/// over several protocols.
+pub fn model_value(model: &AiModel) -> String {
+    let protocol = serde_json::to_value(model.protocol).unwrap_or_default();
+    format!("{}:{}", protocol.as_str().unwrap_or_default(), model.id)
+}
+
+fn model_parts(value: &str) -> Option<(AiProtocol, String)> {
+    let (protocol, id) = value.split_once(':')?;
+    Some((serde_json::from_value(protocol.into()).ok()?, id.to_owned()))
+}
+
 /// The agent a commit message is asked of, and the settings its task starts with.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CommitAgent {
@@ -346,6 +372,26 @@ pub async fn generate(
         return Err(IdeError::invalid("No changes to describe: include changes in the commit first."));
     }
     let settings = crate::backend::effective_settings(&host, &window).vcs.commit;
+    if let Some(service) = provider_of(&settings.agent) {
+        let (protocol, model) = model_parts(&settings.agent_model)
+            .ok_or_else(|| failed("This model is no longer available. Choose another one in Settings."))?;
+        let subjects = recent_subjects(&host, &window).await;
+        let limit = if settings.limit_subject { settings.subject_limit } else { 72 };
+        let text = prompt(&patch, limit, &subjects, &settings.agent_instructions);
+        let ask = ops::agent::agent_complete_prompt(&host, &window, service.to_owned(), model, protocol, text);
+        let reply = tokio::select! {
+            () = cancel.cancelled() => return Err(IdeError::new(ErrorKind::Cancelled, "Cancelled")),
+            reply = ask => reply?,
+        };
+        let message = message_of(&reply);
+        if message.is_empty() {
+            return Err(failed("The model did not reply with a commit message"));
+        }
+        if pending_patch(&host, &window, &request.roots, request.include.clone()).await? != patch {
+            return Err(failed("The included changes were edited meanwhile"));
+        }
+        return Ok(message);
+    }
     let providers = ops::agent::agent_providers(&host, &window).await?;
     let (tx, mut events) = futures::channel::mpsc::unbounded::<AgentEvent>();
     let subscriber = format!("{window}#commit-message");

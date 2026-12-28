@@ -3075,6 +3075,95 @@ fn generate_commit_message_fills_the_message_box_and_leaves_no_task(cx: &mut Tes
     assert_eq!(sessions.last().unwrap()["params"]["_meta"]["openidea"]["ephemeral"], true, "{sessions:?}");
 }
 
+/// With a provider's model chosen in Settings › Version Control › Commit, the changes go to that model in one request:
+/// no agent session and no task.
+#[gpui_kit::test]
+fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppContext) {
+    use std::io::{BufRead as _, Read as _, Write as _};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", server.local_addr().unwrap());
+    let (seen, requests) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let head: Vec<String> =
+                reader.by_ref().lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let length = |l: &String| l.to_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok();
+            let mut body = vec![0; head.iter().find_map(length).unwrap_or(0)];
+            reader.read_exact(&mut body).unwrap();
+            seen.send((head[0].clone(), String::from_utf8(body).unwrap())).ok();
+            let body = r#"{"stop_reason":"end_turn","content":[{"type":"text","text":"Describe the notes"}]}"#;
+            let head = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close";
+            write!(stream, "{head}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).ok();
+        }
+    });
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], true);
+    std::fs::write(a.rig.project().join("README.md"), "# demo\n\nMore notes.\n").unwrap();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let saved = a.cx().update(|_, cx| {
+        backend.call(cx, move |host, w| async move {
+            let mut catalog = ide_host::ops::agent::agent_model_services(&host, &w).await?;
+            catalog.services.push(
+                serde_json::from_value(serde_json::json!({
+                    "id": "s1", "name": "Gateway", "preset": "custom", "baseUrl": url, "protocol": "anthropic",
+                    "models": [{"id": "small", "protocol": "anthropic", "enabled": true}], "openaiPath": "",
+                    "anthropicPath": "", "geminiPath": "", "timeoutSeconds": 12, "apiKey": "sk-test-only",
+                    "hasKey": false,
+                }))
+                .unwrap(),
+            );
+            ide_host::ops::agent::agent_set_model_services(&host, &w, catalog).await.map(drop)
+        })
+    });
+    saved.detach();
+
+    // The page offers the provider's model.
+    use ide_gpui::settings::pages::{cmake::current, commit_agent::CommitAgentRow};
+    let offered = |cx: &mut VisualTestContext| {
+        cx.update(|_, cx| {
+            let row = current::<CommitAgentRow>(cx)?;
+            row.read(cx).choices(cx).into_iter().find(|c| c.0 == "Gateway \u{b7} small").map(|c| (row, c))
+        })
+    };
+    let b = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    let mut found = None;
+    until(a.cx(), "the saved provider in the settings", |cx| {
+        if found.is_none() {
+            let b = b.clone();
+            cx.update(|window, cx| ide_gpui::settings::open(b, Some("vcs.commit"), window, cx));
+            cx.run_until_parked();
+            found = offered(cx);
+        }
+        found.is_some()
+    });
+    let (_, choice) = found.unwrap();
+    assert_eq!((choice.1.as_str(), choice.2.as_str()), ("service:s1", "anthropic:small"));
+    let host = b.host.clone();
+    let project = host.project(&b.window).unwrap();
+    use ide_workspace::SettingsScope::Global;
+    project.settings.set(Global, "vcs.commit.agent", choice.1.into()).unwrap();
+    project.settings.set(Global, "vcs.commit.agentModel", choice.2.into()).unwrap();
+
+    let ws = a.rig.ws.clone();
+    let git = ws.read_with(a.cx(), |w, cx| w.git_bar().read(cx).git().clone());
+    a.cx().update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    let probe = git.clone();
+    until(a.cx(), "the change", |cx| probe.read_with(cx, |g, _| g.busy.is_none() && !g.changes.is_empty()));
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Commit, window, cx)));
+    let commit = ws.read_with(a.cx(), |w, _| w.commit_panel());
+    rig::refresh(a.cx());
+    let sessions = a.received("session/new").len();
+    a.cx().update(|window, cx| commit.update(cx, |p, cx| p.generate_message(window, cx)));
+    let message = |cx: &VisualTestContext| commit.read_with(cx, |p, cx| p.message().read(cx).value().to_string());
+    until(a.cx(), "the model's message", |cx| !message(cx).is_empty());
+    assert_eq!(message(a.cx()), "Describe the notes");
+    let (line, body) = requests.recv().unwrap();
+    assert!(line.starts_with("POST /v1/messages") && body.contains("+More notes."), "{line} {body}");
+    assert_eq!(a.received("session/new").len(), sessions, "no agent session");
+    assert!(a.read(|p, _| p.tasks.is_empty()));
+}
+
 #[gpui_kit::test]
 fn provider_history_pages_keep_the_oldest_selection_across_a_failed_import(cx: &mut TestAppContext) {
     let mut a = agent_rig(cx, &[], false);
