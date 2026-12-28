@@ -647,7 +647,7 @@ impl PluginHost {
             remote_projects: Mutex::default(),
             tracked_projects: Mutex::default(),
             project_policy: RwLock::new(Arc::new(|_| false)),
-            engine: PluginEngine::new().map_err(IdeError::internal)?,
+            engine: PluginEngine::new(),
             ledger,
             plugins_dir,
             owns_secrets: true,
@@ -812,6 +812,11 @@ impl PluginHost {
             let _ = self.ensure_active(&p, None);
         }
         self.changed();
+    }
+
+    /// Whether a plugin with code made the Wasm engine necessary yet.
+    pub fn wasm_engine_created(&self) -> bool {
+        self.engine.is_created()
     }
 
     /// Where compiled components are kept between runs.
@@ -3734,6 +3739,13 @@ impl PluginHost {
         self.flush_events_at(now);
     }
 
+    /// Inactive and project-local packages also need event delivery and supervision.
+    pub fn has_plugins(&self) -> bool {
+        // A reload briefly removes the last plugin. Keep pumping until the lifecycle operation finishes.
+        let Some(_guard) = self.lifecycle.try_lock() else { return true };
+        !self.plugins.read().is_empty()
+    }
+
     /// Number of plugins with a live Wasm instance.
     pub fn instances(&self) -> usize {
         self.plugins.read().values().filter(|p| p.runtime.lock().as_ref().is_some_and(|a| a.is_alive())).count()
@@ -3885,6 +3897,9 @@ impl PluginHost {
                 return (id, None);
             }
             plugins.insert(id.clone(), plugin.clone());
+            if !reloaded && plugins.len() == 1 {
+                self.event_wake().notify();
+            }
             if let Some(ref dev_root) = plugin.dev_root {
                 self.shared.dev_roots.write().insert(id.clone(), dev_root.clone());
             } else {
@@ -4672,6 +4687,7 @@ impl PluginHost {
 
 impl Drop for PluginHost {
     fn drop(&mut self) {
+        self.event_wake().notify();
         self.shutdown();
     }
 }
@@ -4890,6 +4906,32 @@ impl ide_language::ExternalSyntax for PluginSyntax {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_install_wakes_an_empty_host_and_last_removal_allows_sleep() {
+        let tmp = tempfile::tempdir().unwrap();
+        let host =
+            PluginHost::new(tmp.path().join("plugins"), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        host.load_all();
+        assert!(!host.has_plugins());
+        {
+            let _changing = host.lifecycle.lock();
+            std::thread::scope(|scope| {
+                assert!(scope.spawn(|| host.has_plugins()).join().unwrap(), "do not park mid-reload");
+            });
+        }
+        let wake = host.event_wake();
+        assert!(!wake.wait(Duration::ZERO));
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/diagnostics");
+        host.install_from_dir(&fixture, &Consent::all()).unwrap();
+        assert!(wake.wait(Duration::ZERO), "registration must wake an idle pump");
+        assert!(host.has_plugins());
+        host.uninstall("test.diagnostics").unwrap();
+        assert!(!host.has_plugins());
+        wake.wait(Duration::ZERO);
+        drop(host);
+        assert!(wake.wait(Duration::ZERO), "shutdown must release a parked pump");
+    }
 
     #[derive(Deserialize, Debug)]
     struct Budget {
