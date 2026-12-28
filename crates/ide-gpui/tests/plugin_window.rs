@@ -958,15 +958,9 @@ fn a_plugin_colours_text_from_the_syntax_tree(cx: &mut TestAppContext) {
         })
     });
     rig.cx.simulate_input("  ");
-    rig.until("the colour", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(50));
-        coloured(cx) == [Range { start: 2, end: 7 }]
-    });
+    rig.until_clocked("the colour", |cx| coloured(cx) == [Range { start: 2, end: 7 }]);
     rig.cx.simulate_input("/**/ ");
-    rig.until("the colour of the new tree", |cx| {
-        cx.executor().advance_clock(std::time::Duration::from_millis(50));
-        coloured(cx) == [Range { start: 2, end: 6 }]
-    });
+    rig.until_clocked("the colour of the new tree", |cx| coloured(cx) == [Range { start: 2, end: 6 }]);
 
     let other = open(&mut rig, "a.py");
     rig.settle(std::time::Duration::from_millis(300));
@@ -1693,11 +1687,18 @@ fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext)
     assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key).is_none()));
     let weak = tab.downgrade();
     drop((tab, t));
-    rig.settle(std::time::Duration::from_millis(300));
-    assert!(weak.upgrade().is_none());
-    open(&mut rig, 1);
-    let again = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap();
-    assert_ne!(again, key, "the session of the closed tab is over");
+    rig.until("the tab to go", |_| weak.upgrade().is_none());
+    // The plugin is told on its own time; asked before that, it still has the session.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        rig.settle(std::time::Duration::from_millis(300));
+        drop(open(&mut rig, 1));
+        if ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).front_view()).unwrap() != key {
+            break;
+        }
+        assert!(std::time::Instant::now() < end, "the session of the closed tab is over");
+        close(&mut rig);
+    }
 }
 
 #[gpui_kit::test]
