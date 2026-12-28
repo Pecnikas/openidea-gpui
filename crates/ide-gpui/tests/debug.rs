@@ -1519,7 +1519,13 @@ fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_
     rig.cx.simulate_mouse_down(x, MouseButton::Right, Modifiers::none());
     rig.cx.simulate_mouse_up(x, MouseButton::Right, Modifiers::none());
     rig.cx.run_until_parked();
-    assert!(rig.cx.debug_bounds("dbg-menu-13").is_some(), "Break When Value Is Read");
+    if rig.cx.debug_bounds("dbg-menu-13").is_none() {
+        let rows = dbg.read_with(&rig.cx, |d, _| d.current_rows().into_iter().map(|r| r.name).collect::<Vec<_>>());
+        let balloons = rig.ws.read_with(&rig.cx, |w, cx| {
+            w.overlay().read(cx).balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>()
+        });
+        panic!("no Break When Value Is Read in the menu of the row at {x:?} of {rows:?}; notifications {balloons:?}");
+    }
     let changes = at(&mut rig, "dbg-menu-12").center();
     rig.cx.simulate_click(changes, Modifiers::default());
     let b = bps.clone();
