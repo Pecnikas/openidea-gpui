@@ -1191,6 +1191,9 @@ impl Workspace {
             cx.observe(&overlay, |_, _, cx| cx.notify()),
             cx.observe(&quick, |_, _, cx| cx.notify()),
             cx.observe(&everywhere, |_, _, cx| cx.notify()),
+            cx.subscribe_in(&everywhere, window, |this, _, event: &crate::everywhere::TogglePlugin, window, cx| {
+                this.toggle_plugin(&event.0, window, cx)
+            }),
             cx.observe(&find_popup, |_, _, cx| cx.notify()),
             cx.subscribe_in(&find_popup, window, |this, popup, _: &PopupEvent, window, cx| {
                 let from = popup.read(cx).panel().clone();
@@ -6017,6 +6020,59 @@ impl Workspace {
     }
 
     /// Reads the plugins' commands and theme again, and the Plugins page's list.
+    /// Turns `plugin` on or off as the Plugins page does; asks first when plugins that are on need it.
+    fn toggle_plugin(&mut self, plugin: &ide_host::plugins::PluginInfo, window: &mut Window, cx: &mut Context<Self>) {
+        let needing: Vec<_> = plugin.dependents.iter().filter(|d| d.enabled).map(|d| d.name.as_str()).collect();
+        if !plugin.enabled || needing.is_empty() {
+            return self.set_plugin_enabled(plugin, !plugin.enabled, window, cx);
+        }
+        let (me, target) = (cx.weak_entity(), plugin.clone());
+        let disable = Choice::new("Disable", move |_, window, cx| {
+            me.update(cx, |this, cx| this.set_plugin_enabled(&target, false, window, cx)).ok();
+        });
+        let prompt = Prompt {
+            title: crate::locale::text("Disable plugin").to_string(),
+            body: crate::locale::messages(
+                "These plugins need {plugin} and stop while it is disabled: {plugins}. Disable it anyway?",
+                &[("plugin", &plugin.name), ("plugins", &needing.join(", "))],
+            ),
+            input: None,
+            choices: vec![disable.primary(), Choice::cancel()],
+        };
+        self.everywhere.update(cx, |e, cx| e.close(window, cx));
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    fn set_plugin_enabled(
+        &mut self,
+        plugin: &ide_host::plugins::PluginInfo,
+        enabled: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(host) = self.backend.plugins() else { return };
+        let key = self.backend.plugin_project().map(|root| ide_host::plugins::local_project_key(&root));
+        let (id, own) = (plugin.id.clone(), plugin.project_override.is_some());
+        let task = cx.background_spawn(async move {
+            match key.as_deref() {
+                Some(key) if own => host.set_enabled_for_project(&id, key, Some(enabled), false),
+                key => host.set_enabled_in_scope(&id, enabled, key),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let done = task.await;
+            this.update_in(cx, |this, window, cx| {
+                if let Err(e) = done {
+                    this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message, cx));
+                }
+                this.refresh_plugins(cx);
+                this.everywhere.update(cx, |e, cx| e.plugins_changed(window, cx));
+            })
+            .ok();
+        })
+        .detach();
+    }
+
     pub fn refresh_plugins(&mut self, cx: &mut Context<Self>) {
         if let Some(plugins) = self.backend.plugins() {
             crate::plugins::refresh(&self.backend, &plugins, cx);

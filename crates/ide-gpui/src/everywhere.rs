@@ -33,10 +33,12 @@ pub enum Sec {
     Actions,
     Text,
     Commands,
+    Plugins,
 }
 
-const SECTIONS: [Sec; 9] = [
+const SECTIONS: [Sec; 10] = [
     Sec::Commands,
+    Sec::Plugins,
     Sec::Recent,
     Sec::RecentActions,
     Sec::Classes,
@@ -59,6 +61,7 @@ impl Sec {
             Sec::Actions => "Actions",
             Sec::Text => "Text",
             Sec::Commands => "Commands",
+            Sec::Plugins => "Plugins",
         }
     }
     fn index(self) -> usize {
@@ -122,6 +125,14 @@ pub fn split_command(query: &str) -> Option<(Tab, &str)> {
     TABS.iter().find(|(_, label)| label.eq_ignore_ascii_case(word)).map(|(tab, _)| (*tab, tail))
 }
 
+const PLUGINS_COMMAND: &str = "/plugins";
+
+/// `/plugins` and `/plugins foo` list the installed plugins: what to look for in them.
+pub fn plugin_query(query: &str) -> Option<&str> {
+    let rest = query.strip_prefix(PLUGINS_COMMAND)?;
+    (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
+}
+
 /// `src/` (on Windows also `src\\`) in All or Files looks for folders only: the name to look for. A lone `/` lists the
 /// commands.
 pub fn directories(tab: Tab, query: &str) -> Option<&str> {
@@ -136,6 +147,7 @@ pub fn command_list(query: &str) -> Vec<(String, &'static str)> {
     TABS.iter()
         .skip(1)
         .map(|(_, label)| (format!("/{}", label.to_lowercase()), *label))
+        .chain([(PLUGINS_COMMAND.to_owned(), "Plugins")])
         .filter(|(name, _)| name.starts_with(&format!("/{word}")))
         .collect()
 }
@@ -423,14 +435,16 @@ pub struct Everywhere {
     input: Entity<InputState>,
     tab: Tab,
     open: bool,
-    sections: [Section; 9],
+    sections: [Section; 10],
+    /// The plugins `/plugins` lists.
+    plugins: Vec<ide_host::plugins::PluginInfo>,
     result: Option<String>,
     rows: Vec<Row>,
     selected: usize,
     recent_actions: Vec<&'static str>,
     /// [`focused_titles`] of the place the popup was opened from.
     here: Vec<(String, &'static str)>,
-    tasks: [Option<Task<()>>; 9],
+    tasks: [Option<Task<()>>; 10],
     scroll: UniformListScrollHandle,
     restore: Option<FocusHandle>,
     focus_pending: bool,
@@ -479,6 +493,7 @@ impl Everywhere {
             tab: Tab::All,
             open: false,
             sections: Default::default(),
+            plugins: Vec::new(),
             result: None,
             rows: Vec::new(),
             selected: 0,
@@ -706,7 +721,8 @@ impl Everywhere {
         }
         self.cancel_all();
         self.selected = 0;
-        let commands = command_list(&query);
+        let plugins = plugin_query(&query).map(str::to_owned);
+        let commands = if plugins.is_some() { Vec::new() } else { command_list(&query) };
         let section = &mut self.sections[Sec::Commands.index()];
         section.entries = commands
             .into_iter()
@@ -723,7 +739,9 @@ impl Everywhere {
             .collect();
         let listing = !section.entries.is_empty();
         self.result = (self.tab == Tab::All).then(|| crate::calculator::calculate(&query)).flatten();
-        let wanted = if listing {
+        let wanted = if plugins.is_some() {
+            vec![Sec::Plugins]
+        } else if listing {
             Vec::new()
         } else if directories(self.tab, &query).is_some() {
             vec![Sec::Files]
@@ -736,8 +754,9 @@ impl Everywhere {
                 *section = Section { generation: section.generation, ..Default::default() };
                 continue;
             }
-            section.limit = if self.tab == Tab::All { ALL_LIMIT } else { TAB_LIMIT };
-            self.run(sec, query.trim().to_owned(), window, cx);
+            section.limit = if self.tab == Tab::All && plugins.is_none() { ALL_LIMIT } else { TAB_LIMIT };
+            let query = plugins.as_deref().unwrap_or(query.trim());
+            self.run(sec, query.to_owned(), window, cx);
         }
         self.rebuild(cx);
     }
@@ -769,6 +788,40 @@ impl Everywhere {
         };
         match sec {
             Sec::Commands => {}
+            Sec::Plugins => {
+                let Some(host) = backend.plugins() else { return };
+                let project = backend.plugin_project();
+                let list = cx.background_spawn(async move { host.list(project.as_deref()).plugins });
+                self.tasks[i] = Some(cx.spawn(async move |this, cx| {
+                    let list = list.await;
+                    this.update(cx, |this, cx| {
+                        let mut found = Vec::new();
+                        for plugin in list {
+                            let marks = match_text(&plugin.name, &query);
+                            if marks.is_some() || plugin_text(&plugin).contains(&query.to_lowercase()) {
+                                found.push((marks.map_or(-1, |m| m.0), plugin));
+                            }
+                        }
+                        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                        this.plugins = found.into_iter().map(|(_, plugin)| plugin).collect();
+                        let entries = this.plugins.iter().map(|plugin| Entry {
+                            label: plugin.name.clone(),
+                            detail: format!("{} {}", plugin.version, plugin.description.lines().next().unwrap_or("")),
+                            icon: "plugin",
+                            marks: match_text(&plugin.name, &query).map_or_else(Vec::new, |(_, at)| {
+                                marks_of(&plugin.name, &at.iter().map(|&a| a as u32).collect::<Vec<_>>())
+                            }),
+                            path: PathBuf::new(),
+                            pos: None,
+                            action: None,
+                            args: None,
+                        });
+                        let entries = entries.collect();
+                        publish(this, entries, cx);
+                    })
+                    .ok();
+                }));
+            }
             Sec::RecentActions => {
                 let titles: Vec<_> = action_titles().into_iter().chain(self.here.clone()).collect();
                 let entries = self
@@ -1093,11 +1146,20 @@ impl Everywhere {
             }
             Some(Row::Entry(Sec::Commands, n)) => {
                 let label = self.sections[Sec::Commands.index()].entries[n].detail.clone();
+                if label == "Plugins" {
+                    self.input.update(cx, |i, cx| i.set_value(format!("{PLUGINS_COMMAND} "), window, cx));
+                    return self.query_changed(window, cx);
+                }
                 if let Some((tab, _)) = TABS.iter().find(|(_, l)| *l == label) {
                     self.tab = *tab;
                 }
                 self.input.update(cx, |i, cx| i.set_value("", window, cx));
                 self.query_changed(window, cx);
+            }
+            Some(Row::Entry(Sec::Plugins, n)) => {
+                if let Some(plugin) = self.plugins.get(n) {
+                    cx.emit(TogglePlugin(Box::new(plugin.clone())));
+                }
             }
             Some(Row::Entry(sec, n)) => {
                 let entry = self.sections[sec.index()].entries[n].clone();
@@ -1123,7 +1185,33 @@ impl Everywhere {
     }
 }
 
+/// Enter or a click on a plugin of `/plugins`.
+pub struct TogglePlugin(pub Box<ide_host::plugins::PluginInfo>);
+
+impl EventEmitter<TogglePlugin> for Everywhere {}
+
+/// What `/plugins` looks in besides the name.
+fn plugin_text(plugin: &ide_host::plugins::PluginInfo) -> String {
+    let mut text = vec![plugin.id.as_str(), &plugin.description];
+    text.extend(plugin.description_locales.values().chain(&plugin.authors).map(String::as_str));
+    text.extend(plugin.contributions.iter().map(|c| c.label.as_str()));
+    text.join("\n").to_lowercase()
+}
+
 impl Everywhere {
+    /// The plugins `/plugins` lists now, in its order.
+    pub fn plugins(&self) -> &[ide_host::plugins::PluginInfo] {
+        &self.plugins
+    }
+
+    /// A plugin was turned on or off: its row says so.
+    pub fn plugins_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().to_string();
+        if let Some(query) = plugin_query(&query).filter(|_| self.open) {
+            self.run(Sec::Plugins, query.to_owned(), window, cx);
+        }
+    }
+
     fn filter_popup(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let rows: Vec<(String, bool)> = match self.tab {
@@ -1375,8 +1463,24 @@ impl Render for Everywhere {
                                     div()
                                         .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
+                                        .when(sec == Sec::Plugins, |d| d.flex_1().min_w_0().truncate())
                                         .child(e.detail.clone()),
                                 )
+                                .when_some(this.plugins.get(n).filter(|_| sec == Sec::Plugins), |d, plugin| {
+                                    let id = plugin.id.clone();
+                                    d.child(
+                                        div()
+                                            .ml_auto()
+                                            .flex_none()
+                                            .debug_selector(move || format!("se-plugin-{id}"))
+                                            .child(Checkbox::new(("se-plugin", i)).checked(plugin.enabled).on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.choose(i, window, cx)
+                                                }),
+                                            )),
+                                    )
+                                })
                                 .children(keys.map(|keys| {
                                     div()
                                         .ml_auto()
@@ -1507,7 +1611,8 @@ mod tests {
     fn a_slash_lists_the_commands_that_start_with_the_word() {
         let names = |q: &str| super::command_list(q).into_iter().map(|c| c.0).collect::<Vec<_>>();
         assert_eq!(names("/fi"), ["/files"]);
-        assert_eq!(names("/").len(), 6);
+        assert_eq!(names("/").len(), 7);
+        assert_eq!(names("/plu"), ["/plugins"]);
         assert!(names("/files x").is_empty() && names("src/a").is_empty() && names("/zz").is_empty());
     }
 

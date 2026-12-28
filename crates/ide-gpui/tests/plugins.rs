@@ -109,6 +109,33 @@ fn a_plugin_installs_runs_from_find_action_and_disables(cx: &mut TestAppContext)
             p.snapshot.as_ref().is_some_and(|s| s.plugins.iter().any(|p| p.id == STRING_TOOLS && !p.enabled))
         })
     });
+
+    // `/plugins` in Search Everywhere finds it by a command it brings and turns it on and off again in place.
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.search_everywhere(Tab::All, window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("/plugins camelcase");
+    let enabled = |e: &Entity<Everywhere>, cx: &VisualTestContext| {
+        e.read_with(cx, |e, _| e.plugins().iter().map(|p| (p.id.clone(), p.enabled)).collect::<Vec<_>>())
+    };
+    rig.until("the plugin", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), false)]);
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("it on", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), true)]);
+    rig.until("its commands again", |cx| cx.read(|cx| plugins::commands(cx).iter().any(|c| c.title() == CAMEL_CASE)));
+    assert!(e.read_with(&rig.cx, |e, _| e.is_open()));
+    click(&mut rig, "se-plugin-openidea.string-tools");
+    rig.until("it off", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), false)]);
+
+    // One that another plugin needs is only turned off after a question.
+    let mut needed = e.read_with(&rig.cx, |e, _| e.plugins()[0].clone());
+    needed.enabled = true;
+    needed.dependents =
+        vec![ide_host::plugins::DependentInfo { id: "other".into(), name: "Other".into(), enabled: true }];
+    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::everywhere::TogglePlugin(Box::new(needed))));
+    rig.cx.run_until_parked();
+    overlay.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.title(), Some("Disable plugin"));
+        assert!(o.body().unwrap().contains("Other"));
+    });
 }
 
 #[gpui_kit::test]
