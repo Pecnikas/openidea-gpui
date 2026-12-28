@@ -1352,6 +1352,8 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
                     continue;
                 }
                 let http = net.http;
+                // A host approved before stays open to a running plugin until its approval is dropped.
+                let forget = cleared || net.pending.is_some();
                 let allowed = match &net.pending {
                     Some(host) => {
                         let Ok(answer) = cx.update(|window, cx| ask(&info.name, &key, host, http, window, cx)) else {
@@ -1366,7 +1368,7 @@ pub fn apply(draft: &Entity<Draft>, close: bool, window: &mut Window, cx: &mut A
                     .background_spawn(async move {
                         match allowed {
                             Some(host) => plugins.approve_net_setting(&plugin, &key, http, &host).map(drop),
-                            None if cleared => plugins.forget_net_setting(&plugin, &key, http).map(drop),
+                            None if forget => plugins.forget_net_setting(&plugin, &key, http).map(drop),
                             None => Ok(()),
                         }
                     })

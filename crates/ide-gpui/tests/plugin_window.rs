@@ -1128,8 +1128,22 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
     rig.cx.simulate_input("https://api.example.com/v1");
     apply_settings(&mut rig, &view);
     choose(&mut rig, "plugin-host-allow");
+    let approved = info.clone();
     rig.until("the approval", |_| {
-        info().net_settings.iter().any(|n| !n.http && n.host.as_deref() == Some("api.example.com"))
+        approved().net_settings.iter().any(|n| !n.http && n.host.as_deref() == Some("api.example.com"))
+    });
+
+    refresh(&mut rig);
+    let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
+    rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
+    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_input("https://other.example.com/v1");
+    apply_settings(&mut rig, &view);
+    choose(&mut rig, "plugin-host-deny");
+    rig.until("no approved host", |_| {
+        info().net_settings.iter().any(|n| {
+            !n.http && n.host.is_none() && n.pending.as_deref() == Some("other.example.com")
+        })
     });
 }
 
