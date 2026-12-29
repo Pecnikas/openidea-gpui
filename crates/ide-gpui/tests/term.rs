@@ -34,9 +34,18 @@ fn type_line(rig: &mut Rig, view: &Entity<TermView>, line: &str) {
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write(line, cx)));
 }
 
+#[track_caller]
 fn wait_text(rig: &mut Rig, view: &Entity<TermView>, needle: &str) {
-    let view = view.clone();
-    rig.until(needle, |cx| view.read_with(cx, |v, _| v.text().contains(needle)));
+    let (view, from) = (view.clone(), std::panic::Location::caller().line());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    rig.until(needle, |cx| {
+        view.read_with(cx, |v, _| {
+            let text = v.text();
+            let late = std::time::Instant::now() > end && !text.contains(needle);
+            assert!(!late, "line {from}: no {needle:?} in {:?}, {} lines above: {text:?}", v.size(), v.history());
+            text.contains(needle)
+        })
+    });
 }
 
 #[gpui_kit::test]
