@@ -2769,7 +2769,19 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     click(a.cx(), "agent-automations-new");
     a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
     // They move the form's buttons when they come in, so a click before that can miss.
-    a.wait("the agent's settings", |p| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().catalog.is_some());
+    let offers = |p: &AgentPanel| {
+        let form = p.automations_page.as_ref().unwrap().form.as_ref().unwrap();
+        form.catalog.as_ref().is_some_and(|c| c.config.iter().any(|o| o.id == "model"))
+    };
+    a.wait("the agent's settings", offers);
+    // An answer from before they were read, which comes late, does not take them away.
+    a.update(|p, _, cx| {
+        let form = p.automations_page.as_ref().unwrap().form.as_ref().unwrap();
+        let mut early = form.catalog.clone().unwrap();
+        (early.config, early.refreshing) = (Vec::new(), true);
+        p.automation_catalog_answered(&early, cx);
+    });
+    assert!(a.read(|p, _| offers(p)));
     rig::refresh(a.cx());
     click(a.cx(), "agent-automation-form-name");
     a.cx().simulate_input("Echo check");

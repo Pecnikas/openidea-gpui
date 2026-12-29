@@ -786,9 +786,18 @@ impl AgentPanel {
         });
         cx.spawn(async move |this, cx| {
             let Ok(catalog) = call.await else { return };
-            this.update(cx, |this, cx| this.automation_catalog(&catalog, cx)).ok();
+            this.update(cx, |this, cx| this.automation_catalog_answered(&catalog, cx)).ok();
         })
         .detach();
+    }
+
+    /// The answer to the form's own question. The event with the finished settings can overtake it, and it would
+    /// undo that.
+    pub fn automation_catalog_answered(&mut self, catalog: &AgentModelCatalog, cx: &mut Context<Self>) {
+        let known = |c: &AgentModelCatalog| c.provider == catalog.provider;
+        if !self.automation_form().is_some_and(|f| f.catalog.as_ref().is_some_and(known)) {
+            self.automation_catalog(catalog, cx);
+        }
     }
 
     /// The settings of an agent were read: the form takes those of its own.
