@@ -1665,6 +1665,10 @@ fn a_plugin_keeps_a_discussion_on_the_lines_of_its_diff(cx: &mut TestAppContext)
 
     // The same revision again is the same tab, what is being written in it included.
     write(&mut rig, &tab, Some(0), "Not sent");
+    // From another file: with the tab in front already, `open` would not wait for the command, which then came late.
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    rig.until("the file in front", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).front_view().is_none()));
     assert_eq!(open(&mut rig, 1), tab);
     assert!(tab.read_with(&rig.cx, |t, cx| t.has_unsent_comment(cx)));
 
