@@ -1790,6 +1790,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let dir = dunce::canonicalize(dir.path()).unwrap();
         let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+        // The files the walk found: with this system's separators all the way.
+        let native = |name: &str| dir.join(name).components().collect::<PathBuf>().to_string_lossy().into_owned();
         let (options, mut sources) = javadoc_module(&dir);
         sources.class_paths = vec!["run.jar".into(), "compile-only.jar".into()];
         let options = JavadocRequest { class_paths: vec!["classes".into(), "run.jar".into()], ..options };
@@ -1799,8 +1801,6 @@ mod tests {
         assert_eq!(launch.index, dir.join("docs/api").join("index.html"));
         assert!(dir.join("docs/api").is_dir());
         let class_path = joined(&["classes", "run.jar", "compile-only.jar"]);
-        // The files the walk finds have the platform's separators.
-        let found = |name: &str| at(name).replace('/', std::path::MAIN_SEPARATOR_STR);
         let expected = [
             ["-d", &at("docs/api")],
             ["-encoding", "GBK"],
@@ -1809,7 +1809,7 @@ mod tests {
             ["-classpath", &class_path],
             // Without `module-info.java` and its folder: the module has no module path.
             ["-sourcepath", &at("src/gen/in")],
-            [&found("src/a/A.java"), &found("src/gen/in/I.java")],
+            [&native("src/a/A.java"), &native("src/gen/in/I.java")],
         ];
         assert_eq!(args, expected.concat());
     }

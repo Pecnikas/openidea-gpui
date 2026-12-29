@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
+# Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
 # Runs the tests of each package one test binary at a time (the library's unit tests, every
 # integration test, then the doctests) and deletes each binary after its run. ide-host and ide-gpui
 # have some 80 test binaries each, of several hundred MB; all of them at once need more disk than a
@@ -8,6 +8,8 @@
 # unit tests, else the test file's name); `#` starts a comment.
 # --only runs just those names, for the macOS job that covers the Linux exclusions.
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
+# --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
+# `--shard alone` runs only it. Give every job the same --alone, so that the target is in exactly one of them.
 set -uo pipefail
 
 # jq.exe on Windows ends its lines with CRLF.
@@ -17,16 +19,31 @@ esac
 
 shard=1 shards=1
 if [ "${1:-}" = --shard ]; then
-  if ! [[ "${2:-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || [ "${BASH_REMATCH[1]}" -gt "${BASH_REMATCH[2]}" ]; then
-    echo "::error::--shard takes <k>/<n> with 1 <= k <= n"
+  if [ "${2:-}" = alone ]; then
+    shard=alone
+    [ "${3:-}" = --alone ] || { echo "::error::--shard alone needs --alone <package>:<target>"; exit 1; }
+  elif [[ "${2:-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && [ "${BASH_REMATCH[1]}" -le "${BASH_REMATCH[2]}" ]; then
+    shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]}
+  else
+    echo "::error::--shard takes <k>/<n> with 1 <= k <= n, or alone"
     exit 1
   fi
-  shard=${BASH_REMATCH[1]} shards=${BASH_REMATCH[2]}
+  shift 2
+fi
+alone= alone_found=false
+if [ "${1:-}" = --alone ]; then
+  alone=${2:?missing target}
   shift 2
 fi
 target_index=0
-# in_shard: whether the next test target belongs to this shard.
+# in_shard <package>:<target>: whether the next test target belongs to this shard.
 in_shard() {
+  if [ "$1" = "$alone" ]; then
+    alone_found=true
+    [ "$shard" = alone ]
+    return
+  fi
+  [ "$shard" != alone ] || return 1
   target_index=$((target_index + 1))
   [ $(((target_index - 1) % shards + 1)) -eq "$shard" ]
 }
@@ -84,7 +101,7 @@ test_flags() {
 run() { # <package> <target> <cargo target flags...>
   local pkg=$1 target=$2
   shift 2
-  in_shard || return 0
+  in_shard "$pkg:$target" || return 0
   local skip=()
   if [ -n "$skips_file" ]; then
     local name
@@ -157,13 +174,16 @@ for pkg in "${pkgs[@]}"; do
       test) run "$pkg" "$name" --test "$name" ;;
     esac
   done <<< "$kinds"
-  if grep -Eq '^(lib|rlib)[ ,]' <<< "$kinds" && in_shard; then
+  if grep -Eq '^(lib|rlib)[ ,]' <<< "$kinds" && in_shard "$pkg:doc"; then
     echo "::group::$pkg --doc"
     cargo test --locked -p "$pkg" --doc || failed+=("$pkg --doc")
     echo "::endgroup::"
   fi
 done
 
+if [ -n "$alone" ] && ! $alone_found; then
+  failed+=("--alone $alone: no such target")
+fi
 if [ ${#failed[@]} -gt 0 ]; then
   printf '::error::failed: %s\n' "${failed[@]}"
   exit 1
