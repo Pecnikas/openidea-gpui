@@ -344,10 +344,20 @@ async fn the_code_insight_limit_gates_the_provider_without_a_fixed_character_cei
     let small = open.documents.open(&file).unwrap();
     assert!(!small.large);
     assert!(bump(&open, small.id) >= 1);
-    let allowed =
-        plugin_syntax_decorations(&open_host, &plugins, "main", RequestId(1), small.id, vec![asked()], pair(), 2)
-            .await
-            .unwrap();
+    // The first call of a plugin can take longer than the edit path waits: the editor asks again then.
+    let mut allowed = None;
+    for id in 10..40 {
+        let ask =
+            plugin_syntax_decorations(&open_host, &plugins, "main", RequestId(id), small.id, vec![asked()], pair(), 2);
+        let batch = ask.await.unwrap();
+        let late = batch.late;
+        allowed = Some(batch);
+        if !late {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let allowed = allowed.unwrap();
     assert_eq!(allowed.marks.len(), 1, "{allowed:?}");
     assert_eq!(allowed.marks[0].token, "rainbow-1");
 
