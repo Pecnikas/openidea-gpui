@@ -725,6 +725,12 @@ impl TermView {
         }
     }
 
+    /// Tells a program that just started the size, which can have changed since it was asked to start.
+    pub fn tell_size(&mut self, cx: &mut App) {
+        let (cols, rows) = self.size();
+        (self.resized)(cols, rows, cx);
+    }
+
     /// Reflowing a narrower grid pushes the head of a wrapped line into the scrollback while blank rows stay below
     /// the cursor; growing and shrinking the height again takes those blank rows instead. The rows below the cursor
     /// that hold text and a view scrolled up stay as they are; the cursors follow their text.
@@ -2471,7 +2477,11 @@ impl TermPanel {
         let (files_backend, files_base) = (self.backend.clone(), root.unwrap_or_default());
         let view = cx.new(|cx| {
             let (send_id, resize_id) = (id.clone(), id.clone());
-            let resize_backend = backend.clone();
+            // Apart from the input, which a program may not read: the last size has to arrive last.
+            let sizes =
+                Serial::latest(backend.clone(), cx, |host, _, (id, cols, rows): (TerminalId, u16, u16)| async move {
+                    ops::term::term_resize(&host, id, cols, rows)
+                });
             let (complete_backend, complete_id) = (backend.clone(), id.clone());
             let input = Serial::new(backend.clone(), cx, |host, _, (id, text): (TerminalId, String)| async move {
                 ops::term::term_write(&host, id, text)
@@ -2482,11 +2492,9 @@ impl TermPanel {
                         input.push((id, text));
                     }
                 }),
-                Box::new(move |cols, rows, cx| {
+                Box::new(move |cols, rows, _| {
                     if let Some(id) = resize_id.get() {
-                        resize_backend
-                            .call(cx, move |host, _| async move { ops::term::term_resize(&host, id, cols, rows) })
-                            .detach();
+                        sizes.push((id, cols, rows));
                     }
                 }),
                 false,
@@ -2532,10 +2540,7 @@ impl TermPanel {
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.id.get() == Some(info.id)) {
                         tab.title = if info.title.is_empty() { tab.title.clone() } else { info.title };
                     }
-                    let (cols, rows) = view.read(cx).size();
-                    this.backend
-                        .call(cx, move |host, _| async move { ops::term::term_resize(&host, info.id, cols, rows) })
-                        .detach();
+                    view.update(cx, |v, cx| v.tell_size(cx));
                     cx.notify();
                 }
                 Err(e) => {

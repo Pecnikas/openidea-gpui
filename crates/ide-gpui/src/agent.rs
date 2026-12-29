@@ -426,6 +426,10 @@ pub struct AgentPanel {
     pub memory_page: Option<memory::MemoryPage>,
     _memory_search: Option<Subscription>,
     pub plugins_page: Option<plugins::PluginsPage>,
+    /// Which answers to the reads of the pages above still count.
+    pub reads: Reads,
+    /// The last read of the MCP servers, which also tells whether the IDE's own runs.
+    mcp_read: u64,
     _plugins_search: Option<Subscription>,
     /// The project's automations, their runs and the session schedules, kept current by `AutomationsChanged`.
     pub automation_snapshot: Option<Result<ide_agent::AutomationSnapshot, String>>,
@@ -449,6 +453,34 @@ pub struct AgentPanel {
     /// The badge count and (waiting, running) last reported.
     counts: (usize, (usize, usize)),
     _search: Subscription,
+}
+
+/// The lists Agent Settings reads whole, each again on every change.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Listed {
+    Mcp,
+    Memory,
+    Plugins,
+    Providers,
+    Skills,
+}
+
+/// Which read of each list was the last. Answers can come in another order than the reads were asked in, and an
+/// older one would show the list as it was before a change.
+#[derive(Default)]
+pub struct Reads(HashMap<Listed, u64>);
+
+impl Reads {
+    /// Starts a read of `list`, or takes a change that answered with the list: whatever was asked before is stale.
+    pub fn next(&mut self, list: Listed) -> u64 {
+        let last = self.0.entry(list).or_default();
+        *last += 1;
+        *last
+    }
+
+    pub fn is_last(&self, list: Listed, read: u64) -> bool {
+        self.0.get(&list) == Some(&read)
+    }
 }
 
 /// How many conversations stay in memory: the one shown and the last few shown before it. Another one is read again
@@ -641,6 +673,8 @@ impl AgentPanel {
             memory_page: None,
             _memory_search: None,
             plugins_page: None,
+            reads: Reads::default(),
+            mcp_read: 0,
             _plugins_search: None,
             automation_snapshot: None,
             automations_asked: 0,

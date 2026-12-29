@@ -4792,6 +4792,10 @@ impl Workspace {
                     self.sync_project_plugins(cx);
                     if *trusted {
                         self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
+                        // Trusted elsewhere, for example with its parent folder in another window: nothing is left to ask.
+                        if let Some(question) = &self.trust_question {
+                            question.update(cx, |_, cx| cx.emit(crate::trust::QuestionEvent::Dismissed));
+                        }
                     }
                     cx.notify();
                 }

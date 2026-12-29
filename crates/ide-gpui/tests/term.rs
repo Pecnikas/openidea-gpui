@@ -34,9 +34,18 @@ fn type_line(rig: &mut Rig, view: &Entity<TermView>, line: &str) {
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write(line, cx)));
 }
 
+#[track_caller]
 fn wait_text(rig: &mut Rig, view: &Entity<TermView>, needle: &str) {
-    let view = view.clone();
-    rig.until(needle, |cx| view.read_with(cx, |v, _| v.text().contains(needle)));
+    let (view, from) = (view.clone(), std::panic::Location::caller().line());
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    rig.until(needle, |cx| {
+        view.read_with(cx, |v, _| {
+            let text = v.text();
+            let late = std::time::Instant::now() > end && !text.contains(needle);
+            assert!(!late, "line {from}: no {needle:?} in {:?}, {} lines above: {text:?}", v.size(), v.history());
+            text.contains(needle)
+        })
+    });
 }
 
 #[gpui_kit::test]
@@ -94,8 +103,38 @@ fn resizing_the_view_resizes_the_pty(cx: &mut TestAppContext) {
     } else {
         "stty size"
     };
-    type_line(&mut rig, &view, size);
-    wait_text(&mut rig, &view, "31 101");
+    // The size and the input go to the shell on their own, so one question can come before the size.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !view.read_with(&rig.cx, |v, _| v.text().contains("31 101")) {
+        assert!(std::time::Instant::now() < deadline, "{}", view.read_with(&rig.cx, |v, _| v.text()));
+        type_line(&mut rig, &view, size);
+        rig.settle(std::time::Duration::from_millis(500));
+    }
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_last_of_many_sizes_is_the_one_the_shell_keeps(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let panel = panel(&mut rig);
+    let view = view(&rig, &panel);
+    type_line(&mut rig, &view, "echo re''ady");
+    wait_text(&mut rig, &view, "ready");
+    for round in 0..20u16 {
+        // As dragging the edge of the panel does.
+        for cols in 60..100 {
+            rig.cx.update(|_, cx| view.update(cx, |v, cx| v.resize(cols, 30, cx)));
+        }
+        let last = 100 + round;
+        rig.cx.update(|_, cx| view.update(cx, |v, cx| v.resize(last, 30, cx)));
+        rig.settle(std::time::Duration::from_millis(100));
+        type_line(&mut rig, &view, &format!("echo \"$(stty size) in {round}.\""));
+        let v = view.clone();
+        rig.until("the answer", |cx| v.read_with(cx, |v, _| v.text().contains(&format!(" in {round}.\n"))));
+        let text = view.read_with(&rig.cx, |v, _| v.text());
+        assert!(text.contains(&format!("30 {last} in {round}.")), "{text}");
+    }
 }
 
 #[gpui_kit::test]

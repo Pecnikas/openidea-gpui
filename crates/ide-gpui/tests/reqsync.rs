@@ -96,10 +96,11 @@ fn sync_requirements_chooses_applies_cancels_and_finds_nothing_more(cx: &mut Tes
     assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.choose(0, 1, cx)));
     rig.cx.simulate_keystrokes("enter");
-    let file = path.clone();
-    rig.until("the requirements written", |_| std::fs::read_to_string(&file).unwrap() != original);
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("{original}PyYAML\nRequests\ngoogle-y\n"));
-    assert!(rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<SyncDialog>().is_none()));
+    // An existing file is written in place, so it can be seen empty for a moment.
+    let (file, written) = (path.clone(), format!("{original}PyYAML\nRequests\ngoogle-y\n"));
+    rig.until("the requirements written", |_| std::fs::read_to_string(&file).unwrap() == written);
+    let ws = rig.ws.clone();
+    rig.until("the closed dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<SyncDialog>().is_none()));
 
     // A repeated scan proposes nothing.
     rig.cx.update(|window, cx| {
