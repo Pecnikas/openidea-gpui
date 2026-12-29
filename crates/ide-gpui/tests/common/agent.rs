@@ -110,9 +110,7 @@ pub fn shown(cx: &mut VisualTestContext, selector: &str) -> bool {
 
 pub fn right_click(cx: &mut VisualTestContext, selector: &str) {
     let selector: &'static str = Box::leak(selector.to_owned().into_boxed_str());
-    let at = crate::common::settled(cx, selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
-    cx.simulate_mouse_down(at, MouseButton::Right, Modifiers::none());
-    cx.simulate_mouse_up(at, MouseButton::Right, Modifiers::none());
+    crate::common::press(cx, selector, MouseButton::Right, Modifiers::none(), 1);
     cx.run_until_parked();
 }
 
@@ -270,7 +268,7 @@ impl AgentRig {
                     return;
                 }
                 if self.rig.cx.debug_bounds(selector).is_some_and(|now| now.center() == at) {
-                    self.rig.cx.simulate_click(at, Modifiers::default());
+                    crate::common::press(&mut self.rig.cx, selector, MouseButton::Left, Modifiers::default(), 1);
                     self.rig.cx.simulate_mouse_move(point(px(300.), px(500.)), None, Modifiers::default());
                     self.rig.cx.run_until_parked();
                 }
