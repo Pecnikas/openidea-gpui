@@ -233,18 +233,24 @@ impl AgentPanel {
 
     /// Lists the skills again (Rescan), for the page and the composer's picker.
     pub fn load_skills(&mut self, cx: &mut Context<Self>) {
+        let read = self.reads.next(super::Listed::Skills);
         let call = self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
-            this.update(cx, |this, cx| {
-                this.skills_listed(result, cx);
-            })
-            .ok();
+            this.update(cx, |this, cx| this.skills_answered(read, result, cx)).ok();
         })
         .detach();
     }
 
+    /// The answer to read number `read`; one that a later read or a change has overtaken is dropped.
+    pub fn skills_answered(&mut self, read: u64, result: Result<Vec<AgentSkillState>, String>, cx: &mut Context<Self>) {
+        if self.reads.is_last(super::Listed::Skills, read) {
+            self.skills_listed(result, cx);
+        }
+    }
+
     fn skills_listed(&mut self, result: Result<Vec<AgentSkillState>, String>, cx: &mut Context<Self>) {
+        self.reads.next(super::Listed::Skills);
         if let Ok(skills) = &result {
             self.skills = Some(skills.clone());
         }
