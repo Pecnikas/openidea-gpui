@@ -2170,6 +2170,22 @@ fn a_hidden_agent_is_not_offered_for_new_tasks(cx: &mut TestAppContext) {
     assert!(shown(&mut a));
 }
 
+/// The second is hidden while the first is still being saved.
+#[gpui_kit::test]
+fn agents_hidden_one_after_the_other_are_all_hidden(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, _, cx| {
+        p.agent_set_hidden("scripted", true, cx);
+        p.agent_set_hidden("claude", true, cx);
+    });
+    a.wait("both hidden", |p| !p.offers("scripted") && !p.offers("claude"));
+    a.update(|p, _, cx| {
+        p.agent_set_hidden("claude", false, cx);
+        p.agent_set_hidden("scripted", false, cx);
+    });
+    a.wait("both offered again", |p| p.offers("scripted") && p.offers("claude"));
+}
+
 /// Opens Configure of agent `id`. The providers and the installs come in on their own and move the page's buttons, so a
 /// click before that can miss.
 fn configure(a: &mut AgentRig, id: &str) {

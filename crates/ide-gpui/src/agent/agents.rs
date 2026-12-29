@@ -923,7 +923,11 @@ impl AgentPanel {
 
     /// Leaves agent `id` out where one is chosen for new work, or offers it again.
     pub fn agent_set_hidden(&mut self, id: &str, hide: bool, cx: &mut Context<Self>) {
-        let mut hidden = self.display.hidden_providers.clone();
+        // A choice that is still being saved is not in the settings yet.
+        let saving = self.display_saves.iter().rev().find(|(key, _)| *key == "hiddenProviders");
+        let mut hidden = saving
+            .and_then(|(_, ids)| serde_json::from_value::<Vec<String>>(ids.clone()).ok())
+            .unwrap_or_else(|| self.display.hidden_providers.clone());
         hidden.retain(|h| h != id);
         if hide {
             hidden.push(id.to_owned());
