@@ -639,18 +639,19 @@ async fn a_compaction_without_its_token_count_reads_the_context_usage() {
         Harness::connect(cli.clone(), config.path().into(), config.path().join("pending"), cwd_path, Vec::new()).await;
     let session = h.new_session().await;
     h.prompt(&session, "Reply with exactly: hello there").await.unwrap();
-    let mut usage = Vec::new();
-    for _ in 0..100 {
+    // The meter and the compaction's row learn it in two updates.
+    let (mut usage, mut row) = (Vec::new(), None);
+    for _ in 0..500 {
         usage = h.updates(&session, "usage_update");
-        if usage.last().is_some_and(|u| u["used"] == 4200) {
+        row = h.updates(&session, "tool_call_update").pop();
+        if usage.last().is_some_and(|u| u["used"] == 4200) && row.is_some() {
             break;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     assert!(cli.errors.lock().is_empty(), "{:?}", cli.errors.lock());
     assert_eq!(usage.last().map(|u| (u["used"].clone(), u["size"].clone())), Some((json!(4200), json!(200000))));
-    // The compaction's row learns it too.
-    let row = h.updates(&session, "tool_call_update").pop().unwrap();
+    let row = row.expect("the compaction's row");
     assert_eq!(row["_meta"]["openidea"]["compaction"]["postTokens"], 4200);
 }
 

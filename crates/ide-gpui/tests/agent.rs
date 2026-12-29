@@ -3018,6 +3018,53 @@ fn an_older_list_of_schedules_does_not_replace_a_newer_one(cx: &mut TestAppConte
     assert!(a.read(|p, _| p.automation_snapshot.as_ref().is_some_and(Result::is_ok)));
 }
 
+/// The pages of Agent Settings read their lists again on every change; an answer from before does not come back.
+#[gpui_kit::test]
+fn an_older_list_of_agent_settings_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    use ide_gpui::agent::{Listed, mcp::SettingsTab};
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Plugins, window, cx));
+    a.wait("the plugins", |p| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Plugins);
+        p.load_plugins(cx);
+        p.plugins_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Skills, window, cx));
+    a.wait("the skills", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Skills);
+        p.load_skills(cx);
+        p.skills_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Memory, window, cx));
+    a.wait("the memory", |p| p.memory_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Memory);
+        p.load_memory_page(cx);
+        p.memory_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.memory_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Providers, window, cx));
+    a.wait("the providers", |p| p.model_providers.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Providers);
+        p.reads.next(Listed::Providers);
+        p.model_providers_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.model_providers.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Mcp, window, cx));
+    a.wait("the servers", |p| p.mcp.as_ref().is_some_and(|g| matches!(g.servers, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Mcp);
+        p.reads.next(Listed::Mcp);
+        p.mcp_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.mcp.as_ref().is_some_and(|g| matches!(g.servers, Some(Ok(_))))));
+}
+
 /// Generate Commit Message with Agent: the scripted agent reads the changes in a throwaway task, its reply fills
 /// the commit message box without the code fence, and the task is deleted.
 #[gpui_kit::test]

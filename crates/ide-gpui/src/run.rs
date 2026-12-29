@@ -2549,13 +2549,7 @@ impl Run {
                         this.exited(run, code, cx);
                     }
                     if info.pty {
-                        let (cols, rows) = view.read(cx).size();
-                        this.backend
-                            .call_trusted(
-                                cx,
-                                move |host, _| async move { ops::run::run_resize(&host, info.id, cols, rows) },
-                            )
-                            .detach();
+                        view.update(cx, |v, cx| v.tell_size(cx));
                     }
                     cx.notify();
                 }
@@ -2603,8 +2597,13 @@ impl Run {
         let backend = self.backend.clone();
         let (workspace, link_backend, handle) = (self.workspace.clone(), self.backend.clone(), self.window.clone());
         let resize_id = id.clone();
-        let resize_backend = backend.clone();
         cx.new(|cx| {
+            // Apart from the input, which a program may not read: the last size has to arrive last.
+            let sizes =
+                Serial::latest(backend.clone(), cx, |host, w, (id, cols, rows): (RunId, u16, u16)| async move {
+                    host.require_trust(&w)?;
+                    ops::run::run_resize(&host, id, cols, rows)
+                });
             let input = Serial::new(backend, cx, |host, w, (id, text): (RunId, String)| async move {
                 host.require_trust(&w)?;
                 ops::run::run_stdin(&host, id, text)
@@ -2615,11 +2614,9 @@ impl Run {
                         input.push((id, text));
                     }
                 }),
-                Box::new(move |cols, rows, cx| {
+                Box::new(move |cols, rows, _| {
                     if let Some(id) = resize_id.get().filter(|_| pty) {
-                        resize_backend
-                            .call_trusted(cx, move |host, _| async move { ops::run::run_resize(&host, id, cols, rows) })
-                            .detach();
+                        sizes.push((id, cols, rows));
                     }
                 }),
                 !pty,
