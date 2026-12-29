@@ -392,10 +392,14 @@ fn a_plugin_hears_what_happens_in_the_window(cx: &mut TestAppContext) {
         "project-tree-expanded",
         "problems-changed",
     ];
-    for _ in 0..40 {
+    for n in 0..40 {
         rig.settle(std::time::Duration::from_millis(300));
+        // Its answer replaces a mark, so that a late one is waited for and not lost to the next.
+        let mark = format!("about: {n}");
+        run(&mut rig, "about", Some(&n.to_string()));
+        expect(&mut rig, &mark);
         run(&mut rig, "drain", None);
-        rig.settle(std::time::Duration::from_millis(100));
+        rig.until_clocked("the events", |cx| answer(&ws, cx).as_ref() != Some(&mark));
         heard.push_str(&answer(&ws, &rig.cx).unwrap_or_default());
         if wanted.iter().all(|w| heard.contains(w)) {
             return;
