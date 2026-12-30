@@ -52,7 +52,7 @@ pub fn supports(config: &RunConfig) -> bool {
         || p.starts_with("python")
         || matches!(p.as_str(), "py" | "pytest" | "py.test")
         || manager_run
-        || matches!(config.kind.as_str(), "native" | "python" | "pytest" | "unittest")
+        || matches!(config.kind.as_str(), "native" | "python" | "pytest" | "unittest" | "django")
 }
 
 /// Whether the runtime of `config` can record allocations: JVMs, and Python with memray except on Windows.

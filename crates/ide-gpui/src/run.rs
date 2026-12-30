@@ -3650,7 +3650,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "kotlin" => "file-kotlin-script",
         "zig" | "zig-application" => "file-zig",
         "native" => "file-binary",
-        "python" | "pytest" | "unittest" | "doctest" => "file-python",
+        "python" | "pytest" | "unittest" | "doctest" | "django" | "sphinx" => "file-python",
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
         _ => "toolwindow-terminal",

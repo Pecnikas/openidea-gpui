@@ -440,6 +440,118 @@ static PYTHON: Type = Type {
     },
 };
 
+/// The host and port of an address `runserver` takes: `host:port`, `[ipv6]:port` or `port`.
+fn django_address(value: &str) -> Option<(&str, &str)> {
+    let (host, port) = value.rsplit_once(':').unwrap_or(("", value));
+    let bracketed = host.starts_with('[') && host.ends_with(']');
+    let port_ok = !port.is_empty() && port.chars().all(|c| c.is_ascii_digit());
+    let host_ok = bracketed || !host.contains(':') && (!host.is_empty() || port == value);
+    (port_ok && host_ok).then_some((host, port))
+}
+
+static DJANGO: Type = Type {
+    id: "django",
+    label: "Django server",
+    owns_cwd: false,
+    defaults: &[("command", "python3"), ("manage", "manage.py"), ("host", "127.0.0.1"), ("port", "8000")],
+    fields: &[
+        f("manage", "Manage script"),
+        f("host", "Host"),
+        f("port", "Port"),
+        f("options", "Additional options"),
+        Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
+        only(req("command", "Command"), crate::python::custom_command_visible),
+        f("runnerArgs", "Runner arguments"),
+    ],
+    line: |q| {
+        let or = |key, other: &str| Some(p(q, key).trim()).filter(|v| !v.is_empty()).unwrap_or(other).to_owned();
+        let address = match (p(q, "host").trim(), p(q, "port").trim()) {
+            ("", port) => port.to_owned(),
+            (host, "") => format!("{host}:8000"),
+            (host, port) => format!("{host}:{port}"),
+        };
+        let own = vec![or("manage", "manage.py"), "runserver".into()];
+        let address = if address.is_empty() { vec![] } else { vec![address] };
+        line(or("command", "python3"), [words(q, "runnerArgs"), own, address, words(q, "options")].concat())
+    },
+    from: |c| {
+        if c.kind != "django" {
+            return None;
+        }
+        let at = c.args.windows(2).position(|w| w[1] == "runserver" && name_of(&w[0]) == "manage.py")?;
+        let rest = &c.args[at + 2..];
+        let (address, options) = match rest.split_first() {
+            // Django takes nothing but an address there.
+            Some((first, options)) if !first.starts_with('-') => (django_address(first)?, options),
+            _ => (("", ""), rest),
+        };
+        Some(params(&[
+            ("command", c.command.clone()),
+            ("runnerArgs", join_args(&c.args[..at])),
+            ("manage", c.args[at].clone()),
+            ("host", address.0.into()),
+            ("port", address.1.into()),
+            ("options", join_args(options)),
+        ]))
+    },
+};
+
+/// Sphinx options with a value of their own, which is no folder.
+const SPHINX_VALUE_OPTIONS: &[&str] = &["-d", "-D", "-t", "-A", "-w", "-j", "-c"];
+
+static SPHINX: Type = Type {
+    id: "sphinx",
+    label: "Sphinx task",
+    owns_cwd: false,
+    defaults: &[("command", "python3"), ("input", "docs"), ("output", "docs/_build"), ("builder", "html")],
+    fields: &[
+        f("input", "Input directory"),
+        f("output", "Output directory"),
+        f("builder", "Builder"),
+        f("options", "Additional options"),
+        Field { control: Control::Interpreter, ..f("interpreter", "Interpreter") },
+        only(req("command", "Command"), crate::python::custom_command_visible),
+        f("runnerArgs", "Runner arguments"),
+    ],
+    line: |q| {
+        let or = |key, other: &str| Some(p(q, key).trim()).filter(|v| !v.is_empty()).unwrap_or(other).to_owned();
+        let own = ["-m", "sphinx", "-b"].map(str::to_owned).to_vec();
+        let folders = vec![or("builder", "html"), or("input", "docs"), or("output", "docs/_build")];
+        line(or("command", "python3"), [words(q, "runnerArgs"), own, folders, words(q, "options")].concat())
+    },
+    from: |c| {
+        if c.kind != "sphinx" {
+            return None;
+        }
+        let at = c.args.windows(2).position(|w| w[0] == "-m" && w[1] == "sphinx")?;
+        let mut builder = "html".to_owned();
+        let (mut folders, mut options) = (Vec::new(), Vec::new());
+        let mut rest = c.args[at + 2..].iter();
+        while let Some(arg) = rest.next() {
+            if arg == "-b" || arg == "--builder" {
+                builder = rest.next()?.clone();
+            } else if let Some(own) = arg.strip_prefix("--builder=") {
+                builder = own.to_owned();
+            } else if SPHINX_VALUE_OPTIONS.contains(&arg.as_str()) {
+                options.extend([arg.clone()].into_iter().chain(rest.next().cloned()));
+            } else if !arg.starts_with('-') && folders.len() < 2 {
+                folders.push(arg.clone());
+            } else {
+                options.push(arg.clone());
+            }
+        }
+        let [input, output] = <[String; 2]>::try_from(folders).ok()?;
+        Some(params(&[
+            ("command", c.command.clone()),
+            ("runnerArgs", join_args(&c.args[..at])),
+            ("builder", builder),
+            ("input", input),
+            ("output", output),
+            ("options", join_args(&options)),
+        ]))
+    },
+};
+
 static PYTEST: Type = Type {
     id: "pytest",
     label: "pytest",
@@ -2120,7 +2232,7 @@ static UNITY_CONSOLE: Type = Type {
     from: |_| Some(Params::new()),
 };
 
-pub static TYPES: [&Type; 30 + cfg!(target_os = "macos") as usize] = [
+pub static TYPES: [&Type; 32 + cfg!(target_os = "macos") as usize] = [
     #[cfg(target_os = "macos")]
     &XCODE,
     &SHELL,
@@ -2130,6 +2242,8 @@ pub static TYPES: [&Type; 30 + cfg!(target_os = "macos") as usize] = [
     &NODE,
     &PYTHON,
     &PYTEST,
+    &DJANGO,
+    &SPHINX,
     &GO,
     &APPLICATION,
     &JAR,
@@ -2983,6 +3097,23 @@ mod tests {
         assert_eq!(apk_dir("debug"), "debug");
         assert_eq!(apk_dir("freeRelease"), "free/release");
         assert_eq!(apk_dir("freeArmDebug"), "freeArm/debug");
+    }
+
+    #[test]
+    fn django_servers_and_sphinx_tasks_keep_their_command_line_through_the_form() {
+        for (kind, args) in [
+            ("django", &["manage.py", "runserver"][..]),
+            ("django", &["manage.py", "runserver", "8001"]),
+            ("django", &["-X", "dev", "site/manage.py", "runserver", "0.0.0.0:80", "--noreload"]),
+            ("django", &["manage.py", "runserver", "[::1]:8000"]),
+            ("sphinx", &["-m", "sphinx", "-b", "html", "docs", "out", "-W", "-j", "4"]),
+        ] {
+            let ty = type_for(kind).unwrap();
+            let params = (ty.from)(&config(kind, "python3", args)).unwrap();
+            assert_eq!((ty.line)(&params).args, args, "{params:?}");
+        }
+        assert!((DJANGO.from)(&config("django", "python3", &["manage.py", "runserver", "somewhere"])).is_none());
+        assert!((SPHINX.from)(&config("sphinx", "python3", &["-m", "sphinx", "docs"])).is_none());
     }
 
     fn android_app() -> RunConfig {
