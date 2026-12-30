@@ -482,7 +482,11 @@ impl LogcatPanel {
                 .rounded(metrics::control_radius())
                 .cursor_pointer()
                 .when(i == self.picked, |d| d.bg(p.hover))
-                .child(div().min_w_0().truncate().child(item.label.clone()))
+                .child(div().min_w_0().truncate().child({
+                    let mark = HighlightStyle { color: Some(p.completion_match), ..Default::default() };
+                    let typed = (!item.typed.is_empty()).then(|| (item.typed.clone(), mark));
+                    StyledText::new(item.label.clone()).with_highlights(typed)
+                }))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(item.detail.clone()))
                 // The field keeps the focus.
                 .on_mouse_down(

@@ -772,7 +772,8 @@ fn the_filter_completes_its_keys_and_the_values_of_the_log(cx: &mut TestAppConte
     // Arrows pick a row, Escape closes the list and keeps the text.
     rig.cx.simulate_input("p");
     rig.cx.run_until_parked();
-    rig.cx.simulate_keystrokes("down down enter");
+    let pid = panel.read_with(&rig.cx, |p, _| p.suggestions().iter().position(|s| s.label == "pid:")).unwrap();
+    rig.cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(pid)));
     rig.cx.run_until_parked();
     assert!(text(&rig).ends_with(" pid:"), "{}", text(&rig));
     rig.cx.simulate_keystrokes("ctrl-space escape");
