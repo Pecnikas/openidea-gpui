@@ -36,7 +36,7 @@ sdk/rust/openidea-plugin/     # the Rust SDK (host API, Plugin trait, mock host)
 crates/ide-plugin/tests/fixtures/  # test plugins: hello, jobs, language-toy, misbehave, semantic-tokens, hover, commit, inlay-hints, decorations
 ```
 
-The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.27.0`, world
+The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.28.0`, world
 `plugin`).
 
 ## 1. Quick start
@@ -568,6 +568,12 @@ are always available. Calling a gated function without its capability returns
 (Git Toolbox still shows the branch without `vcs.write`).
 
 ## 3. Writing code (Rust SDK)
+
+### API 1.28
+
+Plugins can implement [MCP tool visibility](../docs/en/plugins/guides/mcp.mdx) with
+`McpToolVisibility` and register `mcp, mcp_visibility`. The host refreshes the cached
+list on settings changes. Call `host::mcp_tools_changed()` for other runtime changes.
 
 ### API 1.27
 

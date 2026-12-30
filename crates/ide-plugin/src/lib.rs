@@ -31,6 +31,7 @@ pub use sandbox::{
 };
 pub use types::*;
 pub use wasmtime::component::Component;
+pub use wit_host::visibility_bindings::exports::openidea::plugin::mcp_tool_visibility::ToolVisibility;
 pub use wit_host::{normalize_view_badge, validate_loopback_port};
 
 mod execution;

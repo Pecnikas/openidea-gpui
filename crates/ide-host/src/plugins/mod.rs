@@ -281,6 +281,8 @@ struct LoadedPlugin {
     runtime: Mutex<Option<Arc<Actor>>>,
     /// Event batches handed to the actor and not finished yet.
     batches: Arc<Mutex<Batches>>,
+    /// Check for the optional export once per loaded package, before starting any guest code.
+    mcp_visibility: std::sync::OnceLock<bool>,
 }
 
 #[derive(Default)]
@@ -765,6 +767,7 @@ impl PluginHost {
                     meta: Mutex::new(meta),
                     activating: Mutex::new(()),
                     batches: Arc::default(),
+                    mcp_visibility: Default::default(),
                     runtime: Mutex::new(None),
                 }),
             );
@@ -2798,6 +2801,7 @@ impl PluginHost {
     /// targets and run configurations, and delivers
     /// `project-closed` to subscribed plugins.
     pub fn project_closed(&self, root: &Path, window: &str) {
+        self.shared.mcp_visibility.forget_window(window);
         self.close_reviews(window);
         self.shared.diff_reviews.lock().retain(|_, r| r.client != window);
         self.shared.close_project_generation(root);
@@ -4015,6 +4019,7 @@ impl PluginHost {
             meta: Mutex::new(Meta::new()),
             activating: Mutex::new(()),
             batches: Arc::default(),
+            mcp_visibility: Default::default(),
             runtime: Mutex::new(None),
         });
         {
@@ -4436,6 +4441,7 @@ impl PluginHost {
     }
 
     fn stop(&self, plugin: &LoadedPlugin) {
+        self.shared.mcp_visibility.invalidate_plugin(plugin.id());
         self.stop_web_ptys(plugin.id());
         self.clear_plugin_navigation(plugin.id());
         self.clear_plugin_endpoints(plugin.id());
