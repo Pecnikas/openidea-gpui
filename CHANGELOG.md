@@ -68,6 +68,9 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Find Usages lists results while the servers are still searching and has a settings dialog. When a search ends early, the list says that usages may be missing. The preview below the results is a real editor, and results stay on their code while you edit.
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
+- Recent Files selects the best match and finds files by their path. Type Hierarchy says so when there is no type at the caret.
+- Drag the corner where two tool windows meet to resize both. The detached Terminal keeps its size and place. Themes can underline the selected editor tab (`--tab-underline-selected`).
+- Interrupted downloads of tools and JDKs go on where they stopped.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 - File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are. The groups start closed and open for a file you search for, select or create. It is on by default, unless you changed the options of the Project view before.
 - A dialog blocks the shortcuts of the window beneath it. The windows of the generators and refactorings, such as Override Methods and Pull Members Up, are such dialogs now.
@@ -214,6 +217,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Python: Create Test keeps the test framework of an existing file, Install package is not offered for modules of attached projects, and the language servers know the chosen Conda or Pixi environment.
 - Maven: Offline Mode applies to every build, and a dependency whose POM is missing is named after a reload. Tomcat: the WAR is built again after another Maven profile is chosen.
 - Android: Logcat goes on when a device reconnects, its filter completes regular expressions and negated keys, and the default Build Variant follows `isDefault`.
+- Files of libraries, SDKs and archives can no longer be renamed, moved or deleted from the Project view. Copying them into the project works.
+- A changed file opened through a link has its Git colour in the Project view. Problems of deleted files disappear, and the index notices folders renamed only in letter case.
 - A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
 - Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
 - Logged classes become links in the run console also while the project is still being indexed.
