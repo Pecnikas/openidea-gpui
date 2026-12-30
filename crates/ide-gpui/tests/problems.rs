@@ -555,3 +555,27 @@ fn group_by_inspection_lists_the_problems_under_what_reported_them(cx: &mut Test
     click(&mut rig, "problem-inspection-0-0");
     assert!(gap(&mut rig) < open, "a click folds the inspection's problems");
 }
+
+/// A server may never send an empty list for a deleted file.
+#[gpui_kit::test]
+fn problems_of_deleted_files_and_folders_go_away(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n"), ("dir/b.txt", b"x\n"), ("saved.txt", b"x\n")]);
+    let [a, b, saved] = ["a.txt", "dir/b.txt", "saved.txt"].map(|n| rig.project().join(n));
+    for path in [&a, &b, &saved] {
+        send(&mut rig, path, Severity::Error, 0);
+    }
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let count = |rig: &Rig, path: &Path| intel.read_with(&rig.cx, |i, _| i.diagnostics_for(path).len());
+    assert_eq!([&a, &b, &saved].map(|p| count(&rig, p)), [1, 1, 1]);
+    std::fs::remove_file(&a).unwrap();
+    std::fs::remove_dir_all(b.parent().unwrap()).unwrap();
+    let event = IdeEvent::FsChanged {
+        created: vec![],
+        modified: vec![],
+        removed: vec![a.clone().into(), b.parent().unwrap().to_path_buf().into(), saved.clone().into()],
+        ignore_rules: vec![],
+    };
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(BackendEvent::Ide(event))));
+    assert_eq!([&a, &b, &saved].map(|p| count(&rig, p)), [0, 0, 1], "a file that is back keeps its problems");
+}
