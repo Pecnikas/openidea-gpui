@@ -29,7 +29,7 @@ pub use structure::{
     structure_war_plan, structure_web_artifacts,
 };
 pub use tsc_watch::{ts_out_dir, tsc_watch, tsc_watch_roots};
-pub use up_to_date::{forget_menu_builds, menu_up_to_date, record_menu_build};
+pub use up_to_date::{class_files_stamp, forget_menu_builds, menu_up_to_date, record_menu_build};
 
 use crate::process::{self, Stream};
 use crate::{BuildModel, maven};
@@ -1155,17 +1155,86 @@ fn build_slot(root: &Path) -> Arc<Mutex<()>> {
     Arc::clone(map.lock().unwrap().entry(key).or_default())
 }
 
+/// The builds that write Maven's output folders now: the IDE's Java build and Maven's own.
+static MAVEN_OUTPUTS: Mutex<Vec<OutputsClaim>> = Mutex::new(Vec::new());
+
+pub(crate) const WAITING: &str = "Waiting for the running build of this project";
+
+#[derive(Clone)]
+struct OutputsClaim {
+    id: u64,
+    /// The opened folder the build runs in, first, and the folders of its projects outside it.
+    dirs: Vec<PathBuf>,
+    maven: bool,
+}
+
+impl OutputsClaim {
+    /// Builds of folders apart from each other never meet. A Maven build has its folders for
+    /// itself; the IDE's builds of one opened folder share them, as locks of their own keep them
+    /// apart, but those of two windows on overlapping folders have only this one.
+    fn excludes(&self, other: &Self) -> bool {
+        (self.maven || other.maven || self.dirs[0] != other.dirs[0])
+            && self.dirs.iter().any(|a| other.dirs.iter().any(|b| a.starts_with(b) || b.starts_with(a)))
+    }
+}
+
+/// A build's hold on Maven's output folders.
+pub(crate) struct MavenOutputs(u64);
+
+impl Drop for MavenOutputs {
+    fn drop(&mut self) {
+        MAVEN_OUTPUTS.lock().unwrap().retain(|claim| claim.id != self.0);
+    }
+}
+
+/// Waits until no other build writes the output folders below `root` and `outside`.
+pub(crate) fn claim_maven_outputs(
+    root: &Path,
+    outside: impl Iterator<Item = PathBuf>,
+    maven: bool,
+    cancel: &CancellationToken,
+    on_event: &(dyn Fn(BuildEvent) + Sync),
+) -> IdeResult<MavenOutputs> {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let dirs = std::iter::once(root.to_path_buf())
+        .chain(outside)
+        .map(|dir| dunce::canonicalize(&dir).unwrap_or(dir))
+        .collect();
+    let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let claim = OutputsClaim { id, dirs, maven };
+    acquire_turn(
+        || {
+            let mut claims = MAVEN_OUTPUTS.lock().unwrap();
+            if claims.iter().any(|other| claim.excludes(other)) {
+                return Err(std::sync::TryLockError::WouldBlock);
+            }
+            claims.push(claim.clone());
+            Ok(MavenOutputs(id))
+        },
+        cancel,
+        || on_event(BuildEvent::Progress { message: WAITING.into(), fraction: None }),
+    )
+}
+
 /// Waits for the project root's build turn. A cancelled build gives the turn
 /// up without taking it; a poisoned slot (a build panicked mid-step) still
 /// hands out the lock so later builds are not wedged forever.
 fn acquire_build_turn<'a>(
     slot: &'a Mutex<()>,
-    cancel: &'a CancellationToken,
+    cancel: &CancellationToken,
     on_wait: impl FnOnce(),
 ) -> IdeResult<std::sync::MutexGuard<'a, ()>> {
+    acquire_turn(|| slot.try_lock(), cancel, on_wait)
+}
+
+fn acquire_turn<G>(
+    try_lock: impl Fn() -> std::sync::TryLockResult<G>,
+    cancel: &CancellationToken,
+    on_wait: impl FnOnce(),
+) -> IdeResult<G> {
     let mut on_wait = Some(on_wait);
     loop {
-        match slot.try_lock() {
+        match try_lock() {
             Ok(guard) => return Ok(guard),
             Err(std::sync::TryLockError::WouldBlock) => {
                 if cancel.is_cancelled() {
@@ -1202,12 +1271,23 @@ pub fn run(
     cancel: &CancellationToken,
     on_event: &(dyn Fn(BuildEvent) + Sync),
 ) -> IdeResult<BuildResult> {
+    // Taken before the build slot, as the IDE's Java build does.
+    let _outputs = (plan.system == BuildSystem::Maven)
+        .then(|| claim_maven_outputs(root, plan.steps.iter().map(|step| step.cwd.clone()), true, cancel, on_event))
+        .transpose()?;
+    run_sharing_outputs(root, plan, cancel, on_event)
+}
+
+/// [`run`] from inside the IDE's Java build, which holds the outputs already.
+pub(crate) fn run_sharing_outputs(
+    root: &Path,
+    plan: &BuildPlan,
+    cancel: &CancellationToken,
+    on_event: &(dyn Fn(BuildEvent) + Sync),
+) -> IdeResult<BuildResult> {
     let slot = build_slot(root);
     let _turn = acquire_build_turn(&slot, cancel, || {
-        on_event(BuildEvent::Progress {
-            message: "Waiting for the running build of this project".into(),
-            fraction: None,
-        })
+        on_event(BuildEvent::Progress { message: WAITING.into(), fraction: None })
     })?;
     let started = Instant::now();
     on_event(BuildEvent::Started { system: plan.system, title: plan.title.clone() });

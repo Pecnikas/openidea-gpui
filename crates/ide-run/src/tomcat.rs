@@ -916,7 +916,7 @@ pub fn sync_outputs(
     base: &Path,
     module: &Path,
     class_paths: &[PathBuf],
-    cached_output: Option<&Path>,
+    recorded_output: Option<&Path>,
     resources_only: bool,
 ) -> IdeResult<bool> {
     let dest = base.join("deployment");
@@ -929,11 +929,12 @@ pub fn sync_outputs(
     if !dest.join("WEB-INF").is_dir() {
         return Ok(false);
     }
-    // The IDE builds outside the source tree. Only the WAR module's own output belongs in WEB-INF/classes.
+    // The IDE's Java build knows the module's output, which may be anywhere. Only that belongs in
+    // WEB-INF/classes.
     let (own, others): (Vec<_>, Vec<_>) = class_paths
         .iter()
         .filter(|p| p.is_dir())
-        .partition(|p| cached_output.map_or_else(|| p.starts_with(module), |out| p.as_path() == out));
+        .partition(|p| recorded_output.map_or_else(|| p.starts_with(module), |out| p.as_path() == out));
     if own.is_empty() {
         tracing::debug!("Tomcat update needs a WAR rebuild: no module output on the classpath");
         return Ok(false);
