@@ -6347,6 +6347,7 @@ dependencies = [
 name = "ide-docker"
 version = "0.1.56"
 dependencies = [
+ "dunce",
  "ide-core",
  "serde",
  "serde_json",
@@ -6934,9 +6935,9 @@ dependencies = [
 name = "ide-remote"
 version = "0.1.56"
 dependencies = [
+ "blake3",
  "dunce",
  "futures",
- "blake3",
  "globset",
  "ide-core",
  "ide-run",
@@ -6961,10 +6962,10 @@ dependencies = [
  "encoding_rs",
  "ide-build",
  "ide-core",
+ "ide-jvm-attach",
  "ide-language",
  "ide-vfs",
  "ide-workspace",
- "ide-jvm-attach",
  "libc",
  "parking_lot 0.12.5",
  "portable-pty",

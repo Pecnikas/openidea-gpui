@@ -202,7 +202,7 @@ impl ServicesPanel {
                     Ok(snapshot) => {
                         this.error = match &snapshot.availability {
                             DockerAvailability::Ready { .. } => None,
-                            DockerAvailability::NotInstalled => Some("Docker is not installed".into()),
+                            DockerAvailability::NotInstalled => Some("Docker or Podman not found".into()),
                             DockerAvailability::DaemonDown { message, .. } => Some(message.clone()),
                             #[allow(unreachable_patterns)]
                             _ => None,
