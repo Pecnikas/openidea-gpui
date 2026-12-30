@@ -507,6 +507,32 @@ fn refused(a: &mut AgentRig) {
     until(a.cx(), "the refusal", |cx| probe.read_with(cx, |p, _| p.error.is_some()));
 }
 
+/// Two quick changes of one session setting both count, though the first is still on its way.
+#[gpui_kit::test]
+fn quick_changes_of_a_sessions_settings_add_up(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo hi");
+    for name in ["one", "two", "three"] {
+        a.update(|p, _, cx| {
+            let mut next = p.mcp_overrides();
+            next.insert(name.to_owned(), false);
+            p.set_session_mcp(next, cx);
+        });
+    }
+    let all: std::collections::BTreeMap<_, _> = ["one", "two", "three"].map(|n| (n.to_owned(), false)).into();
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), all, "shown at once");
+    a.wait("the task's settings", |p| p.task(&task).is_some_and(|t| t.mcp_overrides == all));
+
+    // Refused: the setting shows what the task has.
+    let id = task.clone();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::agent::agent_archive(&backend.host, &backend.window, id).unwrap();
+    a.wait("archived", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Archived));
+    a.update(|p, _, cx| p.set_session_mcp(Default::default(), cx));
+    refused(&mut a);
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), all);
+}
+
 /// A message the backend refuses goes back to the composer it was sent from, with its picture.
 #[gpui_kit::test]
 fn a_message_that_cannot_be_sent_returns_to_its_composer(cx: &mut TestAppContext) {

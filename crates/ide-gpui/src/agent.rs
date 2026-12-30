@@ -22,6 +22,7 @@ pub mod memory;
 mod openfile;
 pub mod organize;
 pub mod outline;
+mod overrides;
 mod pictures;
 pub mod plugins;
 pub mod preview;
@@ -286,6 +287,8 @@ pub struct AgentPanel {
     new_skills: BTreeMap<String, AgentSkillMode>,
     new_memory: AgentMemoryOverrides,
     new_mcp: BTreeMap<String, bool>,
+    /// The settings of sessions being changed, by task.
+    changing: HashMap<String, overrides::Changing>,
     /// The configured MCP servers and whether the IDE's own runs, for the composer's MCP picker.
     pub mcp_catalog: Option<(Vec<ide_agent::McpServer>, bool)>,
     /// The window's subscription to the project's agent events.
@@ -579,6 +582,7 @@ impl AgentPanel {
             files: Vec::new(),
             images: Vec::new(),
             composers: HashMap::new(),
+            changing: HashMap::new(),
             held: Vec::new(),
             window_handle: window.window_handle(),
             error: None,
@@ -803,6 +807,7 @@ impl AgentPanel {
     /// Forgets what belongs to the previous project when the window opens another folder.
     fn reset_project_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composers.clear();
+        self.changing.clear();
         self.files.clear();
         self.images.clear();
         self.sent.clear();
@@ -930,6 +935,7 @@ impl AgentPanel {
                 }
                 self.tasks.retain(|t| t.id != id);
                 self.composers.remove(&Some(id.clone()));
+                self.changing.remove(&id);
                 self.held.retain(|t| *t != id);
                 self.entries.remove(&id);
                 self.loading.remove(&id);
@@ -1648,21 +1654,6 @@ impl AgentPanel {
         cx.notify();
     }
 
-    /// The skill modes of the selected task, or of the next new task.
-    pub fn skill_overrides(&self) -> BTreeMap<String, AgentSkillMode> {
-        match self.selected.as_deref().and_then(|id| self.task(id)) {
-            Some(task) => task.skill_overrides.clone(),
-            None => self.new_skills.clone(),
-        }
-    }
-
-    pub fn memory_overrides(&self) -> AgentMemoryOverrides {
-        match self.selected.as_deref().and_then(|id| self.task(id)) {
-            Some(task) => task.memory_overrides.as_deref().cloned().unwrap_or_default(),
-            None => self.new_memory.clone(),
-        }
-    }
-
     /// Turns a skill off for the session, or back on in the mode its settings give it.
     pub fn toggle_skill(&mut self, name: &str, cx: &mut Context<Self>) {
         let Some(state) = self.skills.iter().flatten().find(|s| s.skill.name == name).cloned() else { return };
@@ -1675,20 +1666,6 @@ impl AgentPanel {
         self.set_skill_overrides(overrides, cx);
     }
 
-    /// Sets the session's skill overrides: on the selected task, or for the next new task.
-    pub fn set_skill_overrides(&mut self, overrides: BTreeMap<String, AgentSkillMode>, cx: &mut Context<Self>) {
-        match self.selected.clone() {
-            Some(task) => {
-                let call = self.backend.call(cx, move |host, w| async move {
-                    ops::agent::agent_set_skill_overrides(&host, &w, task, overrides)
-                });
-                self.after(call, |this, task, cx| this.apply(AgentEvent::Task { task: Box::new(task) }, cx), cx);
-            }
-            None => self.new_skills = overrides,
-        }
-        cx.notify();
-    }
-
     /// Leaves a memory entry out of the session, or puts it back.
     pub fn toggle_memory(&mut self, id: &str, cx: &mut Context<Self>) {
         let base = self.memory.iter().flat_map(|m| &m.entries).find(|e| e.entry.id == id).map(|e| e.mode);
@@ -1696,16 +1673,7 @@ impl AgentPanel {
         let now = overrides.entries.get(id).copied().or(base).unwrap_or_default();
         let next = if now == AgentMemoryMode::Off { AgentMemoryMode::Auto } else { AgentMemoryMode::Off };
         overrides.entries.insert(id.to_owned(), next);
-        match self.selected.clone() {
-            Some(task) => {
-                let call = self.backend.call(cx, move |host, w| async move {
-                    ops::agent::agent_set_memory_overrides(&host, &w, task, overrides)
-                });
-                self.after(call, |this, task, cx| this.apply(AgentEvent::Task { task: Box::new(task) }, cx), cx);
-            }
-            None => self.new_memory = overrides,
-        }
-        cx.notify();
+        self.set_overrides(overrides::Overrides::Memory(overrides), cx);
     }
 
     fn picker_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
