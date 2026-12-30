@@ -105,6 +105,8 @@ pub enum AgentPanelEvent {
     OpenUrl(String),
     /// A task finished, needs input or failed; `shown` when it is the task on screen.
     Attention { task: String, title: String, reason: AgentAttentionReason, shown: bool },
+    /// The task was read, or no longer waits for an answer (`read` is false): what asked for it is over.
+    Settled { task: String, read: bool },
     /// The badge count or the running / waiting tasks changed.
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
@@ -913,6 +915,15 @@ impl AgentPanel {
                 if was_busy && !busy(&task) {
                     // A turn can create the files an earlier reply named: look for those again.
                     self.files_seen.retain(|_, file| *file);
+                }
+                if self.pinned.is_none()
+                    && let Some(before) = self.task(&task.id)
+                {
+                    let read = before.unread && !task.unread;
+                    let answered = before.status == AgentStatus::NeedsInput && task.status != AgentStatus::NeedsInput;
+                    if read || answered {
+                        cx.emit(AgentPanelEvent::Settled { task: task.id.clone(), read });
+                    }
                 }
                 let statusline = self.selected.as_deref() == Some(&task.id)
                     && self.task(&task.id).is_some_and(|before| Self::statusline_due(before, &task));

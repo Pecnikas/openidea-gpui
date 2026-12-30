@@ -583,6 +583,8 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
     /// The subscriptions of the agent tasks open in editor tabs, by tab key.
     agent_tabs: HashMap<String, Vec<Subscription>>,
+    /// The last balloon of each agent task, and whether it asks for an answer.
+    agent_balloons: HashMap<String, (u64, bool)>,
     pub(crate) gfx: crate::gfx::Quiet,
     pub(crate) view_mode: crate::modes::Mode,
     pub(crate) presentation_zoom: Option<i32>,
@@ -1530,6 +1532,7 @@ impl Workspace {
             session_task: None,
             _subscriptions: subscriptions,
             agent_tabs: HashMap::new(),
+            agent_balloons: HashMap::new(),
             gfx: crate::gfx::Quiet::default(),
             view_mode: crate::modes::Mode::Normal,
             presentation_zoom: None,
@@ -4143,7 +4146,9 @@ impl Workspace {
                 });
             }
             E::OpenInEditor { task } => self.open_agent_tab(task.clone(), window, cx),
+            E::Settled { task, read } => self.agent_settled(task, *read, cx),
             E::Removed { task } => {
+                self.agent_settled(task, true, cx);
                 let key = crate::agent::tab::tab_key(task);
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
@@ -4215,11 +4220,21 @@ impl Workspace {
             ide_agent::AgentAttentionReason::Finished => Level::Info,
         };
         let text = crate::agent::organize::attention_text(title, reason);
-        let ws = cx.entity().downgrade();
+        let (ws, about) = (cx.entity().downgrade(), task.clone());
         let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
             ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
         });
-        self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+        let id = self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+        self.agent_balloons.insert(about, (id, reason == ide_agent::AgentAttentionReason::Input));
+    }
+
+    /// Closes the balloon of a task that was read or deleted, or answered when it asked for that.
+    fn agent_settled(&mut self, task: &str, read: bool, cx: &mut Context<Self>) {
+        if self.agent_balloons.get(task).is_some_and(|(_, asks)| read || *asks)
+            && let Some((id, _)) = self.agent_balloons.remove(task)
+        {
+            self.overlay.update(cx, |o, cx| o.dismiss_balloon(id, cx));
+        }
     }
 
     /// Reports the agent tasks a reopened project found interrupted (Resume / Resume All, Review), and those its

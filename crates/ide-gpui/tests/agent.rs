@@ -501,6 +501,25 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
     assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
 }
 
+/// The balloon of a task closes once the task is read another way than through it.
+#[gpui_kit::test]
+fn reading_a_task_closes_its_balloon(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo shown");
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let release = hold_turn(&a);
+    a.send("slow 5");
+    a.wait("running", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Running));
+    a.update(|p, _, cx| p.select(None, cx));
+    release();
+    let probe = overlay.clone();
+    until(a.cx(), "the balloon", |cx| probe.read_with(cx, |o, _| !o.balloons().is_empty()));
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    rig::refresh(a.cx());
+    let probe = overlay.clone();
+    until(a.cx(), "the balloon to close", |cx| probe.read_with(cx, |o, _| o.balloons().is_empty()));
+}
+
 /// Waits for the backend's refusal, which `wait` would take for a failure.
 fn refused(a: &mut AgentRig) {
     let probe = a.panel.clone();

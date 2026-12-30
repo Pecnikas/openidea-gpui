@@ -269,15 +269,16 @@ impl Overlay {
         self.notify_with(level, text, Vec::new(), cx);
     }
 
-    /// A balloon (errors stay for five minutes of attention, the rest fade after ten seconds) that is also kept in the log.
+    /// A balloon (errors stay for five minutes of attention, the rest fade after ten seconds) that is also kept in the log;
+    /// its id for [`Self::dismiss_balloon`].
     pub fn notify_with(
         &mut self,
         level: Level,
         text: impl Into<String>,
         actions: Vec<(&'static str, NoticeAction)>,
         cx: &mut Context<Self>,
-    ) {
-        self.push(level, text.into(), actions, false, cx);
+    ) -> u64 {
+        self.push(level, text.into(), actions, false, cx)
     }
 
     /// An offer (Install, Download JDK): the balloon stays until the user acts or dismisses it.
@@ -298,7 +299,7 @@ impl Overlay {
         actions: Vec<(&'static str, NoticeAction)>,
         stay: bool,
         cx: &mut Context<Self>,
-    ) {
+    ) -> u64 {
         self.notice = Some((level, text.clone()));
         let left = if stay {
             u64::MAX
@@ -323,6 +324,7 @@ impl Overlay {
         }
         self.run_ticker(cx);
         cx.notify();
+        self.next_id
     }
 
     /// Balloons on screen, oldest first; at most three.
