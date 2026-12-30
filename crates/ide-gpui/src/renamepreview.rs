@@ -92,6 +92,7 @@ pub fn open(view: Entity<DocView>, name: &str, review: Review, window: &mut Wind
         note: Some(text(note).to_string()),
         action: text("Rename").to_string(),
         extra: None,
+        deliberate: incomplete,
         rows,
     };
     let edit = Rc::new(edit);

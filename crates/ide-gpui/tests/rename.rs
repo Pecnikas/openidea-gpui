@@ -192,6 +192,10 @@ fn a_rename_to_review_changes_what_is_checked(cx: &mut TestAppContext) {
     assert_eq!(text(&rig), "let foo = 1;\nuse(foo);\n", "Escape renames nothing");
     show(&mut rig);
     rig.cx.simulate_keystrokes("down space enter");
+    rig.settle(std::time::Duration::from_millis(200));
+    assert_eq!(text(&rig), "let foo = 1;\nuse(foo);\n", "Enter does not confirm a list that may be incomplete");
+    let apply = rig.cx.debug_bounds("edit-preview-apply").expect("the button").center();
+    rig.cx.simulate_click(apply, Default::default());
     let v = view(&rig);
     rig.until("the checked change", |cx| v.read_with(cx, |v, cx| v.text(cx)) == "let bar = 1;\nuse(foo);\n");
     rig.until("the closed preview", |cx| cx.debug_bounds("edit-preview").is_none());
