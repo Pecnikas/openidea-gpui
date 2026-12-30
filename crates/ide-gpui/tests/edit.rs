@@ -171,6 +171,26 @@ fn a_run_of_single_line_imports_opens_folded(cx: &mut TestAppContext) {
     assert!(view(&rig).read_with(&rig.cx, |v, cx| v.state.read(cx).display_map().is_folded_at(0)));
 }
 
+#[gpui_kit::test]
+fn a_page_is_an_action_and_shift_selects_it(cx: &mut TestAppContext) {
+    let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    let mut rig = rig_with(cx, &[("a.txt", text.as_bytes())]);
+    open(&mut rig, "a.txt");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    press(&mut rig, "pagedown");
+    let page = selected(&rig).start;
+    assert!(page > 0);
+    rig.cx.dispatch_action(ide_gpui::actions::PageUp);
+    assert_eq!(selected(&rig), 0..0);
+    rig.cx.dispatch_action(ide_gpui::actions::PageDown);
+    assert_eq!(selected(&rig), page..page);
+    press(&mut rig, "shift-pageup");
+    assert_eq!(selected(&rig), 0..page);
+    rig.cx.dispatch_action(ide_gpui::actions::PageDownWithSelection);
+    assert_eq!(selected(&rig), page..page);
+}
+
 fn carets(rig: &Rig) -> Vec<std::ops::Range<usize>> {
     view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).selections().into_iter().map(|(r, _)| r).collect())
 }

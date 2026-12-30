@@ -72,6 +72,10 @@ actions!(
         CopyPathWithLineNumber,
         CopyAbsolutePathWithLineNumber,
         EscapeEntities,
+        PageUp,
+        PageDown,
+        PageUpWithSelection,
+        PageDownWithSelection,
         TextStart,
         TextEnd,
         TextStartWithSelection,
@@ -1888,6 +1892,14 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         }
     }))
     .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
+    .on_action(cx.listener(|this, _: &PageUp, w, cx| this.state.update(cx, |s, cx| s.move_page(false, false, w, cx))))
+    .on_action(cx.listener(|this, _: &PageDown, w, cx| this.state.update(cx, |s, cx| s.move_page(true, false, w, cx))))
+    .on_action(cx.listener(|this, _: &PageUpWithSelection, w, cx| {
+        this.state.update(cx, |s, cx| s.move_page(false, true, w, cx))
+    }))
+    .on_action(cx.listener(|this, _: &PageDownWithSelection, w, cx| {
+        this.state.update(cx, |s, cx| s.move_page(true, true, w, cx))
+    }))
     .on_action(cx.listener(|this, _: &TextStart, _, cx| text_boundary(this, false, false, cx)))
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))
     .on_action(cx.listener(|this, _: &TextStartWithSelection, _, cx| text_boundary(this, false, true, cx)))

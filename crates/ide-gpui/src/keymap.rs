@@ -377,6 +377,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-up", crate::lsp::PreviousMethodOverload, Some(OVERLOADS)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-down", crate::lsp::NextMethodOverload, Some(OVERLOADS)),
+        KeyBinding::new("shift-pageup", crate::actions::PageUpWithSelection, ed),
+        KeyBinding::new("shift-pagedown", crate::actions::PageDownWithSelection, ed),
         // code.duplicateLine, deleteLine, moveLine, moveStatement
         KeyBinding::new("cmd-d", DuplicateLine, ed),
         KeyBinding::new("cmd-backspace", DeleteLine, ed),
@@ -935,6 +937,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::mdstyle::CreateLink>("Markdown", "markdown.createLink", "Create Link"),
         a::<crate::mdexport::ExportMarkdown>("Markdown", "markdown.exportHtml", "Export Markdown File to HTML\u{2026}"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
+        a::<crate::actions::PageUp>("Edit", "editor.pageUp", "Page Up"),
+        a::<crate::actions::PageDown>("Edit", "editor.pageDown", "Page Down"),
+        a::<crate::actions::PageUpWithSelection>("Edit", "editor.pageUpWithSelection", "Page Up with Selection"),
+        a::<crate::actions::PageDownWithSelection>("Edit", "editor.pageDownWithSelection", "Page Down with Selection"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),
