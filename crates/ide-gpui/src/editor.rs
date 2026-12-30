@@ -7279,7 +7279,9 @@ impl EditorArea {
                                     }
                                     if virtual_doc {
                                         v.library = Some(library);
-                                        v.note = Some(if decompiled {
+                                        v.note = Some(if crate::maven::effective_pom_of(&path).is_some() {
+                                            "What Maven builds with (read-only): the POM together with its parents and defaults."
+                                        } else if decompiled {
                                             "Decompiled .class file: sources are not available."
                                         } else {
                                             "Library source (read-only)."
