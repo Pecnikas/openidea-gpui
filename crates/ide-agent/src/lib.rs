@@ -846,7 +846,7 @@ struct TaskFile {
     turn: Option<worktree::TurnStart>,
     /// The checkout as each turn of the conversation started (by turn, `None` where it wasn't
     /// recorded), the copies in the store's `<id>.turn` folder.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(default, skip_serializing_if = "Vec::is_empty", with = "worktree::saved_turns")]
     turns: Vec<Option<worktree::TurnStart>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     subagents: Vec<SavedSubagent>,
@@ -894,7 +894,7 @@ struct SavedBody {
     subagents: Vec<SavedSubagent>,
     #[serde(default)]
     turn: Option<worktree::TurnStart>,
-    #[serde(default)]
+    #[serde(default, with = "worktree::saved_turns")]
     turns: Vec<Option<worktree::TurnStart>>,
 }
 
