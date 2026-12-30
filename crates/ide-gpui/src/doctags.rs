@@ -40,14 +40,19 @@ fn dialect(language: &str) -> Option<Dialect> {
     Some(match language {
         "java" => Dialect::Java,
         "kotlin" => Dialect::Kotlin,
-        "javascript" | "typescript" | "javascriptreact" | "typescriptreact" => Dialect::Script,
+        "javascript" | "typescript" | "javascriptreact" | "typescriptreact" | "tsx" => Dialect::Script,
         "php" => Dialect::Php,
         _ => return None,
     })
 }
 
+/// Markup whose scripts can have documentation comments.
+fn hosts_scripts(language: &str) -> bool {
+    matches!(language, "vue" | "svelte" | "html" | "astro")
+}
+
 pub fn supported(language: &str) -> bool {
-    dialect(language).is_some()
+    dialect(language).is_some() || hosts_scripts(language)
 }
 
 macro_rules! regex {
@@ -182,6 +187,14 @@ fn comments(root: tree_sitter::Node<'_>) -> Vec<Range<usize>> {
 
 /// The documentation comments of `text` in their parts, in order and without overlaps.
 pub fn find(text: &str, language: &str) -> Vec<Part> {
+    if hosts_scripts(language) {
+        let scripts = crate::literals::SYNTAX.script_regions(&ide_core::LanguageId::new(language), text);
+        let parts = |script: ide_language::ScriptRegion| {
+            let found = find(&script.text, script.language.as_str()).into_iter();
+            found.map(move |(range, kind)| (range.start + script.base..range.end + script.base, kind))
+        };
+        return scripts.into_iter().flat_map(parts).collect();
+    }
     let Some(dialect) = dialect(language) else { return Vec::new() };
     let comments = crate::smartkeys::parsed(language, text, |root| Some(comments(root))).unwrap_or_default();
     let mut out = Vec::new();
@@ -246,6 +259,20 @@ mod tests {
 
     fn body(language: &str, text: &str) -> String {
         find(text, language).into_iter().map(|(range, _)| &text[range]).collect::<Vec<_>>().join("")
+    }
+
+    #[test]
+    fn the_scripts_of_a_component_have_jsdoc_tags() {
+        let script = "/** Ä sums.\n * @param {number} a left */\nfunction f(a) {}\n";
+        let wanted = parts("javascript", script);
+        assert!(!wanted.is_empty());
+        for language in ["vue", "svelte", "html"] {
+            for tag in ["<script>", "<script lang=\"ts\">", "<script lang=\"tsx\">"] {
+                let text =
+                    format!("<!-- /** @param {{x}} é */ -->\n{tag}\n{script}</script>\n<style>/** @param b */</style>");
+                assert_eq!(parts(language, &text), wanted, "{language} {tag}");
+            }
+        }
     }
 
     #[test]
