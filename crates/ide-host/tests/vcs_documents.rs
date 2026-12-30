@@ -254,7 +254,9 @@ async fn a_file_a_patch_overwrites_is_kept_in_local_history() {
             vcs::vcs_apply_patch(&f.host, "main", None, created.into(), None, true).await.unwrap();
         }
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "patch\n");
-        let kept = f.project.history.list(&path).unwrap();
+        // The labels around the operation have no content.
+        let mut kept = f.project.history.list(&path).unwrap();
+        kept.retain(|entry| entry.kind == ide_workspace::history::HistoryKind::Snapshot);
         assert!(kept.iter().any(|entry| f.project.history.content(&entry.id).unwrap() == round), "{round}");
     }
 }
