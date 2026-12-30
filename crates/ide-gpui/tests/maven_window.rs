@@ -253,6 +253,45 @@ echo '[INFO] \\- junit:junit:jar:4.13.2:test'
     assert!(rig.cx.debug_bounds("maven-banner").is_some());
 }
 
+/// The wrapper and a dependency's sources come from the project's own Maven.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn the_wrapper_is_generated_and_sources_are_downloaded_with_the_projects_maven(cx: &mut TestAppContext) {
+    let (mut rig, panel) = rig_maven(cx);
+    let project = rig.project();
+    let repo = project.join("repo");
+    let attachment = repo.join("junit/junit/4.13.2/junit-4.13.2-sources.jar");
+    std::fs::create_dir(project.join(".mvn")).unwrap();
+    std::fs::write(project.join(".mvn/maven.config"), format!("-Dmaven.repo.local={}", repo.display())).unwrap();
+    // As the wrapper goal and the download of the sources write them; the documentation is not published.
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in\n*:wrapper*) echo generated > mvnw.cmd ;;\n*sources*) mkdir -p '{}'; echo jar > '{}' ;;\nesac\n",
+        attachment.parent().unwrap().display(),
+        attachment.display()
+    );
+    std::fs::write(project.join("mvnw"), script).unwrap();
+    ide_core::script::make_executable(&project.join("mvnw"));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
+    rig.until("the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
+    let ws = rig.ws.clone();
+    let said = |cx: &gpui_kit::VisualTestContext, text: &str| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == text))
+    };
+    rig.cx.dispatch_action(ide_gpui::maven::GenerateMavenWrapper);
+    rig.until("the wrapper", |cx| said(cx, "Maven Wrapper generated"));
+    assert_eq!(std::fs::read_to_string(project.join("mvnw.cmd")).unwrap(), "generated\n");
+    rig.until("its reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
+
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.expand_all(cx)));
+    let rows = panel.read_with(&rig.cx, |p, cx| p.rows(cx));
+    let key = rows.iter().find(|r| r.label.contains("junit:junit")).expect("the dependency").key.clone();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.download_attachment(&key, "sources", cx)));
+    rig.until("the sources", |cx| said(cx, "Downloaded the sources of junit:junit:4.13.2"));
+    assert!(attachment.is_file());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.download_attachment(&key, "javadoc", cx)));
+    rig.until("the answer", |cx| said(cx, "No documentation is published for junit:junit:4.13.2"));
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut TestAppContext) {

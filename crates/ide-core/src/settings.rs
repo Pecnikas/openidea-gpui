@@ -2569,6 +2569,9 @@ pub struct SbtSettings {
 pub struct MavenSettings {
     /// JDK home used to run Maven; empty = Project JDK, else the POM's Java version.
     pub runner_jre: String,
+    /// JVM options for Maven itself (`MAVEN_OPTS`, or `MVND_OPTS` under the Maven Daemon):
+    /// heap limits (`-Xmx2g`), `-D…` properties; empty = the environment's own options.
+    pub vm_options: String,
     /// Project-relative root POMs removed from the Maven project model.
     pub unlinked_projects: Vec<String>,
     /// POMs added as independent top-level projects. Inside the opened project the path is
@@ -3669,12 +3672,19 @@ mod maven_linkage_tests {
     fn maven_runner_jre_defaults_and_round_trips() {
         let old: MavenSettings = serde_json::from_str(r#"{"home":"/opt/maven"}"#).unwrap();
         assert!(old.runner_jre.is_empty());
+        assert!(old.vm_options.is_empty());
         assert!(!old.delegate_build);
         assert_eq!(old.run_tests_using, MavenRunTestsUsing::Ide);
         assert!(MavenSettings::default().runner_jre.is_empty());
-        let settings = MavenSettings { runner_jre: "/opt/jdk-21".into(), delegate_build: true, ..old };
+        let settings = MavenSettings {
+            runner_jre: "/opt/jdk-21".into(),
+            vm_options: "-Xmx2g -Dfile.encoding=UTF-8".into(),
+            delegate_build: true,
+            ..old
+        };
         let encoded = serde_json::to_string(&settings).unwrap();
         assert!(encoded.contains(r#""runnerJre":"/opt/jdk-21""#));
+        assert!(encoded.contains(r#""vmOptions":"-Xmx2g -Dfile.encoding=UTF-8""#));
         assert!(encoded.contains(r#""delegateBuild":true"#));
         assert_eq!(serde_json::from_str::<MavenSettings>(&encoded).unwrap(), settings);
     }

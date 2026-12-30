@@ -1015,6 +1015,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<RunSelected>("Run", "run.run", "Run"),
         a::<crate::xmldtd::GenerateDtd>("Tools", "xml.generateDtd", "Generate DTD from XML File"),
         a::<crate::cargo::ShowPublishOrder>("Run", "cargo.showPublishOrder", "Show Publish Order"),
+        a::<crate::maven::GenerateMavenWrapper>("Tools", "maven.generateWrapper", "Generate Maven Wrapper"),
         a::<InstallCMake>("Run", "run.cmakeInstall", "CMake Install…"),
         a::<ImportIdeaRuns>("Run", "run.importJetBrains", "Import JetBrains Run Configurations…"),
         a::<crate::testtree::ToggleNavigateWithSingleClick>(

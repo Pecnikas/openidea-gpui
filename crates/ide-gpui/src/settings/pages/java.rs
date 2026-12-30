@@ -57,6 +57,9 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::text("languages.java.maven.threads", "Thread count")
                         .hint("Passed as -T: a number (4) or a multiple of the cores (2C)."),
                     sdk_picker("JRE", SdkKind::Jdk, "languages.java.maven.runnerJre", "Project JDK"),
+                    Opt::text("languages.java.maven.vmOptions", "VM options").hint(
+                        "For Maven itself, passed as MAVEN_OPTS, e.g. -Xmx2g. Empty: the options of the environment.",
+                    ),
                 ],
             )),
         PageSpec::new("build.gradle", groups::BUILD, "Build Tools › Gradle")

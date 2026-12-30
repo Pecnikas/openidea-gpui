@@ -7169,6 +7169,9 @@ impl Render for Workspace {
                 // It asks the workspace for the edited file.
                 window.defer(cx, move |window, cx| maven.update(cx, |m, cx| m.show_effective_pom(None, window, cx)));
             }))
+            .on_action(cx.listener(|this, _: &crate::maven::GenerateMavenWrapper, _, cx| {
+                this.maven.clone().update(cx, |m, cx| m.generate_wrapper(None, cx))
+            }))
             .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
                 crate::bytecode::show(this, window, cx)
             }))
