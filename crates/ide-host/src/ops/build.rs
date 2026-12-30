@@ -509,14 +509,18 @@ fn with_android(
     plan
 }
 
-/// `model` building with the Maven profiles of the last sync (`-P`), as Maven runs from
+/// `model` building with the Maven options of the last sync (`-o` and `-P`), as Maven runs from
 /// the tool window do.
-pub(super) fn with_profiles(mut model: BuildModel, cache: &Path) -> BuildModel {
+pub(in crate::ops) fn with_maven_sync_options(mut model: BuildModel, cache: &Path) -> BuildModel {
+    let Some(m) = &mut model.maven else { return model };
+    let offline = ide_build::maven_offline(cache);
     let profiles = ide_build::maven_profiles(cache);
-    if let (Some(m), false) = (&mut model.maven, profiles.is_empty()) {
-        for p in &mut m.projects {
-            p.options.push(format!("-P{}", profiles.join(",")));
+    let profiles = (!profiles.is_empty()).then(|| format!("-P{}", profiles.join(",")));
+    for p in &mut m.projects {
+        if offline && !p.options.iter().any(|o| matches!(o.as_str(), "-o" | "--offline")) {
+            p.options.push("-o".into());
         }
+        p.options.extend(profiles.clone());
     }
     model
 }
@@ -2334,7 +2338,7 @@ pub(crate) async fn run_menu_build(
         // A Maven or Gradle project builds with the IDE's Java build (#4078), unless its
         // settings ask for the build tool, or it can't.
         if single {
-            let model = with_profiles(load(&root, &cache, &settings), &cache);
+            let model = with_maven_sync_options(load(&root, &cache, &settings), &cache);
             let served = match file.as_deref() {
                 Some(module) => super::java::served_by_service(&root, &model, &settings, module),
                 None => super::java::project_served_by_service(&model, &settings),
@@ -2365,7 +2369,7 @@ pub(crate) async fn run_menu_build(
         // root: it says nothing about a file it doesn't compile again.
         let mut unchanged = false;
         if single && kind == BuildKind::Build {
-            let model = with_profiles(load(&root, &cache, &settings), &cache);
+            let model = with_maven_sync_options(load(&root, &cache, &settings), &cache);
             unchanged = compile::menu_up_to_date(&cache, &root, &model, file.as_deref(), &token);
             if unchanged && !compile::builds_outside(&root, &model, file.as_deref()) {
                 let started = std::time::Instant::now();
@@ -2432,7 +2436,7 @@ pub(crate) async fn run_menu_build(
             for member in workspace.projects.iter().filter(|p| built(p)) {
                 let settings = reader.effective(member);
                 let member_cache = workspace::cache_at(&root, &cache, member);
-                let model = with_profiles(load(member, &member_cache, &settings), &member_cache);
+                let model = with_maven_sync_options(load(member, &member_cache, &settings), &member_cache);
                 launch_caches.push(member_cache);
                 let plan = prepare_plan(
                     compile::plan(
@@ -2459,7 +2463,7 @@ pub(crate) async fn run_menu_build(
             plan.title = workspace.name;
             plan
         } else {
-            let model = with_profiles(load(&root, &cache, &settings), &cache);
+            let model = with_maven_sync_options(load(&root, &cache, &settings), &cache);
             launch_caches.push(cache.clone());
             outside = compile::builds_outside(&root, &model, file.as_deref());
             let mut narrowing = compile::Narrowing { cache: &cache, unchanged: HashSet::new() };
@@ -2585,7 +2589,7 @@ pub(crate) async fn run_menu_build(
         // One of them edited meanwhile must not be recorded as built.
         let recordable = kept.iter().all(|(before, file)| modified(file) == *before);
         if result.success && single && kind == BuildKind::Build && recordable {
-            let model = with_profiles(load(&root, &cache, &settings), &cache);
+            let model = with_maven_sync_options(load(&root, &cache, &settings), &cache);
             compile::record_menu_build(&cache, &root, &model, file.as_deref(), started, &token);
             // Only a project build covers every changed module; after Build Module the
             // others may still be stale.
@@ -2682,7 +2686,7 @@ fn plan_compile_file(
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let workspace::Scope { root, cache, settings } = scope;
     let encoding = super::java::source_encoding(documents, file);
-    let model = with_profiles(load(root, cache, settings), cache);
+    let model = with_maven_sync_options(load(root, cache, settings), cache);
     if compile::single_file_target(root, &model, file).is_ok() {
         on_progress(format!("Resolving classpath for {name}…"));
         return compile::compile_file_plan_cancellable(root, &model, file, &encoding, cancel);
@@ -2747,7 +2751,7 @@ pub async fn build_compile_file(
             }
         };
         {
-            let model = with_profiles(load(&scope.root, &scope.cache, &scope.settings), &scope.cache);
+            let model = with_maven_sync_options(load(&scope.root, &scope.cache, &scope.settings), &scope.cache);
             if super::java::served_by_service(&scope.root, &model, &scope.settings, &file) {
                 let service = super::java::ServiceBuild {
                     service: &service,
@@ -2932,6 +2936,45 @@ mod reimport_tests {
         let files = |offline| reimport_files(&root, &scopes, &model, BuildTool::Maven, None, offline);
         assert_eq!(files(false), [root.join("pom.xml")]);
         assert!(files(true).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod maven_sync_options_tests {
+    use super::*;
+
+    #[test]
+    fn maven_offline_and_profiles_apply_to_ide_builds_and_web_plans() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(temp.path()).unwrap();
+        let cache = root.join("cache");
+        std::fs::write(
+            root.join("pom.xml"),
+            "<project><groupId>g</groupId><artifactId>app</artifactId><version>1</version><packaging>war</packaging></project>",
+        )
+        .unwrap();
+        let model = || load(&root, &cache, &Settings::default());
+        let offline = |o: &String| matches!(o.as_str(), "-o" | "--offline");
+        let options = |m: &BuildModel| m.maven.as_ref().unwrap().projects[0].options.clone();
+        assert!(!options(&with_maven_sync_options(model(), &cache)).iter().any(offline));
+
+        ide_build::save_maven_offline(&cache, true).unwrap();
+        ide_build::save_maven_profiles(&cache, &["dev".into(), "!it".into()]).unwrap();
+        let synced = with_maven_sync_options(model(), &cache);
+        let token = CancellationToken::new();
+        let plan = compile::plan(&root, &synced, BuildKind::Build, None, None, None, &token).unwrap();
+        let web = ide_build::web::build(&root, &synced, "maven:pom.xml", &cache.join("web")).unwrap();
+        let update = ide_build::application_update::plan(&root, &synced, &root, &cache.join("app")).unwrap();
+        for args in [&options(&synced), &plan.steps[0].args, &web.args, &update.args] {
+            assert!(args.iter().any(|a| a == "-o") && args.iter().any(|a| a == "-Pdev,!it"), "{args:?}");
+        }
+        for existing in ["-o", "--offline"] {
+            let mut seeded = model();
+            seeded.maven.as_mut().unwrap().projects[0].options.push(existing.into());
+            assert_eq!(options(&with_maven_sync_options(seeded, &cache)).iter().filter(|o| offline(o)).count(), 1);
+        }
+        ide_build::save_maven_offline(&cache, false).unwrap();
+        assert_eq!(options(&with_maven_sync_options(model(), &cache)), ["-Pdev,!it"]);
     }
 }
 

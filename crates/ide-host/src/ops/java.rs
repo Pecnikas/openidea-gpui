@@ -5,7 +5,7 @@ use crate::Host;
 use ide_command::command;
 
 use super::Channel;
-use super::build::{load, with_profiles, workspace};
+use super::build::{load, with_maven_sync_options, workspace};
 use super::library_classes;
 use cache::LaunchEvents;
 use ide_build::BuildModel;
@@ -480,7 +480,7 @@ impl ServiceBuild<'_> {
 }
 
 fn load_launch_model(scope: &workspace::Scope) -> BuildModel {
-    with_profiles(load(&scope.root, &scope.cache, &scope.settings), &scope.cache)
+    with_maven_sync_options(load(&scope.root, &scope.cache, &scope.settings), &scope.cache)
 }
 
 fn is_maven_module(root: &Path, model: &BuildModel, module: &Path) -> bool {
