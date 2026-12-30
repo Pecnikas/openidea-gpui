@@ -16,6 +16,9 @@ mod php_modern;
 mod php_statements;
 mod yaml;
 
+pub(super) use php::has_comment;
+pub(super) use php_modern::is_pure;
+
 /// Longer texts are not inspected: they are read again after each edit.
 const MAX_TEXT: usize = 1_000_000;
 

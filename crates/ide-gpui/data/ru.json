@@ -3929,6 +3929,8 @@
   "Convert single-quoted string to double-quoted string": "Заменить одинарные кавычки строки на двойные",
   "Convert to promoted property": "Преобразовать в свойство, объявленное в конструкторе",
   "Convert to short array syntax": "Преобразовать в короткий синтаксис массива",
+  "Split into separate assignments": "Разделить на отдельные присваивания",
+  "Add 'declare(strict_types=1)'": "Добавить «declare(strict_types=1)»",
   "Convert tuple to list": "Преобразовать кортеж в список",
   "Convert tuple to set": "Преобразовать кортеж в множество",
   "Copy Import Statement": "Копировать оператор импорта",

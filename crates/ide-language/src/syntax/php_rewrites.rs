@@ -23,6 +23,8 @@ pub(super) fn rewrites(tree: &Tree, text: &str, at: usize, style: &IntentionStyl
         out.extend(promote_property(&sides, text, at, &style.unit));
     }
     out.extend(invert_if(&sides, text, at));
+    out.extend(super::php_conditions::find(tree, text, at, &style.unit));
+    out.extend(super::php_blocks::find(tree, text, at, &style.unit));
     out.extend(super::php_actions::find(tree, text, at, style));
     out
 }
