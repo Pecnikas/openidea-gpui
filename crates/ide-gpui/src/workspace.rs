@@ -880,6 +880,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&database, window, |this, _, event: &crate::db::DatabaseEvent, window, cx| match event {
                 crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
+                crate::db::DatabaseEvent::OpenDdl(source, schema, table) => {
+                    this.open_db_ddl(source.clone(), schema.clone(), table.clone(), window, cx)
+                }
                 crate::db::DatabaseEvent::OpenTable(source, schema, table, column) => {
                     this.open_db_table(source.clone(), schema.clone(), table.clone(), window, cx);
                     let key = crate::db::table_key(&source.id, schema, table);
@@ -3180,6 +3183,35 @@ impl Workspace {
         if let Ok(console) = view.downcast::<crate::db::Console>() {
             let editor = console.read(cx).editor().clone();
             editor.update(cx, |e, cx| e.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the statement that creates `table`, read again when its tab was open.
+    pub fn open_db_ddl(
+        &mut self,
+        source: ide_db::DataSource,
+        schema: String,
+        table: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::db::ddl_key(&source.id, &schema, &table);
+        let title = format!("{table} [DDL]");
+        let backend = self.backend.clone();
+        let open = self.editors.read(cx).extra(&key).is_some();
+        let view = self.editors.update(cx, |area, cx| {
+            let make = |cx: &mut Context<EditorArea>| {
+                cx.new(|cx| crate::db::DdlView::new(backend, source, schema, table, window, cx)).into()
+            };
+            area.open_extra(&key, SharedString::from(title), "db-table", make, cx)
+        });
+        if let Ok(ddl) = view.downcast::<crate::db::DdlView>() {
+            if open {
+                ddl.update(cx, |d, cx| d.reload(window, cx));
+            }
+            let focus = ddl.focus_handle(cx);
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
@@ -6339,6 +6371,11 @@ impl Workspace {
                 crate::plugins::PluginsEvent::Changed => this.refresh_plugins(cx),
                 crate::plugins::PluginsEvent::Pick { theme } => this.pick_plugin_source(*theme, window, cx),
                 crate::plugins::PluginsEvent::Review(plugin) => this.review_plugin(plugin, window, cx),
+                crate::plugins::PluginsEvent::Report(plugin, target) => {
+                    if let Some(failure) = &plugin.last_failure {
+                        this.report_plugin(plugin, failure, target, window, cx)
+                    }
+                }
             });
             self.plugins_subscription = Some((page.entity_id(), subscription));
         }
@@ -6413,6 +6450,7 @@ impl Workspace {
         if let Some(plugins) = self.backend.plugins() {
             crate::plugins::refresh(&self.backend, &plugins, cx);
         }
+        self.install_downloaded_updates(cx);
         self.refresh_plugin_events(cx);
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         self.plugin_navigation.update(cx, |n, cx| n.sync(trusted, cx));

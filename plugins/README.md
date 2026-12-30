@@ -36,7 +36,7 @@ sdk/rust/openidea-plugin/     # the Rust SDK (host API, Plugin trait, mock host)
 crates/ide-plugin/tests/fixtures/  # test plugins: hello, jobs, language-toy, misbehave, semantic-tokens, hover, commit, inlay-hints, decorations
 ```
 
-The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.27.0`, world
+The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.28.0`, world
 `plugin`).
 
 ## 1. Quick start
@@ -483,7 +483,7 @@ machine. Users can revoke optional capabilities in Settings › Plugins.
 | `ide.commands`           | high   | Run any IDE action or other plugins' commands as if you chose them, including running programs, committing and pushing. API 1.4; declared own commands are exempt.                                                                     |
 | `plugin:<API id>`        | varies | `Project::call_plugin_api` — one API of another plugin (API 1.27). Declared by `apis` in `[[depends]]`, never in `[capabilities]`; see _Exposing an API to other plugins_.                                                             |
 | `database.sources`       | medium | API 1.4: manage only the plugin's own project database sources, write their secure credentials and request connection; trusted projects only.                                                                                          |
-| `project.read`           | low    | `Project::root`, `read_file`, `read_bytes`, `find_files`, `symbols`, `search_text`, `host::projects`, `publish_diagnostics`, `problems`, editor opening and decorations                                                                |
+| `project.read`           | low    | `Project::root`, `read_file`, `read_files`, `read_bytes`, `find_files`, `symbols`, `search_text`, `host::projects`, `publish_diagnostics`, `problems`, editor opening and decorations                                                  |
 | `project.write`          | high   | `Project::write_file` — creates and replaces text files inside the open projects, the settings and build scripts a trusted project runs included                                                                                       |
 | `fs.read:<path>`         | high   | `host::fs::read_file`, `read_bytes`, `stat`, `read_dir` — files outside the projects, under the grant's directory                                                                                                                      |
 | `fs.read:setting:<key>`  | high   | API 1.27: `host::fs` reads outside the projects, under the folder of the plugin's `string` setting `<key>`, approved when the user applies the value in Settings                                                                       |
@@ -569,6 +569,19 @@ are always available. Calling a gated function without its capability returns
 
 ## 3. Writing code (Rust SDK)
 
+### API 1.28
+
+Plugins can add [settings actions](#settings-actions-api-128) to a single schema
+and place buttons beside individual fields on any settings page.
+
+Use `engines.openidea = "^1.28"` for `host::fs::begin_write`. A write session
+can copy unchanged byte ranges from the source and append replacement bytes
+without sending the whole file through the plugin.
+
+Plugins can implement [MCP tool visibility](../docs/en/plugins/guides/mcp.mdx) with
+`McpToolVisibility` and register `mcp, mcp_visibility`. The host refreshes the cached
+list on settings changes. Call `host::mcp_tools_changed()` for other runtime changes.
+
 ### API 1.27
 
 Use `engines.openidea = "^1.27"` and the matching SDK. Plugins for 1.26 and earlier keep
@@ -579,6 +592,10 @@ A plugin answers calls from others with `ApiProvider` and calls theirs with
 `Project::call_plugin_api`; the user allows each API on its own.
 `fs.read:setting:<key>` grants reads under the folder the user picked in a setting.
 `host::set_editor_notice` puts a notice with up to three actions above the editors of a file.
+
+**Editor syntax context (API 1.27, `events`).** Subscribe to `editor-context-changed` to observe the focused file's primary insertion point entering code, a comment, a string, an unknown/unparsed region, or a different document language. The SDK delivers `Event::Other { kind, data }`; JSON example: `{"path":"src/main.rs","context":"comment","language":"rust","documentVersion":4}`. The path is relative to the invoking project, and the revision is the visible editor model's change counter, not a saved-file or server version. Do not compare revisions across document opens. A Markdown fence or other embedded language does not change the document language. No text, key, caret position or selection is included. No permissions for executing programs, changing input sources or observing keyboard input are required.
+
+The first editor observer and each new focus lifetime receive an initial snapshot. A subscriber joining an already observed editor receives future transitions; subscribing is not a state query. Same-context movements/edits are silent. Delivery is asynchronous and best-effort: a busy plugin receives the latest pending state, and leaving the editor drops obsolete pending snapshots. This is not a before-input hook and does not block or guarantee delivery before the next keystroke.
 
 ### API 1.26
 
@@ -1374,6 +1391,7 @@ then run `openidea-plugin check`.
 | `Project::vcs_diff(path, against)`                                                                             | `vcs.diff`                                   | API 1.4: disk working tree against HEAD/revision, optionally one file. None outside Git; fails above 4 MiB. Requires `vcs.read` and trust.                                                                                                                                                                                                                                                                                                  |
 | `TextEditor::apply_edits(version, edits)`                                                                      | `editor.text-editor.apply-edits`             | One undoable change, only if the document is still at `version` — else `Error::Stale` and nothing changes. `transform_selections` retries once.                                                                                                                                                                                                                                                                                             |
 | `Project::root()`, `read_file(path)`                                                                           | `workspace.project`                          | Absolute or project-relative; `..`/symlinks escaping the root are rejected; UTF-8 only, ≤ 16 MiB; unsaved editor contents win; a missing path is `Error::NotFound`.                                                                                                                                                                                                                                                                         |
+| `Project::read_files(paths)`                                                                                   | `workspace.project.read-files`               | API 1.27: reads up to 512 paths in order, each as `read_file`; a missing, unreadable, refused or over-16-MiB path is `None`; more than 512 paths or 16 MiB of text total is `Error::Invalid` (split the batch). Requires `project.read`.                                                                                                                                                                                                    |
 | `Project::read_bytes(path)`                                                                                    | `workspace.project.read-bytes`               | API 1.5: the exact bytes of a file inside the project (binary content is the point), at most 16 MiB, the file on disk. Same paths and `Error::NotFound` as `read_file`.                                                                                                                                                                                                                                                                     |
 | `Project::exists(path)`, `stat(path)`                                                                          | `workspace.project`                          | `exists` covers files and directories, hidden and ignored included, without reading content; `stat` gives kind, size and modified time (`Error::NotFound` for a missing path).                                                                                                                                                                                                                                                              |
 | `host::projects()`                                                                                             | `workspace.projects`                         | Every open project (for scheduled work without a window).                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -1404,6 +1422,7 @@ then run `openidea-plugin check`.
 | `host::pick_search(title, initial, multiple, search)` | `ui.pick-search`, `ui.pick-reply` | API 1.26. Search and page through remote choices in a window command or event. Returns all chosen keys, or `None` on dismissal. |
 | `host::input(prompt, value)`                                                                                   | `ui.input`                                   | A one-line text box pre-filled with `value`; `None` when dismissed. Same rules as `pick`.                                                                                                                                                                                                                                                                                                                                                   |
 | `host::input_multiline(prompt, value)`                                                                         | `ui.input-multiline`                         | A multi-line text box pre-filled with `value`; `None` when dismissed; Cmd/Ctrl+Enter confirms. Only from a command or event of a window.                                                                                                                                                                                                                                                                                                    |
+| `host::read_key()` → `Option<String>`                                                                          | `ui.read-key`                                | API 1.28: waits for the next key pressed in the calling window's focused editor and returns its DOM `KeyboardEvent.key` (`"a"`, `"Escape"`, `"ArrowUp"`, …), or `None` when the editor loses focus or the prompt closes. The editor does not handle the key; auto-repeat, IME composition and bare modifiers are ignored. Requires `events.input`; same window rules as `pick`, and waiting is outside the budget.                          |
 | `host::confirm(title, body)`                                                                                   | `ui.confirm`                                 | OK / Cancel; `true` on OK. Same rules as `pick`.                                                                                                                                                                                                                                                                                                                                                                                            |
 | `host::message(kind, title, body)`                                                                             | `ui.message`                                 | API 1.23: info, warning or error dialog with one OK button. OK / Escape succeeds; request or window cancellation returns an error. Same window and budget rules as `confirm`.                                                                                                                                                                                                                                                               |
 | `host::locale()`                                                                                               | `ui.locale`                                  | The IDE's UI language as a BCP 47 tag (`en`, `fr`, `zh-CN`); no capability. See _Translations_.                                                                                                                                                                                                                                                                                                                                             |
@@ -1499,6 +1518,16 @@ For a large or growing file, `host::fs::read_range(path, offset, max)`
 same grants as `fs::read_bytes`. Each result includes the byte offset, the
 bytes read and the size of the opened file before reading. At or past EOF,
 the result has no bytes and its offset equals that size.
+
+For a large replacement (API 1.28), capture `host::fs::source_version_of(source)`
+before scanning and recheck its revision before showing the preview. Start
+`host::fs::begin_write(source, &version.revision, target)` only after confirmation.
+The source needs read access and the target needs write access. Pass the source
+path again to replace it or a path from `pick_file` for Save As. The session's
+`copy_range(offset, length)` copies original bytes on the host and `append(bytes)`
+adds up to 16 MiB at a time. `host::fs::commit(session)` publishes exactly that
+sequence. On `Error::Stale`, rescan before retrying. See the
+[private-dir fixture](../crates/ide-plugin/tests/fixtures/private-dir/src/lib.rs).
 
 ### Requests to a language server (API 1.9)
 
@@ -2032,6 +2061,7 @@ log/blame return empty lists and diff returns `None`.
 | `input-mode-changed`    | `events.input` | API 1.4, `Event::Other`: JSON `{path, mode, sub}` on focused Vim mode changes; `ctx.editor()` includes the document and current selections |
 | `problems-changed-paths` | `events` | API 1.26, `Event::ProblemsChangedPaths`: JSON `{paths, full}`; up to 256 deduplicated in-project paths, or `full: true` to re-read all problems |
 | `window-focused` | `events` | API 1.26, `Event::Other`: this window took the focus, opened or shows another project; once when subscribing. Sent once while the same window keeps it |
+| `editor-context-changed` | `events`      | API 1.27, `Event::Other`: JSON `{path, context, language, documentVersion}` when the caret enters code, a comment or a string; see [API 1.27](#api-127) |
 | `files-changed`         | `events`       | debounced created, modified and removed paths in open projects (API 1.3)                                                                   |
 | `file-saved`            | `events`       | after the file is written                                                                                                                  |
 | `editor-focused`        | `events`       | the focused editor changes (path, or none)                                                                                                 |
@@ -2123,9 +2153,10 @@ register_plugin!(MyPlugin, run_configuration_completion);
   other options, quoted values and the arguments after `--` stay as they are.
 - **Limits.** The IDE asks while the user types (and on Ctrl+Space). Answer from what the plugin
   already knows, without starting a process per keystroke. It keeps the first 200 items, drops
-  items whose range is outside the text, and drops an answer slower than 300 ms or one for text
-  that has changed since. A configuration the plugin no longer provides for the project (its
-  program revoked, the plugin stopped) is not completed. A failure leaves the field as it is.
+  items whose range is outside the text or that insert more than 4 KiB, and drops an answer
+  slower than 300 ms or one for text that has changed since. A configuration the plugin no longer
+  provides for the project (its program revoked, the plugin stopped) is not completed. A failure
+  leaves the field as it is.
 
 ### Watching paths outside the project
 
@@ -2306,9 +2337,11 @@ anywhere else, or to git's own files, disables it). A completion item's
 `kind` (`CompletionKind` in the SDK, a string in the WIT) picks its icon; it
 can be a `snippet` (`$1`, `${1:name}`, `$0`), match on `filter_text` instead
 of its label, and bring `additional_edits` elsewhere in the document (an
-import). A code action can leave `edits` empty and set `data`: its edits are
-then computed by `resolve_code_action` when the user picks it, under the
-command budget instead of the 50 ms. During resolution, `pick`, `pick_many`,
+import). An item whose `insert_text` is over 64 KiB or that brings more than 100 edits is
+left out, as is an inline suggestion over 64 KiB. A code action can leave
+`edits` empty and set `data`: its edits are then computed by
+`resolve_code_action` when the user picks it, under the command budget instead
+of the 50 ms. During resolution, `pick`, `pick_many`,
 `input` and `confirm` ask in the editor's window; waiting for an answer does
 not consume that budget. Dismissal returns `None` (or `false` for `confirm`):
 return `Error::Cancelled` or no edits to abandon the fix. Lazy plugin actions
@@ -4019,9 +4052,29 @@ Settings › Plugins (searchable; projects can override values) and the plugin
 reads values with `host::setting*`; a stored value of the wrong type falls
 back to the default.
 
+#### Settings actions (API 1.28)
+
+With `engines.openidea = "^1.28"`, add actions directly to the single-schema
+page under the plugin node. Each command must appear in `[[contributes.commands]]`.
+
+```toml
+[[contributes.settings.actions]]
+title = "Check context"
+command = "check-context"
+key = "context"
+```
+
+The optional `key` names a top-level property of this page's schema. The
+button sits beside that field and follows its visibility. Omit `key` to
+place the button below the fields. Both placements use the same
+[apply and command behavior](#multiple-pages-groups-lists-and-tables-api-13)
+and count toward the limit of 32 actions per page. API 1.28 also supports
+`key` on `[[contributes.settings.pages.actions]]`. See the
+[working example](../crates/ide-plugin/tests/fixtures/mcp-visibility/plugin.toml).
+
 #### Multiple pages, groups, lists and tables (API 1.3)
 
-Require `engines.openidea = "^1.3"` when using pages, groups, arrays or actions.
+Require `engines.openidea = "^1.3"` when using pages, groups, arrays or page footer actions.
 The single `schema` form above remains supported; do not combine it with `pages`.
 
 ```toml

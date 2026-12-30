@@ -815,6 +815,11 @@ fn apply_written(
             }
         });
     }
+    if (key == "plugins" || key.starts_with("plugins."))
+        && let Some(plugins) = host.plugin_host()
+    {
+        plugins.mcp_settings_changed(current.as_ref().filter(|_| project_scope).map(|p| p.root.as_path()));
+    }
     current.as_ref().filter(|_| roots_changed && project_scope).map(|p| p.root.clone().into())
 }
 

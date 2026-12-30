@@ -2,9 +2,10 @@
 //! quoted string is escaped, several lines become one string per line joined with `+` where a concatenation can stand,
 //! and what is copied from a string loses its escapes. JSX attributes have no escapes and stay as they are. In C# and
 //! Swift the same is done for plain strings, on one line; verbatim, raw, multi-line and interpolated ones stay as they
-//! are. Ruby's `"…"` and `'…'` keep to the escapes that each of them has.
+//! are. Ruby's `"…"` and `'…'` keep to the escapes that each of them has. In SQL the quotes of a `'…'` are doubled.
 
 use crate::actions::{Out, Sel};
+use ide_db::{DbDriver, assist};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -213,8 +214,58 @@ fn escaped(text: &str, quote: char, kind: Escapes) -> String {
     out
 }
 
+/// The edits that put `inserts` in the place of `sels`, with a caret behind each.
+fn replaced(sels: &[Sel], inserts: Vec<String>) -> Out {
+    let edits: Vec<(Range<usize>, String)> = sels.iter().map(Sel::range).zip(inserts).collect();
+    let mut grown = 0isize;
+    let carets = edits.iter().map(|(range, insert)| {
+        let at = (range.start as isize + grown) as usize + insert.len();
+        grown += insert.len() as isize - range.len() as isize;
+        Sel::caret(at)
+    });
+    let sels = carets.collect();
+    Out { edits, sels }
+}
+
+/// Whether each of `sels` is in a `'…'` of SQL.
+fn in_sql(doc: &str, sels: &[Sel], driver: DbDriver) -> bool {
+    let quoted = |s: &Sel| doc[..s.range().start].contains('\'');
+    doc.len() <= MAX && !sels.is_empty() && sels.iter().all(quoted) && {
+        sels.iter().all(|s| assist::in_string(doc, s.range(), driver))
+    }
+}
+
+/// [`paste`] in SQL of the dialect of `driver`.
+pub fn sql_paste(doc: &str, sels: &[Sel], text: &str, driver: DbDriver) -> Option<Out> {
+    let insert = assist::escape_string(&text.replace("\r\n", "\n"), driver);
+    if insert == text {
+        return None;
+    }
+    let mut sels = sels.to_vec();
+    sels.sort_by_key(|s| s.range().start);
+    in_sql(doc, &sels, driver).then(|| replaced(&sels, vec![insert; sels.len()]))
+}
+
+/// [`copied`] in SQL of the dialect of `driver`.
+pub fn sql_copied(doc: &str, sels: &[Sel], driver: DbDriver) -> Option<String> {
+    let mut sels = sels.to_vec();
+    sels.sort_by_key(|s| s.range().start);
+    let escaped = sels.iter().any(|s| doc[s.range()].contains(['\'', '\\']));
+    if !escaped || sels.iter().any(Sel::empty) || !in_sql(doc, &sels, driver) {
+        return None;
+    }
+    let parts: Vec<String> = sels.iter().map(|s| assist::unescape_string(&doc[s.range()], driver)).collect();
+    Some(parts.join("\n"))
+}
+
+/// The dialect of a SQL file: backslashes are plain characters, as in standard SQL.
+const SQL_FILE: DbDriver = DbDriver::Postgres;
+
 /// What pasting `text` does when every selection is inside a string; `None` leaves the paste as it is.
 pub fn paste(language: &str, doc: &str, sels: &[Sel], text: &str, unit: &str) -> Option<Out> {
+    if language == "sql" {
+        return sql_paste(doc, sels, text, SQL_FILE);
+    }
     let text = text.replace("\r\n", "\n");
     let mut sels = sels.to_vec();
     sels.sort_by_key(|s| s.range().start);
@@ -227,28 +278,21 @@ pub fn paste(language: &str, doc: &str, sels: &[Sel], text: &str, unit: &str) ->
         }
         None => escaped(&text, l.quote, l.kind),
     };
-    let edits: Vec<(Range<usize>, String)> = sels
-        .iter()
-        .zip(&literals)
-        .map(|(s, l)| (s.range(), keep_literal(doc, &s.range(), insert(l), l.kind)))
-        .collect();
+    let inserts: Vec<String> =
+        sels.iter().zip(&literals).map(|(s, l)| keep_literal(doc, &s.range(), insert(l), l.kind)).collect();
     // Lines in a `'…'` are its text: they get no indentation.
     let lines = text.contains('\n') && literals.iter().any(|l| l.kind == Escapes::RubySingle);
-    if !lines && edits.iter().all(|(_, insert)| *insert == text) {
+    if !lines && inserts.iter().all(|insert| *insert == text) {
         return None;
     }
-    let mut grown = 0isize;
-    let carets = edits.iter().map(|(range, insert)| {
-        let at = (range.start as isize + grown) as usize + insert.len();
-        grown += insert.len() as isize - range.len() as isize;
-        Sel::caret(at)
-    });
-    let sels = carets.collect();
-    Some(Out { edits, sels })
+    Some(replaced(&sels, inserts))
 }
 
 /// What copying `sels` puts on the clipboard when each is inside a string and has escapes.
 pub fn copied(language: &str, doc: &str, sels: &[Sel]) -> Option<String> {
+    if language == "sql" {
+        return sql_copied(doc, sels, SQL_FILE);
+    }
     let mut sels = sels.to_vec();
     sels.sort_by_key(|s| s.range().start);
     if sels.iter().any(Sel::empty) || !sels.iter().any(|s| doc[s.range()].contains('\\')) {
@@ -455,6 +499,20 @@ mod tests {
         for raw in ["f(¦);", "f(`¦`);", "// \"¦\"", "f(\"a\"¦);", "x = \"¦", "f(\"\\¦n\");"] {
             assert_eq!(pasted("javascript", raw, "a\n\"b\""), None, "{raw}");
         }
+    }
+
+    #[test]
+    fn sql_doubles_the_quotes_of_a_paste_and_copies_the_value() {
+        let sql = |marked: &str, text: &str| pasted("sql", marked, text);
+        assert_eq!(sql("values (1, '¦');", "x = '1'").as_deref(), Some("values (1, 'x = ''1''¦');"));
+        assert_eq!(sql("select N'¦old¦'", "'a'").as_deref(), Some("select N'''a''¦'"));
+        assert_eq!(sql("select ¦", "'a'"), None);
+        assert_eq!(sql("select '¦'", "a\\b"), None, "nothing to escape");
+        assert_eq!(copy("sql", "select '¦it''s¦'").as_deref(), Some("it's"));
+        assert_eq!(copy("sql", "select ¦'it''s'¦"), None);
+        let (doc, at) = sels("select '¦'");
+        let out = sql_paste(&doc, &at, "\\'", DbDriver::Mysql).unwrap();
+        assert_eq!(out.edits[0].1, "\\\\''");
     }
 
     #[test]

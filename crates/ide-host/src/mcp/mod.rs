@@ -148,7 +148,7 @@ fn unused_areas(host: &Host, root: &Path) -> Vec<&'static str> {
     unused
 }
 
-fn tools_for(host: &Host, root: &Path, trusted: bool) -> Vec<ide_mcp::Tool> {
+fn tools_for(host: &Host, root: &Path, trusted: bool, window: Option<&str>) -> Vec<ide_mcp::Tool> {
     let settings = host.global_settings.effective().mcp_server;
     let ide_only = settings.tool_profile == ide_core::settings::McpToolProfile::IdeOnly;
     let unused = if settings.contextual_tools { unused_areas(host, root) } else { Vec::new() };
@@ -160,7 +160,7 @@ fn tools_for(host: &Host, root: &Path, trusted: bool) -> Vec<ide_mcp::Tool> {
         .filter(|t| !ide_only || !CLI_OVERLAPPING_TOOLS.contains(&t.name.as_str()))
         .collect();
     if let Some(plugins) = host.plugin_host() {
-        all.extend(plugins.mcp_tools(root).into_iter().map(|(_, _, tool)| with_project_path(tool)));
+        all.extend(plugins.mcp_tools_for_window(root, window).into_iter().map(|(_, _, tool)| with_project_path(tool)));
     }
     all.into_iter().filter(|t| allowed(t, trusted) && !settings.disabled_tools.contains(&t.name)).collect()
 }
@@ -193,8 +193,8 @@ impl Found {
 /// Lists the built-in IDE and plugin-contributed MCP tools visible to `window`.
 pub(crate) fn list_tools_for_window(host: &Host, window: &str) -> Vec<ide_mcp::Tool> {
     match host.project(window).ok().filter(|p| !p.light) {
-        Some(project) => tools_for(host, &project.root, project.is_trusted()),
-        None => tools_for(host, Path::new(""), true),
+        Some(project) => tools_for(host, &project.root, project.is_trusted(), Some(window)),
+        None => tools_for(host, Path::new(""), true, None),
     }
 }
 
@@ -242,7 +242,8 @@ impl Registry {
             return None;
         }
         if let Some(plugins) = self.0.plugin_host()
-            && let Some((plugin, tool, metadata)) = plugins.mcp_tools(root).into_iter().find(|(_, _, t)| t.name == name)
+            && let Some((plugin, tool, metadata)) =
+                plugins.declared_mcp_tools(root).into_iter().find(|(_, _, t)| t.name == name)
         {
             return Some(Found::Plugin { plugins, plugin, tool, metadata });
         }
@@ -251,15 +252,15 @@ impl Registry {
 
     /// Whether the tools listed for `root` include those that write and run. Opens nothing:
     /// a background project that is not loaded is judged as its open will judge it.
-    fn lists_as_trusted(&self, root: &Path) -> Result<bool, String> {
-        if let Some((_, project)) = self.window(root)? {
-            return Ok(tool::trusted_in(&self.0.trust, &project, root));
+    fn listing_context(&self, root: &Path) -> Result<(Option<String>, bool), String> {
+        if let Some((window, project)) = self.window(root)? {
+            return Ok((Some(window), tool::trusted_in(&self.0.trust, &project, root)));
         }
         if let Some(project) = self.0.mcp_background.project(&self.0, root) {
-            return Ok(project.is_trusted());
+            return Ok((None, project.is_trusted()));
         }
         if background::serving_root(&self.0, root, None).as_deref() == Some(root) {
-            return Ok(self.0.trust.window_trusted(root).unwrap_or(false));
+            return Ok((None, self.0.trust.window_trusted(root).unwrap_or(false)));
         }
         Err("project is no longer open".into())
     }
@@ -279,6 +280,10 @@ fn can_self_schedule(host: &Host, caller: &ide_agent::McpCallerSession) -> bool 
 }
 
 impl ToolRegistry for Registry {
+    fn tool_changes(&self) -> Option<tokio::sync::watch::Receiver<()>> {
+        self.0.plugin_host().map(|p| p.mcp_changes())
+    }
+
     fn projects(&self) -> Vec<PathBuf> {
         // Window projects only: a background project is reached through `resolve`, so a
         // request that names no folder still means the only window.
@@ -303,8 +308,8 @@ impl ToolRegistry for Registry {
         background::refusal(&self.0, path).to_owned()
     }
     fn tools(&self, root: &Path) -> Result<Vec<ide_mcp::Tool>, String> {
-        let trusted = self.lists_as_trusted(root)?;
-        Ok(tools_for(&self.0, root, trusted))
+        let (window, trusted) = self.listing_context(root)?;
+        Ok(tools_for(&self.0, root, trusted, window.as_deref()))
     }
     fn has_attached_projects(&self, root: &Path) -> bool {
         let window = self.window(root).ok().flatten();
@@ -323,7 +328,7 @@ impl ToolRegistry for Registry {
         Ok(tools)
     }
     fn tools_without_project(&self) -> Vec<ide_mcp::Tool> {
-        let mut tools = tools_for(&self.0, Path::new(""), true);
+        let mut tools = tools_for(&self.0, Path::new(""), true, None);
         tools.retain(|t| t.name != "schedule_next_run");
         tools
     }
@@ -424,7 +429,7 @@ impl ToolRegistry for Registry {
         let unknown = || ToolCallError::UnknownTool(format!("unknown tool: {name}"));
         // Before the project loads, so the refusal neither loads a background project nor
         // unloads an idle one at the limit to make room.
-        if self.find(root, name).ok_or_else(unknown)?.writes() && self.lists_as_trusted(root) == Ok(false) {
+        if self.find(root, name).ok_or_else(unknown)?.writes() && matches!(self.listing_context(root), Ok((_, false))) {
             return Err(ToolCallError::Failed(crate::project::RESTRICTED_MODE.into()));
         }
         // The guard lives until the call ends, whichever way it leaves: neither the idle
@@ -506,6 +511,12 @@ impl Registry {
             if cancel.is_cancelled() {
                 return Err(IdeError::cancelled());
             }
+            plugins.require_exposed(
+                &plugin,
+                &tool,
+                root,
+                (!BackgroundProjects::is_key(&window)).then_some(window.as_str()),
+            )?;
             if metadata.destructive {
                 self.0.runtime.block_on(call.confirm(&metadata.description, None))?;
             }

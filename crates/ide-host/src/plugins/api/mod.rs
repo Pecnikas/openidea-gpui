@@ -1150,6 +1150,7 @@ type SettingSnapshots = BTreeMap<(Option<String>, String), BTreeMap<String, Stri
 
 /// State shared by the host and every plugin's [`PluginApi`].
 pub(super) struct Shared {
+    pub(super) mcp_visibility: super::mcp::VisibilityCache,
     pub sink: Arc<dyn PluginEventSink>,
     pub websockets: super::websocket::WebSocketHub,
     pub workspace: RwLock<Option<Arc<dyn PluginWorkspace>>>,
@@ -1228,6 +1229,7 @@ pub(super) struct Shared {
     /// looks up and records "always allow" hosts right where a request runs.
     pub ledger: Arc<Mutex<Ledger>>,
     pub project_pins: ProjectPins,
+    pub(super) focused_contexts: Mutex<super::editor_context::FocusedContexts>,
     pub event_editors: RwLock<HashMap<String, ide_plugin::EditorContext>>,
     providers: Arc<super::providers::Providers>,
     /// Validated UI declarations (settings schemas, declared views).
@@ -1307,6 +1309,7 @@ impl Shared {
             appearance: RwLock::default(),
             http_environments: RwLock::default(),
             sink: sink.clone(),
+            mcp_visibility: super::mcp::VisibilityCache::new(),
             websockets: super::websocket::WebSocketHub::new(sink.clone()),
             workspace: RwLock::new(None),
             host: RwLock::default(),
@@ -1317,6 +1320,7 @@ impl Shared {
             ledger,
             project_pins: Arc::default(),
             event_editors: RwLock::default(),
+            focused_contexts: Mutex::default(),
             data_dir,
             tasks: Mutex::default(),
             next_task: AtomicU64::new(1),
@@ -1509,6 +1513,7 @@ impl Shared {
     /// Cancels prompts and drops context keys scoped to window `client` (it closed).
     /// Refuses further writes for it (late commands) until [`Self::reopen_client`].
     pub fn forget_client(&self, client: &str) {
+        self.mcp_visibility.forget_window(client);
         let mut closed = self.closed_clients.lock();
         closed.insert(client.to_owned());
         self.end_tasks_matching(|task| task.owner.window() == Some(client));
@@ -1527,6 +1532,7 @@ impl Shared {
         self.content_requests.lock().retain(|(_, window, _), _| window != client);
         self.event_editors.write().remove(client);
         self.http_environments.write().remove(client);
+        self.focused_contexts.lock().clear(client);
         self.setting_snapshots.lock().retain(|(window, _), _| window.as_deref() != Some(client));
         let mine: Vec<_> = {
             let mut processes = self.processes.lock();
@@ -2826,6 +2832,10 @@ impl HostApi for PluginApi {
     ) -> Result<(), HostError> {
         self.connect_database(root, client, id, cancel, timeout)
     }
+    fn mcp_tools_changed(&self) {
+        self.shared.mcp_visibility.invalidate_plugin(self.pkg.id());
+    }
+
     fn mcp_stdio_command(&self, client: &str) -> Option<Vec<String>> {
         let host = self.shared.workspace()?.database_host()?;
         let root = host.project(client).ok()?.root.clone();
@@ -4357,14 +4367,7 @@ impl HostApi for PluginApi {
         let fut = project.lsp.references_streaming(doc.1, at, true, true, false, cancel.clone(), None);
         let res = semantic_query(&host, cancel, deadline, fut);
         drop(doc);
-        let refs = res?;
-        Ok(refs
-            .locations
-            .into_iter()
-            .filter(|l| location_allowed_for_semantics(root, &project, l))
-            .take(limit)
-            .map(|l| ide_plugin::Location { path: l.path.0, range: l.range })
-            .collect())
+        semantic_query(&host, cancel, deadline, allowed_for_semantics(root, &project, res?.locations, limit))
     }
 
     fn lsp_hover_info(
@@ -5684,8 +5687,22 @@ impl HostApi for PluginApi {
         Ok(loaded.text)
     }
 
-    fn write_text_file(&self, real: &Path, text: &str) -> Result<(), HostError> {
+    fn check_file_write(&self, real: &Path) -> Result<bool, HostError> {
         check_unsaved(self.shared.workspace(), real)?;
+        let private = self.plugin_dir().is_ok_and(|dir| real.starts_with(dir));
+        if !private
+            && let Some(workspace) = self.shared.workspace()
+            && let Some(root) = self.project_of(real)
+            && !workspace.trusted(&root)
+        {
+            return Err(HostError::Denied("project is not trusted for file writes".into()));
+        }
+        check_write_path(real)?;
+        Ok(private)
+    }
+
+    fn write_text_file(&self, real: &Path, text: &str) -> Result<(), HostError> {
+        let private = self.check_file_write(real)?;
         // Write back in the file's own encoding, so a GBK properties file stays
         // one; a file that is not there yet becomes UTF-8.
         let (encoding, has_bom) = match ide_vfs::load_text(real) {
@@ -5696,15 +5713,6 @@ impl HostApi for PluginApi {
             Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => ("utf-8".to_string(), false),
             Err(e) => return Err(not_writable(real, e)),
         };
-        let private = self.plugin_dir().is_ok_and(|dir| real.starts_with(dir));
-        if !private
-            && let Some(workspace) = self.shared.workspace()
-            && let Some(root) = self.project_of(real)
-            && !workspace.trusted(&root)
-        {
-            return Err(HostError::Denied("project is not trusted for file writes".into()));
-        }
-        check_write_path(real)?;
         if private {
             let bytes = ide_vfs::encode(text, &encoding, has_bom).map_err(|e| not_writable(real, e))?;
             ide_vfs::write_atomic_private(real, &bytes).map(drop).map_err(|e| not_writable(real, e))
@@ -5714,16 +5722,7 @@ impl HostApi for PluginApi {
     }
 
     fn write_bytes_file(&self, real: &Path, bytes: &[u8]) -> Result<(), HostError> {
-        check_unsaved(self.shared.workspace(), real)?;
-        let private = self.plugin_dir().is_ok_and(|dir| real.starts_with(dir));
-        if !private
-            && let Some(workspace) = self.shared.workspace()
-            && let Some(root) = self.project_of(real)
-            && !workspace.trusted(&root)
-        {
-            return Err(HostError::Denied("project is not trusted for file writes".into()));
-        }
-        check_write_path(real)?;
+        let private = self.check_file_write(real)?;
         if private {
             ide_vfs::write_atomic_private(real, bytes).map(drop).map_err(|e| not_writable(real, e))
         } else {
@@ -6131,7 +6130,18 @@ impl PluginApi {
         }
         let mut roots = vec![root.to_path_buf()];
         roots.extend(workspace.member_roots(root));
-        let resolved = ide_plugin::resolve_in_roots(&roots, path).map_err(HostError::Invalid)?;
+        let resolved = match ide_plugin::resolve_in_roots(&roots, path) {
+            Ok(resolved) => resolved,
+            Err(outside) => {
+                let library = PathBuf::from(path);
+                let known =
+                    semantic_query(&host, cancel, deadline, async { Ok(is_library_class(&project, &library).await) });
+                if !known? {
+                    return Err(HostError::Invalid(outside));
+                }
+                library
+            }
+        };
         let doc = project.documents.open(&resolved).map_err(failed)?;
         Ok((host, project.clone(), SemanticDocGuard(project, doc.id, resolved)))
     }
@@ -6149,23 +6159,52 @@ impl PluginApi {
         let (host, project, doc) = self.open_semantic_doc(root, path, true, cancel, deadline)?;
         let res = semantic_query(&host, cancel, deadline, project.lsp.goto(doc.1, at, kind));
         drop(doc);
-        let locs = res?;
-        Ok(locs
-            .into_iter()
-            .filter(|l| location_allowed_for_semantics(root, &project, l))
-            .map(|l| ide_plugin::Location { path: l.path.0, range: l.range })
-            .collect())
+        semantic_query(&host, cancel, deadline, allowed_for_semantics(root, &project, res?, usize::MAX))
     }
 }
 
-fn location_allowed_for_semantics(root: &Path, project: &crate::project::Project, loc: &ide_core::Location) -> bool {
-    if loc.uri.as_deref().is_some_and(|u| u.starts_with("jdt://")) || loc.path.0.to_string_lossy().starts_with("jdt://")
-    {
-        return true;
-    }
+/// The first `limit` of `locations` a plugin may see: in the project, or in a library class.
+async fn allowed_for_semantics(
+    root: &Path,
+    project: &crate::project::Project,
+    locations: Vec<ide_core::Location>,
+    limit: usize,
+) -> ide_core::IdeResult<Vec<ide_plugin::Location>> {
     let mut roots = vec![root.to_path_buf()];
     roots.extend(crate::project::workspace_member_roots(&project.root));
-    ide_plugin::inside_roots(&roots, &loc.path.0.to_string_lossy()).unwrap_or(false)
+    let mut outside: HashMap<PathBuf, bool> = HashMap::new();
+    let mut allowed = Vec::new();
+    for loc in locations {
+        if allowed.len() == limit {
+            break;
+        }
+        let path = loc.path.0;
+        let text = path.to_string_lossy();
+        let ok = loc.uri.as_deref().is_some_and(|u| u.starts_with("jdt://"))
+            || text.starts_with("jdt://")
+            || ide_plugin::inside_roots(&roots, &text).unwrap_or(false)
+            || match outside.get(&path) {
+                Some(known) => *known,
+                None => {
+                    let known = is_library_class(project, &path).await;
+                    outside.insert(path.clone(), known);
+                    known
+                }
+            };
+        if ok {
+            allowed.push(ide_plugin::Location { path, range: loc.range });
+        }
+    }
+    Ok(allowed)
+}
+
+/// Whether `path` is a library class java-analyzer extracted or decompiled into its cache, where
+/// jdtls has a `jdt://` document. The server that wrote the file says so, not its location.
+async fn is_library_class(project: &crate::project::Project, path: &Path) -> bool {
+    path.is_absolute()
+        && path.extension().is_some_and(|e| e == "java")
+        && !path.components().any(|c| c == std::path::Component::ParentDir)
+        && matches!(project.lsp.java_source_origin(path).await, Ok(Some(_)))
 }
 
 fn flatten_outline_symbols(

@@ -286,6 +286,8 @@ pub struct StatusBar {
     ruby: Entity<Rubies>,
     pub(crate) backend: Backend,
     tasks: Vec<Task>,
+    /// What the window waits for, beside the breadcrumbs.
+    hint: Option<String>,
     search: Entity<InputState>,
     open: Option<Item>,
     more: bool,
@@ -318,6 +320,15 @@ pub struct StatusBar {
 }
 
 impl StatusBar {
+    pub(crate) fn set_hint(&mut self, hint: Option<String>, cx: &mut Context<Self>) {
+        self.hint = hint;
+        cx.notify();
+    }
+
+    pub fn hint(&self) -> Option<&str> {
+        self.hint.as_deref()
+    }
+
     pub fn set_remote(&mut self, session: Entity<crate::remote::RemoteSession>, cx: &mut Context<Self>) {
         self.remote = Some(session);
         cx.notify();
@@ -420,6 +431,7 @@ impl StatusBar {
             ruby,
             backend,
             tasks: Vec::new(),
+            hint: None,
             open: None,
             more: false,
             venv: None,
@@ -1698,7 +1710,7 @@ fn text_width(window: &Window, text: &str, font: Font, size: Pixels) -> f32 {
     f32::from(window.text_system().shape_line(text.to_owned().into(), size, &[run], None).width)
 }
 
-fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
+pub(crate) fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
     div()
         .w(width)
         .h(px(4.))
@@ -1884,6 +1896,15 @@ impl Render for StatusBar {
             .text_size(metrics::fs_ui())
             .text_color(p.fg_muted)
             .child(crumb_row)
+            .children(self.hint.clone().map(|text| {
+                div()
+                    .debug_selector(|| "status-hint".into())
+                    .px(px(4.))
+                    .min_w_0()
+                    .truncate()
+                    .text_color(p.fg)
+                    .child(text)
+            }))
             .children(self.plugin_items(crate::plugins::status::Side::Left, cx))
             .child(div().flex_1().min_w_0())
             .children(restricted.then(|| {

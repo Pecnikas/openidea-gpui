@@ -99,7 +99,7 @@ fn entries(xml: &str) -> Vec<Entry> {
 
 /// `text` with the IDE's path variables filled in; `None` when one is left.
 fn expand(text: &str, root: &Path) -> Option<String> {
-    let home = dirs_home();
+    let home = export::home();
     let out = text.replace("$PROJECT_DIR$", &root.to_string_lossy()).replace("$USER_HOME$", &home.to_string_lossy());
     let mut parts = out.split('$');
     parts.next();

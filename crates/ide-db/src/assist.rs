@@ -137,6 +137,70 @@ fn dollar_end(text: &str, from: usize) -> Option<usize> {
     Some(rest[tag_len..].find(tag).map_or(text.len(), |i| from + tag_len + i + tag_len))
 }
 
+/// Whether `\` starts an escape in a `'…'` of the dialect.
+fn backslash_escapes(driver: DbDriver) -> bool {
+    matches!(driver, DbDriver::Mysql | DbDriver::Clickhouse | DbDriver::Snowflake)
+}
+
+/// Whether `range` lies within one `'…'` and cuts no escape of it in two; `E'…'` and the like have rules of their own.
+pub fn in_string(text: &str, range: std::ops::Range<usize>, driver: DbDriver) -> bool {
+    let tokens = lex(text, driver);
+    let Some(i) = tokens.iter().position(|t| t.from < range.start && range.end < t.to) else { return false };
+    let token = tokens[i];
+    if token.kind != Kind::Text || !token.text.starts_with('\'') || !token.text.ends_with('\'') {
+        return false;
+    }
+    let marked = i > 0 && {
+        let before = tokens[i - 1];
+        before.to == token.from && before.kind == Kind::Word && !before.text.eq_ignore_ascii_case("n")
+    };
+    let mut inner = token.text[1..token.text.len() - 1].char_indices();
+    while let Some((at, c)) = inner.next() {
+        if c == '\'' || c == '\\' && backslash_escapes(driver) {
+            inner.next();
+            let cut = token.from + 1 + at + 1;
+            if range.start == cut || range.end == cut {
+                return false;
+            }
+        }
+    }
+    !marked
+}
+
+/// `text` as it is written in a `'…'`.
+pub fn escape_string(text: &str, driver: DbDriver) -> String {
+    let text = text.replace('\'', "''");
+    if backslash_escapes(driver) { text.replace('\\', "\\\\") } else { text }
+}
+
+/// What a part of a `'…'` stands for.
+pub fn unescape_string(text: &str, driver: DbDriver) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                out.push('\'');
+                chars.next();
+            }
+            '\\' if backslash_escapes(driver) => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\x08'),
+                Some('0') => out.push('\0'),
+                Some('Z') => out.push('\x1a'),
+                // Wildcards keep the backslash for LIKE.
+                Some(c @ ('%' | '_')) => out.extend(['\\', c]),
+                Some(c) => out.push(c),
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
     let mysql = driver == DbDriver::Mysql;
     let mut out: Vec<Token> = Vec::new();
@@ -158,7 +222,7 @@ fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
         }
         let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || c == '#';
         let (kind, to) = match c {
-            '\'' => (Kind::Text, quoted_end(text, at, '\'', mysql)),
+            '\'' => (Kind::Text, quoted_end(text, at, '\'', backslash_escapes(driver))),
             '"' if mysql => (Kind::Text, quoted_end(text, at, '"', true)),
             '"' => (Kind::Quoted, quoted_end(text, at, '"', false)),
             '`' => (Kind::Quoted, quoted_end(text, at, '`', false)),
@@ -277,6 +341,32 @@ const AFTER_FROM: &[&str] = &[
     "qualify",
 ];
 
+/// How many tokens at the front of `next` narrow the rows of the table before them, which is neither an alias nor
+/// another table: `partition (p0)`, `tablesample system (10)`, MySQL's `force index (i)`, ClickHouse's `final`.
+fn modifier(next: &[&Token], driver: DbDriver) -> usize {
+    let word = |i: usize, words: &[&str]| next.get(i).is_some_and(|t| t.is(words));
+    let list = |i: usize| if next.get(i).is_some_and(|t| t.punct("(")) { i + 2 } else { i };
+    match driver {
+        DbDriver::Postgres | DbDriver::SqlServer | DbDriver::Snowflake | DbDriver::Jdbc
+            if word(0, &["tablesample"]) =>
+        {
+            let end = list(if next.get(1).is_some_and(|t| t.is_name()) { 2 } else { 1 });
+            if word(end, &["repeatable"]) { list(end + 1) } else { end }
+        }
+        DbDriver::Mysql if word(0, &["use", "force", "ignore"]) && word(1, &["index", "key"]) => {
+            let end = (2..next.len()).find(|&i| next[i].punct("(")).unwrap_or(2);
+            list(end)
+        }
+        DbDriver::Mysql | DbDriver::Oracle
+            if word(0, &["partition", "subpartition", "sample"]) && next.get(1).is_some_and(|t| t.punct("(")) =>
+        {
+            3
+        }
+        DbDriver::Clickhouse if word(0, &["final"]) => 1,
+        _ => 0,
+    }
+}
+
 /// The FROM items at `level` (token indexes after FROM); `None` when one of them is not a plain table.
 fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriver) -> Option<Vec<TableRef>> {
     let mut refs = Vec::new();
@@ -293,6 +383,11 @@ fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriv
             (name, owner) = (name_of(second, driver), level[i + 1]);
             i += 2;
         }
+        let narrowed = |i: usize| {
+            let next: Vec<&Token> = level[i.min(level.len())..].iter().map(|&t| &tokens[t]).collect();
+            modifier(&next, driver)
+        };
+        i += narrowed(i);
         let explicit = get(i).is_some_and(|t| t.is(&["as"]));
         i += usize::from(explicit);
         if get(i).is_some_and(|t| t.is_name()) {
@@ -301,6 +396,7 @@ fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriv
         } else if explicit {
             return None;
         }
+        i += narrowed(i);
         // A function call, or an alias that renames the columns.
         if get(i).is_some_and(|t| t.punct("(") || t.punct(".")) {
             return None;
@@ -556,6 +652,7 @@ pub fn order_by(text: &str, driver: DbDriver) -> Result<Vec<SortKey>, String> {
 pub fn drop_statement(driver: DbDriver, schema: &str, name: &str, kind: crate::DbTableKind, cascade: bool) -> String {
     let what = match kind {
         crate::DbTableKind::Table => "TABLE",
+        crate::DbTableKind::ForeignTable => "FOREIGN TABLE",
         crate::DbTableKind::View => "VIEW",
         crate::DbTableKind::MaterializedView => "MATERIALIZED VIEW",
     };
@@ -632,6 +729,64 @@ mod tests {
             expand(&format!("SELECT *|{from}")).unwrap(),
             format!("SELECT p.id, p.title, b.id, b.user_id, b.total, q.id, q.title{from}")
         );
+    }
+
+    #[test]
+    fn what_narrows_a_table_is_not_its_alias() {
+        let (pg, mysql) = (DbDriver::Postgres, DbDriver::Mysql);
+        for (rest, driver) in [
+            ("tablesample system (10) where id > 1", pg),
+            ("tablesample bernoulli (10) repeatable (3)", pg),
+            ("partition (p0)", mysql),
+            ("force index (idx) where id = 1", mysql),
+            ("use index for order by (idx) order by id", mysql),
+            ("final where id = 1", DbDriver::Clickhouse),
+            ("for update skip locked", pg),
+        ] {
+            let from = format!(" from products {rest}");
+            let expected = format!("select id, title{from}");
+            assert_eq!(expand_in(&format!("select *|{from}"), driver, &model()).as_deref(), Some(expected.as_str()));
+        }
+        let from = " from products p tablesample system (10) join orders on true";
+        assert_eq!(
+            expand_in(&format!("select *|{from}"), pg, &model()).unwrap(),
+            format!("select p.id, p.title, orders.id, orders.user_id{from}")
+        );
+        // Elsewhere the same word is an alias.
+        assert_eq!(
+            expand("select final.*| from products final").unwrap(),
+            "select final.id, final.title from products final"
+        );
+    }
+
+    #[test]
+    fn text_goes_into_a_string_escaped_and_comes_out_of_it() {
+        let (pg, mysql) = (DbDriver::Postgres, DbDriver::Mysql);
+        let inside = |marked: &str, driver| {
+            let from = marked.find('|').unwrap();
+            let to = marked[from + 1..].find('|').map_or(from, |i| from + i);
+            in_string(&marked.replace('|', ""), from..to, driver)
+        };
+        for (sql, driver, expected) in [
+            ("insert into t values (1, '|')", pg, true),
+            ("select 'it''s |', 'b'", pg, true),
+            ("select N'|old|'", pg, true),
+            ("select |", pg, false),
+            ("select \"|\"", pg, false),
+            ("select 'a'|'b'", pg, false),
+            ("select E'|'", pg, false),
+            ("-- it's |", pg, false),
+            ("select $$ 'a|' $$", pg, false),
+            ("select 'a\\|'", pg, true),
+            ("select 'a\\|n'", mysql, false),
+            ("select '|", pg, false),
+        ] {
+            assert_eq!(inside(sql, driver), expected, "{sql}");
+        }
+        assert_eq!(escape_string("a\\b 'c'", pg), "a\\b ''c''");
+        assert_eq!(escape_string("\\'", mysql), "\\\\''");
+        assert_eq!(unescape_string("it''s \\n", pg), "it's \\n");
+        assert_eq!(unescape_string("it''s \\n\\\\ 5\\%", mysql), "it's \n\\ 5\\%");
     }
 
     #[test]
@@ -744,6 +899,7 @@ mod tests {
     fn a_drop_names_the_kind_of_the_object() {
         let drop = |kind, cascade| drop_statement(DbDriver::Postgres, "public", "a\"b", kind, cascade);
         assert_eq!(drop(DbTableKind::Table, false), "DROP TABLE \"public\".\"a\"\"b\"");
+        assert_eq!(drop(DbTableKind::ForeignTable, false), "DROP FOREIGN TABLE \"public\".\"a\"\"b\"");
         assert_eq!(drop(DbTableKind::MaterializedView, true), "DROP MATERIALIZED VIEW \"public\".\"a\"\"b\" CASCADE");
     }
 }

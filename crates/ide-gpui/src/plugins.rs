@@ -7,6 +7,7 @@ pub mod commit;
 pub mod console;
 pub mod content;
 pub mod decorations;
+mod downloads;
 pub mod events;
 pub mod links;
 pub mod markers;
@@ -14,12 +15,14 @@ pub mod merge;
 pub mod navigation;
 pub mod programs;
 pub mod prompts;
+pub mod report;
 pub mod requests;
 pub mod screenshots;
 pub mod settings;
 pub mod status;
 pub mod tabtitles;
 pub mod ui;
+pub mod updates;
 pub mod view;
 pub mod when;
 mod window;
@@ -101,7 +104,7 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
             host.startup_finished();
             host.warm_component_cache();
             drop(host);
-            pump(&loader, EVENT_FLUSH);
+            pump(&loader, EVENT_FLUSH, Duration::from_secs(60));
         })
         .map_err(|e| IdeError::internal(e.to_string()))?;
     Ok(plugins)
@@ -109,11 +112,11 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
 
 /// Delivers the plugins' events while their host lives, at the latest `flush` after they were posted, watches over
 /// the plugins and reads the marketplace again now and then.
-fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
+fn pump(plugins: &Weak<PluginHost>, flush: Duration, first_market: Duration) {
     let Some(wake) = plugins.upgrade().map(|host| host.event_wake()) else { return };
     let supervision = flush * TICKS_PER_SUPERVISION;
     let mut tick_due = Instant::now() + supervision;
-    let mut market_due = Instant::now() + Duration::from_secs(60);
+    let mut market_due = Instant::now() + first_market;
     loop {
         // Without a plugin there is nothing to deliver or watch over: sleep until the first is registered or the
         // marketplace is due. A registration that races this check is kept by the wake.
@@ -137,10 +140,13 @@ fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
         }
         if Instant::now() >= market_due {
             market_due = Instant::now() + MARKET_REFRESH;
-            if host.market_url().is_some()
-                && let Err(e) = host.refresh_market()
-            {
-                tracing::info!("plugin marketplace: {e}");
+            // A slow server must not hold up the events of the editor.
+            if host.market_url().is_some() {
+                std::thread::spawn(move || {
+                    if let Err(e) = host.refresh_market() {
+                        tracing::info!("plugin marketplace: {e}");
+                    }
+                });
             }
         }
     }
@@ -670,22 +676,6 @@ pub struct PackageSet {
     pub optional: Vec<InstallItem>,
 }
 
-/// Downloads `id` and what it requires, with the plugins of `optional` that it can use.
-fn download_set(plugins: &PluginHost, id: &str, optional: &[String]) -> IdeResult<PackageSet> {
-    let mut set = plugins.market_install_set(id, optional)?;
-    if let Some(problem) = &set.problem {
-        let nothing = crate::locale::text("Nothing was installed.");
-        return Err(IdeError::invalid(format!("{} {nothing}", problem_text(problem))));
-    }
-    set.optional.retain(|item| !optional.contains(&item.id));
-    let packages = set.plugins.iter().map(|item| {
-        let path = plugins.download_market_version(&item.id, Some(&item.version))?;
-        let preview = plugins.preview_install(&path)?;
-        Ok((path, preview))
-    });
-    Ok(PackageSet { root: id.to_owned(), packages: packages.collect::<IdeResult<_>>()?, optional: set.optional })
-}
-
 /// Why a plugin can't be installed with what it needs.
 fn problem_text(problem: &InstallProblem) -> String {
     use crate::locale::{messages, text};
@@ -760,6 +750,8 @@ pub enum PluginsEvent {
     Pick { theme: bool },
     /// Ask whether this plugin, which waits for consent, may run.
     Review(Box<PluginInfo>),
+    /// Show what the author of this plugin, which failed, would be told.
+    Report(Box<PluginInfo>, report::Target),
 }
 
 impl EventEmitter<PluginsEvent> for PluginsPage {}
@@ -789,6 +781,13 @@ pub struct PluginsPage {
     pub suggested: BTreeMap<String, String>,
     /// Changes and downloads in flight: the plugins they are about.
     pub busy: BTreeSet<String>,
+    downloads: BTreeMap<String, downloads::Download>,
+    /// Where a report about a failed plugin goes, by plugin.
+    report_targets: BTreeMap<String, report::Target>,
+    /// How often the marketplace is being read again right now, when its list was read, and why the last try failed.
+    reading: usize,
+    read_at: Option<std::time::SystemTime>,
+    pub market_error: Option<String>,
     /// The marketplace's plugins whose long description is shown whole.
     expanded: BTreeSet<String>,
     focus: FocusHandle,
@@ -806,10 +805,16 @@ impl PluginsPage {
             error: None,
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
+            downloads: BTreeMap::new(),
+            report_targets: BTreeMap::new(),
+            reading: 0,
+            read_at: None,
+            market_error: None,
             expanded: BTreeSet::new(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         };
+        cx.on_release(|this, _| this.cancel_downloads()).detach();
         this.refresh(cx);
         this
     }
@@ -824,11 +829,16 @@ impl PluginsPage {
             return;
         };
         let project = self.backend.plugin_project();
-        let task = cx.background_spawn(async move { plugins.list(project.as_deref()) });
+        let task = cx.background_spawn(async move {
+            let snapshot = plugins.list(project.as_deref());
+            let failed = snapshot.plugins.iter().filter(|p| p.last_failure.is_some());
+            let targets = failed.filter_map(|p| Some((p.id.clone(), report::target_for(&plugins, p)?))).collect();
+            (snapshot, targets)
+        });
         cx.spawn(async move |this, cx| {
-            let snapshot = task.await;
+            let (snapshot, targets) = task.await;
             this.update(cx, |this, cx| {
-                this.snapshot = Some(snapshot);
+                (this.snapshot, this.report_targets) = (Some(snapshot), targets);
                 cx.notify();
             })
             .ok();
@@ -877,28 +887,6 @@ impl PluginsPage {
             }
             menu
         }))
-    }
-
-    fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        let Some(plugins) = self.backend.plugins() else { return };
-        let backend = self.backend.clone();
-        let task = cx.background_spawn(async move {
-            let list = plugins.market_listing(refresh)?;
-            let suggested = suggestions(&backend, &list);
-            Ok::<_, IdeError>((list, suggested))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.market = Some(result.map_err(|e| e.message).map(|(list, suggested)| {
-                    this.suggested = suggested;
-                    list
-                }));
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     /// Runs `work` on the plugin host for plugin `id`, then reads the list again.
@@ -959,36 +947,6 @@ impl PluginsPage {
     /// Uses theme `theme` of plugin `plugin`: the host selects it and the appearance setting names it.
     pub fn use_theme(&mut self, plugin: &str, theme: &str, cx: &mut Context<Self>) {
         use_theme(&self.backend, plugin, theme, cx);
-    }
-
-    /// Downloads a marketplace plugin and the plugins it requires, then asks about installing them.
-    pub fn install_market(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.install_market_with(id, Vec::new(), cx);
-    }
-
-    /// [`Self::install_market`] with the plugins of `optional`, which `id` can use.
-    pub fn install_market_with(&mut self, id: &str, optional: Vec<String>, cx: &mut Context<Self>) {
-        let Some(plugins) = self.backend.plugins() else { return };
-        self.busy.insert(id.to_owned());
-        cx.notify();
-        let (id, owned) = (id.to_owned(), id.to_owned());
-        let task = cx.background_spawn(async move { download_set(&plugins, &owned, &optional) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.busy.remove(&id);
-                match result {
-                    Ok(mut set) if set.packages.len() == 1 && set.optional.is_empty() => {
-                        cx.emit(PluginsEvent::Install(set.packages.remove(0).0))
-                    }
-                    Ok(set) => cx.emit(PluginsEvent::InstallSet(set)),
-                    Err(e) => this.error = Some(e.message),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn installed(&self, plugin: &PluginInfo, cx: &mut Context<Self>) -> AnyElement {
@@ -1098,6 +1056,7 @@ impl PluginsPage {
                                 })),
                         )
                     })
+                    .children(self.report_button(plugin, cx))
                     .children(settings.map(|page| {
                         let selector = format!("plugin-settings-{}", plugin.id);
                         Button::new(SharedString::from(selector.clone()))
@@ -1160,6 +1119,17 @@ impl PluginsPage {
                     }),
             )
             .into_any_element()
+    }
+
+    fn report_button(&self, plugin: &PluginInfo, cx: &mut Context<Self>) -> Option<Button> {
+        plugin.last_failure.as_ref().filter(|f| f.reportable)?;
+        let target = self.report_targets.get(&plugin.id)?.clone();
+        let (selector, plugin) = (format!("plugin-report-{}", plugin.id), plugin.clone());
+        let button = Button::new(SharedString::from(selector.clone())).debug_selector(move || selector).small();
+        let button = button.label(crate::locale::text("Report to Author\u{2026}"));
+        Some(button.on_click(
+            cx.listener(move |_, _, _, cx| cx.emit(PluginsEvent::Report(Box::new(plugin.clone()), target.clone()))),
+        ))
     }
 
     fn screenshots_button(&self, id: &str, name: &str, source: screenshots::Source, cx: &mut Context<Self>) -> Button {
@@ -1236,7 +1206,8 @@ impl PluginsPage {
                     .children(self.suggested.get(&entry.id).map(|file| {
                         let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
-                    })),
+                    }))
+                    .children(self.download_bar(&entry.id, cx)),
             )
             .children(
                 entry
@@ -1245,14 +1216,14 @@ impl PluginsPage {
                     .filter(|s| !s.images.is_empty())
                     .map(|_| self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)),
             )
-            .child(
+            .child(self.cancel_button(&entry.id, cx).unwrap_or_else(|| {
                 Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
                     .small()
                     .label(label)
                     .disabled(busy || !plugin.compatible || (plugin.installed.is_some() && !plugin.is_update()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.install_market(&id, cx))),
-            )
+                    .on_click(cx.listener(move |this, _, _, cx| this.install_market(&id, cx)))
+            }))
             .into_any_element()
     }
 }
@@ -1317,6 +1288,7 @@ impl Render for PluginsPage {
                     .on_click(cx.listener(|this, _, _, cx| this.show(PageTab::Marketplace, cx))),
             )
             .child(div().flex_1())
+            .children((self.tab == PageTab::Marketplace).then(|| self.list_status(cx)))
             .children((self.tab == PageTab::Marketplace).then(|| self.sort_button(cx)).flatten())
             .child(
                 Button::new("plugins-install-disk")
@@ -1413,7 +1385,7 @@ mod tests {
         let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
         received();
         let weak = Arc::downgrade(&host);
-        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60)));
+        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60), Duration::from_secs(60)));
         let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
         host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
         let end = Instant::now() + Duration::from_secs(20);
@@ -1426,6 +1398,32 @@ mod tests {
         drop(host);
         wake.notify();
         pump.join().unwrap();
+    }
+
+    #[test]
+    fn a_marketplace_that_does_not_answer_holds_up_no_events() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sink = |_: Option<&str>, _: PluginEvent| {};
+        let host = Arc::new(PluginHost::new(dir.path().join("plugins"), Arc::new(sink), Limits::default()).unwrap());
+        host.set_market_url(Some(format!("http://{}/index.json", listener.local_addr().unwrap())));
+        host.load_all();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/api14");
+        host.install_from_dir(&fixture, &Consent::all()).unwrap();
+        let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
+        received();
+        let weak = Arc::downgrade(&host);
+        std::thread::spawn(move || pump(&weak, Duration::from_millis(10), Duration::ZERO));
+        // Accepted and never answered.
+        let connection = listener.accept().unwrap();
+        let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
+        host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !received().contains("input-mode-changed") {
+            assert!(Instant::now() < end, "the events waited for the marketplace");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(connection);
     }
 
     #[test]

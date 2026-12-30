@@ -258,6 +258,18 @@ fn a_plugin_runs_an_action_of_the_ide(cx: &mut TestAppContext) {
     });
 }
 
+/// Find in Files opens with the text a plugin passes as JSON.
+#[gpui_kit::test]
+fn a_plugin_opens_find_in_files_with_its_text(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[]);
+    run(&mut rig, "execute", Some(r#"find.replaceInPath {"query":"someIdentifier"}"#));
+    expect(&mut rig, "executed");
+    let popup = rig.ws.read_with(&rig.cx, |w, _| w.find_popup().clone());
+    let panel = popup.read_with(&rig.cx, |p, _| p.is_open().then(|| p.panel().clone())).expect("the popup");
+    let query = panel.read_with(&rig.cx, |p, cx| p.query_input().read(cx).value());
+    assert_eq!(query.as_ref(), "someIdentifier");
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_plugin_starts_and_stops_its_run(cx: &mut TestAppContext) {
@@ -408,6 +420,103 @@ fn a_plugin_hears_what_happens_in_the_window(cx: &mut TestAppContext) {
         }
     }
     panic!("missing {:?} in {heard}", wanted.iter().filter(|w| !heard.contains(**w)).collect::<Vec<_>>());
+}
+
+/// Runs a command on a thread of its own, as it waits for the window.
+fn ask(rig: &Rig, plugin: &'static str, command: &'static str) -> std::thread::JoinHandle<Option<String>> {
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (plugins, root) = (backend.plugins().unwrap(), rig.project());
+    let invocation = ide_plugin::Invocation {
+        client: Some(backend.window.to_string()),
+        workspace_root: Some(root),
+        ..Default::default()
+    };
+    std::thread::spawn(move || plugins.run_command(plugin, command, None, invocation).unwrap())
+}
+
+fn open_in_editor(rig: &mut Rig, name: &str) -> gpui_kit::Entity<gpui_kit::component::input::EditorState> {
+    rig.cx.update(|window, _| window.activate_window());
+    let (ws, path) = (rig.ws.clone(), rig.project().join(name));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+    let w = ws.clone();
+    rig.until("the editor", |cx| w.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let state = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.focus(window, cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    state
+}
+
+/// The next key goes to the plugin that waits for it, not to the editor or a shortcut; without the focus nothing does.
+#[gpui_kit::test]
+fn a_plugin_reads_the_next_key_of_the_editor(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"one\n")], "pick-at");
+    grant(&mut rig, "test.pick-at", "events.input", true);
+    let state = open_in_editor(&mut rig, "a.txt");
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    for (keys, answer) in [("escape", "Escape"), ("x", "x"), ("up", "ArrowUp"), ("ctrl-s", "s")] {
+        let key = ask(&rig, "test.pick-at", "read-key");
+        let b = bar.clone();
+        rig.until("the wait", |cx| key.is_finished() || b.read_with(cx, |b, _| b.hint().is_some()));
+        if key.is_finished() {
+            panic!("nothing was waited for: {:?}", key.join());
+        }
+        rig.cx.simulate_keystrokes(keys);
+        assert_eq!(key.join().unwrap().as_deref(), Some(answer));
+        assert!(bar.read_with(&rig.cx, |b, _| b.hint().is_none()));
+    }
+    rig.cx.simulate_keystrokes("y");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "yone\n", "only the key after them is typed");
+
+    let key = ask(&rig, "test.pick-at", "read-key");
+    let b = bar.clone();
+    rig.until("the wait", |cx| b.read_with(cx, |b, _| b.hint().is_some()));
+    rig.cx.update(|window, cx| window.blur(cx));
+    rig.cx.run_until_parked();
+    assert_eq!(key.join().unwrap().as_deref(), Some("none"));
+}
+
+/// A plugin hears when the caret enters code, a comment or a string, and nothing while it stays in one.
+#[gpui_kit::test]
+fn a_plugin_hears_what_the_caret_is_in(cx: &mut TestAppContext) {
+    use ide_gpui::plugins::events::syntax_context;
+    use ide_plugin::EditorSyntaxContext::{Code, Comment, String as InString};
+    let text = "fn a() { let s = \"ab\"; } // note\n/* b */ fn c() {}\n";
+    let mut rig = with_plugin(cx, &[("a.rs", text.as_bytes())], "editor-context");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    ask(&rig, "test.editor-context", "subscribe").join().unwrap();
+    rig.settle(std::time::Duration::from_millis(100));
+    let state = open_in_editor(&mut rig, "a.rs");
+    let at = |s: &str| text.find(s).unwrap();
+    let s = state.clone();
+    rig.until("the syntax tree", |cx| s.read_with(cx, |s, _| syntax_context(s, 3) == Code));
+    for (offset, expected) in [
+        (0, Code),
+        (at("ab"), InString),
+        (at("ab") + 2, InString),
+        (at("ab") + 3, Code),
+        (at("note") + 4, Comment),
+        (at("/* b"), Code),
+        (at("b */"), Comment),
+        (at(" fn c"), Code),
+    ] {
+        assert_eq!(state.read_with(&rig.cx, |s, _| syntax_context(s, offset)), expected, "at {offset}");
+    }
+    let mut heard = Vec::new();
+    for offset in [at("ab"), at("ab") + 1, at("note"), at("fn c")] {
+        rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selections(&[(offset..offset, false)], cx)));
+        for _ in 0..10 {
+            rig.settle(std::time::Duration::from_millis(50));
+            let drained = plugins.run_command("test.editor-context", "drain", None, Default::default()).unwrap();
+            for line in drained.unwrap_or_default().lines() {
+                let v: serde_json::Value = serde_json::from_str(line).unwrap();
+                assert_eq!((v["path"].as_str(), v["language"].as_str()), (Some("a.rs"), Some("rust")), "{v}");
+                heard.push(v["context"].as_str().unwrap().to_owned());
+            }
+        }
+    }
+    assert!(heard.ends_with(&["string".into(), "comment".into(), "code".into()]), "{heard:?}");
+    assert!(heard.windows(2).all(|w| w[0] != w[1]), "each change once: {heard:?}");
 }
 
 fn press(rig: &mut Rig, selector: &str, button: MouseButton) {
@@ -1198,6 +1307,21 @@ fn a_plugin_opens_its_page_and_an_action_there_applies_the_settings_first(cx: &m
     rig.until("the permissions", |cx| {
         shown.read_with(cx, |v, cx| v.selected(cx)).as_deref() == Some("plugins.settings-pages.permissions")
     });
+}
+
+/// An action that names a setting is a button beside its field, also on the plugin's only page.
+#[gpui_kit::test]
+fn an_action_stands_beside_the_setting_it_is_about(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[], "mcp-visibility");
+    plugin_page(&mut rig, "test.mcp-visibility");
+    rig.until("the button", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-settings-action-0").is_some()
+    });
+    let field = rig.cx.debug_bounds("plugin-setting-mode").expect("the field");
+    let button = rig.cx.debug_bounds("plugin-settings-action-0").unwrap();
+    assert!(button.left() >= field.right() && button.center().y > field.top() && button.center().y < field.bottom());
 }
 
 #[gpui_kit::test]

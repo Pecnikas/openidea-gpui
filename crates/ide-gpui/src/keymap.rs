@@ -215,6 +215,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-y", crate::db::DeleteRows, Some("DbGrid")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-delete", crate::db::DeleteRows, Some("DbGrid")),
+        KeyBinding::new(if MAC { "cmd-b" } else { "ctrl-b" }, crate::db::GoToDdl, Some("DatabasePanel")),
         KeyBinding::new("delete", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("cmd-backspace", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("alt-enter", crate::db::ExpandColumnList, Some("DbConsole")),
@@ -1178,6 +1179,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::db::EditOrdering>("Tools", "db.editOrdering", "Edit Ordering"),
         a::<crate::db::RunSqlScript>("Tools", "db.runSqlScript", "Run SQL Script\u{2026}"),
         a::<crate::db::ShowTableSizes>("Tools", "db.showTableSizes", "Show Table Sizes"),
+        a::<crate::db::GroupByPrefix>("Tools", "db.groupByPrefix", "Group Schema Objects by Prefix"),
+        a::<crate::db::NaturalOrder>("Tools", "db.naturalOrder", "Use Natural Order When Sorting"),
+        a::<crate::db::GoToDdl>("Tools", "db.goToDdl", "Go to DDL"),
         a::<crate::db::DropObjects>("Tools", "db.drop", "Drop Tables and Views\u{2026}"),
     ]
 }
