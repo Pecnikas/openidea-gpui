@@ -22,11 +22,14 @@ pub enum PyRunner {
 }
 
 impl PyRunner {
-    /// Settings › Python › Testing › Default test runner; `auto` looks at the project.
-    pub fn of(setting: &str, project: &Path) -> Self {
+    /// Settings › Python › Testing › Default test runner; `auto` looks at the text of the test file the tests go to,
+    /// else at the project.
+    pub fn of(setting: &str, project: &Path, existing: Option<&str>) -> Self {
         match setting {
             "unittest" => Self::Unittest,
             "pytest" => Self::Pytest,
+            _ if existing.is_some_and(crate::python::is_unittest_module) => Self::Unittest,
+            _ if existing.is_some_and(|text| text.contains("def test")) => Self::Pytest,
             _ if ide_run::uses_pytest(project) => Self::Pytest,
             _ if has_unittest_tests(project) => Self::Unittest,
             _ => Self::Pytest,
@@ -1069,6 +1072,23 @@ mod tests {
         let text = python_test_text((PyRunner::Pytest, ""), "tasks.models", &members, Some(existing));
         assert_eq!(text.matches("def test_add(").count(), 2, "{text}");
         assert!(text.contains("class TestOther"), "{text}");
+    }
+
+    #[test]
+    fn the_runner_follows_the_setting_then_the_existing_file_then_the_project() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("pytest.ini"), "[pytest]\n").unwrap();
+        let unittest = "from unittest import TestCase\n\nclass T(TestCase):\n    def test_a(self): ...\n";
+        let pytest = "def test_a(): ...\n";
+        let of = |setting: &str, existing| PyRunner::of(setting, dir.path(), existing);
+        assert_eq!(of("auto", None), PyRunner::Pytest);
+        assert_eq!(of("auto", Some(unittest)), PyRunner::Unittest);
+        assert_eq!(of("pytest", Some(unittest)), PyRunner::Pytest);
+        assert_eq!(of("unittest", Some(pytest)), PyRunner::Unittest);
+        let plain = tempfile::tempdir().unwrap();
+        std::fs::write(plain.path().join("test_old.py"), "import unittest\nclass T(unittest.TestCase): ...\n").unwrap();
+        assert_eq!(PyRunner::of("auto", plain.path(), None), PyRunner::Unittest);
+        assert_eq!(PyRunner::of("auto", plain.path(), Some(pytest)), PyRunner::Pytest);
     }
 
     #[test]

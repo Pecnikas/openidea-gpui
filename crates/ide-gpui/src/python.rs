@@ -558,7 +558,7 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
 }
 
 /// A module of unittest tests and not pytest's (`isUnittestModule` of the web version).
-fn is_unittest_module(text: &str) -> bool {
+pub(crate) fn is_unittest_module(text: &str) -> bool {
     let imports = |module: &str| {
         text.lines().any(|l| {
             let t = l.trim_start();
