@@ -206,12 +206,19 @@ impl PluginsPage {
             let (result, read_at) = task.await;
             this.update(cx, |this, cx| {
                 this.reading -= usize::from(refresh);
+                if !refresh && matches!((read_at, this.read_at), (Some(at), Some(shown)) if at < shown) {
+                    return; // Overtaken by a newer list.
+                }
+                // The list as it was read before says nothing about a later attempt to read it.
+                let read = refresh || this.read_at != read_at;
                 this.read_at = read_at;
                 match result {
                     Ok((list, suggested)) => {
                         this.suggested = suggested;
                         this.market = Some(Ok(list));
-                        this.market_error = None;
+                        if read {
+                            this.market_error = None;
+                        }
                     }
                     // The list that is shown stays, with why it could not be read again.
                     Err(e) => {

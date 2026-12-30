@@ -504,6 +504,10 @@ fn a_marketplace_download_shows_its_progress_and_stops(cx: &mut TestAppContext) 
     rig.cx.simulate_click(rescan, Modifiers::none());
     rig.until("the reason", |cx| page.read_with(cx, |p, _| p.market_error.is_some()));
     assert_eq!(page.read_with(&rig.cx, |p, _| p.market_list().len()), 2, "the list stays");
+    // Showing the list as it was read before is no answer to that.
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.refresh(cx)));
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(page.read_with(&rig.cx, |p, _| p.market_error.is_some()), "the reason stays");
 }
 
 /// The marketplace puts what the project has files for first; two downloads run side by side and ask one after another.
