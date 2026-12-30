@@ -2491,3 +2491,73 @@ fn a_damaged_configuration_file_is_never_saved_over(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_rerun_of_a_run_that_is_shutting_down_does_not_kill_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    confirm_rerun_off(&rig);
+    let run = run(&rig);
+    let dir = rig.project();
+    let script = format!(
+        "cd '{}'; trap 'sleep 0.6; echo clean >> ends; exit 0' INT; echo up; while :; do sleep 0.05; done",
+        dir.display()
+    );
+    start(&mut rig, sh("srv", &script));
+    wait_text(&mut rig, &run, 0, "up\n");
+    let first = run.read_with(&rig.cx, |r, _| r.run_id(0));
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
+    start(&mut rig, sh("srv", &script));
+    let r = run.clone();
+    rig.until("the second run", |cx| r.read_with(cx, |r, _| r.run_id(0).is_some_and(|id| Some(id) != first)));
+    assert_eq!(std::fs::read_to_string(dir.join("ends")).unwrap_or_default(), "clean\n", "it ended by itself");
+}
+
+#[gpui_kit::test]
+fn the_main_class_field_offers_the_projects_classes(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(
+        cx,
+        &[
+            (
+                "src/com/acme/OrderApp.java",
+                b"package com.acme;\npublic class OrderApp {\n  public static void main(String[] a) {}\n}\n",
+            ),
+            ("src/com/acme/Order.java", b"package com.acme;\npublic class Order {}\n"),
+            ("src/order.js", b"class OrderPage {}\n"),
+        ],
+    );
+    rig.trust();
+    let mut config = sh("app", "");
+    config.kind = "application".into();
+    config.command = "java".into();
+    config.args = ["-cp", "$Classpath$", "a.Old"].map(String::from).into();
+    config.extras.params = [("mainClass".to_owned(), "a.Old".to_owned())].into();
+    saved(&mut rig, config);
+    let form = open_form(&mut rig, false);
+    let offered =
+        |form: &Entity<ide_gpui::run::ConfigForm>, cx: &gpui_kit::App| form.read(cx).main_classes.names.clone();
+    // The index may still be scanning the new project: type until it answers.
+    let input = form.read_with(&rig.cx, |f, _| f.texts["mainClass"].clone());
+    rig.cx.update(|window, cx| {
+        input.update(cx, |s, cx| {
+            s.set_value("", window, cx);
+            s.focus(window, cx)
+        })
+    });
+    rig.cx.simulate_input("order");
+    let mut typed = std::time::Instant::now();
+    rig.until_clocked("the classes", |cx| {
+        if typed.elapsed() > std::time::Duration::from_secs(1) {
+            typed = std::time::Instant::now();
+            cx.simulate_keystrokes("backspace");
+            cx.simulate_input("r");
+        }
+        cx.update(|_, cx| offered(&form, cx).len() == 2)
+    });
+    let names = rig.cx.update(|_, cx| offered(&form, cx));
+    assert_eq!(names, ["com.acme.OrderApp", "com.acme.Order"], "the one with a main first; no JavaScript");
+    click(&mut rig, "cfg-main-class-0");
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.param("mainClass", cx)), "com.acme.OrderApp");
+    assert!(form.read_with(&rig.cx, |f, _| f.main_classes.names.is_empty()));
+}

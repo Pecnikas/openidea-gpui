@@ -6962,6 +6962,7 @@ dependencies = [
  "ide-language",
  "ide-vfs",
  "ide-workspace",
+ "ide-jvm-attach",
  "libc",
  "parking_lot 0.12.5",
  "portable-pty",

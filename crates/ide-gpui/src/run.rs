@@ -923,7 +923,7 @@ impl Run {
             return self.restart(config, Job::default(), cx);
         }
         for i in 0..self.tabs.len() {
-            if self.tabs[i].config.id == config.id {
+            if self.tabs[i].config.id == config.id && !self.tabs[i].stopping {
                 self.stop(i, cx);
             }
         }
@@ -2128,7 +2128,8 @@ impl Run {
     fn restart(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         let device = self.device_of(&config);
         for i in 0..self.tabs.len() {
-            if self.tabs[i].is_instance(&config, device.as_deref()) {
+            // A second Stop would kill one that is shutting down, and its port or lock with it.
+            if self.tabs[i].is_instance(&config, device.as_deref()) && !self.tabs[i].stopping {
                 self.stop(i, cx);
             }
         }
@@ -2596,6 +2597,7 @@ impl Run {
                         if this.after[at].0 == serial {
                             let (_, done) = this.after.remove(at);
                             done(this, false, cx);
+            let config = crate::jvmagent::with_run_token(&host, &w, config).await;
                         }
                     }
                     cx.notify();
