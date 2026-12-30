@@ -544,6 +544,7 @@ fn run_probe(
     let top_dir = subdir(root, &top.dir);
     let mut step = maven_build_step(&top.command, &args, &top_dir);
     step.env = top.env.clone();
+    super::linked::enable_if_linked(&mut step)?;
     if compile_first && targets.iter().any(|target| has_reactor_test_jar(root, model, &target.module)) {
         add_test_jar_extension(&mut step)?;
     }

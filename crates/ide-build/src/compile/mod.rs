@@ -7,6 +7,7 @@ mod android;
 pub mod compdb;
 pub(crate) mod fingerprint;
 mod launch_resources;
+mod linked;
 mod modules;
 mod parse;
 mod single;
@@ -17,6 +18,7 @@ mod up_to_date;
 pub use android::AndroidSources;
 pub use fingerprint::{LaunchFingerprint, builds_outside, launch_fingerprint, menu_fingerprint};
 pub use launch_resources::process_launch_resources;
+pub use linked::{prepare_linked_launch, uses_linked_artifacts};
 pub use modules::record_module_build;
 pub use single::{
     SingleFileTarget, compile_file_plan, compile_file_plan_cancellable, find_javac, gradle_compile_file_plan,
@@ -451,6 +453,7 @@ pub(super) fn maven_steps(
         s.args.extend(extra.iter().cloned());
         s.args.extend(goals.iter().map(|g| (*g).to_owned()));
         s.env = p.env.clone();
+        linked::enable_if_linked(&mut s)?;
         if kind != BuildKind::Artifacts && has_shaded_module(root, m, p) {
             add_shaded_jars(&mut s)?;
         }
@@ -1863,17 +1866,22 @@ fn add_test_jar_extension(step: &mut BuildStep) -> IdeResult<()> {
     Ok(())
 }
 
-fn add_extension(step: &mut BuildStep) -> IdeResult<()> {
+/// A file for Maven with `content`, which another run can be reading.
+fn launch_file(content: &[u8], extension: &str) -> IdeResult<PathBuf> {
     use std::io::Write;
 
-    const JAR: &[u8] = include_bytes!("../../../../java/java-build/openidea-java-build.jar");
     let dir = ide_core::private_temp::dir("maven-launch")?;
-    let jar = dir.join(format!("{}.jar", blake3::hash(JAR)));
-    if std::fs::read(&jar).as_deref().ok() != Some(JAR) {
+    let path = dir.join(format!("{}.{extension}", blake3::hash(content)));
+    if std::fs::read(&path).as_deref().ok() != Some(content) {
         let mut file = tempfile::NamedTempFile::new_in(dir)?;
-        file.write_all(JAR)?;
-        ide_core::replace::persist(file, &jar)?;
+        file.write_all(content)?;
+        ide_core::replace::persist(file, &path)?;
     }
+    Ok(path)
+}
+
+fn add_extension(step: &mut BuildStep) -> IdeResult<()> {
+    let jar = launch_file(include_bytes!("../../../../java/java-build/openidea-java-build.jar"), "jar")?;
     let mut extensions = vec![jar];
     step.args.retain(|arg| {
         let Some(paths) = arg.strip_prefix(EXTENSIONS) else { return true };
@@ -1929,7 +1937,7 @@ fn launch_plan(
     let mut plan = plan(root, model, kind, Some(module), None, None, cancel)?;
     // Up to the phase after compiling: goals bound to `process-classes` (bytecode enhancers) are
     // why a module is left to Maven at all.
-    if plan.system == BuildSystem::Maven {
+    if plan.system == BuildSystem::Maven && kind != BuildKind::Artifacts {
         for step in &mut plan.steps {
             if let Some(goal) = step.args.last_mut() {
                 *goal = if test { "process-test-classes" } else { "process-classes" }.into();
