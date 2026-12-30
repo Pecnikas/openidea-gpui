@@ -1112,6 +1112,14 @@ impl Git {
             None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
         };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
+            // A repository without a remote does not keep the others from being pushed.
+            let mut pushable = Vec::new();
+            for root in &committed {
+                if !vcs::vcs_remotes(&host, &w, root.clone()).await?.is_empty() {
+                    pushable.push(root.clone());
+                }
+            }
+            let committed = if pushable.is_empty() { committed } else { pushable };
             for root in &committed {
                 let info = vcs::vcs_branch_info(&host, &w, root.clone()).await?;
                 let set_upstream = info.upstream.is_none();
