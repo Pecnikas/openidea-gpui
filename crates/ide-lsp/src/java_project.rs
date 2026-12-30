@@ -709,15 +709,18 @@ mod tests {
         project("src/service/src/test/app", "pom.xml");
         project("src/resources/app", "pom.xml");
         project("src/service/target/app", "pom.xml");
+        // The host links the Gradle builds; one it did not is left to it.
+        project("tools/src/other", "settings.gradle");
+        let linked = [root.join("tools/src/cli")];
         let none = || ide_vfs::ExcludeMatcher::new(&[]);
-        let found = nested_builds(root, &[], none(), &CancellationToken::new());
+        let found = nested_builds(root, &linked, none(), &CancellationToken::new());
         let mut wanted: Vec<_> = builds.iter().map(|b| root.join(b)).collect();
         wanted.sort();
         assert_eq!(found, wanted);
         // A module of the root build is no build of its own.
         std::fs::write(root.join("pom.xml"), "<project><modules><module>src/service</module></modules></project>")
             .unwrap();
-        let found = nested_builds(root, &[], none(), &CancellationToken::new());
+        let found = nested_builds(root, &linked, none(), &CancellationToken::new());
         assert_eq!(found, [root.join("src/java"), root.join("tools/src/cli")]);
     }
 
