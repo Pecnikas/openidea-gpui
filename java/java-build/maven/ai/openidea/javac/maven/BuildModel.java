@@ -7,9 +7,13 @@ import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -66,7 +70,7 @@ import org.eclipse.aether.resolution.DependencyRequest;
 import org.eclipse.aether.resolution.DependencyResult;
 
 /**
- * Redirects resources into the IDE's Java build outputs. The prepare run also records how
+ * Sets the Maven session up for the IDE's Java build. The prepare run also records how
  * each project compiles, after {@code process-resources} and the resources plugin's
  * {@code testResources} goal. Generated sources exist and nothing is compiled. Test source
  * generators run after {@code compile} in Maven's lifecycle, so they don't run here.
@@ -95,6 +99,7 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
     private static final String JAR = "org.apache.maven.plugins:maven-jar-plugin";
     private static final String COMPILER = "org.apache.maven.plugins:maven-compiler-plugin";
     private static final String RESOURCES = "org.apache.maven.plugins:maven-resources-plugin";
+    private static final Set<String> RESOURCE_GOALS = new HashSet<>(Arrays.asList("resources", "testResources"));
     private static final String ADD_TEST_SOURCE = "org.codehaus.mojo:build-helper-maven-plugin:add-test-source";
     /** Test phases before test-compile, which the prepare run doesn't reach. */
     private static final Set<String> TEST_GENERATE_PHASES = new HashSet<>(Arrays.asList(
@@ -131,6 +136,8 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
     private final LinkedWorkspace workspace;
     /** Projects whose goals may resolve modules of the reactor that aren't installed ({@link #resolvingProjects}). */
     private Set<String> resolving = Collections.emptySet();
+    /** The projects whose classes go to the IDE's cache, with why ({@link #separateOutputs}). */
+    private Map<File, String> separate = Collections.emptyMap();
 
     @Inject
     public BuildModel(LifecycleExecutor lifecycle, MavenPluginManager plugins, BuildPluginManager buildPlugins,
@@ -145,11 +152,12 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
     }
 
     /**
-     * With {@code -Dopenidea.build.output=<dir>}, every project's classes and resources go to
-     * {@code <dir>/<groupId>.<artifactId>/classes} (and {@code test-classes}): the IDE's outputs,
-     * apart from what a terminal build or the language server writes to {@code target}.
+     * {@code -Dopenidea.build.output=<dir>} marks a run of the IDE's Java build. It writes to the
+     * projects' own output folders, as Maven does. A project whose folders the IDE can't keep up to
+     * date by itself ({@link #separateOutputs}) gets {@code <dir>/<groupId>.<artifactId>/classes}
+     * and {@code test-classes} instead.
      */
-    @Override public void afterProjectsRead(MavenSession session) {
+    @Override public void afterProjectsRead(MavenSession session) throws MavenExecutionException {
         if (session.getUserProperties().containsKey(LAUNCH_TEST_JARS)) markTestJarProducers(session);
         if (session.getUserProperties().containsKey(SHADED_JARS)) markShadedProducers(session);
         String output = session.getUserProperties().getProperty("openidea.build.output");
@@ -165,13 +173,22 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
                 break;
             }
         }
-        boolean overwrite = Boolean.parseBoolean(session.getUserProperties().getProperty("maven.resources.overwrite"));
+        // The prepare run runs the project's own goals too, which must not see the plugin's property.
+        boolean overwrite = Boolean.parseBoolean(session.getUserProperties().getProperty("maven.resources.overwrite"))
+            || Boolean.parseBoolean(session.getUserProperties().getProperty("openidea.build.overwrite"));
+        // Of every project, not the selected ones: a run for some of them must agree with the others.
+        try {
+            separate = separateOutputs(session);
+        } catch (IOException e) {
+            throw new MavenExecutionException("Cannot tell where the IDE may write classes: " + e.getMessage(), e);
+        }
         for (MavenProject project : session.getProjects()) {
             if (resourceVersion != null) supplyResourcesVersion(project, resourceVersion);
             if (overwrite) configureResourceOverwrite(project);
             File dir = new File(output, project.getGroupId() + "." + project.getArtifactId());
             relativizeTargets(project.getResources(), project.getBuild().getOutputDirectory());
             relativizeTargets(project.getTestResources(), project.getBuild().getTestOutputDirectory());
+            if (!separate.containsKey(project.getBasedir())) continue;
             project.getBuild().setOutputDirectory(new File(dir, "classes").getAbsolutePath());
             project.getBuild().setTestOutputDirectory(new File(dir, "test-classes").getAbsolutePath());
         }
@@ -471,6 +488,141 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
         }
     }
 
+    /**
+     * The projects that don't get to write their own output folders, by project folder, and why:
+     * another source set writes the same folder or one inside it, so each would remove the other's
+     * classes; or see {@link #unsuitable}.
+     */
+    private static Map<File, String> separateOutputs(MavenSession session) throws IOException {
+        List<MavenProject> projects = session.getAllProjects();
+        Map<File, String> separate = new HashMap<>();
+        // A run for the resources alone goes where the prepare run decided.
+        String decided = session.getUserProperties().getProperty("openidea.build.separate");
+        if (decided != null) {
+            Set<String> names = new HashSet<>(lines(decided));
+            for (MavenProject project : projects)
+                if (names.contains(project.getGroupId() + ":" + project.getArtifactId())) separate.put(project.getBasedir(), "");
+            return separate;
+        }
+        Map<Path, List<File>> outputs = new HashMap<>();
+        for (MavenProject project : projects) {
+            for (String output : outputs(project))
+                outputs.computeIfAbsent(path(output), p -> new ArrayList<>()).add(project.getBasedir());
+        }
+        String shared = "another source set is compiled into the same folder";
+        for (Map.Entry<Path, List<File>> output : outputs.entrySet()) {
+            if (output.getValue().size() > 1) for (File dir : output.getValue()) separate.put(dir, shared);
+            for (Path parent = output.getKey().getParent(); parent != null; parent = parent.getParent()) {
+                List<File> outer = outputs.get(parent);
+                if (outer == null) continue;
+                for (File dir : outer) separate.put(dir, shared);
+                for (File dir : output.getValue()) separate.put(dir, shared);
+            }
+        }
+        String tracked = session.getUserProperties().getProperty("openidea.build.tracked");
+        List<Path> trackedFolders = new ArrayList<>();
+        if (tracked != null) for (String folder : lines(tracked)) trackedFolders.add(path(folder));
+        for (MavenProject project : projects) {
+            if (separate.containsKey(project.getBasedir())) continue;
+            for (String output : outputs(project)) {
+                String reason = unsuitable(session, project, path(output), trackedFolders);
+                if (reason != null) separate.put(project.getBasedir(), reason);
+            }
+        }
+        return separate;
+    }
+
+    /** Why the IDE must not write and delete classes in {@code output}, or {@code null}. */
+    private static String unsuitable(MavenSession session, MavenProject project, Path output, List<Path> tracked) {
+        Path dir = path(project.getBasedir().getPath());
+        if (Files.exists(dir.resolve(".project"))) return "the project has a .project file, so the language server compiles into it";
+        List<String> inputs = new ArrayList<>(project.getCompileSourceRoots());
+        inputs.addAll(project.getTestCompileSourceRoots());
+        inputs.add(project.getBasedir().getPath());
+        List<Resource> resources = new ArrayList<>(project.getResources());
+        resources.addAll(project.getTestResources());
+        for (Resource resource : resources) {
+            inputs.add(resource.getDirectory());
+            if (resource.getDirectory() != null && takesFrom(resource, output)) return "it lies among the project's resources";
+        }
+        for (String input : inputs)
+            if (input != null && path(input).startsWith(output)) return "it holds the project's sources";
+        if (output.startsWith(dir.resolve("src"))) return "it lies among the project's sources";
+        boolean inside = false;
+        for (MavenProject other : session.getAllProjects()) inside |= output.startsWith(path(other.getBasedir().getPath()));
+        File top = session.getRequest().getMultiModuleProjectDirectory();
+        if (!inside && (top == null || !output.startsWith(path(top.getPath())))) return "it lies outside the project";
+        Path common = dir;
+        while (!output.startsWith(common)) common = common.getParent();
+        for (Path at = output; !at.equals(common); at = at.getParent())
+            if (isLink(at)) return "it is behind a symbolic link";
+        for (Path folder : tracked) if (folder.startsWith(output)) return "Git tracks files in it";
+        Path existing = output;
+        while (!Files.exists(existing) && existing.getParent() != null) existing = existing.getParent();
+        if (!Files.isWritable(existing)) return "it is read-only";
+        if (!Files.isDirectory(output)) return null;
+        String[] reason = {null};
+        try {
+            Files.walkFileTree(output, new SimpleFileVisitor<Path>() {
+                @Override public FileVisitResult preVisitDirectory(Path folder, BasicFileAttributes attributes) {
+                    if (attributes.isOther()) return visitFile(folder, attributes);
+                    if (Files.isWritable(folder)) return FileVisitResult.CONTINUE;
+                    reason[0] = "a folder in it is read-only";
+                    return FileVisitResult.TERMINATE;
+                }
+
+                @Override public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) {
+                    if (attributes.isRegularFile()) return FileVisitResult.CONTINUE;
+                    reason[0] = "it holds a symbolic link";
+                    return FileVisitResult.TERMINATE;
+                }
+            });
+        } catch (IOException e) {
+            return "it can't be read (" + e + ")";
+        }
+        return reason[0];
+    }
+
+    /** A symbolic link, or a junction on Windows. */
+    private static boolean isLink(Path path) {
+        try {
+            BasicFileAttributes attributes =
+                Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attributes.isSymbolicLink() || attributes.isOther();
+        } catch (IOException e) {
+            return false; // It doesn't exist yet.
+        }
+    }
+
+    /**
+     * Whether the resource folder holds {@code output} and may copy from it. A project often takes
+     * {@code LICENSE} from its own folder, which doesn't reach into {@code target}.
+     */
+    private static boolean takesFrom(Resource resource, Path output) {
+        Path dir = path(resource.getDirectory());
+        if (!output.startsWith(dir)) return false;
+        String first = dir.relativize(output).getName(0).toString();
+        if (resource.getIncludes().isEmpty()) return true;
+        for (String include : resource.getIncludes()) {
+            String pattern = include.replace('\\', '/');
+            int slash = pattern.indexOf('/');
+            // A pattern without a folder names files of the resource folder itself.
+            if (slash < 0 && !pattern.startsWith("**") && !pattern.startsWith("%")) continue;
+            String folder = slash < 0 ? pattern : pattern.substring(0, slash);
+            if (folder.equals(first) || folder.indexOf('*') >= 0 || folder.indexOf('?') >= 0 || folder.startsWith("%")) return true;
+        }
+        return false;
+    }
+
+    private static List<String> lines(String file) throws IOException {
+        File from = new File(file);
+        return from.isFile() ? Files.readAllLines(from.toPath(), StandardCharsets.UTF_8) : Collections.<String>emptyList();
+    }
+
+    private static List<String> outputs(MavenProject project) {
+        return Arrays.asList(project.getBuild().getOutputDirectory(), project.getBuild().getTestOutputDirectory());
+    }
+
     private static void supplyResourcesVersion(MavenProject project, String version) {
         Plugin plugin = project.getPlugin(RESOURCES);
         if (plugin == null && project.getPluginManagement() != null)
@@ -484,15 +636,23 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
         if (plugin.getVersion() == null) plugin.setVersion(version);
     }
 
-    // The resources plugin's overwrite parameter has no user property. Configure the
-    // command-line goals so older versions copy files with non-advancing timestamps too.
+    // The resources plugin's overwrite parameter has no user property. Set it for the goals that
+    // fill the output folders, on the command line and in the lifecycle, so older versions copy
+    // files with non-advancing timestamps too and a copy another build left is replaced. Other
+    // goals (`copy-resources`) write elsewhere and keep the project's choice.
     private static void configureResourceOverwrite(MavenProject project) {
         Plugin plugin = project.getPlugin(RESOURCES);
         if (plugin == null && project.getPluginManagement() != null)
             plugin = project.getPluginManagement().getPluginsAsMap().get(RESOURCES);
         if (plugin == null) return;
-        ConfigurationContainer target = plugin.getExecutionsAsMap().get("default-cli");
-        if (target == null) target = plugin;
+        if (!plugin.getExecutionsAsMap().containsKey("default-cli")) overwrite(plugin);
+        for (PluginExecution execution : plugin.getExecutions()) {
+            if (execution.getId().equals("default-cli")
+                || !execution.getGoals().isEmpty() && RESOURCE_GOALS.containsAll(execution.getGoals())) overwrite(execution);
+        }
+    }
+
+    private static void overwrite(ConfigurationContainer target) {
         Xpp3Dom config = (Xpp3Dom) target.getConfiguration();
         if (config == null) {
             config = new Xpp3Dom("configuration");
@@ -506,7 +666,7 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
     }
 
     // Maven already interpolated ${project.build.outputDirectory} in targetPath. Make those
-    // targets relative so the resources plugin follows the redirected output directory.
+    // targets relative so the resources plugin follows an output directory that is redirected.
     private static void relativizeTargets(List<Resource> resources, String output) {
         Path root = new File(output).toPath().normalize();
         for (Resource resource : resources) {
@@ -562,7 +722,9 @@ public final class BuildModel extends AbstractMavenLifecycleParticipant
             .append(",\"groupId\":").append(q(project.getGroupId()))
             .append(",\"artifactId\":").append(q(project.getArtifactId()))
             .append(",\"version\":").append(q(project.getVersion()))
-            .append(",\"packaging\":").append(q(project.getPackaging()));
+            .append(",\"packaging\":").append(q(project.getPackaging()))
+            .append(",\"buildDirectory\":").append(q(project.getBuild().getDirectory()))
+            .append(",\"separate\":").append(q(separate.get(project.getBasedir())));
         List<String> problems = new ArrayList<>();
         if (onlyShaded(project)) problems.add("its classes are only in the jar maven-shade-plugin makes");
         Map<String, Mojo> compilers = new HashMap<>();
