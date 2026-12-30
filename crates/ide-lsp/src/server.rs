@@ -223,6 +223,8 @@ pub struct Server {
     started: Mutex<Option<Instant>>,
     /// Why the current instance's `initialize` failed, for the crash report.
     start_error: Mutex<Option<(u64, String)>>,
+    /// The instance whose outbound write made no progress, so it stopped reading stdin.
+    stopped_reading: Mutex<Option<u64>>,
     stderr: Mutex<VecDeque<String>>,
     /// The last error the server logged (`window/logMessage` type 1): vscode-eslint names a failure there
     /// before it reports the error status.
@@ -359,6 +361,7 @@ impl Server {
             crashes: Mutex::new(0),
             started: Mutex::new(None),
             start_error: Mutex::new(None),
+            stopped_reading: Mutex::new(None),
             stderr: Mutex::new(VecDeque::new()),
             logged_error: Mutex::new(None),
             expired_while_running: Mutex::new(None),
@@ -613,6 +616,11 @@ impl Server {
         *self.start_error.lock() = Some((generation, reason));
     }
 
+    /// Records that instance `generation` stopped reading its input.
+    pub fn set_stopped_reading(&self, generation: u64) {
+        *self.stopped_reading.lock() = Some(generation);
+    }
+
     /// Wakes requests waiting for the instance (after status and documents are in place).
     pub fn announce_ready(&self, generation: u64) {
         let st = self.state.lock();
@@ -817,11 +825,13 @@ impl Server {
         let tail = self.stderr_tail(5);
         let cfg = self.effective_config();
         let start_error = self.start_error.lock().take().filter(|(g, _)| *g == generation).map(|(_, r)| r);
-        let mut message = match (&start_error, code, &cfg.connect) {
-            (Some(reason), _, _) => format!("{} failed to start: {reason}", self.name),
-            (None, Some(c), _) => format!("{} exited with code {c}", self.name),
-            (None, None, Some(addr)) => format!("{}: the connection to the server ({addr}) closed", self.name),
-            (None, None, None) => format!("{} terminated unexpectedly", self.name),
+        let stopped_reading = self.stopped_reading.lock().take().is_some_and(|g| g == generation);
+        let mut message = match (&start_error, stopped_reading, code, &cfg.connect) {
+            (Some(reason), _, _, _) => format!("{} failed to start: {reason}", self.name),
+            (None, true, _, _) => format!("{} stopped reading its input", self.name),
+            (None, false, Some(c), _) => format!("{} exited with code {c}", self.name),
+            (None, false, None, Some(addr)) => format!("{}: the connection to the server ({addr}) closed", self.name),
+            (None, false, None, None) => format!("{} terminated unexpectedly", self.name),
         };
         if !tail.is_empty() {
             message.push_str(":\n");
@@ -1821,6 +1831,18 @@ mod tests {
         let generation = s.begin_start().unwrap();
         s.push_stderr(generation, "Exception in thread main".into());
         assert_eq!(s.on_closed(generation, &sink, Some(1)), Some(Some(Duration::from_millis(500))));
+    }
+
+    #[test]
+    fn a_server_that_stopped_reading_its_input_says_so_and_restarts() {
+        let sink: SharedSink = Arc::new(|_: IdeEvent| {});
+        let s = server();
+        let generation = s.begin_start().unwrap();
+        s.set_stopped_reading(generation);
+        assert_eq!(s.on_closed(generation, &sink, None), Some(Some(Duration::from_millis(500))));
+        let message = s.status_message().unwrap();
+        assert!(message.starts_with("s stopped reading its input"), "{message}");
+        assert!(message.contains("Restarting…"), "{message}");
     }
 
     #[test]
