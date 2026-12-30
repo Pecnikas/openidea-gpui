@@ -81,7 +81,7 @@ fn titles(state: &Entity<EditorState>, cx: &gpui_kit::VisualTestContext) -> Vec<
 
 fn run(rig: &mut Rig, state: &Entity<EditorState>, title: &str) {
     rig.cx.simulate_keystrokes("alt-enter");
-    rig.until(title, |cx| titles(state, cx).iter().any(|t| t == title));
+    rig.until_clocked(title, |cx| titles(state, cx).iter().any(|t| t == title));
     for _ in 0..titles(state, &rig.cx).iter().position(|t| t == title).unwrap() {
         rig.cx.simulate_keystrokes("down");
     }
@@ -108,7 +108,7 @@ fn go_to_declaration_opens_the_template_a_tag_names(cx: &mut TestAppContext) {
     let (mut rig, _, _) = open(cx, "{% extends 'shop/ba¦se.html' %}\n");
     rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
-    rig.until("the base template", |cx| {
+    rig.until_clocked("the base template", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("shop/base.html")))
     });
 }
@@ -145,12 +145,13 @@ fn a_filter_of_a_library_not_loaded_is_marked_and_loaded(cx: &mut TestAppContext
     problems(&mut rig, &view, &[]);
 }
 
-/// Completes at the caret, takes `label` and gives the text back.
+/// Completes at the caret, takes `label` and gives the text back. As with Go to Declaration, the request waits for the
+/// host to have the text, on a timer.
 fn take(rig: &mut Rig, state: &Entity<EditorState>, label: &str) -> String {
     rig.cx.simulate_keystrokes("ctrl-space");
     let before = text(state, &rig.cx);
     // The only one is taken at once.
-    rig.until(label, |cx| menu(state, cx).iter().any(|l| l == label) || text(state, cx) != before);
+    rig.until_clocked(label, |cx| menu(state, cx).iter().any(|l| l == label) || text(state, cx) != before);
     if text(state, &rig.cx) != before {
         return text(state, &rig.cx);
     }
@@ -169,7 +170,7 @@ fn a_constant_of_the_settings_completes_and_leads_to_them(cx: &mut TestAppContex
     assert!(take(&mut rig, &state, "ROOT_URLCONF").ends_with("x = settings.ROOT_URLCONF\n"));
     rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
-    rig.until("the settings", |cx| {
+    rig.until_clocked("the settings", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("config/settings.py")))
     });
 }
@@ -219,7 +220,7 @@ fn a_macro_of_an_imported_jinja_template_completes_and_leads_to_it(cx: &mut Test
     });
     rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
-    rig.until("the macro", |cx| {
+    rig.until_clocked("the macro", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("ui.html.j2")))
     });
 }
@@ -230,7 +231,9 @@ fn a_variable_of_a_jinja_template_completes(cx: &mut TestAppContext) {
     let (mut rig, _, state) = open_file(cx, JINJA, "templates/page.html.j2", "jinja-html", page);
     rig.cx.simulate_keystrokes("ctrl-space");
     let completed = "{% for product in products %}{{ product }}{% endfor %}\n";
-    rig.until("the variable", |cx| text(&state, cx) == completed || menu(&state, cx).contains(&"product".to_owned()));
+    rig.until_clocked("the variable", |cx| {
+        text(&state, cx) == completed || menu(&state, cx).contains(&"product".to_owned())
+    });
     if text(&state, &rig.cx) != completed {
         rig.cx.simulate_keystrokes("enter");
         rig.cx.run_until_parked();
@@ -256,7 +259,7 @@ fn a_flask_endpoint_completes_in_url_for_and_leads_to_its_view(cx: &mut TestAppC
     rig.cx.simulate_keystrokes("left");
     rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
-    rig.until("the view", |cx| {
+    rig.until_clocked("the view", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("shop/admin.py")))
     });
 }
