@@ -5120,7 +5120,8 @@ impl Render for DocView {
                         || crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
                         || crate::goblocks::enter(this, w, cx)
-                        || crate::blocktags::enter_key(this, w, cx))
+                        || crate::blocktags::enter_key(this, w, cx)
+                        || crate::goindent::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }

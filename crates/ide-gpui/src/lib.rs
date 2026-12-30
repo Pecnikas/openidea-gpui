@@ -105,6 +105,7 @@ pub mod goadd;
 pub mod goblocks;
 pub mod godebugtarget;
 pub mod godoc;
+pub mod goindent;
 pub mod gojson;
 pub mod golang;
 pub mod golint;
