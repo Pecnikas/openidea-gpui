@@ -462,14 +462,13 @@ pub fn arrive(view: &mut DocView, cx: &mut Context<DocView>) {
 
 /// Waits until the host holds the editor's text; false when it cannot get there.
 pub async fn settled(view: &WeakEntity<DocView>, cx: &mut AsyncApp) -> bool {
-    for _ in 0..200 {
+    loop {
         match view.read_with(cx, |v, cx| v.sync_state(v.state.read(cx).text().len())) {
             Ok(Some(true)) => return true,
             Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
             _ => return false,
         }
     }
-    false
 }
 
 /// Where Keep or Undo of an edit leads, worked out before it, so the edit acted on counts and not the caret.

@@ -198,6 +198,50 @@ fn the_edits_follow_the_users_typing(cx: &mut TestAppContext) {
     assert!(text(&a, &view).contains("TWO words"));
 }
 
+/// Holds the host at the next edit of a document, for as long as the sender of the channel lives.
+#[derive(Clone, Default)]
+struct SlowHost(std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>>);
+
+impl ide_workspace::documents::DocumentObserver for SlowHost {
+    fn changed(
+        &self,
+        _: ide_core::DocId,
+        _: &std::path::Path,
+        _: u32,
+        _: &[ide_text::AppliedChange],
+        _: &dyn Fn() -> String,
+    ) {
+        let hold = self.0.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.recv().ok();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_edits_are_asked_for_again_however_long_the_host_takes_the_typed_text(cx: &mut TestAppContext) {
+    let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
+    let slow = SlowHost::default();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    backend.host.project(&backend.window).unwrap().documents.add_observer(std::sync::Arc::new(slow.clone()));
+    let view = open(&mut a, "a.txt");
+    a.new_task(&format!("edit a.txt {EDITED}"));
+    edits(&mut a, &view, 2);
+    // The user takes the first edit back by typing.
+    let (release, hold) = std::sync::mpsc::channel();
+    *slow.0.lock().unwrap() = Some(hold);
+    view.clone().update_in(a.cx(), |v, window, cx| {
+        let from = v.text(cx).find("TWO words").unwrap();
+        v.replace_text(from..from + "TWO words".len(), "two".into(), window, cx);
+    });
+    for _ in 0..500 {
+        a.cx().executor().advance_clock(std::time::Duration::from_millis(10));
+        a.cx().run_until_parked();
+    }
+    drop(release);
+    edits(&mut a, &view, 1);
+}
+
 #[gpui_kit::test]
 fn a_created_file_is_deleted_only_after_a_confirmation(cx: &mut TestAppContext) {
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
