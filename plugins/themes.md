@@ -76,6 +76,12 @@ manifest fields are described in [`plugins/README.md`](README.md).
   `--font-mono`) can be overridden too, but a theme normally leaves them alone
   so that compact mode and the user's font settings keep working.
 
+### A line under the selected tab
+
+The selected editor tab is a rounded pill (`--bg-tab-selected`, `--border-tab-selected`). A theme that wants only a
+line under it, as classic IntelliJ themes draw it, sets those two tokens to `transparent` and
+`--tab-underline-selected` to the colour of the line.
+
 ### A background image
 
 A theme can bring an image that shows through the window while the theme is selected:
@@ -346,7 +352,7 @@ when a token is added or renamed.
 
 <!-- BEGIN TOKEN REFERENCE -->
 
-278 themeable tokens: 128 in the UI theme file, 150 in the editor colour scheme file.
+279 themeable tokens: 129 in the UI theme file, 150 in the editor colour scheme file.
 
 ### Surfaces (UI theme)
 
@@ -655,6 +661,7 @@ when a token is added or renamed.
 | `--border-tab-selected` | `#2e4d89` | `#a7c5ff` |
 | `--bg-tab-selected-inactive` | `#26282c` | `#e9eaee` |
 | `--border-tab-selected-inactive` | `#40434a` | `#d1d3d9` |
+| `--tab-underline-selected` | `transparent` | `transparent` |
 | `--bg-tab-hover` | `#ffffff17` | `#00000012` |
 | `--border-editor-tabs` | `#26282c` | `#e9eaee` |
 | `--bg-tree-selected` | `#2a4371` | `#d0dffe` |

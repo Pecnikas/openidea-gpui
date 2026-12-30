@@ -189,6 +189,10 @@ pub mod metrics {
     pub const LH_CODE: Pixels = px(22.);
     /// Icon edge in rows, tabs and buttons.
     pub const ICON: Pixels = px(16.);
+    /// The line a theme draws under the active editor tab (`EditorTabs.underlineHeight`).
+    pub const TAB_UNDERLINE: Pixels = px(3.);
+    /// The square where two gaps between tool windows meet, dragged to resize both.
+    pub const CORNER_HANDLE: Pixels = px(12.);
     /// Icon edge on the stripes.
     pub const ICON_STRIPE: Pixels = px(20.);
 }
@@ -241,6 +245,8 @@ palette! {
     tab_selected: h(0x233558), h(0xe3ebfe);
     /// Border of the active editor tab.
     tab_selected_border: h(0x2e4d89), h(0xa7c5ff);
+    /// Line under the active editor tab (`--tab-underline-selected`), for themes that show it instead of the pill.
+    tab_underline: ha(0x00000000), ha(0x00000000);
     /// Hovered editor tab and tool button (`--bg-tab-hover`).
     tab_hover: ha(0xffffff17), ha(0x00000012);
     /// Control surface (`--bg-control`).
@@ -501,6 +507,7 @@ fn solarized(dark: bool) -> Palette {
         selected_inactive: hover,
         tab_selected: selection,
         tab_selected_border: h(BLUE),
+        tab_underline: ha(0x00000000),
         tab_hover: hover,
         control: bg,
         control_hover: hover,
@@ -609,6 +616,7 @@ fn high_contrast() -> Palette {
         selected_inactive: h(0x33353b),
         tab_selected: h(0x1f3a73),
         tab_selected_border: h(0x8fb3ff),
+        tab_underline: ha(0x00000000),
         tab_hover: ha(0xffffff24),
         control: h(0x1c1e22),
         control_hover: h(0x26292e),
@@ -777,6 +785,7 @@ static TOKENS: &[(&str, Field)] = &[
     ("--bg-tree-selected-inactive", |p| &mut p.selected_inactive),
     ("--bg-tab-selected", |p| &mut p.tab_selected),
     ("--border-tab-selected", |p| &mut p.tab_selected_border),
+    ("--tab-underline-selected", |p| &mut p.tab_underline),
     ("--bg-tab-hover", |p| &mut p.tab_hover),
     ("--bg-control", |p| &mut p.control),
     ("--bg-control-hover", |p| &mut p.control_hover),
