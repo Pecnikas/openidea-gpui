@@ -18,7 +18,7 @@ use crate::backend::Backend;
 use crate::theme::{self, Palette};
 use crate::workspace::ToolId;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::button::Button;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 use ide_core::IdeResult;
 use ide_gitlab::{Account, AccountList, Client};
@@ -43,7 +43,7 @@ pub fn menu() -> Menu {
             MenuItem::action("Create Merge Request\u{2026}", CreateMergeRequest),
             MenuItem::action("Pipelines", ShowPipelines),
             MenuItem::separator(),
-            MenuItem::action("Accounts\u{2026}", ShowAccounts),
+            MenuItem::action("GitLab Accounts\u{2026}", ShowAccounts),
         ],
         disabled: false,
     }
@@ -79,6 +79,28 @@ fn no_account(tool: ToolId, gitlab: &Entity<GitLab>, focus: &FocusHandle, cx: &A
                 .small()
                 .label(crate::locale::text("GitLab Accounts\u{2026}"))
                 .on_click(|_, window, cx| window.dispatch_action(Box::new(ShowAccounts), cx)),
+        )
+        .into_any_element()
+}
+
+/// Whether there is no account at all, so nothing can be sent to GitLab.
+fn without_account(gitlab: &Entity<GitLab>, cx: &App) -> bool {
+    let g = gitlab.read(cx);
+    g.loaded && g.list.accounts.is_empty()
+}
+
+/// What the dialogs that send something to GitLab have in place of their main button while there is no account;
+/// `close` closes the dialog the accounts would cover.
+fn accounts_button(close: impl Fn(&mut App) + 'static) -> AnyElement {
+    div()
+        .debug_selector(|| "gitlab-add-account".to_owned())
+        .child(
+            Button::new("gitlab-add-account").primary().label(crate::locale::text("GitLab Accounts\u{2026}")).on_click(
+                move |_, window, cx| {
+                    close(cx);
+                    window.dispatch_action(Box::new(ShowAccounts), cx)
+                },
+            ),
         )
         .into_any_element()
 }
