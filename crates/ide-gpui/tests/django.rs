@@ -106,7 +106,7 @@ fn menu(state: &Entity<EditorState>, cx: &gpui_kit::VisualTestContext) -> Vec<St
 #[gpui_kit::test]
 fn go_to_declaration_opens_the_template_a_tag_names(cx: &mut TestAppContext) {
     let (mut rig, _, _) = open(cx, "{% extends 'shop/ba¦se.html' %}\n");
-    rig.cx.simulate_keystrokes("ctrl-b");
+    rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
     rig.until("the base template", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("shop/base.html")))
@@ -167,7 +167,7 @@ fn a_constant_of_the_settings_completes_and_leads_to_them(cx: &mut TestAppContex
     let code = "from django.conf import settings\n\nx = settings.¦\n";
     let (mut rig, _, state) = open_file(cx, FILES, "shop/views.py", "python", code);
     assert!(take(&mut rig, &state, "ROOT_URLCONF").ends_with("x = settings.ROOT_URLCONF\n"));
-    rig.cx.simulate_keystrokes("ctrl-b");
+    rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
     rig.until("the settings", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("config/settings.py")))
@@ -217,7 +217,7 @@ fn a_macro_of_an_imported_jinja_template_completes_and_leads_to_it(cx: &mut Test
         let at = s.text().to_string().find("badge").unwrap();
         s.set_selected_range(at + 1..at + 1, cx);
     });
-    rig.cx.simulate_keystrokes("ctrl-b");
+    rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
     rig.until("the macro", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("ui.html.j2")))
@@ -253,7 +253,8 @@ fn a_flask_endpoint_completes_in_url_for_and_leads_to_its_view(cx: &mut TestAppC
     let code = "from flask import url_for\n\nx = url_for('admin.in¦')\n";
     let (mut rig, _, state) = open_file(cx, files, "shop/views.py", "python", code);
     assert!(take(&mut rig, &state, "admin.index").ends_with("x = url_for('admin.index')\n"));
-    rig.cx.simulate_keystrokes("left ctrl-b");
+    rig.cx.simulate_keystrokes("left");
+    rig.cx.simulate_keystrokes(common::GO_TO_DECLARATION);
     let ws = rig.ws.clone();
     rig.until("the view", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("shop/admin.py")))
