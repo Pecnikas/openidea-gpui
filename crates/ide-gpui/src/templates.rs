@@ -1578,6 +1578,18 @@ mod tests {
     }
 
     #[test]
+    fn a_postfix_keyword_typed_in_full_comes_first() {
+        let boost = |before: &str, key: &str| {
+            let rows = postfix_rows(&site(before, "rust"), &User::default(), false);
+            rows.into_iter().find(|r| r.label == key).map(|r| r.boost)
+        };
+        assert_eq!(boost("a.if", "if"), Some(1000));
+        // Before that, and for keys that can name a member, the members come first.
+        assert_eq!(boost("a.i", "if"), Some(-10));
+        assert_eq!(boost("a.dbg", "dbg"), Some(-10));
+    }
+
+    #[test]
     fn the_settings_page_edits_deletes_and_restores_templates_in_the_user_file() {
         let edited =
             Live { body: "fn $NAME$() {}".into(), ..listed(None).into_iter().find(|t| t.id == "rust.fn").unwrap() };

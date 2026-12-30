@@ -495,7 +495,7 @@ def handle(req):
         uri = params["textDocument"]["uri"]
         ls = lines_of(uri)
         out = []
-        if re.match(r"class Shape\b", ls[params["position"]["line"]]):
+        if re.match(r"class Shape\b", ls[params["position"]["line"]]) and not (log and os.path.exists(log.name + ".impl_empty")):
             for i, l in enumerate(ls):
                 if re.match(r"class \w+ < Shape\b", l):
                     out.append({"uri": uri, "range": {"start": {"line": i, "character": 6}, "end": {"line": i, "character": 7}}})

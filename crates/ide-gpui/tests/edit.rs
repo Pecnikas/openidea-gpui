@@ -178,8 +178,7 @@ fn method_bodies_open_folded_when_the_setting_is_on(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("A.java", java), ("B.java", java), ("a.py", py)]));
     let folded = |rig: &Rig| {
         view(rig).read_with(&rig.cx, |v, cx| {
-            let folds = v.state.read(cx).display_map().folded_ranges().iter().map(|f| f.start_line).collect::<Vec<_>>();
-            folds
+            v.state.read(cx).display_map().folded_ranges().iter().map(|f| f.start_line).collect::<Vec<_>>()
         })
     };
     open(&mut rig, "A.java");

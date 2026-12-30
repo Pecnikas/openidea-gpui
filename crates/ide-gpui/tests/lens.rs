@@ -231,6 +231,41 @@ fn a_server_becoming_ready_recounts_the_usages(cx: &mut TestAppContext) {
     assert!(rig.asked("textDocument/references") > before);
 }
 
+/// java-analyzer says so with new code lenses when it has read the project.
+#[gpui_kit::test]
+fn inheritors_the_server_did_not_know_are_asked_again_with_new_lenses(cx: &mut TestAppContext) {
+    let (mut rig, log) = rig_fake(cx, &[("a.fk", b"class Shape\nclass Circle < Shape\n")]);
+    let empty = log.with_extension("log.impl_empty");
+    std::fs::write(&empty, "").unwrap();
+    let view = open(&mut rig);
+    let asked = log.clone();
+    let count = move || {
+        let log = std::fs::read_to_string(&asked).unwrap_or_default();
+        log.lines().filter(|l| l.starts_with("textDocument/implementation")).count()
+    };
+    let first = count.clone();
+    wait(&mut rig, "the first question", |_| first() > 0);
+    // The server becoming ready asks once more: that is over once nothing is asked for a while.
+    let mut before = 0;
+    while before != count() {
+        before = count();
+        rig.settle(Duration::from_millis(1200));
+    }
+    let inheritors = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.lens.rows.borrow().iter().find_map(|r| r.inheritors.clone()))
+    };
+    assert_eq!(inheritors(&rig.cx), None);
+    std::fs::remove_file(&empty).unwrap();
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let refresh = ide_core::IdeEvent::LspRefresh {
+        server: ide_core::ServerId(7),
+        kind: ide_core::event::LspRefreshKind::CodeLens,
+    };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(refresh))));
+    wait(&mut rig, "the inheritors", |cx| inheritors(cx).as_deref() == Some("1 inheritor"));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
 #[gpui_kit::test]
 fn turning_usages_off_takes_the_counts_shown_away(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"fn alpha() {}\n")]);
