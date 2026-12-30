@@ -30,6 +30,7 @@ pub mod wrap;
 pub mod xcode;
 pub mod xcode_clean;
 pub mod xcode_index;
+pub mod xcode_mac;
 
 pub use detect::cmake::NEEDS_CONFIGURE as CMAKE_NEEDS_CONFIGURE;
 pub use detect::cmake::active_build_dir as cmake_active_build_dir;

@@ -55,6 +55,7 @@ mod snapshot;
 mod streams;
 mod typesource;
 mod xcode;
+pub(crate) use xcode::translated as xcode_reason;
 
 pub use evaluate::{EvaluateBox, open_evaluate};
 pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};

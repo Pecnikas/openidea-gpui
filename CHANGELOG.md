@@ -83,6 +83,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Run Spock and ScalaTest tests from the gutter. Show Diff for XCTest and Swift Testing failures, several test reports imported at once, Maven run configurations imported from JetBrains IDEs, and Cargo test templates used by gutter runs.
 - Move a breakpoint by dragging it, keep using the IDE beside Evaluate Expression, inline values in Rust format strings, and deadlocks between static initializers in a thread dump. Attach to Tuanjie editors.
 - Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish, with Shell integration on in Settings › Tools › Terminal (it is off by default).
+- Xcode: Debug on My Mac for macOS apps and command-line tools, with breakpoints in Swift, Objective-C and C from the first line. When macOS refuses the debugger, the IDE says why and what to change. Command-line tool schemes also run.
 - JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
 
 ### Remote development

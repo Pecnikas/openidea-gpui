@@ -2549,7 +2549,7 @@ impl Run {
                 Ok(info) => {
                     id.set(Some(info.id));
                     if let Some(tx) = xcode_start {
-                        tx.send(info.id).ok();
+                        tx.send(Ok(info.id)).ok();
                     }
                     if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
                         let (_, started) = this.reporting.remove(at);
@@ -2575,7 +2575,11 @@ impl Run {
                     cx.notify();
                 }
                 Err(e) => {
-                    sink.try_send(format!("\x1b[31m{}\x1b[0m\r\n", e.message));
+                    let message = crate::debug::xcode_reason(&e.message);
+                    if let Some(tx) = xcode_start {
+                        tx.send(Err(e.message.clone())).ok();
+                    }
+                    sink.try_send(format!("\x1b[31m{message}\x1b[0m\r\n"));
                     let mut dropped = Console::default();
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.serial == serial) {
                         tab.exit = Some(None);
@@ -2586,7 +2590,7 @@ impl Run {
                             feed.lock().unwrap().finish(None);
                         }
                     }
-                    this.tell(format!("Cannot run: {}", e.message), cx);
+                    this.tell(format!("Cannot run: {message}"), cx);
                     Self::tell_dropped(&this.workspace, dropped, cx);
                     if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
                         let (_, started) = this.reporting.remove(at);

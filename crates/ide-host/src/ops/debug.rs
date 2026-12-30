@@ -4,6 +4,7 @@ mod kotlin_tests;
 #[cfg(test)]
 mod native_tests;
 mod output;
+mod xcode;
 
 use crate::Host;
 use ide_command::command;
@@ -11,6 +12,7 @@ use ide_core::{DebugSessionId, IdeResult};
 use ide_dap::*;
 pub use kotlin::ready_debug_port as kotlin_lsp_debug_port;
 use std::path::{Path, PathBuf};
+pub use xcode::*;
 
 /// Starts a session owned by this window: its events (and those of child sessions) go here only.
 #[command(trust = trusted)]
@@ -1626,6 +1628,7 @@ ide_command::domain!(
     debug_set_variable,
     debug_stack_trace,
     debug_start,
+    debug_start_xcode_mac,
     debug_step,
     debug_step_in_target,
     debug_step_in_targets,
