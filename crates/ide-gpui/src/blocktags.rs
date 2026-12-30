@@ -1,4 +1,4 @@
-//! Block tags of Svelte components and Twig templates: finishing `{#if a}` or `{% if a %}` adds the end tag when the
+//! Block tags of Svelte components and of Twig and Jinja2 templates: finishing `{#if a}` or `{% if a %}` adds the end tag when the
 //! file lacks one, typing that by hand replaces the added one, and Enter between the two opens a line. In Svelte `{/`
 //! is completed to the closing tag of the innermost block that lacks one.
 
@@ -7,12 +7,12 @@ use crate::editor::DocView;
 use gpui_kit::{Context, Window};
 
 mod svelte;
-mod twig;
+mod template;
 
 pub(crate) use svelte::ranges as svelte_expressions;
 
 pub fn applies(language: &str) -> bool {
-    matches!(language, "svelte" | "twig")
+    language == "svelte" || template::syntax(language).is_some()
 }
 
 /// A finished tag.
@@ -21,7 +21,7 @@ struct Tag {
     from: usize,
     to: usize,
     kind: Kind,
-    /// Without the `end` of Twig's end tags.
+    /// Without the `end` of a template's end tags.
     name: String,
 }
 
@@ -36,7 +36,10 @@ enum Kind {
 }
 
 fn tags(language: &str, text: &str) -> Vec<Tag> {
-    if language == "twig" { twig::tags(text) } else { svelte::tags(text) }
+    match template::syntax(language) {
+        Some(syntax) => syntax.tags(text),
+        None => svelte::tags(text),
+    }
 }
 
 /// Which tags belong together.
@@ -50,8 +53,9 @@ struct Pairs {
 }
 
 fn pair(language: &str, tags: &[Tag]) -> Pairs {
+    let syntax = template::syntax(language);
     let branches = |block: &str, name: &str| {
-        if language == "twig" { twig::has_branch(block, name) } else { svelte::has_branch(block, name) }
+        syntax.map_or_else(|| svelte::has_branch(block, name), |s| (s.has_branch)(block, name))
     };
     let (mut next_of, mut open, mut errors) = (vec![None; tags.len()], Vec::<usize>::new(), 0);
     for (i, tag) in tags.iter().enumerate() {
@@ -153,14 +157,16 @@ pub fn typed(language: &str, text: &str, caret: usize, typed: char, steps: bool)
     let (tag, next) = (&tags[index], tags.get(index + 1));
     match tag.kind {
         Kind::Open => {
-            // `verbatim` doesn't nest: with another start before the end tag, that one is the other block's.
-            let raw = tag.name == "verbatim" && twig::has_verbatim(&doc[head..next.map_or(doc.len(), |n| n.from)]);
+            let syntax = template::syntax(language);
+            // A raw block doesn't nest: with another start before the end tag, that one is the other block's.
+            let before_next = &doc[head..next.map_or(doc.len(), |n| n.from)];
+            let raw = syntax.is_some_and(|s| tag.name == s.raw && s.has_raw(before_next));
             if !raw && !lacks_end(language, &doc, &tags, index) {
                 return None;
             }
-            let end = match language {
-                "twig" => twig::end_of(&doc[tag.from..], &tag.name),
-                _ => format!("{{/{}}}", tag.name),
+            let end = match syntax {
+                Some(syntax) => syntax.end_of(&doc[tag.from..], &tag.name),
+                None => format!("{{/{}}}", tag.name),
             };
             Some(Out { edits: vec![(old(head)..old(head), format!("{insert}{end}"))], sels: vec![Sel::caret(head)] })
         }
@@ -426,6 +432,89 @@ mod tests {
         ] {
             assert_eq!(after("twig", kept, "}"), kept.replace('|', "}|"));
         }
+    }
+
+    #[test]
+    fn a_finished_jinja_block_tag_gets_its_end_tag() {
+        for (tag, end) in [
+            ("{% if a %}", "{% endif %}"),
+            ("{% for a in b if a recursive %}", "{% endfor %}"),
+            ("{% block title scoped required %}", "{% endblock %}"),
+            ("{% macro input(name, type='text') %}", "{% endmacro %}"),
+            ("{% call(user) dump(users) %}", "{% endcall %}"),
+            ("{% filter upper %}", "{% endfilter %}"),
+            ("{% set html %}", "{% endset %}"),
+            ("{% set a | replace('b', count=1) %}", "{% endset %}"),
+            ("{% trans count=n %}", "{% endtrans %}"),
+            ("{% with a = 1 %}", "{% endwith %}"),
+            ("{% autoescape false %}", "{% endautoescape %}"),
+            ("{% raw %}", "{% endraw %}"),
+            ("{%- if a -%}", "{%- endif %}"),
+            ("{%- raw -%}", "{% endraw %}"),
+            ("{%+ if a %}", "{% endif %}"),
+            ("{%if a%}", "{%endif%}"),
+            ("{% if a % 2 %}", "{% endif %}"),
+            ("{% if a == '%}' %}", "{% endif %}"),
+        ] {
+            for language in ["jinja", "jinja-html"] {
+                assert_eq!(after(language, "|", tag), format!("{tag}|{end}"));
+            }
+        }
+        for tag in [
+            "{% set a = 1 %}",
+            "{% set a, b = 1, 2 %}",
+            "{% set ns.a = b | first %}",
+            "{% include 'a.html' %}",
+            "{% import 'a.html' as a %}",
+            "{% do a.append(1) %}",
+            "{% endif %}",
+        ] {
+            assert_eq!(after("jinja", "|", tag), format!("{tag}|"));
+        }
+        let raw = "{% raw %}x{% endraw %}";
+        all(
+            "jinja-html",
+            &[
+                ("{% if a\n  and b %|", "}", "{% if a\n  and b %}|{% endif %}"),
+                (
+                    "{% if a %}|{% else %}{% endif %}",
+                    "{% if b %}",
+                    "{% if a %}{% if b %}|{% endif %}{% else %}{% endif %}",
+                ),
+                (
+                    "|{# {% endif %} #}{% raw %}{% endif %}{% endraw %}",
+                    "{% if b %}",
+                    "{% if b %}|{% endif %}{# {% endif %} #}{% raw %}{% endif %}{% endraw %}",
+                ),
+                (&format!("|\n{raw}"), "{% raw %}", &format!("{{% raw %}}|{{% endraw %}}\n{raw}")),
+                ("<a class=\"|\">", "{% if a %}", "<a class=\"{% if a %}|{% endif %}\">"),
+                ("|", "{% if a %}{% endif %}", "{% if a %}{% endif %}|"),
+                ("{% if a %}{% if b %}|{% endif %}", "{% endif %}", "{% if a %}{% if b %}{% endif %}|{% endif %}"),
+                ("a:\n  |", "{% if b %}\nx", "a:\n  {% if b %}\n    x|\n  {% endif %}"),
+                ("{% for a in b\n|", "{% if a %}", "{% for a in b\n{% if a %}|{% endif %}"),
+                ("{{ a\n|", "{% if a %}", "{{ a\n{% if a %}|{% endif %}"),
+            ],
+        );
+        for kept in [
+            "{# {% if a %| #}",
+            "{# {% if a %|",
+            "{% if a %|x{% endif %}",
+            "{% if a %|{% for b in c %}{% endif %}",
+            "{% if a %|x{% elif b %}y{% endif %}",
+            "{% if a %|x{% else %}y",
+            "{% trans %|a{% pluralize %}b{% endtrans %}",
+            "{% raw %|{% if a %}{% endraw %}",
+        ] {
+            assert_eq!(after("jinja", kept, "}"), kept.replace('|', "}|"));
+        }
+        // Every start tag opens a line on Enter.
+        for tag in ["{% if a not in b %}", "{%+ if a %}", "{% call a.b() %}", "{% raw %}"] {
+            let name = tag.trim_start_matches(['{', '%', '+', ' ']).split([' ', '(']).next().unwrap();
+            let end = format!("{{% end{name} %}}");
+            assert_eq!(after("jinja", "|", &format!("{tag}\nx")), format!("{tag}\n  x|\n{end}"));
+        }
+        let kept = "{% block a %}{% include 'x' %}|{% endblock %}";
+        assert_eq!(after("jinja", kept, "\n"), kept.replace('|', "\n|"));
     }
 
     #[test]

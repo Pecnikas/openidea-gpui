@@ -521,3 +521,11 @@ fn a_svelte_or_javadoc_closing_tag_typed_in_full_is_not_doubled(cx: &mut TestApp
     assert_eq!(o.typed("<ul><li>a</li></ul>"), "/** <ul><li>a</li></ul>| */\nclass A {}\n");
 }
 
+#[gpui_kit::test]
+fn a_jinja_block_tag_gets_its_end_tag(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.html.j2", "|\n");
+    assert_eq!(o.typed("{% raw %}"), "{% raw %}|{% endraw %}\n");
+    o.set("|\n");
+    assert_eq!(o.typed("{%- if a %}"), "{%- if a %}|{%- endif %}\n");
+    assert_eq!(o.typed("x{% endif %}"), "{%- if a %}x{% endif %}|\n");
+}
