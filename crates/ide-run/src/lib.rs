@@ -39,7 +39,7 @@ pub use detect::cmake::presets::{listed as cmake_listed_profiles, load as cmake_
 pub use detect::cmake::toolchain as cmake_toolchain;
 pub use detect::cmake::{build_configs as cmake_build_configs, file_api as cmake_file_api, prepare as prepare_cmake};
 pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUILD_DIR};
-pub use detect::{uses_pytest, uses_rspec};
+pub use detect::{flask_app, uses_pytest, uses_rspec};
 pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, StartOptions};
 #[cfg(windows)]
 pub use windows_console::{interrupt, let_children_be_interrupted, run_interrupt_helper};
@@ -316,7 +316,19 @@ pub const PYTHON_ENV: [(&str, &str); 2] = [("PYTHONUNBUFFERED", "1"), ("PYCHARM_
 /// Kinds whose command is a Python interpreter (or a runner of one): they get the project
 /// interpreter, `PYTHON_ENV` and the interpreter paths on `PYTHONPATH`.
 pub fn is_python_kind(kind: &str) -> bool {
-    matches!(kind, "python" | "pytest" | "unittest" | "doctest" | "django-test" | "flask" | "fastapi" | "celery")
+    matches!(
+        kind,
+        "python"
+            | "pytest"
+            | "unittest"
+            | "doctest"
+            | "django-test"
+            | "django"
+            | "flask"
+            | "fastapi"
+            | "celery"
+            | "sphinx"
+    )
 }
 
 /// Whether the project at `root` lists no detected configuration of `kind` (see `detect`).
@@ -540,5 +552,18 @@ mod linkage_tests {
                 .filter(|c| c.kind == "maven")
                 .all(|c| c.cwd.as_ref().is_some_and(|d| d.as_ref() == std::path::Path::new("b")))
         );
+    }
+}
+
+#[cfg(test)]
+mod python_kind_tests {
+    use super::is_python_kind;
+
+    #[test]
+    fn sphinx_is_a_python_kind() {
+        assert!(is_python_kind("sphinx"));
+        assert!(is_python_kind("django"));
+        assert!(is_python_kind("celery"));
+        assert!(!is_python_kind("cargo"));
     }
 }

@@ -26,21 +26,49 @@ pub struct Intentions {
 
 pub(crate) const TEMPLATE_TITLES: [&str; 2] = ["Convert f-string to t-string", "Convert t-string to f-string"];
 
-/// The lowest Python 3 minor version `requires-python` allows, or 0 when it does not say.
+/// The lowest Python 3 minor version `requires-python` allows, or Poetry's `python` where it is missing; 0 when neither
+/// says.
 fn required_minor(pyproject: &str) -> u32 {
-    let value = |line: &str| {
-        let value = line.trim().strip_prefix("requires-python")?.trim_start().strip_prefix('=')?.trim_start();
+    let value = |line: &str, key: &str| {
+        let value = line.trim().strip_prefix(key)?.trim_start().strip_prefix('=')?.trim_start();
         let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         value[1..].split(quote).next().map(str::to_owned)
     };
-    let Some(spec) = pyproject.lines().find_map(value) else { return 0 };
-    let lower = spec.split(',').find_map(|part| {
-        let part = part.trim();
-        let version = [">=", "~=", "=="].iter().find_map(|sign| part.strip_prefix(sign))?;
-        let minor = version.trim_start().strip_prefix("3.")?;
+    let (mut project, mut poetry, mut table) = (None, None, "");
+    for line in pyproject.lines() {
+        if let Some(header) = line.trim_start().strip_prefix('[') {
+            table = header.split(']').next().unwrap_or_default().trim();
+            continue;
+        }
+        project = project.or_else(|| value(line, "requires-python"));
+        if table == "tool.poetry.dependencies" {
+            poetry = poetry.or_else(|| value(line, "python"));
+        }
+    }
+    let Some(spec) = project.or(poetry) else { return 0 };
+    let lower = spec.split([',', ' ']).filter(|part| !part.is_empty()).collect::<Vec<_>>();
+    let minor = |version: &str| -> Option<u32> {
+        let minor = version.strip_prefix("3.")?;
         minor[..minor.find(|c: char| !c.is_ascii_digit()).unwrap_or(minor.len())].parse().ok()
+    };
+    // The sign may stand apart from its version.
+    let found = lower.iter().enumerate().find_map(|(i, part)| {
+        let version = [">=", "~=", "==", "^", "~"].iter().find_map(|sign| part.strip_prefix(sign))?;
+        minor(if version.is_empty() { lower.get(i + 1)? } else { version })
     });
-    lower.unwrap_or(0)
+    found.unwrap_or(0)
+}
+
+/// The version bound of the Python file `path`: of the nearest `pyproject.toml` that has one, up to the root of the
+/// workspace member the file is in.
+fn project_minor(root: &Path, path: &Path) -> u32 {
+    let workspace = ide_workspace::workspace::Workspace::load(root).ok().flatten();
+    let member = workspace
+        .and_then(|w| w.projects.into_iter().filter(|p| path.starts_with(p)).max_by_key(|p| p.components().count()));
+    let member = member.unwrap_or_else(|| root.to_path_buf());
+    let inside = path.ancestors().skip(1).take_while(|dir| dir.starts_with(&member));
+    let mut minors = inside.filter_map(|dir| std::fs::read_to_string(dir.join("pyproject.toml")).ok());
+    minors.find_map(|text| Some(required_minor(&text)).filter(|minor| *minor > 0)).unwrap_or(0)
 }
 
 /// What the actions need to know about the Python file at `path`. Template strings are left on unless the project
@@ -51,8 +79,13 @@ pub(crate) async fn file(host: &ide_host::Host, window: &str, path: &Path, text:
         true => ide_host::ops::nav::nav_python_module(host, window, path.into()).await.ok().flatten(),
         false => None,
     };
-    let pyproject = host.project(window).ok().and_then(|p| std::fs::read_to_string(p.root.join("pyproject.toml")).ok());
-    let minor = pyproject.map_or(0, |text| required_minor(&text));
+    let minor = match host.project(window) {
+        Ok(project) => {
+            let (root, path) = (project.root.clone(), path.to_path_buf());
+            tokio::task::spawn_blocking(move || project_minor(&root, &path)).await.unwrap_or(0)
+        }
+        Err(_) => 0,
+    };
     PythonFile {
         module,
         is_package: matches!(name, "__init__.py" | "__init__.pyi"),
@@ -172,10 +205,14 @@ impl CodeActionProvider for Intentions {
             let Some(unit) = unit else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let format = host.project(&w)?.settings.effective().editor.docstring_format;
+                    let (format, types) = host
+                        .project(&w)?
+                        .settings
+                        .read_effective(|s| (s.editor.docstring_format.clone(), s.editor.docstring_type_placeholders));
                     let stamp = stamp(&text);
                     let language = LanguageId::new("python");
-                    let found = host.syntax().python_intentions(&language, &text, caret, &unresolved, &format, &unit);
+                    let found =
+                        host.syntax().python_intentions(&language, &text, caret, &unresolved, (&format, types), &unit);
                     Ok(found.into_iter().map(|i| action(i, stamp)).collect())
                 })
             });
@@ -208,8 +245,27 @@ mod tests {
             ("requires-python = \"<4,>=3.8\"", 8),
             ("requires-python = \"<3.12\"", 0),
             ("name = \"a\"", 0),
+            ("[tool.poetry.dependencies]\npython = \"^3.9\"\n", 9),
+            ("[tool.poetry.dependencies]\npython = \">= 3.11, <4\"\n", 11),
+            ("[tool.poetry.group.dev.dependencies]\npython = \"^3.9\"\n", 0),
+            ("[tool.poetry.dependencies]\npython = \"^3.9\"\n[project]\nrequires-python = \">=3.12\"", 12),
         ] {
             assert_eq!(super::required_minor(text), minor, "{text}");
         }
+    }
+
+    #[test]
+    fn a_member_s_own_pyproject_gives_the_version() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        std::fs::create_dir_all(root.join("libs/old/src")).unwrap();
+        std::fs::create_dir_all(root.join("libs/bare")).unwrap();
+        std::fs::write(root.join("pyproject.toml"), "[project]\nrequires-python = \">=3.14\"\n").unwrap();
+        std::fs::write(root.join("libs/old/pyproject.toml"), "[project]\nrequires-python = \">=3.8\"\n").unwrap();
+        std::fs::write(root.join("libs/bare/pyproject.toml"), "[tool.ruff]\n").unwrap();
+        assert_eq!(super::project_minor(root, &root.join("libs/old/src/a.py")), 8);
+        assert_eq!(super::project_minor(root, &root.join("libs/bare/a.py")), 14);
+        assert_eq!(super::project_minor(root, &root.join("a.py")), 14);
+        assert_eq!(super::project_minor(&root.join("libs/bare"), &root.join("libs/bare/a.py")), 0);
     }
 }

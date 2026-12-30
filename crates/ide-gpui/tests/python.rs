@@ -13,7 +13,9 @@ mod common;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use common::{Rig, rig_prepared, rig_with};
-use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{
+    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+};
 use ide_gpui::debug::Debugger;
 use ide_gpui::editor::DocView;
 use ide_gpui::python::Interpreters;
@@ -2072,6 +2074,47 @@ fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mu
     console_shows(&mut rig, &console, ">>> print(g() * 10)\n20");
 }
 
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_project(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"),
+        ("jobs/helper.py", b"value = 6\n"),
+        ("jobs/run.py", b"import helper\ntotal = helper.value\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("jobs/run.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let loaded = state.clone();
+    rig.until("the text", move |cx| loaded.read_with(cx, |s, _| s.text().len() > 0));
+    let end = state.read_with(&rig.cx, |s, _| s.text().len());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(end..end, cx)));
+    rig.cx.simulate_input("total *= 7");
+    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    console_shows(&mut rig, &console, "runfile(");
+    let total = ide_gpui::pyconsole::Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
+    assert!(console.read_with(&rig.cx, |c, _| c.variables.contains(&total)), "the unsaved line ran too");
+    assert!(console.read_with(&rig.cx, |c, _| c.history.is_empty()), "a file is no typed command");
+
+    console_enter(&mut rig, &console, "total + 1");
+    console_shows(&mut rig, &console, "43");
+    // Another console of the project, as after a restart of the app.
+    let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
+    let weak = rig.ws.downgrade();
+    let fresh = rig
+        .cx
+        .update(|window, cx| cx.new(|cx| ide_gpui::pyconsole::ConsolePanel::new(backend, editors, weak, window, cx)));
+    fresh.update(&mut rig.cx, |c, cx| c.start(cx));
+    assert_eq!(fresh.read_with(&rig.cx, |c, _| c.history.clone()), ["total + 1"]);
+    fresh.update(&mut rig.cx, |c, cx| c.stop(cx));
+}
+
 const STUB_MODULE: &str =
     "def greet(name):\n    return \"hi \" + name\n\n\nclass Shape:\n    def area(self):\n        return 0\n";
 const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
@@ -2527,6 +2570,53 @@ fn an_unresolved_import_offers_to_install_its_package(cx: &mut TestAppContext) {
     });
     let probe = Command::new(root.join(".venv/bin/python")).args(["-c", "import tinypkg"]).status().unwrap();
     assert!(probe.success(), "the package is in the project's environment");
+}
+
+#[gpui_kit::test]
+fn a_module_of_an_attached_project_is_not_offered_for_installation(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("app.py", b"import tinypkg\nimport shared\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let library = project.parent().unwrap().join("library");
+        std::fs::create_dir_all(library.join("shared")).unwrap();
+        std::fs::write(library.join("shared/__init__.py"), "").unwrap();
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        let settings = format!("[projectStructure]\ncontentRoots = ['{}']\n", library.display());
+        std::fs::write(project.join(".openidea/settings.toml"), settings).unwrap();
+    });
+    rig.trust();
+    let file = rig.project().join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.until("the text", |cx| state.read_with(cx, |s, _| s.text().len() > 0));
+    let missing = |line: u32, name: &str| ide_core::Diagnostic {
+        range: ide_core::Range::new(ide_core::Pos::new(line, 7), ide_core::Pos::new(line, 7 + name.len() as u32)),
+        severity: ide_core::Severity::Error,
+        message: format!("Import \"{name}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let found = vec![missing(0, "tinypkg"), missing(1, "shared")];
+    rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.publish(file, "test", found, cx)));
+    let titles = Rc::new(RefCell::new(None));
+    let out = titles.clone();
+    rig.cx.update(|window, cx| {
+        let providers = state.read(cx).lsp().code_action_providers.clone();
+        let own = providers.into_iter().find(|p| p.id() == "python-install-package").unwrap();
+        let task = own.code_actions(state.clone(), 0..28, window, cx);
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap().into_iter().map(|a| a.title).collect::<Vec<_>>());
+        })
+        .detach();
+    });
+    rig.until("the fixes", |_| titles.borrow().is_some());
+    assert_eq!(titles.take().unwrap(), ["Install package tinypkg"]);
 }
 
 #[gpui_kit::test]

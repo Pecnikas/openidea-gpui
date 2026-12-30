@@ -644,9 +644,11 @@ pub async fn python_requirements(
             }
             // Running the interpreter runs project code (sitecustomize, .pth files).
             project.require_trust()?;
-            let Some(python) = crate::ops::sdk::effective_python(&config_dir, &project, snap.path.parent()) else {
+            let near = snap.path.parent().unwrap_or(Path::new(""));
+            let Some(environment) = super::python::recent_effective_python(&config_dir, &project, near) else {
                 return Ok(None);
             };
+            let python = environment.interpreter;
             let requirements: Vec<&str> = dependencies.iter().map(|d| d.requirement.as_str()).collect();
             let states = ide_sdk::python::unsatisfied_requirements(&python, &requirements, &cancel)?;
             let unsatisfied = dependencies

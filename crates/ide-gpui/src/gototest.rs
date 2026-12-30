@@ -664,7 +664,11 @@ fn create_python(
         None => std::fs::read_to_string(&subject).unwrap_or_default(),
     };
     let project = testcreate::project_of(&root, &subject, testcreate::PYTHON_MARKERS);
-    let runner = testcreate::PyRunner::of(&crate::python::test_runner(ws.backend()), &project);
+    let existing = match ws.active_editor(cx).filter(|v| v.read(cx).path == test) {
+        Some(view) => Some(view.read(cx).text(cx)),
+        None => std::fs::read_to_string(&test).ok(),
+    };
+    let runner = testcreate::PyRunner::of(&crate::python::test_runner(ws.backend()), &project, existing.as_deref());
     let members = testcreate::python_members(&text);
     let module = testcreate::python_module(&subject);
     let class = testcreate::module_class(&module);

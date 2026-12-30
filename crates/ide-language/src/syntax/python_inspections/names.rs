@@ -2,8 +2,10 @@
 //! outer scopes and built-ins.
 
 use super::super::python_facts;
+use super::super::python_intentions::each;
 use super::super::rewrites::{ancestors, children, operands};
 use super::{Found, Source};
+use std::collections::HashSet;
 use tree_sitter::Node;
 
 /// The names the target expression `node` binds; attributes and subscripts bind none.
@@ -218,6 +220,30 @@ pub(super) fn bindings<'a>(source: &Source<'a>) -> Vec<Binding<'a>> {
             top.is_some_and(|p| p.kind() == "class_definition")
         };
         out.extend(bound.into_iter().map(|node| Binding { node, in_class }));
+    });
+    out
+}
+
+/// Every name the file binds, imports included: a call of one of them is not a built-in.
+pub(super) fn file_names<'a>(source: &Source<'a>) -> HashSet<&'a str> {
+    let mut out: HashSet<&str> = bindings(source).into_iter().map(|b| source.of(b.node)).collect();
+    source.each(|node| match node.kind() {
+        "import_statement" | "import_from_statement" => {
+            let mut cursor = node.walk();
+            for name in node.children_by_field_name("name", &mut cursor) {
+                let name = name.child_by_field_name("alias").or_else(|| name.named_child(0)).unwrap_or(name);
+                out.insert(source.of(name));
+            }
+        }
+        "case_pattern" | "type_parameter" | "type_alias_statement" => {
+            each(node, &mut |n| {
+                if n.kind() == "identifier" {
+                    out.insert(source.of(n));
+                }
+                true
+            });
+        }
+        _ => {}
     });
     out
 }

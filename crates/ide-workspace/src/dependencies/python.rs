@@ -96,8 +96,26 @@ fn named(requirement: &str) -> Option<ManifestDependency> {
     Some(ManifestDependency { package: name.to_owned(), requirement: requirement.to_owned(), from: 0, to: 0 })
 }
 
-fn utf16(text: &str, byte: usize) -> u32 {
-    text[..byte].encode_utf16().count() as u32
+/// UTF-16 offsets of byte offsets, going on from the last one: spans in the order of the file are one scan of it.
+struct Utf16<'a> {
+    text: &'a str,
+    byte: usize,
+    units: u32,
+}
+
+impl<'a> Utf16<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, byte: 0, units: 0 }
+    }
+
+    fn at(&mut self, byte: usize) -> u32 {
+        if byte < self.byte {
+            (self.byte, self.units) = (0, 0);
+        }
+        self.units += self.text[self.byte..byte].encode_utf16().count() as u32;
+        self.byte = byte;
+        self.units
+    }
 }
 
 /// pip's logical lines: a line ending in `\` continues on the next, except a comment line.
@@ -135,6 +153,7 @@ fn strip_comment(line: &str) -> &str {
 }
 
 fn requirements_txt(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let mut out = Vec::new();
     let mut start = 0;
     for line in text.split_inclusive('\n') {
@@ -150,8 +169,8 @@ fn requirements_txt(text: &str) -> Vec<ManifestDependency> {
             continue;
         }
         if let Some(mut dep) = named(requirement) {
-            dep.from = utf16(text, line_start + lead);
-            dep.to = utf16(text, line_start + lead + requirement.len());
+            dep.from = utf16.at(line_start + lead);
+            dep.to = utf16.at(line_start + lead + requirement.len());
             out.push(dep);
         }
     }
@@ -166,9 +185,15 @@ fn is_continuation(text: &str, line_start: usize) -> bool {
 }
 
 fn pyproject(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let Ok(doc) = text.parse::<Document<String>>() else { return Vec::new() };
     let mut arrays = Vec::new();
-    if let Some(project) = doc.get("project").and_then(Item::as_table_like) {
+    let project = doc.get("project").and_then(Item::as_table_like);
+    let mut out = match project.and_then(|p| p.get("dependencies")) {
+        Some(_) => Vec::new(),
+        None => poetry(&doc, text),
+    };
+    if let Some(project) = project {
         arrays.extend(project.get("dependencies"));
         if let Some(extras) = project.get("optional-dependencies").and_then(Item::as_table_like) {
             arrays.extend(extras.iter().map(|(_, item)| item));
@@ -178,14 +203,13 @@ fn pyproject(text: &str) -> Vec<ManifestDependency> {
     if let Some(groups) = doc.get("dependency-groups").and_then(Item::as_table_like) {
         arrays.extend(groups.iter().map(|(_, item)| item));
     }
-    let mut out = Vec::new();
     for value in arrays.into_iter().filter_map(Item::as_array).flat_map(|a| a.iter()) {
         let (Some(requirement), Some(span)) = (value.as_str(), value.span()) else { continue };
         let Some(raw) = text.get(span.clone()) else { continue };
         let delimiter = if raw.starts_with("\"\"\"") || raw.starts_with("'''") { 3 } else { 1 };
         if let Some(mut dep) = named(requirement.trim()) {
-            dep.from = utf16(text, span.start + delimiter);
-            dep.to = utf16(text, span.end - delimiter);
+            dep.from = utf16.at(span.start + delimiter);
+            dep.to = utf16.at(span.end - delimiter);
             out.push(dep);
         }
     }
@@ -193,9 +217,92 @@ fn pyproject(text: &str) -> Vec<ManifestDependency> {
     out
 }
 
+/// The dependency tables of Poetry, for a project that does not declare its own in `[project]`: `dependencies`,
+/// `dev-dependencies` and the groups that aren't optional. The span is the package name, as in a [`pipfile`].
+fn poetry(doc: &Document<String>, text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
+    let Some(poetry) = doc.get("tool").and_then(|t| t.get("poetry")).and_then(Item::as_table_like) else {
+        return Vec::new();
+    };
+    let mut tables: Vec<&Item> = ["dependencies", "dev-dependencies"].iter().filter_map(|t| poetry.get(t)).collect();
+    if let Some(groups) = poetry.get("group").and_then(Item::as_table_like) {
+        let required = |group: &&Item| group.get("optional").and_then(Item::as_bool) != Some(true);
+        tables.extend(groups.iter().map(|(_, group)| group).filter(required).filter_map(|g| g.get("dependencies")));
+    }
+    let mut out: Vec<ManifestDependency> = Vec::new();
+    for table in tables.into_iter().filter_map(Item::as_table_like) {
+        for (name, item) in table.iter().filter(|(name, _)| *name != "python") {
+            let version = match item.as_str() {
+                Some(version) => version,
+                None => {
+                    // From git, a path or another index, or not for every environment: not known to be needed here.
+                    let Some(entry) = item.as_table_like() else { continue };
+                    if entry.iter().any(|(key, _)| !matches!(key, "version" | "extras" | "allow-prereleases")) {
+                        continue;
+                    }
+                    let Some(version) = entry.get("version").and_then(Item::as_str) else { continue };
+                    version
+                }
+            };
+            let Some(constraint) = poetry_constraint(version) else { continue };
+            let Some(span) = table.get_key_value(name).and_then(|(key, _)| key.span()) else { continue };
+            if let Some(mut dep) = named(&format!("{name}{constraint}"))
+                && !out.iter().any(|d| d.package.eq_ignore_ascii_case(&dep.package))
+            {
+                dep.from = utf16.at(span.start);
+                dep.to = utf16.at(span.end);
+                out.push(dep);
+            }
+        }
+    }
+    out
+}
+
+/// A version constraint of Poetry as a PEP 440 specifier: `^1.2` is `>=1.2,<2.0`, `~1.2.3` is `>=1.2.3,<1.3.0`,
+/// `1.2.*` is `==1.2.*` and `*` is nothing. `None` for one PEP 440 can't say (`||`) or that isn't understood.
+fn poetry_constraint(constraint: &str) -> Option<String> {
+    let constraint = constraint.trim();
+    if constraint == "*" {
+        return Some(String::new());
+    }
+    let clause = |clause: &str| {
+        let clause = clause.trim();
+        let version = clause.trim_start_matches(['^', '~', '<', '>', '=', '!']);
+        let operator = &clause[..clause.len() - version.len()];
+        let version = version.trim();
+        let plain = version.starts_with(|c: char| c.is_ascii_digit())
+            && version.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '*' | '+' | '-'));
+        if !plain {
+            return None;
+        }
+        match operator {
+            "" => Some(format!("=={version}")),
+            "~=" | "==" | "!=" | "<=" | ">=" | "<" | ">" | "===" => Some(format!("{operator}{version}")),
+            "^" | "~" => {
+                let parts: Vec<u64> = version.split('.').map(|part| part.parse().ok()).collect::<Option<_>>()?;
+                // The first part a compatible release may not raise.
+                let fixed = match operator {
+                    "^" => parts.iter().position(|part| *part != 0).unwrap_or(parts.len() - 1),
+                    _ => 1.min(parts.len() - 1),
+                };
+                let upper = parts.iter().enumerate().map(|(i, part)| match i.cmp(&fixed) {
+                    std::cmp::Ordering::Less => part.to_string(),
+                    std::cmp::Ordering::Equal => (part + 1).to_string(),
+                    std::cmp::Ordering::Greater => "0".to_owned(),
+                });
+                Some(format!(">={version},<{}", upper.collect::<Vec<_>>().join(".")))
+            }
+            _ => None,
+        }
+    };
+    let clauses: Vec<String> = constraint.split(',').map(clause).collect::<Option<_>>()?;
+    Some(clauses.join(","))
+}
+
 /// `[packages]` and `[dev-packages]` entries with a version (`"*"` or a specifier); the span is the
 /// package name. Entries from git, a path or an index are not named requirements and are skipped.
 fn pipfile(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let Ok(doc) = text.parse::<Document<String>>() else { return Vec::new() };
     let mut out = Vec::new();
     for section in ["packages", "dev-packages"] {
@@ -220,8 +327,8 @@ fn pipfile(text: &str) -> Vec<ManifestDependency> {
             };
             let Some(span) = table.get_key_value(name).and_then(|(key, _)| key.span()) else { continue };
             if let Some(mut dep) = named(&requirement) {
-                dep.from = utf16(text, span.start);
-                dep.to = utf16(text, span.end);
+                dep.from = utf16.at(span.start);
+                dep.to = utf16.at(span.end);
                 out.push(dep);
             }
         }
@@ -243,6 +350,36 @@ mod tests {
                 (d.package.clone(), d.requirement.clone())
             })
             .collect()
+    }
+
+    #[test]
+    fn poetry_dependencies_are_read_where_the_project_declares_none() {
+        let text = "[tool.poetry]\nname = \"x\"\n[tool.poetry.dependencies]\npython = \"^3.9\"\nrequests = \"^2.31\"\nfastapi = { version = \"~0.110.1\", extras = [\"all\"] }\nlocal = { path = \"../local\" }\nold = { version = \"1\", python = \"<3.8\" }\nany = \"*\"\neither = \"1 || 2\"\n[tool.poetry.group.dev.dependencies]\npytest = \"8.*\"\n[tool.poetry.group.docs]\noptional = true\n[tool.poetry.group.docs.dependencies]\nsphinx = \"7\"\n";
+        let found = requirements("pyproject.toml", text);
+        let shown: Vec<&str> = found.iter().map(|d| d.requirement.as_str()).collect();
+        assert_eq!(shown, ["requests>=2.31,<3.0", "fastapi>=0.110.1,<0.111.0", "any", "pytest==8.*"]);
+        assert!(found.iter().all(|d| text[d.from as usize..d.to as usize] == d.package));
+        let own = format!("[project]\ndependencies = [\"httpx\"]\n{text}");
+        assert_eq!(requirements("pyproject.toml", &own).len(), 1);
+    }
+
+    #[test]
+    fn poetry_constraints_are_pep_440_specifiers() {
+        for (constraint, expected) in [
+            ("^1.2.3", Some(">=1.2.3,<2.0.0")),
+            ("^0.2.3", Some(">=0.2.3,<0.3.0")),
+            ("^0.0.3", Some(">=0.0.3,<0.0.4")),
+            ("^0", Some(">=0,<1")),
+            ("~1", Some(">=1,<2")),
+            ("~1.2", Some(">=1.2,<1.3")),
+            (">=1.2, <2", Some(">=1.2,<2")),
+            ("~=1.4", Some("~=1.4")),
+            ("1.2.3", Some("==1.2.3")),
+            ("^1.2b1", None),
+            ("latest", None),
+        ] {
+            assert_eq!(poetry_constraint(constraint).as_deref(), expected, "{constraint}");
+        }
     }
 
     #[test]

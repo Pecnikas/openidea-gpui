@@ -14,9 +14,9 @@ struct Options {
 
 pub(super) fn redundant(source: &Source, out: &mut Vec<Found>) {
     let options = Options {
-        remainder: (source.option)("myIgnorePercOperator"),
-        tuples: (source.option)("myIgnoreTupleInReturn"),
-        bases: (source.option)("myIgnoreEmptyBaseClasses"),
+        remainder: source.option("myIgnorePercOperator"),
+        tuples: source.option("myIgnoreTupleInReturn"),
+        bases: source.option("myIgnoreEmptyBaseClasses"),
     };
     source.each(|node| {
         if !matches!(node.kind(), "parenthesized_expression" | "tuple" | "argument_list") {

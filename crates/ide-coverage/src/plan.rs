@@ -569,10 +569,10 @@ fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -
         return unsupported("Coverage needs a Python script or module to run.");
     }
     let mut config = config.clone();
-    let data = out.join(".coverage");
-    config.env.insert(s("COVERAGE_FILE"), path(&data));
     let with =
         |extra: &[&str]| -> Vec<String> { py.interpreter.iter().cloned().chain(extra.iter().map(|e| s(e))).collect() };
+    // Probes run before `COVERAGE_FILE` is set: its path is new for every run (`out` changes),
+    // and the probe cache is keyed by the environment.
     if !wrap::probe(&with(&["-m", "coverage", "--version"]), dir, &config) {
         let manager = py.manager.clone().or_else(|| python_manager(dir));
         let install = match manager.as_deref() {
@@ -599,6 +599,8 @@ fn python(config: &RunConfig, dir: &Path, out: &Path, py: wrap::PythonCommand) -
             Some((install, dir)),
         );
     }
+    let data = out.join(".coverage");
+    config.env.insert(s("COVERAGE_FILE"), path(&data));
     let lcov = out.join("lcov.info");
     let mut argv = with(&["-m", "coverage", "run", "--branch"]);
     if !crate::pytest::install(out, &mut config.env, &py.target, &mut argv) {

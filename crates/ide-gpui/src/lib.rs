@@ -267,6 +267,7 @@ pub mod reformat;
 pub mod remote;
 pub mod rename;
 pub mod renamepreview;
+pub mod reqcomplete;
 pub mod reqsync;
 pub mod requirements;
 pub mod resbundle;

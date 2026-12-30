@@ -1,6 +1,8 @@
 //! Jinja2 templates: the variables in scope, the macros imported from other templates, and the templates named.
 
-use crate::django::{Completion, Completions, DjangoProject, OptionKind, Place, TemplateProblem, line_col};
+use crate::django::{
+    Completion, Completions, DjangoProject, OptionKind, Place, TemplateProblem, endpoint_at, line_col,
+};
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::Path;
@@ -355,6 +357,11 @@ pub fn complete(
         let first = element.words.get(1).is_some_and(|w| w.bytes == word.bytes);
         let tag = element.name();
         let named = matches!(tag, "extends" | "include") || first && matches!(tag, "import" | "from");
+        if !named && let Some(name) = endpoint_at(text, at) {
+            let names: BTreeSet<&str> = project.endpoints.iter().map(|e| e.name.as_str()).collect();
+            let option = |name: &str| Completion { label: name.into(), kind: OptionKind::Name, detail: String::new() };
+            return Some(Completions { from: name.start, options: names.into_iter().map(option).collect() });
+        }
         if !named || at > from + word.text.len() {
             return None;
         }
@@ -418,6 +425,14 @@ pub fn declaration(
     let elements = elements(text);
     let element = elements.iter().find(|e| e.content.start <= at && at <= e.content.end)?;
     let words = &element.words;
+    let in_text = |w: &Word| w.kind == Kind::Text && w.bytes.start < at && at < w.bytes.end;
+    if words.iter().any(in_text)
+        && let Some(name) = endpoint_at(text, at)
+    {
+        let found = project.endpoints.iter().filter(|e| e.name == text[name.clone()]);
+        let found: Vec<Place> = found.map(|e| e.place.clone()).collect();
+        return (!found.is_empty()).then_some((name, found));
+    }
     let i = words.iter().position(|w| w.kind == Kind::Name && w.bytes.start <= at && at <= w.bytes.end)?;
     let imports = imports(&elements);
     let sign = |i: Option<usize>| i.and_then(|i| words.get(i)).is_some_and(|w| w.is("."));
@@ -610,6 +625,28 @@ mod tests {
         assert_eq!(goes("{% import 'macros.html' as ui %}{{ ui.no¦ne() }}"), None);
         assert_eq!(goes("{% import 'macros.html' as ui %}{{ a.ui.ba¦dge() }}"), None);
         assert_eq!(goes("{% import 'macros.html' as ui %}{{ 'ui.ba¦dge' }}"), None);
+    }
+
+    #[test]
+    fn the_endpoints_of_url_for_complete_and_lead_to_their_views() {
+        let place = Place { path: std::path::PathBuf::from("/p/app.py").into(), line: 3, col: 4 };
+        let endpoint = |name: &str| crate::django::Named { name: name.into(), place: place.clone() };
+        let project =
+            DjangoProject { endpoints: vec![endpoint("index"), endpoint("admin.edit")], ..Default::default() };
+        let at = |marked: &str| (marked.replacen('¦', "", 1), marked.find('¦').unwrap());
+        for marked in ["<a href=\"{{ url_for('ad¦min') }}\">", "{% set x = url_for(\"¦\") %}"] {
+            let (text, at) = at(marked);
+            let found = complete(&text, PAGE.as_ref(), at, &project, &read).unwrap();
+            let labels: Vec<_> = found.options.iter().map(|o| o.label.as_str()).collect();
+            assert_eq!(labels, ["admin.edit", "index"], "{marked}");
+        }
+        let (text, caret) = at("{{ url_for('admin.ed¦it', id=1) }}");
+        let (name, places) = declaration(&text, PAGE.as_ref(), caret, &project, &read).unwrap();
+        assert_eq!((&text[name], places), ("admin.edit", vec![place.clone()]));
+        for marked in ["{{ other('in¦dex') }}", "{{ url_for('none¦') }}", "url_for('ind¦ex')"] {
+            let (text, at) = at(marked);
+            assert!(declaration(&text, PAGE.as_ref(), at, &project, &read).is_none(), "{marked}");
+        }
     }
 
     #[test]

@@ -1064,6 +1064,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Configure Python Interpreter",
         ),
         a::<crate::python::PythonInterpreterSettings>("Tools", "python.interpreterSettings", "Interpreter Settings"),
+        a::<crate::pyconsole::RunFileInPythonConsole>("Tools", "python.console.runFile", "Run File in Python Console"),
         a::<crate::pyconsole::ClearPythonConsole>("Tools", "python.console.clear", "Clear Console"),
         a::<crate::pyconsole::ShowVariables>("Tools", "python.console.showVariables", "Show Variables"),
         a::<FlutterChooseDevice>("Flutter", "run.flutterChooseDevice", "Choose Flutter Device"),

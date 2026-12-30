@@ -1662,6 +1662,13 @@ fn uses_unittest(root: &Path) -> bool {
     found
 }
 
+/// The `FLASK_APP` of the project's Flask application, as its detected `flask run` configuration names it.
+pub fn flask_app(root: &Path) -> Option<String> {
+    let mut found = Vec::new();
+    detect_python(root, root, &mut found);
+    found.into_iter().filter(|c| c.kind == "flask").find_map(|mut c| c.env.remove("FLASK_APP"))
+}
+
 /// Python configurations of the project at `root`, a folder of the opened project `top`.
 fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
     let markers = ["pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini", "manage.py"];
@@ -1676,7 +1683,7 @@ fn detect_python(top: &Path, root: &Path, out: &mut Vec<RunConfig>) {
         out.push(py_config(
             "django:runserver".into(),
             "manage.py runserver".into(),
-            "python",
+            "django",
             env.python(),
             &["manage.py", "runserver"],
         ));

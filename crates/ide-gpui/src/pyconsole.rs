@@ -1,6 +1,6 @@
 //! The Python Console tool window (`features/python-console` of the web version, PyCharm's Python
 //! Console): the project interpreter running the web version's driver (`console.py`, embedded
-//! unchanged) under `run_start`. Requests are JSON lines on its stdin; its own messages come back on
+//! with its completion moved to the prelude) under `run_start`. Requests are JSON lines on its stdin; its own messages come back on
 //! stdout as `\x1e`+JSON lines (`ready`, `done` with the variables). The native app puts a small
 //! prelude ahead of the driver that answers its completion requests (`pyconsole.py`).
 
@@ -11,13 +11,13 @@ use crate::theme::{self, metrics};
 use futures::StreamExt as _;
 use futures::channel::mpsc::unbounded;
 use gpui_kit::component::ActiveTheme as _;
-use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp, Position, Textarea, TextareaState};
+use gpui_kit::component::input::{InputEvent, MoveDown, MoveUp, Position, TextDecoration, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{IdeEvent, RunId};
 use ide_host::ops::{self, Channel};
 use ide_run::{OutputChunk, RunConfig};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -29,6 +29,7 @@ actions!(
         ClearPythonConsole,
         ShowVariables,
         ExecuteSelectionInPythonConsole,
+        RunFileInPythonConsole,
         ConsoleEnter,
         ConsoleUp,
         ConsoleDown,
@@ -40,6 +41,9 @@ actions!(
 
 /// Whether the variables pane is shown, kept for the user.
 const SHOW_VARIABLES: &str = "python-console-variables";
+
+/// The commands run in each project, newest last. They can hold secrets, as a shell's history does.
+const HISTORIES: &str = "python-console-history";
 
 const DRIVER: &str = include_str!("../data/console.py");
 const PRELUDE: &str = include_str!("pyconsole.py");
@@ -79,7 +83,7 @@ pub struct Completion {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Message {
-    Ready { version: String, ipython: Option<String>, django: Option<String> },
+    Ready { version: String, ipython: Option<String>, django: Option<String>, flask: Option<String> },
     Done(Vec<Variable>),
     Completions { id: Option<u64>, prefix: String, items: Vec<Completion> },
 }
@@ -92,6 +96,7 @@ fn message(json: &str) -> Option<Message> {
             version: text(ready, "version").unwrap_or_default(),
             ipython: text(ready, "ipython"),
             django: text(ready, "django"),
+            flask: text(ready, "flask"),
         });
     }
     if let Some(done) = value.get("done") {
@@ -160,6 +165,16 @@ impl StdoutParser {
 /// The stdin line that asks the driver to run `code`.
 pub fn request(code: &str) -> String {
     format!("{}\n", serde_json::json!({ "code": code }))
+}
+
+/// The stdin line that asks the driver to run the script at `path`.
+pub fn file_request(path: &str) -> String {
+    format!("{}\n", serde_json::json!({ "file": path }))
+}
+
+/// `path` as a Python string, for the echo of a file run.
+fn python_string(path: &str) -> String {
+    format!("'{}'", path.replace('\\', "\\\\").replace('\'', "\\'"))
 }
 
 /// The stdin line that asks the prelude for the completions of `text`, the input up to the caret.
@@ -266,7 +281,55 @@ fn interpreter_setting(backend: &Backend) -> String {
 
 static CONSOLES: AtomicU64 = AtomicU64::new(1);
 
-fn config(python: String, cwd: PathBuf) -> RunConfig {
+/// The `manage.py` for `near`: the deepest one whose folder holds it, else the project's shallowest. Copies inside
+/// installed packages and virtualenvs don't count.
+fn pick_manage(paths: Vec<PathBuf>, near: Option<&Path>) -> Option<PathBuf> {
+    let installed = |p: &PathBuf| {
+        p.iter().any(|part| ["site-packages", "node_modules", ".venv", "venv"].iter().any(|folder| part == *folder))
+    };
+    let own: Vec<PathBuf> = paths.into_iter().filter(|p| !installed(p)).collect();
+    let depth = |p: &PathBuf| p.components().count();
+    let holding = own.iter().filter(|p| near.is_some_and(|near| p.parent().is_some_and(|dir| near.starts_with(dir))));
+    let holding = holding.max_by_key(|p| depth(p)).cloned();
+    holding.or_else(|| own.into_iter().min_by(|a, b| depth(a).cmp(&depth(b)).then_with(|| a.cmp(b))))
+}
+
+/// The settings module `manage.py` names: `os.environ.setdefault("DJANGO_SETTINGS_MODULE", "site.settings")`.
+fn settings_module(manage: &str) -> Option<String> {
+    manage.lines().find_map(|line| {
+        let code = line.split('#').next()?;
+        let rest = code.split_once("DJANGO_SETTINGS_MODULE")?.1.trim_start_matches(['"', '\'']).trim_start();
+        let rest = rest.strip_prefix(',').or_else(|| rest.strip_prefix(']')?.trim_start().strip_prefix('='))?;
+        let rest = rest.trim_start();
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        let name = rest[1..].split(quote).next()?;
+        let module = !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '.'));
+        module.then(|| name.to_owned())
+    })
+}
+
+/// What has the driver set the project's Django or Flask application up, as PyCharm's Django and Flask consoles.
+async fn framework_env(host: &ide_host::Host, w: &str, root: &Path, near: Option<&Path>) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    let found = ops::nav::find_files_named(host, w, "manage.py".into()).await.unwrap_or_default();
+    let manage = pick_manage(found.into_iter().map(|p| p.0).collect(), near);
+    let root = root.to_path_buf();
+    let read = tokio::task::spawn_blocking(move || {
+        let settings = manage.as_ref().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| settings_module(&t));
+        (manage, settings, ide_run::flask_app(&root))
+    });
+    let Ok((manage, settings, flask)) = read.await else { return env };
+    if let Some(dir) = manage.as_deref().and_then(Path::parent) {
+        env.insert("OPENIDEA_DJANGO_DIR".into(), dir.to_string_lossy().into_owned());
+        // Without a literal settings module, Django is set up only if the environment names one.
+        env.extend(settings.map(|s| ("OPENIDEA_DJANGO_SETTINGS".to_owned(), s)));
+    }
+    // An own name: a FLASK_APP inherited from the user's shell doesn't start Flask by itself.
+    env.extend(flask.map(|app| ("OPENIDEA_FLASK_APP".to_owned(), app)));
+    env
+}
+
+fn config(python: String, cwd: PathBuf, env: BTreeMap<String, String>) -> RunConfig {
     RunConfig {
         id: format!("python-console:{}:{}", std::process::id(), CONSOLES.fetch_add(1, Ordering::SeqCst)),
         name: "Python Console".into(),
@@ -275,7 +338,7 @@ fn config(python: String, cwd: PathBuf) -> RunConfig {
         command: python,
         args: vec!["-u".into(), "-c".into(), format!("{PRELUDE}\n{DRIVER}")],
         cwd: Some(cwd.into()),
-        env: Default::default(),
+        env,
         detected: true,
         is_test: false,
         debug_adapter: None,
@@ -290,6 +353,12 @@ pub enum Status {
     Starting,
     Idle,
     Busy,
+}
+
+/// What the console runs next.
+enum Queued {
+    Code(String),
+    File(PathBuf),
 }
 
 pub struct ConsolePanel {
@@ -307,7 +376,9 @@ pub struct ConsolePanel {
     pub no_interpreter: bool,
     pub history: Vec<String>,
     browse: Option<usize>,
-    queue: VecDeque<String>,
+    /// The project whose history is loaded.
+    history_root: Option<PathBuf>,
+    queue: VecDeque<Queued>,
     run: Option<RunId>,
     generation: u64,
     /// Exits that arrived before their start call returned (an interpreter that fails at once).
@@ -333,7 +404,14 @@ impl ConsolePanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let output = cx.new(|cx| TermView::new(Box::new(|_, _| {}), Box::new(|_, _, _| {}), false, cx));
+        let output = cx.new(|cx| {
+            let mut view = TermView::new(Box::new(|_, _| {}), Box::new(|_, _, _| {}), false, cx);
+            let (workspace, backend, handle) = (workspace.clone(), backend.clone(), window.window_handle());
+            view.on_link(std::rc::Rc::new(move |link, cx| {
+                crate::run::open_link(link, &workspace, Some(handle), &backend, None, cx)
+            }));
+            view
+        });
         let input = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).placeholder(">>>");
             state.set_auto_grow(1, 8, cx);
@@ -380,6 +458,7 @@ impl ConsolePanel {
             no_interpreter: false,
             history: Vec::new(),
             browse: None,
+            history_root: None,
             queue: VecDeque::new(),
             run: None,
             generation: 0,
@@ -441,9 +520,11 @@ impl ConsolePanel {
         self.early.clear();
         self.setting = Some(interpreter_setting(&self.backend));
         cx.notify();
+        self.load_history(&root);
         let near = Self::folder(&self.editors, cx);
         let (tx, mut rx) = unbounded::<OutputChunk>();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let active = near.clone();
             let python = match ops::sdk::sdk_python_effective(&host, &w, near).await? {
                 Some(python) => python.to_string_lossy().into_owned(),
                 None if ops::sdk::sdk_container_python(&host, &w).await.ok().flatten().is_some() => "python".into(),
@@ -452,7 +533,10 @@ impl ConsolePanel {
             let channel = Channel::new(move |chunk: OutputChunk| {
                 tx.unbounded_send(chunk).ok();
             });
-            ops::run::run_start(&host, &w, config(python, root), channel, None).await.map(Some)
+            let mut env = framework_env(&host, &w, &root, active.as_deref()).await;
+            let ipython = host.project(&w)?.settings.read_effective(|s| s.languages.python.use_ipython);
+            env.insert("OPENIDEA_CONSOLE_IPYTHON".into(), if ipython { "1" } else { "0" }.into());
+            ops::run::run_start(&host, &w, config(python, root, env), channel, None).await.map(Some)
         });
         self._reader = Some(cx.spawn(async move |this, cx| {
             let mut parser = StdoutParser::default();
@@ -519,8 +603,9 @@ impl ConsolePanel {
 
     fn received(&mut self, message: Message, cx: &mut Context<Self>) {
         match message {
-            Message::Ready { version, ipython, django } => {
-                let extras: Vec<String> = ipython.into_iter().chain(django.map(|d| format!("Django {d}"))).collect();
+            Message::Ready { version, ipython, django, flask } => {
+                let frameworks = [django.map(|d| format!("Django {d}")), flask.map(|f| format!("Flask {f}"))];
+                let extras: Vec<String> = ipython.into_iter().chain(frameworks.into_iter().flatten()).collect();
                 self.header = Some(if extras.is_empty() {
                     format!("Python {version}")
                 } else {
@@ -558,11 +643,20 @@ impl ConsolePanel {
         if self.run.is_none() || self.status != Status::Idle {
             return;
         }
-        let Some(code) = self.queue.pop_front() else { return };
+        let Some(queued) = self.queue.pop_front() else { return };
         self.status = Status::Busy;
         self.close_completions(cx);
-        self.echo(&code, cx);
-        self.stdin(request(&code), cx);
+        match queued {
+            Queued::Code(code) => {
+                self.echo(&code, cx);
+                self.stdin(request(&code), cx);
+            }
+            Queued::File(path) => {
+                let path = path.to_string_lossy();
+                self.echo(&format!("runfile({})", python_string(&path)), cx);
+                self.stdin(file_request(&path), cx);
+            }
+        }
         cx.notify();
     }
 
@@ -575,8 +669,39 @@ impl ConsolePanel {
             self.history.push(code.clone());
             let over = self.history.len().saturating_sub(HISTORY);
             self.history.drain(..over);
+            self.store_history();
         }
-        self.queue.push_back(code);
+        self.enqueue(Queued::Code(code), cx);
+    }
+
+    /// Runs the script at `path` in the console, as `python path` would, and keeps its variables.
+    pub fn execute_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.enqueue(Queued::File(path), cx);
+    }
+
+    fn load_history(&mut self, root: &Path) {
+        if self.history_root.as_deref() == Some(root) {
+            return;
+        }
+        let mut all: BTreeMap<String, Vec<String>> =
+            crate::session::ui_load(&self.backend.dirs.data, HISTORIES).unwrap_or_default();
+        let mut history = all.remove(&root.display().to_string()).unwrap_or_default();
+        history.append(&mut self.history);
+        let over = history.len().saturating_sub(HISTORY);
+        history.drain(..over);
+        (self.history, self.history_root) = (history, Some(root.to_path_buf()));
+    }
+
+    fn store_history(&self) {
+        let Some(root) = &self.history_root else { return };
+        let data = &self.backend.dirs.data;
+        let mut all: BTreeMap<String, Vec<String>> = crate::session::ui_load(data, HISTORIES).unwrap_or_default();
+        all.insert(root.display().to_string(), self.history.clone());
+        crate::session::ui_store(data, HISTORIES, &all);
+    }
+
+    fn enqueue(&mut self, queued: Queued, cx: &mut Context<Self>) {
+        self.queue.push_back(queued);
         match self.status {
             Status::Stopped => self.start(cx),
             Status::Idle => self.next(cx),
@@ -653,10 +778,28 @@ impl ConsolePanel {
             s.set_value(text.to_owned(), window, cx);
             s.set_cursor_position(Position { line, character: column }, window, cx);
         });
+        self.colour(cx);
+    }
+
+    /// Paints the input in the editor's Python colours; what the running code reads is no Python.
+    fn colour(&self, cx: &mut Context<Self>) {
+        let mut found = Vec::new();
+        if self.status != Status::Busy {
+            let text = self.input.read(cx).text().to_string();
+            let lines: Vec<String> = text.split('\n').map(str::to_owned).collect();
+            let mut start = 0;
+            for (line, styles) in lines.iter().zip(crate::syntax::line_styles("python", &lines, cx)) {
+                let moved = styles.into_iter().map(|(r, style)| (start + r.start..start + r.end, style));
+                found.extend(moved.map(|(range, style)| TextDecoration::new(range, style)));
+                start += line.len() + 1;
+            }
+        }
+        self.input.update(cx, |s, cx| s.set_decorations(found, cx));
     }
 
     fn typed(&mut self, cx: &mut Context<Self>) {
         self.browse = None;
+        self.colour(cx);
         let (text, caret) = self.text_and_caret(cx);
         let before = &text[..caret];
         // The list follows typing; a `.` opens it.
@@ -805,6 +948,30 @@ pub fn execute_selection(ws: &mut crate::workspace::Workspace, cx: &mut Context<
     }
     ws.show_tool(crate::workspace::ToolId::PythonConsole, cx);
     ws.python_console().update(cx, |c, cx| c.execute(code, cx));
+}
+
+/// Run File in Python Console: the active Python file is saved and run in the console as a script.
+pub fn run_file(ws: &mut crate::workspace::Workspace, cx: &mut Context<crate::workspace::Workspace>) {
+    let Some(view) = ws.active_editor(cx) else { return };
+    if view.read(cx).language != "python" {
+        return;
+    }
+    let path = view.read(cx).path.clone();
+    let console = ws.python_console();
+    let editors = ws.editors().clone();
+    // The script and the modules it imports are read from disk.
+    let unsaved = editors.read(cx).to_save(cx).iter().map(|v| v.read(cx).path.clone()).collect();
+    let saved = editors.update(cx, |e, cx| e.save_files(&unsaved, cx));
+    cx.spawn(async move |ws, cx| {
+        if saved.await {
+            ws.update(cx, |ws, cx| {
+                ws.show_tool(crate::workspace::ToolId::PythonConsole, cx);
+                console.update(cx, |c, cx| c.execute_file(path, cx));
+            })
+            .ok();
+        }
+    })
+    .detach();
 }
 
 impl Focusable for ConsolePanel {
@@ -1026,7 +1193,7 @@ mod tests {
         // Output that didn't end its line before the message stays output, and so does a bad message.
         let (text, messages) = parser.feed("no newline\x1e{\"ready\": {\"version\": \"3.12\", \"ipython\": null}}\n");
         assert_eq!(text, "no newline");
-        assert_eq!(messages, vec![Message::Ready { version: "3.12".into(), ipython: None, django: None }]);
+        assert_eq!(messages, vec![Message::Ready { version: "3.12".into(), ipython: None, django: None, flask: None }]);
         let (text, messages) = parser.feed("\x1enot json\n");
         assert_eq!((text.as_str(), messages.len()), ("\x1enot json\n", 0));
     }
@@ -1049,8 +1216,71 @@ mod tests {
     fn the_editor_menu_offers_execute_selection_in_python_files_only() {
         let last =
             |python| crate::ctxmenu::entries(false, false, python).last().and_then(|e| e.label().map(str::to_owned));
-        assert_eq!(last(true), Some("Execute Selection in Python Console".into()));
-        assert_ne!(last(false), Some("Execute Selection in Python Console".into()));
+        assert_eq!(last(true), Some("Run File in Python Console".into()));
+        assert_ne!(last(false), Some("Run File in Python Console".into()));
+    }
+
+    #[test]
+    fn the_manage_py_of_the_active_file_wins_and_names_its_settings() {
+        let found = || ["/p/b/manage.py", "/p/a/site/manage.py", "/p/.venv/x/manage.py"].map(PathBuf::from).to_vec();
+        let of = |near: Option<&str>| pick_manage(found(), near.map(Path::new));
+        assert_eq!(of(Some("/p/a/site/shop")), Some("/p/a/site/manage.py".into()));
+        assert_eq!(of(Some("/p/docs")), Some("/p/b/manage.py".into()));
+        assert_eq!(of(None), Some("/p/b/manage.py".into()));
+        let call = "import os\n# setdefault('DJANGO_SETTINGS_MODULE', 'old')\n    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'site.settings')\n";
+        assert_eq!(settings_module(call).as_deref(), Some("site.settings"));
+        assert_eq!(settings_module("os.environ[\"DJANGO_SETTINGS_MODULE\"] = \"a.b\"").as_deref(), Some("a.b"));
+        assert_eq!(settings_module("os.environ.setdefault('DJANGO_SETTINGS_MODULE', name)"), None);
+    }
+
+    /// Runs the driver with `env` on `requests` and gives its output and messages.
+    fn driven(dir: &Path, env: &[(&str, &str)], requests: &str) -> (String, Vec<Message>) {
+        use std::io::Write;
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", &format!("{PRELUDE}\n{DRIVER}")])
+            .current_dir(dir)
+            .envs(env.iter().copied())
+            .env_remove("FLASK_APP")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(requests.as_bytes()).unwrap();
+        let out = child.wait_with_output().unwrap();
+        StdoutParser::default().feed(&String::from_utf8_lossy(&out.stdout))
+    }
+
+    #[test]
+    fn a_file_runs_as_a_script_and_leaves_its_variables() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("jobs")).unwrap();
+        std::fs::write(dir.path().join("jobs/helper.py"), "value = 6\n").unwrap();
+        let script = dir.path().join("jobs/run.py");
+        std::fs::write(&script, "import helper\nif __name__ == '__main__':\n    total = helper.value * 7\n").unwrap();
+        let requests = format!("{}{}", file_request(&script.to_string_lossy()), request("print(total)"));
+        let (text, messages) = driven(dir.path(), &[], &requests);
+        assert!(text.contains("42"), "{text}");
+        let total = Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
+        assert!(messages.iter().any(|m| matches!(m, Message::Done(v) if v.contains(&total))), "{messages:?}");
+        assert_eq!(python_string(r"C:\it's.py"), r"'C:\\it\'s.py'");
+    }
+
+    #[test]
+    fn a_flask_application_or_factory_is_set_up() {
+        let dir = tempfile::tempdir().unwrap();
+        let flask = "class Context:\n    def push(self): print('pushed')\nclass Flask:\n    name = 'shop'\n    def __init__(self, name): pass\n    def app_context(self): return Context()\n";
+        std::fs::write(dir.path().join("flask.py"), flask).unwrap();
+        std::fs::write(
+            dir.path().join("web.py"),
+            "from flask import Flask\ndef create_app():\n    return Flask(__name__)\n",
+        )
+        .unwrap();
+        for spec in ["web:create_app()", "web.py"] {
+            let (text, messages) = driven(dir.path(), &[("OPENIDEA_FLASK_APP", spec)], &request("print(app.name)"));
+            assert!(text.contains("pushed") && text.contains("shop"), "{spec}: {text}");
+            let ready = messages.iter().any(|m| matches!(m, Message::Ready { flask: Some(_), .. }));
+            assert!(ready, "{spec}: {messages:?}");
+        }
     }
 
     #[test]

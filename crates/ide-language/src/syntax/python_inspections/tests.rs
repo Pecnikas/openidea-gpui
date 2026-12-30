@@ -93,3 +93,49 @@ fn an_id_joins_the_comment_that_is_there() {
         [("Suppress for statement".into(), "# noinspection PyList,PyDivisionByZero\nx = 1 / 0\n".into())]
     );
 }
+
+#[test]
+fn a_docstring_is_fixed_in_one_edit() {
+    let cases = [
+        (
+            "def f(a, b):\n    \"\"\"Doc.\n\n    :param a: first\n    :param z: extra\n    \"\"\"\n",
+            "def f(a, b):\n    \"\"\"Doc.\n\n    :param a: first\n    :param b:\n    \"\"\"\n",
+        ),
+        (
+            "def f(a, b):\n    \"\"\"Doc.\n\n    @param a: first\n    @param z: extra\n    \"\"\"\n",
+            "def f(a, b):\n    \"\"\"Doc.\n\n    @param a: first\n    @param b:\n    \"\"\"\n",
+        ),
+        (
+            "def f(a, b):\n    \"\"\"Doc.\n\n    Args:\n        a (int): first\n        z: extra\n    \"\"\"\n",
+            "def f(a, b):\n    \"\"\"Doc.\n\n    Args:\n        a (int): first\n        b:\n    \"\"\"\n",
+        ),
+        (
+            "def f(a, b):\n    \"\"\"Doc.\n\n    Parameters\n    ----------\n    a : int\n    z : str\n    \"\"\"\n",
+            "def f(a, b):\n    \"\"\"Doc.\n\n    Parameters\n    ----------\n    a : int\n    b\n    \"\"\"\n",
+        ),
+        (
+            "def f(a):\n    \"\"\"Doc.\n\n    :param z: extra\n    \"\"\"\n",
+            "def f(a):\n    \"\"\"Doc.\n\n    :param a:\n    \"\"\"\n",
+        ),
+        (
+            "def f(a, omega, beta):\n    \"\"\"Doc.\n\n    :param a: first\n    \"\"\"\n",
+            "def f(a, omega, beta):\n    \"\"\"Doc.\n\n    :param a: first\n    :param omega:\n    :param beta:\n    \"\"\"\n",
+        ),
+        (
+            "def f(a, b):\n    \"\"\"Doc.\n\n    :param a: first\n    :param z: one\n    :param z: two\n    \"\"\"\n",
+            "def f(a, b):\n    \"\"\"Doc.\n\n    :param a: first\n    :param z: one\n    :param z: two\n    :param b:\n    \"\"\"\n",
+        ),
+    ];
+    for (text, expected) in cases {
+        let found = Syntax::new().python_problems(
+            &LanguageId::new("python"),
+            text,
+            "    ",
+            |p| p == "python-incorrect-docstring",
+            |_, _| false,
+        );
+        let fixes: Vec<&PythonFix> = found.iter().filter_map(|p| p.all.as_ref().or(p.fix.as_ref())).collect();
+        assert_eq!(fixed(text, fixes[0]), expected, "{text}");
+        assert!(fixes.iter().all(|f| *f == fixes[0]));
+    }
+}
