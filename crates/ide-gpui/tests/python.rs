@@ -2792,9 +2792,9 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert!(!labels(&state, &rig.cx).contains(&"OrderBook".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
+    rig.until_clocked("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
+    rig.until_clocked("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
     assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
     let at = labels(&state, &rig.cx).iter().position(|l| l == "OrderBook").unwrap();
     (0..at).for_each(|_| rig.cx.simulate_keystrokes("down"));
