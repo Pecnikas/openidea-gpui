@@ -137,6 +137,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             "Execute Selection in Python Console",
             Box::new(crate::pyconsole::ExecuteSelectionInPythonConsole),
         ));
+        v.push(item("Run File in Python Console", Box::new(crate::pyconsole::RunFileInPythonConsole)));
     }
     v
 }

@@ -41,6 +41,12 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::toggle("languages.python.showPlotsInToolWindow", "Show plots in the Plots tool window"),
                 ],
             ))
+            .section(Section::new(
+                "Python Console",
+                vec![Opt::toggle("languages.python.useIpython", "Use IPython if available").hint(
+                    "Runs the console in IPython when the interpreter has it installed, so magics such as %timeit work; off: a plain Python interpreter.",
+                )],
+            ))
             .section(Section::new("Packages", vec![Opt::custom("Installed packages", &["pip list"], packages)])),
         PageSpec::new("languages.python.interpreters", groups::LANGUAGES, "Python › All Interpreters")
             .order(61)

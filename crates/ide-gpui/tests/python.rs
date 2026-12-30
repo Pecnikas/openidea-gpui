@@ -13,7 +13,9 @@ mod common;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use common::{Rig, rig_prepared, rig_with};
-use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{
+    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+};
 use ide_gpui::debug::Debugger;
 use ide_gpui::editor::DocView;
 use ide_gpui::python::Interpreters;
@@ -2072,6 +2074,47 @@ fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mu
     console_shows(&mut rig, &console, ">>> print(g() * 10)\n20");
 }
 
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_project(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"),
+        ("jobs/helper.py", b"value = 6\n"),
+        ("jobs/run.py", b"import helper\ntotal = helper.value\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("jobs/run.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let loaded = state.clone();
+    rig.until("the text", move |cx| loaded.read_with(cx, |s, _| s.text().len() > 0));
+    let end = state.read_with(&rig.cx, |s, _| s.text().len());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(end..end, cx)));
+    rig.cx.simulate_input("total *= 7");
+    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    console_shows(&mut rig, &console, "runfile(");
+    let total = ide_gpui::pyconsole::Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
+    assert!(console.read_with(&rig.cx, |c, _| c.variables.contains(&total)), "the unsaved line ran too");
+    assert!(console.read_with(&rig.cx, |c, _| c.history.is_empty()), "a file is no typed command");
+
+    console_enter(&mut rig, &console, "total + 1");
+    console_shows(&mut rig, &console, "43");
+    // Another console of the project, as after a restart of the app.
+    let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
+    let weak = rig.ws.downgrade();
+    let fresh = rig
+        .cx
+        .update(|window, cx| cx.new(|cx| ide_gpui::pyconsole::ConsolePanel::new(backend, editors, weak, window, cx)));
+    fresh.update(&mut rig.cx, |c, cx| c.start(cx));
+    assert_eq!(fresh.read_with(&rig.cx, |c, _| c.history.clone()), ["total + 1"]);
+    fresh.update(&mut rig.cx, |c, cx| c.stop(cx));
+}
+
 const STUB_MODULE: &str =
     "def greet(name):\n    return \"hi \" + name\n\n\nclass Shape:\n    def area(self):\n        return 0\n";
 const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
@@ -2530,31 +2573,6 @@ fn an_unresolved_import_offers_to_install_its_package(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestAppContext) {
-    let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
-    let mut rig = rig_prepared(cx, &[("app.py", b"x = 1\n"), (".openidea/settings.toml", gone)], false, |_| {});
-    rig.trust();
-    let (python, root) = (interpreters(&rig), rig.project());
-    let file = root.join("app.py");
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
-    let ws = rig.ws.clone();
-    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
-    // A settings change while the interpreters are being detected starts over after a pause.
-    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
-    let changed = ide_core::IdeEvent::SettingsChanged { key: "languages".into() };
-    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(changed))));
-    settle(&mut rig, &python);
-    rig.cx.run_until_parked();
-    assert!(rig.cx.debug_bounds("python-interpreter-banner").is_some());
-    let at = rig.cx.debug_bounds("python-interpreter-configure").unwrap().center();
-    rig.cx.simulate_click(at, Modifiers::none());
-    rig.cx.run_until_parked();
-    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
-    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
-}
-
-#[gpui_kit::test]
 fn a_module_of_an_attached_project_is_not_offered_for_installation(cx: &mut TestAppContext) {
     let files: &[(&str, &[u8])] = &[("app.py", b"import tinypkg\nimport shared\n")];
     let mut rig = rig_prepared(cx, files, false, |project| {
@@ -2599,6 +2617,31 @@ fn a_module_of_an_attached_project_is_not_offered_for_installation(cx: &mut Test
     });
     rig.until("the fixes", |_| titles.borrow().is_some());
     assert_eq!(titles.take().unwrap(), ["Install package tinypkg"]);
+}
+
+#[gpui_kit::test]
+fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestAppContext) {
+    let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
+    let mut rig = rig_prepared(cx, &[("app.py", b"x = 1\n"), (".openidea/settings.toml", gone)], false, |_| {});
+    rig.trust();
+    let (python, root) = (interpreters(&rig), rig.project());
+    let file = root.join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    // A settings change while the interpreters are being detected starts over after a pause.
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let changed = ide_core::IdeEvent::SettingsChanged { key: "languages".into() };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(changed))));
+    settle(&mut rig, &python);
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("python-interpreter-banner").is_some());
+    let at = rig.cx.debug_bounds("python-interpreter-configure").unwrap().center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    rig.cx.run_until_parked();
+    let bar = rig.ws.read_with(&rig.cx, |w, _| w.status_bar().clone());
+    assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
 }
 
 #[gpui_kit::test]
