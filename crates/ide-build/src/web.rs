@@ -133,9 +133,25 @@ pub fn built_with_current_options(model: &BuildModel, id: &str, cache: &Path) ->
     }
 }
 
+/// Whether the build of the Maven artifact `id` may empty the `target` folders of its module and those it takes along:
+/// only when nothing of the user's is in them. Else files of the profile used before may stay in the archive.
+fn may_clean(root: &Path, model: &BuildModel, id: &str) -> IdeResult<bool> {
+    let project = id
+        .strip_prefix("maven:")
+        .and_then(|pom| model.maven.as_ref().and_then(|m| m.projects.iter().find(|p| p.pom == pom)));
+    let Some(project) = project else { return Ok(true) };
+    // `-am` also builds what only the tests need.
+    let warn = |event| {
+        if let crate::compile::BuildEvent::Output { text, .. } = event {
+            tracing::warn!("{}", text.trim());
+        }
+    };
+    crate::compile::launch_may_clean(root, model, &root.join(&project.dir), true, &CancellationToken::new(), &warn)
+}
+
 pub fn build(root: &Path, model: &BuildModel, id: &str, cache: &Path) -> IdeResult<WebBuild> {
     fs::create_dir_all(cache)?;
-    let clean = !built_with_current_options(model, id, cache);
+    let clean = !built_with_current_options(model, id, cache) && may_clean(root, model, id)?;
     let manifest = cache.join("artifact-path.txt");
     // A failed build must never silently reuse an older archive manifest.
     if manifest.exists() {
@@ -315,6 +331,31 @@ mod tests {
         assert!(cleans(&["-Pprod"]) && !current(&["-Pprod"]) && cleans(&["-Pprod"]));
         succeed();
         assert!(current(&["-Pprod"]) && !cleans(&["-Pprod"]));
+    }
+    #[test]
+    fn a_maven_war_is_not_built_clean_over_files_git_tracks() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("pom.xml"), "<project><groupId>test</groupId><artifactId>web</artifactId><version>1</version><packaging>war</packaging></project>").unwrap();
+        fs::create_dir(root.join("target")).unwrap();
+        fs::write(root.join("target/committed.txt"), "mine").unwrap();
+        let mut model = crate::load(root, &root.join("cache"), None);
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(root).status().unwrap().success());
+        };
+        git(&["init", "-q"]);
+        let mut cleans = |profile: &str| {
+            for p in &mut model.maven.as_mut().unwrap().projects {
+                p.options = vec![profile.to_owned()];
+            }
+            let plan = build(root, &model, "maven:pom.xml", &root.join("base")).unwrap();
+            fs::write(root.join("base/artifact-path.txt"), "web.war").unwrap();
+            assert!(built_with_current_options(&model, "maven:pom.xml", &root.join("base")), "it does not stay due");
+            plan.args.contains(&"clean".to_owned())
+        };
+        assert!(cleans("-Pdemo"), "nothing in it is tracked");
+        git(&["add", "-f", "target/committed.txt"]);
+        assert!(!cleans("-Pprod"));
     }
     #[test]
     fn maven_module_build_includes_reactor_dependencies() {

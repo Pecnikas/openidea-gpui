@@ -3501,7 +3501,7 @@ pub async fn vcs_apply_patch(
     host.require_trust(window)?;
     let project = host.project(window)?;
     blocking(move || {
-        project.with_repo_recorded(repo.as_deref(), None, |r| match paths {
+        project.with_repo_recorded(repo.as_deref(), patch_operation(overwrite), |r| match paths {
             _ if overwrite => r.apply_patch_overwriting(&patch, paths.as_deref()),
             Some(paths) => r.apply_selected_patch(&patch, &paths),
             None => r.apply_patch(&patch),
@@ -3525,9 +3525,15 @@ pub struct ProjectPatchOutcome {
     pub failures: Vec<ProjectPatchFailure>,
 }
 
+/// Files a patch overwrites are kept in Local History: nothing else has them.
+fn patch_operation(overwrite: bool) -> Option<&'static str> {
+    overwrite.then_some("Apply Patch")
+}
+
 fn apply_patch_groups<T>(
     project: &Project,
     groups: Vec<T>,
+    overwrite: bool,
     root: impl Fn(&T) -> &Path,
     apply: impl Fn(&T, &Repo) -> IdeResult<ApplyOutcome>,
 ) -> IdeResult<ProjectPatchOutcome> {
@@ -3537,7 +3543,7 @@ fn apply_patch_groups<T>(
         let mut failures = Vec::new();
         for group in groups {
             let root = root(&group);
-            match project.with_repo_at(Some(root), |repo| apply(&group, repo)) {
+            match project.with_repo_recorded(Some(root), patch_operation(overwrite), |repo| apply(&group, repo)) {
                 Ok(result) => {
                     if !result.conflicts.is_empty() {
                         conflicted_repositories.push(root.into());
@@ -3565,7 +3571,13 @@ pub async fn vcs_apply_project_patch(
     let project = host.project(window)?;
     blocking(move || {
         let plan = ProjectPatch::at_base(&project.repos(), &project.root, &base, &patch, paths.as_deref())?;
-        apply_patch_groups(&project, plan.groups, |group| &group.root, |group, repo| group.apply(repo, overwrite))
+        apply_patch_groups(
+            &project,
+            plan.groups,
+            overwrite,
+            |group| &group.root,
+            |group, repo| group.apply(repo, overwrite),
+        )
     })
     .await
 }
@@ -3587,7 +3599,13 @@ pub async fn vcs_apply_mapped_patch(
     blocking(move || {
         let plan = mapped_patch(&project, repo.as_deref(), base.as_deref(), &patch, paths.as_deref(), &mappings)?;
         plan.require_destinations()?;
-        apply_patch_groups(&project, plan.groups, |group| &group.group.root, |group, repo| group.apply(repo, overwrite))
+        apply_patch_groups(
+            &project,
+            plan.groups,
+            overwrite,
+            |group| &group.group.root,
+            |group, repo| group.apply(repo, overwrite),
+        )
     })
     .await
 }

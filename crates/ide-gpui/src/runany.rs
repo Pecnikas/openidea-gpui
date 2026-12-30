@@ -124,13 +124,13 @@ fn private_dir(dir: &Path) {
 }
 
 #[cfg(unix)]
-fn owner_only(file: &Path) {
+pub(crate) fn owner_only(file: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).ok();
 }
 
 #[cfg(not(unix))]
-fn owner_only(_: &Path) {}
+pub(crate) fn owner_only(_: &Path) {}
 
 /// The rows of the popup: recent command lines, then the run configurations (the chooser filters them).
 pub fn rows(history: &[String], configs: &[RunConfig]) -> (Vec<Item>, Vec<Target>) {
