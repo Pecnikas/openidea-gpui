@@ -329,6 +329,15 @@ fn files_of_an_sdk_folder_are_not_renamed_cut_or_deleted(cx: &mut TestAppContext
     assert!(tree.read_with(&rig.cx, |t, _| t.inline_input().is_none()), "no new file in the library");
     assert!(said(&rig, "read-only"));
 
+    let offers_new = |rig: &mut Rig, path: &Path| {
+        let path = path.to_path_buf();
+        rig.cx.update(|_, cx| {
+            tree.update(cx, |t, cx| t.select(path, cx));
+            tree.read(cx).offers_new(cx)
+        })
+    };
+    assert!(offers_new(&mut rig, &own) && !offers_new(&mut rig, &inside));
+
     // Cut takes nothing of a library, Copy does; and nothing is pasted into one.
     run(&mut rig, &inside, cmd::CUT);
     run(&mut rig, &into, cmd::PASTE);

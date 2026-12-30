@@ -3339,6 +3339,11 @@ impl Tree {
         .detach();
     }
 
+    /// Whether the menu of the selected item offers New.
+    pub fn offers_new(&self, cx: &App) -> bool {
+        matches!(self.item_rows(cx).first(), Some(MenuRow::Sub { label, .. }) if label == "New")
+    }
+
     fn item_rows(&self, cx: &App) -> Vec<MenuRow> {
         use cmd::*;
         let sel = self.selection();
@@ -3372,7 +3377,7 @@ impl Tree {
         });
         let keys = |mac: &'static str, other: &'static str| if cfg!(target_os = "macos") { mac } else { other };
         let mut rows = vec![
-            MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() }.when(target_writable),
+            MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() },
             MenuRow::item(SEND_TO_AGENT, "Send to Agent").when(inside && !sel.is_empty()),
             MenuRow::Sep,
             MenuRow::item(CUT, "Cut").hint(keys("\u{2318}X", "Ctrl+X")).when(writable),
@@ -3499,6 +3504,10 @@ impl Tree {
             }
             .when(single),
         ];
+        if !target_writable {
+            // New: nothing is created in a library.
+            rows.remove(0);
+        }
         if let Some(mark) = self.mark_menu(&sel) {
             rows.extend([MenuRow::Sep, mark]);
         }
