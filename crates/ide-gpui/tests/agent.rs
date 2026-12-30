@@ -1524,6 +1524,28 @@ fn a_tasks_changes_are_listed_diffed_rolled_back_and_accepted(cx: &mut TestAppCo
     assert_eq!(a.task().unwrap().id, worktree);
 }
 
+/// Another project in the window starts without the servers, skills and choices of the one before.
+#[gpui_kit::test]
+fn the_next_project_does_not_get_the_last_ones_servers_and_choices(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.update(|p, _, cx| p.toggle_picker(ide_gpui::agent::Picker::Mcp, cx));
+    a.wait("the servers", |p| p.mcp_catalog.is_some());
+    a.update(|p, _, cx| p.toggle_picker(ide_gpui::agent::Picker::Skills, cx));
+    a.wait("the skills", |p| p.skills.is_some());
+    a.update(|p, window, cx| {
+        p.set_session_mcp([("fs".to_owned(), false)].into(), cx);
+        // A read of the old project is still on its way.
+        p.toggle_picker(ide_gpui::agent::Picker::Memory, cx);
+        p.toggle_picker(ide_gpui::agent::Picker::Memory, cx);
+        p.attach(window, cx);
+    });
+    let probe = a.panel.clone();
+    until(a.cx(), "the agents", |cx| probe.read_with(cx, |p, _| !p.providers.is_empty()));
+    a.cx().run_until_parked();
+    assert!(a.read(|p, _| p.mcp_overrides().is_empty()));
+    assert!(a.read(|p, _| p.mcp_catalog.is_none() && p.skills.is_none() && p.memory.is_none()));
+}
+
 fn last_permission(a: &AgentRig) -> Option<String> {
     a.entries().iter().rev().find_map(|e| match e {
         AgentEntry::Permission { chosen, .. } => Some(chosen.clone().unwrap_or_default()),

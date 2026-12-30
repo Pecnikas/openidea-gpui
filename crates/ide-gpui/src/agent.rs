@@ -800,9 +800,29 @@ impl AgentPanel {
     /// The project became trusted: the provider query and the reconcile it failed before are asked again.
     pub fn project_trusted(&mut self, cx: &mut Context<Self>) {
         self.load_providers(cx);
+        self.forget_lists(cx);
         if self.pinned.is_none() {
             self.reconcile(cx);
             cx.emit(AgentPanelEvent::Connected);
+        }
+    }
+
+    /// Drops the servers, skills and memory read so far, and the answers still on their way; an open page reads its own
+    /// again. They are the project's, and trusting it adds to them.
+    fn forget_lists(&mut self, cx: &mut Context<Self>) {
+        for list in [Listed::Mcp, Listed::Memory, Listed::Skills] {
+            self.reads.next(list);
+        }
+        (self.mcp_catalog, self.mcp_read) = (None, 0);
+        (self.skills, self.memory) = (None, None);
+        if self.mcp.is_some() || self.picker == Some(Picker::Mcp) {
+            self.load_mcp(cx);
+        }
+        if self.skills_page.is_some() || self.picker == Some(Picker::Skills) {
+            self.load_skills(cx);
+        }
+        if self.memory_page.is_some() || self.picker == Some(Picker::Memory) {
+            self.load_memory_page(cx);
         }
     }
 
@@ -834,6 +854,8 @@ impl AgentPanel {
         self.branches = None;
         self.base = None;
         self.new_config.clear();
+        self.new_task_created();
+        self.forget_lists(cx);
         self.restored = false;
         self.find = None;
         self.changes = None;
@@ -1637,30 +1659,8 @@ impl AgentPanel {
             Picker::Config(_) | Picker::Branch => {}
             Picker::Mcp => self.load_mcp(cx),
             Picker::Schedule => {}
-            Picker::Skills => {
-                let call =
-                    self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
-                self.after(
-                    call,
-                    |this, skills, cx| {
-                        this.skills = Some(skills);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }
-            Picker::Memory => {
-                let call =
-                    self.backend.call(cx, |host, w| async move { ops::agent::agent_memory_list(&host, &w).await });
-                self.after(
-                    call,
-                    |this, memory, cx| {
-                        this.memory = Some(memory);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }
+            Picker::Skills => self.load_skills(cx),
+            Picker::Memory => self.load_memory_page(cx),
         }
         cx.notify();
     }
