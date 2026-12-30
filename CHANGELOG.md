@@ -51,6 +51,10 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
 - The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
+- Parameter Info switches between the overloads of a call with Ctrl+Up and Ctrl+Down (Option+Up and Option+Down on macOS). Page Up and Page Down can get other keys, and select with Shift.
+- EJS templates. Surround With for JSON values and properties. End tags for Jinja2 block tags, and pairs for braces in format strings and for LaTeX math.
+- Completion opens on the characters a language server asks for, and on `->` in C, C++, Objective-C and PHP. A postfix keyword typed in full, such as `.if`, comes first.
+- Method bodies can be folded when a file opens, and folding of imports can be turned off. Code Vision shows the usages of Java and Kotlin fields and constants. File templates know the month, day and time.
 
 ### Search and project
 
@@ -141,9 +145,11 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Subversion schedules a deleted file for removal only as Version Control › Confirmation › When files are deleted says. By default nothing is scheduled, and the file shows as missing until a commit removes it.
 - HTTP client: a response that sends no data for 60 seconds times out, and reading stops at 256 MB.
 - A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
+- Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
 
 ### Fixed
 
+- Saving a `.properties` file no longer loses escaped spaces, `=`, `:`, `#`, `!` and backslashes. This changed values when the native-to-ascii option was on.
 - Strip trailing spaces on save and Ensure every saved file ends with a line break (Settings › System Settings › Files) did nothing. They now work, on by default: only lines you changed lose their trailing spaces, and `.editorconfig` wins.
 - The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
@@ -194,6 +200,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Renaming one side of an object shorthand leaves the other. An Angular rename reaches the usages in templates.
 - A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
 - YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
+- A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
+- Code Vision rows no longer jump while scrolling. Escape closes Quick Documentation in Vim mode. Turning on one inspection code of a language server no longer turns on the others.
 
 ## [0.3.0] - 2026-12-23
 
