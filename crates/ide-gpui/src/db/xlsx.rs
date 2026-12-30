@@ -118,7 +118,7 @@ fn escape(text: &str) -> String {
             '"' => out.push_str("&quot;"),
             // Text that already looks like such an escape would otherwise be read as one.
             '_' => {
-                let rest = text[i + 1..].as_bytes();
+                let rest = &text.as_bytes()[i + 1..];
                 let escaped = rest.len() >= 6
                     && matches!(rest[0], b'x' | b'X')
                     && rest[1..5].iter().all(u8::is_ascii_hexdigit)

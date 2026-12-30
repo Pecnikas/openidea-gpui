@@ -283,7 +283,7 @@ async fn code_semantics_queries_time_out_within_the_plugin_limit() {
 #[tokio::test(flavor = "multi_thread")]
 async fn code_semantics_reaches_the_library_classes_of_java_analyzer() {
     let tmp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(tmp.path()).unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
     let (root, cache) = (base.join("project"), base.join("cache"));
     std::fs::create_dir(&root).unwrap();
     std::fs::create_dir(&cache).unwrap();

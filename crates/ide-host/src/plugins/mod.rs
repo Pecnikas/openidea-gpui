@@ -5670,7 +5670,7 @@ mod tests {
     #[test]
     fn semantic_editor_context_does_not_restart_filesystem_debounce() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = ide_core::canonicalize(tmp.path()).unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
         let host = input_host(&root);
         let delay = Duration::from_secs(1);
         let path = ide_core::ipc_path::to_ipc(&root.join("sample.rs"));

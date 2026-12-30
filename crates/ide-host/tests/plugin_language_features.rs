@@ -7,6 +7,14 @@ use ide_host::{Host, HostConfig, ops};
 use ide_plugin::{Invocation, Limits, ProviderDocument};
 use std::{path::Path, sync::Arc, time::Duration};
 const ID: &str = "test.language-features";
+/// The editor providers are one per process: tests that set them take turns.
+struct EditorProvidersGuard(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+fn editor_providers_guard() -> EditorProvidersGuard {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    EditorProvidersGuard(LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner))
+}
+
 fn fixture() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/language-features")
 }
@@ -109,9 +117,9 @@ languages = ['log']
 
 #[tokio::test(flavor = "multi_thread")]
 async fn language_visuals_keep_injections_from_a_matching_provider() {
-    let _providers = crate::common::editor_providers_guard();
+    let _providers = editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
-    let root = ide_core::canonicalize(tmp.path()).unwrap().join("project");
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();
     let host =
         Arc::new(Host::new(HostConfig { local_data_dir: tmp.path().join("local"), ..common::host_config(tmp.path()) }));
@@ -150,9 +158,9 @@ languages = ['log']
 
 #[tokio::test(flavor = "multi_thread")]
 async fn language_visuals_skip_undeclared_languages_and_clear_injections() {
-    let _providers = crate::common::editor_providers_guard();
+    let _providers = editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
-    let root = ide_core::canonicalize(tmp.path()).unwrap().join("project");
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();
     let host =
         Arc::new(Host::new(HostConfig { local_data_dir: tmp.path().join("local"), ..common::host_config(tmp.path()) }));
@@ -221,9 +229,9 @@ languages = ['x-other']
 
 #[tokio::test(flavor = "multi_thread")]
 async fn language_visuals_serve_declared_language_providers() {
-    let _providers = crate::common::editor_providers_guard();
+    let _providers = editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
-    let root = ide_core::canonicalize(tmp.path()).unwrap().join("project");
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();
     let host =
         Arc::new(Host::new(HostConfig { local_data_dir: tmp.path().join("local"), ..common::host_config(tmp.path()) }));
@@ -300,6 +308,7 @@ fn every_new_kind_requires_api4_at_install() {
 }
 #[tokio::test(flavor = "multi_thread")]
 async fn editor_ops_merge_the_fixture_format_selection_and_execute_owned_commands() {
+    let _providers = editor_providers_guard();
     let tmp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
     std::fs::create_dir(&root).unwrap();
