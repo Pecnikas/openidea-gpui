@@ -39,6 +39,8 @@ pub(in crate::settings) fn unset(key: &str) -> serde_json::Value {
     SQL_UNSET.iter().find(|(name, _)| *name == field).map_or(serde_json::Value::Null, |(_, v)| (*v).into())
 }
 
+const JAVA_WRAP: &str = "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value, which java-analyzer ignores; a width in .editorconfig comes first there.";
+
 /// The sections Code Style › SQL has besides Tabs and Indents.
 fn sql(page: PageSpec) -> PageSpec {
     let key = |field: &str| format!("{SQL}{field}");
@@ -141,6 +143,9 @@ pub(super) fn pages() -> Vec<PageSpec> {
             Opt::int(key("hardWrapAt"), "Hard wrap at", 0, 1000),
         ];
         if *id == "java" {
+            indents[2] = Opt::int(key("hardWrapAt"), "Hard wrap at", 0, 1000).hint(JAVA_WRAP);
+        }
+        if *id == "java" {
             indents.push(Opt::select(
                 key("formatter"),
                 "Formatter",
@@ -154,7 +159,10 @@ pub(super) fn pages() -> Vec<PageSpec> {
             .project_scope()
             .section(Section::new(
                 "Tabs and Indents",
-                indents.into_iter().map(|o| o.hint("0 uses the General value.")).collect(),
+                indents
+                    .into_iter()
+                    .map(|o| if o.hint_text().is_some() { o } else { o.hint("0 uses the General value.") })
+                    .collect(),
             ));
         pages.push(if *id == "sql" { sql(page) } else { page });
     }

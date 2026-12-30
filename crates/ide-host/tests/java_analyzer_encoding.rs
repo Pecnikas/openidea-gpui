@@ -5,6 +5,8 @@ mod builds_while_open;
 mod common;
 #[path = "java_analyzer/copies.rs"]
 mod copies;
+#[path = "java_analyzer/hard_wrap.rs"]
+mod hard_wrap;
 
 use ide_core::{IdeEvent, RequestId, event::ServerStatus};
 use ide_host::{Host, HostConfig, ops};
@@ -33,6 +35,8 @@ pub(crate) struct Analyzer {
     pub(crate) renames: Mutex<usize>,
     /// The text of the open documents, by URI.
     pub(crate) texts: Mutex<BTreeMap<String, String>>,
+    /// The settings of each `workspace/didChangeConfiguration`.
+    pub(crate) configurations: Mutex<Vec<Value>>,
     /// The bodies of the notifications shown to the user.
     pub(crate) notices: Mutex<Vec<String>>,
 }
@@ -73,6 +77,7 @@ impl Handler for Analyzer {
         match method {
             "textDocument/didOpen" => assert_eq!(texts.insert(uri(), text(&p["textDocument"])), None, "opened twice"),
             "textDocument/didChange" => drop(texts.insert(uri(), text(&p["contentChanges"][0]))),
+            "workspace/didChangeConfiguration" => self.configurations.lock().push(p["settings"].clone()),
             "textDocument/didClose" => assert!(texts.remove(&uri()).is_some(), "closed twice"),
             _ => {}
         }
@@ -122,7 +127,7 @@ pub(crate) async fn eventually(what: &str, mut f: impl FnMut() -> bool) {
     panic!("timed out waiting for {what}");
 }
 
-fn java_project(dir: &Path) -> PathBuf {
+pub(crate) fn java_project(dir: &Path) -> PathBuf {
     std::fs::create_dir_all(dir).unwrap();
     std::fs::write(dir.join("pom.xml"), "<project/>").unwrap();
     let file = dir.join("Main.java");
@@ -177,7 +182,7 @@ pub(crate) async fn open_file(host: &Host, file: &Path) {
     project.lsp.did_open(doc, file, &ide_core::LanguageId::new("java"), 0, &text);
 }
 
-fn set(host: &Host, key: &str, value: &str) {
+pub(crate) fn set(host: &Host, key: &str, value: &str) {
     ops::project::set_settings(host, "main", SettingsScope::Project, key, value).unwrap();
 }
 
