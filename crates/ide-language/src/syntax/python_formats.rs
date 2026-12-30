@@ -317,15 +317,15 @@ fn percent(node: Node, text: &str) -> Vec<(&'static str, String)> {
         let (parts, arguments) = (percent_parts(&own)?, percent_arguments(right, text)?);
         let fields: Vec<&Field> =
             parts.iter().filter_map(|p| if let Part::Field(f) = p { Some(f) } else { None }).collect();
-        let is_named = |f: &&Field| matches!(f.key, Key::Named(_));
-        let named = fields.iter().all(|f| is_named(&f));
-        let known = |f: &&Field| arguments.named.iter().any(|(name, _)| f.key == Key::Named(name.clone()));
+        let is_named = |f: &Field| matches!(f.key, Key::Named(_));
+        let named = fields.iter().all(|f| is_named(f));
+        let known = |f: &Field| arguments.named.iter().any(|(name, _)| f.key == Key::Named(name.clone()));
         let match_up = if named {
-            arguments.positional.is_empty() && fields.iter().all(|f| known(&f))
+            arguments.positional.is_empty() && fields.iter().all(|f| known(f))
         } else {
             arguments.named.is_empty()
                 && fields.len() == arguments.positional.len()
-                && !fields.iter().any(|f| is_named(&f))
+                && !fields.iter().any(|f| is_named(f))
         };
         if !match_up {
             return None;

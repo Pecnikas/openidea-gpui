@@ -54,7 +54,8 @@ fn converted(literal: &Literal, text: &str) -> Option<(&'static str, String)> {
         return Some(("Convert to regular string literal", format!("{prefix}{quotes}{body}{quotes}")));
     }
     let backslashes = body.len() - body.trim_end_matches('\\').len();
-    (backslashes % 2 == 0).then(|| ("Convert to raw string literal", format!("r{prefix}{quotes}{body}{quotes}")))
+    (backslashes.is_multiple_of(2))
+        .then(|| ("Convert to raw string literal", format!("r{prefix}{quotes}{body}{quotes}")))
 }
 
 pub(super) fn convert(sides: &[Node], text: &str, at: usize) -> Option<PythonIntention> {

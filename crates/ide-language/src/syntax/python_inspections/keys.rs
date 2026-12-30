@@ -241,11 +241,18 @@ fn removal(source: &Source, dictionary: Node, pair: Node) -> Option<Vec<Edit>> {
         if own_line && rest.trim().is_empty() {
             vec![whole_line]
         } else {
-            vec![from..comma.end + rest.len() - rest.trim_start_matches([' ', '\t']).len()]
+            let blank = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            let entry = from..comma.end + blank;
+            vec![entry]
         }
     } else {
         let comma = comma(at.checked_sub(1).and_then(|before| all.get(before)))?;
-        if own_line && text[to..line.end].trim().is_empty() { vec![comma, whole_line] } else { vec![comma.start..to] }
+        if own_line && text[to..line.end].trim().is_empty() {
+            vec![comma, whole_line]
+        } else {
+            let entry = comma.start..to;
+            vec![entry]
+        }
     };
     if edits.iter().any(commented) {
         return None;
