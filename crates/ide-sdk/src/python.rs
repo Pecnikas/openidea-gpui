@@ -9,7 +9,8 @@ use specta::Type;
 use std::collections::HashMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
@@ -544,6 +545,10 @@ pub(crate) enum Installer {
     Uv(PathBuf),
 }
 
+fn dir_modified(dir: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir).ok().and_then(|m| m.modified().ok())
+}
+
 /// Bounded cache of the interpreters that have pip, keyed by path.
 const PIP_CACHE_LIMIT: usize = 16;
 
@@ -942,7 +947,7 @@ pub(crate) fn resolve_requirement(requirement: &str, base: Option<&Path>) -> Ide
 }
 
 /// Environments with a pip run in progress, by [`environment_key`].
-static BUSY: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
+static BUSY: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 
 /// Holds an environment for one pip run; two runs at once can leave it half installed.
 pub(crate) struct Busy(PathBuf);

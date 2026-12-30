@@ -219,7 +219,19 @@ pub async fn sdk_python_user_path_problems(
 }
 
 /// The interpreter of the workspace member `near` belongs to, else the project's.
+///
+/// Always reads the workspace file and settings, so runs, debug sessions, the Packages view and
+/// package installs see an interpreter change at once. Editor requests that repeat per keystroke
+/// use the short-lived Python environment cache in `python.rs`.
 pub(crate) fn effective_python(
+    config_dir: &std::path::Path,
+    project: &crate::Project,
+    near: Option<&std::path::Path>,
+) -> Option<PathBuf> {
+    effective_python_uncached(config_dir, project, near)
+}
+
+fn effective_python_uncached(
     config_dir: &std::path::Path,
     project: &crate::Project,
     near: Option<&std::path::Path>,
