@@ -7,7 +7,7 @@ use crate::locale;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Copy, Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -610,6 +610,16 @@ impl Render for Console {
                     .h(px(160.))
                     .flex_none()
                     .p_2()
+                    .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                        if this.paste_in_string(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Copy, _, cx| {
+                        if this.copy_from_string(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .drag_over::<ColumnDrag>(|d, _, _, _| d.opacity(0.8))
                     .on_drop(cx.listener(|this, columns: &ColumnDrag, window, cx| {
                         this.drop_columns(columns, window.mouse_position(), window, cx)

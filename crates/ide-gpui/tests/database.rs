@@ -835,6 +835,29 @@ fn the_console_expands_a_star_and_names_the_values_of_an_insert(cx: &mut TestApp
     assert_eq!(hints(&rig), ["id: ", "v: ", "t: "]);
 }
 
+/// What is pasted into a string of the console has its quotes doubled, and a copy from it is the value again.
+#[gpui_kit::test]
+fn a_paste_into_a_string_of_the_console_is_escaped(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &["select 1"]);
+    let select = |rig: &mut common::Rig, range: std::ops::Range<usize>| {
+        rig.cx.update(|_, cx| console.update(cx, |c, cx| c.editor().clone().update(cx, |e, cx| e.set_selected_range(range, cx))));
+    };
+    rig.cx.update(|window, cx| {
+        console.update(cx, |c, cx| {
+            c.set_text("select ''", window, cx);
+            c.focus_editor(window, cx);
+        })
+    });
+    select(&mut rig, 8..8);
+    rig.cx.run_until_parked();
+    rig.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("it's".into()));
+    rig.cx.dispatch_action(gpui_kit::component::input::Paste);
+    assert_eq!(text_of(&rig, &console), "select 'it''s'");
+    select(&mut rig, 8..13);
+    rig.cx.dispatch_action(gpui_kit::component::input::Copy);
+    assert_eq!(clipboard(&mut rig), "it's");
+}
+
 #[gpui_kit::test]
 fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppContext) {
     let (mut rig, panel, _) = prepared(

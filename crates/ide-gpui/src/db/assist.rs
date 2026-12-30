@@ -113,6 +113,34 @@ impl Console {
         .detach();
     }
 
+    /// What is selected in the editor, as the string helpers want it.
+    fn string_selections(&self, cx: &App) -> (SharedString, Vec<crate::actions::Sel>) {
+        let editor = self.editor.read(cx);
+        let sels = editor.selections().into_iter().map(|(r, _)| crate::actions::Sel { anchor: r.start, head: r.end });
+        (editor.value(), sels.collect())
+    }
+
+    /// Paste inside a `'…'`: its quotes are doubled, and backslashes where the dialect reads them. Whether it did so.
+    pub(super) fn paste_in_string(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(pasted) = cx.read_from_clipboard().and_then(|item| item.text()) else { return false };
+        let (text, sels) = self.string_selections(cx);
+        let Some(out) = crate::strclip::sql_paste(&text, &sels, &pasted, self.source.driver) else { return false };
+        self.editor.update(cx, |e, cx| {
+            e.replace_text_in_ranges(&out.edits, window, cx);
+            if let Some(caret) = out.sels.last() {
+                e.set_selected_range(caret.range(), cx);
+            }
+        });
+        true
+    }
+
+    /// Copy inside a `'…'`: the text it stands for. Whether there was one to read.
+    pub(super) fn copy_from_string(&mut self, cx: &mut Context<Self>) -> bool {
+        let (text, sels) = self.string_selections(cx);
+        let copied = crate::strclip::sql_copied(&text, &sels, self.source.driver);
+        copied.map(|text| cx.write_to_clipboard(ClipboardItem::new_string(text))).is_some()
+    }
+
     /// Reformat Code: lays out the statements of the selection, or all of them, as Code Style › SQL says.
     pub fn reformat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let editor = self.editor.read(cx);

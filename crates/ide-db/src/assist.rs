@@ -137,6 +137,70 @@ fn dollar_end(text: &str, from: usize) -> Option<usize> {
     Some(rest[tag_len..].find(tag).map_or(text.len(), |i| from + tag_len + i + tag_len))
 }
 
+/// Whether `\` starts an escape in a `'…'` of the dialect.
+fn backslash_escapes(driver: DbDriver) -> bool {
+    matches!(driver, DbDriver::Mysql | DbDriver::Clickhouse | DbDriver::Snowflake)
+}
+
+/// Whether `range` lies within one `'…'` and cuts no escape of it in two; `E'…'` and the like have rules of their own.
+pub fn in_string(text: &str, range: std::ops::Range<usize>, driver: DbDriver) -> bool {
+    let tokens = lex(text, driver);
+    let Some(i) = tokens.iter().position(|t| t.from < range.start && range.end < t.to) else { return false };
+    let token = tokens[i];
+    if token.kind != Kind::Text || !token.text.starts_with('\'') || !token.text.ends_with('\'') {
+        return false;
+    }
+    let marked = i > 0 && {
+        let before = tokens[i - 1];
+        before.to == token.from && before.kind == Kind::Word && !before.text.eq_ignore_ascii_case("n")
+    };
+    let mut inner = token.text[1..token.text.len() - 1].char_indices();
+    while let Some((at, c)) = inner.next() {
+        if c == '\'' || c == '\\' && backslash_escapes(driver) {
+            inner.next();
+            let cut = token.from + 1 + at + 1;
+            if range.start == cut || range.end == cut {
+                return false;
+            }
+        }
+    }
+    !marked
+}
+
+/// `text` as it is written in a `'…'`.
+pub fn escape_string(text: &str, driver: DbDriver) -> String {
+    let text = text.replace('\'', "''");
+    if backslash_escapes(driver) { text.replace('\\', "\\\\") } else { text }
+}
+
+/// What a part of a `'…'` stands for.
+pub fn unescape_string(text: &str, driver: DbDriver) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                out.push('\'');
+                chars.next();
+            }
+            '\\' if backslash_escapes(driver) => match chars.next() {
+                Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
+                Some('t') => out.push('\t'),
+                Some('b') => out.push('\x08'),
+                Some('0') => out.push('\0'),
+                Some('Z') => out.push('\x1a'),
+                // Wildcards keep the backslash for LIKE.
+                Some(c @ ('%' | '_')) => out.extend(['\\', c]),
+                Some(c) => out.push(c),
+                None => out.push('\\'),
+            },
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
     let mysql = driver == DbDriver::Mysql;
     let mut out: Vec<Token> = Vec::new();
@@ -158,7 +222,7 @@ fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
         }
         let word = |c: char| c.is_alphanumeric() || c == '_' || c == '$' || c == '@' || c == '#';
         let (kind, to) = match c {
-            '\'' => (Kind::Text, quoted_end(text, at, '\'', mysql)),
+            '\'' => (Kind::Text, quoted_end(text, at, '\'', backslash_escapes(driver))),
             '"' if mysql => (Kind::Text, quoted_end(text, at, '"', true)),
             '"' => (Kind::Quoted, quoted_end(text, at, '"', false)),
             '`' => (Kind::Quoted, quoted_end(text, at, '`', false)),
@@ -693,6 +757,36 @@ mod tests {
             expand("select final.*| from products final").unwrap(),
             "select final.id, final.title from products final"
         );
+    }
+
+    #[test]
+    fn text_goes_into_a_string_escaped_and_comes_out_of_it() {
+        let (pg, mysql) = (DbDriver::Postgres, DbDriver::Mysql);
+        let inside = |marked: &str, driver| {
+            let from = marked.find('|').unwrap();
+            let to = marked[from + 1..].find('|').map_or(from, |i| from + i);
+            in_string(&marked.replace('|', ""), from..to, driver)
+        };
+        for (sql, driver, expected) in [
+            ("insert into t values (1, '|')", pg, true),
+            ("select 'it''s |', 'b'", pg, true),
+            ("select N'|old|'", pg, true),
+            ("select |", pg, false),
+            ("select \"|\"", pg, false),
+            ("select 'a'|'b'", pg, false),
+            ("select E'|'", pg, false),
+            ("-- it's |", pg, false),
+            ("select $$ 'a|' $$", pg, false),
+            ("select 'a\\|'", pg, true),
+            ("select 'a\\|n'", mysql, false),
+            ("select '|", pg, false),
+        ] {
+            assert_eq!(inside(sql, driver), expected, "{sql}");
+        }
+        assert_eq!(escape_string("a\\b 'c'", pg), "a\\b ''c''");
+        assert_eq!(escape_string("\\'", mysql), "\\\\''");
+        assert_eq!(unescape_string("it''s \\n", pg), "it's \\n");
+        assert_eq!(unescape_string("it''s \\n\\\\ 5\\%", mysql), "it's \n\\ 5\\%");
     }
 
     #[test]
