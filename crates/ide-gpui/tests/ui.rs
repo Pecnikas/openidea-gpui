@@ -292,6 +292,10 @@ fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppCon
     assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 11..11);
     rig.cx.simulate_input("!");
     assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!");
+    // Enter adds a line here and does not answer.
+    rig.cx.simulate_keystrokes("enter");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!\n");
+    assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()));
 }
 
 /// The default disks of macOS and Windows ignore case: README.md is Readme.md itself, not a file in the way.
