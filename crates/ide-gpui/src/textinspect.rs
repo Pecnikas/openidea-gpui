@@ -49,6 +49,11 @@ pub fn install(
     state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(fixes)));
 }
 
+fn style_of(unit: String, settings: &ide_core::settings::Settings) -> IntentionStyle {
+    let level = &settings.languages.php.language_level;
+    IntentionStyle { unit, php_level: Some(level.clone()).filter(|l| !l.is_empty()), ..Default::default() }
+}
+
 fn translated(text: &str, values: &[(&'static str, String)]) -> String {
     if values.is_empty() {
         return crate::langactions::title(text);
@@ -86,8 +91,8 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let of = stamp(&text);
             let (language, unit) = (LanguageId::new(&v.language), v.indent.unit());
             let task = v.backend.call(cx, move |host, w| async move {
-                let profile = profile_of(&host.project(&w)?.settings.effective());
-                let style = IntentionStyle { unit, ..Default::default() };
+                let settings = host.project(&w)?.settings.effective();
+                let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                 Ok(host.syntax().inspections(&language, &text, &style, |r| is_on(&profile, r.producer)))
             });
             (of, task)
@@ -194,8 +199,8 @@ impl CodeActionProvider for Fixes {
             let Some((backend, language, unit, mut found)) = asked else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let profile = profile_of(&host.project(&w)?.settings.effective());
-                    let style = IntentionStyle { unit, ..Default::default() };
+                    let settings = host.project(&w)?.settings.effective();
+                    let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                     let syntax = host.syntax();
                     found.retain(|f| is_on(&profile, f.producer));
                     // Those with an action at the caret have it while their inspection is off, too.
