@@ -486,21 +486,15 @@ where
         else {
             return;
         };
-        let mut synced = false;
-        for _ in 0..200 {
+        // However long the host takes: nothing asks again for a text that stays as it is.
+        loop {
             match this.read_with(cx, |v, _| v.sync_state(len)) {
-                Ok(Some(true)) => {
-                    synced = true;
-                    break;
-                }
+                Ok(Some(true)) => break,
                 Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
                 _ => return,
             }
         }
         let Ok((backend, doc)) = this.read_with(cx, |v, _| (v.backend.clone(), v.doc)) else { return };
-        if !synced {
-            return;
-        }
         let task = cx.update(|cx| {
             if trusted {
                 backend.call_trusted(cx, move |host, w| call(host, w, doc, input))

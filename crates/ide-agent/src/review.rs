@@ -1199,6 +1199,16 @@ impl State {
         }
     }
 
+    /// Records a turn found under way; `false` when its start has recorded it meanwhile. Making `turn` asks Git, and
+    /// the agent may be writing already: the record of the start, on review, has to stay.
+    fn join(&mut self, id: &str, turn: Turn) -> bool {
+        if self.turns.contains_key(id) {
+            return false;
+        }
+        self.turns.insert(id.to_owned(), turn);
+        true
+    }
+
     /// Whether no other turn is on review. Beside one, what changed is its agent's: a second
     /// look at the checkout would take for seen what that agent wrote since the first.
     fn alone(&self, id: &str) -> bool {
@@ -1690,8 +1700,7 @@ impl Shared {
                 state.started
             };
             let turn = Turn::new(Arc::downgrade(&task), &cwd, checkpoint, dir, false, order);
-            self.review.state.lock().turns.insert(task.id.clone(), turn);
-            joined = true;
+            joined |= self.review.state.lock().join(&task.id, turn);
         }
         joined
     }
@@ -2515,6 +2524,22 @@ mod rules {
         let crlf = "first\r\nold\r\nlast\r\n";
         assert_eq!(hunk_count(Some(crlf), BASE), 0);
         assert_eq!(hunk_count(Some(crlf), EDITED), 1);
+    }
+}
+
+#[cfg(test)]
+mod joined {
+    use super::*;
+
+    #[test]
+    fn a_turn_recorded_at_its_start_is_not_replaced_by_a_late_record() {
+        let dir = tempfile::tempdir().unwrap();
+        let turn = |on, order| Turn::new(Weak::new(), dir.path(), Arc::default(), dir.path().into(), on, order);
+        let mut state = State::default();
+        state.turns.insert("task".into(), turn(true, 2));
+        assert!(!state.join("task", turn(false, 1)));
+        assert!(state.turns["task"].enabled, "what its agent writes would go unmarked");
+        assert!(state.join("other", turn(false, 3)));
     }
 }
 
