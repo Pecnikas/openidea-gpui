@@ -215,7 +215,8 @@ impl AgentPanel {
         self.ask_roll_back(state.task.clone(), state.view, paths, window, cx);
     }
 
-    /// Asks, then puts the files `paths` of `task` back as `view` compares them.
+    /// Asks, then puts the files `paths` of `task` back as `view` compares them. The question names the other tasks
+    /// whose edits to them are lost too.
     pub(super) fn ask_roll_back(
         &mut self,
         task: String,
@@ -224,10 +225,38 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let count = paths.len();
-        if count == 0 {
+        if paths.is_empty() {
             return;
         }
+        let (id, files) = (task.clone(), paths.clone());
+        let call = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { ops::agent::agent_also_changed(&host, &w, id, files).await });
+        self.after_or(
+            call,
+            move |this, others: Vec<String>, window, cx| {
+                if this.selected.as_ref() == Some(&task) {
+                    this.confirm_roll_back(task, view, paths, &others, window, cx);
+                }
+            },
+            |_, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    fn confirm_roll_back(
+        &mut self,
+        task: String,
+        view: AgentChangesView,
+        paths: Vec<String>,
+        others: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let count = paths.len();
+        let names: Vec<_> = others.iter().filter_map(|id| self.task(id)).map(super::organize::display_title).collect();
+        let lost = overlap_text(&names, count);
         let paths = Some(paths);
         let since = match view {
             AgentChangesView::LastTurn => "before the last turn",
@@ -264,9 +293,13 @@ impl AgentPanel {
                     "{files} back to how they were {since}."
                 },
                 &[("files", &files), ("since", &crate::locale::text(since))],
-            ),
+            ) + &lost.as_ref().map(|text| format!("\n\n{text}")).unwrap_or_default(),
             input: None,
-            choices: vec![Choice::new("Roll Back", run).danger().primary(), Choice::cancel()],
+            // Another task's work is not lost by the button that stands out.
+            choices: vec![
+                Choice::new("Roll Back", run).danger().primary_if(lost.is_none()),
+                Choice::cancel().primary_if(lost.is_some()),
+            ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -524,6 +557,19 @@ impl AgentPanel {
     pub(super) fn worktree_task(&self) -> bool {
         self.selected.as_deref().and_then(|id| self.task(id)).is_some_and(|t| t.isolation == Isolation::Worktree)
     }
+}
+
+/// What a rollback of `files` files loses of the other tasks `names`, which changed them too.
+pub fn overlap_text(names: &[&str], files: usize) -> Option<String> {
+    let source = match (names.len(), files) {
+        (0, _) => return None,
+        (1, 1) => "{names} also changed this file. Rolling back loses that task's edits too.",
+        (1, _) => "{names} also changed one or more of these files. Rolling back loses that task's edits too.",
+        (_, 1) => "{names} also changed this file. Rolling back loses those tasks' edits too.",
+        _ => "{names} also changed one or more of these files. Rolling back loses those tasks' edits too.",
+    };
+    let names: Vec<_> = names.iter().map(|name| format!("\u{201c}{name}\u{201d}")).collect();
+    Some(crate::locale::message(source, "names", &names.join(", ")))
 }
 
 /// The files a Roll Back acts on: the selected ones, else every listed one.

@@ -4715,6 +4715,32 @@ impl AgentManager {
         .await;
     }
 
+    /// The other tasks of the same checkout that changed one of the files `rel_paths` too: rolling those back for task
+    /// `id` loses their edits. One whose changes can't be read counts.
+    pub async fn also_changed(&self, id: &str, rel_paths: &[String]) -> IdeResult<Vec<String>> {
+        let root = |task: &Task| {
+            let cwd = task.state.lock().task.cwd.0.clone();
+            dunce::canonicalize(&cwd).unwrap_or(cwd)
+        };
+        let own = root(&*self.task(id)?);
+        let mut others: Vec<Arc<Task>> = self.tasks.read().values().filter(|t| t.id != id).cloned().collect();
+        others.retain(|t| {
+            let touched = t.state.lock().touched.clone();
+            touched.is_none_or(|touched| rel_paths.iter().any(|rel| touched.contains(rel))) && root(t) == own
+        });
+        let mut out = Vec::new();
+        for other in others {
+            let changed = self.changes(&other.id).await;
+            let hit = |c: &AgentChange| {
+                rel_paths.contains(&c.rel_path) || c.old_path.as_ref().is_some_and(|p| rel_paths.contains(p))
+            };
+            if changed.map_or(true, |changes| changes.iter().any(hit)) {
+                out.push(other.id.clone());
+            }
+        }
+        Ok(out)
+    }
+
     fn notify_kept_saves(&self, id: &str, kept: Vec<String>) {
         if !kept.is_empty() {
             self.shared.emit(AgentEvent::SavesKept { task: id.to_owned(), files: kept });

@@ -1546,6 +1546,30 @@ fn the_next_project_does_not_get_the_last_ones_servers_and_choices(cx: &mut Test
     assert!(a.read(|p, _| p.mcp_catalog.is_none() && p.skills.is_none() && p.memory.is_none()));
 }
 
+/// Rolling back a file another task changed too says whose edits are lost.
+#[gpui_kit::test]
+fn rolling_back_a_file_names_the_other_task_that_changed_it(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("a.txt", b"old\n"), ("b.txt", b"old\n")], true);
+    a.new_task("edit a.txt first");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    a.new_task("edit b.txt alone");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    a.new_task("edit a.txt second");
+    click(a.cx(), "agent-changes-toggle");
+    a.wait("the changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading && !c.files.is_empty()));
+    click(a.cx(), "agent-changes-rollback");
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let probe = overlay.clone();
+    until(a.cx(), "the question", |cx| probe.read_with(cx, |o, _| o.is_open()));
+    let body = overlay.read_with(&a.rig.cx, |o, _| o.body().unwrap().to_owned());
+    assert!(body.contains("\u{201c}edit a.txt first\u{201d} also changed this file"), "{body}");
+    assert!(!body.contains("alone"), "{body}");
+    a.answer(None, "Cancel");
+    assert_eq!(std::fs::read_to_string(a.rig.project().join("a.txt")).unwrap(), "second\n");
+}
+
 fn last_permission(a: &AgentRig) -> Option<String> {
     a.entries().iter().rev().find_map(|e| match e {
         AgentEntry::Permission { chosen, .. } => Some(chosen.clone().unwrap_or_default()),
