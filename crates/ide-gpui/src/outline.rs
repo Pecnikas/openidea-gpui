@@ -23,6 +23,7 @@ pub struct Node {
 #[derive(Default)]
 pub struct Outline {
     nodes: Vec<Node>,
+    id: u64,
 }
 
 /// What the web version pins: scopes, not the fields and variables inside them.
@@ -95,7 +96,13 @@ impl Outline {
         }
         let mut nodes = Vec::new();
         walk(items, None, &mut nodes);
-        Self { nodes }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { nodes, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    /// Tells this outline from every other one; an edit that only moves its rows keeps it.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn len(&self) -> usize {

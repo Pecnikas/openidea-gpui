@@ -11,8 +11,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{DocId, OutlineItem, Pos, SymbolKind, Visibility};
 use ide_lsp::types::HierarchyDirection;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 const MAX_ROWS: usize = 3000;
 
@@ -104,6 +106,19 @@ enum Shown {
     Owner(usize, usize),
 }
 
+/// What the rows are made of; they are made again when one of these changes, not when the caret moves.
+#[derive(Clone, PartialEq)]
+struct RowsKey {
+    outline: u64,
+    query: String,
+    options: Options,
+    collapsed: HashSet<NodePath>,
+    inherited: u64,
+}
+
+/// The rows and the collapsed nodes.
+type Rows = Rc<(Vec<Shown>, HashSet<usize>)>;
+
 pub struct StructurePanel {
     editors: Entity<EditorArea>,
     filter: Entity<InputState>,
@@ -113,15 +128,18 @@ pub struct StructurePanel {
     path: Option<PathBuf>,
     followed: Option<usize>,
     inherited: HashMap<usize, Vec<Inherited>>,
+    /// Counts the changes of `inherited`.
+    inherited_rev: u64,
+    made: RefCell<Option<(RowsKey, Rows)>>,
     loaded: Option<(PathBuf, usize)>,
     scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
-/// Fuzzy name match: the query's letters appear in order, case ignored.
-fn matches(name: &str, query: &str) -> bool {
+/// Fuzzy name match: the letters of the query, in lower case, appear in order, case ignored.
+fn matches(name: &str, query: &[char]) -> bool {
     let mut letters = name.chars().flat_map(char::to_lowercase);
-    query.chars().flat_map(char::to_lowercase).all(|q| letters.any(|c| c == q))
+    query.iter().all(|q| letters.any(|c| c == *q))
 }
 
 /// The rows to show, as node indices: with a query the matches and their ancestors, else every node
@@ -141,8 +159,9 @@ pub fn visible(outline: &Outline, query: &str, collapsed: &HashSet<usize>, opts:
     let order = ordered(outline, opts);
     let mut keep = vec![query.is_empty(); outline.len()];
     if !query.is_empty() {
+        let query: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
         for i in 0..outline.len() {
-            if matches(&outline.node(i).name, query) {
+            if matches(&outline.node(i).name, &query) {
                 let mut at = Some(i);
                 while let Some(n) = at.filter(|&n| !keep[n]) {
                     keep[n] = true;
@@ -203,6 +222,7 @@ fn shown(
     inherited: &HashMap<usize, Vec<Inherited>>,
 ) -> Vec<Shown> {
     let rows = visible(outline, query, collapsed, opts);
+    let letters: Vec<char> = query.trim().chars().flat_map(char::to_lowercase).collect();
     if !opts.show_inherited || inherited.is_empty() {
         return rows.into_iter().map(Shown::Node).collect();
     }
@@ -213,7 +233,7 @@ fn shown(
         let mut members: Vec<usize> = (0..inherited[&t].len())
             .filter(|&k| {
                 let m = &inherited[&t][k];
-                (opts.show_fields || !is_field(m.kind)) && (query.is_empty() || matches(&m.name, query))
+                (opts.show_fields || !is_field(m.kind)) && (query.is_empty() || matches(&m.name, &letters))
             })
             .collect();
         if opts.alphabetical {
@@ -383,6 +403,8 @@ impl StructurePanel {
             path: None,
             followed: None,
             inherited: HashMap::new(),
+            inherited_rev: 0,
+            made: RefCell::default(),
             loaded: None,
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
@@ -402,18 +424,35 @@ impl StructurePanel {
         &self.filter
     }
 
+    fn made(&self, view: &Entity<DocView>, cx: &App) -> Rows {
+        let decor = &view.read(cx).decor;
+        let key = RowsKey {
+            outline: decor.outline.id(),
+            query: self.filter.read(cx).value().to_string(),
+            options: self.options,
+            collapsed: self.collapsed.clone(),
+            inherited: self.inherited_rev,
+        };
+        let mut made = self.made.borrow_mut();
+        if let Some((_, rows)) = made.as_ref().filter(|(of, _)| *of == key) {
+            return rows.clone();
+        }
+        let folded = folded(&decor.outline, &self.collapsed);
+        let rows = shown(&decor.outline, &key.query, &folded, &self.options, &self.inherited);
+        made.insert((key, Rc::new((rows, folded)))).1.clone()
+    }
+
     /// The names of the rows shown for the active file.
     pub fn rows(&self, cx: &App) -> Vec<String> {
         let Some(view) = self.editors.read(cx).active().cloned() else { return Vec::new() };
-        let view = view.read(cx);
-        let outline = &view.decor.outline;
-        let query = self.filter.read(cx).value().to_string();
-        shown(outline, &query, &folded(outline, &self.collapsed), &self.options, &self.inherited)
-            .into_iter()
+        let made = self.made(&view, cx);
+        let outline = &view.read(cx).decor.outline;
+        made.0
+            .iter()
             .map(|r| match r {
-                Shown::Node(i) => outline.node(i).name.clone(),
-                Shown::Inherited(t, k) => self.inherited[&t][k].name.clone(),
-                Shown::Owner(t, k) => self.inherited[&t][k].owner.clone(),
+                Shown::Node(i) => outline.node(*i).name.clone(),
+                Shown::Inherited(t, k) => self.inherited[t][*k].name.clone(),
+                Shown::Owner(t, k) => self.inherited[t][*k].owner.clone(),
             })
             .collect()
     }
@@ -449,6 +488,7 @@ impl StructurePanel {
         }
         self.loaded = Some(key.clone());
         self.inherited.clear();
+        self.inherited_rev += 1;
         if types.is_empty() {
             return;
         }
@@ -460,6 +500,7 @@ impl StructurePanel {
                     panel.update(cx, |p, cx| {
                         if p.loaded.as_ref() == Some(&key) {
                             p.inherited = found.into_iter().collect();
+                            p.inherited_rev += 1;
                             cx.notify();
                         }
                     })
@@ -607,14 +648,10 @@ impl Render for StructurePanel {
         }
         let (rows, folded, current, header) = {
             let v = view.read(cx);
-            let outline = &v.decor.outline;
-            let query = self.filter.read(cx).value().to_string();
-            let line = v.cursor(cx).line;
-            let current = outline.chain(line).last().copied();
-            let folded = folded(outline, &self.collapsed);
-            let rows: Vec<Shown> =
-                shown(outline, &query, &folded, &self.options, &self.inherited).into_iter().take(MAX_ROWS).collect();
-            (rows, folded, current, v.path.file_name().map(|n| n.to_string_lossy().to_string()))
+            let current = v.decor.outline.chain(v.cursor(cx).line).last().copied();
+            let made = self.made(&view, cx);
+            let rows: Vec<Shown> = made.0.iter().take(MAX_ROWS).copied().collect();
+            (rows, made.1.clone(), current, v.path.file_name().map(|n| n.to_string_lossy().to_string()))
         };
         if self.followed != current {
             if let Some(at) = current.and_then(|c| rows.iter().position(|r| matches!(r, Shown::Node(n) if *n == c))) {
@@ -755,7 +792,7 @@ mod tests {
         assert_eq!(visible(&outline, "", &HashSet::new(), &Options::default()), vec![0, 1, 2, 3]);
         assert_eq!(visible(&outline, "", &HashSet::from([0]), &Options::default()), vec![0, 3]);
         assert_eq!(visible(&outline, "inf", &HashSet::from([0]), &Options::default()), vec![0, 1]);
-        assert!(matches("inner_fn", "IF"));
+        assert!(matches("inner_fn", &['i', 'f']));
     }
 
     #[test]
