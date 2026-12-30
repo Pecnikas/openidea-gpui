@@ -398,6 +398,19 @@ impl Git {
         }
     }
 
+    /// Whether a commit of `files` to the repositories at `roots` would meet a file whose conflict is not resolved.
+    /// Git refuses it whatever is selected, Subversion only for the files it commits.
+    pub fn has_conflicts(&self, roots: &[PathBuf], files: &[PathBuf]) -> bool {
+        self.changes.iter().any(|c| {
+            let owner = self.roots.iter().filter(|r| c.path.0.starts_with(&r.root.0));
+            let owner = owner.max_by_key(|r| r.root.0.components().count());
+            let svn = owner.is_some_and(|r| r.kind == ide_vcs::VcsKind::Subversion);
+            [c.staged, c.unstaged].contains(&Some(ChangeKind::Conflicted))
+                && owner.is_none_or(|r| roots.contains(&r.root.0))
+                && (!svn || files.contains(&c.path.0))
+        })
+    }
+
     /// Why Commit is disabled when `selected` files are ticked in the Commit window.
     pub fn commit_block_for(&self, message: &str, amend: bool, selected: usize) -> Option<&'static str> {
         if self.busy.is_some() {

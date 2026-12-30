@@ -679,7 +679,23 @@ impl CommitPanel {
         roots.into_iter().filter(|r| owners.iter().any(|(owner, _)| owner == r)).collect()
     }
 
+    /// Why Commit and Commit and Push are disabled, if they are.
+    pub fn commit_block(&self, cx: &App) -> Option<&'static str> {
+        let git = self.git.read(cx);
+        let files = match self.settings.git.staging_area {
+            true => git.staged().into_iter().map(|c| c.path.0.clone()).collect(),
+            false => self.checked(),
+        };
+        if git.busy.is_none() && git.has_conflicts(&self.commit_repositories(cx), &files) {
+            return Some("Resolve the conflicts before you commit");
+        }
+        git.commit_block_for(&self.message.read(cx).value(), self.amend, files.len())
+    }
+
     fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.commit_block(cx).is_some() {
+            return cx.notify();
+        }
         let message = self.message.read(cx).value().to_string();
         let targets = self.commit_repositories(cx);
         let other = self.amended.as_ref().filter(|a| self.amend && !message.trim().is_empty() && a.from != targets);
@@ -1896,8 +1912,10 @@ impl CommitPanel {
         let text = self.message.read(cx).value().to_string();
         let field = self.message_field(cx).into_any_element();
         let git = self.git.read(cx);
-        let count = if self.settings.git.staging_area { git.staged().len() } else { self.checked.len() };
-        let block = git.commit_block_for(&text, self.amend, count);
+        let block = self.commit_block(cx);
+        let svn = git.only_svn();
+        // Author, Sign-off and hooks are Git's; what is left of the options are the checks of plugins.
+        let options = !svn || !plugin_checks.is_empty();
         let theme = cx.theme();
         let history: Vec<_> = git
             .history
@@ -1921,7 +1939,9 @@ impl CommitPanel {
             })
             .collect();
         let button = |id: &'static str, label: &'static str, push: bool| {
-            div().debug_selector(move || id.to_owned()).child(
+            // A disabled button has no tooltip of its own.
+            let place = div().id(SharedString::from(format!("{id}-place"))).debug_selector(move || id.to_owned());
+            place.when_some(block, |d, why| d.tooltip(theme::tooltip(why))).child(
                 Button::new(id)
                     .small()
                     .when(!push, |b| b.primary())

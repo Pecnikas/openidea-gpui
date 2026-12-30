@@ -356,6 +356,42 @@ fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = conflicted(&mut rig);
+    git_cli(&dir, &["merge", "--abort"]);
+    git_conflict(&dir, &["merge", "side"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflict", |g| g.merging() && g.changes.len() == 1);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    rig.until("the prepared message", |cx| {
+        panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
+    });
+    let block = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.commit_block(cx));
+    assert_eq!(block(&rig), Some("Resolve the conflicts before you commit"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(git.read_with(&rig.cx, |g, _| g.merging() && g.output.is_empty()), "Git was not asked");
+    // Amend does not help while a file is unmerged.
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_amend(true, window, cx)));
+    assert_eq!(block(&rig), Some("Resolve the conflicts before you commit"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_amend(false, window, cx)));
+
+    let button = rig.cx.debug_bounds("commit-button").expect("the Commit button").center();
+    rig.cx.simulate_mouse_move(button, None, Modifiers::none());
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("tooltip").is_some(), "the tooltip says why");
+
+    git_cli(&dir, &["checkout", "--ours", "a.txt"]);
+    git_cli(&dir, &["add", "a.txt"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the resolution", |g| g.changes.is_empty());
+    assert_eq!(block(&rig), None, "a merge is committed with nothing ticked");
+}
+
+#[gpui_kit::test]
 fn abort_merge_restores_the_branch(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
