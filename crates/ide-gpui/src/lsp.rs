@@ -2301,7 +2301,8 @@ impl DefinitionProvider for Provider {
             && (cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
-            let version = view.read(cx).sync_version();
+            // Not the version at the host: that one moves when the last typed text arrives there.
+            let edits = view.read(cx).edit_count();
             let index = view.read(cx).intel.read(cx).cucumber.clone();
             let language = view.read(cx).language.clone();
             let (view, text) = (self.view.clone(), text.clone());
@@ -2327,9 +2328,8 @@ impl DefinitionProvider for Provider {
             });
             return cx.spawn(async move |cx| {
                 let found = lookup.await.ok().flatten();
-                let current = view.read_with(cx, |v, _| {
-                    (v.path == path && v.sync_version() == version).then(|| v.provider()).flatten()
-                });
+                let current = view
+                    .read_with(cx, |v, _| (v.path == path && v.edit_count() == edits).then(|| v.provider()).flatten());
                 let Ok(Some(provider)) = current else { return Ok(Vec::new()) };
                 if guard.slot.get() != Some(guard.id) {
                     return Ok(Vec::new());

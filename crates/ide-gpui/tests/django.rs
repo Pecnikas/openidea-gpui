@@ -114,6 +114,23 @@ fn go_to_declaration_opens_the_template_a_tag_names(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn go_to_declaration_works_right_after_typing(cx: &mut TestAppContext) {
+    let (mut rig, _, state) = open(cx, "{% extends 'shop/ba¦se.html' %}\n");
+    // The host gets the text while the template is looked up.
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            let (end, caret) = (s.text().len(), s.cursor());
+            s.edit_atomic(&[(end..end, "typed\n".to_owned())], &[(caret..caret, false)], window, cx)
+        });
+        window.dispatch_action(Box::new(gpui_kit::component::input::GoToDefinition), cx);
+    });
+    let ws = rig.ws.clone();
+    rig.until_clocked("the base template", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with("shop/base.html")))
+    });
+}
+
+#[gpui_kit::test]
 fn unknown_references_are_marked_and_a_missing_template_is_created(cx: &mut TestAppContext) {
     let (mut rig, view, state) =
         open(cx, "{% include 'shop/ro¦w.html' %}{% url 'cart' %}{% url 'gone' %}{% if a==1 %}{% endif %}\n");
