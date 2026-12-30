@@ -3207,7 +3207,7 @@ impl DocView {
             }
             if !own
                 && event.edits().len() == 1
-                && insert.len() == 1
+                && (matches!(&*insert, "}" | ")" | "]" | ".") || self.language == "svelte" && insert.len() == 1)
                 && let Some((span, indent)) = {
                     let text = after.to_string();
                     crate::indent::dedent_close(&text, edit.start_byte)
