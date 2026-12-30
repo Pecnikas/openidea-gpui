@@ -1064,6 +1064,7 @@ fn shown_rules(rig: &mut Rig) -> String {
     assert_eq!(rig.prompt().as_deref(), Some("File Nesting Rules"));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).expect("a field of several lines");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 0..0, "the list shows from its top");
     area.read_with(&rig.cx, |a, _| a.value().to_string())
 }
 

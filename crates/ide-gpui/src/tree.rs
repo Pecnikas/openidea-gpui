@@ -4102,7 +4102,13 @@ impl Tree {
                         Choice::cancel(),
                     ],
                 };
-                self.overlay.update(cx, |o, cx| o.ask_message(prompt, &rows, window, cx));
+                self.overlay.update(cx, |o, cx| {
+                    o.ask_message(prompt, &rows, window, cx);
+                    // A list is read from its top, a message is written on at its end.
+                    if let Some(area) = o.area() {
+                        area.update(cx, |a, cx| a.set_selected_range(0..0, cx));
+                    }
+                });
             }
             _ => {}
         }
