@@ -1345,7 +1345,8 @@ pub async fn agent_also_changed(host: &Host, window: &str, task: String, paths: 
     host.project(window)?.agents.also_changed(&task, &paths).await
 }
 
-/// Rollback: the task's changed files among `paths` (all without) back as `view` compares them.
+/// Rollback: the task's changed files among `paths` (all without) back as `view` compares them. `all`: `paths` are the
+/// whole list the user saw, not a choice of files.
 #[command(trust = trusted)]
 pub async fn agent_rollback_changes(
     host: &Host,
@@ -1353,9 +1354,14 @@ pub async fn agent_rollback_changes(
     task: String,
     paths: Option<Vec<String>>,
     view: Option<AgentChangesView>,
+    all: Option<bool>,
 ) -> IdeResult<()> {
     host.require_trust(window)?;
-    host.project(window)?.agents.rollback_changes(&task, paths, view.unwrap_or_default()).await
+    let (project, view) = (host.project(window)?, view.unwrap_or_default());
+    match paths {
+        Some(listed) if all == Some(true) => project.agents.rollback_all_changes(&task, listed, view).await,
+        paths => project.agents.rollback_changes(&task, paths, view).await,
+    }
 }
 
 /// Accept: copies a worktree task's changed files among `paths` (all without) into the

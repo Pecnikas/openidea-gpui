@@ -4754,19 +4754,35 @@ impl AgentManager {
 
     /// Rollback: puts the task's changed files among `rel_paths` (all with `None`) back as
     /// `view` compares them: as they were when it started, as they are in `HEAD`, or as they
-    /// were when its last turn started.
+    /// were when its last turn started. Files the user saved in the IDE stay, except a single chosen one.
     pub async fn rollback_changes(
         &self,
         id: &str,
         rel_paths: Option<Vec<String>>,
         view: AgentChangesView,
     ) -> IdeResult<()> {
+        let keep_saves = !matches!(rel_paths.as_deref(), Some([_]));
+        self.rollback_files(id, rel_paths, view, keep_saves).await
+    }
+
+    /// [`Self::rollback_changes`] of all files a view `listed`: one that is alone there was not chosen either.
+    pub async fn rollback_all_changes(&self, id: &str, listed: Vec<String>, view: AgentChangesView) -> IdeResult<()> {
+        self.rollback_files(id, Some(listed), view, true).await
+    }
+
+    async fn rollback_files(
+        &self,
+        id: &str,
+        rel_paths: Option<Vec<String>>,
+        view: AgentChangesView,
+        keep_saves: bool,
+    ) -> IdeResult<()> {
         let task = self.task(id)?;
         if task.state.lock().busy {
             return Err(IdeError::invalid("the agent is working: stop it before rolling back its changes"));
         }
         if view == AgentChangesView::LastTurn {
-            return self.rollback_turn(&task, rel_paths).await;
+            return self.rollback_turn(&task, rel_paths, keep_saves).await;
         }
         if task.state.lock().task.baseline_checkpoint_expired() {
             return Err(IdeError::unavailable(checkpoint_retention::EXPIRED));
@@ -4778,7 +4794,7 @@ impl AgentManager {
                 s.before.clone(),
                 s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)),
                 s.touched.clone(),
-                s.protected_saves(0, rel_paths.as_deref()),
+                if keep_saves { s.protected_saves(0, rel_paths.as_deref()) } else { Default::default() },
             )
         };
         let cwd = at.cwd().to_path_buf();
@@ -4841,7 +4857,7 @@ impl AgentManager {
 
     /// Puts the last turn's changed files among `rel_paths` (all with `None`) back as they
     /// were when it started.
-    async fn rollback_turn(&self, task: &Arc<Task>, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
+    async fn rollback_turn(&self, task: &Arc<Task>, rel_paths: Option<Vec<String>>, keep_saves: bool) -> IdeResult<()> {
         let (cwd, turn, before, saved, protected) = {
             let s = task.state.lock();
             if s.task.expired_checkpoints.is_some()
@@ -4858,7 +4874,11 @@ impl AgentManager {
                 turn,
                 s.before.clone(),
                 s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)),
-                s.protected_saves(s.history.turns.len(), rel_paths.as_deref()),
+                if keep_saves {
+                    s.protected_saves(s.history.turns.len(), rel_paths.as_deref())
+                } else {
+                    Default::default()
+                },
             )
         };
         let dir = task.turn_dir();

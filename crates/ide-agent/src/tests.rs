@@ -14691,6 +14691,9 @@ async fn rollback_keeps_a_user_save_after_an_explicit_edit_in_the_same_turn() {
     for view in [AgentChangesView::LastTurn, AgentChangesView::SinceStart] {
         mgr.rollback_changes(&id, None, view).await.unwrap();
         assert_eq!(repo.read("shared.txt"), "agent\nmine\n");
+        // All of a list with this file alone is no choice of the file.
+        mgr.rollback_all_changes(&id, vec!["shared.txt".into()], view).await.unwrap();
+        assert_eq!(repo.read("shared.txt"), "agent\nmine\n");
     }
     mgr.rollback_changes(&id, Some(vec!["shared.txt".into()]), AgentChangesView::SinceStart).await.unwrap();
     assert_eq!(repo.read("shared.txt"), "base\n");

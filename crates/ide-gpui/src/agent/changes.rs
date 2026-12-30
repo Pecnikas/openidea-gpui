@@ -264,19 +264,22 @@ impl AgentPanel {
         }
         // The files the confirmation counts, by name: never "all", which the host would read in the view it has then.
         let mut paths = rollback_paths(&state.files, &state.selected);
-        if state.selected.is_empty() {
+        let all = state.selected.is_empty();
+        if all {
             paths.retain(|rel| !self.change_kept(rel));
         }
-        self.ask_roll_back(state.task.clone(), state.view, paths, window, cx);
+        self.ask_roll_back(state.task.clone(), state.view, paths, all, window, cx);
     }
 
     /// Asks, then puts the files `paths` of `task` back as `view` compares them. The question names the other tasks
-    /// whose edits to them are lost too.
+    /// whose edits to them are lost too. `all`: they are everything listed, so files the user saved stay.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_roll_back(
         &mut self,
         task: String,
         view: AgentChangesView,
         paths: Vec<String>,
+        all: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -291,7 +294,7 @@ impl AgentPanel {
             call,
             move |this, others: Vec<String>, window, cx| {
                 if this.selected.as_ref() == Some(&task) {
-                    this.confirm_roll_back(task, view, paths, &others, window, cx);
+                    this.confirm_roll_back(task, view, (paths, all), &others, window, cx);
                 }
             },
             |_, _, _| {},
@@ -304,7 +307,7 @@ impl AgentPanel {
         &mut self,
         task: String,
         view: AgentChangesView,
-        paths: Vec<String>,
+        (paths, all): (Vec<String>, bool),
         others: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -327,7 +330,7 @@ impl AgentPanel {
         let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
             panel.update(cx, |this, cx| {
                 let call = this.backend.call_trusted(cx, move |host, w| async move {
-                    ops::agent::agent_rollback_changes(&host, &w, task, paths, Some(view)).await
+                    ops::agent::agent_rollback_changes(&host, &w, task, paths, Some(view), Some(all)).await
                 });
                 this.after(
                     call,

@@ -142,11 +142,8 @@ impl TaskState {
 
 impl TaskState {
     /// The files the user saved in the IDE during a turn from `from` on, which rolling back several files at once
-    /// (`selection`, or all of them) leaves alone. A single chosen file goes back.
+    /// (`selection`, or all of them) leaves alone.
     pub(super) fn protected_saves(&self, from: usize, selection: Option<&[String]>) -> BTreeSet<String> {
-        if matches!(selection, Some([_])) {
-            return BTreeSet::new();
-        }
         let kept = |(rel, at): (&String, &usize)| {
             (*at >= from && selection.is_none_or(|paths| paths.contains(rel))).then(|| rel.clone())
         };
