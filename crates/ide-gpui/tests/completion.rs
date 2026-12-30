@@ -149,6 +149,18 @@ fn stays_closed(rig: &mut common::Rig, state: &gpui_kit::Entity<gpui_kit::compon
 }
 
 #[gpui_kit::test]
+fn a_character_the_server_declares_opens_the_list(cx: &mut TestAppContext) {
+    let (mut rig, state) = typing_rig(cx);
+    rig.until_clocked("the server", |_| true);
+    rig.settle(Duration::from_millis(500));
+    rig.cx.simulate_keystrokes("+");
+    stays_closed(&mut rig, &state);
+    rig.cx.simulate_keystrokes("%");
+    let s = state.clone();
+    rig.until_clocked("the menu", move |cx| s.read_with(cx, |s, _| s.completion_menu_state().open));
+}
+
+#[gpui_kit::test]
 fn backspace_inside_the_typed_word_keeps_the_menu_open_and_leaving_it_closes_it(cx: &mut TestAppContext) {
     let (mut rig, state) = typing_rig(cx);
     rig.cx.simulate_keystrokes(".");

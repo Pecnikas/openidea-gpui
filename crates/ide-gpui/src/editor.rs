@@ -1080,6 +1080,12 @@ impl DocView {
         self.hints.lookup_inlay(&provider, &state, hints::INLAY_DELAY, hints::INLAY_RETRIES, cx);
         lens::later(self, lens::AFTER, cx);
         state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        provider.learn_triggers(&self.language, cx);
+    }
+
+    /// Whether `c` is before `at` in the text as it was before the edit under way.
+    pub(crate) fn typed_after(&self, at: usize, c: char) -> bool {
+        at <= self.last_text.len() && self.last_text.chars_at(at).reversed().next() == Some(c)
     }
 
     /// The quick documentation window: whether it is pinned, and its text.

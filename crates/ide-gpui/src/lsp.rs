@@ -351,6 +351,9 @@ pub struct Provider {
     shown: Cell<bool>,
     resolving: Slot,
     applying: Slot,
+    /// The characters the document's servers open the list on, once they said so.
+    triggers: Rc<RefCell<Option<Vec<String>>>>,
+    asking_triggers: Slot,
     /// Insert Live Template (cmd-J): the next list holds the templates only.
     pub templates_only: Cell<bool>,
     /// Completion was asked for again while the list was open, for the word that starts here: a Python file then lists
@@ -536,6 +539,8 @@ impl Provider {
             shown: Cell::new(false),
             resolving: Slot::default(),
             applying: Slot::default(),
+            triggers: Rc::default(),
+            asking_triggers: Slot::default(),
             templates_only: Cell::new(false),
             project_names: Cell::new(None),
             only: Cell::new(None),
@@ -627,6 +632,26 @@ impl Provider {
         self.backend
             .events
             .update(cx, |_, cx| cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items })));
+    }
+
+    /// Asks the servers which characters open the list, unless the language has its own.
+    pub fn learn_triggers(&self, language: &str, cx: &mut App) {
+        if has_own_triggers(language) || self.asking_triggers.0.get().is_some() {
+            return;
+        }
+        let ask = self.ask_at(&self.asking_triggers, None, cx, |host, w, _, doc| async move {
+            ide_host::ops::lsp::lsp_completion_triggers(&host, &w, doc).await
+        });
+        let known = self.triggers.clone();
+        cx.spawn(async move |_| {
+            // None yet: the server is still to start.
+            if let Ok(found) = ask.await
+                && !found.is_empty()
+            {
+                *known.borrow_mut() = Some(found);
+            }
+        })
+        .detach();
     }
 
     pub fn ask<T, F>(
@@ -1873,7 +1898,7 @@ impl CompletionProvider for Provider {
         })
     }
 
-    fn is_completion_trigger(&self, _: usize, new_text: &str, cx: &mut App) -> bool {
+    fn is_completion_trigger(&self, at: usize, new_text: &str, cx: &mut App) -> bool {
         let mut chars = new_text.chars();
         if self.pom.get() && matches!(new_text, "<" | "-") {
             return true;
@@ -1885,8 +1910,32 @@ impl CompletionProvider for Provider {
         {
             return true;
         }
-        matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+        if c.is_alphanumeric() || matches!(c, '_' | '.' | ':') {
+            return true;
+        }
+        let language = language();
+        if c == '>' && matches!(language.as_str(), "c" | "cpp" | "objective-c" | "objective-cpp" | "php") {
+            return self.view.upgrade().is_some_and(|v| v.read(cx).typed_after(at, '-'));
+        }
+        if has_own_triggers(&language) || c.is_whitespace() {
+            return false;
+        }
+        if let Some(known) = &*self.triggers.borrow() {
+            return known.iter().any(|t| t == new_text);
+        }
+        self.learn_triggers(&language, cx);
+        false
     }
+}
+
+/// Languages whose completion opens on the characters `is_completion_trigger` names itself. Their servers declare more
+/// (pyright `[`, clangd `<`), which would open the list in the middle of ordinary typing.
+fn has_own_triggers(language: &str) -> bool {
+    const LANGUAGES: &str = "c cpp objective-c objective-cpp csharp fsharp razor java kotlin scala groovy gsp jsp go \
+        gohtml rust python ruby erb php blade twig javascript javascriptreact typescript typescriptreact vue svelte \
+        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart markdown mdx";
+    LANGUAGES.split_whitespace().any(|own| own == language)
 }
 
 impl HoverProvider for Provider {
