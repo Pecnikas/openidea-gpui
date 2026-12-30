@@ -745,7 +745,10 @@ pub(crate) fn error_summary(output: &Output) -> String {
         if line.starts_with("The project ") && (line.ends_with(" error") || line.ends_with(" errors")) {
             lines.extend(project.replace(line));
         } else {
-            lines.push(line);
+            // Several modules can have the same error.
+            if !lines.contains(&line) {
+                lines.push(line);
+            }
             lines.extend(project.take());
         }
         if lines.len() >= 4 {
