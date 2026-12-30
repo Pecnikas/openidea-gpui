@@ -359,12 +359,15 @@ fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut 
 fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    // Seen without a merge in between, the window offers the message of the next one.
     git_cli(&dir, &["merge", "--abort"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
     wait(&mut rig, &git, "the conflict", |g| g.merging() && g.changes.len() == 1);
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
-    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     rig.until("the prepared message", |cx| {
         panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
     });
