@@ -238,6 +238,27 @@ async fn applying_patch_reloads_clean_open_documents_before_returning() {
     f.assert_clean(OTHER);
 }
 
+/// Neither Git nor the patch has what an untracked file held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_a_patch_overwrites_is_kept_in_local_history() {
+    let f = Fixture::new().await;
+    let (root, path) = (f.project.root.clone(), f.project.root.join("new.txt"));
+    let created =
+        "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+patch\n";
+    for (round, whole_project) in [("first\n", false), ("second\n", true)] {
+        std::fs::write(&path, round).unwrap();
+        if whole_project {
+            let (host, patch) = (&f.host, created.to_owned());
+            vcs::vcs_apply_project_patch(host, "main", root.clone(), patch, None, true).await.unwrap();
+        } else {
+            vcs::vcs_apply_patch(&f.host, "main", None, created.into(), None, true).await.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "patch\n");
+        let kept = f.project.history.list(&path).unwrap();
+        assert!(kept.iter().any(|entry| f.project.history.content(&entry.id).unwrap() == round), "{round}");
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn writing_patch_file_reloads_its_clean_open_document() {
     let f = Fixture::new().await;
