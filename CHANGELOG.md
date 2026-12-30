@@ -29,6 +29,9 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
+- PHP: fixes for code that newer versions spell shorter, `switch` to `match`, more context actions, Add PHPDoc and Update PHPDoc.
+- JavaScript and Vue: duplicate branches in regular expressions are reported, and JSDoc tags are coloured in component scripts. Vue finds its TypeScript plugin beside the selected Node.js and types templates with older TypeScript.
+- Rust: the features of a dependency complete and open in `Cargo.toml`. Go: External Libraries follow the project's toolchain. Liquibase changelogs are checked, and JSONL and NDJSON files are read line by line.
 
 ### Editor
 
@@ -137,6 +140,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Databases, the plugin runtime, the MCP server's status, Logcat and GitLab start when they are first used. Large projects use less memory for the index and are searched with fewer pauses.
 - Subversion schedules a deleted file for removal only as Version Control › Confirmation › When files are deleted says. By default nothing is scheduled, and the file shows as missing until a commit removes it.
 - HTTP client: a response that sends no data for 60 seconds times out, and reading stops at 256 MB.
+- A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
 
 ### Fixed
 
@@ -187,6 +191,9 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Agents: rolling back keeps files you saved in the IDE meanwhile and warns before it discards another task's edits. Lines of a refactoring you undo are no longer shown as the agent's.
 - Agents: queued messages wait after Stop, and a message that could not be sent returns to its field. A task's notification closes once you read or answer it.
 - Agents: `AGENTS.md` and Hermes's `config.yaml` stay whole when writing them fails. Quick changes of a session's MCP, skill and memory settings no longer overwrite each other.
+- Renaming one side of an object shorthand leaves the other. An Angular rename reaches the usages in templates.
+- A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
+- YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
 
 ## [0.3.0] - 2026-12-23
 
