@@ -25,16 +25,18 @@ pub struct Choice {
     pub label: &'static str,
     pub primary: bool,
     pub danger: bool,
+    /// The refusal, drawn first.
+    refusal: bool,
     run: Option<Answer>,
 }
 
 impl Choice {
     pub fn new(label: &'static str, run: impl FnOnce(Option<String>, &mut Window, &mut App) + 'static) -> Self {
-        Self { label, primary: false, danger: false, run: Some(Box::new(run)) }
+        Self { label, primary: false, danger: false, refusal: false, run: Some(Box::new(run)) }
     }
 
     pub fn cancel() -> Self {
-        Self { label: "Cancel", primary: false, danger: false, run: None }
+        Self { label: "Cancel", primary: false, danger: false, refusal: true, run: None }
     }
 
     pub fn primary(mut self) -> Self {
@@ -51,6 +53,11 @@ impl Choice {
         self.danger = true;
         self
     }
+
+    pub fn refusal(mut self) -> Self {
+        self.refusal = true;
+        self
+    }
 }
 
 pub struct Prompt {
@@ -59,6 +66,19 @@ pub struct Prompt {
     /// A text field with this initial value, handed to the chosen answer.
     pub input: Option<String>,
     pub choices: Vec<Choice>,
+}
+
+impl Prompt {
+    /// The choices as they stand on screen, as indices: the refusal, the others from the least to the most likely one,
+    /// and the primary one at the right.
+    fn order(&self) -> Vec<usize> {
+        let mut order: Vec<usize> = (0..self.choices.len()).rev().collect();
+        order.sort_by_key(|i| {
+            let c = &self.choices[*i];
+            if c.refusal { 0 } else { 1 + u8::from(c.primary) }
+        });
+        order
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -679,7 +699,8 @@ impl Render for Overlay {
         };
         let verdict = self.verdict(cx);
         let refused = verdict.as_ref().is_some_and(|(_, allowed)| !allowed);
-        let buttons = prompt.choices.iter().enumerate().map(|(i, c)| {
+        let buttons = prompt.order().into_iter().map(|i| {
+            let c = &prompt.choices[i];
             let label = c.label;
             let mut b = Button::new(("choice", i))
                 .debug_selector(move || format!("prompt-choice-{i}"))
