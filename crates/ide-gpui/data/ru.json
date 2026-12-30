@@ -1626,6 +1626,8 @@
   "Stage": "В индекс",
   "Stage the Deletion": "Добавление удаления в индекс",
   "Stage the deletion": "Добавить удаление в индекс",
+  "Remove from Subversion": "Удаление из Subversion",
+  "Remove {name} from Subversion?": "Удалить {name} из Subversion?",
   "Staged": "В индексе",
   "Standard library": "Стандартная библиотека",
   "Start New Line": "Начать новую строку",

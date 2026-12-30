@@ -501,9 +501,13 @@ pub(crate) fn delete_recorded(
     } else {
         ide_workspace::file_ops::delete(path)?;
     }
-    // A checkout backend opens the paths for delete; Git's hook is a no-op.
     if let Some(p) = project {
-        let _ = p.with_backend_of(path, |r| r.files_deleted(&paths));
+        let _ = p.with_backend_of(path, |backend| match super::svn::as_svn(backend) {
+            // The confirmation of the app schedules the deletion in Subversion (`vcs_stage`): scheduled here, it
+            // would take a file made again at this path with the next commit.
+            Some(_) => Ok(()),
+            None => backend.files_deleted(&paths),
+        });
     }
     Ok(undo)
 }

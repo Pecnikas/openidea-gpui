@@ -82,6 +82,32 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_deleted_file_leaves_subversion_only_when_the_question_is_accepted(cx: &mut TestAppContext) {
+    let Some((mut rig, git, dir, ..)) = checkout(cx) else { return };
+    let a = dir.join("a.txt");
+    let scope = ide_workspace::settings::SettingsScope::Project;
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (key, ask) = ("vcs.confirmation.onDelete".into(), "\"ask\"".into());
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key, ask).unwrap();
+    let delete = |rig: &mut Rig| {
+        std::fs::remove_file(&a).unwrap();
+        rig.cx.update(|window, cx| git.update(cx, |g, cx| g.deleted(vec![a.clone()], window, cx)));
+        let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.title() == Some("Remove from Subversion")));
+    };
+    delete(&mut rig);
+    answer(&mut rig, "", "Cancel");
+    rig.cx.run_until_parked();
+    assert_eq!(svn(&dir, &["status", "a.txt"]).trim(), "!       a.txt");
+
+    std::fs::write(&a, "one\n").unwrap();
+    assert_eq!(svn(&dir, &["status", "a.txt"]), "");
+    delete(&mut rig);
+    answer(&mut rig, "", "Remove");
+    rig.until("the removal", |_| svn(&dir, &["status", "a.txt"]).starts_with('D'));
+}
+
+#[gpui_kit::test]
 fn the_subversion_menu_updates_ignores_locks_and_branches(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
     let a = dir.join("a.txt");
