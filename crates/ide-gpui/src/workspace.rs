@@ -1188,6 +1188,7 @@ impl Workspace {
                 let files = this.files_settings();
                 this.plugin_window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
+                    this.tree.update(cx, |t, cx| t.refresh_linked(cx));
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
                     crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);

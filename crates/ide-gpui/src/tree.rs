@@ -771,6 +771,11 @@ pub struct Tree {
     rows: Vec<Row>,
     ignored: IgnoredNames,
     status: HashMap<PathBuf, ChangeKind>,
+    /// The part of `status` that the project's own repositories report.
+    git_status: HashMap<PathBuf, ChangeKind>,
+    /// Whether each file opened through a link has changes in the repository its target is in.
+    linked: HashMap<PathBuf, bool>,
+    linked_task: Option<Task<()>>,
     /// The branch shown beside each repository root.
     pub root_branches: HashMap<PathBuf, crate::git::RootBranch>,
     dirs: HashMap<PathBuf, ChangeKind>,
@@ -876,7 +881,14 @@ impl Tree {
                 this.sticky = sticky_setting(cx);
                 cx.notify();
             }
+            if let BackendEvent::LinkedFile { path, changed } = event {
+                this.set_linked(path.clone(), *changed, cx);
+            }
             if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
+                let touched = |p: &PathBuf| created.iter().chain(modified).chain(removed).any(|c| p.starts_with(&**c));
+                if this.linked.keys().any(touched) {
+                    this.refresh_linked(cx);
+                }
                 // `go work use` and `go mod tidy`: the module folders and libraries are read again.
                 let go = created
                     .iter()
@@ -957,6 +969,9 @@ impl Tree {
             rows: Vec::new(),
             ignored: IgnoredNames::new(&DEFAULT_IGNORED_NAMES.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>()),
             status: HashMap::new(),
+            git_status: HashMap::new(),
+            linked: HashMap::new(),
+            linked_task: None,
             root_branches: HashMap::new(),
             dirs: HashMap::new(),
             svn_roots: Vec::new(),
@@ -993,6 +1008,8 @@ impl Tree {
         self.children.clear();
         self.folded_files.clear();
         self.expanded.clear();
+        self.linked.clear();
+        self.show_status(cx);
         self.panes.forget();
         self.forget_solutions();
         self.selected = None;
@@ -1307,8 +1324,54 @@ impl Tree {
 
     /// Colours the names of the files git reports as changed.
     pub fn set_status(&mut self, changes: &[FileStatus], cx: &mut Context<Self>) {
-        let status: HashMap<PathBuf, ChangeKind> =
+        self.git_status =
             changes.iter().filter_map(|c| Some((c.path.to_path_buf(), c.unstaged.or(c.staged)?))).collect();
+        self.show_status(cx);
+    }
+
+    /// A file opened through a link, which only the editor knows about: its colour stays when its tab closes. The
+    /// status of the project's own repositories comes first.
+    fn set_linked(&mut self, path: PathBuf, changed: Option<bool>, cx: &mut Context<Self>) {
+        match changed {
+            Some(changed) => self.linked.insert(path, changed),
+            None => self.linked.remove(&path),
+        };
+        self.show_status(cx);
+    }
+
+    /// Asks again for the changes of the files opened through links: a commit in their repository sends no event.
+    pub fn refresh_linked(&mut self, cx: &mut Context<Self>) {
+        if self.linked.is_empty() {
+            return;
+        }
+        let paths: Vec<PathBuf> = self.linked.keys().cloned().collect();
+        let task = self.backend.call(cx, move |host, w| async move {
+            let mut found = Vec::new();
+            for path in paths {
+                let (hunks, linked) = crate::decor::changes_of(&host, &w, path.clone()).await;
+                found.push((path, linked.then_some(!hunks.is_empty())));
+            }
+            Ok(found)
+        });
+        self.linked_task = Some(cx.spawn(async move |this, cx| {
+            let Ok(found) = task.await else { return };
+            this.update(cx, |this, cx| {
+                for (path, changed) in found {
+                    // The project may have been closed meanwhile.
+                    if this.linked.contains_key(&path) {
+                        this.set_linked(path, changed, cx);
+                    }
+                }
+            })
+            .ok();
+        }));
+    }
+
+    fn show_status(&mut self, cx: &mut Context<Self>) {
+        let linked = self.linked.iter().filter(|(_, changed)| **changed);
+        let mut status: HashMap<PathBuf, ChangeKind> =
+            linked.map(|(path, _)| (path.clone(), ChangeKind::Modified)).collect();
+        status.extend(self.git_status.iter().map(|(path, kind)| (path.clone(), *kind)));
         if status != self.status {
             let dirs = folder_status(&status);
             self.dirs = dirs;
@@ -1380,6 +1443,10 @@ impl Tree {
 
     pub fn folder_kinds(&self) -> Vec<(String, icons::FolderKind)> {
         self.rows.iter().filter(|r| r.dir).map(|r| (r.name.clone(), r.kind)).collect()
+    }
+
+    pub fn file_status(&self, path: &Path) -> Option<ChangeKind> {
+        self.status.get(path).copied()
     }
 
     pub fn dir_status(&self, dir: &Path) -> Option<ChangeKind> {
