@@ -1294,6 +1294,21 @@ fn a_plugin_opens_its_page_and_an_action_there_applies_the_settings_first(cx: &m
     });
 }
 
+/// An action that names a setting is a button beside its field, also on the plugin's only page.
+#[gpui_kit::test]
+fn an_action_stands_beside_the_setting_it_is_about(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[], "mcp-visibility");
+    plugin_page(&mut rig, "test.mcp-visibility");
+    rig.until("the button", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-settings-action-0").is_some()
+    });
+    let field = rig.cx.debug_bounds("plugin-setting-mode").expect("the field");
+    let button = rig.cx.debug_bounds("plugin-settings-action-0").unwrap();
+    assert!(button.left() >= field.right() && button.center().y > field.top() && button.center().y < field.bottom());
+}
+
 #[gpui_kit::test]
 fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppContext) {
     let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "net-setting");
