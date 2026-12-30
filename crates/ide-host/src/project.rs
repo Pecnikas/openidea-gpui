@@ -370,12 +370,13 @@ impl Host {
         lsp.set_execution_allowed(trusted.load(Ordering::Acquire));
         lsp.set_content_roots(language_server_roots(&root, extra_roots.clone()));
         lsp.set_java_build_exclusions(&excludes);
-        lsp.set_jdtls_import_roots(ide_build::maven_external_roots(
+        import_maven_modules(
+            &lsp,
             &root,
             &build_cache,
             &settings.effective().languages.java.maven,
             trusted.load(Ordering::Acquire),
-        ));
+        );
         lsp.set_linked_build_roots(linked_java_builds(&root, &settings.effective().languages.java, &excludes));
         lsp.set_java_workspace_projects(workspace_projects(&root));
         let settings = Arc::new(settings);
@@ -2987,12 +2988,13 @@ impl Project {
         }
         self.lsp.set_content_roots(server_roots);
         self.lsp.set_java_build_exclusions(&excludes);
-        self.lsp.set_jdtls_import_roots(ide_build::maven_external_roots(
+        import_maven_modules(
+            &self.lsp,
             &self.root,
             &self.build_cache_dir(),
             &self.settings.effective().languages.java.maven,
             self.is_trusted(),
-        ));
+        );
         let settings = self.settings.effective();
         self.lsp.set_linked_build_roots(linked_java_builds(&self.root, &settings.languages.java, &excludes));
         self.lsp.set_java_workspace_projects(workspace_projects(&self.root));
@@ -3938,6 +3940,18 @@ fn attached_in_root(root: &Path, settings: &ide_core::settings::Settings) -> Vec
         }
     }
     out
+}
+
+/// Tells the Java language servers which Maven projects and modules are outside `root`.
+fn import_maven_modules(
+    lsp: &LspManager,
+    root: &Path,
+    build_cache: &Path,
+    maven: &ide_core::settings::MavenSettings,
+    trusted: bool,
+) {
+    lsp.set_own_maven_modules(ide_build::maven_modules_outside(root, build_cache, maven, trusted));
+    lsp.set_jdtls_import_roots(ide_build::maven_external_roots(root, build_cache, maven, trusted));
 }
 
 /// Roots detected in the Maven modules outside `root` that the project links (linked POMs and,
