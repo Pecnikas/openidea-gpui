@@ -290,6 +290,7 @@ pub mod session;
 pub mod settings;
 pub mod settingswarn;
 pub mod settingsync;
+pub mod shorthand;
 #[cfg(unix)]
 pub mod signals;
 pub mod smartkeys;

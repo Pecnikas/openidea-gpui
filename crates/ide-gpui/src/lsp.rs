@@ -2565,6 +2565,11 @@ impl Provider {
                     return Err(e);
                 }
             };
+            let mut found = found;
+            if let Ok((path, language)) = view.read_with(cx, |v, _| (v.path.clone(), v.language.clone())) {
+                let source = text.to_string();
+                crate::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
+            }
             // The whole path of an `#include` line is its link, as clangd's document link is.
             let row = text.offset_to_point(offset).row;
             let line_start = text.line_start_offset(row);
