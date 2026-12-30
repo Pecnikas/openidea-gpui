@@ -114,6 +114,26 @@ fn resume(rig: &mut Rig) {
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
 }
 
+/// Resumes and waits for the next stop, which has to be at `at`. The stop it resumes from is shown until the debugger
+/// says that the program runs.
+fn resume_to(rig: &mut Rig, at: &(PathBuf, u32)) {
+    let dbg = debugger(rig);
+    let before = dbg.read_with(&rig.cx, |d, _| d.location());
+    resume(rig);
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        let location = dbg.read_with(&rig.cx, |d, _| d.location());
+        if location.as_ref() == Some(at) {
+            return;
+        }
+        let console = dbg.read_with(&rig.cx, |d, _| d.console_text());
+        assert!(location.is_none() || location == before, "{location:?}, not {at:?}: {console}");
+        assert!(Instant::now() < end, "still at {location:?}, not {at:?}: {console}");
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn until_printed(rig: &mut Rig, texts: &[&str]) {
     let dbg = debugger(rig);
     let end = Instant::now() + Duration::from_secs(60);
@@ -165,12 +185,8 @@ fn a_mac_app_stops_in_swift_objective_c_and_c_and_stop_ends_it(cx: &mut TestAppC
         [at("MacDemoApp.swift", "let greeting ="), at("Greeter.m", "return text;"), at("checksum.c", "return sum;")];
     stops.iter().for_each(|s| toggle(&mut rig, s));
     start_debug(&mut rig, &config);
-    for (i, stop) in stops.iter().enumerate() {
-        if i > 0 {
-            resume(&mut rig);
-        }
-        until_stopped_at(&mut rig, stop);
-    }
+    until_stopped_at(&mut rig, &stops[0]);
+    stops[1..].iter().for_each(|s| resume_to(&mut rig, s));
     const APP: &str = "MacDemo.app/Contents/MacOS/mac-demo";
     let held = stop_leaves_nothing(&mut rig, APP);
 
