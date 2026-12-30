@@ -384,6 +384,9 @@ pub(super) struct Queue {
     /// `None` until the queue of the project's store is read.
     store: Mutex<Option<store::Store>>,
     save_due: AtomicBool,
+    /// Runs once a turn found under way is about to be recorded.
+    #[cfg(test)]
+    joining: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -1700,6 +1703,8 @@ impl Shared {
                 state.started
             };
             let turn = Turn::new(Arc::downgrade(&task), &cwd, checkpoint, dir, false, order);
+            #[cfg(test)]
+            self.review.before_join();
             joined |= self.review.state.lock().join(&task.id, turn);
         }
         joined
@@ -2264,6 +2269,17 @@ impl AgentManager {
 
 #[cfg(test)]
 impl Queue {
+    pub(super) fn on_join(&self, run: impl FnOnce() + Send + 'static) {
+        *self.joining.lock() = Some(Box::new(run));
+    }
+
+    fn before_join(&self) {
+        let run = self.joining.lock().take();
+        if let Some(run) = run {
+            run();
+        }
+    }
+
     pub(super) fn records(&self) -> usize {
         self.state.lock().turns.len()
     }
@@ -2524,22 +2540,6 @@ mod rules {
         let crlf = "first\r\nold\r\nlast\r\n";
         assert_eq!(hunk_count(Some(crlf), BASE), 0);
         assert_eq!(hunk_count(Some(crlf), EDITED), 1);
-    }
-}
-
-#[cfg(test)]
-mod joined {
-    use super::*;
-
-    #[test]
-    fn a_turn_recorded_at_its_start_is_not_replaced_by_a_late_record() {
-        let dir = tempfile::tempdir().unwrap();
-        let turn = |on, order| Turn::new(Weak::new(), dir.path(), Arc::default(), dir.path().into(), on, order);
-        let mut state = State::default();
-        state.turns.insert("task".into(), turn(true, 2));
-        assert!(!state.join("task", turn(false, 1)));
-        assert!(state.turns["task"].enabled, "what its agent writes would go unmarked");
-        assert!(state.join("other", turn(false, 3)));
     }
 }
 
