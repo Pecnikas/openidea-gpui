@@ -1111,6 +1111,34 @@ fn a_url_wrapped_onto_the_next_rows_is_one_link(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), [url.as_str(), &url, "https://a.b/"]);
 }
 
+#[gpui_kit::test]
+fn a_url_a_program_broke_into_rows_itself_is_one_link(cx: &mut TestAppContext) {
+    use ide_gpui::links::Link;
+    let mut s = standalone(cx);
+    let (cols, _) = s.view.read_with(&s.cx, |v, _| v.size());
+    let width = usize::from(cols) - 4;
+    s.view.update(&mut s.cx, |v, _| v.on_link(Rc::new(|_, _| {})));
+    let url = format!("https://example.com/login?state={}", "abc%20".repeat(2 * width / 6));
+    let rows: Vec<&str> = url.as_bytes().chunks(width).map(|c| std::str::from_utf8(c).unwrap()).collect();
+    assert_eq!(rows.len(), 3);
+    s.feed("Open this page:\r\n");
+    rows.iter().for_each(|row| s.feed(&format!("  {row}\r\n")));
+    // Beside a word, or after a row with room left, the next row is no part of the link.
+    s.feed("  https://a.b/c\r\n  done\r\n");
+    let at = |s: &mut Standalone, row: usize, col: usize| {
+        s.view.read_with(&s.cx, |v, cx| match v.link_shown_at(v.position_of(row, col), cx) {
+            Some(Link::Url { url, .. }) => Some(url),
+            _ => None,
+        })
+    };
+    for row in 1..=3 {
+        assert_eq!(at(&mut s, row, 3).as_deref(), Some(url.as_str()), "row {row}");
+    }
+    assert_eq!(at(&mut s, 0, 3), None);
+    assert_eq!(at(&mut s, 4, 3).as_deref(), Some("https://a.b/c"));
+    assert_eq!(at(&mut s, 5, 3), None);
+}
+
 #[cfg(not(target_os = "macos"))]
 #[gpui_kit::test]
 fn ctrl_shift_c_copies_and_asks_a_program_with_its_own_selection(cx: &mut TestAppContext) {
@@ -1308,4 +1336,37 @@ fn a_real_bash_completes_a_file_of_its_folder(cx: &mut TestAppContext) {
     rig.until("the names", move |cx| {
         shown.read_with(cx, |v, _| v.completions().is_some_and(|(names, _)| names == ["un nom.txt"]))
     });
+}
+
+/// PowerShell completes the line itself: a key asks it, a mark brings the answer.
+#[gpui_kit::test]
+fn powershell_answers_what_completes_the_line(cx: &mut TestAppContext) {
+    use base64::Engine as _;
+    let reply = |text: &str| {
+        let data = base64::engine::general_purpose::STANDARD.encode(text);
+        format!("\x1b]133;OpenIDEA;Completion;{data}\x07")
+    };
+    let (mut s, asked) = prompted(cx, ide_gpui::term::completion::Popups::Parameters);
+    s.feed("\x1b]133;OpenIDEA;History;powershell;C:\\h.txt\x07");
+    s.types("Get-ChildItem -Rec");
+    assert_eq!(s.sent.borrow().last().map(String::as_str), Some("\x1b[21;8~"), "PowerShell is asked");
+    assert!(asked.borrow().is_empty(), "the smart commands read no PowerShell line");
+    s.feed(&reply("Get-ChildItem -R\n14\n2\nParameterName\t-Recurse\tRecurse\t"));
+    assert!(s.names().is_empty(), "the answer to a key sent before more was typed");
+    s.feed(&reply("Get-ChildItem -Rec\n14\n4\nParameterName\t-Recurse\tRecurse\t[switch] Recurse"));
+    assert_eq!(s.names(), ["-Recurse"]);
+    s.sent.borrow_mut().clear();
+    s.cx.simulate_keystrokes("enter");
+    assert_eq!(*s.sent.borrow(), ["urse"]);
+
+    s.feed("\r\n\x1b]133;D;0\x07PS> \x1b]133;B\x07");
+    s.types("cd src\\m");
+    s.sent.borrow_mut().clear();
+    s.cx.simulate_keystrokes("ctrl-space");
+    assert_eq!(*s.sent.borrow(), ["\x1b[24;8~"]);
+    s.feed(&reply("cd src\\m\n3\n5\nProviderContainer\t'.\\src\\my docs'\tmy docs\tC:\\src\\my docs\nProviderItem\t.\\src\\main.rs\tmain.rs\tx"));
+    assert_eq!(s.names(), ["my docs", "main.rs"]);
+    s.sent.borrow_mut().clear();
+    s.cx.simulate_keystrokes("enter");
+    assert_eq!(*s.sent.borrow(), [format!("{}'.\\src\\my docs'", "\x7f".repeat(5))], "retyped, quoted");
 }
