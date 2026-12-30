@@ -3742,7 +3742,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "rebar3" | "escript" => "file-erlang",
         "mix" => "file-elixir",
         "node" => "file-js",
-        "application" => "class",
+        "application" => "symbol-class",
         "java-file" => "file-java",
         "rustc" => "file-rust",
         "cc" | "cmake-application" | "meson-application" => "file-cpp",
@@ -5897,9 +5897,15 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_icon_in_the_table() {
-        for (kind, test) in
-            [("cargo", false), ("npm", false), ("pytest", false), ("shell", false), ("x", false), ("go", true)]
-        {
+        for (kind, test) in [
+            ("cargo", false),
+            ("npm", false),
+            ("application", false),
+            ("pytest", false),
+            ("shell", false),
+            ("x", false),
+            ("go", true),
+        ] {
             assert!(crate::icons::known(config_icon(kind, test)), "{kind}");
         }
         assert_eq!(config_icon("cargo", false), "file-cargo");

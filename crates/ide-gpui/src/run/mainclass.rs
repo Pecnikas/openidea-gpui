@@ -120,7 +120,7 @@ impl ConfigForm {
                 .cursor_pointer()
                 .hover(|d| d.bg(p.hover))
                 .focus_visible(|d| d.bg(p.hover))
-                .child(icons::icon("class", px(14.), cx))
+                .child(icons::icon("symbol-class", px(14.), cx))
                 .child(div().min_w_0().truncate().child(name.clone()))
                 .on_click(cx.listener(move |this, _, window, cx| this.choose_main_class(&name, window, cx)))
         });
@@ -132,6 +132,7 @@ impl ConfigForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
 
     #[test]
     fn a_class_is_named_by_its_file_package_and_the_classes_around_it() {
