@@ -54,6 +54,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
+- File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are. The groups start closed and open for a file you search for, select or create. It is on by default, unless you changed the options of the Project view before.
 - A dialog blocks the shortcuts of the window beneath it.
 - A question that starts with a value has it selected, so typing replaces it. Rename of a file selects the name without the extension, and a message of several lines starts with the caret at its end.
 - Cut, Copy and Paste in the Project view have their usual shortcuts.
@@ -115,6 +116,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ### Fixed
 
+- Strip trailing spaces on save and Ensure every saved file ends with a line break (Settings › System Settings › Files) did nothing. They now work, on by default: only lines you changed lose their trailing spaces, and `.editorconfig` wins.
 - The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.

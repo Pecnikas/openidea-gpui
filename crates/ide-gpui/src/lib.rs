@@ -274,6 +274,7 @@ pub mod rustgenerate;
 pub mod rustmodule;
 pub mod sanitizers;
 pub mod sassmembers;
+pub mod saveclean;
 pub mod sbt;
 pub mod sbttest;
 pub mod scala;

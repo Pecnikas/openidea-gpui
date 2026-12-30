@@ -197,8 +197,13 @@ struct Options {
     file_details: bool,
     compact: bool,
     flatten_packages: bool,
-    nesting: bool,
-    nesting_rules: nesting::Rules,
+    /// Not stored until the user turns File Nesting on or off. The previous version stored `false` with any option of
+    /// the view, which is taken as off: it cannot be told from a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nesting: Option<bool>,
+    /// Not stored while they are the default ones, which later versions may extend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nesting_rules: Option<nesting::Rules>,
     /// The plugin and the id of the pane shown instead of the built-in one.
     pane: Option<(String, String)>,
     unity_meta_warnings: bool,
@@ -219,12 +224,18 @@ impl Default for Options {
             file_details: false,
             compact: true,
             flatten_packages: false,
-            nesting: false,
-            nesting_rules: vec![(".js".into(), ".js.map".into()), (".css".into(), ".css.map".into())],
+            nesting: None,
+            nesting_rules: None,
             pane: None,
             unity_meta_warnings: true,
         }
     }
+}
+
+/// The File Nesting rules of a saved `tree` state. The previous version stored its default ones with any other option
+/// of the view: while nothing nests, nobody chose them.
+fn rules_of(nesting: bool, saved: Option<nesting::Rules>) -> nesting::Rules {
+    saved.filter(|rules| nesting || !nesting::former_defaults(rules)).unwrap_or_else(nesting::defaults)
 }
 
 /// A path with the home folder as `~`.
@@ -751,8 +762,17 @@ pub struct Tree {
     compact: bool,
     flatten: bool,
     nesting: bool,
+    /// The user turned File Nesting on or off; otherwise it is at its default.
+    nesting_chosen: bool,
     nested_parents: HashSet<PathBuf>,
-    folded_files: HashSet<PathBuf>,
+    /// The parents whose nested files are shown; the others are closed.
+    open_parents: HashSet<PathBuf>,
+    /// The rows closed parents hide, each with the number of shown rows before it: typing in the tree finds them.
+    nested_away: Vec<(usize, PathBuf, String)>,
+    /// Parents the text typed so far opened: they close again when more of it leads elsewhere.
+    opened_by_typing: Vec<PathBuf>,
+    /// Files just created: a parent they nest under opens once they are listed.
+    fresh: HashSet<PathBuf>,
     nesting_rules: nesting::Rules,
     panes: panes::Panes,
     solution: solution::Pane,
@@ -937,14 +957,18 @@ impl Tree {
             file_details: o.file_details,
             compact: o.compact,
             flatten: o.flatten_packages,
-            nesting: o.nesting,
-            nesting_rules: o.nesting_rules,
+            nesting: o.nesting.unwrap_or(true),
+            nesting_chosen: o.nesting.is_some(),
+            nesting_rules: rules_of(o.nesting == Some(true), o.nesting_rules),
             panes: panes::Panes::new(o.pane),
             solution: solution::Pane::default(),
             unity: None,
             unity_meta_warnings: o.unity_meta_warnings,
             nested_parents: HashSet::new(),
-            folded_files: HashSet::new(),
+            open_parents: HashSet::new(),
+            nested_away: Vec::new(),
+            opened_by_typing: Vec::new(),
+            fresh: HashSet::new(),
             sort: o.sort,
             folders_first: o.folders_first,
             show_hidden: o.show_hidden,
@@ -991,7 +1015,7 @@ impl Tree {
 
     pub fn set_root(&mut self, root: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         self.children.clear();
-        self.folded_files.clear();
+        self.open_parents.clear();
         self.expanded.clear();
         self.panes.forget();
         self.forget_solutions();
@@ -1549,6 +1573,7 @@ impl Tree {
             self.push_libraries(&mut rows);
         }
         self.nested_parents.clear();
+        self.nested_away.clear();
         if self.nesting && !self.panes.is_active() {
             // Hide folded rows only after walking the actual directory. Reveal can reopen
             // every visual parent even when the directory finished loading asynchronously.
@@ -1556,25 +1581,30 @@ impl Tree {
                 let parent = &pair[0];
                 (!parent.dir && !parent.new && parent.depth < pair[1].depth).then(|| parent.path.clone())
             }));
-            if let Some(index) = self.reveal.as_ref().and_then(|path| rows.iter().position(|r| &r.path == path)) {
-                let mut depth = rows[index].depth;
-                for parent in rows[..index].iter().rev() {
-                    if parent.depth < depth {
-                        self.folded_files.remove(&parent.path);
-                        depth = parent.depth;
-                    }
-                    if depth <= 1 {
-                        break;
-                    }
+            // Neither what is looked for, nor the selection, nor a new file is hidden.
+            let mut above: Vec<usize> = Vec::new();
+            for (i, row) in rows.iter().enumerate() {
+                above.truncate(above.partition_point(|&j| rows[j].depth < row.depth));
+                let wanted = !row.new
+                    && (self.reveal.as_ref() == Some(&row.path)
+                        || self.selected.as_ref() == Some(&row.path)
+                        || self.fresh.remove(&row.path));
+                if wanted {
+                    let parents = above.iter().map(|&j| &rows[j].path).filter(|p| self.nested_parents.contains(*p));
+                    self.open_parents.extend(parents.cloned());
                 }
+                above.push(i);
             }
-            let mut folded_at = None;
+            let mut closed_at = None;
+            let mut shown = 0;
+            let (open, parents, away) = (&self.open_parents, &self.nested_parents, &mut self.nested_away);
             rows.retain(|row| {
-                if folded_at.is_some_and(|depth| row.depth > depth) {
+                if closed_at.is_some_and(|depth| row.depth > depth) {
+                    away.push((shown, row.path.clone(), row.name.clone()));
                     return false;
                 }
-                folded_at = (self.nested_parents.contains(&row.path) && self.folded_files.contains(&row.path))
-                    .then_some(row.depth);
+                closed_at = (parents.contains(&row.path) && !open.contains(&row.path)).then_some(row.depth);
+                shown += 1;
                 true
             });
         }
@@ -1897,8 +1927,8 @@ impl Tree {
     }
 
     fn toggle_nested(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if !self.folded_files.remove(&path) {
-            self.folded_files.insert(path.clone());
+        if !self.open_parents.remove(&path) {
+            self.open_parents.insert(path.clone());
         }
         self.select(path, cx);
         self.rebuild();
@@ -2117,14 +2147,16 @@ impl Tree {
             return;
         }
         if !extend && !self.query.is_empty() && delta.unsigned_abs() == 1 {
-            let query = self.query.to_lowercase();
-            let len = self.rows.len() as isize;
-            let from = self.current().map_or(if delta > 0 { -1 } else { 0 }, |i| i as isize);
-            let next = (1..=len)
-                .map(|step| (from + delta * step).rem_euclid(len) as usize)
-                .find(|&i| !self.rows[i].new && self.rows[i].name.to_lowercase().contains(&query));
-            if let Some(i) = next {
-                self.go(i, false, cx);
+            let from = self.current().map(|i| (i + 1, 0));
+            let found = self.matches();
+            let next = match (from, delta > 0) {
+                (Some(from), true) => found.iter().find(|(at, _)| *at > from).or(found.first()),
+                (Some(from), false) => found.iter().rev().find(|(at, _)| *at < from).or(found.last()),
+                (None, true) => found.first(),
+                (None, false) => found.last(),
+            };
+            if let Some((_, path)) = next.cloned() {
+                self.go_to(path, cx);
             }
             return;
         }
@@ -2137,7 +2169,7 @@ impl Tree {
         let Some(i) = self.current() else { return };
         let (path, dir, depth) = (self.rows[i].path.clone(), self.rows[i].dir, self.rows[i].depth);
         let open = self.expanded.contains(&path);
-        if self.nested_parents.contains(&path) && right == self.folded_files.contains(&path) {
+        if self.nested_parents.contains(&path) && right != self.open_parents.contains(&path) {
             self.toggle_nested(path, cx);
         } else if right && dir && !open {
             self.toggle(path, window, cx);
@@ -2156,9 +2188,12 @@ impl Tree {
 
     pub fn collapse_all(&mut self, cx: &mut Context<Self>) {
         self.expanded.clear();
-        self.folded_files.extend(self.nested_parents.iter().cloned());
+        self.open_parents.clear();
         self.expanded.extend(self.root.clone());
+        // The selection does not keep its parent open here.
+        let selected = self.selected.take();
         self.rebuild();
+        self.selected = selected;
         if self.selected.as_ref().is_some_and(|s| self.index_of(s).is_none()) {
             self.selected = None;
             self.multi.clear();
@@ -2178,7 +2213,7 @@ impl Tree {
                     self.load(path.clone(), window, cx);
                 }
             }
-            self.folded_files.retain(|file| !file.starts_with(&path));
+            self.open_parents.extend(self.nested_parents.iter().filter(|file| file.starts_with(&path)).cloned());
             self.expanded.extend(all);
         }
         self.rebuild();
@@ -2365,21 +2400,51 @@ impl Tree {
 
     /// Typing in the tree: the first row whose name holds the text is selected.
     fn type_ahead(&mut self, text: &str, cx: &mut Context<Self>) {
+        if self.query.is_empty() {
+            self.opened_by_typing.clear();
+        }
         self.query.push_str(text);
         self.jump(cx);
     }
 
     fn jump(&mut self, cx: &mut Context<Self>) {
-        let q = self.query.to_lowercase();
-        let n = self.rows.len();
-        let from = self.current().unwrap_or(0);
-        let hit = (0..n)
-            .map(|k| (from + k) % n.max(1))
-            .find(|i| !self.rows[*i].new && self.rows[*i].name.to_lowercase().contains(&q));
-        if let Some(i) = hit {
-            self.go(i, false, cx);
+        let from = (self.current().unwrap_or(0) + 1, 0);
+        let found = self.matches();
+        if let Some((_, path)) = found.iter().find(|(at, _)| *at >= from).or(found.first()).cloned() {
+            for parent in std::mem::take(&mut self.opened_by_typing) {
+                self.open_parents.remove(&parent);
+            }
+            let open = self.open_parents.clone();
+            self.selected = Some(path.clone());
+            self.rebuild();
+            self.opened_by_typing = self.open_parents.difference(&open).cloned().collect();
+            self.go_to(path, cx);
         }
         cx.notify();
+    }
+
+    /// The rows whose name holds the typed text, from the top, those of closed parents too: their place is the number
+    /// of the shown row, counted from 1, then the place under it.
+    fn matches(&self) -> Vec<((usize, usize), PathBuf)> {
+        let query = self.query.to_lowercase();
+        let hit = |name: &str| name.to_lowercase().contains(&query);
+        let shown = self.rows.iter().enumerate().filter(|(_, r)| !r.new && hit(&r.name));
+        let mut found: Vec<_> = shown.map(|(i, r)| ((i + 1, 0), r.path.clone())).collect();
+        let away = self.nested_away.iter().enumerate().filter(|(_, (_, _, name))| hit(name));
+        found.extend(away.map(|(n, (at, path, _))| ((*at, n + 1), path.clone())));
+        found.sort_unstable_by_key(|(at, _)| *at);
+        found
+    }
+
+    /// Selects the row of `path`; a closed parent that hides it opens.
+    fn go_to(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        if self.index_of(&path).is_none() {
+            self.reveal = Some(path.clone());
+            self.rebuild();
+        }
+        if let Some(i) = self.index_of(&path) {
+            self.go(i, false, cx);
+        }
     }
 
     fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2580,7 +2645,7 @@ impl Tree {
             this.open_chain(&dir);
             this.select(path.clone(), cx);
             this.load(dir, window, cx);
-            cx.emit(TreeEvent::Created(created));
+            this.announce(created, cx);
             if !folder {
                 cx.emit(TreeEvent::Open(path));
             }
@@ -2668,7 +2733,7 @@ impl Tree {
         self.after(task, dir.clone(), window, cx, move |this, window, cx| {
             this.open_chain(&dir);
             this.load(dir, window, cx);
-            cx.emit(TreeEvent::Created(created));
+            this.announce(created, cx);
             cx.emit(TreeEvent::Open(path));
         });
     }
@@ -2688,9 +2753,18 @@ impl Tree {
         self.after(task, dir.clone(), window, cx, move |this, window, cx| {
             this.open_chain(&dir);
             this.load(dir, window, cx);
-            cx.emit(TreeEvent::Created(vec![path.clone()]));
+            this.announce(vec![path.clone()], cx);
             cx.emit(TreeEvent::Open(path));
         });
+    }
+
+    /// Tells the window about new files; none of them is left in a closed parent.
+    fn announce(&mut self, created: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if self.nesting {
+            self.fresh.extend(created.iter().cloned());
+            self.rebuild();
+        }
+        cx.emit(TreeEvent::Created(created));
     }
 
     fn after(
@@ -4005,17 +4079,18 @@ impl Tree {
             FLATTEN => self.flatten = !self.flatten,
             UNITY_META => self.unity_meta_warnings = !self.unity_meta_warnings,
             FILE_NESTING => {
-                self.nesting = !self.nesting;
-                self.folded_files.clear();
+                (self.nesting, self.nesting_chosen) = (!self.nesting, true);
+                self.open_parents.clear();
             }
             NESTING_RULES => {
-                let input = self.nesting_rules.iter().map(|(p, c)| format!("{p}={c}")).collect::<Vec<_>>().join(", ");
+                let rows = nesting::rows(&self.nesting_rules);
                 let tree = cx.weak_entity();
                 let generated = tree.clone();
                 let prompt = Prompt {
                     title: "File Nesting Rules".into(),
-                    body: "Enter parent=child suffixes separated by commas, for example .js=.js.map, .ts=.js".into(),
-                    input: Some(input),
+                    body: "One parent suffix per line, its child suffixes separated by semicolons, for example .ts=.js; .js.map"
+                        .into(),
+                    input: None,
                     choices: vec![
                         Choice::new("Save", move |typed, _, cx| {
                             tree.update(cx, |t, cx| t.set_nesting_rules(typed, false, cx)).ok();
@@ -4027,7 +4102,13 @@ impl Tree {
                         Choice::cancel(),
                     ],
                 };
-                self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+                self.overlay.update(cx, |o, cx| {
+                    o.ask_message(prompt, &rows, window, cx);
+                    // A list is read from its top, a message is written on at its end.
+                    if let Some(area) = o.area() {
+                        area.update(cx, |a, cx| a.set_selected_range(0..0, cx));
+                    }
+                });
             }
             _ => {}
         }
@@ -4064,8 +4145,8 @@ impl Tree {
             file_details: self.file_details,
             compact: self.compact,
             flatten_packages: self.flatten,
-            nesting: self.nesting,
-            nesting_rules: self.nesting_rules.clone(),
+            nesting: self.nesting_chosen.then_some(self.nesting),
+            nesting_rules: Some(self.nesting_rules.clone()).filter(|r| *r != nesting::defaults()),
             pane: self.panes.chosen.clone(),
             unity_meta_warnings: self.unity_meta_warnings,
         };
@@ -4207,8 +4288,8 @@ impl Tree {
             return self.overlay.update(cx, |o, cx| o.notify(Level::Error, "Invalid file nesting rules", cx));
         };
         self.nesting_rules = if generated { nesting::with_generated(&rules) } else { rules };
-        self.folded_files.clear();
-        self.nesting = true;
+        self.open_parents.clear();
+        (self.nesting, self.nesting_chosen) = (true, true);
         self.save_options();
         self.rebuild();
         cx.notify();
@@ -4282,7 +4363,7 @@ impl Tree {
                     }
                     this.load(dir, window, cx);
                     if !cut && !moves.is_empty() {
-                        cx.emit(TreeEvent::Created(moves.into_iter().map(|(_, to)| to).collect()));
+                        this.announce(moves.into_iter().map(|(_, to)| to).collect(), cx);
                     }
                 }
                 Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
@@ -4499,10 +4580,10 @@ impl Render for Tree {
                                     })
                                     .when(this.nested_parents.contains(&row.path), |d| {
                                         let path = row.path.clone();
-                                        let icon = if this.folded_files.contains(&path) {
-                                            "chevron-right"
-                                        } else {
+                                        let icon = if this.open_parents.contains(&path) {
                                             "chevron-down"
+                                        } else {
+                                            "chevron-right"
                                         };
                                         d.child(
                                             div()

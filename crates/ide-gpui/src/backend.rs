@@ -107,6 +107,11 @@ pub enum BackendEvent {
         doc: DocId,
         result: IdeResult<ide_core::Rearrangement>,
     },
+    /// What Settings › Files cleans in the text about to be written.
+    SaveClean {
+        doc: DocId,
+        found: crate::saveclean::Cleaning,
+    },
     /// The host undid (or redid) the refactoring `id` over all its files.
     Refactored {
         id: u32,

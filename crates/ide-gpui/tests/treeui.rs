@@ -1016,29 +1016,188 @@ fn a_file_preview_keeps_typing_in_tree_search_and_arrows_cycle_only_matches(cx: 
 #[gpui_kit::test]
 fn file_nesting_tracks_new_and_removed_parents_and_reveal_selects_the_real_child(cx: &mut TestAppContext) {
     use ide_gpui::tree::cmd::FILE_NESTING;
-    let mut rig = rig_with(cx, |root| std::fs::write(root.join("app.js.map"), "unchanged").unwrap());
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        std::fs::write(root.join("app.js.map"), "unchanged").unwrap();
+    });
     let child = rig.project.join("app.js.map");
     let parent = rig.project.join("app.js");
     let depth = |r: &Rig| r.tree().read_with(&r.cx, |t, _| t.visible_depth(&child));
-    run_command(&mut rig, FILE_NESTING);
     assert_eq!(depth(&rig), Some(1));
     std::fs::write(&parent, "file").unwrap();
-    rig.until("nested after create", |r| depth(r) == Some(2));
+    rig.until("nested after create", |r| depth(r).is_none());
     let tree = rig.tree();
     tree.update(&mut rig.cx, |t, cx| t.select(parent.clone(), cx));
     rig.focus_tree();
+    rig.cx.simulate_keystrokes("right");
+    assert_eq!(depth(&rig), Some(2));
     rig.cx.simulate_keystrokes("left");
     assert_eq!(depth(&rig), None);
 
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.select_opened(&child, window, cx)));
     assert_eq!(rig.selection(), ["app.js.map"]);
+    assert_eq!(depth(&rig), Some(2));
     run_command(&mut rig, FILE_NESTING);
     assert_eq!(depth(&rig), Some(1));
     run_command(&mut rig, FILE_NESTING);
-    assert_eq!(depth(&rig), Some(2));
+    assert_eq!(depth(&rig), Some(2), "the selected file stays in sight");
     std::fs::remove_file(&parent).unwrap();
     rig.until("orphan after delete", |r| depth(r) == Some(1));
     assert_eq!(std::fs::read_to_string(&child).unwrap(), "unchanged");
+}
+
+/// The state of the Project view a session left in `ui-state.json`.
+fn tree_state(project: &std::path::Path, state: serde_json::Value) {
+    let data = project.parent().unwrap().join("data");
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("ui-state.json"), serde_json::json!({ "tree": state }).to_string()).unwrap();
+}
+
+fn stored_tree(rig: &Rig) -> serde_json::Value {
+    let bytes = std::fs::read(rig._dir.path().join("data/ui-state.json")).unwrap();
+    serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["tree"].take()
+}
+
+/// The rules as the File Nesting Rules dialog shows them; the dialog stays open.
+fn shown_rules(rig: &mut Rig) -> String {
+    run_command(rig, ide_gpui::tree::cmd::NESTING_RULES);
+    assert_eq!(rig.prompt().as_deref(), Some("File Nesting Rules"));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).expect("a field of several lines");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 0..0, "the list shows from its top");
+    area.read_with(&rig.cx, |a, _| a.value().to_string())
+}
+
+#[gpui_kit::test]
+fn the_nesting_rules_list_each_parent_once_and_saved_ones_stay(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let rules = shown_rules(&mut rig);
+    let parents: Vec<_> = rules.lines().map(|l| l.split('=').next().unwrap()).collect();
+    assert_eq!(parents, [".tsx", ".ts", ".mts", ".cts", ".js", ".scss", ".sass", ".less", ".css"]);
+    assert!(rules.contains("\n.css=.min.css; .min.css.map; .css.map"), "{rules}");
+    rig.answer("Cancel");
+
+    // Another option of the view stores no rules, so the default ones can grow with the next version.
+    run_command(&mut rig, ide_gpui::tree::cmd::FILE_DETAILS);
+    assert!(stored_tree(&rig).get("nesting_rules").is_none());
+
+    shown_rules(&mut rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
+    rig.cx.update(|window, cx| area.update(cx, |a, cx| a.set_value(".ts=.js; .js.map\n.go=_test.go", window, cx)));
+    rig.answer("Save");
+    assert_eq!(shown_rules(&mut rig), ".ts=.js; .js.map\n.go=_test.go");
+    let saved = serde_json::json!([[".ts", ".js"], [".ts", ".js.map"], [".go", "_test.go"]]);
+    assert_eq!(stored_tree(&rig)["nesting_rules"], saved);
+}
+
+/// The previous version wrote `nesting` and its two default rules with every option of the view.
+#[gpui_kit::test]
+fn nesting_rules_of_the_previous_version_stay_when_the_user_had_them(cx: &mut TestAppContext) {
+    let former = serde_json::json!([[".js", ".js.map"], [".css", ".css.map"]]);
+    let own = serde_json::json!([[".foo", ".bar"]]);
+    for (nesting, rules, shown) in [
+        (true, &former, ".js=.js.map\n.css=.css.map"),
+        (false, &own, ".foo=.bar"),
+        (true, &own, ".foo=.bar"),
+        (false, &former, ".tsx=.jsx"),
+    ] {
+        let state = serde_json::json!({ "nesting": nesting, "nesting_rules": rules });
+        let mut rig = rig_with(cx, |project| tree_state(project, state));
+        let found = shown_rules(&mut rig);
+        assert!(found.starts_with(shown), "{nesting} {rules}: {found}");
+    }
+}
+
+#[gpui_kit::test]
+fn typing_in_the_tree_finds_the_files_of_closed_groups(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        for name in ["app.js", "app.js.map", "app.ts", "lib.js", "lib.min.js"] {
+            std::fs::write(root.join(name), "").unwrap();
+        }
+    });
+    let all = ["sub", "a.txt", "app.ts", "b.txt", "bee.txt", "lib.js"];
+    assert_eq!(rig.visible(), all);
+    rig.focus_tree();
+    rig.cx.simulate_keystrokes("m i n");
+    assert_eq!(rig.selection(), ["lib.min.js"]);
+    assert_eq!(rig.visible(), ["sub", "a.txt", "app.ts", "b.txt", "bee.txt", "lib.js", "lib.min.js"]);
+    rig.click("tree-collapse");
+    assert_eq!(rig.visible(), all);
+
+    // The arrows walk the matches, those in closed groups included.
+    let (tree, first) = (rig.tree(), rig.project.join("a.txt"));
+    tree.update(&mut rig.cx, |t, cx| t.select(first, cx));
+    rig.focus_tree();
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.simulate_keystrokes("a p p");
+    assert_eq!(rig.selection(), ["app.ts"]);
+    for name in ["app.js", "app.js.map", "app.ts"] {
+        rig.cx.simulate_keystrokes("down");
+        assert_eq!(rig.selection(), [name]);
+    }
+    rig.cx.simulate_keystrokes("up");
+    assert_eq!(rig.selection(), ["app.js.map"]);
+}
+
+#[gpui_kit::test]
+fn a_new_file_that_nests_opens_its_group(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, |root| {
+        tree_state(root, serde_json::json!({ "nesting": true }));
+        std::fs::write(root.join("sub/app.ts"), "").unwrap();
+        std::fs::write(root.join("sub/app.js"), "").unwrap();
+    });
+    let depth = |r: &Rig, name: &str| {
+        let path = r.project.join(name);
+        r.tree().read_with(&r.cx, |t, _| t.visible_depth(&path))
+    };
+    rig.click("tree-row-0");
+    rig.until("sub open", |r| depth(r, "sub/app.ts") == Some(2));
+    assert_eq!(depth(&rig, "sub/app.js"), None);
+    right_click(&mut rig, "tree-row-0");
+    let new = rig.bounds("tree-menu-sub-0").center();
+    rig.cx.simulate_mouse_move(new, None, Modifiers::none());
+    rig.cx.run_until_parked();
+    rig.click("tree-menu-0-0");
+    for _ in 0..40 {
+        rig.cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    rig.cx.simulate_input("app.d.ts");
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the new file", |r| depth(r, "sub/app.d.ts") == Some(3));
+    assert_eq!(rig.selection(), ["app.d.ts"]);
+}
+
+/// File Nesting is on until the user says otherwise; a value in the saved state, also of the previous version, counts
+/// as their word.
+#[gpui_kit::test]
+fn file_nesting_is_on_unless_it_was_switched_off(cx: &mut TestAppContext) {
+    let compiled = |root: &std::path::Path| {
+        std::fs::write(root.join("app.ts"), "").unwrap();
+        std::fs::write(root.join("app.js"), "").unwrap();
+    };
+    let nested = |r: &Rig| !r.visible().contains(&"app.js".to_owned());
+    let mut fresh = rig_with(cx, compiled);
+    assert!(nested(&fresh));
+    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_DETAILS);
+    assert!(stored_tree(&fresh).get("nesting").is_none(), "another option does not make it a choice");
+    run_command(&mut fresh, ide_gpui::tree::cmd::FILE_NESTING);
+    assert!(!nested(&fresh));
+    assert_eq!(stored_tree(&fresh)["nesting"], false);
+
+    for (state, wanted) in [
+        (serde_json::json!({ "nesting": false, "nesting_rules": [[".js", ".js.map"], [".css", ".css.map"]] }), false),
+        (serde_json::json!({ "nesting": true, "nesting_rules": [[".ts", ".js"]] }), true),
+        (serde_json::json!({ "sort": "Type" }), true),
+    ] {
+        let rig = rig_with(cx, |root| {
+            compiled(root);
+            tree_state(root, state.clone());
+        });
+        assert_eq!(nested(&rig), wanted, "{state}");
+    }
 }
 
 #[gpui_kit::test]
