@@ -305,7 +305,7 @@ fn a_narrow_bar_moves_its_answers_to_a_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
-    use ide_gpui::theme::{self, Palette, Setting};
+    use ide_gpui::theme::Palette;
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
     let view = open(&mut a, "a.txt");
     a.new_task(&format!("edit a.txt {EDITED}"));
@@ -314,7 +314,9 @@ fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
     let stripe = |dark| Palette::of(dark).diff_inserted_stripe.opacity(1.);
     let base = |c: gpui_kit::Hsla| (c.h, c.s, c.l);
     assert_eq!(base(hue(&a)), base(stripe(false)));
-    a.cx().update(|_, cx| theme::set_setting(Setting { theme: "dark".into(), ..Setting::default() }, false, cx));
+    // Stored as well: the app reads the settings again once the file that `review_rig` wrote is seen.
+    let ws = a.rig.ws.clone();
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.choose_theme("dark", window, cx)));
     a.cx().run_until_parked();
     assert_eq!(base(hue(&a)), base(stripe(true)));
 }

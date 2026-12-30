@@ -110,7 +110,8 @@ fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.simulate_keystrokes("alt-enter");
     let s = state.clone();
-    rig.until("the action", |cx| {
+    // The list waits on a timer until the host has the text.
+    rig.until_clocked("the action", |cx| {
         s.read_with(cx, |s, _| s.code_action_menu_state().items.iter().any(|i| i.action.title == title))
     });
     let index = state

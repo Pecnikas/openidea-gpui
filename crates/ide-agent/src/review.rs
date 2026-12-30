@@ -364,6 +364,11 @@ pub(super) struct Queue {
     /// Settings › Agents › "Review edits in the editor"; off until the host says where to read it.
     setting: RwLock<Option<Setting>>,
     edits: Mutex<Vec<Edit>>,
+    /// Changed files no read has started for yet (`true`: the whole checkout). While there are some,
+    /// a read waits for its turn and takes what is added until then.
+    changed: Mutex<Option<(BTreeSet<PathBuf>, bool)>>,
+    /// Held by the one read of changed files that runs: each asks Git.
+    reading: Mutex<()>,
     state: Mutex<State>,
     /// Whether the IDE is moving files right now.
     moving: RwLock<Option<Setting>>,
@@ -1609,8 +1614,21 @@ impl Shared {
             }
             return;
         }
-        let paths = paths.to_vec();
-        self.runtime.spawn_blocking(move || shared.reconcile(&paths, full, |_| {}));
+        {
+            let mut changed = self.review.changed.lock();
+            let waits = changed.is_some();
+            let (files, all) = changed.get_or_insert_default();
+            files.extend(paths.iter().cloned());
+            *all |= full;
+            if waits {
+                return;
+            }
+        }
+        self.runtime.spawn_blocking(move || {
+            let _reading = shared.review.reading.lock();
+            let Some((files, full)) = shared.review.changed.lock().take() else { return };
+            shared.reconcile(&files.into_iter().collect::<Vec<_>>(), full, |_| {});
+        });
     }
 
     pub(super) fn review_mode(self: &Arc<Self>, id: &str, on: bool) {
