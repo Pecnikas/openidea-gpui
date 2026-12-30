@@ -915,7 +915,7 @@ fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppCon
     assert!(
         on_screen(&mut rig, "db-prefix-app.db/main/order_") && on_screen(&mut rig, "db-node-app.db/main/order_notes")
     );
-    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selection()), [notes.clone()]);
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selection()), std::slice::from_ref(&notes));
     press(&mut rig, "left left");
     assert!(!on_screen(&mut rig, "db-node-app.db/main/order_notes"), "the group is folded");
     panel.update(&mut rig.cx, |p, cx| p.reveal(notes, cx));

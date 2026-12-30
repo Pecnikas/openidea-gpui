@@ -3701,6 +3701,7 @@ fn git_toolbox_does_not_fetch_untrusted_projects() {
         documents: f.workspace.documents.clone(),
         trusted: false,
         event_read_gate: Mutex::default(),
+        on_write_check: Mutex::default(),
         diagnostics: Mutex::default(),
         settings: Mutex::default(),
         global_settings: Mutex::default(),
