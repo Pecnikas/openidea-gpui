@@ -123,7 +123,12 @@ impl Launcher for ProcessLauncher {
             .map(|peer| (peer, None));
         }
         let binary = binary.ok_or(LaunchError::Missing)?;
-        Peer::spawn(&binary.to_string_lossy(), &config.args, root, &env, handler, on_stderr)
+        // A write that makes no progress for this long means the server stopped reading stdin
+        // (deadlock, a long GC pause is shorter). The queue stays unbounded: a burst of didOpen
+        // can be large, and the timeout already bounds how long it can grow.
+        const WRITE_PROGRESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+        let command = binary.to_string_lossy();
+        Peer::spawn_with_write_timeout(&command, &config.args, root, &env, handler, on_stderr, WRITE_PROGRESS_TIMEOUT)
             .map(|peer| (peer, Some(binary.clone())))
             .map_err(|e| LaunchError::Failed(format!("failed to start {}: {e}", binary.display())))
     }

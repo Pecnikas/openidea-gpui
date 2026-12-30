@@ -167,6 +167,12 @@ fn block_text(collection: &Collection, indent: usize, unit: usize, expands: Expa
             };
             return Some(format!("- {own}{text}").trim_end().to_owned());
         };
+        // In column zero a plain key can start or end a document.
+        let marker = |m| key.strip_prefix(m).is_some_and(|rest: &str| rest.starts_with([' ', '\t']));
+        let key = match indent == 0 && (marker("---") || marker("...")) {
+            true => &*format!("\"{}\"", key.replace('\\', "\\\\").replace('"', "\\\"")),
+            false => *key,
+        };
         let Some(nested) = nested else {
             return Some(format!("{key}: {}", kept_text(value)?).trim_end().to_owned());
         };
@@ -368,6 +374,15 @@ mod tests {
                 ("a: |[&y {b: 2}]\nc: *y\n", "a:\n  - &y\n    b: 2\nc: *y\n"),
             ],
         );
+        // Keys that would start or end a document in column zero.
+        changes(
+            EXPAND,
+            &[(
+                "{--- title: |one, ... summary: two, ---plain: three}\n",
+                "\"--- title\": one\n\"... summary\": two\n---plain: three\n",
+            )],
+        );
+        changes(ALL, &[("|{... section: {--- note: ok}}\n", "\"... section\":\n  --- note: ok\n")]);
         assert_eq!(titles("yaml", "a: [|1, 2]\n"), [EXPAND]);
         assert_eq!(titles("yaml", "x:\n  a: [1]| # one\n  b: 2\n"), [EXPAND]);
     }

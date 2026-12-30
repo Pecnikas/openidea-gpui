@@ -308,6 +308,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::None),
     ),
     builtin(
+        "builtin:regexp-duplicate-alternation-branch",
+        "regexp-duplicate-alternation-branch",
+        "Duplicate branch in alternation",
+        "RegExp",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:php-unnecessary-stop-statement",
         "php-unnecessary-stop-statement",
         "Unnecessary 'return/continue' statement",
@@ -354,6 +361,129 @@ pub const BUILTINS: &[Builtin] = &[
         "Unnecessary 'else'",
         "PHP",
         Some(InspectionLevel::None),
+    ),
+    // Intelephense reports the same error; the fixes are offered on it, too.
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:php-void-return-value",
+            "php-void-return-value",
+            "Value returned from a 'void' function",
+            "PHP",
+            Some(InspectionLevel::Error),
+        )
+    },
+    builtin(
+        "builtin:php-switch-match",
+        "php-switch-match",
+        "'switch' can be replaced with 'match' expression",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-str-functions",
+        "php-str-functions",
+        "'strpos()' or 'substr()' can be replaced with 'str_*()'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-dirname-file",
+        "php-dirname-file",
+        "'dirname(__FILE__)' can be replaced with '__DIR__'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-isset-coalesce",
+        "php-isset-coalesce",
+        "'isset' can be replaced with '??'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:php-is-null",
+            "php-is-null",
+            "'is_null()' can be replaced with a comparison",
+            "PHP",
+            Some(InspectionLevel::WeakWarning),
+        )
+    },
+    builtin(
+        "builtin:php-get-class",
+        "php-get-class",
+        "'get_class()' can be replaced with '::class'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-type-cast",
+        "php-type-cast",
+        "Function call can be replaced with a type cast",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-combined-assignment",
+        "php-combined-assignment",
+        "Assignment can be replaced with a combined assignment",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-alias-function",
+        "php-alias-function",
+        "Function alias usage",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-short-ternary",
+        "php-short-ternary",
+        "Ternary can be replaced with '?:'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-redundant-cast",
+        "php-redundant-cast",
+        "Redundant cast",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    // Pest and Laravel bind closures to an object, which a static one refuses.
+    Builtin {
+        enabled: false,
+        ..builtin(
+            "builtin:php-static-closure",
+            "php-static-closure",
+            "Closure can be static",
+            "PHP",
+            Some(InspectionLevel::WeakWarning),
+        )
+    },
+    builtin(
+        "builtin:php-nullsafe",
+        "php-nullsafe",
+        "Ternary can be replaced with '?->'",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-first-class-callable",
+        "php-first-class-callable",
+        "'Closure::fromCallable()' can be replaced with a first-class callable",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:php-implode-order",
+        "php-implode-order",
+        "Legacy 'implode()' argument order",
+        "PHP",
+        Some(InspectionLevel::WeakWarning),
     ),
     builtin(
         "builtin:html-required-alt-attribute",

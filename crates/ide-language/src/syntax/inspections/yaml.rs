@@ -4,6 +4,7 @@ use super::{Finding, fixed};
 use crate::syntax::intentions::Ask;
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind};
 use regex_lite::Regex;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -31,7 +32,11 @@ pub(super) fn recursive_alias(ask: &Ask, out: &mut Vec<Finding>) {
             }
             "alias" => {
                 let range = node.byte_range();
-                let value = anchored.get(&ask.text[range.start + 1..range.end]);
+                let name = &ask.text[range.start + 1..range.end];
+                // In `{*a: 1}` the grammar takes the `:` of the key for a part of the name.
+                let key = || ancestors(node).nth(2).is_some_and(|p| matches!(p.kind(), "flow_mapping" | "ERROR"));
+                let short = name.strip_suffix(':').filter(|short| anchored.contains_key(short) && key());
+                let value = anchored.get(name).or_else(|| anchored.get(short?));
                 if value.is_some_and(|v| v.start <= range.start && range.end <= v.end) {
                     out.push(Finding {
                         producer: "yaml-recursive-alias",
@@ -103,8 +108,64 @@ fn is_scalar(node: Node) -> bool {
     matches!(node.kind(), "plain_scalar" | "double_quote_scalar" | "single_quote_scalar")
 }
 
+/// What a key written as `source` says; the quotes and the escapes in them are not part of it.
+fn key_text(source: &str) -> Cow<'_, str> {
+    let inner = |quote| source.strip_prefix(quote).map(|rest| rest.strip_suffix(quote).unwrap_or(rest));
+    if let Some(single) = inner('\'') {
+        return single.replace("''", "'").into();
+    }
+    match inner('"') {
+        Some(double) if double.contains('\\') => unescaped(double).into(),
+        Some(double) => double.into(),
+        None => source.into(),
+    }
+}
+
+/// The text of a double-quoted scalar; an escape YAML does not have stays as it is written.
+fn unescaped(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let Some(code) = rest[1..].chars().next() else { break };
+        let digits = match code {
+            'x' => 2,
+            'u' => 4,
+            'U' => 8,
+            _ => 0,
+        };
+        let hex = rest.get(2..2 + digits).filter(|h| digits > 0 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let value = match code {
+            _ if hex.is_some() => hex.and_then(|h| char::from_u32(u32::from_str_radix(h, 16).ok()?)),
+            '0' => Some('\0'),
+            'a' => Some('\x07'),
+            'b' => Some('\x08'),
+            't' | '\t' => Some('\t'),
+            'n' => Some('\n'),
+            'v' => Some('\x0b'),
+            'f' => Some('\x0c'),
+            'r' => Some('\r'),
+            'e' => Some('\x1b'),
+            ' ' | '"' | '/' | '\\' => Some(code),
+            'N' => Some('\u{85}'),
+            '_' => Some('\u{a0}'),
+            'L' => Some('\u{2028}'),
+            'P' => Some('\u{2029}'),
+            _ => None,
+        };
+        let end = 1 + code.len_utf8() + hex.map_or(0, str::len);
+        match value {
+            Some(value) => out.push(value),
+            None => out.push_str(&rest[..end]),
+        }
+        rest = &rest[end..];
+    }
+    out + rest
+}
+
 /// The sequence the value `node` is in and the keys to it from there; `None` for a key and outside of sequences.
-fn place<'a>(node: Node, text: &'a str) -> Option<(usize, Vec<&'a str>)> {
+fn place<'a>(node: Node, text: &'a str) -> Option<(usize, Vec<Cow<'a, str>>)> {
     let mut keys = Vec::new();
     let mut from = node;
     for at in ancestors(node).skip(1) {
@@ -118,7 +179,7 @@ fn place<'a>(node: Node, text: &'a str) -> Option<(usize, Vec<&'a str>)> {
                 let scalar = key.and_then(|k| all_children(k).into_iter().find(|n| is_scalar(*n)));
                 let source = scalar.or(key).map_or("", |k| &text[k.byte_range()]);
                 let plain = scalar.is_none_or(|s| s.kind() == "plain_scalar");
-                keys.push(if plain { source } else { &source[1..source.len() - 1] });
+                keys.push(if plain { source.into() } else { key_text(source) });
             }
             "flow_mapping" if matches!(from.kind(), "flow_node") => return None,
             _ => {}
@@ -203,12 +264,18 @@ mod tests {
         assert_eq!(found("x: &an\n  y: *an\n  z:\n    - *an\n"), ["*an", "*an"]);
         assert_eq!(found("- &a\n  <<: *a\n"), ["*a"]);
         assert_eq!(found("- &a !!seq [*a]\n"), ["*a"]);
+        // The `:` behind the name of an alias is the key's, unless another follows.
+        assert_eq!(found("x: &a {*a: 1}\n"), ["*a:"]);
+        assert_eq!(found("x: &a: [*a:]\n"), ["*a:"]);
+        assert_eq!(found("x: &a: { *a: : 1 }\n"), ["*a:"]);
         for kept in [
             "x: &a 1\ny: *a\n",
             "x: *a\n",
             "x: &a\n  y: 1\n---\nx: *a\n",
             "x: &a\n  y: &a 1\n  z: *a\n",
             "x: &a {}\ny: &b {z: *a}\n",
+            "x: &a: 1\ny: &a [*a:]\n",
+            "x: &a [*a:]\n",
         ] {
             assert!(found(kept).is_empty(), "{kept}");
         }
@@ -266,6 +333,31 @@ mod tests {
             "items:\n  - 1\n  - 2\n  - |\n    text\n",
             "base: &a x\nitems:\n  - 1\n  - *a\n",
             "items:\n  - true\n",
+        ] {
+            assert!(found(kept).is_empty(), "{kept}");
+        }
+    }
+
+    #[test]
+    fn keys_are_compared_by_what_they_say() {
+        let found = |text: &str| -> Vec<String> {
+            check("yaml", "yaml-incompatible-types", text).into_iter().map(|f| f.1).collect()
+        };
+        for (text, wrong) in [
+            ("- user's id: alpha\n- 'user''s id': 1\n", "1"),
+            ("- 'user''s id': alpha\n- \"user's id\": 1\n", "1"),
+            ("- name: first\n- \"na\\u006de\": 42\n- \"n\\x61me\": last\n", "42"),
+            (r#"[{'a"b': first}, {"a\"b": 1}]"#, "1"),
+            (r#"[{🚀: first}, {"\U0001F680": 2}]"#, "2"),
+            (r#"[{'one\ntwo': first}, {"one\\ntwo": 1}]"#, "1"),
+        ] {
+            assert_eq!(found(text), [wrong], "{text}");
+        }
+        for kept in [
+            "- user''s id: alpha\n- 'user''s id': 1\n",
+            "- \"user''s id\": alpha\n- 'user''s id': 1\n",
+            r#"[{'one\ntwo': first}, {"one\ntwo": 1}]"#,
+            r#"[{name: first}, {"\UFFFFFFFF": 1}]"#,
         ] {
             assert!(found(kept).is_empty(), "{kept}");
         }

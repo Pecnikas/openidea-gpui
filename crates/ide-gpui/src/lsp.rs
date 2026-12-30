@@ -735,14 +735,34 @@ pub fn word_start(text: &Rope, offset: usize) -> usize {
     offset - len
 }
 
-/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions.
+/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions. Only those
+/// are compared as a whole.
 fn without_duplicates(items: &mut Vec<CompletionItem>) {
-    let mut seen = std::collections::HashSet::new();
-    items.retain(|i| {
-        let key =
-            (i.server, &i.label, &i.label_detail, &i.label_description, &i.detail, i.kind, &i.insert_text, &i.data);
-        seen.insert(format!("{key:?}{:?}", i.additional_edits))
-    });
+    let mut first = std::collections::HashMap::<(&str, &str), Vec<&CompletionItem>>::new();
+    let kept: Vec<bool> = items
+        .iter()
+        .map(|i| {
+            let same = first.entry((&i.label, &i.insert_text)).or_default();
+            let repeated = same.iter().any(|s| {
+                (s.server, &s.label_detail, &s.label_description, &s.detail, s.kind, &s.data, &s.additional_edits)
+                    == (
+                        i.server,
+                        &i.label_detail,
+                        &i.label_description,
+                        &i.detail,
+                        i.kind,
+                        &i.data,
+                        &i.additional_edits,
+                    )
+            });
+            if !repeated {
+                same.push(i);
+            }
+            !repeated
+        })
+        .collect();
+    let mut kept = kept.into_iter();
+    items.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// What the web filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
@@ -1355,6 +1375,7 @@ impl CompletionProvider for Provider {
             crate::pomcomplete::elements(&text.to_string(), offset, &unit)
         });
         let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
+        let feature_of = manifest.map(|_| text.to_string()).filter(|t| crate::manifest::in_word_string(t, offset));
         // A package.json completes the versions of a dependency's requirement from the npm registry.
         let package_json = self
             .view
@@ -1512,6 +1533,13 @@ impl CompletionProvider for Provider {
                     {
                         return Ok((crate::manifest::version_list(&whole, at, &item), true));
                     }
+                }
+                // The features of a dependency whose sources are here come from its own manifest, also offline.
+                if let Some((offset, whole)) = manifest.zip(feature_of)
+                    && let Ok(Some(found)) =
+                        ide_host::ops::dependencies::cargo_dependency_features(&host, &w, doc, offset, id).await
+                {
+                    return Ok((crate::manifest::feature_list(&whole, found), false));
                 }
                 // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.
                 let cargo = ide_host::ops::dependencies::cargo_completion;
@@ -2287,7 +2315,9 @@ impl DefinitionProvider for Provider {
             && let django =
                 (crate::django::applies(&view.read(cx).language) || self.python && crate::django::on_name(text, offset))
             && let inherited = self.inherit_doc(text, offset, cx)
-            && (cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
+            && let feature =
+                (crate::manifest::is_manifest(&path) && crate::manifest::in_word_string(&text.to_string(), offset))
+            && (feature || cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
             let version = view.read(cx).sync_version();
@@ -2305,6 +2335,10 @@ impl DefinitionProvider for Provider {
                         None => Vec::new(),
                     };
                     Some((found, tag))
+                } else if feature {
+                    let source = source.to_string();
+                    let at = crate::manifest::units(&source, offset);
+                    crate::manifest::feature_target(&host, &w, doc, &source, at).await
                 } else if cucumber {
                     crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
                 } else if django {

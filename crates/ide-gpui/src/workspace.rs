@@ -1189,6 +1189,7 @@ impl Workspace {
                     if files.sync_on_focus {
                         this.sync_from_disk(cx);
                     }
+                    this.recheck_editor_servers(cx);
                 } else {
                     if files.auto_save {
                         this.editors.update(cx, |e, cx| e.save_all(cx));
@@ -3995,6 +3996,17 @@ impl Workspace {
             }
         })
         .detach();
+    }
+
+    /// Servers inside another editor (Godot's) check a file only when it is sent to them.
+    fn recheck_editor_servers(&self, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, |host, w| async move {
+            if let Ok(project) = host.project(&w) {
+                project.lsp.recheck_editor_attached_documents();
+            }
+            Ok(())
+        });
+        cx.spawn(async move |_, _| task.await.ok()).detach();
     }
 
     pub fn everywhere(&self) -> &Entity<crate::everywhere::Everywhere> {

@@ -163,3 +163,36 @@ fn vim_normal_mode_leaves_the_keys_of_a_rename_to_the_editor(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert_eq!(text(&rig), "let bar = 1;\nuse(bar);\n");
 }
+
+/// A rename the server could not do as a whole: nothing changes before it is confirmed, and then the checked rows do.
+#[gpui_kit::test]
+fn a_rename_to_review_changes_what_is_checked(cx: &mut TestAppContext) {
+    use ide_core::{FileEdit, Pos, Range, TextEdit, WorkspaceEdit};
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", BODY)]);
+    open(&mut rig, BODY.len());
+    let v = view(&rig);
+    let (path, root) = (v.read_with(&rig.cx, |v, _| v.path.clone()), rig.project().canonicalize().unwrap());
+    let change = |line, from| TextEdit {
+        range: Range::new(Pos::new(line, from), Pos::new(line, from + 3)),
+        new_text: "bar".into(),
+    };
+    let show = |rig: &mut Rig| {
+        let edits = vec![change(0, 4), change(1, 4)];
+        let files = vec![FileEdit::Edit { path: path.clone().into(), edits, version: None }];
+        let edit = WorkspaceEdit { files, ..Default::default() };
+        let review = ide_gpui::renamepreview::Review::new(edit, true, &root, |p| std::fs::read_to_string(p).ok());
+        let v = v.clone();
+        rig.cx.update(|window, cx| ide_gpui::renamepreview::open(v, "bar", review, window, cx));
+        rig.until("the preview", |cx| cx.debug_bounds("edit-preview").is_some());
+    };
+    show(&mut rig);
+    assert!(rig.cx.debug_bounds("edit-preview-check-1").is_some());
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), "let foo = 1;\nuse(foo);\n", "Escape renames nothing");
+    show(&mut rig);
+    rig.cx.simulate_keystrokes("down space enter");
+    let v = view(&rig);
+    rig.until("the checked change", |cx| v.read_with(cx, |v, cx| v.text(cx)) == "let bar = 1;\nuse(foo);\n");
+    rig.until("the closed preview", |cx| cx.debug_bounds("edit-preview").is_none());
+}

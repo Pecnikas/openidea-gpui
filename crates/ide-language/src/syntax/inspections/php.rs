@@ -9,7 +9,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 /// Goes through every node of the file; what is in one `visit` returns false for is skipped.
-fn walk<'t>(ask: &Ask<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
+pub(super) fn walk<'t>(ask: &Ask<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
     let mut stack: Vec<Node> = ask.tree.map(|t| t.root_node()).into_iter().collect();
     while let Some(node) = stack.pop() {
         if visit(node) {
@@ -18,7 +18,7 @@ fn walk<'t>(ask: &Ask<'t>, visit: &mut dyn FnMut(Node<'t>) -> bool) {
     }
 }
 
-fn has_comment(node: Node) -> bool {
+pub(in crate::syntax) fn has_comment(node: Node) -> bool {
     node.kind() == "comment" || all_children(node).into_iter().any(has_comment)
 }
 

@@ -7016,6 +7016,7 @@ dependencies = [
  "ide-vfs",
  "ignore",
  "quick-xml 0.42.0",
+ "semver",
  "serde",
  "serde_json",
  "sha2 0.10.9",

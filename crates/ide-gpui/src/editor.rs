@@ -447,6 +447,14 @@ pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx:
     });
 }
 
+/// What came of asking for a rename.
+enum Renaming {
+    /// The files changed, and what to add to that.
+    Done(usize, Option<String>),
+    Review(crate::renamepreview::Review),
+    Refused(String),
+}
+
 impl DocView {
     /// The menu of a right-click, at the caret; at the top of the text when the caret is scrolled away.
     fn menu_at_caret(&mut self, cx: &mut Context<Self>) {
@@ -2124,6 +2132,8 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         let python = self.language == "python";
+        let scripts = crate::jschain::has_scripts(&self.language) || self.language == "html";
+        let new_name = name.clone();
         self.ask_at(
             at,
             move |host, w, id, doc, pos| async move {
@@ -2133,20 +2143,34 @@ impl DocView {
                     false => None,
                 };
                 let (edit, note) = match fixture {
-                    Some(FixtureRename::Refused(why)) => return Ok(Err(why)),
+                    Some(FixtureRename::Refused(why)) => return Ok(Renaming::Refused(why)),
                     Some(FixtureRename::Edit(edit, note)) => (edit, note.map(|n| format!("; {n}"))),
                     None => {
                         let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
-                        let note = renamed.incomplete.map(|_| "; some usages could not be checked (a language server was not ready or too many files), review the rest".to_owned());
+                        let incomplete = renamed.incomplete.is_some();
+                        // A shorthand property can stand for another name than the one that is renamed.
+                        if !renamed.edit.files.is_empty() && (incomplete || (renamed.preview && scripts)) {
+                            let project = host.project(&w)?;
+                            let read = |path: &std::path::Path| project.text_of(path).ok();
+                            let review =
+                                crate::renamepreview::Review::new(renamed.edit, incomplete, &project.root, read);
+                            return Ok(Renaming::Review(review));
+                        }
+                        let note = incomplete.then(|| "; some usages could not be checked".to_owned());
                         (renamed.edit, note)
                     }
                 };
                 let files = edit.files.len();
                 ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
-                Ok(Ok((files, note)))
+                Ok(Renaming::Done(files, note))
             },
-            |this, done, _, cx| match done {
-                Ok((files, note)) => {
+            move |this, done, window, cx| match done {
+                Renaming::Review(review) => {
+                    let view = cx.entity();
+                    // The preview reads the workspace, which may be asking for this rename.
+                    window.defer(cx, move |window, cx| crate::renamepreview::open(view, &new_name, review, window, cx));
+                }
+                Renaming::Done(files, note) => {
                     let note = note.unwrap_or_default();
                     this.say(
                         Level::Info,
@@ -2154,7 +2178,7 @@ impl DocView {
                         cx,
                     )
                 }
-                Err(why) => this.say(Level::Error, why, cx),
+                Renaming::Refused(why) => this.say(Level::Error, why, cx),
             },
             window,
             cx,

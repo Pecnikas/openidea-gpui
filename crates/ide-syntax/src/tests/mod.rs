@@ -3,6 +3,7 @@
 
 mod jvm;
 mod locals_langs;
+mod shorthands;
 mod structure;
 mod tree;
 

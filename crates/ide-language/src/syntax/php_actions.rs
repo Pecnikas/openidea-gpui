@@ -68,7 +68,17 @@ fn list_syntax(sides: &[Node], at: usize, no_short: bool) -> Option<Intention> {
         return None;
     }
     let mut edits = Vec::new();
-    convert_list(list, short, &mut edits)?;
+    // PHP rejects a target that mixes both, so a nested pattern converts with those around it.
+    let outer = std::iter::successors(Some(list), |n| {
+        let parent = n.parent().map(|p| if p.kind() == "by_ref" { p.parent().unwrap_or(p) } else { p });
+        parent.filter(|p| matches!(p.kind(), "list_literal" | "array_creation_expression"))
+    });
+    let outer = outer.last()?;
+    if outer.parent()?.has_error() {
+        return None;
+    }
+    convert_list(outer, short, &mut edits)?;
+    edits.sort_by_key(|(range, _)| range.start);
     let title = if short { "Convert to short list syntax" } else { "Convert to traditional list syntax" };
     Some(rewrite(title, edits, at))
 }
