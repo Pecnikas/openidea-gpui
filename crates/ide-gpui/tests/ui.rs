@@ -248,6 +248,35 @@ fn typing_replaces_the_value_a_question_starts_with(cx: &mut TestAppContext) {
     }
 }
 
+/// Enter comes with a line break, on macOS and in the tests, which must not replace the selected value.
+#[gpui_kit::test]
+fn enter_answers_a_question_with_the_value_it_starts_with(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    for file_name in [false, true] {
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let given = answer.clone();
+        let prompt = ide_gpui::prompt::Prompt {
+            title: "Name".into(),
+            body: String::new(),
+            input: Some("a.txt".into()),
+            choices: vec![
+                ide_gpui::prompt::Choice::new("OK", move |text, _, _| *given.borrow_mut() = text).primary(),
+                ide_gpui::prompt::Choice::cancel(),
+            ],
+        };
+        rig.cx.update(|window, cx| {
+            overlay.update(cx, |o, cx| match file_name {
+                true => o.ask_file_name(prompt, window, cx),
+                false => o.ask(prompt, window, cx),
+            })
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes("enter");
+        assert_eq!(answer.borrow().as_deref(), Some("a.txt"));
+    }
+}
+
 #[gpui_kit::test]
 fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppContext) {
     let mut rig = rig(cx, &[("a.txt", "x")]);
