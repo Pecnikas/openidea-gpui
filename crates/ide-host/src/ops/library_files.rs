@@ -112,7 +112,9 @@ fn lists(cache: &Cache, roots: &[PathBuf]) -> Arc<Lists> {
                 .filter(|rest| !rest.as_os_str().is_empty())
                 .collect();
             for name in read.iter().filter(|name| !nested.iter().any(|dir| Path::new(name).starts_with(dir))) {
-                files.push((archive.join(name), format!("{folder}/{name}")));
+                let mut path = archive.clone();
+                path.extend(name.split('/'));
+                files.push((path, format!("{folder}/{name}")));
             }
         } else {
             for name in read.iter() {
