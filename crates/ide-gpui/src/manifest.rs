@@ -298,6 +298,47 @@ pub fn completion_list(found: ide_workspace::dependencies::CargoCompletion) -> i
     ide_lsp::types::CompletionList { is_incomplete: true, items }
 }
 
+/// Whether `at` (bytes) can be in a string that names a feature: those have no space, unlike most others.
+pub fn in_word_string(text: &str, at: usize) -> bool {
+    let Some((before, after)) = text.split_at_checked(at) else { return false };
+    let stops = |c: char| c.is_whitespace() || c == '"' || c == '\'';
+    let quoted = |c: Option<char>| matches!(c, Some('"' | '\''));
+    quoted(before.trim_end_matches(|c| !stops(c)).chars().next_back())
+        && quoted(after.trim_start_matches(|c| !stops(c)).chars().next())
+}
+
+/// The features a dependency offers that its `features = […]` in `text` doesn't list yet, with what each turns on.
+pub fn feature_list(
+    text: &str,
+    found: ide_host::ops::dependencies::CargoDependencyFeatures,
+) -> ide_lsp::types::CompletionList {
+    let range = ide_core::Range::new(pos_of(text, found.from), pos_of(text, found.to));
+    let items = found.features.into_iter().filter(|f| !found.listed.contains(&f.name));
+    let items = items.map(|f| ide_workspace::dependencies::CargoCompletionItem {
+        detail: (!f.enables.is_empty()).then(|| f.enables.join(", ")),
+        insert: f.name.clone(),
+        label: f.name,
+    });
+    completion_list(ide_workspace::dependencies::CargoCompletion { range, items: items.collect() })
+}
+
+/// Go to Declaration on a feature at `at` (UTF-16) of the `Cargo.toml` `text`: its key in the dependency's own
+/// manifest, and the bytes of the name.
+pub async fn feature_target(
+    host: &ide_host::Host,
+    window: &str,
+    doc: ide_core::DocId,
+    text: &str,
+    at: u32,
+) -> Option<(Vec<ide_core::Location>, std::ops::Range<usize>)> {
+    let request = ide_core::RequestId::next();
+    let ask = ide_host::ops::dependencies::cargo_dependency_features;
+    let found = ask(host, window, doc, at, request).await.ok()??;
+    let origin = bytes(text, found.from)..bytes(text, found.to);
+    let feature = found.features.iter().find(|f| Some(f.name.as_str()) == text.get(origin.clone()))?;
+    Some((vec![ide_core::Location { path: found.manifest, range: feature.range, uri: None }], origin))
+}
+
 /// Version completion in a `package.json` (web `versionCompletions`): the registry's versions of the dependency whose
 /// requirement holds the caret (`offset`, UTF-16), newest first, those that start with what was typed after the range
 /// operator; the operator (`^`, `~`, `>=`) stays in front of the chosen version.

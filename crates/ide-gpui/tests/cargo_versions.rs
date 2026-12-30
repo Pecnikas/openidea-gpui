@@ -252,3 +252,42 @@ fn blocked_background_requests_ask_nothing_until_they_are_allowed_again(cx: &mut
         intel.read_with(cx, |i, _| i.diagnostics_for(&path)).iter().any(|d| d.message.starts_with("A newer"))
     });
 }
+
+/// The features of a crate of the workspace come from its manifest, and one of them leads there.
+#[gpui_kit::test]
+fn the_features_of_a_path_dependency_are_offered_and_opened(cx: &mut TestAppContext) {
+    let manifest = b"[package]\nname = \"app\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[dependencies]\n\
+own = { path = \"own\", features = [\"fast\", \"\"] }\n";
+    let own = b"[package]\nname = \"own\"\nversion = \"0.1.0\"\n\n[features]\nfast = []\nfull = [\"fast\"]\n";
+    let mut rig = common::rig_with(
+        cx,
+        &[("Cargo.toml", manifest), ("src/lib.rs", b""), ("own/Cargo.toml", own), ("own/src/lib.rs", b"")],
+    );
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let at = "own = { path = \"own\", features = [\"fast\", \"".len() as u32;
+    let state = open_at(&mut rig, Position::new(6, at));
+    rig.cx.simulate_keystrokes("f");
+    let s = state.clone();
+    rig.until("the features", move |cx| listed(&s, cx).first().is_some_and(|l| l == "full"));
+    assert!(!listed(&state, &mut rig.cx).contains(&"fast".to_owned()), "without the one listed already");
+    rig.cx.simulate_keystrokes("enter");
+    let s = state.clone();
+    rig.until("the feature", move |cx| {
+        s.read_with(cx, |s, _| s.text().to_string().contains("features = [\"fast\", \"full\"]"))
+    });
+
+    rig.cx.simulate_keystrokes("cmd-b");
+    let ws = rig.ws.clone();
+    let there = move |cx: &mut VisualTestContext| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx))?;
+        let (path, cursor) = view.read_with(cx, |v, cx| (v.path.clone(), v.state.read(cx).cursor_position()));
+        path.ends_with("own/Cargo.toml").then_some((cursor.line, cursor.character))
+    };
+    rig.until("the declaration", |cx| there(cx).is_some());
+    let ws = rig.ws.clone();
+    let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.until("the caret on it", move |cx| {
+        view.read_with(cx, |v, cx| v.state.read(cx).cursor_position()) == Position::new(6, 0)
+    });
+}
