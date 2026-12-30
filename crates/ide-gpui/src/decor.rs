@@ -1628,13 +1628,20 @@ fn tint_folds(view: &mut DocView, cx: &App) {
     view.decor.fold_tints.replace(tints);
 }
 
+/// Whether only whitespace or the end of a line touches `at`: there is no element to ask a server about. Punctuation may
+/// be one: rust-analyzer marks the exits of a function at `?` and `->`.
+fn blank_at(text: &gpui_kit::component::input::Rope, at: usize) -> bool {
+    let (before, after) = (text.chars_at(at).reversed().next(), text.chars_at(at).next());
+    [before, after].into_iter().flatten().all(char::is_whitespace)
+}
+
 fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
     let (selection, text, carets) = {
         let s = view.state.read(cx);
         (s.selected_range(), s.text().clone(), s.selections().len())
     };
     let p = *theme::palette(cx);
-    let task = if selection.is_empty() {
+    let task = if selection.is_empty() && !blank_at(&text, selection.start) {
         view.decor.selected.set(Vec::new(), cx);
         fetch(
             cx,
@@ -1893,6 +1900,13 @@ mod tests {
         assert_eq!(scan("a(b)c) x".chars(), '[', ']', &none), None);
         assert_eq!(scan("x(a(b)".chars().rev(), ')', '(', &none), Some((4, 1)));
         assert_eq!(scan("a)b)".chars(), '(', ')', &|passed, _| passed == 1), Some((3, 1)));
+    }
+
+    #[test]
+    fn only_whitespace_around_the_caret_is_no_element() {
+        let text = gpui_kit::component::input::Rope::from_str("a  b\n\n?");
+        let blank: Vec<usize> = (0..=text.len()).filter(|at| blank_at(&text, *at)).collect();
+        assert_eq!(blank, [2, 5]);
     }
 
     #[test]
