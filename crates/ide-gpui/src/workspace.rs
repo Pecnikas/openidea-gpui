@@ -3332,11 +3332,78 @@ impl Workspace {
     pub fn compare_directories(
         &mut self,
         left: PathBuf,
+        if mode == crate::hierarchy::Mode::Type {
+            return self.show_type_hierarchy(window, cx);
+        }
         right: PathBuf,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::dircompare::DirCompareDialog> {
         let (backend, git) = (self.backend.clone(), self.git(cx));
+    /// The type hierarchy of the file selected in the focused Project view, else of the type at the caret. The tool
+    /// window opens with the answer, and not at all where there is no type.
+    fn show_type_hierarchy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.tree.read(cx);
+        let selected = tree.focus_handle(cx).contains_focused(window, cx).then(|| tree.selection());
+        let panel = self.hierarchy();
+        let direction = panel.read(cx).type_direction();
+        let turn = panel.update(cx, |h, _| h.begin_search());
+        let workspace = cx.entity();
+        let show = move |found: IdeResult<Option<crate::hierarchy::TypeRoot>>,
+                         view: Option<Entity<DocView>>,
+                         cx: &mut App| {
+            if !panel.read(cx).is_current(turn) {
+                return;
+            }
+            workspace.update(cx, |this, cx| {
+                let (level, text) = match found {
+                    Ok(Some(found)) => {
+                        this.show_tool(ToolId::Hierarchy, cx);
+                        return panel.update(cx, |h, cx| h.show_type(found, direction, view.as_ref(), cx));
+                    }
+                    Ok(None) => {
+                        (Level::Info, crate::locale::text("No type at the caret to show the hierarchy of").to_string())
+                    }
+                    Err(e) => (Level::Error, e.message),
+                };
+                this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+            });
+        };
+        if let Some(selected) = selected {
+            let [path] = selected.as_slice() else { return };
+            if !self.backend.is_file(path) {
+                return;
+            }
+            let path = path.clone();
+            let task = self.backend.call_trusted(cx, move |host, w| async move {
+                crate::hierarchy::find_file_type(&host, &w, path, None, direction).await
+            });
+            cx.spawn(async move |_, cx| {
+                let found = task.await;
+                cx.update(|cx| show(found, None, cx));
+            })
+            .detach();
+            return;
+        }
+        let Some(view) = self.active_editor(cx) else { return };
+        view.update(cx, |v, cx| {
+            let path = v.path.clone();
+            v.ask_at(
+                None,
+                move |host, w, _, doc, at| async move {
+                    Ok(crate::hierarchy::find_type(&host, &w, doc, &path, Some(at), direction).await)
+                },
+                // The view is in use here.
+                move |_, found, window, cx| {
+                    let view = cx.entity();
+                    window.defer(cx, move |_, cx| show(found, Some(view), cx));
+                },
+                window,
+                cx,
+            )
+        });
+    }
+
         crate::dircompare::open_dir_compare(backend, git, cx.weak_entity(), left, right, window, cx)
     }
 

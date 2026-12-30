@@ -72,7 +72,7 @@ struct Node {
 mod method {
     use super::*;
 
-    fn is_type(kind: SymbolKind) -> bool {
+    pub(super) fn is_type(kind: SymbolKind) -> bool {
         use SymbolKind::*;
         matches!(kind, Class | Interface | Struct | Enum | Trait)
     }
@@ -84,6 +84,16 @@ mod method {
     fn holds(item: &OutlineItem, at: Pos) -> bool {
         let r = item.range;
         (r.start.line, r.start.col) <= (at.line, at.col) && (at.line, at.col) <= (r.end.line, r.end.col)
+    }
+
+    /// The innermost type around `at`.
+    pub(super) fn type_around(outline: &[OutlineItem], at: Pos) -> Option<&OutlineItem> {
+        let (mut level, mut owner) = (outline, None);
+        while let Some(hit) = level.iter().find(|i| holds(i, at)) {
+            owner = Some(hit).filter(|i| is_type(i.kind)).or(owner);
+            level = &hit.children;
+        }
+        owner
     }
 
     /// The method around `at` and the type that declares it.
@@ -256,6 +266,10 @@ pub struct HierarchyPanel {
     view: Option<WeakEntity<DocView>>,
     /// Where the shown hierarchy was asked from; a refresh asks there again, wherever the caret is.
     origin: Option<Pos>,
+    /// The file of a type hierarchy that was not asked from an editor.
+    file: Option<PathBuf>,
+    /// Counts the searches for a type; only the last one shows its answer.
+    turn: u64,
     /// Method hierarchy: the signature of the method.
     method: Option<String>,
     options: Options,
@@ -322,6 +336,31 @@ async fn query(
             Ok((root, lsp::lsp_type_hierarchy(host, w, ide_core::RequestId::next(), doc, at, direction).await?))
         }
     }
+}
+
+/// The first level of the hierarchy at `at`, and the signature of the method of a method hierarchy.
+async fn asked(
+    host: &Host,
+    w: &str,
+    doc: DocId,
+    path: &Path,
+    at: Pos,
+    mode: Mode,
+    direction: HierarchyDirection,
+) -> IdeResult<((Option<HierarchyItem>, Vec<HierarchyItem>), Option<String>)> {
+    if mode != Mode::Method {
+        return Ok((query(host, w, doc, path, at, mode, direction).await?, None));
+    }
+    let outline = docs::doc_outline(host, w, doc).await?;
+    let around = method::at(&outline, at);
+    if !around.is_some_and(|(_, found)| method::names(found, at))
+        && let Some(called) = method::called(host, w, doc, at, direction).await
+    {
+        return Ok(called);
+    }
+    let Some((owner, found)) = around else { return Ok(((None, Vec::new()), None)) };
+    let at = owner.selection_range.start;
+    Ok((query(host, w, doc, path, at, mode, direction).await?, Some(method::signature(found))))
 }
 
 /// The Python type hierarchy, as `pythonHierarchy.ts`: basedpyright and pyrefly have no type-hierarchy
@@ -590,6 +629,77 @@ mod python {
     }
 }
 
+/// A type hierarchy that was found: where it was asked, the type and the level below it.
+pub struct TypeRoot {
+    path: PathBuf,
+    at: Pos,
+    item: HierarchyItem,
+    below: Vec<HierarchyItem>,
+}
+
+/// Whether `e` says that there is no type to show, not that something failed: nothing at the position, or a language
+/// without type hierarchies. A configured server that is starting or has failed is an error the user must see.
+fn no_type(host: &Host, path: &Path, e: &ide_core::IdeError) -> bool {
+    use ide_core::error::ErrorKind;
+    let none_running = || e.message.starts_with("no running language server supports type hierarchy");
+    let unserved = || {
+        let language = host.languages.detect(path, None);
+        host.languages.get(&language).is_none_or(|l| l.language_servers.is_empty())
+    };
+    match e.kind {
+        ErrorKind::NotFound => e.message.contains("No symbol to show the hierarchy of"),
+        ErrorKind::Unavailable => {
+            e.message.contains("doesn't support type hierarchy") || (none_running() && unserved())
+        }
+        _ => false,
+    }
+}
+
+/// The type hierarchy at `at` in `doc`, else that of the type around it; without `at`, that of the first type of the
+/// file. `None` when there is no type.
+pub async fn find_type(
+    host: &Host,
+    w: &str,
+    doc: DocId,
+    path: &Path,
+    at: Option<Pos>,
+    direction: HierarchyDirection,
+) -> IdeResult<Option<TypeRoot>> {
+    let ask = async |at: Pos| match query(host, w, doc, path, at, Mode::Type, direction).await {
+        Ok((item, below)) => Ok(item.map(|item| TypeRoot { path: path.to_path_buf(), at, item, below })),
+        Err(e) if no_type(host, path, &e) => Ok(None),
+        Err(e) => Err(e),
+    };
+    if let Some(at) = at
+        && let Some(found) = ask(at).await?
+    {
+        return Ok(Some(found));
+    }
+    let outline = docs::doc_outline(host, w, doc).await?;
+    let declared = match at {
+        Some(at) => method::type_around(&outline, at),
+        None => outline.iter().find(|i| method::is_type(i.kind)),
+    };
+    match declared.map(|d| d.selection_range.start).filter(|start| Some(*start) != at) {
+        Some(start) => ask(start).await,
+        None => Ok(None),
+    }
+}
+
+/// [`find_type`] for the first type of the file at `path`, which need not be open.
+pub async fn find_file_type(
+    host: &Host,
+    w: &str,
+    path: PathBuf,
+    at: Option<Pos>,
+    direction: HierarchyDirection,
+) -> IdeResult<Option<TypeRoot>> {
+    let opened = docs::doc_open(host, w, path.clone()).await?;
+    let found = find_type(host, w, opened.id, &path, at, direction).await;
+    docs::doc_close(host, w, opened.id).await.ok();
+    found
+}
+
 /// The level below `item`, asked through a document of its own file.
 async fn level(
     host: Arc<Host>,
@@ -633,6 +743,8 @@ impl HierarchyPanel {
             loading: false,
             view: None,
             origin: None,
+            file: None,
+            turn: 0,
             method: None,
             options,
             scope: String::new(),
@@ -643,7 +755,8 @@ impl HierarchyPanel {
 
     /// The text of `path` changed: the rows in it stay on their code.
     fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> Change<'a>, cx: &mut Context<Self>) {
-        let at_origin = self.view.as_ref().and_then(|v| v.upgrade()).is_some_and(|v| v.read(cx).path == path);
+        let at_origin = self.view.as_ref().and_then(|v| v.upgrade()).is_some_and(|v| v.read(cx).path == path)
+            || self.file.as_deref() == Some(path);
         let origin = self.origin.as_mut().filter(|_| at_origin);
         let mut items: Vec<&mut HierarchyItem> =
             self.nodes.iter_mut().map(|n| &mut n.item).filter(|item| *item.path == *path).collect();
@@ -836,10 +949,69 @@ impl HierarchyPanel {
             HierarchyDirection::Outgoing
         };
         self.mode = mode;
+        self.turn += 1;
         self.view = Some(view.downgrade());
+        self.file = None;
         let state = view.read(cx).state.read(cx);
         self.origin = Some(crate::lsp::pos_at(state.text(), state.cursor()));
         self.reload(view, window, cx);
+    }
+
+    /// The direction a type hierarchy opens in: the one chosen last, else the subtypes.
+    pub fn type_direction(&self) -> HierarchyDirection {
+        if self.mode == Mode::Type && !self.nodes.is_empty() { self.direction } else { HierarchyDirection::Outgoing }
+    }
+
+    /// Starts a search for a type; [`Self::is_current`] tells whether another one followed.
+    pub fn begin_search(&mut self) -> u64 {
+        self.turn += 1;
+        self.turn
+    }
+
+    pub fn is_current(&self, turn: u64) -> bool {
+        self.turn == turn
+    }
+
+    /// Shows a type hierarchy that was found, asked from `view` or from no editor.
+    pub fn show_type(
+        &mut self,
+        found: TypeRoot,
+        direction: HierarchyDirection,
+        view: Option<&Entity<DocView>>,
+        cx: &mut Context<Self>,
+    ) {
+        self.generation += 1;
+        self.expanding = None;
+        self.selected = None;
+        self.nodes.clear();
+        (self.mode, self.direction) = (Mode::Type, direction);
+        self.view = view.map(Entity::downgrade);
+        self.file = view.is_none().then_some(found.path);
+        self.origin = Some(found.at);
+        self.loaded(self.generation, Some(found.item), found.below, None, cx);
+    }
+
+    /// Asks again for a hierarchy that no editor was asked for.
+    fn reload_file(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.generation += 1;
+        self.expanding = None;
+        self.selected = None;
+        self.nodes.clear();
+        self.loading = true;
+        cx.notify();
+        let (generation, at, direction) = (self.generation, self.origin, self.direction);
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { find_file_type(&host, &w, path, at, direction).await });
+        cx.spawn(async move |this, cx| {
+            let found = task.await.ok().flatten();
+            this.update(cx, |this, cx| {
+                let (item, below) = found.map_or((None, Vec::new()), |f| (Some(f.item), f.below));
+                this.loaded(generation, item, below, None, cx)
+            })
+            .ok();
+        })
+        .detach();
     }
 
     fn reload(&mut self, view: &Entity<DocView>, window: &mut Window, cx: &mut Context<Self>) {
@@ -858,22 +1030,12 @@ impl HierarchyPanel {
         view.update(cx, |v, cx| {
             v.ask_at(
                 origin,
-                move |host, w, _, doc, at| async move {
-                    if mode != Mode::Method {
-                        return Ok((query(&host, &w, doc, &path, at, mode, direction).await?, None));
-                    }
-                    let outline = docs::doc_outline(&host, &w, doc).await?;
-                    let around = method::at(&outline, at);
-                    if !around.is_some_and(|(_, found)| method::names(found, at))
-                        && let Some(called) = method::called(&host, &w, doc, at, direction).await
-                    {
-                        return Ok(called);
-                    }
-                    let Some((owner, found)) = around else { return Ok(((None, Vec::new()), None)) };
-                    let at = owner.selection_range.start;
-                    Ok((query(&host, &w, doc, &path, at, mode, direction).await?, Some(method::signature(found))))
-                },
-                move |_, ((root, items), method), _, cx| {
+                move |host, w, _, doc, at| async move { Ok(asked(&host, &w, doc, &path, at, mode, direction).await) },
+                move |view, answer, _, cx| {
+                    let ((root, items), method) = answer.unwrap_or_else(|e| {
+                        view.say(crate::prompt::Level::Error, e.message, cx);
+                        ((None, Vec::new()), None)
+                    });
                     panel.update(cx, |p, cx| p.loaded(generation, root, items, method, cx))
                 },
                 window,
@@ -1041,6 +1203,10 @@ impl HierarchyPanel {
     }
 
     pub fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.turn += 1;
+        if let Some(path) = self.file.clone() {
+            return self.reload_file(path, cx);
+        }
         if let Some(view) = self.view.as_ref().and_then(|v| v.upgrade()) {
             self.reload(&view, window, cx);
         }

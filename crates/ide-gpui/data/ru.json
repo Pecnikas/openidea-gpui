@@ -2425,6 +2425,7 @@
   "New tabs find the JDK, Maven, Node.js, Go and other SDKs selected in the settings first.": "Новые вкладки в первую очередь находят JDK, Maven, Node.js, Go и другие SDK, выбранные в настройках.",
   "No Maven projects": "Нет проектов Maven",
   "No method at the caret to show the method hierarchy of": "Под курсором нет метода, для которого можно показать иерархию",
+  "No type at the caret to show the hierarchy of": "Под курсором нет типа, для которого можно показать иерархию",
   "Of the IDE's own javac process. 0: the limit in .mvn/jvm.config, else the JVM's default.": "Для собственного процесса javac в IDE. 0: предел из .mvn/jvm.config, иначе значение JVM по умолчанию.",
   "Open pom.xml": "Открыть pom.xml",
   "Open settings.xml": "Открыть settings.xml",
