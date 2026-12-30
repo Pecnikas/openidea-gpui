@@ -1334,6 +1334,27 @@ impl DocView {
         .detach();
     }
 
+    /// The dialog a generator or a refactoring of this file has open. The workspace draws it over the whole window.
+    pub(crate) fn dialog_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let card = self
+            .hierarchy_view(cx)
+            .or_else(|| self.java_card_view(cx))
+            .or_else(|| self.move_card_view(cx))
+            .or_else(|| self.chooser_view(cx))
+            .or_else(|| crate::fieldchooser::render(self, cx))?;
+        let view = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.close_card(window, cx);
+                this.close_move_card(window, cx);
+                this.close_chooser(window, cx);
+                crate::fieldchooser::close(this, window, cx);
+            })
+            .ok();
+        };
+        Some(crate::dialog::scrim("editor-dialog", close, cx).child(card).into_any_element())
+    }
+
     pub(crate) fn ask_prompt(&self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -5201,14 +5222,6 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.has_card() {
-                        this.close_card(window, cx);
-                        cx.stop_propagation();
-                    }
-                    if this.moving.is_some() {
-                        this.close_move_card(window, cx);
-                        cx.stop_propagation();
-                    }
                     let closed = this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close();
                     let editing = this.state.read(cx).focus_handle(cx).is_focused(window);
                     if closed
@@ -5314,11 +5327,6 @@ impl Render for DocView {
                                 .children(quick_doc)
                                 .children(macro_popup)
                                 .children(token_panel)
-                                .children(self.hierarchy_view(cx))
-                                .children(self.java_card_view(cx))
-                                .children(self.move_card_view(cx))
-                                .children(self.chooser_view(cx))
-                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
@@ -6300,6 +6308,12 @@ impl EditorArea {
         }
         let tab = g.tabs.get(g.active)?;
         Some(self.mirrors.get(&(g.id, tab.entity_id())).unwrap_or(tab))
+    }
+
+    /// The dialog of a generator or a refactoring that is open over an editor on screen.
+    pub(crate) fn dialog_view(&self, cx: &mut App) -> Option<AnyElement> {
+        let views: Vec<_> = self.active().cloned().into_iter().chain(self.shown()).collect();
+        views.into_iter().find_map(|view| view.update(cx, |view, cx| view.dialog_view(cx)))
     }
 
     /// The editor each group shows for its active tab, groups in visual order.

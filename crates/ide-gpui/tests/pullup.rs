@@ -33,7 +33,7 @@ fn the_pull_up_card_collects_the_members_and_the_destination_from_clicks(cx: &mu
             member("size", HierarchyMemberKind::Method, false),
         ],
     };
-    let second = info.clone();
+    let (second, third) = (info.clone(), info.clone());
     rig.cx.update(|window, cx| {
         view.update(cx, |v, cx| {
             v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, info, 0, window, cx));
@@ -84,6 +84,30 @@ fn the_pull_up_card_collects_the_members_and_the_destination_from_clicks(cx: &mu
         rig.cx.run_until_parked();
     }
     assert!(view.read_with(&rig.cx, |v, _| v.hier.as_ref().unwrap().error.is_none()));
+    let (cancel, ok) = (rig.cx.debug_bounds("hier-cancel").unwrap(), rig.cx.debug_bounds("hier-ok").unwrap());
+    assert!(cancel.right() <= ok.left(), "Cancel, then the main button");
     click(&mut rig, "hier-cancel");
     assert!(view.read_with(&rig.cx, |v, _| v.hier.is_none()));
+
+    // A dialog over the whole window: a shortcut of the workspace does nothing beneath it, Escape closes it.
+    rig.cx.update(|window, cx| {
+        ide_gpui::keymap::bind(cx);
+        view.update(cx, |v, cx| {
+            v.hier = Some(Dialog::new(HierarchyRefactoring::PullUp, third, 0, window, cx));
+            cx.notify();
+        })
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let window = rig.cx.update(|window, _| window.viewport_size());
+    assert_eq!(rig.cx.debug_bounds("editor-dialog").expect("the scrim").size, window);
+    let find = if cfg!(target_os = "macos") { "cmd-shift-f" } else { "ctrl-shift-f" };
+    let searching = |rig: &common::Rig| rig.ws.read_with(&rig.cx, |w, cx| w.find_popup().read(cx).is_open());
+    rig.cx.simulate_keystrokes(find);
+    assert!(!searching(&rig), "Find in Files stays closed");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(view.read_with(&rig.cx, |v, _| v.hier.is_none()));
+    rig.cx.simulate_keystrokes(find);
+    assert!(searching(&rig), "the shortcut works again");
 }

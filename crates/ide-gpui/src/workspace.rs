@@ -7380,6 +7380,8 @@ impl Render for Workspace {
                 .child(self.overlay.clone())
                 .children(self.new_project.clone());
         };
+        let editors = self.editors.clone();
+        let editor_dialogs = editors.update(cx, |editors, cx| editors.dialog_view(cx));
         let banner = (!project.trusted && !project.banner_dismissed).then(|| {
             div()
                 .flex()
@@ -7845,6 +7847,7 @@ impl Render for Workspace {
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
+                .children(editor_dialogs)
                 .child(self.sync_dialog.clone())
                 .children(self.gitlab_dialogs.views())
                 .child(self.conflicts.clone())
@@ -7903,6 +7906,7 @@ impl Render for Workspace {
             .child(self.quick.clone())
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
+            .children(editor_dialogs)
             .child(over_dialogs(self.chooser.clone(), window, cx))
             .child(self.sync_dialog.clone())
             .children(self.gitlab_dialogs.views())

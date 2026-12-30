@@ -734,7 +734,7 @@ impl DocView {
                             })
                         })
                         .primary(),
-                        Choice::new("Cancel", move |_, _, cx| {
+                        Choice::cancel_with(move |_, cx| {
                             back.update(cx, |this, cx| this.card_failed("Cancelled".into(), cx))
                         }),
                     ],
@@ -783,7 +783,7 @@ impl DocView {
             });
             let busy = c.busy;
             return Some(
-                card_shell("sig-card", &p)
+                card_shell("sig-card", cx)
                     .track_focus(&c.focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let own = this.sig.as_ref().is_some_and(|c| c.focus.is_focused(window));
@@ -804,16 +804,7 @@ impl DocView {
                             .flex_row()
                             .justify_end()
                             .gap_2()
-                            .child(
-                                div().debug_selector(|| "py-apply".to_owned()).child(
-                                    Button::new("py-apply")
-                                        .small()
-                                        .primary()
-                                        .label("Refactor")
-                                        .disabled(busy)
-                                        .on_click(cx.listener(|this, _, window, cx| this.preview_apply(window, cx))),
-                                ),
-                            )
+                            .child(cancel)
                             .child(div().debug_selector(|| "py-back".to_owned()).child(
                                 Button::new("py-back").small().label("Back").disabled(busy).on_click(cx.listener(
                                     |this, _, window, cx| {
@@ -825,7 +816,16 @@ impl DocView {
                                     },
                                 )),
                             ))
-                            .child(cancel),
+                            .child(
+                                div().debug_selector(|| "py-apply".to_owned()).child(
+                                    Button::new("py-apply")
+                                        .small()
+                                        .primary()
+                                        .label("Refactor")
+                                        .disabled(busy)
+                                        .on_click(cx.listener(|this, _, window, cx| this.preview_apply(window, cx))),
+                                ),
+                            ),
                     )
                     .into_any_element(),
             );
@@ -876,11 +876,13 @@ impl DocView {
         });
         let ready = !c.busy;
         Some(
-            card_shell("sig-card", &p)
+            card_shell("sig-card", cx)
                 .child(title)
                 .child(Input::new(&c.name))
                 .child(div().text_color(p.fg_secondary).child("Parameters: name, default value"))
-                .child(div().id("sig-params").flex().flex_col().gap_1().overflow_y_scroll().children(rows))
+                .child(
+                    div().id("sig-params").max_h(px(300.)).flex().flex_col().gap_1().overflow_y_scroll().children(rows),
+                )
                 .child(div().debug_selector(|| "sig-add".to_owned()).child(
                     Button::new("sig-add").small().label("Add parameter").on_click(cx.listener(
                         |this, _, window, cx| {
@@ -901,19 +903,16 @@ impl DocView {
                 .child(one_line(c.preview(cx)).debug_selector(|| "sig-preview".to_owned()).text_color(p.fg_secondary))
                 .children(error)
                 .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .justify_end()
-                        .gap_2()
-                        .child(
-                            div().debug_selector(|| "sig-ok".to_owned()).child(
-                                Button::new("sig-ok").small().primary().label("Preview").disabled(!ready).on_click(
-                                    cx.listener(|this, _, window, cx| this.signature_submit(None, window, cx)),
-                                ),
-                            ),
-                        )
-                        .child(cancel),
+                    div().flex().flex_row().justify_end().gap_2().child(cancel).child(
+                        div().debug_selector(|| "sig-ok".to_owned()).child(
+                            Button::new("sig-ok")
+                                .small()
+                                .primary()
+                                .label("Preview")
+                                .disabled(!ready)
+                                .on_click(cx.listener(|this, _, window, cx| this.signature_submit(None, window, cx))),
+                        ),
+                    ),
                 )
                 .into_any_element(),
         )
@@ -977,7 +976,7 @@ impl DocView {
             )
         });
         Some(
-            card_shell("sig-card", &p)
+            card_shell("sig-card", cx)
                 .track_focus(&c.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let own = this.sig.as_ref().is_some_and(|c| c.focus.is_focused(window));
@@ -991,7 +990,9 @@ impl DocView {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(format!("Change Signature of '{}'", c.info.method_name)),
                 )
-                .child(div().id("sig-params").flex().flex_col().gap_1().overflow_y_scroll().children(rows))
+                .child(
+                    div().id("sig-params").max_h(px(300.)).flex().flex_col().gap_1().overflow_y_scroll().children(rows),
+                )
                 .child(
                     div()
                         .debug_selector(|| "sig-preview".to_owned())
@@ -1013,18 +1014,18 @@ impl DocView {
                         .justify_end()
                         .gap_2()
                         .child(
-                            div().debug_selector(|| "sig-ok".to_owned()).child(
-                                Button::new("sig-ok").small().primary().label("Refactor").disabled(c.busy).on_click(
-                                    cx.listener(|this, _, window, cx| this.signature_submit(None, window, cx)),
-                                ),
-                            ),
-                        )
-                        .child(
                             div().debug_selector(|| "sig-cancel".to_owned()).child(
                                 Button::new("sig-cancel")
                                     .small()
                                     .label("Cancel")
                                     .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
+                            ),
+                        )
+                        .child(
+                            div().debug_selector(|| "sig-ok".to_owned()).child(
+                                Button::new("sig-ok").small().primary().label("Refactor").disabled(c.busy).on_click(
+                                    cx.listener(|this, _, window, cx| this.signature_submit(None, window, cx)),
+                                ),
                             ),
                         ),
                 )
@@ -1131,8 +1132,10 @@ impl DocView {
         let card = self.card_view(cx)?;
         Some(
             div()
-                .absolute()
-                .inset_0()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
                 .capture_action(cx.listener(|this, _: &gpui_kit::base::input::Enter, window, cx| {
                     cx.stop_propagation();
                     if this.sig.is_some() {
@@ -1150,13 +1153,21 @@ impl DocView {
 
     fn card_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = *theme::palette(cx);
-        let shell = |id: &'static str| card_shell(id, &p);
+        let shell = |id: &'static str| card_shell(id, cx);
         let buttons = |ok: &'static str, cancel: &'static str, ready: bool, cx: &mut Context<Self>| {
             div()
                 .flex()
                 .flex_row()
                 .justify_end()
                 .gap_2()
+                .child(
+                    div().debug_selector(move || cancel.to_owned()).child(
+                        Button::new(cancel)
+                            .small()
+                            .label("Cancel")
+                            .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
+                    ),
+                )
                 .child(div().debug_selector(move || ok.to_owned()).child(
                     Button::new(ok).small().primary().label("Refactor").disabled(!ready).on_click(cx.listener(
                         move |this, _, window, cx| match ok {
@@ -1166,14 +1177,6 @@ impl DocView {
                         },
                     )),
                 ))
-                .child(
-                    div().debug_selector(move || cancel.to_owned()).child(
-                        Button::new(cancel)
-                            .small()
-                            .label("Cancel")
-                            .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
-                    ),
-                )
         };
         if let Some(c) = self.intro.as_ref() {
             let title = if c.property { "Introduce Property" } else { "Introduce Parameter" };
@@ -1290,7 +1293,16 @@ impl DocView {
                     } else {
                         "Parameters: type, name, default value for a new one"
                     }))
-                    .child(div().id("sig-params").flex().flex_col().gap_1().overflow_y_scroll().children(rows))
+                    .child(
+                        div()
+                            .id("sig-params")
+                            .max_h(px(300.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .overflow_y_scroll()
+                            .children(rows),
+                    )
                     .child(div().debug_selector(|| "sig-add".to_owned()).child(
                         Button::new("sig-add").small().label("Add parameter").on_click(cx.listener(
                             |this, _, window, cx| {
@@ -1437,7 +1449,9 @@ impl DocView {
                     )
                 })
                 .child(div().text_color(p.fg_secondary).child(members_label))
-                .child(div().id("iface-members").flex().flex_col().overflow_y_scroll().children(members))
+                .child(
+                    div().id("iface-members").max_h(px(300.)).flex().flex_col().overflow_y_scroll().children(members),
+                )
                 .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
                 .child(buttons("iface-ok", "iface-cancel", ready, cx))
                 .into_any_element(),
@@ -1500,29 +1514,8 @@ pub(crate) fn preview_list(v: &Preview, p: &theme::Palette) -> [AnyElement; 2] {
     [summary.into_any_element(), list.into_any_element()]
 }
 
-pub(crate) fn card_shell(id: &'static str, p: &theme::Palette) -> Stateful<Div> {
-    div()
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .occlude()
-        .absolute()
-        .top(metrics::titlebar())
-        .left_0()
-        .right_0()
-        .mx_auto()
-        .w(px(560.))
-        .max_w_full()
-        .max_h(px(480.))
-        .p_3()
-        .flex()
-        .flex_col()
-        .gap_2()
-        .rounded(metrics::control_radius())
-        .border_1()
-        .border_color(p.border_popup)
-        .bg(p.island)
-        .text_size(metrics::fs_ui())
-        .shadow_md()
+pub(crate) fn card_shell(id: &'static str, cx: &App) -> Stateful<Div> {
+    crate::dialog::card(id, px(560.), cx).text_size(metrics::fs_ui())
 }
 
 /// A small icon button of a card row, with its tooltip: a tab stop with a focus ring that Enter and Space press;
