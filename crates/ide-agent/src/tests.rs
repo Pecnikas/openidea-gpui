@@ -8972,7 +8972,8 @@ async fn stop_ends_the_opencode_children_with_their_session() {
                 turn_over(&mgr, &id).await;
                 if stop == "while it asks" {
                     opencode_child_asks(&agent, "c1");
-                    wait_for(&mgr, &id, AgentStatus::NeedsInput).await;
+                    // The task is marked unread before the user is told of the request, after its status changed.
+                    wait_for_attention(&events, AgentAttentionReason::Input).await;
                     events = watch(&mgr);
                 }
                 mgr.cancel(&id, None).unwrap();

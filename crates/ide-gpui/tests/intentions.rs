@@ -35,7 +35,8 @@ fn show(rig: &mut Rig, name: &str, caret: usize) -> Entity<EditorState> {
 fn run(rig: &mut Rig, state: &Entity<EditorState>, title: &str) {
     let at = |s: &EditorState| s.code_action_menu_state().items.iter().position(|i| i.action.title == title);
     rig.cx.simulate_keystrokes("alt-enter");
-    rig.until(title, |cx| state.read_with(cx, |s, _| at(s).is_some()));
+    // The actions wait for the host to have the text.
+    rig.until_clocked(title, |cx| state.read_with(cx, |s, _| at(s).is_some()));
     for _ in 0..state.read_with(&rig.cx, |s, _| at(s)).unwrap() {
         rig.cx.simulate_keystrokes("down");
     }

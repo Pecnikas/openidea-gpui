@@ -13,6 +13,8 @@ pub mod dap;
 pub mod gh;
 
 pub const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
+pub const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+pub const GO_TO_DECLARATION: &str = if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" };
 
 pub struct Rig {
     pub dir: tempfile::TempDir,

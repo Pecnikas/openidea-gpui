@@ -336,7 +336,8 @@ mod tests {
 
     #[cfg(unix)]
     fn ask_fish(dir: &Path, program: &str, word: &str) -> Vec<TerminalSuggestion> {
-        let fish = Some(FishLine { terminal: TerminalId(1), line: format!("git {word}") });
+        // A terminal's next question ends its last one: tests that run side by side ask from terminals of their own.
+        let fish = Some(FishLine { terminal: TerminalId::next(), line: format!("git {word}") });
         super::complete(&TerminalCompletionRequest { fish, ..request(dir, word) }, Some(program))
     }
 

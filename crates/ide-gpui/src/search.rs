@@ -448,6 +448,8 @@ pub struct SearchPanel {
     preview: Option<Preview>,
     /// The editor shown in place of the copy in `preview` as soon as it is ready.
     editor_preview: Option<Entity<FindPreview>>,
+    /// Jump to Source waits for what was typed in the preview to reach the file's tab.
+    opening: Option<Subscription>,
     preview_task: Option<Task<()>>,
     /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
     functions: HashMap<PathBuf, Vec<FunctionExtent>>,
@@ -578,6 +580,7 @@ impl SearchPanel {
             open_files: Vec::new(),
             preview: None,
             editor_preview: None,
+            opening: None,
             preview_task: None,
             functions: HashMap::new(),
             functions_asked: HashSet::new(),
@@ -733,11 +736,24 @@ impl SearchPanel {
         Some(Place { path: group.path.clone(), line: hit.line, ranges })
     }
 
-    /// Opens the source at the caret of the preview.
+    /// Opens the source at the caret of the preview, once its tab has the text typed here: a caret put into the text
+    /// before that would move along with it.
     fn open_from_preview(&mut self, cx: &mut Context<Self>) {
+        self.opening = None;
         let Some(path) = self.preview_place().map(|p| p.path) else { return };
         let Some(view) = self.editor_preview.as_ref().and_then(|p| p.read(cx).view(&path).cloned()) else { return };
-        let [_, at] = view.read(cx).selection_ends(cx);
+        let shown = view.read(cx);
+        if shown.sync_state(shown.sync_len()) == Some(false) {
+            self.opening = Some(cx.observe(&view, move |this, _, cx| {
+                if this.preview_place().is_some_and(|p| p.path == path) {
+                    this.open_from_preview(cx);
+                } else {
+                    this.opening = None;
+                }
+            }));
+            return;
+        }
+        let [_, at] = shown.selection_ends(cx);
         self.intel.update(cx, |i, cx| i.open(path, Some(at), cx));
         cx.emit(PanelEvent::Opened);
     }

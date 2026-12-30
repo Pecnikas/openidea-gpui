@@ -3443,7 +3443,16 @@ fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppCon
             ide_host::ops::agent::agent_set_model_services(&host, &w, catalog).await.map(drop)
         })
     });
-    saved.detach();
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    let told = done.clone();
+    a.cx()
+        .spawn(async move |_| {
+            saved.await.unwrap();
+            told.set(true);
+        })
+        .detach();
+    // The page reads the providers once, when it opens.
+    until(a.cx(), "the saved provider", |_| done.get());
 
     // The page offers the provider's model.
     use ide_gpui::settings::pages::{cmake::current, commit_agent::CommitAgentRow};

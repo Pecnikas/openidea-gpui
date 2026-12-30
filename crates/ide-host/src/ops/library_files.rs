@@ -112,7 +112,9 @@ fn lists(cache: &Cache, roots: &[PathBuf]) -> Arc<Lists> {
                 .filter(|rest| !rest.as_os_str().is_empty())
                 .collect();
             for name in read.iter().filter(|name| !nested.iter().any(|dir| Path::new(name).starts_with(dir))) {
-                files.push((archive.join(name), format!("{folder}/{name}")));
+                let mut path = archive.clone();
+                path.extend(name.split('/'));
+                files.push((path, format!("{folder}/{name}")));
             }
         } else {
             for name in read.iter() {
@@ -250,7 +252,15 @@ mod tests {
         std::fs::create_dir(site.join("redis")).unwrap();
         std::fs::write(site.join("redis").join("client.py"), "").unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        std::fs::File::open(&site).unwrap().set_modified(later).ok();
+        #[cfg(not(windows))]
+        let folder = std::fs::File::open(&site).unwrap();
+        #[cfg(windows)]
+        let folder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&site).unwrap()
+        };
+        folder.set_modified(later).unwrap();
         assert_eq!(find(&cache, &roots, "redis/client", 10).len(), 1);
     }
 

@@ -2759,7 +2759,8 @@ fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(at..at, cx));
     rig.cx.simulate_input("Par");
-    rig.until("the section", |cx| {
+    // The list waits for the host to have the text.
+    rig.until_clocked("the section", |cx| {
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "Parameters"))
     });
     rig.cx.simulate_keystrokes("enter");
@@ -2791,9 +2792,9 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert!(!labels(&state, &rig.cx).contains(&"OrderBook".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
+    rig.until_clocked("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
+    rig.until_clocked("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
     assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
     let at = labels(&state, &rig.cx).iter().position(|l| l == "OrderBook").unwrap();
     (0..at).for_each(|_| rig.cx.simulate_keystrokes("down"));
@@ -2801,4 +2802,37 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     let text = rig_text(&mut rig.cx, &view);
     assert_eq!(text, "import os\nfrom shop.models import OrderBook\n\nOrdinary = 1\nOrderBook");
+}
+
+#[gpui_kit::test]
+fn completion_asked_for_again_before_its_list_came_lists_the_names_of_the_project(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("a.py", b"Ordinary = 1\n"), ("models.py", b"class OrderBook: ...\n")];
+    let (mut rig, log) = common::rig_fake_with(cx, files, |project| {
+        common::fake_python(project);
+        let languages = project.parent().unwrap().join("config/languages/python.toml");
+        let log = common::toml_str(project.with_file_name("fake_ls.log").display().to_string());
+        let config = std::fs::read_to_string(&languages).unwrap() + &format!("env = {{ FAKE_LS_LOG = {log} }}\n");
+        std::fs::write(languages, config).unwrap();
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap();
+    rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(13..13, cx));
+    rig.cx.simulate_input("Ord");
+    rig.until_clocked("the list while typing", |cx| state.read_with(cx, |s, _| s.completion_menu_state().open));
+    let hold = log.with_file_name("fake_ls.log.hold_completion");
+    std::fs::write(&hold, "").unwrap();
+    rig.cx.simulate_keystrokes("ctrl-space");
+    assert!(state.read_with(&rig.cx, |s, _| !s.completion_menu_state().open), "the server has not answered yet");
+    rig.cx.simulate_keystrokes("ctrl-space");
+    std::fs::remove_file(&hold).unwrap();
+    rig.until_clocked("the list", |cx| state.read_with(cx, |s, _| s.completion_menu_state().open));
+    let labels = state.read_with(&rig.cx, |s, _| {
+        s.completion_menu_state().items.iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+    });
+    assert!(labels.contains(&"OrderBook".to_owned()), "{labels:?}");
 }

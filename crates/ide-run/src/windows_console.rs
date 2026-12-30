@@ -34,7 +34,7 @@ pub fn run_interrupt_helper() -> Option<i32> {
 
 /// A process started in the background of a shell, or in a process group of its own, may ignore
 /// Ctrl+C, and so does every program it starts then: a Stop could only kill those.
-pub(crate) fn let_children_be_interrupted() {
+pub fn let_children_be_interrupted() {
     // SAFETY: only clears the inherited "ignore Ctrl+C" attribute of this process.
     unsafe { SetConsoleCtrlHandler(None, 0) };
 }
@@ -232,6 +232,7 @@ mod tests {
             .current_dir(dir)
             .creation_flags(ide_core::process::CREATE_NO_WINDOW)
             .stdin(Stdio::null());
+        let_children_be_interrupted();
         let parent = parent.spawn().unwrap();
         let job = Job::for_child(&parent).expect("job for the adapter child");
         // `console_child` writes `ready` into the shared cwd once its handler is set.

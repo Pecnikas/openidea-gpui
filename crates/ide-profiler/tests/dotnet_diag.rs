@@ -51,8 +51,14 @@ fn program() -> &'static Path {
 
 /// The fixture running for `seconds`, once it printed that it is ready.
 fn start(seconds: u32) -> Child {
-    let mut child =
-        Command::new("dotnet").arg(program()).arg(seconds.to_string()).stdout(Stdio::piped()).spawn().unwrap();
+    start_until(seconds, None)
+}
+
+/// [`start`], ending earlier once the file `end` exists.
+fn start_until(seconds: u32, end: Option<&Path>) -> Child {
+    let mut command = Command::new("dotnet");
+    command.arg(program()).arg(seconds.to_string()).args(end);
+    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
     let mut line = String::new();
     BufReader::new(child.stdout.as_mut().unwrap()).read_line(&mut line).unwrap();
     assert_eq!(line.trim(), "ready");
@@ -125,11 +131,17 @@ fn counters_stream_until_stopped() {
 #[test]
 fn counters_end_when_the_program_does() {
     let Some((counters, _)) = tools() else { return };
-    let mut app = start(4);
     let out = tempfile::tempdir().unwrap();
+    // The tool takes a while to attach on a busy machine: the program goes on until it is seen.
+    let end = out.path().join("end");
+    let mut app = start_until(15, Some(&end));
     let mut updates = 0;
     let started = Instant::now();
-    monitor(&counters, app.id(), out.path(), &CancellationToken::new(), |_| updates += 1).unwrap();
+    monitor(&counters, app.id(), out.path(), &CancellationToken::new(), |_| {
+        updates += 1;
+        std::fs::write(&end, "").unwrap();
+    })
+    .unwrap();
     assert!(started.elapsed() < Duration::from_secs(20));
     assert!(app.wait().unwrap().success());
     assert!(updates > 0);

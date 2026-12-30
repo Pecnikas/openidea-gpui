@@ -3635,13 +3635,13 @@ impl DocView {
         });
     }
 
-    /// Completion asked for while its list is open, or after it found nothing: the list of a Python file then has the
-    /// project's names too.
+    /// Completion asked for while its list is open or on its way, or after it found nothing: the list of a Python file
+    /// then has the project's names too.
     fn complete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(provider) = self.provider.clone().filter(|_| self.language.as_str() == "python") else { return false };
         let state = self.state.read(cx);
         let word = crate::lsp::word_start(state.text(), state.cursor());
-        let open = state.completion_menu_state().open;
+        let open = state.completion_menu_state().open || provider.completing_at(state.cursor());
         if !open && !provider.completed_nothing(state.text(), state.cursor()) {
             provider.project_names.set(None);
             return false;

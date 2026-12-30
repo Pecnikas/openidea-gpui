@@ -2474,6 +2474,7 @@ fn a_resumed_subagent_waits_for_permission() {
 #[test]
 fn a_background_command_gets_its_output_file_from_the_tool_result() {
     let mut t = Translator::new("root", PathBuf::from("/w"), true);
+    let file = if cfg!(windows) { r"C:\tmp\b1.output" } else { "/tmp/b1.output" };
     let listed = |updates: Vec<Update>| {
         let update = updates.into_iter().find(|u| u.update["sessionUpdate"] == crate::BACKGROUND_TASKS_UPDATE);
         update.map(|u| {
@@ -2493,9 +2494,9 @@ fn a_background_command_gets_its_output_file_from_the_tool_result() {
     assert_eq!(listed(t.on_message(&result(json!({"backgroundTaskId": "b1"})))), None, "an older Claude Code");
     let relative = json!({"backgroundTaskId": "b1", "backgroundOutputPath": "b1.output"});
     assert_eq!(listed(t.on_message(&result(relative))), None);
-    let named = json!({"backgroundTaskId": "b1", "backgroundOutputPath": "/tmp/b1.output"});
-    assert_eq!(listed(t.on_message(&result(named))), Some(vec![json!("/tmp/b1.output"), Value::Null]));
-    assert_eq!(listed(t.on_message(&list)), Some(vec![json!("/tmp/b1.output"), Value::Null]));
+    let named = json!({"backgroundTaskId": "b1", "backgroundOutputPath": file});
+    assert_eq!(listed(t.on_message(&result(named))), Some(vec![json!(file), Value::Null]));
+    assert_eq!(listed(t.on_message(&list)), Some(vec![json!(file), Value::Null]));
 }
 
 #[test]

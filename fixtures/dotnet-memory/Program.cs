@@ -1,5 +1,6 @@
 // A program for .NET Counters and heap snapshots: it keeps orders alive, collects garbage and
-// throws exceptions for the given number of seconds (until stopped without one).
+// throws exceptions for the given number of seconds (until stopped without one), or until the
+// file named by a second argument exists.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -14,10 +15,11 @@ public static class Program
     public static void Main(string[] args)
     {
         var seconds = args.Length > 0 ? int.Parse(args[0]) : int.MaxValue;
+        var end = args.Length > 1 ? args[1] : null;
         var orders = new List<Order>();
         var clock = Stopwatch.StartNew();
         Console.WriteLine("ready");
-        while (clock.Elapsed.TotalSeconds < seconds)
+        while (clock.Elapsed.TotalSeconds < seconds && !System.IO.File.Exists(end))
         {
             for (var i = 0; i < 2_000; i++)
             {

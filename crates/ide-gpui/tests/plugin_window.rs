@@ -1223,7 +1223,7 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
     refresh(&mut rig);
     let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
     rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
-    rig.cx.simulate_keystrokes("ctrl-a");
+    rig.cx.simulate_keystrokes(common::SELECT_ALL);
     rig.cx.simulate_input("https://other.example.com/v1");
     apply_settings(&mut rig, &view);
     choose(&mut rig, "plugin-host-deny");
@@ -1264,7 +1264,7 @@ fn a_folder_a_setting_names_is_read_only_after_the_user_allows_it(cx: &mut TestA
         refresh(rig);
         let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
         rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
-        rig.cx.simulate_keystrokes("ctrl-a");
+        rig.cx.simulate_keystrokes(common::SELECT_ALL);
         rig.cx.simulate_input(value);
     };
     assert!(rig.cx.debug_bounds("plugin-setting-browse-server").is_some());
