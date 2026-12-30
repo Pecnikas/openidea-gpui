@@ -30,6 +30,7 @@ mod shelf;
 mod stash;
 mod submodules;
 pub mod svn;
+pub mod svnbranches;
 pub mod svnview;
 mod sync;
 mod track;

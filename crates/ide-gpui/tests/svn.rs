@@ -357,6 +357,37 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
 /// that answers for its version and its `upgrade`, and the installed svn does the rest.
 #[cfg(unix)]
 #[gpui_kit::test]
+fn configured_branches_replace_the_layout_of_the_repository(cx: &mut TestAppContext) {
+    use ide_gpui::git::svnbranches::open_branches;
+    let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
+    svn(server.path(), &["mkdir", "-q", "-m", "work", &format!("{url}/work")]);
+    let work = format!("{url}/work/feature");
+    svn(server.path(), &["copy", "-q", "-m", "feature", &format!("{url}/trunk"), &work]);
+
+    let open = |rig: &mut Rig| {
+        let dialog = rig.cx.update(|window, cx| open_branches(git.clone(), dir.clone(), window, cx));
+        let probe = dialog.clone();
+        rig.until("the layout", |cx| !probe.read_with(cx, |d, _| d.is_busy()));
+        dialog
+    };
+    let dialog = open(&mut rig);
+    let mut layout = dialog.read_with(&rig.cx, |d, cx| d.layout(cx));
+    assert_eq!(layout.trunk_url, format!("{url}/trunk"));
+    assert!(layout.branch_locations.contains(&format!("{url}/branches")), "{layout:?}");
+
+    layout.branch_locations = vec![format!("{url}/work/")];
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.set_layout(&layout, window, cx)));
+    click(&mut rig, "svn-branches-save");
+    rig.until("the window closed", |cx| !cx.update(|window, cx| window.has_active_dialog(cx)));
+
+    let again = open(&mut rig);
+    assert_eq!(again.read_with(&rig.cx, |d, cx| d.layout(cx)).branch_locations, [format!("{url}/work")]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let found = backend.host.project(&backend.window).unwrap().settings.effective().vcs.svn.branch_configurations;
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
+#[gpui_kit::test]
 fn working_copies_converts_a_copy_to_a_newer_format(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, _url, server)) = checkout(cx) else { return };
     let (tool, log) = (server.path().join("svn115"), server.path().join("upgrades"));
