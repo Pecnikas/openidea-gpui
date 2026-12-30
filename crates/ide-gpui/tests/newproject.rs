@@ -259,6 +259,15 @@ fn a_choice_with_thousands_of_options_is_filtered_by_typing(cx: &mut TestAppCont
     rig.cx.simulate_keystrokes("down enter");
     rig.cx.run_until_parked();
     assert_eq!(sent(&rig)["archetype"], "com.example:archetype-3777:1");
+    // Custom has fields for the coordinates.
+    let shown = |rig: &common::Rig| {
+        dialog.read_with(&rig.cx, |d, cx| {
+            let (fields, values) = (d.fields(), d.collect(cx));
+            let group = fields.iter().find(|f| f.id == "archetype-group").unwrap();
+            ide_gpui::newproject::visible(group, &fields, &values)
+        })
+    };
+    assert!(!shown(&rig));
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.choose("archetype", "", cx)));
-    assert!(sent(&rig).contains_key("archetype-group"));
+    assert!(shown(&rig));
 }
