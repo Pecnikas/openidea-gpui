@@ -26,6 +26,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
 - Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
 - Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name. Creating an environment can be cancelled, stub-only packages can be installed, and External Libraries refreshes after a package is installed.
+- Python: four more inspections (a set literal for `set()`, too broad `except`, the definition of properties, duplicate dictionary keys), Fix docstring for all entries at once, and Alt+Enter between loops and comprehensions, `if`/`else` and conditional expressions, raw strings and f-strings.
+- Python Console: run the current file, history kept per project, links in the output. Flask: templates and `url_for` complete in Jinja. Requirements files complete installed packages.
 - Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
@@ -102,6 +104,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
 - Podman works in place of Docker.
 - Application configurations suggest main classes. Run configurations for Flask and FastAPI app factories and Poetry scripts.
+- Run configurations for the Django server and Sphinx. Conda's activation scripts run before the program.
 - Tests: jump to a passed JVM test, `<Click to see difference>` in the output, and clearer names and icons for test configurations.
 - Terminal: completion of commands in PowerShell.
 
@@ -150,6 +153,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
 - Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
 - Export… of a database table opens a menu with CSV and Excel.
+- The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder.
 
 ### Fixed
 
@@ -204,6 +208,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Renaming one side of an object shorthand leaves the other. An Angular rename reaches the usages in templates.
 - A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
 - YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
+- Python: Create Test keeps the test framework of an existing file, Install package is not offered for modules of attached projects, and the language servers know the chosen Conda or Pixi environment.
 - A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
 - Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
 - Logged classes become links in the run console also while the project is still being indexed.
