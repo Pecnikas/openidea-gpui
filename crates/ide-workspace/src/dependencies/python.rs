@@ -96,8 +96,26 @@ fn named(requirement: &str) -> Option<ManifestDependency> {
     Some(ManifestDependency { package: name.to_owned(), requirement: requirement.to_owned(), from: 0, to: 0 })
 }
 
-fn utf16(text: &str, byte: usize) -> u32 {
-    text[..byte].encode_utf16().count() as u32
+/// UTF-16 offsets of byte offsets, going on from the last one: spans in the order of the file are one scan of it.
+struct Utf16<'a> {
+    text: &'a str,
+    byte: usize,
+    units: u32,
+}
+
+impl<'a> Utf16<'a> {
+    fn new(text: &'a str) -> Self {
+        Self { text, byte: 0, units: 0 }
+    }
+
+    fn at(&mut self, byte: usize) -> u32 {
+        if byte < self.byte {
+            (self.byte, self.units) = (0, 0);
+        }
+        self.units += self.text[self.byte..byte].encode_utf16().count() as u32;
+        self.byte = byte;
+        self.units
+    }
 }
 
 /// pip's logical lines: a line ending in `\` continues on the next, except a comment line.
@@ -135,6 +153,7 @@ fn strip_comment(line: &str) -> &str {
 }
 
 fn requirements_txt(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let mut out = Vec::new();
     let mut start = 0;
     for line in text.split_inclusive('\n') {
@@ -150,8 +169,8 @@ fn requirements_txt(text: &str) -> Vec<ManifestDependency> {
             continue;
         }
         if let Some(mut dep) = named(requirement) {
-            dep.from = utf16(text, line_start + lead);
-            dep.to = utf16(text, line_start + lead + requirement.len());
+            dep.from = utf16.at(line_start + lead);
+            dep.to = utf16.at(line_start + lead + requirement.len());
             out.push(dep);
         }
     }
@@ -166,6 +185,7 @@ fn is_continuation(text: &str, line_start: usize) -> bool {
 }
 
 fn pyproject(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let Ok(doc) = text.parse::<Document<String>>() else { return Vec::new() };
     let mut arrays = Vec::new();
     let project = doc.get("project").and_then(Item::as_table_like);
@@ -188,8 +208,8 @@ fn pyproject(text: &str) -> Vec<ManifestDependency> {
         let Some(raw) = text.get(span.clone()) else { continue };
         let delimiter = if raw.starts_with("\"\"\"") || raw.starts_with("'''") { 3 } else { 1 };
         if let Some(mut dep) = named(requirement.trim()) {
-            dep.from = utf16(text, span.start + delimiter);
-            dep.to = utf16(text, span.end - delimiter);
+            dep.from = utf16.at(span.start + delimiter);
+            dep.to = utf16.at(span.end - delimiter);
             out.push(dep);
         }
     }
@@ -200,6 +220,7 @@ fn pyproject(text: &str) -> Vec<ManifestDependency> {
 /// The dependency tables of Poetry, for a project that does not declare its own in `[project]`: `dependencies`,
 /// `dev-dependencies` and the groups that aren't optional. The span is the package name, as in a [`pipfile`].
 fn poetry(doc: &Document<String>, text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let Some(poetry) = doc.get("tool").and_then(|t| t.get("poetry")).and_then(Item::as_table_like) else {
         return Vec::new();
     };
@@ -228,8 +249,8 @@ fn poetry(doc: &Document<String>, text: &str) -> Vec<ManifestDependency> {
             if let Some(mut dep) = named(&format!("{name}{constraint}"))
                 && !out.iter().any(|d| d.package.eq_ignore_ascii_case(&dep.package))
             {
-                dep.from = utf16(text, span.start);
-                dep.to = utf16(text, span.end);
+                dep.from = utf16.at(span.start);
+                dep.to = utf16.at(span.end);
                 out.push(dep);
             }
         }
@@ -281,6 +302,7 @@ fn poetry_constraint(constraint: &str) -> Option<String> {
 /// `[packages]` and `[dev-packages]` entries with a version (`"*"` or a specifier); the span is the
 /// package name. Entries from git, a path or an index are not named requirements and are skipped.
 fn pipfile(text: &str) -> Vec<ManifestDependency> {
+    let mut utf16 = Utf16::new(text);
     let Ok(doc) = text.parse::<Document<String>>() else { return Vec::new() };
     let mut out = Vec::new();
     for section in ["packages", "dev-packages"] {
@@ -305,8 +327,8 @@ fn pipfile(text: &str) -> Vec<ManifestDependency> {
             };
             let Some(span) = table.get_key_value(name).and_then(|(key, _)| key.span()) else { continue };
             if let Some(mut dep) = named(&requirement) {
-                dep.from = utf16(text, span.start);
-                dep.to = utf16(text, span.end);
+                dep.from = utf16.at(span.start);
+                dep.to = utf16.at(span.end);
                 out.push(dep);
             }
         }
