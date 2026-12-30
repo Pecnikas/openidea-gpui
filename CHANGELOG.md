@@ -126,6 +126,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Commit messages can be written by a provider's model directly. Copilot signs in on a GitHub Enterprise host, TRAE CLI is a built-in agent, agents you don't use can be hidden, and tasks sort by created or updated time.
 - Plugin API 1.27: plugins can call each other's APIs, check a rename, show notices above an editor, refresh inlay hints and read a folder you choose in their settings. The marketplace installs what a plugin requires together with it.
 - The IDE asks before a plugin runs a program that was replaced since you allowed it.
+- Changes view: Keep and Keep All mark files as done, and Roll Back All leaves them alone. Sent messages show simple Markdown.
+- Reviewing an agent's edits in the editor also works in the modes that approve everything (still off by default). CodeBuddy lets you choose the sign-in site, and Qoder shows whether it is signed in.
 
 ### Changed
 
@@ -182,6 +184,9 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Proxy variables set for a program replace the manual proxy. Terminal links that wrap over several rows open.
 - Windows: Ctrl+C reaches programs run in the terminal, Git Bash shows when it is busy, and PowerShell text is readable on Windows 10.
 - Faster Git Log colours, file lists of Subversion commits, TODO updates and reviews of an agent's edits.
+- Agents: rolling back keeps files you saved in the IDE meanwhile and warns before it discards another task's edits. Lines of a refactoring you undo are no longer shown as the agent's.
+- Agents: queued messages wait after Stop, and a message that could not be sent returns to its field. A task's notification closes once you read or answer it.
+- Agents: `AGENTS.md` and Hermes's `config.yaml` stay whole when writing them fails. Quick changes of a session's MCP, skill and memory settings no longer overwrite each other.
 
 ## [0.3.0] - 2026-12-23
 
