@@ -2154,12 +2154,7 @@ impl AgentPanel {
                         }))
                         .children(diffs.iter().zip(previews).enumerate().map(|(j, (d, preview))| {
                             let path = d.path.0.clone();
-                            let shown = cwd
-                                .as_deref()
-                                .and_then(|c| path.strip_prefix(c).ok())
-                                .unwrap_or(&path)
-                                .display()
-                                .to_string();
+                            let shown = timeline::shown_path(&path, cwd.as_deref());
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             let selector = format!("agent-diff-{index}-{j}");
                             let menu_path = path.clone();
