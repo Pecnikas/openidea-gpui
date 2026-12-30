@@ -2140,7 +2140,8 @@ fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppCont
         std::fs::write(env.join("etc/conda/activate.d/env.sh"), mark("scripts-ran")).unwrap();
     });
     let (python, scripts) = (rig.project().join("python-ran"), rig.project().join("scripts-ran"));
-    open_focused(&mut rig, &rig.project().join("app.py"));
+    let file = rig.project().join("app.py");
+    open_focused(&mut rig, &file);
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
     let refused = |rig: &mut Rig, times: usize| {
         let c = console.clone();
