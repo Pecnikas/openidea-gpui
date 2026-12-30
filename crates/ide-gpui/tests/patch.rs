@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Rig, git_cli, rig, rig_prepared};
+use gpui_kit::component::WindowExt as _;
 use gpui_kit::{Entity, TestAppContext};
 use ide_gpui::git::{ApplyPatchDialog, Git, RepoState};
 use std::path::PathBuf;
@@ -296,4 +297,87 @@ fn create_patch_of_a_project_inside_a_repository_keeps_the_folder_prefix(cx: &mu
     wait(&mut rig, &git, "the patch", |_| file.exists());
     let patch = std::fs::read_to_string(&file).unwrap();
     assert!(patch.contains("diff --git a/project/a.txt b/project/a.txt") && patch.contains("+local"), "{patch}");
+}
+
+const TWO_NEW: &str = "diff --git a/one.txt b/one.txt\nnew file mode 100644\n--- /dev/null\n+++ b/one.txt\n@@ -0,0 +1 @@\n+patch\ndiff --git a/sub/two.txt b/sub/two.txt\nnew file mode 100644\n--- /dev/null\n+++ b/sub/two.txt\n@@ -0,0 +1 @@\n+patch\n";
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| window.draw(cx).clear(cx));
+    let bounds = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is shown"));
+    rig.cx.simulate_click(bounds.origin + gpui_kit::point(gpui_kit::px(16.), gpui_kit::px(10.)), Default::default());
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_file_the_patch_creates_is_overwritten_only_when_chosen(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("one.txt"), "mine one\n").unwrap();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/two.txt"), "mine two\n").unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let dialog =
+        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+    previewed(&mut rig, &dialog);
+    dialog.read_with(&rig.cx, |d, _| {
+        assert!(d.files().iter().all(|f| d.state(f) == "Already exists"));
+        assert!(d.failing().is_empty());
+    });
+
+    // Apply only asks.
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
+    rig.cx.run_until_parked();
+    assert!(!dialog.read_with(&rig.cx, |d, _| d.applying()));
+    assert_eq!((read("one.txt").as_str(), read("sub/two.txt").as_str()), ("mine one\n", "mine two\n"));
+
+    // The first file is cleared: only the second one is overwritten.
+    click(&mut rig, "overwrite-file-0");
+    click(&mut rig, "overwrite-apply");
+    rig.until("the overwritten file", |_| {
+        // The file is away for a moment while the patch creates it.
+        std::fs::read_to_string(dir.join("sub/two.txt")).is_ok_and(|t| t == "patch\n")
+    });
+    rig.until("the end", |cx| !dialog.read_with(cx, |d, _| d.applying()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.error().map(str::to_owned)), None);
+    assert_eq!(read("one.txt"), "mine one\n");
+}
+
+#[gpui_kit::test]
+fn a_directory_of_the_patch_is_left_out_with_its_files(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let dialog =
+        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+    previewed(&mut rig, &dialog);
+    assert!(!dialog.read_with(&rig.cx, |d, _| d.by_directory()), "flat by default");
+    click(&mut rig, "patch-by-directory");
+    click(&mut rig, "patch-dir-1");
+    dialog.read_with(&rig.cx, |d, _| {
+        assert_eq!(d.files().iter().map(|f| d.included(f)).collect::<Vec<_>>(), [true, false]);
+    });
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
+    rig.until("the patched file", |_| dir.join("one.txt").is_file());
+    rig.until("the end", |cx| !dialog.read_with(cx, |d, _| d.applying()));
+    assert!(!dir.join("sub").exists());
+
+    // The next dialog remembers the grouping.
+    let next =
+        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+    assert!(next.read_with(&rig.cx, |d, _| d.by_directory()));
+}
+
+#[gpui_kit::test]
+fn enter_in_the_file_field_reads_the_patch(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let file = dir.parent().unwrap().join("new.patch");
+    std::fs::write(&file, TWO_NEW).unwrap();
+    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), None, window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input(&file.to_string_lossy());
+    rig.cx.simulate_keystrokes("enter");
+    previewed(&mut rig, &dialog);
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.files().len()), 2);
+    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "the dialog stays");
 }
