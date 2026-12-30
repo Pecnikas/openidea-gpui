@@ -15511,6 +15511,42 @@ exit $code
         assert_eq!(mgr.review_files().len(), 3);
     }
 
+    /// The mode arrives while the start of the turn is being recorded, and the agent writes before that mode is taken
+    /// in.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_mode_reported_while_the_turn_starts_does_not_replace_its_record() {
+        let (repo, mgr) = setup();
+        let id = start_with_option_off(&mgr).await;
+        mgr.set_review_setting_hook(|| true);
+        let task = mgr.task(&id).unwrap();
+        let (looked, waiting) = std::sync::mpsc::channel();
+        let (go, resume) = std::sync::mpsc::channel::<()>();
+        mgr.shared.review.on_join(move || {
+            looked.send(()).unwrap();
+            let _ = resume.recv();
+        });
+        let reporting = {
+            let task = task.clone();
+            tokio::task::spawn_blocking(move || {
+                let next = task.state.lock().snapshot();
+                task.shared.review_mode(&task.id, task.shared.reviewed(&next));
+            })
+        };
+        tokio::task::spawn_blocking(move || waiting.recv().unwrap()).await.unwrap();
+        task.review_turn(true).await;
+        task.on_update(
+            None,
+            &json!({"sessionUpdate":"tool_call", "toolCallId":"command",
+            "kind":"execute", "title":"Write", "status":"in_progress"}),
+        );
+        repo.write("a", "agent\ngap\nlast\n");
+        drop(go);
+        reporting.await.unwrap();
+        finish(&mgr, &id).await;
+        assert_eq!(mgr.review_files().len(), 1);
+        assert_eq!(mgr.review_hunks(&repo.dir.join("a")).unwrap().hunks[0].old_text, "old\n");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn option_off_a_task_begun_before_a_reviewed_one_is_not_reviewed() {
         let (repo, mgr) = setup();
