@@ -45,6 +45,19 @@ pub fn kind_label(kind: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The name of `config` beside `configs`, with its module when another of them has that name: `run (web)`.
+pub fn label(config: &RunConfig, configs: &[RunConfig]) -> String {
+    if !configs.iter().any(|c| c.id != config.id && c.name == config.name) {
+        return config.name.clone();
+    }
+    let cwd = config.cwd.as_ref().map(|c| c.0.as_path()).filter(|c| !ide_core::host_path::is_absolute_anywhere(c));
+    let module = config.extras.module.clone().or_else(|| cwd.map(|c| c.to_string_lossy().replace('\\', "/")));
+    match module.filter(|m| !m.is_empty()) {
+        Some(module) => format!("{} ({module})", config.name),
+        None => config.name.clone(),
+    }
+}
+
 /// Groups by type, keeping the order of the list within and across the groups.
 pub fn groups(configs: &[RunConfig]) -> Vec<Group> {
     let mut out: Vec<Group> = Vec::new();
@@ -113,6 +126,19 @@ mod tests {
 
     fn names(configs: &[RunConfig]) -> Vec<&str> {
         configs.iter().map(|c| c.name.as_str()).collect()
+    }
+
+    #[test]
+    fn the_same_name_in_two_modules_is_told_apart_by_the_module() {
+        let mut list = [config("run", "gradle"), config("run", "gradle"), config("run", "npm"), config("dev", "npm")];
+        list.iter_mut().enumerate().for_each(|(i, c)| c.id = i.to_string());
+        list[0].extras.module = Some("web".into());
+        list[1].cwd = Some(std::path::PathBuf::from("tools/cli").into());
+        list[2].cwd = Some(std::path::PathBuf::from("/abs").into());
+        list[3].cwd = Some(std::path::PathBuf::from("web").into());
+        let labels: Vec<_> = list.iter().map(|c| label(c, &list)).collect();
+        assert_eq!(labels, ["run (web)", "run (tools/cli)", "run", "dev"]);
+        assert_eq!(label(&list[0], &list[..1]), "run", "a run keeps its name when it is the only one");
     }
 
     #[test]

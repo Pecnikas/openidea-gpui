@@ -897,6 +897,11 @@ impl Run {
     }
 
     /// Stop was asked and the process has not exited: the next stop kills it.
+    /// The name of `config`, with its module when another configuration has that name.
+    pub fn label_of(&self, config: &RunConfig) -> String {
+        chooser::label(config, &self.configs)
+    }
+
     pub fn is_stopping(&self, config_id: &str) -> bool {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.stopping)
     }
@@ -2272,6 +2277,9 @@ impl Run {
                     open_link_with(link, *focus, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
                 }
                 TestEvt::Launch(how, tests) => {
+                TestEvt::JumpJvm { class, test, focus } => {
+                    open_jvm_test(class, test.clone(), *focus, &this.workspace, this.window.get(), &this.backend, cx)
+                }
                     let runs = testtree::rerun_failed_runs(&rerun_of, tests, &panel.read(cx).kotest());
                     this.launch_tests(*how, runs, cx);
                 }
@@ -3143,6 +3151,42 @@ pub(crate) fn open_link(
 const LINK_WAIT: Duration = Duration::from_secs(10);
 
 fn open_link_with(
+/// Opens the source of a JVM test: the file of its class in the project, at the test's declaration.
+pub(crate) fn open_jvm_test(
+    class: &str,
+    test: Option<String>,
+    focus: bool,
+    workspace: &WeakEntity<Workspace>,
+    window: Option<AnyWindowHandle>,
+    backend: &Backend,
+    cx: &mut App,
+) {
+    let class = class.to_owned();
+    let found = backend.call(cx, move |host, w| async move {
+        let outer = class.split('$').next().unwrap_or(&class).replace('.', "/");
+        for ext in ["java", "kt", "groovy", "scala"] {
+            let wanted = format!("{outer}.{ext}");
+            let name = wanted.rsplit('/').next().unwrap_or_default().to_owned();
+            let paths = ops::nav::find_files_named(&host, &w, name).await?;
+            // The package's own file only: another package may have a class of the same name.
+            let path = links::best_match(paths.into_iter().map(|p| p.0).collect(), &wanted)
+                .filter(|p| p.to_string_lossy().replace('\\', "/").ends_with(&wanted));
+            if let Some(path) = path {
+                let text = ops::fs::fs_read_text(&host, &w, path.clone()).await.unwrap_or_default();
+                return Ok(Some((path, testtree::jvm_test_line(&text, &class, test.as_deref()))));
+            }
+        }
+        Ok(None)
+    });
+    let workspace = workspace.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(Some((path, line))) = found.await {
+            cx.update(|cx| show(workspace, window, path, line.map(|l| Pos::new(l - 1, 0)), focus, cx));
+        }
+    })
+    .detach();
+}
+
     link: Link,
     focus: bool,
     workspace: &WeakEntity<Workspace>,
@@ -3228,6 +3272,23 @@ impl Run {
         let p = *theme::palette(cx);
         let panel = self.tabs.get(self.active).and_then(|t| t.tests.as_ref()).map(|t| t.1.clone());
         div()
+        let diffs = panel.as_ref().map(|panel| (panel.clone(), panel.read(cx).selected_diffs()));
+        let diffs = diffs.into_iter().flat_map(|(panel, found)| {
+            found.into_iter().enumerate().map(move |(n, (test, name))| {
+                let panel = panel.clone();
+                let text = crate::locale::text("<Click to see difference>");
+                div()
+                    .id(("tests-diff", n))
+                    .debug_selector(move || format!("tests-diff-{n}"))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .text_color(p.link)
+                    .focus_visible(|d| d.underline())
+                    .child(name.map_or_else(|| text.to_string(), |name| format!("{name}: {text}")))
+                    .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.show_diff(test, cx)))
+            })
+        });
+        let diffs: Vec<_> = diffs.collect();
             .size_full()
             .flex()
             .flex_col()
@@ -3255,7 +3316,8 @@ impl Run {
                     .px_2()
                     .font_family(cx.theme().mono_font_family.clone())
                     .font_features(crate::theme::code_features(false))
-                    .children(lines.into_iter().map(|l| div().child(l))),
+                    .children(lines.into_iter().map(|l| div().child(l)))
+                    .children(diffs),
             )
     }
 
@@ -3354,7 +3416,7 @@ impl Render for Run {
             .enumerate()
             .map(|(i, tab)| {
                 let icon = tab_icon(tab.exit, tab.stopping, tab.config.is_test);
-                let name = tab.config.name.clone();
+                let name = self.label_of(&tab.config);
                 let ghost = DraggedTab(i, name.clone());
                 div()
                     .id(("run-tab", i))
@@ -3658,11 +3720,10 @@ pub enum Menu {
 
 /// The icon of a configuration kind in the chooser (`configIcon` of the web version).
 pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
-    if is_test {
-        return "check";
-    }
     match kind {
         "compound" => "gutter-run-all",
+        "make" => "file-makefile",
+        "cmake" => "file-cmake",
         unity::CONSOLE => "unity-connected",
         "program" | "jar-application" => "file-binary",
         "spring-boot" => "spring-boot",
@@ -3702,6 +3763,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
         _ => "toolwindow-terminal",
+        _ if is_test => "check",
     }
 }
 
@@ -3771,7 +3833,8 @@ impl RunBar {
     fn chooser_rows(&self, selected: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = *theme::palette(cx);
         let run = self.run.read(cx);
-        let groups = chooser::groups(run.configs());
+        let configs = run.configs().to_vec();
+        let groups = chooser::groups(&configs);
         let mut rows = Vec::new();
         for group in groups {
             let folded = self.folded.contains(&group.kind);
@@ -3810,7 +3873,7 @@ impl RunBar {
                     crate::titlebar::popup_row(
                         SharedString::from(format!("run-config-{row}")),
                         Some(config_icon(&config.kind, config.is_test)),
-                        config.name.clone(),
+                        chooser::label(config, &configs),
                         None,
                         cx,
                     )
@@ -4055,6 +4118,7 @@ impl Render for ConfigDialog {
         let p = *theme::palette(cx);
         let configs = self.run.read(cx).configs().to_vec();
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
+        let all = configs.clone();
             div()
                 .id(id)
                 .debug_selector(move || id.to_owned())
@@ -4117,7 +4181,7 @@ impl Render for ConfigDialog {
                     .when(on, |d| d.bg(p.tab_selected))
                     .when(!on, |d| d.hover(|d| d.bg(p.toolbar_hover)))
                     .child(icons::icon(config_icon(&c.kind, c.is_test), px(14.), cx))
-                    .child(div().min_w_0().child(c.name.clone()))
+                    .child(div().min_w_0().child(chooser::label(&c, &all)))
                     .on_click(cx.listener(move |this, _, window, cx| this.show(Some(c.clone()), window, cx)))
             }));
         div().flex().flex_row().gap_3().child(list).child(div().flex_1().min_w_0().child(self.form.clone()))
@@ -4188,7 +4252,7 @@ impl Render for RunBar {
         let selected = run.selected_config().cloned();
         let running = selected.as_ref().is_some_and(|c| run.runs_here(c));
         let has_any = !run.configs().is_empty();
-        let name = selected.as_ref().map(|c| c.name.clone());
+        let name = selected.as_ref().map(|c| run.label_of(c));
         let profile = run.cmake_profile().map(str::to_owned);
         let flutter = (run.flutter_config().is_some() && matches!(run.key, Some((_, true))))
             .then(|| (run.flutter.label(), run.flutter.list.clone()));
@@ -5826,7 +5890,8 @@ mod tests {
             assert!(crate::icons::known(config_icon(kind, test)), "{kind}");
         }
         assert_eq!(config_icon("cargo", false), "file-cargo");
-        assert_eq!(config_icon("cargo", true), "check");
+        assert_eq!(config_icon("cargo", true), "file-cargo", "a test configuration shows its tool");
+        assert_eq!(config_icon("gizmo", true), "check", "one without an icon of its own");
     }
 
     #[test]
