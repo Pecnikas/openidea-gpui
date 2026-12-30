@@ -875,7 +875,7 @@ impl TableView {
         let crumb = |label: &str, icon, node| crate::deco_ui::Crumb { label: label.into(), icon, at: None, node };
         let mut path = vec![crumb(
             &self.source.name,
-            tree::source_icon(self.source.driver),
+            tree::source_icon(&self.source),
             node.parent().and_then(|n| n.parent()),
         )];
         if !self.schema.is_empty() {

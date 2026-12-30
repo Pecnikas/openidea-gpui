@@ -588,6 +588,7 @@ pub fn order_by(text: &str, driver: DbDriver) -> Result<Vec<SortKey>, String> {
 pub fn drop_statement(driver: DbDriver, schema: &str, name: &str, kind: crate::DbTableKind, cascade: bool) -> String {
     let what = match kind {
         crate::DbTableKind::Table => "TABLE",
+        crate::DbTableKind::ForeignTable => "FOREIGN TABLE",
         crate::DbTableKind::View => "VIEW",
         crate::DbTableKind::MaterializedView => "MATERIALIZED VIEW",
     };
@@ -804,6 +805,7 @@ mod tests {
     fn a_drop_names_the_kind_of_the_object() {
         let drop = |kind, cascade| drop_statement(DbDriver::Postgres, "public", "a\"b", kind, cascade);
         assert_eq!(drop(DbTableKind::Table, false), "DROP TABLE \"public\".\"a\"\"b\"");
+        assert_eq!(drop(DbTableKind::ForeignTable, false), "DROP FOREIGN TABLE \"public\".\"a\"\"b\"");
         assert_eq!(drop(DbTableKind::MaterializedView, true), "DROP MATERIALIZED VIEW \"public\".\"a\"\"b\" CASCADE");
     }
 }

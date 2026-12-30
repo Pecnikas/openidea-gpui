@@ -263,7 +263,7 @@ impl DatabasePanel {
         if materialized != 0 && materialized != objects.len() {
             return None;
         }
-        objects.sort_by_key(|(_, kind)| *kind == DbTableKind::Table);
+        objects.sort_by_key(|(_, kind)| matches!(kind, DbTableKind::Table | DbTableKind::ForeignTable));
         Some(Drop { id: id.clone(), schema: schema.clone(), objects })
     }
 
@@ -539,7 +539,7 @@ impl DatabasePanel {
                 detail: s.file.as_ref().map(|f| f.0.display().to_string()),
                 tip: None,
                 size: None,
-                icon: source_icon(s.driver),
+                icon: source_icon(s),
                 expanded: Some(open),
                 selector: format!("db-node-{}", s.name),
                 node,
@@ -589,7 +589,7 @@ impl DatabasePanel {
             detail: t.comment.clone(),
             tip: None,
             size: level.sizes.and_then(|m| m.get(&t.name)).map(|t| size_text(t.total_bytes)),
-            icon: if t.kind == DbTableKind::Table { "db-table" } else { "db-view" },
+            icon: table_icon(t.kind),
             expanded: Some(open),
             selector: format!("db-node-{}/{schema}/{}", s.name, t.name),
             node: node.clone(),
@@ -668,11 +668,23 @@ fn parent_of<'a>(schema: &str, t: &TableInfo, tables: &'a [TableInfo]) -> Option
     (parent.name != t.name).then_some(parent.name.as_str())
 }
 
-pub(super) fn source_icon(driver: DbDriver) -> &'static str {
-    match driver {
+pub(super) fn table_icon(kind: DbTableKind) -> &'static str {
+    match kind {
+        DbTableKind::Table => "db-table",
+        DbTableKind::ForeignTable => "db-foreign-table",
+        DbTableKind::View => "db-view",
+        DbTableKind::MaterializedView => "db-matview",
+    }
+}
+
+pub(super) fn source_icon(source: &DataSource) -> &'static str {
+    match source.driver {
         DbDriver::Sqlite => "db-sqlite",
         DbDriver::Postgres => "db-postgres",
+        DbDriver::Mysql if source.vendor == "mariadb" => "db-mariadb",
         DbDriver::Mysql => "db-mysql",
+        DbDriver::Oracle => "db-oracle",
+        DbDriver::Clickhouse => "db-clickhouse",
         DbDriver::Mongodb => "db-mongodb",
         _ => "db-database",
     }
