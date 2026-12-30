@@ -288,6 +288,7 @@ impl Workspace {
             PluginEvent::FailureNotice { plugin_id, plugin_name, disabled, restored_version, failure } => {
                 self.plugin_failed(plugin_id, plugin_name, *disabled, restored_version.as_deref(), failure, cx)
             }
+            PluginEvent::UpdatesAvailable { updates } => self.plugin_updates_offered(updates, cx),
             PluginEvent::CopyToClipboard { text, .. } => cx.write_to_clipboard(ClipboardItem::new_string(text.clone())),
             PluginEvent::OpenUrl { url, .. } if url.starts_with("https://") || url.starts_with("http://") => {
                 cx.open_url(url)

@@ -367,6 +367,16 @@ fn market_of(
     host: &ide_host::plugins::PluginHost,
     plugins: &[(&str, &[&str], &[&str])],
 ) -> String {
+    market_at(dir, host, "1.0.0", plugins)
+}
+
+/// [`market_of`] with this version of each plugin.
+fn market_at(
+    dir: &std::path::Path,
+    host: &ide_host::plugins::PluginHost,
+    version: &str,
+    plugins: &[(&str, &[&str], &[&str])],
+) -> String {
     use ide_extension::package::{self, Index, IndexEntry, KeyEntry, Publisher, PublisherKey};
     let key = PublisherKey::from_seed([7; 32]);
     let entry = |(name, suggest, needs): &(&str, &[&str], &[&str])| {
@@ -375,7 +385,7 @@ fn market_of(
         let src = dir.join(&id);
         std::fs::create_dir_all(&src).unwrap();
         let manifest = format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
         );
         let depends: Vec<_> = needs
             .iter()
@@ -388,9 +398,9 @@ fn market_of(
         let files = host.package_files_of(&src).unwrap();
         let digest = package::package_digest(&src, &files).unwrap();
         let file = format!("{id}.oiplugin");
-        package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, "1.0.0", &digest))).unwrap();
+        package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, version, &digest))).unwrap();
         let entry = serde_json::json!({
-            "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
+            "id": id, "name": name, "version": version, "publisher": "acme", "download": file, "digest": digest,
             "engine": "^1.0", "suggest": suggest, "downloads": name.len(),
             "depends": depends.iter().map(|(id, o)| serde_json::json!({"id": id, "optional": o})).collect::<Vec<_>>(),
             "updatedAt": if name == "Two" { 200 } else { 100 },
@@ -411,6 +421,41 @@ fn market_of(
     let path = dir.join("index.json");
     std::fs::write(&path, serde_json::to_string(&index).unwrap()).unwrap();
     path.to_string_lossy().into_owned()
+}
+
+/// Newer versions are announced; with automatic downloads on they are fetched ahead and installed at the next start.
+#[gpui_kit::test]
+fn plugin_updates_are_announced_or_installed_at_the_next_start(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let (first, second, third) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let offer = |dir: &tempfile::TempDir, version: &str| {
+        host.set_market_url(Some(market_at(dir.path(), &host, version, &[("One", &[], &[])])));
+        host.refresh_market().unwrap();
+    };
+    offer(&first, "1.0.0");
+    let package = host.download_market_plugin("acme.one").unwrap();
+    let preview = host.preview_install(&package).unwrap();
+    host.install_from_dir(&package, &plugins::consent_for(&preview)).unwrap();
+    let said = |cx: &VisualTestContext, wanted: &str| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains(wanted)))
+    };
+    offer(&second, "1.1.0");
+    rig.until("the announcement", |cx| said(cx, "Plugin updates are available: One 1.1.0"));
+    assert!(host.downloaded_plugin_updates().is_empty(), "nothing is downloaded unasked");
+
+    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (scope, key) = (ide_workspace::SettingsScope::Global, "general.autoDownloadPluginUpdates");
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), "true".into()).unwrap();
+    offer(&third, "1.2.0");
+    rig.until("the download", |cx| said(cx, "Plugin updates are ready: One 1.2.0"));
+    assert_eq!(host.info_of("acme.one").unwrap().version, "1.0.0", "it waits for the next start");
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.restart_plugin_updates(cx)));
+    rig.until("the installation", |cx| said(cx, "One 1.2.0") && host.info_of("acme.one").unwrap().version == "1.2.0");
 }
 
 /// Install shows how much of the package is here and becomes Cancel, which ends the download without a word. Rescan reads

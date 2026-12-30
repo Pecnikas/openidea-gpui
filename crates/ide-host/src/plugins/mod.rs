@@ -58,6 +58,7 @@ pub mod navigation;
 mod net_requests;
 mod network_inbox;
 mod plugin_apis;
+mod pending_updates;
 mod points;
 mod problems_changed;
 mod programs;

@@ -6416,6 +6416,7 @@ impl Workspace {
         if let Some(plugins) = self.backend.plugins() {
             crate::plugins::refresh(&self.backend, &plugins, cx);
         }
+        self.install_downloaded_updates(cx);
         self.refresh_plugin_events(cx);
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         self.plugin_navigation.update(cx, |n, cx| n.sync(trusted, cx));

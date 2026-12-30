@@ -22,6 +22,7 @@ pub mod settings;
 pub mod status;
 pub mod tabtitles;
 pub mod ui;
+pub mod updates;
 pub mod view;
 pub mod when;
 mod window;

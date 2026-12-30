@@ -1294,6 +1294,11 @@ pub struct GeneralSettings {
     /// Where updates come from: `auto` (the CNB mirror for the Chinese UI, else GitHub) | `github` | `cnb`.
     pub update_source: String,
     pub auto_check_updates: bool,
+    /// System Settings › Updates › Plugins: announce the marketplace's newer versions of installed
+    /// plugins. The daily marketplace read (revocations) happens either way.
+    pub auto_check_plugin_updates: bool,
+    /// Download those updates without asking; they are installed the next time OpenIDEA starts.
+    pub auto_download_plugin_updates: bool,
     /// System Settings › Block background network requests: OpenIDEA itself connects only for what
     /// the user opened or started. The settings of the individual checks keep their values.
     pub block_background_requests: bool,
@@ -1321,6 +1326,8 @@ impl Default for GeneralSettings {
             recent_projects_limit: 0,
             update_source: "auto".into(),
             auto_check_updates: true,
+            auto_check_plugin_updates: true,
+            auto_download_plugin_updates: false,
             block_background_requests: false,
             show_whats_new_after_update: true,
             last_run_version: String::new(),
