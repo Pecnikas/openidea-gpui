@@ -564,7 +564,7 @@ pub(super) fn nullsafe(ask: &Ask, out: &mut Vec<Finding>) {
             "===" => (no, yes),
             _ => return None,
         };
-        let subject = if null(right) { left } else { Some(right).filter(|_| null(left))? };
+        let subject = if null(right) { left } else { null(left).then_some(right)? };
         if !null(empty) || !is_place(subject) || !is_pure(subject) {
             return None;
         }
