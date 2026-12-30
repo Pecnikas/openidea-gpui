@@ -29,9 +29,15 @@ The IDE's own build of Maven and Gradle modules (`ide_build::jbuild`). The jar h
   leaves out those without the package (`PackageFolders.java`, `-Dopenidea.javac.packageFolders=false` turns it off).
 
 - `ai.openidea.javac.maven.BuildModel` (`maven/`): a Maven core extension, loaded with
-  `-Dmaven.ext.class.path`. With `-Dopenidea.build.output=<dir>` it redirects every project's
-  output to `<dir>/<groupId>.<artifactId>/classes|test-classes`, and resolves reactor
-  projects to those folders. With `-Dopenidea.build.model=<file>` it writes, after the build,
+  `-Dmaven.ext.class.path`. `-Dopenidea.build.output=<dir>` marks the IDE's runs, which write
+  to the projects' own output folders and resolve reactor projects to them. A project whose
+  folders can't be shared gets `<dir>/<groupId>.<artifactId>/classes|test-classes`
+  (`BuildModel.separateOutputs`): another source set writes the same folder or one inside it; the
+  folder holds the project's sources or lies among them or its resources; it is outside the
+  project, read-only, behind a symbolic link or holds one; Git tracks files in it (their folders
+  are listed in `-Dopenidea.build.tracked=<file>`); or the project has an Eclipse `.project` file
+  (jdtls compiles such a project in place). The model says why (`separate`). A run for the
+  resources alone gets that decision back in `-Dopenidea.build.separate=<file>`. With `-Dopenidea.build.model=<file>` it writes, after the build,
   each project's source roots, classpaths, resources and the configuration maven-compiler-plugin's
   mojos get (including the resolved `annotationProcessorPaths`), as JSON.
   Next to that file, `poms/<groupId>.<artifactId>.pom` holds each project's dependencies as the
@@ -59,8 +65,16 @@ OpenIDEA runs `mvn process-resources org.apache.maven.plugins:maven-resources-pl
 with the extension when the POMs, settings or generator inputs change, then compiles the launch's
 modules with the server. Each module keeps its own resources plugin version. Aggregators without
 a version reuse one from the reactor so the build can run without repository metadata.
-On incremental runs the extension sets the resources plugin's `overwrite` option unless the
-project already sets it. This lets older plugins copy changes that keep or backdate a timestamp.
+Maven builds outside the IDE use the same folders. Each build of the IDE compares the classes and
+copied resources with what it left there: what `mvn clean` removed or another build changed is
+built again, identical files stay, and classes of sources that are gone are removed. Classes
+other plugins put there (`dependency:unpack`) stay. Before javac starts, the sources to compile are
+recorded, so a build that is killed is finished by the next one. Before each build the IDE looks
+for symbolic links in the output folders again, and prepares the model anew when it finds one.
+The extension sets the `overwrite` option of the resources plugin's `resources` and `testResources`
+goals unless the project already sets it (`-Dopenidea.build.overwrite=true` in the prepare run,
+`-Dmaven.resources.overwrite=true` in the others). This lets older plugins copy changes that keep
+or backdate a timestamp, and replaces copies another build left or a killed one cut short.
 
 ### Ignoring Maven goals during IDE compilation
 
