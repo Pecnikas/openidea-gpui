@@ -623,7 +623,11 @@ fn unreachable_servers_and_rejected_logins_are_told_apart() {
         (format!("http://127.0.0.1:{closed}/repo"), &["unexpectedly closed", "refused"]),
         (format!("svn://127.0.0.1:{closed}/repo"), refused),
         (format!("{}/repo", http_server(Answer::Close).0), &["unexpectedly closed"]),
-        (format!("{}/repo", http_server(Answer::Reset).0), &["reset by peer", "forcibly closed"]),
+        // Depending on when it notices, svn calls a reset connection a closed one.
+        (
+            format!("{}/repo", http_server(Answer::Reset).0),
+            &["reset by peer", "forcibly closed", "unexpectedly closed"],
+        ),
         (format!("{}/repo", http_server(Answer::Garbage).0), &["improper HTTP response"]),
         ("http://nonexistent.invalid/repo".to_owned(), &["E670", "E731001"]),
         ("svn://nonexistent.invalid/repo".to_owned(), &["Unknown hostname"]),

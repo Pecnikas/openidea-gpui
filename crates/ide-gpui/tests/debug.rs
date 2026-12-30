@@ -368,13 +368,14 @@ fn a_real_session_stops_steps_evaluates_and_ends(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
     let d = dbg.clone();
     rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live() && d.finished().is_some()));
+    // Only the debugger's: a language server that has started by now shows types there.
     let ws = rig.ws.clone();
     rig.until("the values to clear", |cx| {
         let view = ws.read_with(cx, |w, cx| w.active_editor(cx)).expect("the editor");
-        let state = view.read_with(cx, |v, _| v.state.clone());
-        state.read_with(cx, |s, _| s.inlay_hints().is_empty())
+        view.read_with(cx, |v, _| !v.hints().has_values())
     });
-    assert!(shown(&rig).is_empty(), "no values once the program runs on");
+    let left = shown(&rig);
+    assert!(!left.iter().any(|v| v.contains("total: ")), "no values once the program runs on: {left:?}");
     dbg.read_with(&rig.cx, |d, _| {
         let finished = d.finished().unwrap();
         assert_eq!(finished.code, Some(7));
@@ -1195,7 +1196,7 @@ fn a_gutter_test_session_that_ended_is_rerun_from_the_kept_configuration(cx: &mu
 }
 
 fn at(rig: &mut Rig, s: &'static str) -> gpui_kit::Bounds<gpui_kit::Pixels> {
-    rig.cx.debug_bounds(s).unwrap_or_else(|| panic!("no {s}"))
+    common::settled(&mut rig.cx, s).unwrap_or_else(|| panic!("no {s}"))
 }
 
 fn leak(s: String) -> &'static str {
@@ -1576,7 +1577,13 @@ fn a_function_breakpoint_and_a_watchpoint_from_variables_stop_where_they_should_
     rig.cx.simulate_mouse_down(x, MouseButton::Right, Modifiers::none());
     rig.cx.simulate_mouse_up(x, MouseButton::Right, Modifiers::none());
     rig.cx.run_until_parked();
-    assert!(rig.cx.debug_bounds("dbg-menu-13").is_some(), "Break When Value Is Read");
+    if rig.cx.debug_bounds("dbg-menu-13").is_none() {
+        let rows = dbg.read_with(&rig.cx, |d, _| d.current_rows().into_iter().map(|r| r.name).collect::<Vec<_>>());
+        let balloons = rig.ws.read_with(&rig.cx, |w, cx| {
+            w.overlay().read(cx).balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>()
+        });
+        panic!("no Break When Value Is Read in the menu of the row at {x:?} of {rows:?}; notifications {balloons:?}");
+    }
     let changes = at(&mut rig, "dbg-menu-12").center();
     rig.cx.simulate_click(changes, Modifiers::default());
     let b = bps.clone();
@@ -1714,7 +1721,8 @@ fn the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_i
     let d = dbg.clone();
     rig.until("the variables", |cx| d.read_with(cx, |d, _| row(d, "boxed").is_some()));
     show_debug(&mut rig);
-    assert!(rig.cx.debug_bounds("dbg-tab-memory").is_some() && rig.cx.debug_bounds("dbg-tab-disassembly").is_some());
+    at(&mut rig, "dbg-tab-memory");
+    at(&mut rig, "dbg-tab-disassembly");
 
     // Show in Memory View on the slice: its bytes, not the pointer and length on the stack.
     let var = |rig: &mut Rig, name: &str| {

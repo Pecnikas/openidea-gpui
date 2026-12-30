@@ -2554,6 +2554,45 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
     assert_eq!(bar.read_with(&rig.cx, |b, _| b.open_item()), Some(ide_gpui::statusbar::Item::Interpreter));
 }
 
+#[gpui_kit::test]
+fn the_preview_of_a_usage_leaves_the_missing_interpreter_to_the_editor(cx: &mut TestAppContext) {
+    let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
+    let files = [("app.py", &b"x = 1\n"[..]), ("notes.txt", b"n\n"), (".openidea/settings.toml", gone)];
+    let mut rig = rig_prepared(cx, &files, false, |_| {});
+    rig.trust();
+    let (python, root) = (interpreters(&rig), rig.project());
+    rig.cx.update(|_, cx| python.update(cx, |p, cx| p.sync(Some(&root), true, cx)));
+    settle(&mut rig, &python);
+    let ws = rig.ws.clone();
+    let open = |rig: &mut Rig, name: &str| {
+        let file = root.join(name);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+        let ws = ws.clone();
+        rig.until("the file", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file))
+        });
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+    open(&mut rig, "app.py");
+    assert!(rig.cx.debug_bounds("python-interpreter-banner").is_some());
+    open(&mut rig, "notes.txt");
+    assert!(rig.cx.debug_bounds("python-interpreter-banner").is_none());
+    let app = root.join("app.py");
+    let places = vec![(app.clone(), ide_core::Range::new(ide_core::Pos::new(0, 0), ide_core::Pos::new(0, 1)))];
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.cx.update(|_, cx| {
+        intel.update(cx, |i, cx| i.references_classified("Usages of x".into(), places, None, Vec::new(), cx))
+    });
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    rig.until_clocked("the preview's editor", |cx| {
+        panel.read_with(cx, |p, cx| p.editor_preview().is_some_and(|e| e.read(cx).view(&app).is_some()))
+    });
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("python-interpreter-banner").is_none());
+}
+
 /// A project with a settings file and no interpreter.
 fn without_interpreter(cx: &mut TestAppContext) -> Rig {
     let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";

@@ -14,8 +14,7 @@ use ide_lsp::types::CodeAction;
 use std::ops::Range;
 
 const KIND: &str = "source.generate.rust";
-/// The server's name for it, and the row.
-const NEW: [&str; 2] = ["Generate `new`", "Generate new"];
+const NEW: &str = "Generate `new`";
 
 struct Accessor {
     assist: &'static str,
@@ -125,11 +124,11 @@ pub async fn plan(
             offers.push(Offer { title: accessor.assist, requests });
         }
     }
-    let new = actions.iter().position(|a| a.title == NEW[0]);
+    let new = actions.iter().position(|a| a.title == NEW);
     if let Some(i) = new.filter(|_| item.target.is_some() || item.taken.contains("new")) {
         let action = actions.remove(i);
         if !item.taken.contains("new") {
-            offers.push(Offer { title: NEW[1], requests: vec![Request { action, fields: 0..0 }] });
+            offers.push(Offer { title: NEW, requests: vec![Request { action, fields: 0..0 }] });
         }
     }
     Ok(Plan { text, item, offers })

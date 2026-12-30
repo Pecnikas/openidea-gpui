@@ -132,12 +132,14 @@ pub enum HostError {
     Failed(String),
 }
 
-/// The sentence in what a `Denied` error carries: `process:lint: /bin/lint changed …` or a sentence alone;
-/// `None` for the name of a capability.
-pub(crate) fn denied_reason(denied: &str) -> Option<&str> {
+/// What a `Denied` error says when it carries more than the name of a capability, for which it is `None`:
+/// the reason alone for `process:lint: /bin/lint changed …`, whose sentence is complete.
+pub(crate) fn denied_reason(denied: &str) -> Option<String> {
+    let is_capability = |s: &str| s.parse::<ide_extension::Capability>().is_ok();
     match denied.split_once(": ") {
-        Some((_, reason)) => Some(reason),
-        None => (denied.contains(' ') && !denied.contains(':')).then_some(denied),
+        Some((capability, reason)) if is_capability(capability) => Some(reason.to_owned()),
+        _ if is_capability(denied) || !denied.contains(' ') => None,
+        _ => Some(format!("permission denied: {denied}")),
     }
 }
 
@@ -145,7 +147,7 @@ impl std::fmt::Display for HostError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Denied(c) => match denied_reason(c) {
-                Some(reason) => f.write_str(reason),
+                Some(reason) => f.write_str(&reason),
                 None => write!(f, "permission denied: {c} is not granted"),
             },
             Self::Stale => f.write_str("the document changed"),
@@ -1212,6 +1214,9 @@ pub struct SyntaxDecorationBatch {
     pub version: u64,
     pub epoch: u64,
     pub stale: bool,
+    /// A plugin has not answered in time, so its colours are missing: ask again.
+    #[serde(default)]
+    pub late: bool,
     pub marks: Vec<SyntaxDecoration>,
 }
 
@@ -1891,7 +1896,9 @@ mod tests {
     fn a_denied_error_says_its_reason_or_names_the_capability() {
         let said = |c: &str| HostError::Denied(c.into()).to_string();
         assert_eq!(said("process:lint: /bin/lint changed; review it"), "/bin/lint changed; review it");
-        assert_eq!(said("project is not trusted"), "project is not trusted");
+        for reason in ["project is not trusted", "clipboard.read (the user refused)", "/a b/c: not readable"] {
+            assert_eq!(said(reason), format!("permission denied: {reason}"));
+        }
         for cap in ["project.read", "process:lint", "net:http://a.dev:80"] {
             assert_eq!(said(cap), format!("permission denied: {cap} is not granted"));
         }

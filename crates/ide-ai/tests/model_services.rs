@@ -244,7 +244,9 @@ async fn anthropic_model_list_follows_pagination() {
             } else {
                 r#"{"data":[{"id":"b"}],"has_more":false}"#
             };
-            write!(socket, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            // Said, so that the client does not ask for the next page on the connection that ends here.
+            write!(socket, "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+                .unwrap();
         }
     });
     assert_eq!(item.list_models().await.unwrap(), ["a", "b"]);

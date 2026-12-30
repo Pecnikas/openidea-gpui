@@ -280,6 +280,25 @@ fn a_slow_plugin_is_dropped_and_the_other_answers() {
 }
 
 #[test]
+fn a_plugin_too_slow_for_the_edit_path_is_told_from_one_without_colours() {
+    let tmp = tempfile::tempdir().unwrap();
+    let host = tight(tmp.path());
+    install_pair(&host, tmp.path());
+    ready(&host, tmp.path());
+    let document = doc(tmp.path(), "javascript", 4);
+    let ask =
+        |nodes: &[_]| host.provide_syntax_decorations_or_late(&document, &[asked()], nodes, &CancellationToken::new());
+    let (marks, late) = ask(&signal("sleep:200"));
+    keeps_the_other(&marks);
+    assert!(late);
+    // The late call is over in the end, and nothing is missing any more.
+    assert!((0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        !ask(&pair()).1
+    }));
+}
+
+#[test]
 fn uninstalling_a_spinning_plugin_keeps_the_other_answering() {
     let tmp = tempfile::tempdir().unwrap();
     let host = Arc::new(tight(tmp.path()));
@@ -325,10 +344,20 @@ async fn the_code_insight_limit_gates_the_provider_without_a_fixed_character_cei
     let small = open.documents.open(&file).unwrap();
     assert!(!small.large);
     assert!(bump(&open, small.id) >= 1);
-    let allowed =
-        plugin_syntax_decorations(&open_host, &plugins, "main", RequestId(1), small.id, vec![asked()], pair(), 2)
-            .await
-            .unwrap();
+    // The first call of a plugin can take longer than the edit path waits: the editor asks again then.
+    let mut allowed = None;
+    for id in 10..40 {
+        let ask =
+            plugin_syntax_decorations(&open_host, &plugins, "main", RequestId(id), small.id, vec![asked()], pair(), 2);
+        let batch = ask.await.unwrap();
+        let late = batch.late;
+        allowed = Some(batch);
+        if !late {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let allowed = allowed.unwrap();
     assert_eq!(allowed.marks.len(), 1, "{allowed:?}");
     assert_eq!(allowed.marks[0].token, "rainbow-1");
 

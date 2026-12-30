@@ -8,7 +8,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::Path, rc::Rc};
 
 pub type Answer = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
 /// Says why the text typed into a question is refused, or `None`.
@@ -163,11 +163,23 @@ impl Overlay {
             state
         });
         match &self.input {
-            Some(state) => state.update(cx, |state, cx| state.focus(window, cx)),
+            Some(state) => state.update(cx, |state, cx| {
+                state.focus(window, cx);
+                state.select_all(window, cx);
+            }),
             None => window.focus(&self.focus, cx),
         }
         self.prompt = Some(prompt);
         cx.notify();
+    }
+
+    /// As [`Self::ask`] for the name of a file, whose extension is left out of the selection.
+    pub fn ask_file_name(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
+        let stem = prompt.input.as_ref().and_then(|name| Path::new(name).file_stem()).map_or(0, |stem| stem.len());
+        self.ask(prompt, window, cx);
+        if let Some(state) = &self.input {
+            state.update(cx, |state, cx| state.set_selected_range(0..stem, cx));
+        }
     }
 
     /// As [`Self::ask`], with the typed text checked while it is typed: a refused one can't be chosen.
@@ -238,7 +250,10 @@ impl Overlay {
     pub fn ask_message(&mut self, prompt: Prompt, initial: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.restore = window.focused(cx).filter(|f| *f != self.focus);
         let state = cx.new(|cx| TextareaState::new(window, cx).default_value(initial.to_owned()));
-        state.update(cx, |s, cx| s.focus(window, cx));
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(initial.len()..initial.len(), cx);
+        });
         self.area = Some(state);
         (self.input, self.option, self.check, self.level) = (None, None, None, None);
         self.validation = None;
@@ -677,6 +692,8 @@ impl Render for Overlay {
             }
             b.on_click(cx.listener(move |this, _, window, cx| this.choose(label, window, cx)))
         });
+        let this = cx.entity();
+        let dismiss = move |window: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.dismiss(window, cx));
         // The overlay is the last child of a column: without its own place it has no height below everything else.
         div()
             .absolute()
@@ -686,8 +703,7 @@ impl Render for Overlay {
             .child(stack)
             .children(log)
             .child(
-                div()
-                    .id("prompt-scrim")
+                crate::dialog::shield(div().id("prompt-scrim"), dismiss)
                     .absolute()
                     .size_full()
                     .flex()
@@ -696,7 +712,6 @@ impl Render for Overlay {
                     .bg(p.scrim)
                     .track_focus(&self.focus)
                     .occlude()
-                    .on_action(cx.listener(|this, _: &crate::workspace::CloseTab, window, cx| this.dismiss(window, cx)))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let single = this.prompt.as_ref().is_some_and(|p| p.choices.len() == 1);
                         match event.keystroke.key.as_str() {

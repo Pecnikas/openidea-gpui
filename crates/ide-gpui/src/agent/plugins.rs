@@ -205,15 +205,24 @@ impl AgentPanel {
 
     /// Lists the plugins and marketplaces again (Rescan).
     pub fn load_plugins(&mut self, cx: &mut Context<Self>) {
+        let read = self.reads.next(super::Listed::Plugins);
         let call = self.backend.call(cx, |host, w| async move { ops::agent::agent_plugins_list(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
-            this.update(cx, |this, cx| this.plugins_listed(result, cx)).ok();
+            this.update(cx, |this, cx| this.plugins_answered(read, result, cx)).ok();
         })
         .detach();
     }
 
+    /// The answer to read number `read`; one that a later read or a change has overtaken is dropped.
+    pub fn plugins_answered(&mut self, read: u64, result: Result<AgentPluginCatalog, String>, cx: &mut Context<Self>) {
+        if self.reads.is_last(super::Listed::Plugins, read) {
+            self.plugins_listed(result, cx);
+        }
+    }
+
     fn plugins_listed(&mut self, result: Result<AgentPluginCatalog, String>, cx: &mut Context<Self>) {
+        self.reads.next(super::Listed::Plugins);
         if let Some(page) = self.plugins_page_mut() {
             page.catalog = Some(result);
         }
