@@ -871,7 +871,6 @@ async fn plugin_visibility_filters_listing_and_dispatch_per_window_and_refreshes
             "plugins".into(),
             serde_json::json!({(PLUGIN): {"mode": mode}}).to_string(),
         )
-        .await
         .unwrap();
         assert!(changes.has_changed().unwrap());
         assert_eq!(list(&other), other_list);
