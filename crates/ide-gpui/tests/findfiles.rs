@@ -371,6 +371,24 @@ fn usages(rig: &mut Rig, places: Vec<(std::path::PathBuf, u32)>) -> Entity<Searc
     main
 }
 
+#[gpui_kit::test]
+fn the_usages_window_says_how_many_there_are_and_shows_five_rows_beside_the_preview(cx: &mut TestAppContext) {
+    let text = "x\n".repeat(20);
+    let mut rig = rig_with(cx, &[("a.txt", text.as_bytes())]);
+    let file = rig.project().join("a.txt");
+    let main = usages(&mut rig, (0..20).map(|l| (file.clone(), l)).collect());
+    let p = main.clone();
+    rig.until("the preview", move |cx| p.read_with(cx, |p, _| !p.preview_lines().is_empty()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(main.read_with(&rig.cx, |p, _| p.status()), "Usages of x: 20 in 1 files");
+    assert!(rig.cx.debug_bounds("usages-count").is_some());
+    let preview = rig.cx.debug_bounds("search-preview").expect("the preview").top();
+    let head = rig.cx.debug_bounds("search-head").expect("the file row");
+    let rows = (preview - head.top()) / head.size.height;
+    assert!(rows >= 4.5, "{rows} rows at the default height");
+}
+
 fn click(rig: &mut Rig, name: &'static str, button: gpui_kit::MouseButton) {
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());
