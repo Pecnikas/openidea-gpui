@@ -286,7 +286,8 @@ Quiet and dependable. Components don't call attention to themselves, they behave
 ### Popups, Menus and Dialogs
 
 - **Popups and menus:** `--bg-popup` with a 1px popup frame, 10px corners (`--radius-popup-large`) and the popup shadow.
-- **Dialogs:** Raised Paper body with 10px corners and the dialog shadow. They behave like IDEA's dialogs, which are separate windows: the modal layer blocks the workbench but never dims it. The footer actions are right-aligned buttons. Focus returns to wherever it came from when the dialog closes.
+- **Dialogs:** Raised Paper body with 10px corners and the dialog shadow. The modal layer (`dialog::shield`) covers the window with a scrim (`--bg-scrim`) that dims the workbench and keeps the mouse and its shortcuts away from it. The footer actions are right-aligned buttons in one order everywhere: Cancel first, then the others, and the main action at the right. Focus returns to wherever it came from when the dialog closes.
+- **Keys of a question:** Escape cancels. Enter presses the main button of a question with one or two buttons, and that button is the blue one. A question that destroys something or grants something (trust, a permission, running a program) has no blue button and ignores Enter: Tab reaches the refusal first, and its other answers take a deliberate press.
 
 ### Tabs
 
