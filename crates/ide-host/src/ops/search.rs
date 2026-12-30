@@ -490,7 +490,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn literals_cache_follows_the_file_content() {
         let temp = tempfile::tempdir().unwrap();
-        let base = ide_core::canonicalize(temp.path()).unwrap();
+        let base = dunce::canonicalize(temp.path()).unwrap();
         let root = base.join("project");
         std::fs::create_dir_all(&root).unwrap();
         let path = root.join("lib.rs");
