@@ -42,7 +42,7 @@ actions!(
 /// Whether the variables pane is shown, kept for the user.
 const SHOW_VARIABLES: &str = "python-console-variables";
 
-/// The commands run in each project, newest last. They can hold secrets, as a shell's history does.
+/// The commands run in each project, newest last.
 const HISTORIES: &str = "python-console-history";
 
 const DRIVER: &str = include_str!("../data/console.py");
@@ -277,6 +277,12 @@ fn continuation(code: &str) -> String {
 /// The settings `languages.python.interpreter` of the window's project.
 fn interpreter_setting(backend: &Backend) -> String {
     backend.effective().languages.python.interpreter.clone()
+}
+
+/// What of `history` is written to disk: a command that seems to carry a password or a token stays in the session, as in
+/// Run Anything.
+fn remembered(history: &[String]) -> Vec<String> {
+    history.iter().filter(|code| !crate::runany::looks_secret(code)).cloned().collect()
 }
 
 static CONSOLES: AtomicU64 = AtomicU64::new(1);
@@ -696,7 +702,7 @@ impl ConsolePanel {
         let Some(root) = &self.history_root else { return };
         let data = &self.backend.dirs.data;
         let mut all: BTreeMap<String, Vec<String>> = crate::session::ui_load(data, HISTORIES).unwrap_or_default();
-        all.insert(root.display().to_string(), self.history.clone());
+        all.insert(root.display().to_string(), remembered(&self.history));
         crate::session::ui_store(data, HISTORIES, &all);
     }
 
@@ -1263,6 +1269,13 @@ mod tests {
         let total = Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
         assert!(messages.iter().any(|m| matches!(m, Message::Done(v) if v.contains(&total))), "{messages:?}");
         assert_eq!(python_string(r"C:\it's.py"), r"'C:\\it\'s.py'");
+    }
+
+    #[test]
+    fn a_command_with_a_secret_is_not_written_to_the_history() {
+        let history =
+            ["x = 1", "password = 'hunter2'", "get(url, headers={'Authorization': 'Bearer a'}, token=t)", "x"];
+        assert_eq!(super::remembered(&history.map(str::to_owned)), ["x = 1", "x"]);
     }
 
     #[test]
