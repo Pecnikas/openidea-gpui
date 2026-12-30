@@ -593,11 +593,16 @@ impl TerminalManager {
     /// Whether the shell is running a command, so closing its tab should ask first
     /// (as IDEA does). On Unix: the PTY's foreground process
     /// group isn't the shell's, i.e. a job is in the foreground (background helpers
-    /// such as prompt daemons don't count). On Windows: the shell has child processes.
+    /// such as prompt daemons don't count). On Windows: child processes or a Git Bash
+    /// command reported by shell integration.
     pub fn is_busy(&self, id: TerminalId) -> IdeResult<bool> {
         let session = self.session(id)?;
         if session.exited.load(Ordering::Acquire) {
             return Ok(false);
+        }
+        // Git Bash can emit OSC 133;C before the MSYS process appears in the Windows snapshot.
+        if session.launcher && session.output.lock().scrollback.command_running {
+            return Ok(true);
         }
         Ok(busy_sessions(std::slice::from_ref(&session))[0])
     }
