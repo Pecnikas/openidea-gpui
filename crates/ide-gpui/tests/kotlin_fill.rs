@@ -70,7 +70,7 @@ fn several_fills_are_listed_and_the_picked_one_applies(cx: &mut TestAppContext) 
     view.update_in(&mut rig.cx, |v, window, cx| v.apply_fills(fills, window, cx));
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, CALL, "nothing applies before the pick");
-    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.simulate_keystrokes("down enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "call(1, c = TODO())\n");
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
@@ -87,7 +87,7 @@ fn a_pick_after_an_edit_changes_nothing(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
     rig.cx.run_until_parked();
     let edited = text(&rig, &state).0;
-    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.simulate_keystrokes("down enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, edited, "the list was made for another version of the file");
     rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));

@@ -19,6 +19,9 @@ pub struct Surround {
     pub rev: Option<u64>,
 }
 
+/// The name of the popup among the menus.
+pub const MENU: &str = "surround-menu";
+
 pub fn view(popup: &Surround, me: &Entity<DocView>, cx: &App) -> AnyElement {
     let rows: Vec<Row> = popup
         .entries
@@ -30,12 +33,12 @@ pub fn view(popup: &Surround, me: &Entity<DocView>, cx: &App) -> AnyElement {
                 None => format!("   {}", e.label),
             };
             let row = Row::item(i, label).led();
-            if e.description.is_empty() { row } else { row.hint(&e.description) }
+            if e.description.is_empty() { row } else { row.hint(&crate::locale::text(&e.description)) }
         })
         .collect();
     let (pick, close) = (me.clone(), me.clone());
     ctxpop::menu(
-        "surround-menu",
+        MENU,
         popup.at,
         &rows,
         move |id| {

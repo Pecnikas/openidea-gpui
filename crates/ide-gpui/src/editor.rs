@@ -3712,6 +3712,7 @@ impl DocView {
             return;
         }
         let at = state.range_to_bounds(&(sel.start..sel.start)).unwrap_or_default();
+        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
         self.surround = Some(crate::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
@@ -3947,6 +3948,7 @@ impl DocView {
                             template: false,
                         })
                         .collect();
+                    crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
                     this.surround = Some(crate::tplui::Surround {
                         at: point(at.origin.x, at.origin.y + at.size.height),
                         entries,

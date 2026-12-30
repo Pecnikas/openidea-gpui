@@ -7474,7 +7474,9 @@ impl Render for Workspace {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
         };
         let tools = self.tools();
-        let listed = |t: &ToolId| !shown(t) && (*t != ToolId::Ports || self.remote.is_some());
+        // A window keeps its row when it opens, so the rows below stay in their places.
+        let listed =
+            |t: &ToolId| (!shown(t) || !ToolId::PINNED.contains(t)) && (*t != ToolId::Ports || self.remote.is_some());
         let more_tools: Vec<ToolId> = tools.iter().copied().filter(listed).collect();
         let mut top: Vec<_> =
             tools.iter().copied().filter(|t| t.is_left() && shown(t)).map(|t| self.stripe_button(t, cx)).collect();
@@ -7495,7 +7497,8 @@ impl Render for Workspace {
                 .iter()
                 .map(|t| {
                     let at = tools.iter().position(|x| x == t).unwrap_or(0);
-                    crate::ctxpop::Row::item(at, t.title().to_string())
+                    let open = [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t));
+                    crate::ctxpop::Row::item(at, t.title().to_string()).active(open)
                 })
                 .collect();
             let (pick, close, listed) = (me.clone(), me.clone(), tools.clone());
