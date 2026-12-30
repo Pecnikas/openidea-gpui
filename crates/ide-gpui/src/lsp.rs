@@ -41,6 +41,8 @@ actions!(
         RestartTypeScriptService,
         ChooseLookupItemReplace,
         ParameterInfo,
+        PreviousMethodOverload,
+        NextMethodOverload,
         QuickDocumentation,
         ExternalDocumentation,
         NavBack,

@@ -421,7 +421,10 @@ def handle(req):
         place = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}
         reply(req, [{"uri": params[0].replace("Button.svelte", "App.svelte"), "range": place}])
     elif method == "textDocument/signatureHelp":
-        reply(req, {"signatures": [{"label": "run(a, b)", "parameters": [{"label": "a"}, {"label": "b"}]}], "activeSignature": 0, "activeParameter": 0})
+        pos = params["position"]
+        before = lines_of(params["textDocument"]["uri"])[pos["line"]][: pos["character"]]
+        labels = ["pick()", "pick(a)", "pick(a, b)"] if "pick(" in before else ["run(a, b)"]
+        reply(req, {"signatures": [{"label": l, "parameters": [{"label": p} for p in "ab" if p in l.split("(")[1]]} for l in labels], "activeSignature": 0, "activeParameter": 0})
     elif method == "textDocument/prepareTypeHierarchy":
         uri = params["textDocument"]["uri"]
         n = params["position"]["line"]

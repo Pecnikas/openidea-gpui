@@ -116,6 +116,8 @@ const IDEA: &[(&str, &str)] = &[
     ("MemberPushDown", "lsp::RefactorPushDown"),
     ("MembersPullUp", "lsp::RefactorPullUp"),
     ("MethodHierarchy", "hierarchy::CallHierarchy"),
+    ("MethodOverloadSwitchDown", "code.nextMethodOverload"),
+    ("MethodOverloadSwitchUp", "code.previousMethodOverload"),
     ("Move", "refactor.move"),
     ("MoveElementLeft", "code.moveElementLeft"),
     ("MoveElementRight", "code.moveElementRight"),

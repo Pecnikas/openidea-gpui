@@ -1159,6 +1159,31 @@ impl DocView {
         &self.hints
     }
 
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        match self.language.as_str() {
+            "python" => context.add("PythonEditor"),
+            "ruby" => context.add("RubyEditor"),
+            "rust" => context.add("RustEditor"),
+            "markdown" | "mdx" => context.add("MarkdownEditor"),
+            _ => {}
+        }
+        if self.hints.has_overloads() {
+            context.add("ParameterOverloads");
+        }
+        context
+    }
+
+    fn switch_overload(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let before = {
+            let s = self.state.read(cx);
+            s.text().slice(0..s.cursor()).to_string()
+        };
+        if self.hints.switch_overload(&before, &self.language, forward) {
+            cx.notify();
+        }
+    }
+
     pub fn hints_mut(&mut self) -> &mut Hints {
         &mut self.hints
     }
@@ -4921,10 +4946,7 @@ impl Render for DocView {
             .size_full()
             .flex()
             .flex_col()
-            .when(self.language == "python", |d| d.key_context("PythonEditor"))
-            .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
-            .when(self.language == "rust", |d| d.key_context("RustEditor"))
-            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
+            .key_context(self.key_context())
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -5094,6 +5116,10 @@ impl Render for DocView {
                     this.hints.show_signature(&provider, &state, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::PreviousMethodOverload, _, cx| this.switch_overload(false, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::NextMethodOverload, _, cx| this.switch_overload(true, cx)))
             .on_action(cx.listener(|this, _: &crate::lsp::ShowMacroExpansion, window, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
