@@ -277,6 +277,32 @@ const AFTER_FROM: &[&str] = &[
     "qualify",
 ];
 
+/// How many tokens at the front of `next` narrow the rows of the table before them, which is neither an alias nor
+/// another table: `partition (p0)`, `tablesample system (10)`, MySQL's `force index (i)`, ClickHouse's `final`.
+fn modifier(next: &[&Token], driver: DbDriver) -> usize {
+    let word = |i: usize, words: &[&str]| next.get(i).is_some_and(|t| t.is(words));
+    let list = |i: usize| if next.get(i).is_some_and(|t| t.punct("(")) { i + 2 } else { i };
+    match driver {
+        DbDriver::Postgres | DbDriver::SqlServer | DbDriver::Snowflake | DbDriver::Jdbc
+            if word(0, &["tablesample"]) =>
+        {
+            let end = list(if next.get(1).is_some_and(|t| t.is_name()) { 2 } else { 1 });
+            if word(end, &["repeatable"]) { list(end + 1) } else { end }
+        }
+        DbDriver::Mysql if word(0, &["use", "force", "ignore"]) && word(1, &["index", "key"]) => {
+            let end = (2..next.len()).find(|&i| next[i].punct("(")).unwrap_or(2);
+            list(end)
+        }
+        DbDriver::Mysql | DbDriver::Oracle
+            if word(0, &["partition", "subpartition", "sample"]) && next.get(1).is_some_and(|t| t.punct("(")) =>
+        {
+            3
+        }
+        DbDriver::Clickhouse if word(0, &["final"]) => 1,
+        _ => 0,
+    }
+}
+
 /// The FROM items at `level` (token indexes after FROM); `None` when one of them is not a plain table.
 fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriver) -> Option<Vec<TableRef>> {
     let mut refs = Vec::new();
@@ -293,6 +319,11 @@ fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriv
             (name, owner) = (name_of(second, driver), level[i + 1]);
             i += 2;
         }
+        let narrowed = |i: usize| {
+            let next: Vec<&Token> = level[i.min(level.len())..].iter().map(|&t| &tokens[t]).collect();
+            modifier(&next, driver)
+        };
+        i += narrowed(i);
         let explicit = get(i).is_some_and(|t| t.is(&["as"]));
         i += usize::from(explicit);
         if get(i).is_some_and(|t| t.is_name()) {
@@ -301,6 +332,7 @@ fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriv
         } else if explicit {
             return None;
         }
+        i += narrowed(i);
         // A function call, or an alias that renames the columns.
         if get(i).is_some_and(|t| t.punct("(") || t.punct(".")) {
             return None;
@@ -631,6 +663,34 @@ mod tests {
         assert_eq!(
             expand(&format!("SELECT *|{from}")).unwrap(),
             format!("SELECT p.id, p.title, b.id, b.user_id, b.total, q.id, q.title{from}")
+        );
+    }
+
+    #[test]
+    fn what_narrows_a_table_is_not_its_alias() {
+        let (pg, mysql) = (DbDriver::Postgres, DbDriver::Mysql);
+        for (rest, driver) in [
+            ("tablesample system (10) where id > 1", pg),
+            ("tablesample bernoulli (10) repeatable (3)", pg),
+            ("partition (p0)", mysql),
+            ("force index (idx) where id = 1", mysql),
+            ("use index for order by (idx) order by id", mysql),
+            ("final where id = 1", DbDriver::Clickhouse),
+            ("for update skip locked", pg),
+        ] {
+            let from = format!(" from products {rest}");
+            let expected = format!("select id, title{from}");
+            assert_eq!(expand_in(&format!("select *|{from}"), driver, &model()).as_deref(), Some(expected.as_str()));
+        }
+        let from = " from products p tablesample system (10) join orders on true";
+        assert_eq!(
+            expand_in(&format!("select *|{from}"), pg, &model()).unwrap(),
+            format!("select p.id, p.title, orders.id, orders.user_id{from}")
+        );
+        // Elsewhere the same word is an alias.
+        assert_eq!(
+            expand("select final.*| from products final").unwrap(),
+            "select final.id, final.title from products final"
         );
     }
 
