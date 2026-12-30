@@ -102,7 +102,7 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
             host.startup_finished();
             host.warm_component_cache();
             drop(host);
-            pump(&loader, EVENT_FLUSH);
+            pump(&loader, EVENT_FLUSH, Duration::from_secs(60));
         })
         .map_err(|e| IdeError::internal(e.to_string()))?;
     Ok(plugins)
@@ -110,11 +110,11 @@ pub fn start_host(data: &Path, host: &Arc<Host>, tx: UnboundedSender<Tagged>) ->
 
 /// Delivers the plugins' events while their host lives, at the latest `flush` after they were posted, watches over
 /// the plugins and reads the marketplace again now and then.
-fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
+fn pump(plugins: &Weak<PluginHost>, flush: Duration, first_market: Duration) {
     let Some(wake) = plugins.upgrade().map(|host| host.event_wake()) else { return };
     let supervision = flush * TICKS_PER_SUPERVISION;
     let mut tick_due = Instant::now() + supervision;
-    let mut market_due = Instant::now() + Duration::from_secs(60);
+    let mut market_due = Instant::now() + first_market;
     loop {
         // Without a plugin there is nothing to deliver or watch over: sleep until the first is registered or the
         // marketplace is due. A registration that races this check is kept by the wake.
@@ -138,10 +138,13 @@ fn pump(plugins: &Weak<PluginHost>, flush: Duration) {
         }
         if Instant::now() >= market_due {
             market_due = Instant::now() + MARKET_REFRESH;
-            if host.market_url().is_some()
-                && let Err(e) = host.refresh_market()
-            {
-                tracing::info!("plugin marketplace: {e}");
+            // A slow server must not hold up the events of the editor.
+            if host.market_url().is_some() {
+                std::thread::spawn(move || {
+                    if let Err(e) = host.refresh_market() {
+                        tracing::info!("plugin marketplace: {e}");
+                    }
+                });
             }
         }
     }
@@ -1358,7 +1361,7 @@ mod tests {
         let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
         received();
         let weak = Arc::downgrade(&host);
-        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60)));
+        let pump = std::thread::spawn(move || pump(&weak, Duration::from_secs(60), Duration::from_secs(60)));
         let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
         host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
         let end = Instant::now() + Duration::from_secs(20);
@@ -1371,6 +1374,32 @@ mod tests {
         drop(host);
         wake.notify();
         pump.join().unwrap();
+    }
+
+    #[test]
+    fn a_marketplace_that_does_not_answer_holds_up_no_events() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let sink = |_: Option<&str>, _: PluginEvent| {};
+        let host = Arc::new(PluginHost::new(dir.path().join("plugins"), Arc::new(sink), Limits::default()).unwrap());
+        host.set_market_url(Some(format!("http://{}/index.json", listener.local_addr().unwrap())));
+        host.load_all();
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/api14");
+        host.install_from_dir(&fixture, &Consent::all()).unwrap();
+        let received = || host.run_command("api14", "events", None, Default::default()).unwrap().unwrap_or_default();
+        received();
+        let weak = Arc::downgrade(&host);
+        std::thread::spawn(move || pump(&weak, Duration::from_millis(10), Duration::ZERO));
+        // Accepted and never answered.
+        let connection = listener.accept().unwrap();
+        let mode = ide_plugin::InputMode { path: "/project/a.rs".into(), mode: "insert".into(), sub: None };
+        host.post_window_events("main", vec![ide_plugin::WorkbenchEvent::InputModeChanged(mode)], None);
+        let end = Instant::now() + Duration::from_secs(20);
+        while !received().contains("input-mode-changed") {
+            assert!(Instant::now() < end, "the events waited for the marketplace");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        drop(connection);
     }
 
     #[test]
