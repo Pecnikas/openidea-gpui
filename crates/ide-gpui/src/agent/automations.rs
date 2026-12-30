@@ -1009,20 +1009,19 @@ impl AgentPanel {
         if text.is_empty() {
             return;
         }
-        let input =
-            CreateSessionScheduleInput { task_id: task, prompt: AgentPrompt { text, ..Default::default() }, kind };
+        // Only the text is scheduled: the attachments stay where they are, and the text comes back if it fails.
+        let draft = super::ComposerDraft { text: super::composer_text(&self.composer, cx), ..Default::default() };
+        let input = CreateSessionScheduleInput {
+            task_id: task.clone(),
+            prompt: AgentPrompt { text, ..Default::default() },
+            kind,
+        };
         let call = self.backend.call_trusted(cx, move |host, w| async move {
             ops::agent::agent_session_schedule_create(&host, &w, input).await
         });
         self.picker = None;
         self.composer.update(cx, |c, cx| c.set_value("", window, cx));
-        self.after(
-            call,
-            |this, _: SessionSchedule, cx| {
-                this.load_automations(cx);
-            },
-            cx,
-        );
+        self.after_sent(call, task, draft, |this, _: SessionSchedule, cx| this.load_automations(cx), window, cx);
         cx.notify();
     }
 

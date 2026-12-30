@@ -258,6 +258,8 @@ impl AgentPanel {
         }
         if let Some(page) = self.memory_page_mut() {
             page.catalog = Some(result);
+        } else if let Err(e) = result {
+            self.error = Some(e);
         }
         cx.notify();
     }

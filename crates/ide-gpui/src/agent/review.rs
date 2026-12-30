@@ -194,6 +194,20 @@ impl Queue {
             .values()
             .map(|f| AgentReviewKeep { path: f.path.clone(), revision: f.revision, hunk: None })
             .collect();
+        self.keep(targets, cx);
+    }
+
+    /// Keeps the files among `paths` that wait here.
+    pub fn keep_files(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let waiting = paths.iter().filter_map(|path| self.file(path));
+        let targets: Vec<_> =
+            waiting.map(|f| AgentReviewKeep { path: f.path.clone(), revision: f.revision, hunk: None }).collect();
+        if !targets.is_empty() {
+            self.keep(targets, cx);
+        }
+    }
+
+    fn keep(&mut self, targets: Vec<AgentReviewKeep>, cx: &mut Context<Self>) {
         let call =
             self.backend.call(cx, |host, w| async move { ops::agent::agent_review_keep(&host, &w, targets).await });
         cx.spawn(async move |this, cx| {

@@ -1338,6 +1338,13 @@ pub async fn agent_base_text(
     host.project(window)?.agents.base_text(&task, path.into_path_buf(), view.unwrap_or_default()).await
 }
 
+/// The other tasks that changed one of the files `paths` of the task's checkout too.
+#[command(trust = trusted)]
+pub async fn agent_also_changed(host: &Host, window: &str, task: String, paths: Vec<String>) -> IdeResult<Vec<String>> {
+    host.require_trust(window)?;
+    host.project(window)?.agents.also_changed(&task, &paths).await
+}
+
 /// Rollback: the task's changed files among `paths` (all without) back as `view` compares them.
 #[command(trust = trusted)]
 pub async fn agent_rollback_changes(
@@ -3476,6 +3483,7 @@ ide_command::domain!(
     agent_resume_all_interrupted,
     agent_resume_task,
     agent_rollback,
+    agent_also_changed,
     agent_rollback_changes,
     agent_send_queued_now,
     agent_session_schedule_create,

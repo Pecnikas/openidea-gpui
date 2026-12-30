@@ -865,14 +865,6 @@ impl AgentPanel {
         );
     }
 
-    /// The MCP overrides of the shown task, or of the next new task.
-    pub fn mcp_overrides(&self) -> BTreeMap<String, bool> {
-        match self.selected.as_deref().and_then(|id| self.task(id)) {
-            Some(task) => task.mcp_overrides.clone(),
-            None => self.new_mcp.clone(),
-        }
-    }
-
     /// The servers the shown task, or the next new one, gets.
     pub fn session_mcp(&self) -> Option<Vec<SessionItem>> {
         let (servers, ide) = self.mcp_catalog.as_ref()?;
@@ -881,24 +873,6 @@ impl AgentPanel {
             None => self.provider.clone().unwrap_or_default(),
         };
         Some(session_items(servers, *ide, &provider, &self.mcp_overrides()))
-    }
-
-    /// Sets the session's MCP overrides: the shown task's (it reloads when idle), or the next new task's.
-    pub fn set_session_mcp(&mut self, overrides: BTreeMap<String, bool>, cx: &mut Context<Self>) {
-        match self.selected.clone() {
-            Some(task) => {
-                let call = self.backend.call(cx, move |host, w| async move {
-                    ops::agent::agent_set_mcp_overrides(&host, &w, task, overrides)
-                });
-                self.after(
-                    call,
-                    |this, task, cx| this.apply(ide_agent::AgentEvent::Task { task: Box::new(task) }, cx),
-                    cx,
-                );
-            }
-            None => self.new_mcp = overrides,
-        }
-        cx.notify();
     }
 
     /// Turns `name` on or off for the session.

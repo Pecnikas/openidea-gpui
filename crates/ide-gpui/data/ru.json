@@ -4556,7 +4556,6 @@
   "Hidden": "Скрыт",
   "Hide Until the Next Message": "Скрыть до следующего сообщения",
   "Hide from Pickers": "Скрыть из списков",
-  "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной, в режимах, где файлы меняются без запроса, а команды требуют подтверждения.",
   "Keep Agent Change": "Оставить правку агента",
   "Keep Agent Changes in File": "Оставить правки агента в файле",
   "Keep All": "Оставить все",
@@ -4648,5 +4647,16 @@
   "Debugging an app on a physical device is not supported yet": "Отладка приложения на физическом устройстве пока не поддерживается",
   "The run ended before the app started. The Run window shows why.": "Запуск завершился до старта приложения. Причина показана в окне «Запуск».",
   "The debugger said: {text}": "Отладчик сообщил: {text}",
-  "Xcode schemes are debugged on macOS only.": "Схемы Xcode отлаживаются только на macOS."
+  "Xcode schemes are debugged on macOS only.": "Схемы Xcode отлаживаются только на macOS.",
+  "Account:": "Аккаунт:",
+  "Check these files off until the agent changes them again": "Отметить файлы как просмотренные, пока агент не изменит их снова",
+  "Files saved in the IDE were kept during rollback: {files}": "При откате оставлены файлы, сохранённые в IDE: {files}",
+  "Kept": "Оставлено",
+  "Not signed in": "Вход не выполнен",
+  "Refresh sign-in status and models": "Обновить состояние входа и список моделей",
+  "{names} also changed one or more of these files. Rolling back loses that task's edits too.": "Некоторые из этих файлов менялись и в задаче {names}. При откате её правки тоже пропадут.",
+  "{names} also changed one or more of these files. Rolling back loses those tasks' edits too.": "Некоторые из этих файлов менялись и в задачах {names}. При откате их правки тоже пропадут.",
+  "{names} also changed this file. Rolling back loses that task's edits too.": "Этот файл менялся и в задаче {names}. При откате её правки тоже пропадут.",
+  "{names} also changed this file. Rolling back loses those tasks' edits too.": "Этот файл менялся и в задачах {names}. При откате их правки тоже пропадут.",
+  "Highlights an agent's edits to undo or keep one by one; the agent doesn't wait for you. Works in modes that approve everything, and in those that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной; агент не ждёт вашего решения. Работает в режимах, где всё одобряется автоматически, и в тех, где файлы меняются без запроса, а команды требуют подтверждения."
 }

@@ -3,6 +3,7 @@
 
 use ide_agent::AgentEntry;
 use regex::Regex;
+use std::path::Path;
 use std::sync::LazyLock;
 
 /// The scheme of the links `linkify` makes; the rest is the path as the reply wrote it, then `:line[:column]`.
@@ -174,6 +175,23 @@ fn split_position(token: &str) -> (&str, Option<&str>) {
         Some(at) => (&token[..from + at], Some(&token[from + at + 1..])),
         None => (token, None),
     }
+}
+
+/// How a tool row names a file: from the task's folder `cwd`, and one in a worktree Claude Code made
+/// (`.claude/worktrees/<name>/…`) as `wt:<name>/…`, its generated `agent-<hex>` name cut short.
+pub fn shown_path(path: &Path, cwd: Option<&Path>) -> String {
+    let from_cwd = cwd.and_then(|c| path.strip_prefix(c).ok());
+    let shown = from_cwd.unwrap_or(path);
+    let parts: Vec<_> = shown.components().map(|c| c.as_os_str().to_string_lossy()).collect();
+    let made = parts.windows(3).rposition(|w| w[0] == ".claude" && w[1] == "worktrees" && w[2] != "..");
+    let Some(at) = made.filter(|_| !parts.iter().any(|p| p == "..")) else { return shown.display().to_string() };
+    let name = &parts[at + 2];
+    let hex = name.strip_prefix("agent-").filter(|h| h.len() > 8 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+    let name = hex.map_or_else(|| name.to_string(), |h| format!("agent-{}", &h[..8]));
+    std::iter::once(format!("wt:{name}"))
+        .chain(parts[at + 3..].iter().map(ToString::to_string))
+        .collect::<Vec<_>>()
+        .join(std::path::MAIN_SEPARATOR_STR)
 }
 
 /// The path and 1-based line (and column) of a link `linkify` made.
@@ -431,5 +449,17 @@ mod tests {
         ];
         assert_eq!(find_matches(&entries, "WORLD"), [0, 2]);
         assert!(find_matches(&entries, "  ").is_empty());
+    }
+
+    #[test]
+    fn files_of_claude_code_worktrees_are_named_short() {
+        let shown = |path: &str, cwd: &str| shown_path(Path::new(path), Some(Path::new(cwd))).replace('\\', "/");
+        assert_eq!(shown("/p/src/a.rs", "/p"), "src/a.rs");
+        assert_eq!(shown("/other/a.rs", "/p"), "/other/a.rs");
+        let wt = "/p/.claude/worktrees/agent-0123456789abcdef";
+        assert_eq!(shown(&format!("{wt}/src/a.rs"), "/p"), "wt:agent-01234567/src/a.rs");
+        assert_eq!(shown(&format!("{wt}/src/a.rs"), wt), "src/a.rs", "the task's own worktree");
+        assert_eq!(shown("/p/.claude/worktrees/fix-login/a.rs", wt), "wt:fix-login/a.rs");
+        assert_eq!(shown("/p/.claude/settings.json", "/p"), ".claude/settings.json");
     }
 }

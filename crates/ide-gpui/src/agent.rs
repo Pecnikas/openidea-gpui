@@ -22,6 +22,7 @@ pub mod memory;
 mod openfile;
 pub mod organize;
 pub mod outline;
+mod overrides;
 mod pictures;
 pub mod plugins;
 pub mod preview;
@@ -32,6 +33,7 @@ pub mod replies;
 pub mod review;
 pub mod rows;
 pub mod sendto;
+pub mod sent;
 pub mod skills;
 pub mod status;
 pub mod strip;
@@ -104,6 +106,8 @@ pub enum AgentPanelEvent {
     OpenUrl(String),
     /// A task finished, needs input or failed; `shown` when it is the task on screen.
     Attention { task: String, title: String, reason: AgentAttentionReason, shown: bool },
+    /// The task was read, or no longer waits for an answer (`read` is false): what asked for it is over.
+    Settled { task: String, read: bool },
     /// The badge count or the running / waiting tasks changed.
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
@@ -118,6 +122,10 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// The user keeps the agent's changes to these files.
+    KeepFiles { paths: Vec<PathBuf> },
+    /// A rollback left these files alone, as the user had saved them while the agent worked.
+    SavesKept { files: Vec<String> },
     /// The project's tasks and its review queue are there to be read.
     Connected,
     /// The files with edits waiting for Keep or Undo; `left_out`: some of the agent's are not among them.
@@ -284,6 +292,10 @@ pub struct AgentPanel {
     new_skills: BTreeMap<String, AgentSkillMode>,
     new_memory: AgentMemoryOverrides,
     new_mcp: BTreeMap<String, bool>,
+    /// The settings of sessions being changed, by task.
+    changing: HashMap<String, overrides::Changing>,
+    /// The changed files of each task the user checked off, as they were then.
+    kept: HashMap<String, BTreeMap<String, changes::Stamp>>,
     /// The configured MCP servers and whether the IDE's own runs, for the composer's MCP picker.
     pub mcp_catalog: Option<(Vec<ide_agent::McpServer>, bool)>,
     /// The window's subscription to the project's agent events.
@@ -577,6 +589,8 @@ impl AgentPanel {
             files: Vec::new(),
             images: Vec::new(),
             composers: HashMap::new(),
+            changing: HashMap::new(),
+            kept: HashMap::new(),
             held: Vec::new(),
             window_handle: window.window_handle(),
             error: None,
@@ -792,15 +806,37 @@ impl AgentPanel {
     /// The project became trusted: the provider query and the reconcile it failed before are asked again.
     pub fn project_trusted(&mut self, cx: &mut Context<Self>) {
         self.load_providers(cx);
+        self.forget_lists(cx);
         if self.pinned.is_none() {
             self.reconcile(cx);
             cx.emit(AgentPanelEvent::Connected);
         }
     }
 
+    /// Drops the servers, skills and memory read so far, and the answers still on their way; an open page reads its own
+    /// again. They are the project's, and trusting it adds to them.
+    fn forget_lists(&mut self, cx: &mut Context<Self>) {
+        for list in [Listed::Mcp, Listed::Memory, Listed::Skills] {
+            self.reads.next(list);
+        }
+        (self.mcp_catalog, self.mcp_read) = (None, 0);
+        (self.skills, self.memory) = (None, None);
+        if self.mcp.is_some() || self.picker == Some(Picker::Mcp) {
+            self.load_mcp(cx);
+        }
+        if self.skills_page.is_some() || self.picker == Some(Picker::Skills) {
+            self.load_skills(cx);
+        }
+        if self.memory_page.is_some() || self.picker == Some(Picker::Memory) {
+            self.load_memory_page(cx);
+        }
+    }
+
     /// Forgets what belongs to the previous project when the window opens another folder.
     fn reset_project_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composers.clear();
+        self.changing.clear();
+        self.kept.clear();
         self.files.clear();
         self.images.clear();
         self.sent.clear();
@@ -825,6 +861,8 @@ impl AgentPanel {
         self.branches = None;
         self.base = None;
         self.new_config.clear();
+        self.new_task_created();
+        self.forget_lists(cx);
         self.restored = false;
         self.find = None;
         self.changes = None;
@@ -907,6 +945,15 @@ impl AgentPanel {
                     // A turn can create the files an earlier reply named: look for those again.
                     self.files_seen.retain(|_, file| *file);
                 }
+                if self.pinned.is_none()
+                    && let Some(before) = self.task(&task.id)
+                {
+                    let read = before.unread && !task.unread;
+                    let answered = before.status == AgentStatus::NeedsInput && task.status != AgentStatus::NeedsInput;
+                    if read || answered {
+                        cx.emit(AgentPanelEvent::Settled { task: task.id.clone(), read });
+                    }
+                }
                 let statusline = self.selected.as_deref() == Some(&task.id)
                     && self.task(&task.id).is_some_and(|before| Self::statusline_due(before, &task));
                 let ended = was_busy && !busy(&task) && self.selected.as_deref() == Some(&task.id);
@@ -928,6 +975,8 @@ impl AgentPanel {
                 }
                 self.tasks.retain(|t| t.id != id);
                 self.composers.remove(&Some(id.clone()));
+                self.changing.remove(&id);
+                self.kept.remove(&id);
                 self.held.retain(|t| *t != id);
                 self.entries.remove(&id);
                 self.loading.remove(&id);
@@ -1008,6 +1057,9 @@ impl AgentPanel {
                 } else {
                     self.ask_attention(task, reason, cx);
                 }
+            }
+            AgentEvent::SavesKept { files, .. } if self.pinned.is_none() => {
+                cx.emit(AgentPanelEvent::SavesKept { files });
             }
             _ => {}
         }
@@ -1361,10 +1413,12 @@ impl AgentPanel {
         self.error = None;
         match self.selected.clone() {
             Some(task) => {
+                let draft = ComposerDraft { text: raw, files: self.files.clone(), images: self.images.clone() };
+                let id = task.clone();
                 let send = self.backend.call_trusted(cx, move |host, w| async move {
-                    ops::agent::agent_prompt(&host, &w, task, prompt, false).await
+                    ops::agent::agent_prompt(&host, &w, id, prompt, false).await
                 });
-                self.after(send, |_, _, _| {}, cx);
+                self.after_sent(send, task, draft, |_, _: (), _| {}, window, cx);
             }
             None => {
                 let Some(provider) = self.provider.clone() else {
@@ -1418,18 +1472,7 @@ impl AgentPanel {
                         if !this.same_project(&project) {
                             return;
                         }
-                        // Keep a failed submission with the new-task draft. Never merge its
-                        // attachments into another task or a new message typed in the meantime.
-                        if this.selected.is_some() {
-                            this.composers.entry(None).or_insert(draft);
-                        } else if this.composer.read(cx).value().is_empty()
-                            && this.files.is_empty()
-                            && this.images.is_empty()
-                        {
-                            this.composer.update(cx, |c, cx| c.set_value(draft.text, window, cx));
-                            this.files = draft.files;
-                            this.images = draft.images;
-                        }
+                        this.restore_draft(None, draft, window, cx);
                     },
                     window,
                     cx,
@@ -1440,6 +1483,49 @@ impl AgentPanel {
         self.files.clear();
         self.images.clear();
         cx.notify();
+    }
+
+    /// Puts a message that could not be sent back in the composer of its task (`None`: the new task's). Never merges its
+    /// attachments into another task or a new message typed in the meantime.
+    fn restore_draft(&mut self, of: Option<String>, draft: ComposerDraft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected != of {
+            self.composers.entry(of).or_insert(draft);
+            return;
+        }
+        // A scheduled text left its attachments here.
+        let only_text = draft.files.is_empty() && draft.images.is_empty();
+        let free = only_text || self.files.is_empty() && self.images.is_empty();
+        if free && self.composer.read(cx).value().is_empty() {
+            self.composer.update(cx, |c, cx| c.set_value(draft.text, window, cx));
+            if !only_text {
+                (self.files, self.images) = (draft.files, draft.images);
+            }
+        }
+    }
+
+    /// Runs `then` once `call` took `task`'s message; when it fails the message goes back to its composer.
+    fn after_sent<T: 'static>(
+        &mut self,
+        call: Task<ide_core::IdeResult<T>>,
+        task: String,
+        draft: ComposerDraft,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.backend.host.project(&self.backend.window).map(|p| Arc::downgrade(&p));
+        self.after_or(
+            call,
+            move |this, value, _, cx| then(this, value, cx),
+            move |this, window, cx| {
+                // A deleted task has no composer to go back to.
+                if project.is_ok_and(|p| this.same_project(&p)) && this.task(&task).is_some() {
+                    this.restore_draft(Some(task), draft, window, cx);
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     /// A new task was created, or could not be: what the new tasks asked for meanwhile is told now.
@@ -1581,47 +1667,10 @@ impl AgentPanel {
             Picker::Config(_) | Picker::Branch => {}
             Picker::Mcp => self.load_mcp(cx),
             Picker::Schedule => {}
-            Picker::Skills => {
-                let call =
-                    self.backend.call(cx, |host, w| async move { ops::agent::agent_skills_list(&host, &w).await });
-                self.after(
-                    call,
-                    |this, skills, cx| {
-                        this.skills = Some(skills);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }
-            Picker::Memory => {
-                let call =
-                    self.backend.call(cx, |host, w| async move { ops::agent::agent_memory_list(&host, &w).await });
-                self.after(
-                    call,
-                    |this, memory, cx| {
-                        this.memory = Some(memory);
-                        cx.notify();
-                    },
-                    cx,
-                );
-            }
+            Picker::Skills => self.load_skills(cx),
+            Picker::Memory => self.load_memory_page(cx),
         }
         cx.notify();
-    }
-
-    /// The skill modes of the selected task, or of the next new task.
-    pub fn skill_overrides(&self) -> BTreeMap<String, AgentSkillMode> {
-        match self.selected.as_deref().and_then(|id| self.task(id)) {
-            Some(task) => task.skill_overrides.clone(),
-            None => self.new_skills.clone(),
-        }
-    }
-
-    pub fn memory_overrides(&self) -> AgentMemoryOverrides {
-        match self.selected.as_deref().and_then(|id| self.task(id)) {
-            Some(task) => task.memory_overrides.as_deref().cloned().unwrap_or_default(),
-            None => self.new_memory.clone(),
-        }
     }
 
     /// Turns a skill off for the session, or back on in the mode its settings give it.
@@ -1636,20 +1685,6 @@ impl AgentPanel {
         self.set_skill_overrides(overrides, cx);
     }
 
-    /// Sets the session's skill overrides: on the selected task, or for the next new task.
-    pub fn set_skill_overrides(&mut self, overrides: BTreeMap<String, AgentSkillMode>, cx: &mut Context<Self>) {
-        match self.selected.clone() {
-            Some(task) => {
-                let call = self.backend.call(cx, move |host, w| async move {
-                    ops::agent::agent_set_skill_overrides(&host, &w, task, overrides)
-                });
-                self.after(call, |this, task, cx| this.apply(AgentEvent::Task { task: Box::new(task) }, cx), cx);
-            }
-            None => self.new_skills = overrides,
-        }
-        cx.notify();
-    }
-
     /// Leaves a memory entry out of the session, or puts it back.
     pub fn toggle_memory(&mut self, id: &str, cx: &mut Context<Self>) {
         let base = self.memory.iter().flat_map(|m| &m.entries).find(|e| e.entry.id == id).map(|e| e.mode);
@@ -1657,16 +1692,7 @@ impl AgentPanel {
         let now = overrides.entries.get(id).copied().or(base).unwrap_or_default();
         let next = if now == AgentMemoryMode::Off { AgentMemoryMode::Auto } else { AgentMemoryMode::Off };
         overrides.entries.insert(id.to_owned(), next);
-        match self.selected.clone() {
-            Some(task) => {
-                let call = self.backend.call(cx, move |host, w| async move {
-                    ops::agent::agent_set_memory_overrides(&host, &w, task, overrides)
-                });
-                self.after(call, |this, task, cx| this.apply(AgentEvent::Task { task: Box::new(task) }, cx), cx);
-            }
-            None => self.new_memory = overrides,
-        }
-        cx.notify();
+        self.set_overrides(overrides::Overrides::Memory(overrides), cx);
     }
 
     fn picker_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1973,7 +1999,11 @@ impl AgentPanel {
                         .rounded(metrics::control_radius())
                         .bg(p.selected)
                         .text_color(p.fg_strong)
-                        .child(self.chat_text(div()).child(text.clone()))
+                        .child({
+                            let (text, styles) = sent::formatted(text);
+                            let text = StyledText::new(text).with_highlights(sent::highlights(styles, &p));
+                            self.chat_text(div()).child(text)
+                        })
                         .children(attachments.iter().map(|a| {
                             let name = Path::new(a).file_name().map_or(a.clone(), |n| n.to_string_lossy().into_owned());
                             div()
@@ -2124,12 +2154,7 @@ impl AgentPanel {
                         }))
                         .children(diffs.iter().zip(previews).enumerate().map(|(j, (d, preview))| {
                             let path = d.path.0.clone();
-                            let shown = cwd
-                                .as_deref()
-                                .and_then(|c| path.strip_prefix(c).ok())
-                                .unwrap_or(&path)
-                                .display()
-                                .to_string();
+                            let shown = timeline::shown_path(&path, cwd.as_deref());
                             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                             let selector = format!("agent-diff-{index}-{j}");
                             let menu_path = path.clone();
