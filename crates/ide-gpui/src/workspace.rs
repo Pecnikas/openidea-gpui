@@ -2685,7 +2685,7 @@ impl Workspace {
                 Choice::new("Trust and Connect", move |_, _, _| {
                     tx.send(true).ok();
                 })
-                .primary(),
+                .grant(),
             ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
@@ -6458,7 +6458,7 @@ impl Workspace {
                 Choice::new("Install", move |_, _, cx| {
                     me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
                 })
-                .primary(),
+                .grant(),
                 Choice::cancel(),
             ],
         };
@@ -6484,17 +6484,18 @@ impl Workspace {
             Choice::new("Install", move |_, _, cx| {
                 me.update(cx, |this, cx| this.finish_install_set(set, cx)).ok();
             })
-            .primary(),
+            .grant(),
         ];
         if !optional.is_empty() {
-            choices.push(Choice::new("Install with Optional Plugins", move |_, _, cx| {
+            let install = move |_: Option<String>, _: &mut Window, cx: &mut App| {
                 more.update(cx, |this, cx| {
                     if let Some(page) = this.plugins_page(cx) {
                         page.update(cx, |p, cx| p.install_market_with(&root, optional, cx));
                     }
                 })
                 .ok();
-            }));
+            };
+            choices.push(Choice::new("Install with Optional Plugins", install).grant());
         }
         choices.push(Choice::cancel());
         let prompt = Prompt { title, body, input: None, choices };

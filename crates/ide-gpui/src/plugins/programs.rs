@@ -57,7 +57,7 @@ impl Workspace {
             title: tr("Approve plugin executable").to_string(),
             body: change_text(&plugin, change, self.backend.is_remote()),
             input: None,
-            choices: vec![Choice::new("Deny", |_, _, _| {}).primary(), allow.danger()],
+            choices: vec![Choice::new("Deny", |_, _, _| {}).refusal(), allow.danger().grant()],
         };
         self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
     }
