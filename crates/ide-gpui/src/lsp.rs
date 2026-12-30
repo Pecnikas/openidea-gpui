@@ -1415,6 +1415,16 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|v| !only_templates && crate::django::applies(&v.read(cx).language))
             .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
+        let requirements = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .map(|v| v.read(cx).path.clone())
+            .filter(|p| crate::requirements::is_manifest(p) && p.extension().is_some_and(|e| e == "txt"))
+            .and_then(|p| {
+                let start = crate::reqcomplete::name_start(&text.to_string(), offset)?;
+                Some((p, ide_core::Range::new(pos_at(&text, start), pos)))
+            });
         // Requests and their scripts have no server.
         let http = self
             .view
@@ -1468,6 +1478,11 @@ impl CompletionProvider for Provider {
                 {
                     let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((path, range)) = requirements
+                    && let Some(list) = crate::reqcomplete::complete(&host, &w, &path, range, id).await
+                {
+                    return Ok((list, false));
                 }
                 if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
