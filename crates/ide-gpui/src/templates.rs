@@ -793,6 +793,10 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 
 /// `SimpleDateFormat`-style subset of the web's `formatDate`, in local time.
 fn format_date(format: &str) -> String {
+    format_tm(format, &local_time())
+}
+
+pub(crate) fn local_time() -> libc::tm {
     let mut now: libc::time_t = 0;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe {
@@ -802,10 +806,10 @@ fn format_date(format: &str) -> String {
         #[cfg(windows)]
         libc::localtime_s(&mut tm, &now);
     }
-    format_tm(format, &tm)
+    tm
 }
 
-fn format_tm(format: &str, tm: &libc::tm) -> String {
+pub(crate) fn format_tm(format: &str, tm: &libc::tm) -> String {
     static TOKENS: OnceLock<Regex> = OnceLock::new();
     let re = TOKENS.get_or_init(|| Regex::new(r"yyyy|yy|MMMM|MMM|MM|M|dd|d|HH|H|mm|ss|EEEE|EEE|'[^']*'").unwrap());
     let (year, month, day) = (tm.tm_year + 1900, tm.tm_mon as usize, tm.tm_mday);
