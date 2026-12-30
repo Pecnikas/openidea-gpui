@@ -2061,7 +2061,11 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             return;
         }
         if ch == Some('}') && crate::goblocks::brace(this, w, cx)
-            || ch.is_some_and(|c| crate::blocktags::key(this, c, w, cx))
+            || ch.is_some_and(|c| {
+                crate::closetag::key(this, c, w, cx)
+                    || crate::blocktags::key(this, c, w, cx)
+                    || crate::smartkeys::pair_key(this, c, w, cx)
+            })
         {
             cx.stop_propagation();
             return;

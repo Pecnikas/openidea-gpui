@@ -522,6 +522,30 @@ fn a_svelte_or_javadoc_closing_tag_typed_in_full_is_not_doubled(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn braces_of_format_strings_and_latex_math_pair(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.rs", "fn main() { println!(\"|\"); }\n");
+    assert_eq!(o.typed("{"), "fn main() { println!(\"{|}\"); }\n");
+    assert_eq!(o.typed("}"), "fn main() { println!(\"{}|\"); }\n");
+    o.set("fn main() { println!(\"|\"); }\n");
+    o.typed("{");
+    assert_eq!(o.keys("backspace"), "fn main() { println!(\"|\"); }\n");
+    o.setting("editor.smartKeys.pairBrackets", serde_json::json!(false));
+    assert_eq!(o.typed("{"), "fn main() { println!(\"{|\"); }\n");
+    drop(o);
+
+    let mut o = Open::new(cx, "a.tex", "a |\n");
+    assert_eq!(o.typed("$x$"), "a $x$|\n");
+    assert_eq!(o.typed(" \\(y\\)"), "a $x$ \\(y\\)|\n");
+    o.set("|\n");
+    o.typed("$");
+    assert_eq!(o.keys("backspace"), "|\n");
+    o.set("|\n");
+    assert_eq!(o.typed("\\["), "\\[|\\]\n");
+    o.state.update(&mut o.rig.cx, |s, cx| s.set_selected_range(0..4, cx));
+    assert_eq!(o.typed("$").replace('|', ""), "$\\[\\]$\n");
+}
+
+#[gpui_kit::test]
 fn a_jinja_block_tag_gets_its_end_tag(cx: &mut TestAppContext) {
     let mut o = Open::new(cx, "a.html.j2", "|\n");
     assert_eq!(o.typed("{% raw %}"), "{% raw %}|{% endraw %}\n");
