@@ -877,6 +877,9 @@ async fn spawn_adapter(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
+    // Stop sends the program Ctrl+C, which it would ignore if this process had been started that way.
+    #[cfg(windows)]
+    ide_run::let_children_be_interrupted();
     let mut child =
         cmd.spawn().map_err(|e| IdeError::unavailable(format!("failed to start {}: {e}", binary.display())))?;
     let (program_sink, program_output) = if SHARES_STDIO.contains(&spec.adapter.as_str()) {

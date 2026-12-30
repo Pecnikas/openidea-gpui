@@ -41,7 +41,7 @@ pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUI
 pub use detect::{uses_pytest, uses_rspec};
 pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, StartOptions};
 #[cfg(windows)]
-pub use windows_console::{interrupt, run_interrupt_helper};
+pub use windows_console::{interrupt, let_children_be_interrupted, run_interrupt_helper};
 
 use ide_core::{IdeResult, RunId};
 use serde::{Deserialize, Serialize};
