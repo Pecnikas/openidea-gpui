@@ -12,6 +12,7 @@ pub mod yaml;
 
 use crate::actions::{Out, Sel, selections, smart};
 use crate::editor::DocView;
+pub(crate) use attrs::all_closed;
 use gpui_kit::{Context, Window};
 use ide_language::markdown_table;
 pub use ide_language::{Change, markup};
@@ -181,6 +182,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
         }
         ">" if keys.close_javadoc_tags => {
             let Some(tag) = attrs::javadoc_closing_tag(&doc, caret) else { return };
+            view.closing.adds(caret, &tag);
             make(view, Change { edits: vec![(caret..caret, tag)], caret }, window, cx);
         }
         _ => {

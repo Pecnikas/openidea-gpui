@@ -122,6 +122,17 @@ pub fn complete_close(language: &str, text: &str, at: usize) -> Option<Follow> {
     Some(Follow { range: at..at, insert, caret: Some(caret) })
 }
 
+/// Whether the closing tag at `tag` is that of the element whose opening tag ends at `open_to`.
+pub fn closes(language: &str, text: &str, open_to: usize, tag: Range<usize>) -> bool {
+    parsed(language, text, |root, text| {
+        let close = ancestors(root.descendant_for_byte_range(tag.start, tag.start + 1)?)
+            .find(|n| n.kind() == "jsx_closing_element" && n.byte_range() == tag)?;
+        let open = partner(&close).filter(|open| open.end_byte() == open_to)?;
+        Some(tag_name(&open, text)? == tag_name(&close, text)?)
+    })
+    .unwrap_or(false)
+}
+
 /// An edit of `start..end` (the text it put there, replacing `deleted`) inside the name of a tag:
 /// the same name for the other tag of the pair, when that one still has the name before the edit.
 pub fn rename_partner(language: &str, text: &str, start: usize, end: usize, deleted: &str) -> Option<Follow> {

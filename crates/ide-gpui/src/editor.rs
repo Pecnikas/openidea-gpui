@@ -293,6 +293,8 @@ pub struct DocView {
     pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
     /// The one of the edit whose change event has not come yet.
     pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
+    /// The closing tags of markup the editor wrote, for whoever types them all the same.
+    pub(crate) closing: crate::closetag::Written,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -909,6 +911,7 @@ impl DocView {
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
+            closing: Default::default(),
             list_open: false,
             mirrored: 0,
             replaced: None,
@@ -3086,6 +3089,7 @@ impl DocView {
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            self.closing.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
@@ -3182,6 +3186,7 @@ impl DocView {
         }
         self.move_marks(replaced, cx);
         self.added_ends.extend(self.pending_end.take());
+        self.closing.settle();
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -3450,6 +3455,11 @@ impl DocView {
             .flatten()
         });
         let Some(f) = follow else { return };
+        match inserted {
+            ">" => self.closing.adds(f.range.start, &f.insert),
+            "/" => self.closing.completes(f.range.start + f.insert.len(), &f.insert),
+            _ => {}
+        }
         let caret = f.caret.unwrap_or_else(|| {
             if f.range.end <= caret { (caret + f.insert.len()).saturating_sub(f.range.len()) } else { caret }
         });

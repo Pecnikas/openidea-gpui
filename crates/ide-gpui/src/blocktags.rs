@@ -219,6 +219,10 @@ pub(crate) fn key(view: &mut DocView, ch: char, window: &mut Window, cx: &mut Co
     let Some((text, caret)) = caret_of(view, cx) else { return false };
     let steps = ch == '}' && view.state.read(cx).steps_over("}");
     let Some(out) = typed(&view.language, &text, caret, ch, steps) else { return false };
+    if ch == '/' {
+        let (text, to) = (crate::actions::splice(&text, &out.edits), out.sels[0].head);
+        view.closing.completes(to, &text[text[..to].rfind("{/").map_or(to, |i| i + 2)..to]);
+    }
     view.state.update(cx, |s, cx| {
         s.dismiss_completion_overlay(cx);
         crate::actions::apply(s, out, window, cx)
