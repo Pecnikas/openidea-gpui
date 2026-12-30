@@ -2115,6 +2115,77 @@ fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_p
     fresh.update(&mut rig.cx, |c, cx| c.stop(cx));
 }
 
+/// The interpreter and the `activate.d` scripts of a project are its code, and so is the Django or Flask app the console
+/// imports: without trust none of them runs, whichever way it is asked for.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"),
+        ("app.py", b"from flask import Flask\napp = Flask(__name__)\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let env = project.join(".venv");
+        for dir in ["bin", "conda-meta", "etc/conda/activate.d"] {
+            std::fs::create_dir_all(env.join(dir)).unwrap();
+        }
+        std::fs::write(env.join("pyvenv.cfg"), "version = 3.12.0\n").unwrap();
+        let mark = |name: &str| format!("#!/bin/sh\necho ran >> '{}'\n", project.join(name).display());
+        for name in ["python", "python3"] {
+            let python = env.join("bin").join(name);
+            std::fs::write(&python, mark("python-ran")).unwrap();
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(env.join("etc/conda/activate.d/env.sh"), mark("scripts-ran")).unwrap();
+    });
+    let (python, scripts) = (rig.project().join("python-ran"), rig.project().join("scripts-ran"));
+    open_focused(&mut rig, &rig.project().join("app.py"));
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    let refused = |rig: &mut Rig, times: usize| {
+        let c = console.clone();
+        rig.until("the refusal", move |cx| {
+            c.read_with(cx, |c, cx| {
+                c.status == ide_gpui::pyconsole::Status::Stopped
+                    && c.output_text(cx).matches("restricted mode").count() == times
+            })
+        });
+    };
+
+    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    refused(&mut rig, 1);
+    console.update(&mut rig.cx, |c, cx| c.start(cx));
+    refused(&mut rig, 2);
+    let config = ide_run::RunConfig {
+        id: "test:app".into(),
+        name: "app".into(),
+        kind: "python".into(),
+        command: rig.project().join(".venv/bin/python").to_string_lossy().into_owned(),
+        args: vec!["app.py".into()],
+        cwd: Some(rig.project().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
+    rig.settle(std::time::Duration::from_millis(500));
+    assert!(!python.exists(), "the project's interpreter ran");
+    assert!(!scripts.exists(), "the environment's scripts ran");
+
+    // With trust the same calls run both, so the checks above are about trust.
+    rig.trust();
+    console.update(&mut rig.cx, |c, cx| c.start(cx));
+    rig.until("the interpreter and the scripts", |_| python.exists() && scripts.exists());
+    std::fs::remove_file(&python).unwrap();
+    std::fs::remove_file(&scripts).unwrap();
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
+    rig.until("the program and the scripts", |_| python.exists() && scripts.exists());
+}
+
 const STUB_MODULE: &str =
     "def greet(name):\n    return \"hi \" + name\n\n\nclass Shape:\n    def area(self):\n        return 0\n";
 const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
