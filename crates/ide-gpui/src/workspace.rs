@@ -3349,7 +3349,7 @@ impl Workspace {
         let direction = panel.read(cx).type_direction();
         let turn = panel.update(cx, |h, _| h.begin_search());
         let workspace = cx.entity();
-        let show = move |found: IdeResult<Option<crate::hierarchy::TypeRoot>>,
+        let show = move |found: ide_core::IdeResult<Option<crate::hierarchy::TypeRoot>>,
                          view: Option<Entity<DocView>>,
                          cx: &mut App| {
             if !panel.read(cx).is_current(turn) {

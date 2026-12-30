@@ -1346,8 +1346,10 @@ fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let (hunks, linked) = found.unwrap_or_default();
             // Edits of a file the project's own repositories track say nothing here.
             if linked || v.decor.linked {
-                let event =
-                    BackendEvent::LinkedFile { path: v.path.clone(), changed: linked.then_some(!hunks.is_empty()) };
+                let event = crate::backend::BackendEvent::LinkedFile {
+                    path: v.path.clone(),
+                    changed: linked.then_some(!hunks.is_empty()),
+                };
                 v.backend.events.clone().update(cx, |_, cx| cx.emit(event));
                 v.decor.linked = linked;
             }

@@ -2793,7 +2793,7 @@ impl Intel {
             .diagnostics
             .iter()
             .filter(|(path, _)| removed.iter().any(|r| path.starts_with(&**r)) && !back.contains(&path.as_path()))
-            .filter(|(path, _)| !self.backend.exists(path))
+            .filter(|(path, _)| !self.backend.as_ref().is_some_and(|b| b.exists(path)))
             .map(|(path, sources)| (path.clone(), sources.keys().cloned().collect()))
             .collect();
         for (path, sources) in gone {
