@@ -735,14 +735,34 @@ pub fn word_start(text: &Rope, offset: usize) -> usize {
     offset - len
 }
 
-/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions.
+/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions. Only those
+/// are compared as a whole.
 fn without_duplicates(items: &mut Vec<CompletionItem>) {
-    let mut seen = std::collections::HashSet::new();
-    items.retain(|i| {
-        let key =
-            (i.server, &i.label, &i.label_detail, &i.label_description, &i.detail, i.kind, &i.insert_text, &i.data);
-        seen.insert(format!("{key:?}{:?}", i.additional_edits))
-    });
+    let mut first = std::collections::HashMap::<(&str, &str), Vec<&CompletionItem>>::new();
+    let kept: Vec<bool> = items
+        .iter()
+        .map(|i| {
+            let same = first.entry((&i.label, &i.insert_text)).or_default();
+            let repeated = same.iter().any(|s| {
+                (s.server, &s.label_detail, &s.label_description, &s.detail, s.kind, &s.data, &s.additional_edits)
+                    == (
+                        i.server,
+                        &i.label_detail,
+                        &i.label_description,
+                        &i.detail,
+                        i.kind,
+                        &i.data,
+                        &i.additional_edits,
+                    )
+            });
+            if !repeated {
+                same.push(i);
+            }
+            !repeated
+        })
+        .collect();
+    let mut kept = kept.into_iter();
+    items.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// What the web filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
