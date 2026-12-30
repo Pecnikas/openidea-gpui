@@ -6272,6 +6272,7 @@ name = "ide-dap"
 version = "0.1.56"
 dependencies = [
  "base64 0.22.1",
+ "dunce",
  "futures",
  "ide-core",
  "ide-heap",
