@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -356,6 +356,8 @@ pub struct Provider {
     /// Completion was asked for again while the list was open, for the word that starts here: a Python file then lists
     /// the project's top-level names too.
     pub project_names: Cell<Option<usize>>,
+    /// The caret of the completion request that has not been answered yet; held by its task.
+    asking: RefCell<Weak<usize>>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
     /// What the list being filled was limited to, for the providers asked after the first one.
@@ -394,6 +396,11 @@ struct Listed {
 }
 
 impl Provider {
+    /// Whether a list for the caret at `offset` is still on its way.
+    pub fn completing_at(&self, offset: usize) -> bool {
+        self.asking.borrow().upgrade().is_some_and(|at| *at == offset)
+    }
+
     /// Whether completion was asked for at `offset` of `text` and found nothing.
     pub fn completed_nothing(&self, text: &Rope, offset: usize) -> bool {
         let listed = self.listed.borrow();
@@ -538,6 +545,7 @@ impl Provider {
             applying: Slot::default(),
             templates_only: Cell::new(false),
             project_names: Cell::new(None),
+            asking: Default::default(),
             only: Cell::new(None),
             limited: Cell::new(None),
             refusal: Default::default(),
@@ -1582,7 +1590,10 @@ impl CompletionProvider for Provider {
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
         let backend = self.backend.clone();
         let (remainder, window) = (self.remainder.clone(), window.window_handle());
+        let asking = Rc::new(offset);
+        *self.asking.borrow_mut() = Rc::downgrade(&asking);
         cx.spawn(async move |cx| {
+            let _asking = asking;
             let asked = match ask {
                 Some(task) => match futures::future::select(task, early_rx).await {
                     Either::Left((all, _)) => all,
