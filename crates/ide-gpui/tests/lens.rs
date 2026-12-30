@@ -126,6 +126,22 @@ fn counts_wait_900_ms_after_an_edit_and_cover_only_what_is_in_view(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn counts_stay_when_their_declarations_are_scrolled_away(cx: &mut TestAppContext) {
+    let text: String = (0..200).map(|i| format!("fn f{i}() {{}}\n")).collect();
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
+    let view = open(&mut rig);
+    let v = view.clone();
+    wait(&mut rig, "the first pass", |cx| rows(cx, &v).first().is_some_and(|r| r.0 == 0));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_scroll_y_f64(-22. * 150., cx));
+    let v = view.clone();
+    wait(&mut rig, "the pass after the scroll", |cx| rows(cx, &v).last().is_some_and(|r| r.0 > 100));
+    let found = rows(&rig.cx, &view);
+    assert_eq!((found[0].0, found[0].1), (0, Some(1)), "the first declaration keeps its row");
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
 fn a_lens_scrolled_under_the_top_edge_is_cut_there(cx: &mut TestAppContext) {
     let text: String = (0..60).map(|i| format!("fn f{i}() {{}}\n")).collect();
     let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
