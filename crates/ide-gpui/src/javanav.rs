@@ -17,7 +17,7 @@ pub fn applies(path: &Path) -> bool {
     matches!(path.extension().and_then(|e| e.to_str()), Some("java" | "kt" | "kts")) || is_pom(path)
 }
 
-fn is_pom(path: &Path) -> bool {
+pub(crate) fn is_pom(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n == "pom.xml") || path.extension().is_some_and(|e| e == "pom")
 }
 

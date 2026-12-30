@@ -389,7 +389,7 @@ fn hash_contents(files: &[PathBuf], read: impl Fn(&Path) -> Vec<u8>) -> String {
 
 /// Where the `settings.xml` of the Maven installation of `program` can be.
 fn installed_settings(program: &Path) -> Vec<PathBuf> {
-    let home = ide_core::canonicalize(program).ok().and_then(|p| Some(p.parent()?.parent()?.to_path_buf()));
+    let home = dunce::canonicalize(program).ok().and_then(|p| Some(p.parent()?.parent()?.to_path_buf()));
     home.iter().flat_map(|home| ["conf", "libexec/conf"].map(|c| home.join(c).join("settings.xml"))).collect()
 }
 

@@ -13,7 +13,7 @@ const JAVA: &str = "editor.codeStyle.languages.java";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_java_analyzer_gets_the_java_hard_wrap() {
     let temp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(temp.path()).unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
     let app = base.join("app");
     let file = java_project(&app);
     let (host, analyzer) = open(&base, &app, &[&app]).await;
@@ -54,7 +54,7 @@ async fn a_running_java_analyzer_gets_the_java_hard_wrap() {
 async fn reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width() {
     let binary = std::env::var("JAVA_ANALYZER").expect("JAVA_ANALYZER");
     let temp = tempfile::tempdir().unwrap();
-    let base = ide_core::canonicalize(temp.path()).unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
     let window = base.join("window");
     let line = r#"        convert(name, file.getAbsolutePath() + File.separator + name + ".json", target + File.separator + name + ".bin");"#;
     assert_eq!(line.len(), 121);

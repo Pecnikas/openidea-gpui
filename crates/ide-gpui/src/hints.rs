@@ -1535,6 +1535,14 @@ pub async fn references_so_far(
     include_declaration: bool,
     partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
+    // The usages of a Maven property, which no server knows; anything else in a POM is asked as usual.
+    let path = host.project(window)?.documents.identity(doc)?.0;
+    if crate::javanav::is_pom(&path) {
+        let pom = path.to_string_lossy().into_owned();
+        if let Some(locations) = ide_host::ops::build::maven_property_usages(host, window, pom, pos, id).await? {
+            return Ok(ide_lsp::types::References { locations, ..Default::default() });
+        }
+    }
     let sink = ide_host::ops::Channel::new(partial);
     ide_host::ops::lsp::lsp_references(host, window, id, doc, pos, include_declaration, true, false, sink).await
 }
