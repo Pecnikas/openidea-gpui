@@ -21,7 +21,12 @@ const VENDOR: &str = "temurin";
 const SWIFTLINT_MISSING: &str = "swiftlint was not found";
 
 /// The tool the balloon for the missing server `name` offers, or `None` when the web version stays quiet.
-pub fn installable<'a>(tools: &'a [ToolInfo], name: &str, offered: &HashSet<String>) -> Option<&'a ToolInfo> {
+pub fn installable<'a>(
+    tools: &'a [ToolInfo],
+    name: &str,
+    offered: &HashSet<String>,
+    added: &HashSet<String>,
+) -> Option<&'a ToolInfo> {
     let tool = tools.iter().find(|t| t.name == name)?;
     if !tool.can_install || tool.status != ToolStatus::Missing || tool.companion {
         return None;
@@ -34,6 +39,11 @@ pub fn installable<'a>(tools: &'a [ToolInfo], name: &str, offered: &HashSet<Stri
         t.name != name
             && t.kind == tool.kind
             && t.status != ToolStatus::Missing
+            // Another main server that shares a language (TypeScript's for Angular) does not stand in for this one;
+            // a server the user added does, where the main one has no fallbacks.
+            && (tool.alternatives.is_empty()
+                || tool.alternatives.contains(&t.name)
+                || (tool.alternatives.len() == 1 && added.contains(&t.name)))
             && t.languages.iter().any(|l| tool.languages.contains(l))
     });
     // ESLint adds to the language's server and is reported missing only below an ESLint configuration.
@@ -117,13 +127,24 @@ impl ToolPrompts {
         }
     }
 
+    /// The language servers the user defined in the settings and left on.
+    fn added_servers(&self) -> HashSet<String> {
+        let settings = match self.backend.host.project(&self.backend.window) {
+            Ok(project) => project.settings.effective(),
+            Err(_) => self.backend.host.global_settings.effective(),
+        };
+        let servers = settings.language_servers.iter();
+        servers.filter(|(_, s)| s.enabled && !s.languages.is_empty()).map(|(name, _)| name.clone()).collect()
+    }
+
     fn offer_install(&mut self, name: String, cx: &mut Context<Self>) {
         // All of them: an installed alternative serves the language already.
         let list = self.backend.call(cx, |host, w| async move { ops::tools::tools_list(&host, &w, None).await });
         cx.spawn(async move |this, cx| {
             let Ok(tools) = list.await else { return };
             this.update(cx, |this, cx| {
-                let Some(tool) = installable(&tools, &name, &this.offered) else { return };
+                let added = this.added_servers();
+                let Some(tool) = installable(&tools, &name, &this.offered, &added) else { return };
                 this.offered.insert(name.clone());
                 let langs =
                     if tool.languages.is_empty() { "these files".to_owned() } else { tool.languages.join(", ") };
@@ -483,22 +504,37 @@ mod tests {
     #[test]
     fn a_missing_server_is_offered_once_and_a_served_language_stays_quiet() {
         let tools = [tool("gopls", ToolStatus::Missing, &[])];
-        assert!(installable(&tools, "gopls", &HashSet::new()).is_some());
+        assert!(installable(&tools, "gopls", &HashSet::new(), &HashSet::new()).is_some());
         let mut with_fallback =
             [tool("a", ToolStatus::Missing, &["a", "b"]), tool("b", ToolStatus::Missing, &["a", "b"])];
         let offered: HashSet<String> = ["a".to_owned()].into();
-        assert!(installable(&with_fallback, "b", &offered).is_none(), "a fallback of an offered server is quiet");
+        assert!(
+            installable(&with_fallback, "b", &offered, &HashSet::new()).is_none(),
+            "a fallback of an offered server is quiet"
+        );
         with_fallback[1].status = ToolStatus::OnPath;
-        assert!(installable(&with_fallback, "a", &HashSet::new()).is_none(), "an installed alternative serves go");
-        assert!(installable(&tools, "nope", &HashSet::new()).is_none());
+        assert!(
+            installable(&with_fallback, "a", &HashSet::new(), &HashSet::new()).is_none(),
+            "an installed alternative serves go"
+        );
+        assert!(installable(&tools, "nope", &HashSet::new(), &HashSet::new()).is_none());
     }
 
     #[test]
     fn a_missing_eslint_is_offered_next_to_an_installed_server() {
         let tools = [tool("eslint", ToolStatus::Missing, &[]), tool("vtsls", ToolStatus::OnPath, &[])];
-        assert!(installable(&tools, "eslint", &HashSet::new()).is_some());
+        assert!(installable(&tools, "eslint", &HashSet::new(), &HashSet::new()).is_some());
         let other = [tool("oxlint", ToolStatus::Missing, &[]), tool("vtsls", ToolStatus::OnPath, &[])];
-        assert!(installable(&other, "oxlint", &HashSet::new()).is_none());
+        assert!(installable(&other, "oxlint", &HashSet::new(), &HashSet::new()).is_none());
+    }
+
+    #[test]
+    fn a_missing_main_server_is_offered_beside_another_ones_server() {
+        let tools = [tool("angular", ToolStatus::Missing, &["angular"]), tool("vtsls", ToolStatus::OnPath, &["vtsls"])];
+        let none = HashSet::new();
+        assert!(installable(&tools, "angular", &none, &none).is_some());
+        let added: HashSet<String> = ["vtsls".to_owned()].into();
+        assert!(installable(&tools, "angular", &none, &added).is_none(), "a server the user added serves the files");
     }
 
     #[test]
