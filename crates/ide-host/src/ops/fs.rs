@@ -685,6 +685,9 @@ pub async fn fs_delete_files(
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             task.report(name, (total > 1.).then_some(i as f32 / total), false);
+            if let Some(Err(e)) = project.as_ref().map(|p| p.documents.check_not_library(path)) {
+                return Some(e);
+            }
             delete_recorded(project.as_deref(), path, false, permanently).err()
         };
         Ok(paths.iter().enumerate().map(delete).collect())

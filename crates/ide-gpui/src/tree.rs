@@ -2734,17 +2734,27 @@ impl Tree {
             || self.extras.iter().any(|e| e.path == path)
             || path.starts_with(libraries_node())
             || self.libs.iter().flatten().any(|(l, _)| path == l)
-            || self.sdks.iter().flatten().any(|g| g.roots.iter().any(|r| *r.path == *path))
+            || self.is_read_only(path)
+    }
+
+    /// Whether `path` is, or lies in, an archive, a library or an SDK, which nothing is written to. An SDK folder
+    /// that holds the project itself is what the user develops.
+    pub fn is_read_only(&self, path: &Path) -> bool {
+        let holds_project = |dir: &Path| self.root.as_ref().is_some_and(|root| root.starts_with(dir));
+        let mut sdk_roots = self.sdks.iter().flatten().flat_map(|g| &g.roots).map(|r| &*r.path);
+        path.starts_with(libraries_node())
             || ide_vfs::is_archive_path(path)
             || self.library_roots.contains(path)
     }
 
-    /// The External Libraries node and the library folders are not written to.
+    /// Whether Copy takes `path`: a file or folder on disk below the project's folder or in a library.
+    fn is_copyable(&self, path: &Path) -> bool {
+        let row = self.root.as_deref() == Some(path) || self.panes.virtuals.contains_key(path);
+        !row && !path.starts_with(libraries_node()) && !ide_vfs::is_archive_path(path)
+    }
+
     fn deny_write(&self, dir: &Path, cx: &mut Context<Self>) -> bool {
-        let denied = dir.starts_with(libraries_node())
-            || ide_vfs::is_archive_path(dir)
-            || self.sdks.iter().flatten().any(|g| g.roots.iter().any(|r| dir.starts_with(&*r.path)))
-            || self.library_roots.contains(dir);
+        let denied = self.is_read_only(dir);
         if denied {
             self.overlay.update(cx, |o, cx| o.notify(Level::Error, "External libraries are read-only", cx));
         }
@@ -2803,6 +2813,7 @@ impl Tree {
                 Choice::new("Rename", move |name, window, cx| {
                     let name = name.unwrap_or_default().trim().to_owned();
                     this.update(cx, |t, cx| t.rename(path, name, window, cx));
+            || sdk_roots.any(|r| path.starts_with(r) && !holds_project(r))
                 })
                 .primary(),
                 Choice::cancel(),
@@ -3292,10 +3303,10 @@ impl Tree {
         });
         let keys = |mac: &'static str, other: &'static str| if cfg!(target_os = "macos") { mac } else { other };
         let mut rows = vec![
-            MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() },
+            MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() }.when(target_writable),
             MenuRow::item(SEND_TO_AGENT, "Send to Agent").when(inside && !sel.is_empty()),
             MenuRow::Sep,
-            MenuRow::item(CUT, "Cut").hint(keys("\u{2318}X", "Ctrl+X")).when(!sel.is_empty()),
+            MenuRow::item(CUT, "Cut").hint(keys("\u{2318}X", "Ctrl+X")).when(writable),
             MenuRow::item(COPY, "Copy").hint(keys("\u{2318}C", "Ctrl+C")).when(!sel.is_empty()),
             MenuRow::Sub {
                 label: "Copy Path/Reference\u{2026}".into(),
@@ -3306,12 +3317,14 @@ impl Tree {
                 ]
                 .into(),
             },
-            MenuRow::item(PASTE, "Paste").hint(keys("\u{2318}V", "Ctrl+V")).when(self.clip.is_some()),
+            MenuRow::item(PASTE, "Paste")
+                .hint(keys("\u{2318}V", "Ctrl+V"))
+                .when(self.clip.is_some() && target_writable),
             MenuRow::Sep,
             MenuRow::item(OPEN, "Jump to Source").hint("F4").when(single),
             MenuRow::Sep,
             MenuRow::item(USAGES, "Find Usages").hint("\u{2325}F7").when(file),
-            MenuRow::item(RENAME, "Rename\u{2026}").hint("\u{21E7}F6").when(single),
+            MenuRow::item(RENAME, "Rename\u{2026}").hint("\u{21E7}F6").when(single && writable),
             MenuRow::Sub {
                 label: "Refactor".into(),
                 rows: vec![
@@ -3338,7 +3351,7 @@ impl Tree {
                         },
                     )
                     .hint("F5")
-                    .when(!sel.is_empty()),
+                    .when(writable),
                 ]
                 .into_iter()
                 .chain(convert.map(|to_package| {
@@ -3352,14 +3365,17 @@ impl Tree {
             },
             MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}")
                 .hint(if cfg!(target_os = "macos") { "\u{2318}\u{232B}" } else { "Alt+Delete" })
-                .when(!sel.is_empty()),
+                .when(writable),
+        let writable = !sel.is_empty() && !sel.iter().any(|p| self.is_read_only(p));
+        let target_writable = self.target_dir().or_else(|| self.root.clone()).is_some_and(|d| !self.is_read_only(&d));
             MenuRow::item(DELETE, "Delete\u{2026}")
                 .hint(if cfg!(target_os = "macos") { "\u{232B}" } else { "Delete" })
-                .when(!sel.is_empty()),
+                .when(writable),
             MenuRow::Sep,
-            MenuRow::item(REFORMAT, "Reformat Code").hint("\u{2325}\u{2318}L").when(file),
-            MenuRow::item(OPTIMIZE_IMPORTS, "Optimize Imports").hint("\u{2303}\u{2325}O").when(file),
-            MenuRow::item(REARRANGE, "Rearrange Code").when(file && sel.first().is_some_and(|p| rearrangeable(p))),
+            MenuRow::item(REFORMAT, "Reformat Code").hint("\u{2325}\u{2318}L").when(file && writable),
+            MenuRow::item(OPTIMIZE_IMPORTS, "Optimize Imports").hint("\u{2303}\u{2325}O").when(file && writable),
+            MenuRow::item(REARRANGE, "Rearrange Code")
+                .when(file && writable && sel.first().is_some_and(|p| rearrangeable(p))),
             MenuRow::Sep,
             MenuRow::item(BOOKMARK, if bookmarked { "Remove Bookmark" } else { "Add Bookmark" })
                 .when(!sel.is_empty() && self.bookmarks.is_some()),
@@ -3842,7 +3858,7 @@ impl Tree {
                 .detach();
             }
             BESIDE => {
-                if let Some(path) = paths.into_iter().next() {
+                if let Some(path) = paths.into_iter().next().filter(|p| !self.deny_write(p, cx)) {
                     self.editors.update(cx, |a, cx| a.open_beside(path, window, cx));
                 }
             }
@@ -4092,8 +4108,16 @@ impl Tree {
 
     /// The Move / Copy dialog: asks for the folder the selection goes to (relative paths start at the project root).
     fn ask_destination(&mut self, cut: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let paths: Vec<PathBuf> = self.selection().into_iter().filter(|p| !self.is_fixed(p)).collect();
-        let Some(dir) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        let movable = |p: &PathBuf| if cut { !self.is_fixed(p) } else { self.is_copyable(p) };
+        let paths: Vec<PathBuf> = self.selection().into_iter().filter(movable).collect();
+        let Some(mut dir) = paths.first().and_then(|p| p.parent()).map(Path::to_path_buf) else { return };
+        // A library's file is copied into the project.
+        if !cut
+            && self.is_read_only(&dir)
+            && let Some(root) = &self.root
+        {
+            dir = root.clone();
+        }
         self.ask_move(paths, dir, cut, window, cx);
     }
 

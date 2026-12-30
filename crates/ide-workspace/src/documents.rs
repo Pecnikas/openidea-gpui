@@ -1798,6 +1798,14 @@ impl Documents {
         changed
     }
 
+    /// Fails when `path` is in an archive or an external library, which no refactoring moves or deletes files of.
+    pub fn check_not_library(&self, path: &Path) -> IdeResult<()> {
+        if ide_vfs::is_archive_path(path) || self.libraries.read().1.contains(path) {
+            return Err(read_only_error(path));
+        }
+        Ok(())
+    }
+
     /// Whether the document refuses edits. Reads the document's own lock only, so a workspace edit
     /// in progress does not hold it up.
     pub fn is_read_only(&self, doc: DocId) -> IdeResult<bool> {
