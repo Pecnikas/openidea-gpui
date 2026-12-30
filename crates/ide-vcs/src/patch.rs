@@ -462,9 +462,13 @@ impl SetAside {
         let name = target.file_name().unwrap_or_default().to_string_lossy();
         let dir = target.parent().unwrap_or(Path::new("."));
         let aside = tempfile::Builder::new().prefix(&format!(".{name}.openidea-tmp-")).tempfile_in(dir)?;
-        let aside = aside.into_temp_path();
-        std::fs::rename(target, &aside)?;
-        Ok(aside.keep()?)
+        // From here on it isn't deleted by itself: it is about to be the only copy.
+        let aside = aside.into_temp_path().keep()?;
+        if let Err(e) = std::fs::rename(target, &aside) {
+            let _ = std::fs::remove_file(&aside);
+            return Err(e);
+        }
+        Ok(aside)
     }
 
     /// Puts the files back after `error`, which names the place of one that cannot go back.

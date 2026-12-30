@@ -93,7 +93,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Commit is disabled while files have unresolved conflicts, and the tooltip of a disabled Commit button says why. A project that only has Subversion working copies no longer shows the controls of Git.
 - Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
 - Git › Show Diff opens the diff at the caret's line, and a branch can be compared with the current one by an action of its own. A detached HEAD shows its tag or short commit beside the project root.
-- Apply Patch groups files by folder, lets you choose files, and asks before it overwrites files that are already there.
+- Apply Patch groups files by folder, lets you choose files, and asks before it overwrites files that are already there. What it overwrites is kept in Local History.
 - The output of commit hooks is shown in the Commit window.
 - Merge editor: Compare Contents, and Optimize Imports for Java. Subversion: Configure Branches.
 
@@ -158,7 +158,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
 - Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
 - Export… of a database table opens a menu with CSV and Excel.
-- The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder.
+- The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder, without those that seem to hold a password or a token.
 - Maven: a dependency on a module that is open in the same workspace uses that module, compiled together with your project, instead of the installed JAR. Folders tracked by Git are neither written nor read.
 
 ### Fixed
