@@ -1136,7 +1136,10 @@ fn a_configuration_saved_while_the_list_reloads_stays_selected(cx: &mut TestAppC
     let run = run(&rig);
     let r = run.clone();
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.reload(cx)));
-    rig.until("the detected configuration", |cx| r.read_with(cx, |r, _| r.configs().iter().any(|c| c.detected)));
+    // The first load may still run and answer for both; the file is then seen by the reload that follows its change.
+    rig.until_clocked("the detected configuration", |cx| {
+        r.read_with(cx, |r, _| r.configs().iter().any(|c| c.detected))
+    });
     for n in 0..20 {
         let mut config = sh(&format!("Script {n}"), "true");
         config.id = format!("script-{n}");

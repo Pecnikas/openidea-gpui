@@ -921,6 +921,51 @@ async fn agent_review_event_and_toggle() {
     project.agents.unsubscribe("review");
 }
 
+/// The first queue is still on its way to the window when the user keeps its file.
+#[tokio::test(flavor = "multi_thread")]
+async fn agent_review_queues_arrive_in_the_order_they_were_made() {
+    let f = Fixture::new();
+    let path = f.write("a", "initial\n");
+    f.commit();
+    let id = f.start().await;
+    let project = f.host.project("main").unwrap();
+    let (send, mut receive) = tokio::sync::mpsc::unbounded_channel();
+    let (sending, mut first) = tokio::sync::mpsc::unbounded_channel();
+    let (second, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(Some(wait));
+    project.agents.subscribe_as(
+        "review",
+        std::sync::Arc::new(move |event| {
+            if let ide_agent::AgentEvent::Review { files, .. } = event {
+                let wait = wait.lock().unwrap().take();
+                match wait {
+                    Some(wait) => {
+                        let _ = sending.send(());
+                        let _ = wait.recv_timeout(Duration::from_millis(500));
+                    }
+                    None => drop(second.send(())),
+                }
+                let _ = send.send(files.len());
+            }
+        }),
+    );
+    f.write("a", "the agent's\n");
+    f.notify(std::slice::from_ref(&path));
+    tokio::time::timeout(Duration::from_secs(10), first.recv()).await.unwrap().unwrap();
+    let file = project.agents.review_files().remove(0);
+    let agents = project.agents.clone();
+    let keep = ide_agent::review::AgentReviewKeep { path: file.path, revision: file.revision, hunk: None };
+    let refused = tokio::task::spawn_blocking(move || agents.review_keep(&[keep])).await.unwrap();
+    assert!(refused.is_empty());
+    let mut queues = Vec::new();
+    for _ in 0..2 {
+        queues.push(tokio::time::timeout(Duration::from_secs(10), receive.recv()).await.unwrap().unwrap());
+    }
+    assert_eq!(queues, [1, 0]);
+    f.finish(&id).await;
+    project.agents.unsubscribe("review");
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn agent_review_git_moves_carried_new_file_stays_new() {
     let f = Fixture::new();

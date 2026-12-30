@@ -2805,6 +2805,21 @@ fn the_interpreter_settings_of_the_packages_open_the_settings_file(cx: &mut Test
     opens_the_settings_file(&mut rig, "packages-interpreter-settings");
 }
 
+#[gpui_kit::test]
+fn the_page_without_an_interpreter_stays_while_the_settings_are_read_again(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("packages-interpreter-settings").is_some()
+    };
+    rig.until("the page", shown);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let changed = ide_core::IdeEvent::SettingsChanged { key: "settings.toml".into() };
+    rig.cx.update(|_, cx| backend.events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(changed))));
+    assert!(shown(&mut rig.cx), "a click on it would be lost");
+}
+
 /// A Python file open at `caret`, as F6 finds it.
 fn python_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], caret: &str) -> (Rig, Entity<DocView>) {
     let mut rig = rig_prepared(cx, files, false, |_| {});

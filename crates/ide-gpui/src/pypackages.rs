@@ -194,6 +194,9 @@ pub struct PackagesPanel {
     pub python: Option<PathBuf>,
     /// A run target's interpreter: its snapshot's packages, read-only.
     pub container: bool,
+    /// The last answer was that the project has no interpreter. The page that says so stays, buttons and all, while the
+    /// interpreter is resolved again.
+    missing: bool,
     pub packages: Option<Vec<PythonPackage>>,
     pub error: Option<String>,
     loading: bool,
@@ -276,6 +279,7 @@ impl PackagesPanel {
             resolved: false,
             python: None,
             container: false,
+            missing: false,
             packages: None,
             error: None,
             loading: false,
@@ -340,6 +344,7 @@ impl PackagesPanel {
         self.container = self.setting().trim().starts_with("target:");
         cx.notify();
         if self.container {
+            self.missing = false;
             let task =
                 self.backend.call_trusted(cx, |host, w| async move { ops::sdk::sdk_container_python(&host, &w).await });
             cx.spawn(async move |this, cx| {
@@ -379,6 +384,7 @@ impl PackagesPanel {
                 this.resolved = true;
                 let changed = this.python != python;
                 this.python = python;
+                this.missing = this.python.is_none();
                 if changed {
                     (this.packages, this.newer) = (None, None);
                     this.selected = None;
@@ -1193,7 +1199,7 @@ impl Render for PackagesPanel {
                 .detach();
         }
         let base = div().id("python-packages").size_full().text_size(metrics::fs_ui());
-        if self.resolved && !self.container && self.python.is_none() {
+        if self.missing {
             let p = *theme::palette(cx);
             return base
                 .flex()
