@@ -3527,6 +3527,7 @@
   "Update failed: {reason}": "Не удалось обновить: {reason}",
   "Last updated: {time}": "Последнее обновление: {time}",
   "Rescan Plugins": "Обновить список плагинов",
+  "{name} is waiting for a key press": "{name} ждёт нажатия клавиши",
   "Running an action applies pending settings first.": "Перед выполнением действия применяются несохранённые настройки.",
   "Secrets": "Секреты",
   "Settings of the plugin; projects can override them.": "Настройки плагина; в проектах их можно переопределить.",

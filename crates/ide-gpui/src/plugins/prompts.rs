@@ -12,7 +12,7 @@ use ide_extension::CapabilityInfo;
 use ide_host::plugins::{InstallPreview, PickerAction, PluginHost, PluginInfo};
 use ide_plugin::{NotificationLevel, PickItem, Prompt};
 use std::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -80,6 +80,58 @@ pub struct Prompts {
     /// The APIs of other plugins that running plugins ask to call, each question on its own.
     apis: VecDeque<ApiQuestion>,
     asking: Option<(String, Weak<()>)>,
+    /// `ui.read-key`: the next key of the editor is the answer.
+    reading: Option<Reading>,
+}
+
+/// A plugin waits for the next key press in the editor.
+struct Reading {
+    reply: Reply,
+    _keys: [Subscription; 3],
+}
+
+/// The windows whose next key goes to a plugin; Vim leaves them alone.
+#[derive(Default)]
+struct ReadingKeys(HashSet<WindowId>);
+
+impl Global for ReadingKeys {}
+
+/// Whether a plugin waits for the next key of `window`.
+pub(crate) fn reads_key(window: &Window, cx: &App) -> bool {
+    cx.try_global::<ReadingKeys>().is_some_and(|r| r.0.contains(&window.window_handle().window_id()))
+}
+
+/// `KeyboardEvent.key` of a key press: the character it types, else the name browsers give the key.
+fn dom_key(key: &Keystroke) -> String {
+    let named = match key.key.as_str() {
+        "escape" => "Escape",
+        "enter" => "Enter",
+        "tab" => "Tab",
+        "backspace" => "Backspace",
+        "delete" => "Delete",
+        "insert" => "Insert",
+        "up" => "ArrowUp",
+        "down" => "ArrowDown",
+        "left" => "ArrowLeft",
+        "right" => "ArrowRight",
+        "home" => "Home",
+        "end" => "End",
+        "pageup" => "PageUp",
+        "pagedown" => "PageDown",
+        "space" => " ",
+        "menu" => "ContextMenu",
+        _ => "",
+    };
+    if !named.is_empty() {
+        return named.to_owned();
+    }
+    let function = |k: &str| k.strip_prefix('f').is_some_and(|n| n.parse::<u8>().is_ok());
+    match &key.key_char {
+        Some(typed) if typed.chars().all(|c| !c.is_control()) && !typed.is_empty() => typed.clone(),
+        _ if function(&key.key) => key.key.to_uppercase(),
+        _ if key.modifiers.shift && key.key.chars().count() == 1 => key.key.to_uppercase(),
+        _ => key.key.clone(),
+    }
 }
 
 /// Whether `plugin` may call the API `cap` is for.
@@ -139,6 +191,9 @@ impl Workspace {
     /// The call behind `id` gave up.
     pub(crate) fn close_plugin_prompt(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_prompts.queue.retain(|(_, queued, _)| queued != id);
+        if self.plugin_prompts.reading.as_ref().is_some_and(|r| r.reply.id == id) {
+            return self.end_reading(None, window, cx);
+        }
         if self.plugin_prompts.asking() == Some(id) {
             self.chooser.update(cx, |c, cx| c.close(window, cx));
             self.overlay.update(cx, |o, cx| o.dismiss(window, cx));
@@ -238,6 +293,7 @@ impl Workspace {
                 }
                 self.ask_buttons(format!("Allow a connection to {host}?"), body, buttons, reply, window, cx);
             }
+            Prompt::ReadKey => self.read_key(&plugin, reply, window, cx),
             Prompt::ProgramPermission { path } => {
                 let plugin = ui::plugin_name(&plugin, cx);
                 let text = match self.backend.is_remote() {
@@ -283,6 +339,47 @@ impl Workspace {
                 .detach();
             }
         }
+    }
+
+    /// Hands the next key press in the focused editor to the plugin, before the editor, Vim or a shortcut has it. Without
+    /// a focused editor, or once it loses the focus, there is no answer.
+    fn read_key(&mut self, plugin: &str, reply: Reply, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.active_editor(cx).map(|v| v.read(cx).state.read(cx).focus_handle(cx));
+        let Some(focus) = focus.filter(|f| f.is_focused(window)) else {
+            drop(reply);
+            return self.next_plugin_prompt(window, cx);
+        };
+        let here = window.window_handle().window_id();
+        let me = cx.weak_entity();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != here || event.keystroke.is_modifier_key() || !reads_key(window, cx) {
+                return;
+            }
+            let key = dom_key(&event.keystroke);
+            cx.stop_propagation();
+            me.update(cx, |this, cx| this.end_reading(Some(key), window, cx)).ok();
+        });
+        let left = cx.on_focus_out(&focus, window, |this, _, window, cx| this.end_reading(None, window, cx));
+        let inactive = cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() {
+                this.end_reading(None, window, cx);
+            }
+        });
+        cx.default_global::<ReadingKeys>().0.insert(here);
+        self.plugin_prompts.reading = Some(Reading { reply, _keys: [keys, left, inactive] });
+        let text = crate::locale::message("{name} is waiting for a key press", "name", &ui::plugin_name(plugin, cx));
+        self.status_bar().clone().update(cx, |s, cx| s.set_hint(Some(text), cx));
+    }
+
+    fn end_reading(&mut self, key: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Reading { reply, .. }) = self.plugin_prompts.reading.take() else { return };
+        cx.default_global::<ReadingKeys>().0.remove(&window.window_handle().window_id());
+        self.status_bar().clone().update(cx, |s, cx| s.set_hint(None, cx));
+        match key {
+            Some(key) => reply.send(vec![key]),
+            None => drop(reply),
+        }
+        self.next_plugin_prompt(window, cx);
     }
 
     /// A list the plugin adds to as the user types.
