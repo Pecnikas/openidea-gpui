@@ -1,6 +1,6 @@
-//! Xcode projects made by the App and Framework templates, with this Mac's Xcode: Debug of a
-//! Mac-only scheme, an iOS app debugged on a simulator, XCTest and Swift Testing results with
-//! Rerun Failed. `cargo test -p ide-gpui --test xcode_e2e -- --ignored --test-threads=1`.
+//! Xcode projects made by the App and Framework templates, with this Mac's Xcode: an iOS app debugged on a
+//! simulator, XCTest and Swift Testing results with Rerun Failed. Debug on My Mac: `xcode_mac_e2e.rs`.
+//! `cargo test -p ide-gpui --test xcode_e2e -- --ignored --test-threads=1`.
 #![cfg(target_os = "macos")]
 
 mod common;
@@ -117,36 +117,6 @@ fn wait_exit(rig: &mut Rig, tab: usize) -> Option<i32> {
 fn line_of(file: &Path, needle: &str) -> u32 {
     let text = std::fs::read_to_string(file).unwrap();
     text.lines().position(|l| l.contains(needle)).unwrap_or_else(|| panic!("{needle} in {}", file.display())) as u32
-}
-
-/// Debug of a scheme whose app runs only on the Mac says why it cannot, in the Run console, and
-/// leaves nothing half started: the next Debug launches again and says the same.
-#[gpui_kit::test]
-#[ignore = "builds an Xcode project with this Mac's Xcode"]
-fn debug_of_a_mac_only_scheme_says_why_and_the_next_debug_starts(cx: &mut TestAppContext) {
-    if !has_xcode() {
-        return;
-    }
-    let (mut rig, _) = project(cx, "apple-app", &[("platform", "macos"), ("testing", "none")], |_| {});
-    let config = detected(&mut rig, "xcode");
-    let (runs, dbg) = (run(&rig), debugger(&rig));
-    const WHY: &str = "This scheme runs on the Mac, and debugging a macOS app is not supported yet";
-    for attempt in 1..=2 {
-        let before = runs.read_with(&rig.cx, |r, _| r.launches());
-        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config.clone()), cx)));
-        let (r, d) = (runs.clone(), dbg.clone());
-        until_slow(&mut rig, "the Debug to end", |cx| {
-            r.read_with(cx, |r, _| r.launches() > before)
-                && d.read_with(cx, |d, _| d.message().is_some())
-                && r.read_with(cx, |r, _| r.tab_count() > 0 && r.exit_code(r.tab_count() - 1).is_some())
-        });
-        let tab = last_tab(&rig);
-        let text = console(&rig, tab);
-        assert!(text.contains(WHY), "attempt {attempt}: {text}");
-        let message = dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned));
-        println!("attempt {attempt}: the debugger says {message:?}");
-        assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()), "attempt {attempt}: a session is left");
-    }
 }
 
 /// An iOS app debugged on a simulator stops at a breakpoint in its own code; Stop ends the

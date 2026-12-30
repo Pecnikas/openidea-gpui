@@ -4,7 +4,8 @@ use futures::channel::oneshot;
 use ide_core::DebugSessionId;
 
 pub(super) struct Watch {
-    pub(super) started: Option<oneshot::Sender<RunId>>,
+    /// The run that started, or why none did.
+    pub(super) started: Option<oneshot::Sender<Result<RunId, String>>>,
     pid: Option<oneshot::Sender<u32>>,
     lines: [String; 2],
 }
@@ -56,28 +57,32 @@ fn announced_pid(line: &str) -> Option<u32> {
 }
 
 pub(crate) struct Launch {
-    pub(crate) id: oneshot::Receiver<RunId>,
+    /// What was started, with the destination it runs on.
+    pub(crate) config: RunConfig,
+    pub(crate) id: oneshot::Receiver<Result<RunId, String>>,
+    /// How the process ended.
+    pub(crate) ended: oneshot::Receiver<Option<Exit>>,
     pub(crate) pid: oneshot::Receiver<u32>,
 }
 
 impl Run {
-    pub(crate) fn start_xcode_debug(
-        &mut self,
-        mut config: RunConfig,
-        cx: &mut Context<Self>,
-    ) -> Result<Launch, String> {
+    pub(crate) fn start_xcode_debug(&mut self, mut config: RunConfig, cx: &mut Context<Self>) -> Launch {
         self.ios.apply(&mut config);
-        if config.extras.params.get(ide_run::xcode::SIMULATOR_PARAM).is_some_and(|id| id.trim() == ide_run::xcode::MAC)
-        {
-            return Err("Select an iOS simulator to debug this scheme.".into());
-        }
         // Debugger has already run these. Keep waitForDebugger off the tab and saved configuration.
         config.extras.before_launch.clear();
         let (started, id) = oneshot::channel();
         let (tx, pid) = oneshot::channel();
         let watch = Watch { started: Some(started), pid: Some(tx), lines: Default::default() };
-        self.start_job(config, Job { watch: Some(OutputWatch::Xcode(watch)), ..Job::default() }, cx);
-        Ok(Launch { id, pid })
+        let (exit, ended) = oneshot::channel();
+        let job = Job {
+            watch: Some(OutputWatch::Xcode(watch)),
+            done: Some(Box::new(move |run, _, _| {
+                exit.send(run.last_exit.take()).ok();
+            })),
+            ..Job::default()
+        };
+        self.start_job(config.clone(), job, cx);
+        Launch { config, id, ended, pid }
     }
 
     pub(crate) fn link_xcode(&mut self, id: RunId, session: Option<DebugSessionId>) -> bool {
