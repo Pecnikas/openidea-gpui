@@ -442,33 +442,48 @@ fn existing_target(root: &Path, file: &PatchFile, prefix: &str) -> Option<PathBu
     .then_some(target)
 }
 
-/// Files the patch creates that were already on disk, removed so the patch can create them.
-struct SetAside(Vec<(PathBuf, Vec<u8>, std::fs::Permissions)>);
+/// Files the patch creates that were already on disk, renamed so the patch can create them. They stay on disk until
+/// it has: `(target, where it is meanwhile)`.
+struct SetAside(Vec<(PathBuf, PathBuf)>);
 
 impl SetAside {
     fn take(root: &Path, files: &[PatchFile], prefix: &str) -> IdeResult<Self> {
         let mut set_aside = Self(Vec::new());
         for target in files.iter().filter_map(|file| existing_target(root, file, prefix)) {
-            let taken = std::fs::read(&target).and_then(|contents| {
-                let permissions = std::fs::metadata(&target)?.permissions();
-                std::fs::remove_file(&target)?;
-                Ok((contents, permissions))
-            });
-            match taken {
-                Ok((contents, permissions)) => set_aside.0.push((target, contents, permissions)),
-                Err(error) => {
-                    set_aside.restore();
-                    return Err(error.into());
-                }
+            match Self::rename(&target) {
+                Ok(aside) => set_aside.0.push((target, aside)),
+                Err(error) => return Err(set_aside.restore(error.into())),
             }
         }
         Ok(set_aside)
     }
 
-    fn restore(&self) {
-        for (target, contents, permissions) in &self.0 {
-            if std::fs::write(target, contents).is_ok() {
-                let _ = std::fs::set_permissions(target, permissions.clone());
+    fn rename(target: &Path) -> std::io::Result<PathBuf> {
+        let name = target.file_name().unwrap_or_default().to_string_lossy();
+        let dir = target.parent().unwrap_or(Path::new("."));
+        let aside = tempfile::Builder::new().prefix(&format!(".{name}.openidea-tmp-")).tempfile_in(dir)?;
+        let aside = aside.into_temp_path();
+        std::fs::rename(target, &aside)?;
+        Ok(aside.keep()?)
+    }
+
+    /// Puts the files back after `error`, which names the place of one that cannot go back.
+    fn restore(self, mut error: IdeError) -> IdeError {
+        for (target, aside) in self.0 {
+            if let Err(e) = std::fs::rename(&aside, &target) {
+                let (target, aside) = (target.display(), aside.display());
+                error.message =
+                    format!("{}\n{target} was not put back ({e}). Its content is in {aside}", error.message);
+            }
+        }
+        error
+    }
+
+    /// The patch created its files: the ones they replace go.
+    fn discard(self) {
+        for (_, aside) in self.0 {
+            if let Err(e) = std::fs::remove_file(&aside) {
+                tracing::warn!("cannot remove {}: {e}", aside.display());
             }
         }
     }
@@ -665,11 +680,13 @@ pub(crate) fn apply_for_review(r: &Repo, patch: &str, prefix: &str) -> IdeResult
 /// they are put back when the patch does not apply.
 pub(crate) fn apply_overwriting(r: &Repo, patch: &str, prefix: &str) -> IdeResult<ApplyOutcome> {
     let set_aside = SetAside::take(r.root(), &parse_patch(&normalized(patch)?), prefix)?;
-    let outcome = apply_patch(r, patch, prefix, true);
-    if outcome.is_err() {
-        set_aside.restore();
+    match apply_patch(r, patch, prefix, true) {
+        Ok(outcome) => {
+            set_aside.discard();
+            Ok(outcome)
+        }
+        Err(error) => Err(set_aside.restore(error)),
     }
-    outcome
 }
 
 fn apply_patch(r: &Repo, patch: &str, prefix: &str, identify_conflicts: bool) -> IdeResult<ApplyOutcome> {
@@ -1091,6 +1108,35 @@ diff --git a/gone b/gone\ndeleted file mode 100644\n--- a/gone\n+++ /dev/null\n@
         let files = parse_patch(patch);
         assert_eq!(files[0].path, "a é.txt");
         assert_eq!(files[0].old_path, None);
+    }
+
+    #[test]
+    fn a_file_the_patch_replaces_stays_on_disk_until_the_patch_is_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["one.txt", "two.txt"] {
+            std::fs::write(root.join(name), name).unwrap();
+        }
+        let texts = || {
+            let files = std::fs::read_dir(root).unwrap().map(|e| std::fs::read_to_string(e.unwrap().path()).unwrap());
+            files.collect::<std::collections::BTreeSet<_>>()
+        };
+        let files = parse_patch(
+            "diff --git a/one.txt b/one.txt\nnew file mode 100644\ndiff --git a/two.txt b/two.txt\nnew file mode 100644\n",
+        );
+        let all = ["one.txt", "two.txt"].map(str::to_owned).into();
+
+        // What is there should the IDE end now.
+        let set_aside = SetAside::take(root, &files, "").unwrap();
+        assert!(!root.join("one.txt").exists() && !root.join("two.txt").exists());
+        assert_eq!(texts(), all);
+
+        // Something in the place of a file: it is not lost, and the error says where it is.
+        std::fs::create_dir(root.join("one.txt")).unwrap();
+        let error = set_aside.restore(IdeError::invalid("no")).message;
+        assert_eq!(std::fs::read_to_string(root.join("two.txt")).unwrap(), "two.txt");
+        let aside = error.rsplit_once(" in ").unwrap().1;
+        assert_eq!(std::fs::read_to_string(aside).unwrap(), "one.txt");
     }
 
     #[test]
