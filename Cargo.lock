@@ -6984,10 +6984,12 @@ name = "ide-scaffold"
 version = "0.1.56"
 dependencies = [
  "blake3",
+ "dirs 6.0.0",
  "ide-core",
  "ide-tools",
  "ide-vcs",
  "insta",
+ "roxmltree 0.21.2",
  "serde",
  "serde_json",
  "specta",
