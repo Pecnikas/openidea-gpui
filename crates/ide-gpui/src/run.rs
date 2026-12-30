@@ -10,6 +10,7 @@ pub(crate) mod devices;
 mod flutter;
 mod imports;
 mod importtests;
+pub mod mainclass;
 mod target;
 pub mod unity;
 pub(crate) mod xcode;
@@ -205,7 +206,6 @@ pub type Started = Box<dyn FnOnce(&mut Run, Result<(), String>, &mut Context<Run
 
 pub type StopAndroidRun = Box<dyn FnOnce(&mut App)>;
 
-enum OutputWatch {
 /// One launch, whichever tab shows it: the process of a debug session that the build tool started.
 #[derive(Clone)]
 pub struct Launch {
@@ -249,6 +249,7 @@ impl Launch {
     }
 }
 
+enum OutputWatch {
     Jvm(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch),
     Xcode(xcode_debug::Watch),
     Delve(Box<crate::godebugtarget::Watch>),
@@ -896,12 +897,12 @@ impl Run {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.id.get().is_none())
     }
 
-    /// Stop was asked and the process has not exited: the next stop kills it.
     /// The name of `config`, with its module when another configuration has that name.
     pub fn label_of(&self, config: &RunConfig) -> String {
         chooser::label(config, &self.configs)
     }
 
+    /// Stop was asked and the process has not exited: the next stop kills it.
     pub fn is_stopping(&self, config_id: &str) -> bool {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.stopping)
     }
@@ -1669,13 +1670,13 @@ impl Run {
 
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
     /// On Android the returned action stops that launch and removes its JDWP forward when debugging ends.
+    /// The launch itself ends when the user stops the debugging.
     pub fn start_watched(
         &mut self,
         config: RunConfig,
         ports: futures::channel::mpsc::UnboundedSender<u16>,
         pinned: Option<u16>,
         cx: &mut Context<Self>,
-    /// The launch itself ends when the user stops the debugging.
     ) -> (Option<StopAndroidRun>, Launch) {
         let watch = Some(OutputWatch::Jvm(ports, crate::jvmagent::PortWatch::new(pinned)));
         let android = config.kind == "android";
@@ -2276,10 +2277,10 @@ impl Run {
                     let link = Link::File { start: 0, end: 0, target: target.clone() };
                     open_link_with(link, *focus, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
                 }
-                TestEvt::Launch(how, tests) => {
                 TestEvt::JumpJvm { class, test, focus } => {
                     open_jvm_test(class, test.clone(), *focus, &this.workspace, this.window.get(), &this.backend, cx)
                 }
+                TestEvt::Launch(how, tests) => {
                     let runs = testtree::rerun_failed_runs(&rerun_of, tests, &panel.read(cx).kotest());
                     this.launch_tests(*how, runs, cx);
                 }
@@ -2596,6 +2597,7 @@ impl Run {
             *slot.lock().unwrap() = Some(take.clone());
             let channel = Channel::new(move |chunk| take(chunk));
             let config = crate::python::with_project_interpreter(&host, &w, config).await;
+            let config = crate::jvmagent::with_run_token(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {
@@ -2651,7 +2653,6 @@ impl Run {
                         if this.after[at].0 == serial {
                             let (_, done) = this.after.remove(at);
                             done(this, false, cx);
-            let config = crate::jvmagent::with_run_token(&host, &w, config).await;
                         }
                     }
                     cx.notify();
@@ -3150,7 +3151,6 @@ pub(crate) fn open_link(
 /// How long a clicked link waits for a scan of the project to find its file; later than that it would surprise.
 const LINK_WAIT: Duration = Duration::from_secs(10);
 
-fn open_link_with(
 /// Opens the source of a JVM test: the file of its class in the project, at the test's declaration.
 pub(crate) fn open_jvm_test(
     class: &str,
@@ -3187,6 +3187,7 @@ pub(crate) fn open_jvm_test(
     .detach();
 }
 
+fn open_link_with(
     link: Link,
     focus: bool,
     workspace: &WeakEntity<Workspace>,
@@ -3271,7 +3272,6 @@ impl Run {
     fn test_output(&self, lines: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let panel = self.tabs.get(self.active).and_then(|t| t.tests.as_ref()).map(|t| t.1.clone());
-        div()
         let diffs = panel.as_ref().map(|panel| (panel.clone(), panel.read(cx).selected_diffs()));
         let diffs = diffs.into_iter().flat_map(|(panel, found)| {
             found.into_iter().enumerate().map(move |(n, (test, name))| {
@@ -3289,6 +3289,7 @@ impl Run {
             })
         });
         let diffs: Vec<_> = diffs.collect();
+        div()
             .size_full()
             .flex()
             .flex_col()
@@ -3721,9 +3722,9 @@ pub enum Menu {
 /// The icon of a configuration kind in the chooser (`configIcon` of the web version).
 pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
     match kind {
-        "compound" => "gutter-run-all",
         "make" => "file-makefile",
         "cmake" => "file-cmake",
+        "compound" => "gutter-run-all",
         unity::CONSOLE => "unity-connected",
         "program" | "jar-application" => "file-binary",
         "spring-boot" => "spring-boot",
@@ -3762,8 +3763,8 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "python" | "pytest" | "unittest" | "doctest" => "file-python",
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
-        _ => "toolwindow-terminal",
         _ if is_test => "check",
+        _ => "toolwindow-terminal",
     }
 }
 
@@ -4117,8 +4118,8 @@ impl Render for ConfigDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let configs = self.run.read(cx).configs().to_vec();
-        let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
         let all = configs.clone();
+        let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
             div()
                 .id(id)
                 .debug_selector(move || id.to_owned())
@@ -4775,6 +4776,7 @@ pub struct ConfigForm {
     /// The Interpreter field's choices of a Python configuration: (path, label).
     pub interpreters: Vec<(String, String)>,
     interpreters_load: Option<Task<()>>,
+    pub main_classes: mainclass::MainClasses,
 }
 
 impl ConfigForm {
@@ -4866,6 +4868,7 @@ impl ConfigForm {
             local: x.is_some_and(|x| x.local),
             interpreters: Vec::new(),
             interpreters_load: None,
+            main_classes: Default::default(),
             root: None,
             launch_kind: LAUNCH_KINDS[0],
             members: x.map(|x| x.compound.clone()).unwrap_or_default(),
@@ -5089,6 +5092,9 @@ impl ConfigForm {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(field.label).default_value(value));
                 self.texts.insert(field.key, input);
             }
+        }
+        if self.kind == "application" {
+            self.offer_main_classes(window, cx);
         }
     }
 
@@ -5482,6 +5488,13 @@ impl Render for ConfigForm {
                 let key = field.key;
                 let id = format!("cfg-p-{key}");
                 let body = match field.control {
+                    Control::Text if key == "mainClass" => div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(row(field.label, &self.texts[key]))
+                        .children(self.main_class_rows(cx))
+                        .into_any_element(),
                     Control::Text => row(field.label, &self.texts[key]).into_any_element(),
                     Control::Area => div()
                         .flex()
