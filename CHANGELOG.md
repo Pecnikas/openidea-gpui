@@ -120,6 +120,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Services: pull an image, Exec, Scale and Create Container.
 - Ctrl+Enter (Cmd+Enter on macOS) runs the HTTP request at the caret.
 - Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
+- Database: export a table or a result to an Excel workbook, Go to DDL (Ctrl+B, Cmd+B on macOS), and View Options that group tables by prefix, sort names in natural order and show table sizes. Diagrams and related rows follow foreign keys declared in the project.
 - Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page. `.sql` files are formatted by the IDE and no longer through sqls.
 
 ### AI agents and plugins
@@ -134,6 +135,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Plugin API 1.27: plugins can call each other's APIs, check a rename, show notices above an editor, refresh inlay hints and read a folder you choose in their settings. The marketplace installs what a plugin requires together with it.
 - The IDE asks before a plugin runs a program that was replaced since you allowed it.
 - Changes view: Keep and Keep All mark files as done, and Roll Back All leaves them alone. Sent messages show simple Markdown.
+- Plugins: downloads show progress and can be cancelled, and a failure can be reported to the author. Settings say whether updates are announced (on) and downloaded ahead (off).
+- Plugin API 1.28: read many files at once, stream edits of large files, Save As, capture a key press, follow the caret, and choose which MCP tools are listed.
 - Reviewing an agent's edits in the editor also works in the modes that approve everything (still off by default). CodeBuddy lets you choose the sign-in site, and Qoder shows whether it is signed in.
 
 ### Changed
@@ -146,6 +149,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - HTTP client: a response that sends no data for 60 seconds times out, and reading stops at 256 MB.
 - A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
 - Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
+- Export… of a database table opens a menu with CSV and Excel.
 
 ### Fixed
 
@@ -203,6 +207,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
 - Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
 - Logged classes become links in the run console also while the project is still being indexed.
+- Database: connections to OceanBase, Manual mode after a typed COMMIT, rollback after a failed ALTER, SQL Server triggers and routines, and details missing from the DDL of PostgreSQL. Long ClickHouse rows load faster. Quotes are escaped when you paste into a string.
+- A slow marketplace no longer delays the plugins.
 - Code Vision rows no longer jump while scrolling. Escape closes Quick Documentation in Vim mode. Turning on one inspection code of a language server no longer turns on the others.
 
 ## [0.3.0] - 2026-12-23
