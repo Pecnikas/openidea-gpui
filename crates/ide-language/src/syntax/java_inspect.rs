@@ -67,6 +67,10 @@ impl Default for JavaCheckOptions {
     }
 }
 
+/// Expressions that can change what another initializer reads.
+const EFFECTS: [&str; 4] =
+    ["method_invocation", "object_creation_expression", "assignment_expression", "update_expression"];
+
 const CLASS_BODIES: [&str; 4] = ["class_body", "interface_body", "enum_body", "annotation_type_body"];
 /// Lists of statements, where one can become several.
 const STATEMENT_LISTS: [&str; 4] = ["program", "block", "constructor_body", "switch_block_statement_group"];
@@ -723,26 +727,35 @@ impl<'a> Cx<'a> {
         if parent.kind() == "labeled_statement" {
             return None;
         }
-        // The one that stays in the loop: the last when it needs an earlier one.
-        let needs_earlier = (1..parts.len()).any(|i| {
-            let earlier: Vec<&str> = parts[..i].iter().map(|p| p.name).collect();
+        // The one that stays in the loop: the last when the initializers have to run in their order.
+        let has = |i: usize, wanted: &dyn Fn(Node<'_>) -> bool| {
             let mut found = false;
             if let Some(value) = variables[i].child_by_field_name("value") {
                 walk(value, &mut |n| {
-                    found |= n.kind() == "identifier" && earlier.contains(&self.of(n));
+                    found |= wanted(n);
                     !found
                 });
             }
             found
-        });
-        let kept = if needs_earlier { parts.len() - 1 } else { 0 };
+        };
+        let names: Vec<&str> = parts.iter().map(|p| p.name).collect();
+        let mentions = |i: usize, names: &[&str]| has(i, &|n| n.kind() == "identifier" && names.contains(&self.of(n)));
+        let effects = |i: usize| has(i, &|n| EFFECTS.contains(&n.kind()));
+        let reads = |i: usize| has(i, &|n| EFFECTS.contains(&n.kind()) || matches!(n.kind(), "identifier" | "this"));
+        let later = 1..parts.len();
+        // In front of the first variable, a later one would also hide a field the first one's initializer reads.
+        let ordered = later.clone().any(|i| mentions(i, &names[..i]))
+            || mentions(0, &names[1..])
+            || effects(0) && later.clone().any(reads)
+            || reads(0) && later.clone().any(effects);
+        let kept = if ordered { parts.len() - 1 } else { 0 };
         let before = |indent: &str| {
             let all: Vec<String> = (0..parts.len()).filter(|i| *i != kept).map(|i| one(i, indent)).collect();
             all.join(&format!("{nl}{indent}"))
         };
         let indent = self.indent(of_loop.start_byte());
         let inner = format!("{indent}{}", self.unit);
-        let names: Vec<&str> = parts.iter().enumerate().filter(|(i, _)| *i != kept).map(|(_, p)| p.name).collect();
+        let names: Vec<&str> = names.into_iter().enumerate().filter(|(i, _)| *i != kept).map(|(_, n)| n).collect();
         let scope = if parent.kind() == "switch_block_statement_group" { parent.parent()? } else { parent };
         let direct = STATEMENT_LISTS.contains(&parent.kind()) && !self.mentions(scope, of_loop, &names);
         let shifted = |from: usize, to: usize| {
@@ -929,6 +942,21 @@ mod tests {
             "the name is taken around the loop"
         );
         assert_eq!(fix("a: for (int i = 0, n = 1; i < n; i++) continue a;"), None);
+        // The initializers run in their order when another one would give other values.
+        for (header, expected) in [
+            ("int i = next(), n = next();", "|int i = next();\n        for (int n = next();"),
+            ("int i = pos, n = next();", "|int i = pos;\n        for (int n = next();"),
+            ("int i = next(), n = pos;", "|int i = next();\n        for (int n = pos;"),
+            ("int i = p++, n = p;", "|int i = p++;\n        for (int n = p;"),
+            ("int i = this.p, n = (p = 3);", "|int i = this.p;\n        for (int n = (p = 3);"),
+            ("A a = new A(), b = new A();", "|A a = new A();\n        for (A b = new A();"),
+            ("int i = n, n = 5;", "|int i = n;\n        for (int n = 5;"),
+            ("int i = size(), n = 0;", "|int n = 0;\n        for (int i = size();"),
+            ("int i = start, n = end;", "|int n = end;\n        for (int i = start;"),
+        ] {
+            let rest = " i < 9; i++) {}";
+            assert_eq!(fix(&format!("for ({header}{rest}")), is(&format!("{expected}{rest}")), "{header}");
+        }
         let silent = |text: &str| found(text).iter().map(|f| f.silent).collect::<Vec<_>>();
         assert_eq!(silent("class A { int a, b; }"), [false]);
         assert_eq!(silent(&method("for (int i = 0, n = 1; i < n; i++) f(i);")), [true]);
