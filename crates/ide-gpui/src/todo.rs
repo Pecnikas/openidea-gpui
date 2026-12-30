@@ -165,6 +165,7 @@ pub struct Item {
     pub icon: String,
 }
 
+#[derive(PartialEq)]
 struct Group {
     path: PathBuf,
     rel: String,
@@ -734,8 +735,14 @@ impl TodoPanel {
             call.await.ok();
             this.update(cx, |this, cx| {
                 this.patching = None;
-                this.groups.retain(|g| !at.contains(&g.path));
                 let groups: Vec<Group> = found.into_iter().filter_map(|f| this.group_of(f)).collect();
+                // Most saves leave the TODO comments of a file as they were.
+                let same = this.groups.iter().filter(|g| at.contains(&g.path)).count() == groups.len()
+                    && groups.iter().all(|g| this.groups.contains(g));
+                if same && this.groups.len() == before {
+                    return;
+                }
+                this.groups.retain(|g| !at.contains(&g.path));
                 this.groups.extend(groups);
                 this.groups.sort_by(|a, b| a.rel.cmp(&b.rel));
                 cx.notify();
