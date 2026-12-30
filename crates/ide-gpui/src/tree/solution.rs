@@ -36,6 +36,7 @@ struct Node {
 
 #[derive(Default)]
 pub(super) struct Pane {
+    found: Workspace,
     nodes: Vec<Node>,
     /// The folders of the projects: each shows under its own project only.
     folders: HashSet<PathBuf>,
@@ -266,12 +267,22 @@ impl Tree {
                 if first {
                     this.open_only_solution();
                 }
+                this.solution.found = found;
                 this.rebuild();
                 cx.notify();
             })
             .ok();
         })
         .detach();
+    }
+
+    /// Shows the solution at `path` as `text` has it, saved or not, without reading the projects again.
+    pub fn reread_solution(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
+        let Some(solution) = self.solution.found.solutions.iter_mut().find(|s| *s.path == *path) else { return };
+        *solution = ide_run::solution::parse(path, text);
+        self.solution.nodes = nodes(&self.solution.found);
+        self.rebuild();
+        cx.notify();
     }
 
     /// The menu row that shows this pane.
@@ -356,8 +367,14 @@ impl Tree {
         let [path] = &self.selected_rows()[..] else { return Vec::new() };
         let Some(row) = self.panes.virtuals.get(path).filter(|_| self.is_solution_pane()) else { return Vec::new() };
         let mut rows = Vec::new();
-        if self.solution_place().is_some() {
-            rows.extend([MenuRow::item(cmd::ADD_DOTNET_PROJECT, "Add New Project\u{2026}"), MenuRow::Sep]);
+        if let Some(place) = self.solution_place() {
+            rows.push(MenuRow::item(cmd::ADD_DOTNET_PROJECT, "Add New Project\u{2026}"));
+            rows.push(MenuRow::item(cmd::NEW_SOLUTION_FOLDER, "New Solution Folder\u{2026}"));
+            rows.push(MenuRow::Sep);
+            if !place.folder.is_empty() {
+                rows.push(MenuRow::item(cmd::RENAME_SOLUTION_FOLDER, "Rename\u{2026}"));
+                rows.push(MenuRow::item(cmd::REMOVE_SOLUTION_FOLDER, "Remove"));
+            }
         }
         if row.files.is_some() {
             rows.extend([MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() }, MenuRow::Sep]);

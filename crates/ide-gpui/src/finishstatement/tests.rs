@@ -52,6 +52,13 @@ fn a_statement_that_goes_on_below_gets_only_a_new_line() {
             ("if (a &&|\n  b) {\n  c();\n}", "if (a &&\n<new>\n  b) {\n  c();\n}"),
             ("run(() => { a();|\n  b();\n});", "run(() => { a();\n<new>\n  b();\n});"),
             ("x = a &&|\n  (b || c);", "x = a &&\n<new>\n  (b || c);"),
+            ("const f = (x) =>|\n  x + 1;", "const f = (x) =>\n<new>\n  x + 1;"),
+            ("const f = (x) =>|\n\n  x + 1;", "const f = (x) =>\n<new>\n\n  x + 1;"),
+            ("const f = (x) => // next|\n  x + 1;", "const f = (x) => // next\n<new>\n  x + 1;"),
+            (
+                "const y = items\n  .map((x) =>|\n    x.a)\n  .sort();",
+                "const y = items\n  .map((x) =>\n<new>\n    x.a)\n  .sort();",
+            ),
         ],
     );
     check_new(
@@ -59,6 +66,15 @@ fn a_statement_that_goes_on_below_gets_only_a_new_line() {
         &[
             ("def f(self, a,|\n      b=1):\n  pass\n", "def f(self, a,\n<new>\n      b=1):\n  pass\n"),
             ("x = f(a|\n      , b)\n", "x = f(a\n<new>\n      , b)\n"),
+            ("if a and \\|\n    b:\n  pass\n", "if a and \\\n<new>\n    b:\n  pass\n"),
+            ("with a as b, \\|", "with a as b, \\\n<new>"),
+            ("x = f(a, \\|", "x = f(a, \\\n<new>"),
+            ("x = [\n  a\n  for a in b|\n]\n", "x = [\n  a\n  for a in b\n<new>\n]\n"),
+            ("x = {\n  a: 1\n  for a in b\n  if a|\n}\n", "x = {\n  a: 1\n  for a in b\n  if a\n<new>\n}\n"),
+            ("x = (\n  a\n  if b|\n  else c\n)\n", "x = (\n  a\n  if b\n<new>\n  else c\n)\n"),
+            ("x = [\n  a\n  for a in b]|\ny = 1\n", "x = [\n  a\n  for a in b]\n<new>\ny = 1\n"),
+            ("x = sum(\n  a\n  for a in b\n  if f(a))|\n", "x = sum(\n  a\n  for a in b\n  if f(a))\n<new>\n"),
+            ("x = a \\\n  if b else c|\n", "x = a \\\n  if b else c\n<new>\n"),
         ],
     );
     check_new(
@@ -94,6 +110,9 @@ fn a_statement_that_ends_on_the_line_is_finished() {
             ("if (a)\n  foo()|\nelse\n  bar();", "if (a)\n  foo();\n<new>\nelse\n  bar();"),
             ("do\n  foo()|\nwhile (x);", "do\n  foo();\n<new>\nwhile (x);"),
             ("if (a)|\nfoo();", "if (a) {\n<new>\n}\nfoo();"),
+            ("const f = (x) =>|\nfoo();", "const f = (x) => {\n<new>\n};\nfoo();"),
+            ("const f = (x) =>|\n  // next\nfoo();", "const f = (x) => {\n<new>\n};\n  // next\nfoo();"),
+            ("const y = items.map((x) =>|\n  .filter(b);", "const y = items.map((x) => {\n<new>\n});\n  .filter(b);"),
         ],
     );
     check_new("typescriptreact", &[("const a = <b>x</b>|\nfoo();", "const a = <b>x</b>;\n<new>\nfoo();")]);
@@ -104,6 +123,10 @@ fn a_statement_that_ends_on_the_line_is_finished() {
             ("d = {\n  \"a\"|\n  \"b\": 1,\n}", "d = {\n  \"a\": \n  \"b\": 1,\n}"),
             ("x = [\n  a|\n  *rest,\n]", "x = [\n  a,\n<new>\n  *rest,\n]"),
             ("def f(a|\n  pass\n", "def f(a):\n<new>\n  pass\n"),
+            ("if a|\n  pass\n", "if a:\n<new>\n  pass\n"),
+            ("def f():\n  for a in b|\n  c()\n", "def f():\n  for a in b:\n<new>\n  c()\n"),
+            ("# C:\\\nif a[(0)]|\n  pass\n", "# C:\\\nif a[(0)]:\n<new>\n  pass\n"),
+            ("match a|\n  case 1:\n    pass\n", "match a:\n<new>\n  case 1:\n    pass\n"),
         ],
     );
     check_new(
@@ -391,4 +414,20 @@ fn only_what_changed_is_edited_and_several_carets_do_nothing() {
     assert_eq!(complete("a\nb", &[Sel::caret(0), Sel::caret(2)], "typescript", "  "), None);
     let found = scan("foo(a, \"(\", [1", super::QUOTES);
     assert_eq!(found.open.iter().map(|(_, c)| *c).collect::<String>(), "([");
+}
+
+#[test]
+fn the_caret_below_a_python_line_is_indented_for_a_block_only() {
+    for (before, column) in [
+        ("x = [\n  a\n  for a in b]|\ny = 1\n", 0),
+        ("x = a \\\n  if b else c|\ny = 1\n", 0),
+        ("def f():\n  if a and \\|\n      b:\n    pass\n", 4),
+        ("match p:\n  case (0, y)|\n", 4),
+        ("if a|\n", 2),
+        ("if a:|\n", 2),
+    ] {
+        let done = run(by_text, "python", 2, before);
+        let line = done.split('\n').find(|l| l.contains('|')).unwrap();
+        assert_eq!(line, " ".repeat(column) + "|", "{before}");
+    }
 }

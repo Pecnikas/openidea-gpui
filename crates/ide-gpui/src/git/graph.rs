@@ -43,23 +43,8 @@ pub struct Node<'a> {
     pub id: &'a str,
     pub parents: &'a [String],
     pub dashed: &'a [bool],
-    /// The branch the commit takes its colour from ([`colour_branch`]); without one it takes its lane's.
+    /// The branch the commit takes its colour from; without one it takes its lane's.
     pub branch: Option<&'a str>,
-}
-
-/// Of the branches whose own line holds a commit, the one that colours it: `origin/main`, other remote branches,
-/// `main`, other local ones, then by name. A stretch a local branch has pushed shows the remote branch's colour.
-pub fn colour_branch<'a>(containing: &'a [String], remotes: &[String]) -> Option<&'a str> {
-    let rank = |name: &str| {
-        let remote = name.split_once('/').is_some_and(|(first, _)| remotes.iter().any(|r| r == first));
-        match name {
-            "origin/main" | "origin/master" if remote => 0,
-            _ if remote => 1,
-            "main" | "master" => 2,
-            _ => 3,
-        }
-    };
-    containing.iter().map(String::as_str).min_by_key(|name| (rank(name), *name))
 }
 
 fn put(lanes: &mut Vec<Option<Lane>>, at: usize, lane: Option<Lane>) {
@@ -248,18 +233,6 @@ mod tests {
         assert!(c[1] != c[0] && c[2] != c[0] && c[1] != c[2], "{c:?}");
         let side = rows[0].down.iter().find(|s| s.to != rows[0].lane).unwrap();
         assert_eq!(side.color, c[1], "the edge into the merged branch has its colour");
-    }
-
-    #[test]
-    fn the_branch_that_outranks_the_others_colours_a_shared_commit() {
-        let names = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let remotes = names(&["origin", "fork"]);
-        let best = |list: &[&str]| colour_branch(&names(list), &remotes).map(str::to_owned);
-        assert_eq!(best(&["main", "fork/main", "origin/main"]).as_deref(), Some("origin/main"));
-        assert_eq!(best(&["a/topic", "fork/topic"]).as_deref(), Some("fork/topic"));
-        assert_eq!(best(&["a", "main"]).as_deref(), Some("main"));
-        assert_eq!(best(&["b", "a"]).as_deref(), Some("a"));
-        assert_eq!(best(&[]), None);
     }
 
     #[test]

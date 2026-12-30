@@ -3,11 +3,14 @@
 //! whole value through the [`Draft`], so Apply, Cancel and Reset cover it.
 
 use super::{Draft, Opt, PageScope};
+use crate::everywhere::match_text;
 use crate::locale::text as tr;
 use crate::theme::metrics;
+use gpui_kit::base::actions::Cancel;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, IconName, Sizable as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde_json::{Map, Value as Json};
 
@@ -88,6 +91,10 @@ pub struct RowsView {
     codec: Codec,
     scope: PageScope,
     inputs: Vec<Entity<InputState>>,
+    focus: FocusHandle,
+    selected: usize,
+    /// Type-to-search: what was typed on the focused rows.
+    query: String,
     _subs: Vec<Subscription>,
 }
 
@@ -111,7 +118,12 @@ impl RowsView {
                 _ => {}
             }));
         }
-        Self { draft, key, columns, codec, scope, inputs, _subs: subs }
+        let focus = cx.focus_handle();
+        subs.push(cx.on_blur(&focus, window, |this, _, cx| {
+            this.query.clear();
+            cx.notify();
+        }));
+        Self { draft, key, columns, codec, scope, inputs, focus, selected: 0, query: String::new(), _subs: subs }
     }
 
     fn value(&self, cx: &App) -> Json {
@@ -151,6 +163,88 @@ impl RowsView {
         }
     }
 
+    /// The rows, focusable: typing on them searches.
+    pub fn focus_handle(&self) -> &FocusHandle {
+        &self.focus
+    }
+
+    pub fn selected(&self) -> usize {
+        self.selected
+    }
+
+    pub fn query(&self) -> &str {
+        &self.query
+    }
+
+    /// Whether each row has a cell that matches what was typed.
+    fn matches(&self, items: &[Vec<String>], cx: &App) -> Vec<bool> {
+        let queries: Vec<String> = [Some(self.query.clone()), crate::typedlayout::alternative(&self.query, cx)]
+            .into_iter()
+            .flatten()
+            .collect();
+        let hit = |cell: &String| queries.iter().any(|q| match_text(cell, q).is_some());
+        items.iter().map(|row| row.iter().any(hit)).collect()
+    }
+
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if key.modifiers.control || key.modifiers.alt || key.modifiers.platform || !self.focus.is_focused(window) {
+            return;
+        }
+        let items = self.items(cx);
+        if items.is_empty() {
+            return;
+        }
+        let last = items.len() - 1;
+        let at = self.selected.min(last);
+        let typed = key.key_char.as_ref().filter(|t| t.chars().count() == 1 && !t.chars().any(char::is_control));
+        match key.key.as_str() {
+            "up" | "down" if self.query.is_empty() => {
+                self.selected = if key.key == "up" { at.saturating_sub(1) } else { (at + 1).min(last) };
+            }
+            "up" | "down" => {
+                let (hits, step) = (self.matches(&items, cx), if key.key == "up" { last } else { 1 });
+                let next = (1..=items.len()).map(|n| (at + n * step) % items.len()).find(|&i| hits[i]);
+                self.selected = next.unwrap_or(at);
+            }
+            "home" => self.selected = 0,
+            "end" => self.selected = last,
+            "enter" if !self.query.is_empty() => self.query.clear(),
+            "backspace" if !self.query.is_empty() => {
+                self.query.pop();
+                self.find_from(at, &items, cx);
+            }
+            _ => match typed {
+                Some(text) if text != " " || !self.query.is_empty() => {
+                    self.query.push_str(text);
+                    self.find_from(at, &items, cx);
+                }
+                _ => return,
+            },
+        }
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    fn find_from(&mut self, at: usize, items: &[Vec<String>], cx: &App) {
+        if self.query.is_empty() {
+            return;
+        }
+        let hits = self.matches(items, cx);
+        if let Some(i) = (0..items.len()).map(|n| (at + n) % items.len()).find(|&i| hits[i]) {
+            self.selected = i;
+        }
+    }
+
+    /// Escape ends the search; without one it stays the dialog's.
+    fn end_search(&mut self, _: &Cancel, _: &mut Window, cx: &mut Context<Self>) {
+        if self.query.is_empty() {
+            return cx.propagate();
+        }
+        self.query.clear();
+        cx.notify();
+    }
+
     /// For tests: types `values` into the add fields.
     pub fn fill(&mut self, values: &[&str], window: &mut Window, cx: &mut Context<Self>) {
         for (input, value) in self.inputs.iter().zip(values) {
@@ -160,18 +254,41 @@ impl RowsView {
 }
 
 impl Render for RowsView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        let (border, muted) = (theme.border, theme.muted_foreground);
+        let (border, muted, ring) = (theme.border, theme.muted_foreground, theme.ring);
+        let (chosen, matched, danger) = (theme.list_active, theme.primary, theme.danger);
+        let focused = self.focus.is_focused(window);
         let items = self.items(cx);
         let key = self.key;
-        let mut list = div().flex().flex_col().w_full().border_1().border_color(border).rounded(px(6.));
+        let hits = self.matches(&items, cx);
+        let searching = !self.query.is_empty();
+        let selected = self.selected.min(items.len().saturating_sub(1));
+        let mut list = div()
+            .id(SharedString::from(format!("rows-{key}")))
+            .debug_selector(move || format!("rows-{key}"))
+            .relative()
+            .flex()
+            .flex_col()
+            .w_full()
+            .border_1()
+            .border_color(if focused && !items.is_empty() { ring } else { border })
+            .rounded(px(6.))
+            .when(!items.is_empty(), |d| {
+                d.track_focus(&self.focus.clone().tab_stop(true))
+                    .on_key_down(cx.listener(Self::on_key))
+                    .on_action(cx.listener(Self::end_search))
+            });
         if items.is_empty() {
             list = list
                 .child(div().px_2().py_1().text_color(muted).text_size(metrics::fs_small()).child(tr("Nothing added")));
         }
         for (i, item) in items.iter().enumerate() {
-            let cells = item.iter().map(|text| div().flex_1().min_w_0().truncate().child(text.clone()));
+            let on = focused && i == selected;
+            let cells = item.iter().enumerate().map(|(n, text)| {
+                let cell = div().flex_1().min_w_0().truncate().child(text.clone());
+                cell.when(on && n == 0, |d| d.debug_selector(move || format!("rows-selected-{key}-{i}")))
+            });
             list = list.child(
                 div()
                     .id(SharedString::from(format!("rows-{key}-{i}")))
@@ -181,6 +298,16 @@ impl Render for RowsView {
                     .gap_2()
                     .px_2()
                     .py_1()
+                    .when(on, |d| d.bg(chosen))
+                    .when(searching && hits[i], |d| d.text_color(matched))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, window, cx| {
+                            this.selected = i;
+                            window.focus(&this.focus, cx);
+                            cx.notify();
+                        }),
+                    )
                     .children(cells)
                     .child(
                         Button::new(SharedString::from(format!("rows-remove-{key}-{i}")))
@@ -190,6 +317,24 @@ impl Render for RowsView {
                             .tooltip(tr("Remove"))
                             .on_click(cx.listener(move |this, _, _, cx| this.remove(i, cx))),
                     ),
+            );
+        }
+        if searching {
+            // Over the last row's corner, so the rows stay in place.
+            list = list.child(
+                div()
+                    .debug_selector(move || format!("rows-search-{key}"))
+                    .absolute()
+                    .right_2()
+                    .bottom_0()
+                    .px_2()
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(ring)
+                    .bg(theme.popover)
+                    .text_size(metrics::fs_small())
+                    .when(!hits.contains(&true), |d| d.text_color(danger))
+                    .child(self.query.clone()),
             );
         }
         let filled = self.inputs.first().is_some_and(|i| !i.read(cx).value().trim().is_empty());

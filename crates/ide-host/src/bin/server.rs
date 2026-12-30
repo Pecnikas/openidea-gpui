@@ -43,6 +43,8 @@ web mode options:
   --home <dir>            Persistent config/data directory (default: $OPENIDEA_SERVER_HOME or ~/.openidea)
   --token <secret|auto>   Access token ($OPENIDEA_WEB_TOKEN; default: auto-generated random token)
   --no-auth               Disable token auth ($OPENIDEA_WEB_NO_AUTH=1; use only behind an authenticating proxy)
+  --allowed-host <name>   With --no-auth, host name to accept besides localhost and IP addresses; repeatable
+                          or comma-separated ($OPENIDEA_WEB_ALLOWED_HOSTS)
   --no-trust-project      Prompt before trusting --project instead of trusting it automatically"
     );
 }
@@ -74,6 +76,10 @@ fn parse_web_args(args: &[String]) -> Result<ParsedWebArgs, String> {
     let mut no_auth = env_truthy("OPENIDEA_WEB_NO_AUTH");
     let mut auth_token = std::env::var("OPENIDEA_WEB_TOKEN").ok().filter(|s| !s.trim().is_empty());
     let mut home_override: Option<PathBuf> = None;
+    let mut allowed_hosts = match std::env::var("OPENIDEA_WEB_ALLOWED_HOSTS") {
+        Ok(raw) if !raw.trim().is_empty() => web_server::parse_allowed_hosts(&raw)?,
+        _ => Vec::new(),
+    };
 
     let mut i = 0;
     while i < args.len() {
@@ -126,6 +132,10 @@ fn parse_web_args(args: &[String]) -> Result<ParsedWebArgs, String> {
         } else if arg == "--no-auth" {
             auth_token = None;
             no_auth = true;
+        } else if arg == "--allowed-host" {
+            allowed_hosts.extend(web_server::parse_allowed_hosts(&next_val(&mut i, "--allowed-host")?)?);
+        } else if let Some(v) = arg.strip_prefix("--allowed-host=") {
+            allowed_hosts.extend(web_server::parse_allowed_hosts(v)?);
         } else if arg == "--no-trust-project" {
             trust_project = false;
         } else if arg.starts_with('-') {
@@ -145,7 +155,7 @@ fn parse_web_args(args: &[String]) -> Result<ParsedWebArgs, String> {
     }
 
     Ok(ParsedWebArgs {
-        config: WebServerConfig { host, port, base_path, web_dir, project, trust_project, auth_token },
+        config: WebServerConfig { host, port, base_path, web_dir, project, trust_project, auth_token, allowed_hosts },
         home_override,
     })
 }
@@ -477,4 +487,23 @@ async fn shutdown_all(host: &Host, plugins: Option<&Arc<RemotePlugins>>) {
         plugins.host().shutdown();
     }
     host.shutdown().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn web_allowed_hosts_can_be_repeated_or_listed() {
+        let parse = |list: &[&str]| {
+            let args: Vec<String> = list.iter().map(|s| (*s).to_owned()).collect();
+            parse_web_args(&args)
+        };
+        let parsed =
+            parse(&["--web", "--no-auth", "--allowed-host", "ide.example.com,box", "--allowed-host=Proxy:443"])
+                .unwrap();
+        assert_eq!(parsed.config.allowed_hosts, ["ide.example.com", "box", "proxy"]);
+        assert!(parse(&["--web", "--allowed-host", "https://ide.example.com"]).is_err());
+        assert!(parse(&["--web", "--allowed-host"]).is_err());
+    }
 }

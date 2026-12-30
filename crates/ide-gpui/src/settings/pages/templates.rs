@@ -10,6 +10,7 @@ use crate::theme::metrics;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -154,10 +155,51 @@ impl LiveTemplatesView {
         !Self::field(&self.abbrev, cx).is_empty() && !self.body.read(cx).value().trim().is_empty()
     }
 
+    fn context_ids(&self, cx: &App) -> Vec<String> {
+        let typed = Self::field(&self.contexts, cx);
+        typed.split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect()
+    }
+
+    /// Adds the context `id` to the field, or takes it out.
+    pub fn toggle_context(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let mut ids = self.context_ids(cx);
+        let count = ids.len();
+        ids.retain(|c| c != id);
+        if ids.len() == count {
+            ids.push(id.to_owned());
+        }
+        self.contexts.update(cx, |s, cx| s.set_value(ids.join(", "), window, cx));
+        cx.notify();
+    }
+
+    /// The known contexts by group, those in the field checked.
+    fn context_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let (view, chosen) = (cx.entity(), self.context_ids(cx));
+        Button::new("live-template-contexts")
+            .debug_selector(|| "live-template-contexts".into())
+            .label(tr("Define"))
+            .small()
+            .outline()
+            .dropdown_caret(true)
+            .dropdown_menu(move |mut menu: PopupMenu, _, _| {
+                for (group, contexts) in t::CONTEXTS {
+                    menu = menu.label(tr(group));
+                    for (id, label) in *contexts {
+                        let view = view.clone();
+                        let item = PopupMenuItem::new(tr(label)).checked(chosen.iter().any(|c| c == id));
+                        menu =
+                            menu.item(item.on_click(move |_, window, cx| {
+                                view.update(cx, |v, cx| v.toggle_context(id, window, cx))
+                            }));
+                    }
+                }
+                menu.scrollable(true).max_h(px(360.))
+            })
+    }
+
     /// The template the fields describe, on top of `base` (the selected one, or a new one).
     fn template_of_fields(&self, base: Live, cx: &App) -> Live {
-        let contexts: Vec<String> =
-            Self::field(&self.contexts, cx).split(',').map(|c| c.trim().to_owned()).filter(|c| !c.is_empty()).collect();
+        let contexts = self.context_ids(cx);
         Live {
             abbrev: Self::field(&self.abbrev, cx),
             group: Self::field(&self.group, cx),
@@ -303,7 +345,8 @@ impl Render for LiveTemplatesView {
                     .flex()
                     .gap_2()
                     .child(div().w(px(120.)).child(Input::new(&self.group).small()))
-                    .child(div().flex_1().child(Input::new(&self.contexts).small())),
+                    .child(div().flex_1().child(Input::new(&self.contexts).small()))
+                    .child(self.context_menu(cx)),
             )
             .child(Textarea::new(&self.body))
             .child(

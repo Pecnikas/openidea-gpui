@@ -46,6 +46,24 @@ fn a_right_click_on_the_text_opens_the_app_menu_and_paste_runs_from_it(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn show_context_menu_opens_it_at_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"ab\ncd\n")]);
+    let view = open(&mut rig, "a.txt");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.set_selected_range(4..4, cx);
+            s.focus_handle(cx).focus(window, cx);
+        })
+    });
+    rig.cx.dispatch_action(ide_gpui::actions::ShowContextMenu);
+    let menu = shown(&mut rig, "editor-menu-0").expect("the menu");
+    let line = state.read_with(&rig.cx, |s, _| s.row_bounds(1).unwrap());
+    assert!(menu.top() >= line.bottom(), "under the line of the caret");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.selected_range()), 4..4);
+}
+
+#[gpui_kit::test]
 fn keys_the_menu_does_not_handle_do_not_edit_the_text_behind_it(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"ab\ncd\n")]);
     let view = open(&mut rig, "a.txt");
@@ -156,6 +174,29 @@ fn safe_delete_removes_an_unused_declaration_and_asks_before_deleting_a_used_one
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Delete Anyway", window, cx)));
     rig.until("the deletion", |cx| !view.read_with(cx, |v, cx| v.text(cx)).contains("beta"));
     assert_eq!(text(&rig), "fn alpha() {}\n");
+}
+
+#[gpui_kit::test]
+fn safe_delete_keeps_a_declaration_whose_usages_were_not_all_searched(cx: &mut TestAppContext) {
+    let text = "fn alpha() {}\n\nfn beta() {} //stream\n";
+    let (mut rig, log) = common::rig_fake(cx, &[("a.fk", text.as_bytes())]);
+    std::fs::write(format!("{}.refs_cut", log.display()), "").unwrap();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = open_fk(&mut rig);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let v = view.clone();
+    rig.until("the outline", move |cx| v.read_with(cx, |v, _| !v.decor.outline.is_empty()));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(gpui_kit::component::input::Position::new(2, 4), window, cx);
+    });
+    rig.cx.simulate_keystrokes("cmd-delete");
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("OK", window, cx)));
+    rig.until("the notice", |cx| overlay.read_with(cx, |o, _| o.notice().is_some_and(|n| n.1.contains("ended early"))));
+    // The only usage found lies in the declaration itself, which would have been deleted.
+    assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), text);
 }
 
 #[gpui_kit::test]

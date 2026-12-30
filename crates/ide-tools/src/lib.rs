@@ -1119,10 +1119,19 @@ impl Tools {
                 names.push(name.clone());
             }
         }
+        self.statuses(&names, &usage)
+    }
+
+    /// [`Self::list`] for `names` only, without probing the other tools. Unknown names are left out.
+    pub fn list_named(&self, names: &[String], langs: &[LanguageConfig]) -> Vec<ToolInfo> {
+        self.statuses(names, &usages(langs))
+    }
+
+    fn statuses(&self, names: &[String], usage: &BTreeMap<String, Usage>) -> Vec<ToolInfo> {
         let next = AtomicUsize::new(0);
         let results: Mutex<Vec<ToolInfo>> = Mutex::new(Vec::with_capacity(names.len()));
         std::thread::scope(|s| {
-            for _ in 0..8 {
+            for _ in 0..names.len().min(8) {
                 s.spawn(|| {
                     loop {
                         let i = next.fetch_add(1, Ordering::Relaxed);
@@ -1481,18 +1490,6 @@ impl Tools {
             None => {}
         }
         run_streamed_picking(c, cancel, emit, dotnet::nuget_errors)?;
-        // The tool's apphost looks for .NET in the default location only; a
-        // Homebrew / user-local SDK must be named through DOTNET_ROOT.
-        let root = self.dotnet_root(&dotnet);
-        for cmd in spec.commands {
-            let exe = self
-                .exe_in(&tool, cmd)
-                .ok_or_else(|| IdeError::new(ErrorKind::Io, format!("{package} did not install `{cmd}`")))?;
-            match &root {
-                Some(root) => archive::env_wrapper(&dir.join("bin"), cmd, &exe, &[("DOTNET_ROOT", root)])?,
-                None => archive::link_executable(&dir.join("bin"), cmd, &exe)?,
-            };
-        }
         // `Package Id      Version      Commands` table.
         let mut c = self.command(&dotnet);
         c.args(["tool", "list", "--tool-path"]).arg(&tool);
@@ -1503,6 +1500,20 @@ impl Tools {
                 cols.next().map(String::from)
             })
         });
+        // The tool's apphost looks for .NET in the default location only; a
+        // Homebrew / user-local SDK must be named through DOTNET_ROOT.
+        let root = self.dotnet_root(&dotnet);
+        for cmd in spec.commands {
+            let exe = self
+                .exe_in(&tool, cmd)
+                .ok_or_else(|| IdeError::new(ErrorKind::Io, format!("{package} did not install `{cmd}`")))?;
+            let short = if self.platform.os == Os::Windows { dotnet::move_out_of_store(&dir, cmd) } else { None };
+            let exe = short.unwrap_or(exe);
+            match &root {
+                Some(root) => archive::env_wrapper(&dir.join("bin"), cmd, &exe, &[("DOTNET_ROOT", root)])?,
+                None => archive::link_executable(&dir.join("bin"), cmd, &exe)?,
+            };
+        }
         self.write_manifest(spec.name, &Manifest { version, source: Some(format!("nuget:{package}")) })
     }
 

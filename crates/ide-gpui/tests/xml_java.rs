@@ -81,3 +81,32 @@ fn a_dtd_is_generated_for_a_writable_xml_file_only(cx: &mut TestAppContext) {
     assert!(text.starts_with("<!DOCTYPE r [\n") && text.ends_with("<!ELEMENT a EMPTY>\n]>\n<r><a/></r>\n"), "{text}");
     assert_eq!(open(&mut rig, "b.txt"), "<r/>\n");
 }
+
+/// `com.nope.Missing` is nowhere: the XML server, here one that answers with the first line, is asked too.
+#[gpui_kit::test]
+fn a_class_that_is_nowhere_is_left_to_the_xml_server(cx: &mut TestAppContext) {
+    let beans = "<beans>\n  <bean class=\"com.nope.Missing\"/>\n</beans>\n";
+    let mut rig = common::rig_prepared(cx, &[("beans.xml", beans.as_bytes())], true, |project| {
+        let languages = project.parent().unwrap().join("config/languages");
+        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
+        let server = &fake[fake.find("[[language-servers]]").unwrap()..];
+        let xml = format!("id = \"xml\"\nname = \"XML\"\nextensions = [\"xml\"]\ntree-sitter = \"xml\"\n\n{server}");
+        std::fs::write(languages.join("xml.toml"), xml).unwrap();
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let (ws, file) = (rig.ws.clone(), rig.project().join("beans.xml"));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    rig.until("the XML", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file)));
+    let state = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(1, 26), window, cx)
+    });
+    // The server may still be starting when it is asked first.
+    rig.until_clocked("the server's answer", |cx| {
+        cx.dispatch_action(GoToDefinition);
+        cx.run_until_parked();
+        state.read_with(cx, |s, _| s.cursor_position().line) == 0
+    });
+}

@@ -224,6 +224,8 @@ fn parse(path: &str, xml: &str, seen: usize, out: &mut Preview) -> IdeResult<Opt
                                 "other" | "everywhere" => "any".into(),
                                 "js" => "javascript".into(),
                                 "ts" => "typescript".into(),
+                                "python_statement" => "python-statement".into(),
+                                "python_expression" => "python-expression".into(),
                                 _ => context,
                             });
                         }

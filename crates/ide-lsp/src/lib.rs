@@ -40,6 +40,7 @@ mod notebook;
 mod phoxite;
 mod plugin_requests;
 mod pull;
+mod python_lsp;
 mod razor;
 mod roslyn;
 mod scope;
@@ -120,6 +121,7 @@ use types::*;
 const DART_SERVER: &str = "dart";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Usages that arrive in parts count it from the last part.
 const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// Explicit project-wide Find/Show Usages (#7376): a large workspace (e.g. jdtls or Roslyn's
 /// first solution compilation) can take longer than `LONG_TIMEOUT`, and the user cancels it from
@@ -151,6 +153,9 @@ fn did_change_content(
 const INITIALIZE_TIMEOUT: Duration = Duration::from_secs(300);
 /// How long a request waits for a server that is still initializing.
 const START_WAIT: Duration = Duration::from_secs(10);
+/// Once a matching server is ready, how much longer a request waits for still-starting
+/// siblings so a nearly-ready one can contribute to the merged result.
+const READY_GRACE: Duration = Duration::from_millis(200);
 const KOTLIN_PEER_WAIT: Duration = Duration::from_secs(2);
 /// A refactoring waits for kotlin-lsp to start: renaming Java alone would leave Kotlin calls behind.
 const KOTLIN_REFACTOR_WAIT: Duration = Duration::from_secs(60);
@@ -348,6 +353,9 @@ pub type WatchRootsFn = dyn Fn(Vec<PathBuf>) + Send + Sync;
 
 pub type JdtlsSharedFn = dyn Fn() -> bool + Send + Sync;
 
+/// Whether the user blocked background network requests (`general.blockBackgroundRequests`).
+pub type RequestsBlockedFn = dyn Fn() -> bool + Send + Sync;
+
 /// Returns the active UI locale setting (`appearance.locale`, e.g. `"zh"` or `"en"`).
 pub type LocaleFn = dyn Fn() -> String + Send + Sync;
 
@@ -438,6 +446,7 @@ pub struct LspManager {
     watch_roots_hook: RwLock<Option<Arc<WatchRootsFn>>>,
     jdtls_shared_hook: RwLock<Option<Arc<JdtlsSharedFn>>>,
     locale_hook: RwLock<Option<Arc<LocaleFn>>>,
+    requests_blocked_hook: RwLock<Option<Arc<RequestsBlockedFn>>>,
     jdtls_workspace: Mutex<JdtlsWorkspace>,
     java_build_coordinator: RwLock<Arc<JavaBuildCoordinator>>,
     reconfigure_lock: tokio::sync::Mutex<()>,
@@ -795,6 +804,41 @@ fn kotlin_mentions(
     out
 }
 
+/// Normalizes URIs and clamps positions on an incoming LSP 3.17 `$/progress` partial
+/// references payload, parsing per element so one malformed item never drops a whole batch.
+fn parse_partial_locations(mut val: Value, conv: &convert::Conv<'_>, server_name: &str) -> Vec<Location> {
+    virtual_doc::normalize_uris(&mut val);
+    convert::clamp_positions(&mut val);
+    let Value::Array(items) = val else {
+        if !val.is_null() {
+            tracing::warn!("{server_name}: ignoring non-array partial references payload");
+        }
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match serde_json::from_value::<lsp::Location>(item) {
+            Ok(loc) => {
+                if let Some(converted) = conv.location(&loc) {
+                    out.push(converted);
+                }
+            }
+            Err(e) => {
+                tracing::warn!("{server_name}: skipping invalid partial reference location: {e}");
+            }
+        }
+    }
+    out
+}
+
+/// Time between two updates of a streamed usage list. Every update carries the whole list, so the
+/// time grows with it: a search with tens of thousands of usages doesn't keep resending them.
+fn partial_interval(shown: usize) -> Duration {
+    const BASE: Duration = Duration::from_millis(60);
+    const LOCATIONS_PER_STEP: usize = 1000;
+    BASE * u32::try_from(shown / LOCATIONS_PER_STEP).unwrap_or(u32::MAX).clamp(1, 50)
+}
+
 fn goto_method(kind: GotoKind) -> (&'static str, &'static str, &'static str) {
     match kind {
         GotoKind::Definition => ("textDocument/definition", "definitionProvider", "go to definition"),
@@ -854,6 +898,7 @@ impl LspManager {
             watch_roots_hook: RwLock::new(None),
             jdtls_shared_hook: RwLock::new(None),
             locale_hook: RwLock::new(None),
+            requests_blocked_hook: RwLock::new(None),
             jdtls_workspace: Mutex::new(Default::default()),
             java_build_coordinator: RwLock::new(Arc::default()),
             reconfigure_lock: tokio::sync::Mutex::new(()),
@@ -1170,6 +1215,15 @@ impl LspManager {
     /// Callers invoke [`Self::reconfigure`] when the locale changes so running servers restart.
     pub fn set_locale_hook(&self, hook: Box<LocaleFn>) {
         *self.locale_hook.write() = Some(Arc::from(hook));
+    }
+
+    /// Read before each request to a package registry that the user did not ask for.
+    pub fn set_requests_blocked_hook(&self, hook: Box<RequestsBlockedFn>) {
+        *self.requests_blocked_hook.write() = Some(Arc::from(hook));
+    }
+
+    fn background_requests_blocked(&self) -> bool {
+        self.requests_blocked_hook.read().as_ref().is_some_and(|hook| hook())
     }
 
     fn current_locale(&self) -> String {
@@ -1667,6 +1721,13 @@ impl LspManager {
                     ide_core::event::ServerStatus::Crashed,
                     Some(message),
                 ) {
+                    let cfg = server.instance_config();
+                    if let Some(pin) = cfg.pinned {
+                        self.sink.emit(ide_core::IdeEvent::PluginServerLaunchFailed {
+                            plugin_id: pin.plugin,
+                            program: cfg.command,
+                        });
+                    }
                     self.fallbacks_take_over().await;
                 }
                 return;
@@ -1848,7 +1909,28 @@ impl LspManager {
         if self.shutting_down.load(Ordering::Acquire) {
             return;
         }
+        // Read the stderr of this instance before `on_closed` retires it: a new instance may
+        // start and clear the buffer before the notice below is emitted.
+        let python_out_of_memory = python_lsp::SERVERS.contains(&server.name.as_str())
+            && server.stderr_contains(python_lsp::HEAP_OUT_OF_MEMORY);
         let Some(delay) = server.on_closed(generation, &self.sink, code) else { return };
+        if server.name == jdtls::SERVER
+            && code == Some(jdtls::OUT_OF_MEMORY_EXIT)
+            && self.first_message(&server.name, jdtls::OUT_OF_MEMORY)
+        {
+            self.sink.emit(ide_core::IdeEvent::Notify {
+                level: ide_core::event::NotifyLevel::Error,
+                title: "Java language server ran out of memory".into(),
+                body: Some(jdtls::OUT_OF_MEMORY.into()),
+            });
+        }
+        if python_out_of_memory && self.first_message(&server.name, python_lsp::OUT_OF_MEMORY) {
+            self.sink.emit(ide_core::IdeEvent::Notify {
+                level: ide_core::event::NotifyLevel::Error,
+                title: "Python language server ran out of memory".into(),
+                body: Some(python_lsp::OUT_OF_MEMORY.into()),
+            });
+        }
         self.file_watch_roots_changed();
         if server.config.dynamic_documents {
             self.document_selectors_changed();
@@ -2396,6 +2478,42 @@ impl LspManager {
         servers.iter().zip(ready).filter_map(|(s, run)| Self::matching_target(s, run?, doc, &pred)).collect()
     }
 
+    /// [`Self::targets_for`] for popups at the caret, which the user asks for again with the next
+    /// key or pointer move: a server still starting [`READY_GRACE`] after the first match is left
+    /// out. Requests whose result stays or is applied (usages, rename, symbols) need every server.
+    async fn popup_targets_for(
+        &self,
+        servers: &[Arc<Server>],
+        doc: Option<(&LanguageId, &Path)>,
+        pred: impl Fn(&ServerCaps) -> bool,
+    ) -> Vec<Target> {
+        let mut waits: futures::stream::FuturesUnordered<_> = servers
+            .iter()
+            .enumerate()
+            .map(|(index, server)| async move { (index, server.wait_ready(START_WAIT).await) })
+            .collect();
+        let mut found: Vec<(usize, Target)> = Vec::new();
+        let mut deadline: Option<tokio::time::Instant> = None;
+        loop {
+            let next = match deadline {
+                Some(deadline) => match tokio::time::timeout_at(deadline, waits.next()).await {
+                    Ok(next) => next,
+                    Err(_) => break,
+                },
+                None => waits.next().await,
+            };
+            let Some((index, run)) = next else { break };
+            let Some(run) = run else { continue };
+            let Some(target) = Self::matching_target(&servers[index], run, doc, &pred) else { continue };
+            found.push((index, target));
+            if deadline.is_none() {
+                deadline = Some(tokio::time::Instant::now() + READY_GRACE);
+            }
+        }
+        found.sort_by_key(|(index, _)| *index);
+        found.into_iter().map(|(_, target)| target).collect()
+    }
+
     /// `server`'s instance `run` when its capabilities (those for `doc`, if it registered some) match `pred`.
     fn matching_target(
         server: &Arc<Server>,
@@ -2626,6 +2744,22 @@ impl LspManager {
         Ok((snap, targets))
     }
 
+    /// [`Self::doc_targets`] for a popup at the caret ([`Self::popup_targets_for`]).
+    async fn popup_targets(
+        &self,
+        doc: DocId,
+        feature: &str,
+        pred: impl Fn(&ServerCaps) -> bool,
+    ) -> IdeResult<(DocSnap, Vec<Target>)> {
+        let snap = self.snapshot(doc)?;
+        let about = Some((&snap.language, snap.path.as_path()));
+        let targets = self.popup_targets_for(&snap.servers, about, pred).await;
+        if targets.is_empty() {
+            return Err(unsupported(&snap.servers, feature));
+        }
+        Ok((snap, targets))
+    }
+
     async fn call<P: Serialize, R: DeserializeOwned>(
         &self,
         t: &Target,
@@ -2718,7 +2852,7 @@ impl LspManager {
                 return Ok(list);
             }
         }
-        let (snap, targets) = self.doc_targets(doc, "completion", |c| c.has("completionProvider")).await?;
+        let (snap, targets) = self.popup_targets(doc, "completion", |c| c.has("completionProvider")).await?;
         let requests = targets.iter().filter(|t| snap.asks(t, pos)).map(|t| {
             let context = match &trigger {
                 Some(ch) if t.caps().completion_triggers().contains(ch) => {
@@ -2853,7 +2987,7 @@ impl LspManager {
                 return Ok(Some(hover));
             }
         }
-        let (snap, targets) = self.doc_targets(doc, "hover", |c| c.has("hoverProvider")).await?;
+        let (snap, targets) = self.popup_targets(doc, "hover", |c| c.has("hoverProvider")).await?;
         let mut out = Outcome::new();
         for t in targets.iter().filter(|t| snap.asks(t, pos)) {
             let r: IdeResult<Option<lsp::Hover>> =
@@ -2883,7 +3017,7 @@ impl LspManager {
     }
 
     pub async fn signature_help(&self, doc: DocId, pos: Pos) -> IdeResult<Option<SignatureHelp>> {
-        let (snap, targets) = self.doc_targets(doc, "signature help", |c| c.has("signatureHelpProvider")).await?;
+        let (snap, targets) = self.popup_targets(doc, "signature help", |c| c.has("signatureHelpProvider")).await?;
         let mut out = Outcome::new();
         for t in targets.iter().filter(|t| snap.asks(t, pos)) {
             let mut params = snap.pos_params(t, pos);
@@ -3593,21 +3727,189 @@ impl LspManager {
                 // The Angular server searches the file's own project only: more open
                 // files don't widen it.
                 let angular = t.server.name == angular::SERVER;
-                let query = || async move {
-                    let mut params = snap.pos_params(t, pos);
-                    params["context"] = json!({ "includeDeclaration": include_declaration });
-                    let roslyn = t.server.name == roslyn::NAME;
-                    let timeout = if project_wide && roslyn { USAGES_TIMEOUT } else { LONG_TIMEOUT };
-                    let locs: Option<Vec<lsp::Location>> =
-                        self.call(t, "textDocument/references", params, Some(cancel), timeout).await?;
-                    let conv = self.conv(t.enc());
-                    Ok(locs.unwrap_or_default().iter().filter_map(|l| conv.location(l)).collect::<Vec<Location>>())
+                // Only project-wide single-server searches stream `partialResultToken` chunks;
+                // scoped Code Vision probes (`project_wide == false`) stay quiet single-shot calls.
+                let stream_partial =
+                    partial.filter(|_| project_wide && single && t.server.name != CSS_SERVER && !angular);
+                // Preserves pass-1 locations across `scope::widened`'s second pass so pass-2
+                // partial updates never shrink or replace already-shown usages in the UI.
+                let streamed_baseline: Mutex<Option<Vec<Location>>> = Mutex::new(None);
+                // What a query that failed (out of time, the server gone) had received by then.
+                let cut_short: Mutex<Option<Vec<Location>>> = Mutex::new(None);
+                let query = || {
+                    let (streamed_baseline, cut_short) = (&streamed_baseline, &cut_short);
+                    async move {
+                        let mut params = snap.pos_params(t, pos);
+                        params["context"] = json!({ "includeDeclaration": include_declaration });
+                        let roslyn = t.server.name == roslyn::NAME;
+                        let timeout = if project_wide && roslyn { USAGES_TIMEOUT } else { LONG_TIMEOUT };
+                        let conv = self.conv(t.enc());
+                        if let Some(on_partial) = stream_partial {
+                            let mut stream = t.server.begin_partial_results();
+                            params["partialResultToken"] = json!(stream.token());
+                            let baseline = streamed_baseline.lock().clone();
+                            let indexing_at_start = baseline.is_none() && t.server.indexing();
+                            let mut pass_deduper = convert::LocationDeduper::default();
+                            let mut pass_locs: Vec<Location> = Vec::new();
+                            let mut ui_deduper = convert::LocationDeduper::default();
+                            let mut ui_locs: Vec<Location> = Vec::new();
+                            if let Some(base) = baseline {
+                                for mut loc in base {
+                                    if ui_deduper.insert(&mut loc) {
+                                        ui_locs.push(loc);
+                                    }
+                                }
+                            }
+                            let mut has_workspace_loc = pass_locs.iter().any(|l| l.uri.is_none());
+                            let mut emitted_once = false;
+                            let mut dirty = false;
+                            let mut last_emit = tokio::time::Instant::now();
+                            let mut stream_closed = false;
+
+                            let ingest = |val: Value,
+                                              pass_deduper: &mut convert::LocationDeduper,
+                                              pass_locs: &mut Vec<Location>,
+                                              ui_deduper: &mut convert::LocationDeduper,
+                                              ui_locs: &mut Vec<Location>,
+                                              has_workspace_loc: &mut bool,
+                                              dirty: &mut bool| {
+                                let batch = parse_partial_locations(val, &conv, &t.server.name);
+                                if batch.is_empty() {
+                                    return;
+                                }
+                                let mut new_uris: Vec<Option<String>> = Vec::new();
+                                for mut loc in batch {
+                                    if loc.uri.is_none() {
+                                        *has_workspace_loc = true;
+                                    }
+                                    if pass_deduper.insert(&mut loc) {
+                                        let mut ui_loc = loc.clone();
+                                        pass_locs.push(loc);
+                                        if ui_deduper.insert(&mut ui_loc) {
+                                            new_uris.push(ui_loc.uri.clone());
+                                            ui_locs.push(ui_loc);
+                                            *dirty = true;
+                                        }
+                                    }
+                                }
+                                if !new_uris.is_empty() {
+                                    self.note_virtual(&t.server, new_uris.iter().map(Option::as_deref));
+                                }
+                            };
+
+                            let call = self.call::<_, Option<Vec<lsp::Location>>>(
+                                t,
+                                "textDocument/references",
+                                params,
+                                Some(cancel),
+                                USAGES_TIMEOUT,
+                            );
+                            futures::pin_mut!(call);
+                            let mut last_batch = tokio::time::Instant::now();
+                            let answer = loop {
+                                let can_emit = dirty && !cancel.is_cancelled() && !(indexing_at_start && !has_workspace_loc);
+                                let flush_at = last_emit + partial_interval(ui_locs.len());
+                                let wait_flush = can_emit && emitted_once;
+                                tokio::select! {
+                                    biased;
+                                    res = &mut call => break res,
+                                    maybe_val = stream.recv(), if !stream_closed => {
+                                        match maybe_val {
+                                            Some(val) => {
+                                                last_batch = tokio::time::Instant::now();
+                                                ingest(
+                                                    val,
+                                                    &mut pass_deduper,
+                                                    &mut pass_locs,
+                                                    &mut ui_deduper,
+                                                    &mut ui_locs,
+                                                    &mut has_workspace_loc,
+                                                    &mut dirty,
+                                                );
+                                                while let Some(more) = stream.try_recv() {
+                                                    ingest(
+                                                        more,
+                                                        &mut pass_deduper,
+                                                        &mut pass_locs,
+                                                        &mut ui_deduper,
+                                                        &mut ui_locs,
+                                                        &mut has_workspace_loc,
+                                                        &mut dirty,
+                                                    );
+                                                }
+                                                let ready_to_emit = dirty
+                                                    && !cancel.is_cancelled()
+                                                    && !(indexing_at_start && !has_workspace_loc)
+                                                    && (!emitted_once || last_emit.elapsed() >= partial_interval(ui_locs.len()));
+                                                if ready_to_emit {
+                                                    on_partial(References {
+                                                        locations: ui_locs.clone(),
+                                                                        ..Default::default()
+                                                    });
+                                                    emitted_once = true;
+                                                    dirty = false;
+                                                    last_emit = tokio::time::Instant::now();
+                                                }
+                                            }
+                                            None => stream_closed = true,
+                                        }
+                                    }
+                                    () = tokio::time::sleep_until(last_batch + timeout) => {
+                                        break Err(rpc_err(
+                                            &t.server.name,
+                                            "textDocument/references",
+                                            RpcError::Timeout,
+                                        ));
+                                    }
+                                    () = tokio::time::sleep_until(flush_at), if wait_flush => {
+                                        if dirty && !cancel.is_cancelled() && !(indexing_at_start && !has_workspace_loc) {
+                                            on_partial(References {
+                                                locations: ui_locs.clone(),
+                                                        ..Default::default()
+                                            });
+                                            dirty = false;
+                                            last_emit = tokio::time::Instant::now();
+                                        }
+                                    }
+                                }
+                            };
+                            while let Some(val) = stream.try_recv() {
+                                for mut loc in parse_partial_locations(val, &conv, &t.server.name) {
+                                    if pass_deduper.insert(&mut loc) {
+                                        pass_locs.push(loc);
+                                    }
+                                }
+                            }
+                            let final_locs = match answer {
+                                Ok(locations) => locations,
+                                Err(e) => {
+                                    if e.kind != ErrorKind::Cancelled {
+                                        *cut_short.lock() = Some(pass_locs);
+                                    }
+                                    return Err(e);
+                                }
+                            };
+                            if let Some(raw) = final_locs {
+                                for loc in raw.iter().filter_map(|l| conv.location(l)) {
+                                    let mut loc = loc;
+                                    if pass_deduper.insert(&mut loc) {
+                                        pass_locs.push(loc);
+                                    }
+                                }
+                            }
+                            return Ok(pass_locs);
+                        }
+                        let locs: Option<Vec<lsp::Location>> =
+                            self.call(t, "textDocument/references", params, Some(cancel), timeout).await?;
+                        Ok(locs.unwrap_or_default().iter().filter_map(|l| conv.location(l)).collect::<Vec<Location>>())
+                    }
                 };
                 let files =
                     |v: &Vec<Location>| v.iter().filter(|l| l.uri.is_none()).map(|l| l.path.to_path_buf()).collect();
                 // With one server, what it finds in its own scope is shown while the files beyond
                 // it are searched. The CSS server's answer still loses the rule's own selector.
                 let shown = |first: &Vec<Location>| {
+                    *streamed_baseline.lock() = Some(first.clone());
                     if let Some(partial) = partial
                         && single
                         && t.server.name != CSS_SERVER
@@ -3624,6 +3926,23 @@ impl LspManager {
                         let empty = first.is_empty();
                         scope::Widened::only(first, empty, &t.server)
                     })
+                };
+                // The usages received before the search broke off stay, marked as not all of them.
+                let result = match (result, cut_short.into_inner()) {
+                    (Ok(w), Some(received)) => Ok(scope::Widened {
+                        second: Some(w.second.into_iter().flatten().chain(received).collect()),
+                        incomplete: Some(ReferencesIncomplete::ServerFailed),
+                        ..w
+                    }),
+                    (Err(e), Some(received)) if e.kind != ErrorKind::Cancelled && !received.is_empty() => {
+                        tracing::debug!("{}: usages cut short: {}", t.server.name, e.message);
+                        Ok(scope::Widened {
+                            first: received,
+                            second: None,
+                            incomplete: Some(ReferencesIncomplete::ServerFailed),
+                        })
+                    }
+                    (result, _) => result,
                 };
                 (t, result)
             }
@@ -4804,6 +5123,117 @@ impl LspManager {
         Ok(out)
     }
 
+    /// Whether a running Java server serves one of `paths`.
+    pub fn has_java_server(&self, paths: &[PathBuf]) -> bool {
+        !self.java_targets(paths.iter()).is_empty()
+    }
+
+    fn java_targets<'a>(&self, paths: impl Iterator<Item = &'a PathBuf>) -> Vec<Target> {
+        let java = LanguageId::new("java");
+        let mut targets: Vec<Target> = Vec::new();
+        for s in paths.flat_map(|path| self.servers_for(&java, path)) {
+            if !targets.iter().any(|t| t.server.id == s.id)
+                && let Some(run) = s.running()
+            {
+                targets.push(Target::new(s, run));
+            }
+        }
+        targets
+    }
+
+    /// The edits a move would make for Java files and folders that are copied instead (`copies`: from → to, before
+    /// the copy). A copy doesn't wait for a server to start: only the running ones are asked.
+    ///
+    /// `texts` is what the copy of each Java file will have. Edits are positions in the text the server has, and a
+    /// server may read a file on disk differently, so each file is open there with that very text for the request.
+    /// Fails when an editor has it open with another one.
+    pub async fn java_copy_edits(
+        &self,
+        copies: &[(PathBuf, PathBuf)],
+        texts: &[(PathBuf, String)],
+    ) -> IdeResult<FileRenameEdits> {
+        let java = LanguageId::new("java");
+        let kinds: Vec<(PathBuf, PathBuf, bool)> =
+            copies.iter().map(|(from, to)| (from.clone(), to.clone(), from.is_dir())).collect();
+        let unsure = |path: &Path| {
+            IdeError::invalid(format!(
+                "{} has unsaved changes or is open in another way than as this Java file",
+                path.display()
+            ))
+        };
+        let mut out = FileRenameEdits::default();
+        for t in &self.java_targets(copies.iter().map(|(from, _)| from)) {
+            let Some(params) = Self::file_op_params(t, "willRename", &kinds) else { continue };
+            if !t.caps().open_close {
+                return Err(IdeError::invalid(format!("{} doesn't take the text of files", t.server.name)));
+            }
+            let mut opened = scope::TransientFiles::empty(self, t);
+            let mut versions = Vec::with_capacity(texts.len());
+            for (path, text) in texts {
+                let version = self.served_version(t, path, text).ok_or_else(|| unsure(path))?;
+                if version.is_none() && !opened.hold_alone(path, &java, text) {
+                    return Err(unsure(path));
+                }
+                versions.push(version);
+            }
+            let edit = self.copy_edit(t, params).await?;
+            for ((path, text), version) in texts.iter().zip(&versions) {
+                // An editor may have opened, changed or closed the file meanwhile.
+                let taken = version.is_none() && !t.server.suppresses_diagnostics(path);
+                if taken || self.served_version(t, path, text).as_ref() != Some(version) {
+                    return Err(IdeError::invalid(format!("{} was changed meanwhile", path.display())));
+                }
+            }
+            out.servers.push(t.server.name.clone());
+            out.edit.files.extend(edit.files);
+        }
+        Ok(out)
+    }
+
+    /// `workspace/willRenameFiles` with `params`, asked again while the server still takes in a file change and
+    /// withdraws its answer (`ContentModified`).
+    async fn copy_edit(&self, t: &Target, params: Value) -> IdeResult<WorkspaceEdit> {
+        let start = std::time::Instant::now();
+        let mut attempt = 0;
+        loop {
+            let left = DEFAULT_TIMEOUT.saturating_sub(start.elapsed());
+            let r: IdeResult<Option<lsp::WorkspaceEdit>> =
+                self.call(t, "workspace/willRenameFiles", params.clone(), None, left).await;
+            match r {
+                Err(e) if e.kind == ErrorKind::Cancelled => {
+                    attempt += 1;
+                    if attempt >= RENAME_ATTEMPTS || start.elapsed() + RENAME_RETRY_DELAY >= DEFAULT_TIMEOUT {
+                        return Err(IdeError::invalid(format!(
+                            "{} was still analysing a change and withdrew its answer",
+                            t.server.name
+                        )));
+                    }
+                    tokio::time::sleep(RENAME_RETRY_DELAY).await;
+                }
+                r => {
+                    return Ok(r?.map(|edit| convert::workspace_edit(&self.conv(t.enc()), edit)).unwrap_or_default());
+                }
+            }
+        }
+    }
+
+    /// The document and version at which an editor has `path` open on `t` with exactly `text`,
+    /// `Some(None)` when no editor has it open. `None`: open with another text, on another server
+    /// or through a link, or `t` was restarted.
+    fn served_version(&self, t: &Target, path: &Path, text: &str) -> Option<Option<(DocId, i32)>> {
+        t.server.running().filter(|run| run.generation == t.run.generation)?;
+        let docs = self.docs.lock();
+        let mut version = None;
+        for (id, d) in docs.iter().filter(|(_, d)| d.path == path || d.canonical == path) {
+            let served = d.servers.iter().any(|a| a.server.id == t.server.id && a.opened_gen == Some(t.run.generation));
+            if d.path != path || !served || d.text.as_str() != text {
+                return None;
+            }
+            version = Some((*id, d.version));
+        }
+        Some(version)
+    }
+
     /// Tells running servers that files or folders moved (`moves`: from → to, after the move).
     pub fn did_rename_files(&self, moves: &[(PathBuf, PathBuf)]) {
         if !moves.is_empty() {
@@ -5167,7 +5597,8 @@ impl LspManager {
             self.call(target, "textDocument/formatting", params, None, DEFAULT_TIMEOUT).await?;
         let text = Arc::new(DocText::new(text));
         let converter = Conv::new(target.enc(), |_| Some(text.clone()));
-        Ok(converter.text_edits(&path_to_snapshot, edits.unwrap_or_default()))
+        let edits = converter.text_edits(&path_to_snapshot, edits.unwrap_or_default());
+        Ok(jdtls::keep_first_column_comments(&target.server.effective_config(), text.as_str(), edits))
     }
 
     pub async fn format(&self, doc: DocId, range: Option<Range>, options: FormatOptions) -> IdeResult<Vec<TextEdit>> {
@@ -5185,7 +5616,8 @@ impl LspManager {
             params["range"] = json!(snap.range(t, r));
         }
         let edits: Option<Vec<lsp::TextEdit>> = self.call(t, method, params, None, DEFAULT_TIMEOUT).await?;
-        Ok(self.conv(t.enc()).text_edits(&snap.path, edits.unwrap_or_default()))
+        let edits = self.conv(t.enc()).text_edits(&snap.path, edits.unwrap_or_default());
+        Ok(jdtls::keep_first_column_comments(&t.server.effective_config(), snap.text.as_str(), edits))
     }
 
     /// What the server formats when `ch` is typed at `pos` (the character is already in the text); `None` when
@@ -5785,8 +6217,8 @@ impl LspManager {
         Ok(found)
     }
 
-    /// Whether the archive behind a cached library class changed since it was read.
-    /// Stats the archive: call from a blocking worker.
+    /// Whether the archive (or class file) behind a cached class changed since it was read.
+    /// Stats it: call from a blocking worker.
     pub fn library_class_changed(&self, uri: &str) -> bool {
         let Some(stamp) = self.virtual_stamps.lock().get(uri).copied() else { return false };
         virtual_doc::archive_modified(uri) != Some(stamp)
@@ -5835,6 +6267,8 @@ impl LspManager {
             self.virtual_docs.lock().remove(uri);
         }
         let scheme = virtual_doc::scheme(uri).to_owned();
+        // jdtls keeps the class it decompiled from this path before.
+        let recompiled = virtual_doc::class_file(uri).is_some() && self.virtual_stamps.lock().contains_key(uri);
         let jar_class = scheme == "jar" && library_source::parse(uri).is_some_and(|e| e.entry.ends_with(".class"));
         if scheme == "jar" {
             let found = {
@@ -5866,6 +6300,9 @@ impl LspManager {
                 .await
                 .map(|v| v.and_then(|v| v.get("text").and_then(Value::as_str).map(str::to_owned)))
             } else if class_file && languages.iter().any(|l| l.as_str() == "java") {
+                if recompiled && t.server.name == jdtls::SERVER {
+                    self.clear_decompiled(t).await;
+                }
                 self.call::<_, Option<String>>(t, "java/classFileContents", json!({ "uri": uri }), None, LONG_TIMEOUT)
                     .await
             } else if scheme == "csharp" && t.server.name == "csharp-ls" {
@@ -6169,6 +6606,21 @@ impl LspManager {
     /// The server's base configuration with the settings hook applied.
     fn configured(&self, server: &Server) -> LanguageServerConfig {
         let mut cfg = server.config.clone();
+        // A server instance can outlive a pin. Reconfigure from the owner's
+        // current grant, never from a same-named executable on PATH.
+        if let Some(previous) = &cfg.pinned {
+            let current =
+                server.languages().into_iter().flat_map(|language| self.language_servers(&language)).find(|c| {
+                    c.name == cfg.name
+                        && c.command == cfg.command
+                        && c.pinned.as_ref().is_some_and(|p| p.plugin == previous.plugin)
+                });
+            let Some(current) = current else {
+                cfg.launch_error = Some("The plugin's language server is no longer approved".into());
+                return cfg;
+            };
+            cfg.pinned = current.pinned;
+        }
         if !self.execution_allowed.load(Ordering::Acquire) {
             cfg.launch_error = Some("Project is in Restricted Mode".into());
             return cfg;
@@ -6266,6 +6718,7 @@ impl LspManager {
                 && let Some(run) = s.running()
                 && without_settings(&next) == without_settings(&current)
                 && !jdtls::source_paths_removed(&current, &next)
+                && !jdtls::maven_settings_changed(&current, &next)
             {
                 s.set_effective_config(run.generation, next);
                 self.send_java_libraries(&s, &run, Some(&current));
@@ -6476,9 +6929,19 @@ impl LspManager {
     }
 
     pub fn servers(&self) -> Vec<ServerInfo> {
+        self.server_infos(|_| true)
+    }
+
+    /// The servers something has needed so far, also those that are down again or failed to start.
+    pub fn used_servers(&self) -> Vec<ServerInfo> {
+        self.server_infos(|s| s.generation() > 0)
+    }
+
+    fn server_infos(&self, listed: impl Fn(&Server) -> bool) -> Vec<ServerInfo> {
         self.servers
             .lock()
             .iter()
+            .filter(|s| listed(s))
             .map(|s| ServerInfo {
                 id: s.id,
                 name: s.name.clone(),
@@ -6519,6 +6982,8 @@ impl LspManager {
         self.docs.lock().get(&doc).map(|d| d.servers.iter().map(|a| a.server.id).collect()).unwrap_or_default()
     }
 
+    /// Starts `server` again. One nothing has needed yet stays down: its first start uses the
+    /// current settings anyway.
     pub async fn restart(&self, server: ide_core::ServerId) -> IdeResult<()> {
         let s = {
             // Only the restart itself holds the lock: a start can take minutes (a Gradle or
@@ -6537,6 +7002,9 @@ impl LspManager {
                     s.name,
                     s.root.display()
                 )));
+            }
+            if s.generation() == 0 {
+                return Ok(());
             }
             self.stop_instance(&s, false).await;
             s.reset_for_restart();
@@ -6762,6 +7230,19 @@ mod timeout_tests {
         assert!(!is_timeout(&rpc_err("jdtls", "workspace/executeCommand", RpcError::Protocol("bad".into()))));
         assert!(!is_timeout(&rpc_err("jdtls", "workspace/executeCommand", RpcError::Cancelled)));
         assert!(!is_timeout(&IdeError::new(ErrorKind::Protocol, "jdtls: NoSuchMethodError")));
+    }
+}
+
+#[cfg(test)]
+mod partial_interval_tests {
+    use super::*;
+
+    #[test]
+    fn long_usage_lists_are_resent_less_often() {
+        assert_eq!(partial_interval(0), Duration::from_millis(60));
+        assert_eq!(partial_interval(1999), Duration::from_millis(60));
+        assert_eq!(partial_interval(10_000), Duration::from_millis(600));
+        assert_eq!(partial_interval(usize::MAX), Duration::from_secs(3));
     }
 }
 
@@ -7166,5 +7647,150 @@ mod stale_generation_state_tests {
             Some("// Text // Center"),
             "a closed generation must not overwrite the stored closing labels"
         );
+    }
+}
+
+#[cfg(test)]
+mod ready_targets_tests {
+    use super::*;
+    use ide_jsonrpc::{NoopHandler, Peer};
+
+    fn manager() -> Arc<LspManager> {
+        LspManager::new(
+            PathBuf::from("/p"),
+            Arc::new(LanguageRegistry::load(None).unwrap()),
+            Arc::new(|_: ide_core::IdeEvent| {}),
+        )
+    }
+
+    fn server(name: &str) -> Arc<Server> {
+        let cfg: LanguageServerConfig = toml::from_str(&format!("name = \"{name}\"\ncommand = \"{name}\"")).unwrap();
+        Arc::new(Server::new(cfg, PathBuf::from("/p"), LanguageId::new("python")))
+    }
+
+    fn running(generation: u64, caps: Value) -> Running {
+        Running {
+            generation,
+            peer: Peer::connect(tokio::io::empty(), tokio::io::sink(), Arc::new(NoopHandler)),
+            caps: Arc::new(RwLock::new(ServerCaps::parse(caps))),
+            watchers: Default::default(),
+            documents: Default::default(),
+            opened_projects: Default::default(),
+            workspace_projects: Default::default(),
+            roslyn_projects_loaded: Default::default(),
+            trace: Default::default(),
+        }
+    }
+
+    fn make_ready(server: &Arc<Server>, caps: Value) {
+        let generation = server.begin_start().unwrap();
+        assert!(server.mark_ready(generation, running(generation, caps)));
+        server.announce_ready(generation);
+    }
+
+    fn complete_start(server: &Arc<Server>, generation: u64, caps: Value) {
+        assert!(server.mark_ready(generation, running(generation, caps)));
+        server.announce_ready(generation);
+    }
+
+    fn hover_caps() -> Value {
+        json!({ "hoverProvider": true })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ready_matching_server_does_not_wait_for_starting_sibling() {
+        let manager = manager();
+        let ready = server("basedpyright");
+        make_ready(&ready, hover_caps());
+        let starting = server("ruff");
+        let _generation = starting.begin_start().unwrap();
+        let servers = [ready.clone(), starting];
+
+        let targets = tokio::time::timeout(
+            Duration::from_secs(1),
+            manager.popup_targets_for(&servers, None, |caps| caps.has("hoverProvider")),
+        )
+        .await
+        .expect("a ready hover server must answer without waiting for its starting sibling");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].server.id, ready.id);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn ready_non_matching_server_does_not_shortcut_a_starting_matching_server() {
+        let manager = manager();
+        let ready = server("ruff");
+        make_ready(&ready, json!({ "formattingProvider": true }));
+        let starting = server("basedpyright");
+        let generation = starting.begin_start().unwrap();
+        let finishing = starting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            complete_start(&finishing, generation, hover_caps());
+        });
+        let servers = [ready, starting.clone()];
+
+        let targets = tokio::time::timeout(
+            Duration::from_secs(2),
+            manager.popup_targets_for(&servers, None, |caps| caps.has("hoverProvider")),
+        )
+        .await
+        .expect("the request must keep waiting for the only matching server");
+        assert_eq!(targets.len(), 1);
+        assert_eq!(targets[0].server.id, starting.id);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_whose_result_stays_waits_for_every_server() {
+        let manager = manager();
+        let ready = server("basedpyright");
+        make_ready(&ready, json!({ "referencesProvider": true }));
+        let starting = server("ruff");
+        let generation = starting.begin_start().unwrap();
+        let finishing = starting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(READY_GRACE * 3).await;
+            complete_start(&finishing, generation, json!({ "referencesProvider": true }));
+        });
+        let servers = [ready.clone(), starting.clone()];
+
+        let targets = manager.ready_targets(&servers, |caps| caps.has("referencesProvider")).await;
+        assert_eq!(targets.iter().map(|t| t.server.id).collect::<Vec<_>>(), vec![ready.id, starting.id]);
+    }
+
+    #[tokio::test]
+    async fn matching_targets_keep_input_server_order() {
+        let manager = manager();
+        let first = server("first");
+        make_ready(&first, hover_caps());
+        let second = server("second");
+        make_ready(&second, hover_caps());
+        let servers = [first.clone(), second.clone()];
+
+        let targets = manager.popup_targets_for(&servers, None, |caps| caps.has("hoverProvider")).await;
+        assert_eq!(targets.iter().map(|t| t.server.id).collect::<Vec<_>>(), vec![first.id, second.id]);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn sibling_becoming_ready_within_grace_is_included() {
+        let manager = manager();
+        let ready = server("basedpyright");
+        make_ready(&ready, hover_caps());
+        let starting = server("ruff");
+        let generation = starting.begin_start().unwrap();
+        let finishing = starting.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            complete_start(&finishing, generation, hover_caps());
+        });
+        let servers = [ready.clone(), starting.clone()];
+
+        let targets = tokio::time::timeout(
+            Duration::from_secs(2),
+            manager.popup_targets_for(&servers, None, |caps| caps.has("hoverProvider")),
+        )
+        .await
+        .expect("the sibling becoming ready within the grace should merge into the result");
+        assert_eq!(targets.iter().map(|t| t.server.id).collect::<Vec<_>>(), vec![ready.id, starting.id]);
     }
 }

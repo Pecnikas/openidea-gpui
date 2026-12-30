@@ -4,15 +4,15 @@ use super::pytest_fixtures::{
     fixture_usages, rename_fixture,
 };
 use super::python_stubs::{
-    PythonStubLinks, counterpart_candidates, interpreter_site_packages, match_declarations, module_name, site_packages,
-    stub_path,
+    FileMeta, PythonStubLinks, counterpart_candidates, file_targets_cached, interpreter_site_packages, match_targets,
+    module_name, open_targets_cached, site_packages, stub_path,
 };
 use super::string_keys::{StringKeys, string_keys};
 use super::{blocking, library_files};
 use crate::Host;
 use crate::Project;
 use ide_command::command;
-use ide_core::{Diagnostic, DocId, IdeResult, IpcPath, LanguageId, Location, Pos, Range, RequestId};
+use ide_core::{Diagnostic, DocId, IdeResult, IpcPath, LanguageId, Location, Pos, Range, RequestId, SymbolKind};
 use ide_index::python_library::{PythonImportCandidate, PythonLibraries};
 use ide_index::{ExtensionCount, FileMatch, IndexStatus, SymbolFilter, SymbolMatch};
 use ide_language::{CSS_VARIABLE, FileReference, WebReference};
@@ -125,7 +125,21 @@ pub async fn find_files(host: &Host, window: &str, query: String, limit: u32) ->
     blocking(move || Ok(project.index.find_files(&query, limit as usize))).await
 }
 
-/// Entries of the library archives among `roots` (`<archive>!`, or a folder inside one such as the
+/// The file a pasted absolute or `~/` path names, in the project or not; `None` when there is none.
+#[command(trust = always)]
+pub async fn find_file_at(host: &Host, path: String) -> IdeResult<Option<IpcPath>> {
+    host.blocking(move || Ok(file_at(&path, dirs::home_dir().as_deref()).map(Into::into))).await
+}
+
+fn file_at(path: &str, home: Option<&Path>) -> Option<PathBuf> {
+    let path = match path.strip_prefix("~/") {
+        Some(rest) => home?.join(rest),
+        None => PathBuf::from(path),
+    };
+    (path.is_absolute() && path.is_file()).then_some(path)
+}
+
+/// Files of the libraries `roots` (a folder, `<archive>!`, or a folder inside an archive such as the
 /// JDK's `src.zip!/java.base`) matching a Files query, scored like project files: up to `limit` other
 /// files, then up to `limit` `.class` entries.
 #[command(trust = always)]
@@ -442,6 +456,49 @@ pub async fn nav_python_module(host: &Host, window: &str, path: IpcPath) -> IdeR
     blocking(move || Ok(importable_python_module(&project.root, &project.roots(), &PathBuf::from(path)))).await
 }
 
+/// A top-level name of another Python file of the project.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PythonProjectName {
+    pub name: String,
+    pub kind: SymbolKind,
+    /// The module to import it from.
+    pub module: String,
+}
+
+/// The project's top-level Python names that `query` matches, each once per module, without those of the file `path`.
+#[command(trust = always)]
+pub async fn nav_python_names(
+    host: &Host,
+    window: &str,
+    path: IpcPath,
+    query: String,
+) -> IdeResult<Vec<PythonProjectName>> {
+    const LIMIT: usize = 100;
+    let project = host.project(window)?;
+    blocking(move || {
+        let roots = project.roots();
+        let mut out: Vec<PythonProjectName> = Vec::new();
+        for m in project.index.find_symbols(&query, SymbolFilter::All, LIMIT) {
+            use SymbolKind::{Class, Constant, Enum, Function, Interface, Struct, Trait, TypeAlias, Variable};
+            let top = matches!(
+                m.kind,
+                Class | Interface | Trait | TypeAlias | Struct | Enum | Function | Variable | Constant
+            );
+            if !top || m.container.is_some() || m.path == path {
+                continue;
+            }
+            let Some(module) = importable_python_module(&project.root, &roots, Path::new(&m.path.0)) else { continue };
+            let found = PythonProjectName { name: m.name, kind: m.kind, module };
+            if !out.contains(&found) {
+                out.push(found);
+            }
+        }
+        Ok(out)
+    })
+    .await
+}
+
 const PYTHON_KEYWORDS: [&str; 35] = [
     "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
     "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
@@ -486,7 +543,7 @@ pub async fn nav_python_library_classes(
             return Ok(Vec::new());
         };
         let libraries = python_libraries_of(&config_dir, &project, &path);
-        let related = ide_index::python_library::classes_related_to(&libraries, &name, &syntax, &token);
+        let related = PYTHON_LIBRARIES.classes_related_to(&libraries, &name, &syntax, &token);
         if token.is_cancelled() {
             return Err(ide_core::IdeError::cancelled());
         }
@@ -744,7 +801,7 @@ pub async fn nav_python_stubs(host: &Host, window: &str, doc: DocId) -> IdeResul
         }
         let path = PathBuf::from(snap.path.clone());
         // Modules are found in the project's Python roots and its virtualenv's site-packages.
-        let mut search = super::python::paths(&project);
+        let mut search = super::python::recent_paths(&project);
         let settings = project.settings.effective();
         if let Some(venv) =
             ide_sdk::apply::python_interpreter(&project.root, &settings).and_then(|p| ide_sdk::venv_of(&p))
@@ -760,16 +817,29 @@ pub async fn nav_python_stubs(host: &Host, window: &str, doc: DocId) -> IdeResul
         };
         // A counterpart too large to parse still opens; it just gets no markers.
         let limit = project.documents.max_code_insight_bytes();
-        let other = match project.documents.text_of(&counterpart) {
-            Some(text) => Some(text).filter(|t| t.len() as u64 <= limit),
-            None => std::fs::metadata(&counterpart)
-                .is_ok_and(|m| m.len() <= limit)
-                .then(|| project.text_of(&counterpart))
-                .transpose()?,
+        let parse = |text: &str| syntax.outline(&snap.language, text);
+        let targets = match project.documents.by_path(&counterpart) {
+            Some(id) => open_targets_cached(
+                &snap.language,
+                id,
+                limit,
+                || project.documents.version(id).ok(),
+                || project.documents.text_snapshot(id).ok().map(|s| (s.version, s.text)),
+                parse,
+            ),
+            None => file_targets_cached(
+                &snap.language,
+                &counterpart,
+                limit,
+                || std::fs::metadata(&counterpart).ok().map(|m| FileMeta { len: m.len(), modified: m.modified().ok() }),
+                || project.text_of(&counterpart).ok(),
+                parse,
+            ),
         };
-        let links = other
-            .map(|other| {
-                match_declarations(&syntax.outline(&snap.language, &snap.text), &syntax.outline(&snap.language, &other))
+        let links = targets
+            .map(|targets| {
+                let doc_outline = project.syntax.outline(doc, &snap.language, snap.version, &snap.text);
+                match_targets(&doc_outline, &targets)
             })
             .unwrap_or_default();
         Ok(PythonStubLinks { counterpart: Some(IpcPath::from(counterpart)), links, candidates: watched })
@@ -789,7 +859,7 @@ pub async fn nav_pytest_fixtures(host: &Host, window: &str, doc: DocId, pos: Pos
         if snap.large || snap.language.as_str() != "python" {
             return Ok(Default::default());
         }
-        Ok(fixture_at(&project, &syntax, &snap.path, &snap.text, pos))
+        Ok(fixture_at(&project, &syntax, doc, snap.version, &snap.path, &snap.text, pos))
     })
     .await
 }
@@ -845,7 +915,7 @@ static PYTHON_LIBRARIES: std::sync::LazyLock<PythonLibraries> = std::sync::LazyL
 /// `doc` (its workspace member's, else the project's): PyCharm's "Import this name" for library
 /// symbols, which basedpyright offers for the project and the standard library only. The first
 /// request indexes the interpreter's `site-packages` in the background, and a change there
-/// re-indexes it; a request waits for the index until cancelled.
+/// re-indexes it; until the index is ready, a request reads the files containing `name`.
 #[command(trust = always)]
 pub async fn nav_python_library_imports(
     host: &Host,
@@ -875,7 +945,7 @@ pub async fn nav_python_library_imports(
             return Ok(Vec::new());
         };
         let roots = interpreter_site_packages(&python);
-        Ok(PYTHON_LIBRARIES.index(&roots, &syntax, &token).map(|index| index.candidates(&name)).unwrap_or_default())
+        Ok(PYTHON_LIBRARIES.candidates(&roots, &syntax, &name, &token).unwrap_or_default())
     })
     .await;
     host.end_request(request);
@@ -964,6 +1034,7 @@ ide_command::domain!(
     find_dirs,
     find_files,
     find_files_named,
+    find_file_at,
     find_library_files,
     find_symbols,
     find_symbols_named,
@@ -987,6 +1058,7 @@ ide_command::domain!(
     nav_python_library_classes,
     nav_python_library_imports,
     nav_python_module,
+    nav_python_names,
     nav_python_library_module,
     nav_python_stubs,
     nav_resolve_module,
@@ -1028,6 +1100,24 @@ mod real_project_path_tests {
         assert_eq!(real(&root.join("node_modules/ext/a.scss")), None, "resolves outside the project");
         assert_eq!(real(&root.join("node_modules/@scope/core/missing.scss")), None);
         assert_eq!(real(&outside.join("a.scss")), None, "outside the project");
+    }
+}
+
+#[cfg(test)]
+mod file_at_tests {
+    use super::file_at;
+
+    #[test]
+    fn a_pasted_path_names_an_existing_file_only() {
+        let home = tempfile::tempdir().unwrap();
+        let file = home.path().join("notes/plan.md");
+        std::fs::create_dir(home.path().join("notes")).unwrap();
+        std::fs::write(&file, "").unwrap();
+        assert_eq!(file_at(&file.to_string_lossy(), None), Some(file.clone()));
+        assert_eq!(file_at("~/notes/plan.md", Some(home.path())), Some(file));
+        for none in ["~/notes", "~/notes/gone.md", "notes/plan.md", ""] {
+            assert_eq!(file_at(none, Some(home.path())), None, "{none}");
+        }
     }
 }
 

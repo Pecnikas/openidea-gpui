@@ -78,6 +78,56 @@ fn a_native_watchpoint_is_gone_when_the_session_ends(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_breakpoint_dragged_in_the_gutter_moves_with_its_properties(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = rig.project().join("notes.txt");
+    std::fs::write(&file, "a\nb\n\nd\ne\n").unwrap();
+    open(&mut rig, &file);
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| {
+        bps.update(cx, |b, cx| {
+            for line in [0, 4] {
+                b.toggle(&file, line, cx);
+            }
+            b.update(&file, 0, |bp| bp.condition = Some("x > 1".into()), cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    // Presses on `from`, moves to `to`, and says which line shows where it would land.
+    let drag = |rig: &mut Rig, from: usize, to: usize| {
+        let (start, end) = (gutter_at(rig, from), gutter_at(rig, to));
+        rig.cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+        rig.cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
+        (end, bps.read_with(&rig.cx, |b, _| b.drop_in(&file)))
+    };
+    for (to, why) in [(2, "a blank line"), (4, "another breakpoint")] {
+        let (at, shown) = drag(&mut rig, 0, to);
+        assert_eq!(shown, None, "{why}");
+        rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+        assert_eq!(lines(&mut rig, &file), [0, 4], "{why}");
+    }
+    let (at, shown) = drag(&mut rig, 0, 1);
+    assert_eq!(shown, Some(1));
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(lines(&mut rig, &file), [0, 4], "Escape leaves it where it was");
+
+    let (at, _) = drag(&mut rig, 0, 1);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(lines(&mut rig, &file), [1, 4]);
+    let copy = if cfg!(target_os = "macos") { Modifiers::alt() } else { Modifiers::control() };
+    let (at, _) = drag(&mut rig, 1, 3);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, copy);
+    assert_eq!(lines(&mut rig, &file), [1, 3, 4]);
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!(b.drop_in(&file), None);
+        let conditions: Vec<_> = b.in_file(&file).iter().map(|b| b.condition.as_deref()).collect();
+        assert_eq!(conditions, [Some("x > 1"), Some("x > 1"), None]);
+    });
+}
+
+#[gpui_kit::test]
 fn the_gutter_toggles_breakpoints_and_they_follow_edits_and_restarts(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
@@ -92,7 +142,9 @@ fn the_gutter_toggles_breakpoints_and_they_follow_edits_and_restarts(cx: &mut Te
     rig.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
     assert_eq!(lines(&mut rig, &file), [4, 6]);
     let at = gutter_at(&mut rig, 6);
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     rig.cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
     assert_eq!(lines(&mut rig, &file), [4], "a second click removes it");
 
     // Text typed at the start of the file pushes the breakpoint down with its line.
@@ -510,11 +562,10 @@ fn run_to_cursor_stops_at_the_cursor_line(cx: &mut TestAppContext) {
     });
     let vars = dbg.read_with(&rig.cx, |d, _| d.variable_rows());
     assert_eq!(vars.iter().find(|v| v.1 == "total").map(|v| v.2.as_str()), Some("20"), "{vars:?}");
-    use gpui_kit::component::WindowExt as _;
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "alt-F8 opens the Evaluate dialog");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
     rig.cx.simulate_input("total");
     rig.cx.simulate_keystrokes("enter");
     let d = dbg.clone();
@@ -651,6 +702,10 @@ fn a_launch_the_adapter_rejects_returns_to_not_started_with_the_full_reason(cx: 
     (bad.kind, bad.command) = ("shell".into(), "./notexec".into());
     select(&mut rig, bad);
     let dbg = debugger(&mut rig);
+    // One the host knows nothing of, as a session is once its start has failed.
+    let file = rig.project().join("notexec");
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stand_at(file, 0, cx)));
+    let gone = dbg.read_with(&rig.cx, |d, _| d.sessions()[0].0);
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
     let d = dbg.clone();
     rig.until("the failure", |cx| d.read_with(cx, |d, _| d.message().is_some()));
@@ -658,6 +713,9 @@ fn a_launch_the_adapter_rejects_returns_to_not_started_with_the_full_reason(cx: 
     rig.until("no session left", |cx| d.read_with(cx, |d, _| d.sessions().is_empty() && !d.is_live()));
     let message = dbg.read_with(&rig.cx, |d, _| d.message().unwrap().to_owned());
     assert!(message.starts_with("Cannot debug: ") && message.len() > 20, "{message}");
+    let output = ide_core::event::DebugEvent::Output { category: "stderr".into(), output: "late\n".into() };
+    dbg.update(&mut rig.cx, |d, cx| d.deliver(gone, &output, cx));
+    assert!(dbg.read_with(&rig.cx, |d, _| !d.is_live()), "its last output does not bring the session back");
 }
 
 #[gpui_kit::test]
@@ -967,7 +1025,6 @@ fn up_and_down_in_the_console_field_walk_the_typed_expressions(cx: &mut TestAppC
 
 #[gpui_kit::test]
 fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt as _;
     let mut rig = rig(cx);
     rig.trust();
     let file = write_project(&rig);
@@ -977,11 +1034,11 @@ fn enter_in_the_evaluate_dialog_keeps_it_open_for_the_result(cx: &mut TestAppCon
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.cx.simulate_keystrokes("alt-f8");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "alt-F8 opens the Evaluate dialog");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "alt-F8 opens the Evaluate box");
     rig.cx.simulate_input("total");
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)), "Enter runs the expression, the dialog stays");
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some(), "Enter runs the expression, the box stays");
 }
 
 #[gpui_kit::test]
@@ -2625,8 +2682,20 @@ fn order_frame(command: &str, _: &serde_json::Value) -> serde_json::Value {
 }
 
 #[gpui_kit::test]
+fn the_frame_and_variables_of_a_stop_are_read_before_its_threads(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let dbg = debugger(&mut rig);
+    let asked = common::dap::scripted(&mut rig, order_frame);
+    rig.until("the threads", |cx| dbg.read_with(cx, |d, _| !d.threads().is_empty()));
+    assert!(dbg.read_with(&rig.cx, |d, _| row(d, "x").is_some()));
+    let of_stop = ["stackTrace", "scopes", "variables", "threads"];
+    let order: Vec<String> = asked.try_iter().map(|(c, _)| c).filter(|c| of_stop.contains(&c.as_str())).collect();
+    assert_eq!(order, of_stop);
+}
+
+#[gpui_kit::test]
 fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut TestAppContext) {
-    use gpui_kit::component::WindowExt as _;
     let mut rig = rig(cx);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
@@ -2664,12 +2733,12 @@ fn a_value_is_evaluated_and_watched_from_its_menu_and_watches_move(cx: &mut Test
     open(&mut rig, "order");
     while asked.try_recv().is_ok() {}
     click(&mut rig, "dbg-menu-7");
-    assert!(rig.cx.update(|window, cx| window.has_active_dialog(cx)));
+    assert!(rig.cx.debug_bounds("evaluate-box").is_some());
     rig.cx.simulate_keystrokes("enter");
     rig.until("the evaluation", |_| {
         asked.try_iter().any(|(command, args)| command == "evaluate" && args["expression"] == "this.order")
     });
-    rig.cx.update(|window, cx| window.close_dialog(cx));
+    rig.cx.simulate_keystrokes("escape");
     rig.cx.run_until_parked();
 
     // The selected watch moves with its shortcut, and stops at the end of the list.
@@ -2733,11 +2802,54 @@ fn resume_waits_until_the_adapter_has_the_removed_watchpoint(cx: &mut TestAppCon
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
 }
 
+/// java-debug sets a method breakpoint when its class loads; an adapter without them never does.
+#[gpui_kit::test]
+fn the_state_of_a_method_breakpoint_says_what_the_debugger_does_with_it(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    let (dbg, bps) = (debugger(&mut rig), breakpoints(&mut rig));
+    let state = |b: &Breakpoints| b.functions()[0].state.as_ref().map(|s| (s.ok, s.message.clone()));
+    let watched = |b: &Breakpoints| b.watchpoints()[0].state.as_ref().and_then(|s| s.message.clone());
+    common::dap::scripted(&mut rig, order_frame);
+    rig.until("the stop", |cx| dbg.read_with(cx, |d, _| row(d, "x").is_some()));
+    bps.update(&mut rig.cx, |b, cx| {
+        b.add_function("com.acme.Order#total", cx);
+        b.add_watchpoint("com.acme.Order#sum".into(), "sum".into(), "write", None, cx);
+    });
+    let session = dbg.read_with(&rig.cx, |d, _| d.active()).expect("a session");
+    let method =
+        |name: &str, verified| E::FunctionBreakpointChanged { index: 0, name: name.into(), verified, message: None };
+    // LLDB reports a breakpoint before it is bound: taken for the answer, the stop would not ask for one.
+    dbg.update(&mut rig.cx, |d, cx| d.deliver(session, &method("com.acme.Order#total", false), cx));
+    assert_eq!(bps.read_with(&rig.cx, |b, _| state(b)), None);
+    let why = |what: &str| Some(format!("{what} are not supported by this debugger"));
+    rig.until("the states", |cx| bps.read_with(cx, |b, _| watched(b).is_some()));
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!((state(b), watched(b)), (Some((false, why("Method breakpoints"))), why("Field watchpoints")));
+    });
+
+    let field =
+        E::DataBreakpointChanged { index: 0, data_id: "com.acme.Order#sum".into(), verified: true, message: None };
+    dbg.update(&mut rig.cx, |d, cx| {
+        for event in [method("com.acme.Order#total", true), method("com.acme.Order#edited", false), field] {
+            d.deliver(session, &event, cx);
+        }
+    });
+    bps.read_with(&rig.cx, |b, _| {
+        assert_eq!((state(b), watched(b)), (Some((true, None)), None), "not of the name before an edit");
+    });
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+}
+
 #[gpui_kit::test]
 fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext) {
     use ide_core::event::DebugEvent as E;
-    let files: &[(&str, &[u8])] =
-        &[("src/com/acme/OrderService.java", b"package com.acme;\n\nclass OrderService {}\n")];
+    let files: &[(&str, &[u8])] = &[(
+        "src/com/acme/OrderService.java",
+        b"package com.acme;\n\nclass OrderService {\n  void save() {\n    log.info(\"saved\");\n  }\n}\n",
+    )];
     let mut rig = common::rig_with(cx, files);
     rig.trust();
     let dbg = debugger(&mut rig);
@@ -2759,10 +2871,13 @@ fn a_logged_class_in_the_debug_console_opens_its_source(cx: &mut TestAppContext)
     let link = at(&mut rig, link).center();
     rig.cx.simulate_click(link, Modifiers::default());
     let ws = rig.ws.clone();
-    rig.until("the class", |cx| {
+    rig.until("the statement that logged it", |cx| {
         ws.read_with(cx, |w, cx| {
             let active = w.editors().read(cx).active();
-            active.is_some_and(|v| v.read(cx).path.ends_with("src/com/acme/OrderService.java"))
+            active.is_some_and(|v| {
+                let v = v.read(cx);
+                v.path.ends_with("src/com/acme/OrderService.java") && v.state.read(cx).cursor_position().line == 4
+            })
         })
     });
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
@@ -3094,4 +3209,80 @@ fn inline_watches_show_at_their_lines_follow_edits_and_are_edited_in_variables(c
     dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
     rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
     assert!(hints(&rig.cx).iter().all(|(_, t)| !t.contains("total: <")));
+}
+
+static EVALUATE_SOURCE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// At line 4 of the project's file, where every expression is an object with one field.
+fn evaluate_frame(command: &str, args: &serde_json::Value) -> serde_json::Value {
+    use serde_json::json;
+    match command {
+        "evaluate" => json!({"result": "Order@1", "variablesReference": 90}),
+        "variables" if args["variablesReference"] == 90 => {
+            json!({"variables": [{"name": "id", "value": "7", "variablesReference": 0}]})
+        }
+        "stackTrace" => {
+            let source = json!({"name": "main.rs", "path": EVALUATE_SOURCE.get().unwrap()});
+            json!({"stackFrames": [{"id": 12, "name": "main", "line": 4, "column": 1, "source": source}], "totalFrames": 1})
+        }
+        _ => order_frame(command, args),
+    }
+}
+
+#[gpui_kit::test]
+fn the_ide_stays_usable_beside_the_evaluate_box(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = write_project(&rig);
+    EVALUATE_SOURCE.set(file.clone()).unwrap();
+    open(&mut rig, &file);
+    let dbg = debugger(&mut rig);
+    let _asked = common::dap::scripted(&mut rig, evaluate_frame);
+    rig.until("the frame", |cx| dbg.read_with(cx, |d, _| d.location().is_some()));
+    rig.cx.simulate_keystrokes("alt-f8");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("total + 1");
+    let field = dbg.read_with(&rig.cx, |d, cx| d.evaluate_box().unwrap().read(cx).field().clone());
+    let coloured = |rig: &Rig| {
+        let input = field.read_with(&rig.cx, |f, _| f.input().clone());
+        input.read_with(&rig.cx, |s, _| s.decorations().iter().any(|d| d.range == (8..9)))
+    };
+    assert!(coloured(&rig), "the number has its colour of Rust");
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the result", |cx| dbg.read_with(cx, |d, _| d.eval_rows().len() == 1));
+
+    // The editor behind it takes the focus and what is typed.
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.run_until_parked();
+    let row = state.read_with(&rig.cx, |s, _| s.row_bounds(0).unwrap());
+    rig.cx.simulate_click(point(row.left() + px(200.), row.center().y), Modifiers::none());
+    rig.cx.simulate_input("// typed ");
+    assert!(state.read_with(&rig.cx, |s, _| s.text().to_string().contains("// typed ")));
+    let shown = at(&mut rig, "evaluate-box");
+
+    // Its title drags it.
+    let title = at(&mut rig, "evaluate-title").center();
+    rig.cx.simulate_mouse_down(title, MouseButton::Left, Modifiers::none());
+    for by in [px(20.), px(60.)] {
+        rig.cx.simulate_mouse_move(title + point(by, by), MouseButton::Left, Modifiers::none());
+        rig.cx.run_until_parked();
+    }
+    rig.cx.simulate_mouse_up(title + point(px(60.), px(60.)), MouseButton::Left, Modifiers::none());
+    assert_eq!(at(&mut rig, "evaluate-box").origin, shown.origin + point(px(60.), px(60.)));
+
+    // The program went on: the result stays, and its fields of the last stop are not read any more.
+    let id = dbg.read_with(&rig.cx, |d, _| d.active()).unwrap();
+    let going = E::Continued { thread_id: 1, all_threads_continued: true };
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(id, &going, cx)));
+    rig.cx.run_until_parked();
+    let rows = dbg.read_with(&rig.cx, |d, _| d.eval_rows());
+    assert_eq!((rows.len(), rows[0].4), (1, false), "{rows:?}");
+
+    dbg.update(&mut rig.cx, |d, cx| d.stop(cx));
+    rig.until("the end", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("evaluate-box").is_none(), "it closes with the last session");
 }

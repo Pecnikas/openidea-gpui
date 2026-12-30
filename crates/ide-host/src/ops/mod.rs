@@ -16,6 +16,7 @@ pub mod debug;
 pub mod dependencies;
 pub mod deploy;
 pub mod devcontainer;
+pub mod django;
 pub mod doc;
 pub mod docker;
 pub mod env;
@@ -31,6 +32,7 @@ pub mod http;
 pub mod ios;
 pub mod java;
 pub mod jvm_icons;
+pub(crate) mod library_classes;
 pub(crate) mod library_files;
 pub mod lsp;
 pub mod maven_placeholder;
@@ -111,6 +113,7 @@ ide_command::domains!(
     debug: crate::ops::debug,
     dependencies: crate::ops::dependencies,
     deploy: crate::ops::deploy,
+    django: crate::ops::django,
     doc: crate::ops::doc,
     doc_commands: crate::ops::doc::commands,
     docker: crate::ops::docker,

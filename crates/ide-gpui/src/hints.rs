@@ -625,6 +625,8 @@ pub struct Fixes {
     updates: Rc<RefCell<Vec<crate::manifest::Outdated>>>,
     /// The Rust derives of the last list.
     derives: Rc<RefCell<Vec<crate::derive::Derive>>>,
+    /// The Rust struct the last Generate list was for.
+    rust: Rc<RefCell<Option<crate::rustgenerate::Plan>>>,
 }
 
 impl Fixes {
@@ -707,13 +709,26 @@ impl CodeActionProvider for Fixes {
             Some(crate::phpgenerate::entries(&syntax.php_class(&text.to_string(), range.start)?))
         });
         let php = php.unwrap_or_default();
+        let source = text.to_string();
+        let rust = (only == Some(Only::Generate) && self.provider.rust.get())
+            .then(|| self.provider.backend().host.syntax().rust_struct(&source, range.clone()))
+            .flatten();
+        let range = rust.as_ref().map_or(range, |r| r.range.clone());
         let range = ide_core::Range::new(pos_at(&text, range.start), pos_at(&text, range.end));
         let kinds = only.map(Only::kinds).unwrap_or_default();
         // Java's Generate entries open the member chooser instead of jdtls' generate-everything actions.
         let native = only == Some(Only::Generate)
             && self.provider.view().upgrade().is_some_and(|v| v.read(cx).language == "java");
+        let plan_cache = self.rust.clone();
+        plan_cache.take();
+        let planned = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let plan_slot = planned.clone();
         let ask = self.provider.ask(&self.slot, text.len(), cx, move |host, w, _, doc| async move {
-            let found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
+            let mut found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
+            if let (Some(item), Ok(actions)) = (rust, found.as_mut()) {
+                let plan = crate::rustgenerate::plan(&host, &w, doc, source, item, actions).await?;
+                *plan_slot.lock().unwrap() = Some(plan);
+            }
             let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
                 Ok(snap) => crate::golint::suppress_actions(&snap.path, &snap.text, range, Some(snap.version as i32)),
                 Err(_) => Vec::new(),
@@ -781,6 +796,9 @@ impl CodeActionProvider for Fixes {
                 ..Default::default()
             });
             let first = if native { crate::memberchooser::generate_entries() } else { Vec::new() };
+            let plan = planned.lock().unwrap().take();
+            let first = first.into_iter().chain(plan.iter().flat_map(crate::rustgenerate::entries)).collect::<Vec<_>>();
+            *plan_cache.borrow_mut() = plan;
             Ok(first.into_iter().chain(cpp).chain(php).chain(local).chain(listed).chain(derived).collect())
         })
     }
@@ -813,6 +831,14 @@ impl CodeActionProvider for Fixes {
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
                 view.update(cx, |v, cx| crate::phpgenerate::run(v, what, window, cx)).ok();
+            });
+            return Task::ready(Ok(()));
+        }
+        if crate::rustgenerate::is_entry(&action) {
+            let (view, plan) = (self.provider.view(), self.rust.borrow().clone());
+            window.defer(cx, move |window, cx| {
+                let Some(plan) = plan else { return };
+                view.update(cx, |v, cx| crate::rustgenerate::run(v, plan, &action.title, window, cx)).ok();
             });
             return Task::ready(Ok(()));
         }
@@ -997,6 +1023,19 @@ fn shorten(label: &str) -> String {
     label.chars().take(INLAY_MAX - 1).chain(std::iter::once('\u{2026}')).collect()
 }
 
+/// A plugin has other inlay hints now.
+pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, cx: &mut Context<DocView>) {
+    use ide_host::plugins::PluginEvent;
+    let crate::backend::BackendEvent::Plugin(event) = event else { return };
+    let PluginEvent::InlayHintsChanged { root, path, languages, .. } = &**event else { return };
+    if !crate::plugins::markers::covers(view, root, path.as_deref(), languages) {
+        return;
+    }
+    let Some(provider) = view.provider.clone() else { return };
+    let state = view.state.clone();
+    view.hints_mut().lookup_inlay(&provider, &state, INLAY_DELAY, INLAY_RETRIES, cx);
+}
+
 impl Default for Hints {
     fn default() -> Self {
         Self::new()
@@ -1115,6 +1154,7 @@ impl Hints {
             cache: Rc::default(),
             updates: Rc::default(),
             derives: Rc::default(),
+            rust: Default::default(),
         }));
         lsp.hover_delay = HOVER_DELAY;
         lsp.completion_menu.max_width = px(720.);
@@ -1477,7 +1517,25 @@ pub async fn references(
     pos: Pos,
     include_declaration: bool,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
-    let sink = ide_host::ops::Channel::new(|_| {});
+    references_so_far(host, window, id, doc, pos, include_declaration, |_| {}).await
+}
+
+/// Whether the search for usages broke off, so there may be more than those `found`.
+pub fn cut_short(found: &ide_lsp::types::References) -> bool {
+    found.incomplete == Some(ide_lsp::types::ReferencesIncomplete::ServerFailed)
+}
+
+/// [`references`], with those found so far given to `partial` while the search goes on.
+pub async fn references_so_far(
+    host: &ide_host::Host,
+    window: &str,
+    id: ide_core::RequestId,
+    doc: ide_core::DocId,
+    pos: Pos,
+    include_declaration: bool,
+    partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
+) -> ide_core::IdeResult<ide_lsp::types::References> {
+    let sink = ide_host::ops::Channel::new(partial);
     ide_host::ops::lsp::lsp_references(host, window, id, doc, pos, include_declaration, true, false, sink).await
 }
 
@@ -1499,6 +1557,29 @@ pub async fn super_methods(
     )
     .await?;
     Ok(supers.iter().filter(|s| s.uri.is_none()).filter_map(|s| method_in(host, s, name)).collect())
+}
+
+/// What `{@inheritDoc}` on `member` stands for: the method in the supertypes, or the supertypes themselves.
+pub async fn inherited_doc(
+    host: &ide_host::Host,
+    window: &str,
+    doc: ide_core::DocId,
+    owner: Pos,
+    method: Option<String>,
+) -> ide_core::IdeResult<Vec<ide_core::Location>> {
+    let place = |path: std::path::PathBuf, at| ide_core::Location {
+        path: path.into(),
+        range: ide_core::Range::new(at, at),
+        uri: None,
+    };
+    if let Some(method) = method {
+        let found = super_methods(host, window, doc, owner, &method).await?;
+        return Ok(found.into_iter().map(|(_, path, at)| place(path, at)).collect());
+    }
+    let (id, up) = (ide_core::RequestId::next(), ide_lsp::types::HierarchyDirection::Incoming);
+    let supers = ide_host::ops::lsp::lsp_type_hierarchy(host, window, id, doc, owner, up).await?;
+    let own = supers.into_iter().filter(|s| s.uri.is_none());
+    Ok(own.map(|s| place(s.path.to_path_buf(), s.selection_range.start)).collect())
 }
 
 pub const GOTO_IMPLEMENTATION: GotoKind = GotoKind::Implementation;

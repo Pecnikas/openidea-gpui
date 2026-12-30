@@ -56,8 +56,12 @@ fn pick(rig: &mut common::Rig, view: &Entity<DocView>, want: &str) {
 }
 
 fn open(cx: &mut TestAppContext) -> (common::Rig, Entity<DocView>) {
+    open_text(cx, MAIN)
+}
+
+fn open_text(cx: &mut TestAppContext, main: &str) -> (common::Rig, Entity<DocView>) {
     let manifest: &[u8] = b"[package]\nname = \"gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
-    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", MAIN.as_bytes())]);
+    let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", main.as_bytes())]);
     rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let file = rig.project().join("src/main.rs");
@@ -116,6 +120,8 @@ fn generate_implements_missing_members_and_adds_derives_and_accessors(cx: &mut T
         assert!(t.iter().any(|t| t == "Generate a setter method"), "{t:?}");
         let before = text(&rig.cx);
         pick(&mut rig, &view, "Generate a getter method");
+        rig.until("the field chooser", |cx| view.read_with(cx, |v, _| v.offered_fields().is_some()));
+        rig.cx.simulate_keystrokes("enter");
         rig.until_clocked("the getter", |cx| text(cx).contains("fn side(&self) -> "));
         let now = text(&rig.cx);
         if now.contains("fn side(&self) -> f64 {") {
@@ -189,4 +195,34 @@ fn optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts(c
         t.contains("use std::collections::{BTreeMap, HashSet};\n") || t.contains("use std::collections::HashSet;\n")
     });
     assert!(text(&rig.cx).contains("    HashSet\n"), "{}", text(&rig.cx));
+}
+
+const BOOK: &str = concat!(
+    "struct Book {\n    title: String,\n    pages: u32,\n    tags: Vec<String>,\n}\n\n",
+    "impl Book {\n    fn pages(&self) -> u32 {\n        self.pages\n    }\n}\n\n",
+    "impl Book {\n}\n\nfn main() {}\n",
+);
+
+/// rust-analyzer offers no getters for a struct that has one, and writes into the first impl.
+#[gpui_kit::test]
+fn the_chosen_accessors_go_into_the_impl_generate_was_invoked_in(cx: &mut TestAppContext) {
+    let (mut rig, view) = open_text(cx, BOOK);
+    let text = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
+    list_at(&mut rig, &view, 12, 0, "generate", "Generate a getter method");
+    pick(&mut rig, &view, "Generate a getter method");
+    rig.until("the getters' fields", |cx| view.read_with(cx, |v, _| v.offered_fields().is_some()));
+    // `pages` has its getter: the rows are `title` and `tags`.
+    rig.cx.simulate_keystrokes("space enter");
+    rig.until_clocked("the getter", |cx| text(cx) != BOOK);
+    let after = text(&rig.cx);
+    let second = after.rsplit("impl Book {").next().unwrap();
+    assert!(second.starts_with("\n    fn tags(&self) -> &") && !after.contains("fn title"), "{after}");
+    assert!(after.contains("impl Book {\n    fn pages(&self) -> u32 {\n        self.pages\n    }\n}\n"), "{after}");
+
+    list_at(&mut rig, &view, 12, 0, "generate", "Generate `new`");
+    pick(&mut rig, &view, "Generate `new`");
+    rig.until_clocked("the constructor", |cx| text(cx).contains("fn new("));
+    let after = text(&rig.cx);
+    let second = after.rsplit("impl Book {").next().unwrap();
+    assert!(second.contains("fn tags") && second.contains("\n\n    fn new(title: String, pages: u32, tags"), "{after}");
 }

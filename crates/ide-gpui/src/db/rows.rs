@@ -67,6 +67,22 @@ impl Grid {
         self.heat = None;
     }
 
+    /// Adds the next rows of the table below those shown; the added ones stay last.
+    pub(super) fn extend(&mut self, more: &QueryResult, cx: &mut Context<Self>) {
+        let (at, by) = (self.first_added(), more.rows.len());
+        let below = |row: usize| if row >= at { row + by } else { row };
+        self.rows.splice(at..at, more.rows.iter().cloned());
+        self.truncated.extend(more.truncated.iter().map(|t| (at + t.row as usize, t.column as usize)));
+        self.unset = self.unset.drain().map(|(r, c)| (below(r), c)).collect();
+        self.selected = self.selected.map(|(r, c)| (below(r), c));
+        self.anchor = self.anchor.map(below);
+        if let Some((row, ..)) = &mut self.editing {
+            *row = below(*row);
+        }
+        self.heat = None;
+        cx.notify();
+    }
+
     /// Takes the added rows among `rows` away.
     pub(super) fn drop_added(&mut self, rows: RangeInclusive<usize>, cx: &mut Context<Self>) {
         let first = self.first_added();
@@ -102,8 +118,10 @@ impl Grid {
     /// Puts `rows`, the values of the selected ones, on the clipboard.
     pub(super) fn copy_rows(&self, what: CopyAs, rows: &[Vec<Option<String>>], cx: &mut Context<Self>) {
         let text = match (what, rows, self.selected) {
-            (CopyAs::Text, [row], Some((_, c))) => row.get(c).cloned().flatten().unwrap_or_default(),
-            (CopyAs::Text, ..) => tsv(rows),
+            (CopyAs::Text, [row], Some((_, c))) => {
+                row.get(c).and_then(|v| v.as_deref()).map(|v| self.shown(c, v)).unwrap_or_default().to_owned()
+            }
+            (CopyAs::Text, ..) => tsv(&booleans::shown_rows(self.driver, &self.types, rows)),
             (CopyAs::Inserts, ..) => {
                 let Some(target) = &self.target else { return };
                 let binary: Vec<String> = self
@@ -144,7 +162,7 @@ impl Grid {
         };
         for (c, column) in self.columns.iter().enumerate() {
             if let Some(value) = values.get(column) {
-                self.rows[row][c] = value.clone();
+                self.rows[row][c] = value.clone().map(|v| self.written(c, v));
                 self.unset.remove(&(row, c));
             }
         }
@@ -323,7 +341,7 @@ impl TableView {
     /// Writes `edits` and reads the rows again; the added rows go once `submitted` ones are in the table.
     pub(super) fn write(&mut self, edits: Vec<DbRowEdit>, submitted: bool, cx: &mut Context<Self>) {
         let (id, schema, table) = (self.source.id.clone(), self.schema.clone(), self.table.clone());
-        self.loading = true;
+        self.set_loading(true, cx);
         self.error = None;
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
@@ -332,7 +350,7 @@ impl TableView {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                this.loading = false;
+                this.set_loading(false, cx);
                 match result {
                     Ok(_) => {
                         if submitted {
@@ -340,7 +358,10 @@ impl TableView {
                         }
                         this.reload(cx)
                     }
-                    Err(e) => this.error = Some(e.message),
+                    Err(e) => {
+                        this.error = Some(e.message);
+                        this.schedule_refresh(cx);
+                    }
                 }
                 cx.notify();
             })

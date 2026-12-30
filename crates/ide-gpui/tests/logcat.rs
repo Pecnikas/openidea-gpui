@@ -93,7 +93,7 @@ fn gone(pid: u32) {
 fn open(rig: &mut Rig) -> Entity<LogcatPanel> {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ToolId::Logcat, window, cx)));
     rig.cx.run_until_parked();
-    rig.ws.read_with(&rig.cx, |w, _| w.logcat())
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.logcat(window, cx)))
 }
 
 fn line(n: usize) -> LogcatLine {
@@ -182,6 +182,30 @@ fn age_counts_from_when_the_filter_was_applied_and_enter_counts_anew(cx: &mut Te
     rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(shown(&rig), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn logcat_is_made_when_it_is_first_shown_and_kept_after_that(cx: &mut TestAppContext) {
+    let _guard = lock();
+    // An adb the previous test started may log its call only now.
+    for pid in ide_core::process::descendants(std::process::id()) {
+        gone(pid);
+    }
+    let _ = std::fs::remove_file(fake().join("calls"));
+    let mut rig = rig(cx);
+    rig.cx.run_until_parked();
+    let state = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| (w.has_panel(ToolId::Logcat), w.android_serial(cx)));
+    assert_eq!(state(&rig), (false, None));
+    let calls = std::fs::read_to_string(fake().join("calls")).unwrap_or_default();
+    assert!(!calls.contains(" logcat "), "{calls}");
+
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the device", move |cx| p.read_with(cx, |p, _| p.serial() == Some("0a1b2c3d")));
+    assert_eq!(state(&rig), (true, Some("0a1b2c3d".to_owned())));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_tool(ToolId::Logcat, cx)));
+    rig.cx.run_until_parked();
+    assert_eq!(open(&mut rig).entity_id(), panel.entity_id(), "hiding keeps the lines and the device");
 }
 
 #[gpui_kit::test]
@@ -717,4 +741,45 @@ fn a_stack_frame_in_a_message_opens_its_source(cx: &mut TestAppContext) {
             })
         })
     });
+}
+
+#[gpui_kit::test]
+fn the_filter_completes_its_keys_and_the_values_of_the_log(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel = open(&mut rig);
+    let p = panel.clone();
+    rig.until("the phone's lines", move |cx| p.read_with(cx, |p, _| p.lines().len() == 2));
+    let tag = panel.read_with(&rig.cx, |p, _| p.lines()[1].tag.clone());
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.focus_filter(window, cx)));
+    rig.cx.run_until_parked();
+    let text = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.filter_text(cx));
+
+    rig.cx.simulate_input("ta");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("logcat-suggestion-0").is_some(), "the key is suggested");
+    rig.cx.simulate_keystrokes("tab");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), "tag:");
+    let first = panel.read_with(&rig.cx, |p, _| p.suggestions()[0].clone());
+    assert_eq!(first.label, tag, "the tag of the last line first");
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), format!("tag:{} ", first.insert));
+    assert!(rig.cx.debug_bounds("logcat-completion").is_none());
+
+    // Arrows pick a row, Escape closes the list and keeps the text.
+    rig.cx.simulate_input("p");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.run_until_parked();
+    assert!(text(&rig).ends_with(" pid:"), "{}", text(&rig));
+    rig.cx.simulate_keystrokes("ctrl-space escape");
+    rig.cx.simulate_input("7 l");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("logcat-completion").is_none());
+    assert!(text(&rig).ends_with(" pid:7 l"), "{}", text(&rig));
 }

@@ -409,6 +409,8 @@ pub struct Breakpoints {
     /// The same for the function breakpoints and watchpoints.
     others_sending: bool,
     others_again: bool,
+    /// Where a dragged breakpoint would land.
+    drop: Option<(PathBuf, u32)>,
 }
 
 /// Called once the host has the breakpoints.
@@ -442,6 +444,7 @@ impl Breakpoints {
             exceptions_again: false,
             others_sending: false,
             others_again: false,
+            drop: None,
         }
     }
 
@@ -640,6 +643,32 @@ impl Breakpoints {
         }
     }
 
+    /// Moves the breakpoint of line `from`, or a `copy` of it, to a line of the file that has none.
+    pub fn move_to(&mut self, path: &Path, from: u32, to: u32, copy: bool, cx: &mut Context<Self>) {
+        let Some(list) = self.files.get_mut(path).filter(|l| l.iter().all(|b| b.line != to)) else { return };
+        let Some(i) = list.iter().position(|b| b.line == from) else { return };
+        let bp = Bp { line: to, state: None, ..list[i].clone() };
+        if !copy {
+            list.remove(i);
+        }
+        list.push(bp);
+        list.sort_by_key(|b| b.line);
+        self.changed(path, cx);
+    }
+
+    /// Shows, in the gutter of `path`, the line a dragged breakpoint would land on.
+    pub fn show_drop(&mut self, path: &Path, line: Option<u32>, cx: &mut Context<Self>) {
+        let drop = line.map(|line| (path.to_path_buf(), line));
+        if self.drop != drop {
+            self.drop = drop;
+            cx.notify();
+        }
+    }
+
+    pub fn drop_in(&self, path: &Path) -> Option<u32> {
+        self.drop.as_ref().filter(|(file, _)| file == path).map(|(_, line)| *line)
+    }
+
     /// Sets the breakpoint at `bp.line` of `path` (an MCP client's edit), replacing one already there.
     pub fn put(&mut self, path: &Path, mut bp: Bp, cx: &mut Context<Self>) {
         let list = self.files.entry(path.to_path_buf()).or_default();
@@ -729,6 +758,11 @@ impl Breakpoints {
     }
 
     /// Whether [`Self::text_is`] has anything to do for `path`.
+    /// The files of breakpoints whose lines are gone.
+    pub fn lost_paths(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        self.lost.iter().map(|b| b.path.clone())
+    }
+
     pub fn has_lost(&self, path: &Path, len: usize) -> bool {
         self.lost.iter().any(|l| l.path == path && l.len == len)
     }
@@ -971,6 +1005,7 @@ impl Breakpoints {
                 .iter()
                 .map(|f| ide_dap::FunctionBreakpoint {
                     name: f.name.clone(),
+                    path: None,
                     condition: None,
                     hit_condition: None,
                     enabled: f.enabled,
@@ -981,6 +1016,7 @@ impl Breakpoints {
                 .iter()
                 .map(|w| ide_dap::DataBreakpoint {
                     data_id: w.data_id.clone(),
+                    path: None,
                     access_type: Some(w.access.clone()),
                     condition: None,
                     hit_condition: None,
@@ -1022,6 +1058,26 @@ impl Breakpoints {
             .ok();
         })
         .detach();
+    }
+
+    /// The debugger set (or lost) a function breakpoint after it answered: java-debug sets one when its class loads.
+    /// `name` differs when the list was edited since it was sent. LLDB reports a breakpoint before it is bound: that
+    /// is no answer yet, and one without an answer is asked about at the stop ([`Self::verify_others`]).
+    pub fn function_judged(&mut self, index: usize, name: &str, state: Verified, cx: &mut Context<Self>) {
+        let entry = self.others.functions.get_mut(index).filter(|f| f.enabled && f.name == name);
+        if let Some(f) = entry.filter(|f| self.live && !self.muted && (state.ok || f.state.is_some())) {
+            f.state = Some(state);
+            cx.notify();
+        }
+    }
+
+    /// The same for a watchpoint.
+    pub fn watchpoint_judged(&mut self, index: usize, data_id: &str, state: Verified, cx: &mut Context<Self>) {
+        let entry = self.others.watchpoints.get_mut(index).filter(|w| w.enabled && w.data_id == data_id);
+        if let Some(w) = entry.filter(|w| self.live && !self.muted && (state.ok || w.state.is_some())) {
+            w.state = Some(state);
+            cx.notify();
+        }
     }
 
     /// The host re-judged a file (`BreakpointsChanged`).

@@ -189,6 +189,8 @@ pub struct SbtPanel {
     error: Option<String>,
     output: Entity<crate::syncoutput::SyncOutput>,
     load_changes: Entity<LoadChanges>,
+    /// Reloads that ended: a model read before the last one is out of date.
+    reloads: usize,
     menu: Option<(String, Point<Pixels>)>,
     focus: FocusHandle,
     _events: Subscription,
@@ -234,6 +236,7 @@ impl SbtPanel {
             error: None,
             output,
             load_changes,
+            reloads: 0,
             menu: None,
             focus: cx.focus_handle(),
             _events: events,
@@ -289,14 +292,19 @@ impl SbtPanel {
             return;
         }
         let task = self.backend.call_trusted(cx, |host, w| async move { ops::build::build_model(&host, &w).await });
+        let reloads = self.reloads;
         cx.spawn(async move |this, cx| {
             let found = task.await;
             this.update(cx, |this, cx| {
+                if this.reloads != reloads {
+                    return this.load(cx);
+                }
                 match found {
                     Ok(model) => this.set_model(model, cx),
                     Err(e) if this.builds.is_none() => this.error = Some(e.message),
                     Err(_) => {}
                 }
+                this.load_changes.update(cx, |c, cx| c.checked(LoadTool::Sbt, cx));
                 cx.notify();
             })
             .ok();
@@ -316,13 +324,21 @@ impl SbtPanel {
     /// Tells the editors which build files offer Load sbt Changes.
     fn publish_stale(&self, cx: &mut Context<Self>) {
         let Some(root) = &self.root else { return };
-        let mut files = HashMap::new();
+        let (mut files, mut read) = (HashMap::new(), HashMap::new());
         if !self.is_syncing() {
-            for build in self.builds.iter().flatten().filter(|b| b.stale && b.synced_at.is_some()) {
-                files.extend(ide_build::sbt::build_files(&root.join(&build.dir)).into_iter().map(|f| (f, None)));
+            for build in self.builds.iter().flatten().filter(|b| b.synced_at.is_some()) {
+                let own = ide_build::sbt::build_files(&root.join(&build.dir)).into_iter().map(|f| (f, None));
+                let own: Vec<_> = own.collect();
+                if build.stale {
+                    files.extend(own.clone());
+                }
+                read.extend(own);
             }
         }
-        self.load_changes.update(cx, |c, cx| c.set(LoadTool::Sbt, files, cx));
+        self.load_changes.update(cx, |c, cx| {
+            c.set(LoadTool::Sbt, files, cx);
+            c.read_from(LoadTool::Sbt, read, cx);
+        });
     }
 
     /// Link sbt Projects: the builds of `files` (`build.sbt`, or their folders) are imported next to the others.
@@ -404,6 +420,12 @@ impl SbtPanel {
 
     /// Reload All sbt Projects: sbt evaluates every build again.
     pub fn reload(&mut self, cx: &mut Context<Self>) {
+        let unsaved = self.load_changes.read(cx).unsaved(LoadTool::Sbt, None);
+        let workspace = self.workspace.clone();
+        crate::loadchanges::save_then(self, &workspace, unsaved, Self::reload_saved, cx);
+    }
+
+    fn reload_saved(&mut self, cx: &mut Context<Self>) {
         if self.is_syncing() || self.builds.as_ref().is_none_or(Vec::is_empty) {
             return;
         }
@@ -441,6 +463,7 @@ impl SbtPanel {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.sync = Sync::Idle;
+                this.reloads += 1;
                 match result {
                     Ok(model) => this.set_model(model, cx),
                     Err(e) => {

@@ -2,15 +2,24 @@
 //! through its entity, so a view never has to update the workspace while the workspace updates it.
 
 use crate::theme::{self, metrics};
-use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::{cell::Cell, rc::Rc};
 
 pub type Answer = Box<dyn FnOnce(Option<String>, &mut Window, &mut App)>;
+/// Says why the text typed into a question is refused, or `None`.
+pub type Validate = Rc<dyn Fn(String, &mut App) -> Task<Option<String>>>;
+
+struct Validation {
+    check: Validate,
+    /// The text last checked, and why it is refused.
+    checked: Option<(String, Option<String>)>,
+    task: Option<Task<()>>,
+}
 
 pub struct Choice {
     pub label: &'static str,
@@ -59,6 +68,7 @@ pub enum Level {
     Error,
 }
 
+const VALIDATE_AFTER: std::time::Duration = std::time::Duration::from_millis(150);
 const TICK: std::time::Duration = std::time::Duration::from_millis(250);
 const BALLOON_MS: u64 = 10_000;
 const STICKY_MS: u64 = 5 * 60 * 1000;
@@ -95,6 +105,7 @@ pub struct Overlay {
     area: Option<Entity<TextareaState>>,
     /// A checkbox under the question, with the cell its state is kept in.
     check: Option<(&'static str, Rc<Cell<bool>>)>,
+    validation: Option<Validation>,
     notice: Option<(Level, String)>,
     focus: FocusHandle,
     restore: Option<FocusHandle>,
@@ -117,6 +128,7 @@ impl Overlay {
             level: None,
             input: None,
             area: None,
+            validation: None,
             notice: None,
             focus: cx.focus_handle(),
             restore: None,
@@ -138,13 +150,14 @@ impl Overlay {
 
     pub fn ask(&mut self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         (self.area, self.option, self.check, self.level) = (None, None, None, None);
+        self.validation = None;
         self.restore = window.focused(cx).filter(|f| *f != self.focus);
         self.input = prompt.input.as_ref().map(|initial| {
             let state = cx.new(|cx| InputState::new(window, cx).default_value(initial.clone()));
-            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.choose_default(window, cx);
-                }
+            cx.subscribe_in(&state, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::PressEnter { .. } => this.choose_default(window, cx),
+                InputEvent::Change => this.validate(cx),
+                _ => {}
             })
             .detach();
             state
@@ -155,6 +168,47 @@ impl Overlay {
         }
         self.prompt = Some(prompt);
         cx.notify();
+    }
+
+    /// As [`Self::ask`], with the typed text checked while it is typed: a refused one can't be chosen.
+    pub fn ask_validated(&mut self, prompt: Prompt, check: Validate, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(prompt, window, cx);
+        self.validation = Some(Validation { check, checked: None, task: None });
+        self.validate(cx);
+    }
+
+    fn validate(&mut self, cx: &mut Context<Self>) {
+        let Some(name) = self.input.as_ref().map(|i| i.read(cx).value().trim().to_owned()) else { return };
+        let Some(validation) = self.validation.as_mut() else { return };
+        cx.notify();
+        if validation.checked.as_ref().is_some_and(|(checked, _)| *checked == name) || name.is_empty() {
+            validation.task = None;
+            return;
+        }
+        let check = validation.check.clone();
+        validation.task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(VALIDATE_AFTER).await;
+            let refusal = cx.update(|cx| check(name.clone(), cx)).await;
+            this.update(cx, |this, cx| {
+                if let Some(validation) = &mut this.validation {
+                    validation.checked = Some((name, refusal));
+                    validation.task = None;
+                    cx.notify();
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// What stands under the text field, and whether the text may be chosen.
+    pub fn verdict(&self, cx: &App) -> Option<(String, bool)> {
+        let validation = self.validation.as_ref()?;
+        let name = self.input.as_ref()?.read(cx).value().trim().to_owned();
+        Some(match &validation.checked {
+            _ if name.is_empty() => (String::new(), false),
+            Some((checked, refusal)) if *checked == name => (refusal.clone().unwrap_or_default(), refusal.is_none()),
+            _ => ("Checking\u{2026}".to_owned(), false),
+        })
     }
 
     /// [`ask`](Self::ask) with a checkbox such as "Don't ask again"; the answers read `checked`.
@@ -187,6 +241,7 @@ impl Overlay {
         state.update(cx, |s, cx| s.focus(window, cx));
         self.area = Some(state);
         (self.input, self.option, self.check, self.level) = (None, None, None, None);
+        self.validation = None;
         self.prompt = Some(prompt);
         cx.notify();
     }
@@ -408,6 +463,7 @@ impl Overlay {
         self.option = None;
         self.input = None;
         self.area = None;
+        self.validation = None;
         if let Some(handle) = self.restore.take() {
             window.focus(&handle, cx);
         }
@@ -416,8 +472,13 @@ impl Overlay {
 
     /// Picks the answer with this label; its action runs after the prompt is gone.
     pub fn choose(&mut self, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let primary = self.prompt.iter().flat_map(|p| &p.choices).any(|c| c.primary && c.label == label);
+        if primary && self.verdict(cx).is_some_and(|(_, allowed)| !allowed) {
+            return;
+        }
         let Some(mut prompt) = self.prompt.take() else { return };
         self.option = None;
+        self.validation = None;
         let text = match (self.input.take(), self.area.take()) {
             (Some(state), _) => Some(state.read(cx).value().to_string()),
             (None, Some(area)) => Some(area.read(cx).value().to_string()),
@@ -501,7 +562,17 @@ impl Render for Overlay {
         };
         let stack = {
             let cards: Vec<_> = self.balloons().into_iter().map(|e| card(e, cx)).collect();
-            div().absolute().right(px(78.)).bottom(px(46.)).flex().flex_col().items_end().gap_2().children(cards)
+            let clear =
+                crate::settings::buttons_top(cx).map_or(px(0.), |top| window.viewport_size().height - top + px(8.));
+            div()
+                .absolute()
+                .right(px(78.))
+                .bottom(px(46.).max(clear))
+                .flex()
+                .flex_col()
+                .items_end()
+                .gap_2()
+                .children(cards)
         };
         let log = self.log_open.then(|| {
             let rows = self.log.iter().rev().map(|e| {
@@ -591,13 +662,15 @@ impl Render for Overlay {
         let Some(prompt) = &self.prompt else {
             return div().child(stack).children(log).into_any_element();
         };
+        let verdict = self.verdict(cx);
+        let refused = verdict.as_ref().is_some_and(|(_, allowed)| !allowed);
         let buttons = prompt.choices.iter().enumerate().map(|(i, c)| {
             let label = c.label;
             let mut b = Button::new(("choice", i))
                 .debug_selector(move || format!("prompt-choice-{i}"))
                 .label(crate::locale::text(label));
             if c.primary {
-                b = b.primary();
+                b = b.primary().disabled(refused);
             }
             if c.danger {
                 b = b.danger();
@@ -623,6 +696,7 @@ impl Render for Overlay {
                     .bg(p.scrim)
                     .track_focus(&self.focus)
                     .occlude()
+                    .on_action(cx.listener(|this, _: &crate::workspace::CloseTab, window, cx| this.dismiss(window, cx)))
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let single = this.prompt.as_ref().is_some_and(|p| p.choices.len() == 1);
                         match event.keystroke.key.as_str() {
@@ -690,6 +764,15 @@ impl Render for Overlay {
                                 )
                             }))
                             .children(self.input.as_ref().map(Input::new))
+                            .children(verdict.filter(|(text, _)| !text.is_empty()).map(|(text, _)| {
+                                let checked = self.validation.as_ref().is_some_and(|v| v.task.is_none());
+                                div()
+                                    .debug_selector(|| "prompt-verdict".into())
+                                    .text_size(metrics::fs_small())
+                                    .text_color(if checked { p.danger } else { p.fg_secondary })
+                                    .whitespace_normal()
+                                    .child(crate::locale::text(&text))
+                            }))
                             .children(self.area.as_ref().map(|a| Textarea::new(a).h(px(120.))))
                             .children(self.check.clone().map(|(label, checked)| {
                                 div().debug_selector(|| "prompt-check".into()).child(

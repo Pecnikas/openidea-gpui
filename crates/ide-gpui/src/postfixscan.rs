@@ -429,7 +429,7 @@ pub fn is_compound(expr: &str) -> bool {
     false
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Target {
     /// The key typed after the dot.
     pub key: String,
@@ -597,6 +597,9 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
 
 /// The key and expression before the caret, for the innermost expression.
 pub fn postfix_target(before: &str, language: &str) -> Option<Target> {
+    if language == "php" {
+        return crate::phppostfix::targets(before).into_iter().next();
+    }
     let line = line_of(before);
     let key = &before[before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_').len()..];
     if key.starts_with(|c: char| c.is_ascii_digit()) {
@@ -613,7 +616,8 @@ pub fn postfix_target(before: &str, language: &str) -> Option<Target> {
     }
     let expr: String = window[start..].iter().collect();
     // `1.` is a number being typed.
-    if expr.starts_with(|c: char| c.is_ascii_digit()) && expr.chars().all(|c| c.is_ascii_digit() || c == '\'') {
+    let digits = |c: char| c.is_ascii_digit() || matches!(c, '\'' | '_');
+    if key.is_empty() && expr.starts_with(|c: char| c.is_ascii_digit()) && expr.chars().all(digits) {
         return None;
     }
     let from = upto.len() - expr.len();
@@ -646,6 +650,9 @@ fn target(before: &str, key: &str, from: usize, language: &str) -> Target {
 /// the `!` and `await` before it, and in the C family the whole statement when it is one expression (with the `.key`
 /// behind it a parser may take it for something else: `a == b.if`).
 pub fn text_targets(before: &str, language: &str) -> Vec<Target> {
+    if language == "php" {
+        return crate::phppostfix::targets(before);
+    }
     let Some(inner) = postfix_target(before, language) else { return Vec::new() };
     let key = inner.key.clone();
     let mut out = vec![inner];
@@ -824,7 +831,8 @@ fn is_c_expression(text: &str) -> bool {
 /// ranges around the expression's last character) that start earlier and end between the dot and the caret.
 /// shortcut: no node names, so the web's STOP_NODE filter becomes the text rules alone.
 pub fn widen(before: &str, targets: Vec<Target>, ranges: &[Range<usize>], language: &str) -> Vec<Target> {
-    let Some(first) = targets.first() else { return targets };
+    // The syntax tree told all of PHP's.
+    let Some(first) = targets.first().filter(|_| language != "php") else { return targets };
     let key = first.key.clone();
     let dot = before.len() - key.len() - 1;
     let inner = before.len() - first.whole;

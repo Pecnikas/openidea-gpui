@@ -220,6 +220,9 @@ fn by_pattern(name: &str) -> Option<&'static str> {
     if (docker && name[10..].starts_with(['.', '-'])) || (name.contains("compose") && (ext(".yml") || ext(".yaml"))) {
         return Some("file-docker");
     }
+    if name == "effective-pom.xml" {
+        return Some("file-maven");
+    }
     if name == ".env" || name.starts_with(".env.") {
         return Some("file-dotenv");
     }

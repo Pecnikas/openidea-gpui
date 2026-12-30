@@ -17,6 +17,7 @@ pub mod diagnostics_store;
 mod direnv;
 pub mod environment;
 mod formatter;
+pub use formatter::sql_style;
 pub mod github_auth;
 pub mod gitlab;
 mod go_signature;
@@ -931,6 +932,11 @@ impl Host {
     /// is fetched from public package registries the user's tools weren't pointed at.
     pub fn configured_registries_only(&self) -> bool {
         self.global_settings.effective().tool_downloads.configured_registries_only
+    }
+
+    /// System Settings › Block background network requests.
+    pub fn background_requests_blocked(&self) -> bool {
+        self.global_settings.read_effective(|s| s.general.block_background_requests)
     }
 
     /// Tools › Download sources.

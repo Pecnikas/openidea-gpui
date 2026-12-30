@@ -16,8 +16,10 @@ mod go_tags;
 mod grammars;
 mod highlight;
 mod inheritance;
+mod inspections;
 mod intentions;
 mod java_embedded;
+mod java_inspect;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
@@ -30,21 +32,32 @@ pub(crate) mod lines;
 mod literals;
 pub mod markup;
 mod outline;
+mod php_actions;
 mod php_align;
 mod php_generate;
+mod php_inherit_doc;
+mod php_keywords;
 mod php_quotes;
 mod php_rewrites;
 #[cfg(test)]
 mod php_rewrites_tests;
 mod property_keys;
+mod python_add_import;
+mod python_annotations;
+mod python_conversions;
+#[cfg(test)]
+mod python_conversions_tests;
 mod python_docs;
 mod python_docstring;
+mod python_docstring_tags;
 mod python_exports;
 mod python_facts;
 mod python_fixtures;
 mod python_imports;
+mod python_inspections;
 mod python_intentions;
 mod python_models;
+mod python_property;
 mod python_rewrites;
 #[cfg(test)]
 mod python_rewrites_tests;
@@ -52,10 +65,14 @@ mod python_top_imports;
 mod rearrange;
 mod rewrites;
 mod rst;
+mod ruby_blocks;
+#[cfg(test)]
+mod ruby_blocks_tests;
 mod ruby_conditions;
 #[cfg(test)]
 mod ruby_conditions_tests;
 mod ruby_interpolation;
+mod rust_generate;
 mod script_tests;
 mod selection;
 mod sfc;
@@ -82,7 +99,9 @@ use grammars::{SPECS, Spec};
 pub use highlight::{SyntaxHighlightKind, SyntaxHighlights};
 use ide_core::{LanguageId, OutlineItem, Pos, Range};
 pub use inheritance::ClassBases;
+pub use inspections::{Finding, Rule as InspectionRule, findings_at};
 pub use intentions::{Change, Intention, IntentionStyle, moved, tables as markdown_table};
+pub use java_inspect::{JavaCheck, JavaCheckOptions, JavaFinding, JavaFix};
 pub use java_recursion::JavaRecursion;
 pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
@@ -106,7 +125,9 @@ pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
 pub use php_align::PhpAlignment;
 pub use php_generate::{PhpClass, PhpGenerator, PhpProperty};
+pub use php_inherit_doc::InheritDoc;
 pub use property_keys::PropertyKey;
+pub use python_conversions::PythonFile;
 pub use python_docs::{PythonImport, python_doc_url, python_import_of};
 pub use python_docstring::{DocstringStyle, python_docstring};
 pub use python_facts::{MethodBody, PythonClassFacts, PythonFacts, PythonMethodFacts, PythonSuppression};
@@ -114,15 +135,18 @@ pub use python_fixtures::{
     PytestFixture, PytestFixtureSlot, PytestFixtureUse, PytestFixtureUseKind, PytestImport, PytestModule,
     resolve_fixture, visible_fixtures,
 };
+pub use python_inspections::{PYTHON_INSPECTIONS, PythonFix, PythonInspection, PythonProblem};
 pub use python_intentions::{PythonIntention, UNDEFINED_NAME_CODES};
 pub use python_models::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use python_property::PythonMethod;
+pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-pub use toc::heading_anchor;
+pub use toc::{OutdatedToc, heading_anchor};
 use tree_sitter::{Language, Parser, Tree};
 pub use variable_roles::{VariableRole, VariableRoles};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};

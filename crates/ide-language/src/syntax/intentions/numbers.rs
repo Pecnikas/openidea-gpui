@@ -241,7 +241,7 @@ mod tests {
         assert_eq!(run("typescript", "f(0b11111111|, 7)", "Convert to decimal").unwrap(), "f(255|, 7)");
         assert_eq!(run("typescript", "f(2|55, 7)", "Convert to hex").unwrap(), "f(0|xff, 7)");
         for marked in ["f(\"2|55\")", "f() // 2|55", "a2|55()", "f(|255|)"] {
-            assert!(titles("typescript", marked).is_empty(), "{marked}");
+            assert!(!titles("typescript", marked).iter().any(|t| t.starts_with("Convert")), "{marked}");
         }
     }
 }

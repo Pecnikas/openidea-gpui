@@ -35,10 +35,12 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/base/state.rs`, `base/element.rs`, `base/tab_stops.rs`, `editor/display_map/inline_line.rs` | `InlayHint` (offset + label, and a colour for a swatch) on the state: `set_inlay_hints`, shifted through every edit, drawn as an empty-range inline fragment; tab stops of the piece after a hint start at its x; a click on a hint resolves to its offset | inlay hints (B13) |
 | `src/input/editor/lsp/{mod,semantic_tokens}.rs`, `editor/mod.rs`, `base/kind.rs`, `base/state.rs` | the semantic token cache survives an edit and is moved through it (`adjust_annotations` gets the old text); `semantic_tokens_cache()` | colours keep their place until the next answer |
 | `src/input/editor/lsp/{completions,overlay}.rs`, `base/{kind,state}.rs`, `editor/mod.rs` | `CompletionMenuOptions::row_height`, `CompletionProvider::resolve_item`, selection and `focused` in `CompletionMenuState`, a typed commit character accepts the selected item when the user navigated (`before_text_typed`) | completion commit characters and resolve (B28) |
-| `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions | quick-fix popup look (B33) |
+| `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions; as wide as its widest title | quick-fix popup look (B33) |
 | `src/input/editor/lsp/{completions,overlay}.rs` | `CompletionMenuState::session` (set by a request, kept by the hide of an edit, cleared by any other hide), `keep_completion_session` in `base/state.rs`; a deletion inside the typed word asks again and keeps the menu open | backspace in the prefix closed the popup |
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |
 | `src/input/editor/lsp/completions.rs` | `refresh_completions`: asks the provider again for the open list's word while its first row is selected | the plugins' items show before a slow server's, which join the same list |
+| `src/input/editor/lsp/completions.rs` | `inline_completion_text()`; an opening completion list drops the inline suggestion, and several carets ask for none | the editor shows plugins' and servers' inline suggestions, and Tab has to know whether one is on screen |
+| `src/input/base/element.rs` | the cover painted under the first line of an inline suggestion takes the colour of its row (active line, line decorations) | the suggestion showed as a white box on the current line |
 | `src/input/base/state.rs` | `steps_over()`: whether a typed closer only moves the caret over the one there | a Go template's block start is finished by a `}` that is typed or stepped over |
 | `src/input/base/state.rs` | `set_keys_only(bool)`: `accepts_text_input` is false while set | an input method wrote text into the editor in Vim's Normal mode |
 | `src/input/base/state.rs` | `replace_text_in_range_silent` is public | snippet mirrors are written without opening the completion menu (B30) |
@@ -74,6 +76,8 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/highlighting.rs`, `src/input/base/state.rs`, `gpui-component/src/highlighter/input_adapter.rs` | `InputHighlighter::syntax_nodes`, `EditorState::syntax_nodes`: the tree's nodes over byte ranges, none while a background parse runs | plugins that colour text from the syntax tree |
 | `src/input/base/{state,element}.rs` | `InlayHint::color`: the text colour, without the chip | messages plugins write after line ends |
 | `src/input/editor/lsp/{mod,hover,overlay}.rs`, `gpui-component/src/input/{overlay,popovers/hover_popover}.rs` | `Lsp::hover_card` draws the host's buttons over its own hover, which loads no images; `replace_hover`; a hover with a new text at the same range is built again | hover cards of plugins |
+| `src/input/editor/lsp/{mod,hover,definitions}.rs` | `Lsp::_hover_definition_task`; `dismiss_hover_popover` also cancels the hover the pointer asked for | a late hover does not open over the target of Go to Declaration |
+| `src/input/base/state.rs` | `commits_a_bracket`: a composition that only adds one bracket is typed as a plain one | brackets pair with input methods that compose them |
 
 ## gpui-pre 0.3.15 (the `gpui` of gpui-kit's default feature)
 
@@ -84,6 +88,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/platform.rs` | `PlatformInputHandler`: `bounds_for_range` / `selection_bounds_for_range` are multiplied, `character_index_for_point` divided by the zoom | IME candidate window and text services use OS points |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `TestAppContext::set_can_select_mixed_files_and_dirs`: the test platform can answer `can_select_mixed_files_and_dirs` with false | tests cover the separate Folder… chooser of Linux and Windows |
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `open_with_system` keeps the path, `TestAppContext::opened_path` returns it | tests of Open in Associated Application on Windows |
+| `src/elements/div.rs` | `clear_active_tooltip_if_not_hoverable` also drops a tooltip that is still waiting for its delay | a click that opens a menu leaves no tooltip over its first rows |
 
 ## gpui-component 0.12.0 (zoom)
 
@@ -91,4 +96,5 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 |---|---|---|
 | `src/native_menu/macos.rs` | the popup position is multiplied by `Window::ui_zoom()` | AppKit places the menu in unzoomed view points |
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
+| `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |

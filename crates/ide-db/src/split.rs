@@ -99,9 +99,26 @@ pub fn split(text: &str, driver: DbDriver) -> Vec<SqlStatement> {
     split_until(text, driver, None).expect("an uncancellable split")
 }
 
+/// [`split`] that also reads DuckDB's `$$ … $$` bodies and `E'…'` escape strings as literals, as the
+/// console's lexer does. A DuckDB data source is a `DbDriver::Jdbc` source whose vendor is `duckdb`
+/// (`DbDriver` has no variant of its own), so its scripts must ask for this explicitly.
+pub fn split_for(text: &str, driver: DbDriver, duckdb: bool) -> Vec<SqlStatement> {
+    split_until_for(text, driver, duckdb, None).expect("an uncancellable split")
+}
+
 /// [`split`], stopping when `cancel` is set.
 pub fn split_until(text: &str, driver: DbDriver, cancel: Option<&CancellationToken>) -> IdeResult<Vec<SqlStatement>> {
-    Ok(split_with(text, driver, ";".into(), cancel)?.0)
+    split_until_for(text, driver, false, cancel)
+}
+
+/// [`split_until`], with [`split_for`]'s DuckDB literals.
+pub fn split_until_for(
+    text: &str,
+    driver: DbDriver,
+    duckdb: bool,
+    cancel: Option<&CancellationToken>,
+) -> IdeResult<Vec<SqlStatement>> {
+    Ok(split_with(text, driver, duckdb, ";".into(), cancel)?.0)
 }
 
 /// [`split`] with the mysql client's `delimiter` in effect at the start; also returns the one in
@@ -159,6 +176,7 @@ fn utf16_to(text: &str, mut from: usize, mut u16: u32, to: usize) -> u32 {
 fn split_with(
     text: &str,
     driver: DbDriver,
+    duckdb: bool,
     mut delimiter: String,
     cancel: Option<&CancellationToken>,
 ) -> IdeResult<(Vec<SqlStatement>, String)> {
@@ -352,8 +370,8 @@ fn split_with(
                     has_code = true;
                     tracker.on_word(word, text, next_at(text, i), true, driver);
                 }
-                // PostgreSQL `E'…'` escape string.
-                'E' | 'e' if postgres && next == Some('\'') => {
+                // PostgreSQL `E'…'` escape string; DuckDB reads it alike.
+                'E' | 'e' if (postgres || duckdb) && next == Some('\'') => {
                     (state, escape_string) = (State::Single, true);
                     has_code = true;
                     tracker.on_value(parens == 0);
@@ -433,7 +451,7 @@ fn split_with(
                     state = State::LineComment;
                     i = next_at(text, i);
                 }
-                '$' if postgres || snowflake => {
+                '$' if postgres || snowflake || duckdb => {
                     // `$tag$ … $tag$` (tag may be empty); `$1` parameters are not quotes.
                     let rest = &text[i..];
                     let tag_len = rest[1..].find('$').filter(|&n| {
@@ -2723,6 +2741,120 @@ fn mysql_dash_comment(next: Option<char>) -> bool {
     next.is_none_or(|c| c == ' ' || c.is_ascii_control())
 }
 
+/// Whether `/*!` or `/*M!`, whose contents a MySQL/MariaDB server runs as SQL, starts at `i`.
+fn executable_comment_start(chars: &[char], i: usize) -> bool {
+    chars.get(i) == Some(&'/')
+        && chars.get(i + 1) == Some(&'*')
+        && (chars.get(i + 2) == Some(&'!')
+            || (matches!(chars.get(i + 2), Some('M' | 'm')) && chars.get(i + 3) == Some(&'!')))
+}
+
+/// Refuses what a MySQL/MariaDB server runs but [`split`] reads as a comment or a literal:
+/// executable comments (`/*! … */`, `/*M! … */`), whose contents the server tokenizes as SQL,
+/// and `INTO OUTFILE` / `INTO DUMPFILE`, which write a file on the server. The client cannot
+/// switch the server's multi-statement handling off, so a statement handed to a MySQL/MariaDB
+/// read-only session must pass this first (with the default quote modes, see
+/// `mysql_quote_mode_unsupported` in `conn`).
+///
+/// Executable comments are refused wherever they appear outside a string or a quoted identifier,
+/// even inside a genuine comment: the conservative refusal cannot be bypassed if the comment
+/// rules of this guard and the server ever diverge.
+pub fn mysql_guard(sql: &str) -> IdeResult<()> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut state = State::Code;
+    // The last word outside quotes and comments, so `INTO /* … */ OUTFILE` is one clause.
+    let mut last = String::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if !matches!(state, State::Single | State::Double | State::Backtick) && executable_comment_start(&chars, i) {
+            return Err(IdeError::invalid(
+                "MySQL executable comments (/*! … */ and /*M! … */) are not allowed here: \
+                 the server runs their contents as SQL",
+            ));
+        }
+        match state {
+            State::Code => match c {
+                '\'' => state = State::Single,
+                '"' => state = State::Double,
+                '`' => state = State::Backtick,
+                '#' => state = State::LineComment,
+                '-' if next == Some('-') && mysql_dash_comment(chars.get(i + 2).copied()) => {
+                    state = State::LineComment;
+                    i += 1;
+                }
+                '/' if next == Some('*') => {
+                    state = State::BlockComment;
+                    i += 1;
+                }
+                c if c.is_alphanumeric() || c == '_' || c == '$' => {
+                    let start = i;
+                    while chars.get(i).is_some_and(|c| c.is_alphanumeric() || *c == '_' || *c == '$') {
+                        i += 1;
+                    }
+                    let word: String = chars[start..i].iter().collect::<String>().to_ascii_uppercase();
+                    if matches!(word.as_str(), "OUTFILE" | "DUMPFILE") && last == "INTO" {
+                        return Err(IdeError::invalid(
+                            "MySQL INTO OUTFILE / INTO DUMPFILE is not allowed here: it writes a file on the server",
+                        ));
+                    }
+                    last = word;
+                    continue;
+                }
+                c if c.is_whitespace() => {}
+                _ => last.clear(),
+            },
+            State::Single => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '\'' {
+                    if next == Some('\'') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::Double => {
+                if c == '\\' {
+                    i += 1;
+                } else if c == '"' {
+                    if next == Some('"') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::Backtick => {
+                if c == '`' {
+                    if next == Some('`') {
+                        i += 1;
+                    } else {
+                        state = State::Code;
+                    }
+                }
+            }
+            State::LineComment => {
+                if c == '\n' {
+                    state = State::Code;
+                }
+            }
+            State::BlockComment => {
+                if c == '*' && next == Some('/') {
+                    state = State::Code;
+                    i += 1;
+                }
+            }
+            // MySQL quotes identifiers only with backticks.
+            State::Bracket => unreachable!("MySQL has no bracketed identifiers"),
+        }
+        i += 1;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Unit {
     Sql,
@@ -3036,7 +3168,18 @@ pub fn statement_at_until(
     driver: DbDriver,
     cancel: Option<&CancellationToken>,
 ) -> IdeResult<Option<SqlStatement>> {
-    let all = split_until(text, driver, cancel)?;
+    statement_at_until_for(text, offset, driver, false, cancel)
+}
+
+/// [`statement_at_until`], with [`split_for`]'s DuckDB literals.
+pub fn statement_at_until_for(
+    text: &str,
+    offset: u32,
+    driver: DbDriver,
+    duckdb: bool,
+    cancel: Option<&CancellationToken>,
+) -> IdeResult<Option<SqlStatement>> {
+    let all = split_until_for(text, driver, duckdb, cancel)?;
     if let Some(s) = all.iter().find(|s| s.from <= offset && offset <= s.to) {
         return Ok(Some(s.clone()));
     }
@@ -3068,14 +3211,26 @@ pub fn statements_in_until(
     driver: DbDriver,
     cancel: Option<&CancellationToken>,
 ) -> IdeResult<Vec<SqlStatement>> {
+    statements_in_until_for(text, from, to, driver, false, cancel)
+}
+
+/// [`statements_in_until`], with [`split_for`]'s DuckDB literals.
+pub fn statements_in_until_for(
+    text: &str,
+    from: u32,
+    to: u32,
+    driver: DbDriver,
+    duckdb: bool,
+    cancel: Option<&CancellationToken>,
+) -> IdeResult<Vec<SqlStatement>> {
     let selected = utf16_slice(text, from, to, cancel)?;
     // A DELIMITER above the selection still holds in it.
     let delimiter = if driver == DbDriver::Mysql {
-        split_with(utf16_slice(text, 0, from, cancel)?, driver, ";".into(), cancel)?.1
+        split_with(utf16_slice(text, 0, from, cancel)?, driver, duckdb, ";".into(), cancel)?.1
     } else {
         ";".into()
     };
-    Ok(split_with(selected, driver, delimiter, cancel)?
+    Ok(split_with(selected, driver, duckdb, delimiter, cancel)?
         .0
         .into_iter()
         .map(|s| SqlStatement { from: s.from + from, to: s.to + from, ..s })
@@ -3106,6 +3261,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mysql_executable_comments_are_refused_outside_literals() {
+        for sql in [
+            "SELECT 1 /*!50000 , 2 */",
+            "/*! START TRANSACTION READ WRITE; DELETE FROM t; */ SELECT 1",
+            "SELECT 1 /*M!100000 , 2 */",
+            "select 1 /*m! , 2 */",
+            // Also inside a genuine comment: the conservative refusal cannot be bypassed by a
+            // future difference between the guard's comment rules and the server's.
+            "SELECT 1 -- /*! hidden in a comment */",
+            "SELECT 1 # /*! hidden in a comment */",
+            "SELECT 1 /* /*! inside a block comment */",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("executable comments"), "{sql}: {}", error.message);
+        }
+        // The same text inside a literal or a quoted identifier is data, not code.
+        for sql in [
+            "SELECT '/*! DELETE FROM t */'",
+            "SELECT \"/*M! x */\", `/*! y */` FROM t",
+            "SELECT 'it''s /*! fine */'",
+            "SELECT 'a\\' /*! still text */'",
+        ] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+    }
+
+    #[test]
+    fn mysql_dash_comment_uses_mysqls_ascii_rule_like_the_splitter() {
+        // U+00A0 (NO-BREAK SPACE) and other Unicode spaces do not start a `--` comment on the
+        // server: `--` is two minus signs and the executable comment that follows is code.
+        for sql in [
+            "SELECT 1 --\u{00a0}/*! x */",
+            "SELECT 1 --\u{00a0}/*! FROM (SELECT 1 AS \u{00a0}) d; START TRANSACTION READ WRITE; DELETE FROM users; */",
+            "SELECT 1 --\u{00a0}/*! FROM (SELECT 1 AS \u{00a0}) d INTO OUTFILE '/tmp/x' */",
+            "SELECT 1 --\u{2003}/*M! DELETE FROM users */",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("executable comments"), "{sql}: {}", error.message);
+        }
+        // An ASCII space, tab or control character after `--` is a comment, as before.
+        for sql in ["SELECT 1 -- ordinary comment\n+ 1", "SELECT 1 --\tcomment\n+ 1", "SELECT 1 --\n+ 1"] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+        // `split` applies the same rule: the text after `--` is code (and the `;` there splits),
+        // so the guard is the layer that refuses the executable comment.
+        assert_eq!(
+            texts("SELECT 5 --\u{00a0} 1; SELECT 2", DbDriver::Mysql),
+            vec!["SELECT 5 --\u{00a0} 1", "SELECT 2"]
+        );
+        assert_eq!(texts("SELECT 5 -- 1; SELECT 2", DbDriver::Mysql), vec!["SELECT 5 -- 1; SELECT 2"]);
+    }
+
+    #[test]
+    fn mysql_into_outfile_is_refused_outside_literals_and_comments() {
+        for sql in [
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "SELECT * FROM t INTO DUMPFILE '/tmp/x'",
+            "SELECT * FROM t INTO/**/OUTFILE '/tmp/x'",
+            "SELECT * FROM t INTO /* c */\n OUTFILE '/tmp/x'",
+            "select * from t into outfile '/tmp/x'",
+        ] {
+            let error = mysql_guard(sql).unwrap_err();
+            assert!(error.message.contains("INTO OUTFILE"), "{sql}: {}", error.message);
+        }
+        for sql in [
+            "SELECT 'INTO OUTFILE /tmp/x'",
+            "SELECT 1 AS outfile, 2 AS dumpfile FROM t",
+            "SELECT 1 /* INTO OUTFILE '/tmp/x' */",
+            "SELECT 1 -- INTO OUTFILE '/tmp/x'",
+            "SELECT @outfile FROM t",
+        ] {
+            mysql_guard(sql).unwrap_or_else(|e| panic!("{sql}: {}", e.message));
+        }
+    }
+
+    #[test]
     fn clickhouse_session_settings_split_after_comments_and_quoted_values() {
         let set = "# leading ;\n/* outer /* nested ; */ tail ; */ SET log_comment='a;b', max_threads=1";
         let query = "SELECT getSetting('log_comment')";
@@ -3116,6 +3347,10 @@ mod tests {
 
     fn texts(sql: &str, d: DbDriver) -> Vec<String> {
         split(sql, d).into_iter().map(|s| s.text).collect()
+    }
+
+    fn texts_for(sql: &str, d: DbDriver, duckdb: bool) -> Vec<String> {
+        split_for(sql, d, duckdb).into_iter().map(|s| s.text).collect()
     }
 
     #[test]
@@ -3150,6 +3385,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn duckdb_dollar_bodies_and_escape_strings_over_jdbc() {
+        // A DuckDB console is a Jdbc source whose vendor is `duckdb`: its `$$ … $$` bodies and
+        // `E'…'` escape strings are literals, and a `;` inside them ends no statement.
+        let sql = "create or replace macro m(x) as $$ if x > 0 then x; else 0 end $$; select m(1);";
+        assert_eq!(
+            texts_for(sql, DbDriver::Jdbc, true),
+            vec!["create or replace macro m(x) as $$ if x > 0 then x; else 0 end $$", "select m(1)",]
+        );
+        assert_eq!(
+            texts_for("select $$;delete from t$$ as x;", DbDriver::Jdbc, true),
+            vec!["select $$;delete from t$$ as x"],
+        );
+        assert_eq!(
+            texts_for("select $b$;select 2$b$ as x; select 3", DbDriver::Jdbc, true),
+            vec!["select $b$;select 2$b$ as x", "select 3"],
+        );
+        assert_eq!(
+            texts_for("select E'it\\'s a ; test' as x;", DbDriver::Jdbc, true),
+            vec!["select E'it\\'s a ; test' as x"],
+        );
+        // `$1` parameters and an unterminated $name open no dollar quote.
+        assert_eq!(
+            texts_for("select $1, $name from t; select 2", DbDriver::Jdbc, true),
+            vec!["select $1, $name from t", "select 2"],
+        );
+        // Plain `split` keeps its behavior, and postgres reads the same text alike either way.
+        assert_eq!(texts_for("select $$;$$ as x;", DbDriver::Jdbc, false).len(), 2);
+        assert_eq!(texts_for("select $$;$$ as x;", DbDriver::Postgres, true).len(), 1);
+        assert_eq!(texts_for("select $$;$$ as x;", DbDriver::Postgres, false).len(), 1);
+    }
     #[test]
     fn postgres_and_sql_server_nest_block_comments() {
         let sql = "/* outer /* inner */ ; DELETE FROM b; */ SELECT 1";

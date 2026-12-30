@@ -109,6 +109,33 @@ fn a_plugin_installs_runs_from_find_action_and_disables(cx: &mut TestAppContext)
             p.snapshot.as_ref().is_some_and(|s| s.plugins.iter().any(|p| p.id == STRING_TOOLS && !p.enabled))
         })
     });
+
+    // `/plugins` in Search Everywhere finds it by a command it brings and turns it on and off again in place.
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.search_everywhere(Tab::All, window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_input("/plugins camelcase");
+    let enabled = |e: &Entity<Everywhere>, cx: &VisualTestContext| {
+        e.read_with(cx, |e, _| e.plugins().iter().map(|p| (p.id.clone(), p.enabled)).collect::<Vec<_>>())
+    };
+    rig.until("the plugin", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), false)]);
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("it on", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), true)]);
+    rig.until("its commands again", |cx| cx.read(|cx| plugins::commands(cx).iter().any(|c| c.title() == CAMEL_CASE)));
+    assert!(e.read_with(&rig.cx, |e, _| e.is_open()));
+    click(&mut rig, "se-plugin-openidea.string-tools");
+    rig.until("it off", |cx| enabled(&e, cx) == [(STRING_TOOLS.to_owned(), false)]);
+
+    // One that another plugin needs is only turned off after a question.
+    let mut needed = e.read_with(&rig.cx, |e, _| e.plugins()[0].clone());
+    needed.enabled = true;
+    needed.dependents =
+        vec![ide_host::plugins::DependentInfo { id: "other".into(), name: "Other".into(), enabled: true }];
+    e.update(&mut rig.cx, |_, cx| cx.emit(ide_gpui::everywhere::TogglePlugin(Box::new(needed))));
+    rig.cx.run_until_parked();
+    overlay.read_with(&rig.cx, |o, _| {
+        assert_eq!(o.title(), Some("Disable plugin"));
+        assert!(o.body().unwrap().contains("Other"));
+    });
 }
 
 #[gpui_kit::test]
@@ -331,16 +358,31 @@ fn a_plugin_is_disabled_in_one_project_and_enabled_in_another(cx: &mut TestAppCo
 
 /// A marketplace index of two plugins, `acme.one` suggested for `*.pio` files.
 fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String {
+    market_of(dir, host, &[("Two", &["missing.txt"], &[]), ("One", &["*.pio"], &[])])
+}
+
+/// A marketplace index of plugins: the name, what it is suggested for, and the names it depends on, `?` for optional.
+fn market_of(
+    dir: &std::path::Path,
+    host: &ide_host::plugins::PluginHost,
+    plugins: &[(&str, &[&str], &[&str])],
+) -> String {
     use ide_extension::package::{self, Index, IndexEntry, KeyEntry, Publisher, PublisherKey};
     let key = PublisherKey::from_seed([7; 32]);
-    let entry = |name: &str, suggest: &[&str]| {
+    let entry = |(name, suggest, needs): &(&str, &[&str], &[&str])| {
+        let name = *name;
         let id = format!("acme.{}", name.to_lowercase());
         let src = dir.join(&id);
         std::fs::create_dir_all(&src).unwrap();
         let manifest = format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.0\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
         );
-        std::fs::write(src.join("plugin.toml"), manifest).unwrap();
+        let depends: Vec<_> = needs
+            .iter()
+            .map(|n| (format!("acme.{}", n.trim_end_matches('?').to_lowercase()), n.ends_with('?')))
+            .collect();
+        let declared = depends.iter().map(|(id, o)| format!("\n[[depends]]\nid = \"{id}\"\noptional = {o}\n"));
+        std::fs::write(src.join("plugin.toml"), manifest + &declared.collect::<String>()).unwrap();
         let schema = r#"{"properties":{"path":{"type":"string","default":""}}}"#;
         std::fs::write(src.join("settings.json"), schema).unwrap();
         let files = host.package_files_of(&src).unwrap();
@@ -350,6 +392,7 @@ fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String
         let entry = serde_json::json!({
             "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
             "engine": "^1.0", "suggest": suggest, "downloads": name.len(),
+            "depends": depends.iter().map(|(id, o)| serde_json::json!({"id": id, "optional": o})).collect::<Vec<_>>(),
             "updatedAt": if name == "Two" { 200 } else { 100 },
         });
         serde_json::from_value::<IndexEntry>(entry).unwrap()
@@ -361,7 +404,7 @@ fn market(dir: &std::path::Path, host: &ide_host::plugins::PluginHost) -> String
             name: "ACME".into(),
             keys: vec![KeyEntry::new(key.public_base64())],
         }],
-        plugins: vec![entry("Two", &["missing.txt"]), entry("One", &["*.pio"])],
+        plugins: plugins.iter().map(entry).collect(),
         revoked: vec![],
         moved: None,
     };
@@ -434,6 +477,51 @@ fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mu
             p.suggested.is_empty()
                 && matches!(&p.market, Some(Ok(list)) if list.iter().all(|m| m.installed.as_deref() == Some("1.0.0")))
         })
+    });
+}
+
+/// A plugin installs with those it requires after one question; those it can use are a choice; a missing one is named.
+#[gpui_kit::test]
+fn a_marketplace_plugin_installs_with_the_plugins_it_needs(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let plugins: &[(&str, &[&str], &[&str])] =
+        &[("App", &[], &["Base", "Extra?"]), ("Base", &[], &[]), ("Extra", &[], &[]), ("Broken", &[], &["Gone"])];
+    host.set_market_url(Some(market_of(dir.path(), &host, plugins)));
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.show(plugins::PageTab::Marketplace, cx)));
+    rig.until("the listing", |cx| page.read_with(cx, |p, _| matches!(p.market, Some(Ok(_)))));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.install_market("acme.broken", cx)));
+    rig.until("the reason", |cx| page.read_with(cx, |p, _| p.error.is_some()));
+    let reason = page.read_with(&rig.cx, |p, _| p.error.clone().unwrap());
+    assert!(reason.contains("Broken requires acme.gone, which is not in the marketplace"), "{reason}");
+    assert!(host.list(None).plugins.is_empty());
+
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.install_market("acme.app", cx)));
+    rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.is_open()));
+    let body = overlay.read_with(&rig.cx, |o, _| o.body().unwrap().to_owned());
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)).as_deref(), Some("Install App 1.0.0?"));
+    assert!(
+        body.contains("Base 1.0.0\n") && body.ends_with("Optional plugins it can use\n\u{2022} Extra 1.0.0"),
+        "{body}"
+    );
+
+    // With the optional one the question comes again, for all three.
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install with Optional Plugins", window, cx)));
+    rig.until("the second question", |cx| {
+        overlay.read_with(cx, |o, _| o.body().is_some_and(|b| b.contains("Extra 1.0.0") && !b.contains("Optional")))
+    });
+    assert!(host.list(None).plugins.is_empty(), "nothing installs before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Install", window, cx)));
+    rig.until("the plugins", |_| host.list(None).plugins.len() == 3);
+    rig.until("the notice", |cx| {
+        overlay
+            .read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains("Installed App 1.0.0\nInstalled with it: ")))
     });
 }
 

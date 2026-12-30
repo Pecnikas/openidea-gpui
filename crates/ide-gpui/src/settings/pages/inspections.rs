@@ -503,10 +503,10 @@ impl InspectionsView {
         let asked = cx.prompt_for_new_path(&dir, Some(&format!("{name}.json")));
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let written = cx.background_spawn(async move { std::fs::write(path, text) }).await;
+            let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             this.update(cx, |this, cx| {
                 this.error =
-                    written.err().map(|e| message("Cannot export the inspection profile: {e}", "e", &e.to_string()));
+                    written.err().map(|e| message("Cannot export the inspection profile: {e}", "e", &e.message));
                 cx.notify();
             })
             .ok();
@@ -693,6 +693,34 @@ impl InspectionsView {
                 menu
             }
         };
+        let options = BUILTINS.iter().find(|b| b.id == id).filter(|b| !b.options.is_empty()).map(|builtin| {
+            let (view, profile) = (cx.entity(), profile.clone());
+            Button::new(("inspection-options", i))
+                .debug_selector(|| format!("inspection-options-{}", builtin.id))
+                .child(crate::icons::icon("settings", metrics::ICON, cx))
+                .tooltip(tr("Options"))
+                .small()
+                .ghost()
+                .dropdown_menu(move |mut menu, _, _| {
+                    for (key, label, default) in builtin.options {
+                        let on = inspections::option(&profile, builtin.producer, key);
+                        let view = view.clone();
+                        menu = menu.item(PopupMenuItem::new(tr(label)).checked(on).on_click(move |_, _, cx| {
+                            view.update(cx, |view, cx| {
+                                view.change(builtin.id, cx, |o| {
+                                    let mut own = o.options.take().unwrap_or_default();
+                                    own.insert((*key).to_owned(), !on);
+                                    if on != *default {
+                                        own.remove(*key);
+                                    }
+                                    o.options = Some(own).filter(|own| !own.is_empty());
+                                })
+                            });
+                        }));
+                    }
+                    menu
+                })
+        });
         let name = if id.starts_with("builtin:") { tr(&name).to_string() } else { name };
         let selector = format!("inspection-{id}");
         div()
@@ -705,6 +733,7 @@ impl InspectionsView {
             .py_1()
             .child(Checkbox::new(("inspection-on", i)).checked(enabled).on_click(toggle))
             .child(div().flex_1().min_w_0().truncate().child(name))
+            .children(options)
             .child(
                 Button::new(("inspection-level", i))
                     .label(tr(level_name(level(profile, &id))))

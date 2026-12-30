@@ -18,7 +18,7 @@ fn at_caret(marked: &str) -> (String, Vec<Intention>) {
     let text = marked.replacen('¦', "", 1);
     let found = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], "rest", "    ");
     let mut found: Vec<Intention> = found.into_iter().map(Into::into).collect();
-    let style = IntentionStyle { unit: "    ".into(), php_level: None };
+    let style = IntentionStyle { unit: "    ".into(), ..Default::default() };
     found.extend(Syntax::new().intentions(&LanguageId::new("python"), &text, at..at, &style));
     (text, found)
 }
@@ -53,7 +53,9 @@ fn check(cases: &[(&str, Is)]) {
                 // "Convert " asks for the kinds of literals.
                 let titles: Vec<&str> = titles
                     .into_iter()
-                    .filter(|t| *prefix != "Convert " || !(t.contains("dict") || t.contains("lambda")))
+                    .filter(|t| {
+                        *prefix != "Convert " || !["dict", "lambda", "comprehension"].iter().any(|w| t.contains(w))
+                    })
                     .collect();
                 (format!("{expected:?}"), format!("{titles:?}"))
             }

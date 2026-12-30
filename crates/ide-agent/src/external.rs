@@ -77,6 +77,15 @@ fn in_project(cwd: Option<&str>, root: &Path) -> bool {
     cwd.is_some_and(|cwd| Path::new(cwd).starts_with(root))
 }
 
+/// The folder the last `relocated` record of `entries` names: Claude Code writes one after `/cd` and repeats it
+/// through the transcript.
+fn relocated_cwd(entries: &[serde_json::Value]) -> Option<String> {
+    let of = |entry: &serde_json::Value| {
+        (entry.get("type")?.as_str()? == "relocated").then(|| entry.get("relocatedCwd")?.as_str().map(str::to_owned))?
+    };
+    entries.iter().rev().find_map(of)
+}
+
 /// Claude Code transcripts of the project at `root`: `<config>/projects/<escaped cwd>/<id>.jsonl`.
 /// Only the folders named after `root` or a folder below it are read, so other projects'
 /// transcripts (often gigabytes) are never opened.
@@ -115,11 +124,8 @@ pub fn claude_sessions(config_dir: &Path, root: &Path) -> Vec<ExternalSession> {
                 .or_else(|| entries.iter().filter(|e| history::is_turn_start(e)).filter_map(message_text).next())
                 .map(|t| short(&t))
                 .unwrap_or_else(|| format!("Claude Code session {}", &id[..id.len().min(8)]));
-            let cwd = entries
-                .iter()
-                .filter_map(|e| e.get("cwd").and_then(serde_json::Value::as_str))
-                .next()
-                .map(str::to_owned);
+            let first = || entries.iter().find_map(|e| e.get("cwd")?.as_str());
+            let cwd = relocated_cwd(&entries).or_else(|| first().map(str::to_owned));
             // Escaping is lossy (`a/b-c` and `a/b/c` share a folder): the transcript decides.
             if !in_project(cwd.as_deref(), root) {
                 continue;
@@ -878,6 +884,17 @@ mod tests {
         assert_eq!(s.title, "Login fix");
         assert_eq!(s.cwd.as_deref(), Some("/work/app"));
         assert!(s.updated_ms > 0.0);
+    }
+
+    #[test]
+    fn a_claude_session_moved_with_cd_is_listed_in_its_last_folder() {
+        let moved = |to: &str| json!({"type": "relocated", "relocatedCwd": to, "sessionId": "s"});
+        let tmp = tempfile::tempdir().unwrap();
+        let lines = [claude_user("first", "First prompt"), moved("/work/lib"), moved("/work/tool")];
+        write(&tmp.path().join("projects/-work-tool/session.jsonl"), &lines);
+        let listed = |root: &str| claude_sessions(tmp.path(), Path::new(root));
+        assert_eq!(listed("/work/tool")[0].cwd.as_deref(), Some("/work/tool"));
+        assert!(listed("/work/app").is_empty());
     }
 
     #[test]

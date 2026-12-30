@@ -45,6 +45,19 @@ fn count(n: u32, what: &str) -> Option<String> {
     (n > 0).then(|| locale::message(what, "n", &n.to_string()))
 }
 
+/// The URL of the branch called `line` (`trunk`, a branch) of the working copy at `root`; a URL is itself.
+async fn line_url(host: &ide_host::Host, w: &str, root: &Path, line: String) -> ide_core::IdeResult<String> {
+    if line.contains("://") || line.starts_with("^/") {
+        return Ok(line);
+    }
+    let known = svn::svn_merge_sources(host, w, Some(root.to_path_buf())).await?;
+    known
+        .into_iter()
+        .find(|s| s.name == line)
+        .map(|s| s.url)
+        .ok_or_else(|| ide_core::IdeError::not_found(locale::message("There is no branch {name}", "name", &line)))
+}
+
 impl Git {
     /// The roots of the Subversion working copies of the project.
     pub fn svn_roots(&self) -> Vec<PathBuf> {
@@ -301,6 +314,41 @@ impl Git {
         );
     }
 
+    /// Switch…: asks for the branch the working copy moves to; uncommitted changes come along.
+    pub fn ask_svn_switch(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let git = cx.entity();
+        let prompt = Prompt {
+            title: locale::text("Switch Working Copy").to_string(),
+            body: locale::text("Name of the branch to switch to, trunk, or a repository URL:").to_string(),
+            input: Some("trunk".into()),
+            choices: vec![
+                Choice::new("Switch", move |to, _, cx| {
+                    let to = to.unwrap_or_default().trim().to_owned();
+                    if !to.is_empty() {
+                        git.update(cx, |g, cx| g.svn_switch(root, to, cx));
+                    }
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.ask(prompt, window, cx);
+    }
+
+    pub fn svn_switch(&mut self, root: PathBuf, to: String, cx: &mut Context<Self>) {
+        self.after_saving(
+            move |this, cx| {
+                let text = locale::message("Switched to {line}", "line", &to);
+                let task = this.backend.call_trusted(cx, move |host, w| async move {
+                    let url = line_url(&host, &w, &root, to).await?;
+                    svn::svn_switch_url(&host, &w, RequestId::next(), Some(root), url, None, None, None).await
+                });
+                this.exec("Switching\u{2026}", task, cx, |this, _, cx| this.done(text, cx));
+            },
+            cx,
+        );
+    }
+
     /// Merge From…: asks for the branch, then merges what the working copy does not have of it yet.
     pub fn ask_svn_merge(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let git = cx.entity();
@@ -327,15 +375,7 @@ impl Git {
             move |this, cx| {
                 let source = from.clone();
                 let task = this.backend.call_trusted(cx, move |host, w| async move {
-                    let known = svn::svn_merge_sources(&host, &w, Some(root.clone())).await?;
-                    let url = match known.into_iter().find(|s| s.name == source) {
-                        Some(line) => line.url,
-                        None if source.contains("://") || source.starts_with("^/") => source,
-                        None => {
-                            let text = locale::message("There is no branch {name}", "name", &source);
-                            return Err(ide_core::IdeError::not_found(text));
-                        }
-                    };
+                    let url = line_url(&host, &w, &root, source).await?;
                     let options = svn::SvnMergeOptions {
                         source_url: url,
                         revisions: None,
@@ -571,7 +611,7 @@ impl Render for PropertiesDialog {
                     .overflow_y_scroll()
                     .rounded(metrics::control_radius())
                     .border_1()
-                    .border_color(p.border)
+                    .border_color(p.border_popup)
                     .when(rows.is_empty() && !self.loading, |d| {
                         d.child(div().p_2().text_color(p.fg_muted).child(locale::text("No properties")))
                     })

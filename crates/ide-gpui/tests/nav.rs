@@ -456,3 +456,108 @@ fn the_library_banner_offers_download_and_choose_as_the_web_does() {
     assert_eq!(busy.links(), ["Cancel"]);
     assert!(Library::default().links().is_empty());
 }
+
+#[gpui_kit::test]
+fn last_edit_location_walks_back_until_the_caret_moves(cx: &mut TestAppContext) {
+    let lines = "word\n".repeat(30);
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes()), ("b.fk", lines.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let type_at = |rig: &mut Rig, line: usize| {
+        let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            let at = s.text().to_string().split_inclusive('\n').take(line).map(str::len).sum::<usize>();
+            s.set_selected_range(at..at, cx);
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_input("x");
+        rig.cx.run_until_parked();
+    };
+    open(&mut rig, "a.fk");
+    type_at(&mut rig, 3);
+    type_at(&mut rig, 20);
+    open(&mut rig, "b.fk");
+    let key = if cfg!(target_os = "macos") { "cmd-shift-backspace" } else { "ctrl-shift-backspace" };
+    let (a, b) = (rig.project().join("a.fk"), rig.project().join("b.fk"));
+    let go = |rig: &mut Rig, line: u32| {
+        rig.cx.simulate_keystrokes(key);
+        let (ws, a) = (rig.ws.clone(), a.clone());
+        rig.until("the edit", move |cx| {
+            ws.read_with(cx, |w, cx| {
+                let v = w.active_editor(cx).unwrap().read(cx);
+                v.path == a && v.state.read(cx).cursor_position().line == line
+            })
+        });
+        rig.cx.run_until_parked();
+    };
+    assert_eq!(active(&rig), b);
+    go(&mut rig, 20);
+    go(&mut rig, 3);
+    let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(s.text().len()..s.text().len(), cx));
+    rig.cx.run_until_parked();
+    go(&mut rig, 20);
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string().matches("xword").count()), 2, "nothing is deleted");
+}
+
+/// Close Tab in a dialog closes the dialog, not the tab behind it.
+#[gpui_kit::test]
+fn close_tab_closes_the_focused_dialog(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.trust();
+    let ws = rig.ws.clone();
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let tabs = |cx: &gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, _| w.editors().clone()).read_with(cx, |a, _| a.tabs().len())
+    };
+    rig.until("the tab", |cx| tabs(cx) == 1);
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.manage_trusted_locations(window, cx)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("trusted-locations").is_some());
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("trusted-locations").is_none());
+    assert_eq!(tabs(&rig.cx), 1);
+
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let choices = vec![ide_gpui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::prompt::Prompt { title: "Sure?".into(), body: String::new(), input: None, choices };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.cx.run_until_parked();
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)), None);
+    assert_eq!(tabs(&rig.cx), 1);
+    rig.cx.simulate_keystrokes("cmd-w");
+    rig.until("the tab closed", |cx| tabs(cx) == 0);
+}
+
+/// The host confirms an edit after a while: a caret that moved on meanwhile must not take the edit with it.
+#[gpui_kit::test]
+fn an_edit_is_remembered_where_it_was_made(cx: &mut TestAppContext) {
+    let lines = "word\n".repeat(60);
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", lines.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    open(&mut rig, "a.fk");
+    let state = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_selected_range(50..50, cx);
+    });
+    rig.cx.run_until_parked();
+    // The caret leaves before anything else runs, so the answer cannot be there yet.
+    state.update_in(&mut rig.cx, |s, window, cx| s.insert("x", window, cx));
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_selected_range(201..201, cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().clone());
+    rig.until("the host's answer", |cx| {
+        view.read_with(cx, |v, cx| v.sync_state(v.state.read(cx).text().len()) == Some(true))
+    });
+    rig.cx.run_until_parked();
+    let key = if cfg!(target_os = "macos") { "cmd-shift-backspace" } else { "ctrl-shift-backspace" };
+    rig.cx.simulate_keystrokes(key);
+    rig.cx.run_until_parked();
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.cursor_position().line), 10);
+}

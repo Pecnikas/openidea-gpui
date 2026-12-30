@@ -41,7 +41,7 @@ pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUI
 pub use detect::{uses_pytest, uses_rspec};
 pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, StartOptions};
 #[cfg(windows)]
-pub use windows_console::run_interrupt_helper;
+pub use windows_console::{interrupt, run_interrupt_helper};
 
 use ide_core::{IdeResult, RunId};
 use serde::{Deserialize, Serialize};
@@ -360,20 +360,23 @@ pub fn detect_cmake(
     cmake: &ide_core::settings::CMakeSettings,
     toolchains: &[ide_core::settings::Toolchain],
     skip_dir: &dyn Fn(&Path) -> bool,
+    linked: &[PathBuf],
 ) -> Vec<RunConfig> {
-    detect::detect_cmake_only(root, cmake, toolchains, skip_dir)
+    detect::detect_cmake_only(root, cmake, toolchains, &detect::Search::new(skip_dir, linked))
 }
 
 /// Like [`detect_with_cmake`], skipping subdirectories for which `skip_dir` returns `true`
 /// (user-excluded folders, Project Structure excludes, and detected linked worktrees).
+/// The projects in `linked` folders are listed too, wherever they are.
 pub fn detect_with_cmake_skipping(
     root: &Path,
     excluded_poms: &[PathBuf],
     cmake: &ide_core::settings::CMakeSettings,
     toolchains: &[ide_core::settings::Toolchain],
     skip_dir: &dyn Fn(&Path) -> bool,
+    linked: &[PathBuf],
 ) -> Vec<RunConfig> {
-    detect::detect_with_cmake_skipping(root, excluded_poms, cmake, toolchains, skip_dir)
+    detect::detect_with_cmake_skipping(root, excluded_poms, cmake, toolchains, &detect::Search::new(skip_dir, linked))
 }
 
 /// Saved configurations (and removed ids) of the active CMake profile that still carry the ids
@@ -419,6 +422,16 @@ pub fn refresh_saved_cmake_profiles(saved: &mut [RunConfig], detected: &[RunConf
 /// Configurations of the Maven / Gradle builds a user linked in `dirs`, at any depth below `root` or outside it.
 pub fn detect_builds(root: &Path, dirs: &[PathBuf]) -> Vec<RunConfig> {
     detect::detect_builds(root, dirs)
+}
+
+/// Configurations linking `dir` (Project Structure's `linkedProjects`) would add, whatever is linked now.
+pub fn detect_linkable(
+    root: &Path,
+    dir: &Path,
+    cmake: &ide_core::settings::CMakeSettings,
+    toolchains: &[ide_core::settings::Toolchain],
+) -> Vec<RunConfig> {
+    detect::detect_linkable(root, dir, cmake, toolchains)
 }
 
 /// Reads `<root>/.openidea/run.toml`; a missing file yields no configs.
@@ -502,6 +515,11 @@ pub fn import_configs(
 /// Path of the user run configuration file for `root`.
 pub fn user_configs_path(root: &Path) -> PathBuf {
     config::config_path(root)
+}
+
+/// The project's local run configurations, which Git ignores (`run.local.toml`).
+pub fn local_configs_path(root: &Path) -> PathBuf {
+    config::local_path(root)
 }
 
 #[cfg(test)]

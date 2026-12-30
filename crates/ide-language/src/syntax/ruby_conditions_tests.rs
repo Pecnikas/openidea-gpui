@@ -9,7 +9,7 @@ fn rewrite(src: &str) -> Option<(String, String)> {
     rewrite_at(&text, caret)
 }
 
-fn rewrite_at(text: &str, caret: usize) -> Option<(String, String)> {
+pub(super) fn rewrite_at(text: &str, caret: usize) -> Option<(String, String)> {
     let found: Vec<Intention> =
         Syntax::new().intentions(&LanguageId::new("ruby"), text, caret..caret, &IntentionStyle::default());
     let found = found.into_iter().next()?;
@@ -33,12 +33,12 @@ fn rewrite_at(text: &str, caret: usize) -> Option<(String, String)> {
 }
 
 #[track_caller]
-fn becomes(src: &str, keywords: &str, expected: &str) {
+pub(super) fn becomes(src: &str, keywords: &str, expected: &str) {
     assert_eq!(rewrite(src), Some((keywords.to_owned(), expected.to_owned())), "{src}");
 }
 
 #[track_caller]
-fn nothing(src: &str) {
+pub(super) fn nothing(src: &str) {
     assert_eq!(rewrite(src), None, "{src}");
 }
 

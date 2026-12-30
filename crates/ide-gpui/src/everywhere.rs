@@ -20,7 +20,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;
 
-actions!(everywhere, [SearchEverywhere, SearchActions, ToggleNonProject]);
+actions!(everywhere, [SearchEverywhere, SearchActions, ToggleNonProject, NextScope, PrevScope]);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sec {
@@ -33,10 +33,12 @@ pub enum Sec {
     Actions,
     Text,
     Commands,
+    Plugins,
 }
 
-const SECTIONS: [Sec; 9] = [
+const SECTIONS: [Sec; 10] = [
     Sec::Commands,
+    Sec::Plugins,
     Sec::Recent,
     Sec::RecentActions,
     Sec::Classes,
@@ -59,6 +61,7 @@ impl Sec {
             Sec::Actions => "Actions",
             Sec::Text => "Text",
             Sec::Commands => "Commands",
+            Sec::Plugins => "Plugins",
         }
     }
     fn index(self) -> usize {
@@ -122,19 +125,29 @@ pub fn split_command(query: &str) -> Option<(Tab, &str)> {
     TABS.iter().find(|(_, label)| label.eq_ignore_ascii_case(word)).map(|(tab, _)| (*tab, tail))
 }
 
-/// `/` or `/fi` lists the scope commands that start with the typed word (the All tab has none).
-/// `src/` in All or Files looks for folders only: the name to look for. A lone `/` lists the commands.
+const PLUGINS_COMMAND: &str = "/plugins";
+
+/// `/plugins` and `/plugins foo` list the installed plugins: what to look for in them.
+pub fn plugin_query(query: &str) -> Option<&str> {
+    let rest = query.strip_prefix(PLUGINS_COMMAND)?;
+    (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
+}
+
+/// `src/` (on Windows also `src\\`) in All or Files looks for folders only: the name to look for. A lone `/` lists the
+/// commands.
 pub fn directories(tab: Tab, query: &str) -> Option<&str> {
-    let name = query.trim().strip_suffix('/')?;
+    let name = query.trim().strip_suffix(std::path::is_separator)?;
     (matches!(tab, Tab::All | Tab::Files) && !name.is_empty()).then_some(name)
 }
 
+/// `/` or `/fi` lists the scope commands that start with the typed word (the All tab has none).
 pub fn command_list(query: &str) -> Vec<(String, &'static str)> {
     let Some(word) = query.strip_prefix('/').filter(|w| !w.contains(char::is_whitespace)) else { return Vec::new() };
     let word = word.to_lowercase();
     TABS.iter()
         .skip(1)
         .map(|(_, label)| (format!("/{}", label.to_lowercase()), *label))
+        .chain([(PLUGINS_COMMAND.to_owned(), "Plugins")])
         .filter(|(name, _)| name.starts_with(&format!("/{word}")))
         .collect()
 }
@@ -282,6 +295,9 @@ fn is_type(kind: SymbolKind) -> bool {
     matches!(kind, Class | Interface | Trait | Struct | Enum | TypeAlias)
 }
 
+/// The score of an action found by its abbreviation, above every match of a title.
+const ABBREVIATION: i32 = i32::MAX;
+
 /// Every action of the application menus, by its menu title.
 pub fn action_titles() -> Vec<(String, &'static str)> {
     fn walk(menu: &Menu, out: &mut Vec<(String, &'static str)>) {
@@ -419,14 +435,16 @@ pub struct Everywhere {
     input: Entity<InputState>,
     tab: Tab,
     open: bool,
-    sections: [Section; 9],
+    sections: [Section; 10],
+    /// The plugins `/plugins` lists.
+    plugins: Vec<ide_host::plugins::PluginInfo>,
     result: Option<String>,
     rows: Vec<Row>,
     selected: usize,
     recent_actions: Vec<&'static str>,
     /// [`focused_titles`] of the place the popup was opened from.
     here: Vec<(String, &'static str)>,
-    tasks: [Option<Task<()>>; 9],
+    tasks: [Option<Task<()>>; 10],
     scroll: UniformListScrollHandle,
     restore: Option<FocusHandle>,
     focus_pending: bool,
@@ -475,6 +493,7 @@ impl Everywhere {
             tab: Tab::All,
             open: false,
             sections: Default::default(),
+            plugins: Vec::new(),
             result: None,
             rows: Vec::new(),
             selected: 0,
@@ -659,6 +678,15 @@ impl Everywhere {
         self.query_changed(window, cx);
     }
 
+    /// Starts with `text`, selected so that typing replaces it.
+    pub fn seed(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |i, cx| {
+            i.set_value(text, window, cx);
+            i.select_all(window, cx);
+        });
+        self.query_changed(window, cx);
+    }
+
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = false;
         self.cancel_all();
@@ -672,6 +700,12 @@ impl Everywhere {
         self.tab = tab;
         self.filter_open = false;
         self.query_changed(window, cx);
+    }
+
+    /// Tab and Shift+Tab: the tab `by` places on, around the end.
+    fn step_tab(&mut self, by: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let at = TABS.iter().position(|(tab, _)| *tab == self.tab).unwrap_or(0);
+        self.set_tab(TABS[(at + by) % TABS.len()].0, window, cx);
     }
 
     fn cancel_all(&mut self) {
@@ -693,7 +727,8 @@ impl Everywhere {
         }
         self.cancel_all();
         self.selected = 0;
-        let commands = command_list(&query);
+        let plugins = plugin_query(&query).map(str::to_owned);
+        let commands = if plugins.is_some() { Vec::new() } else { command_list(&query) };
         let section = &mut self.sections[Sec::Commands.index()];
         section.entries = commands
             .into_iter()
@@ -710,7 +745,9 @@ impl Everywhere {
             .collect();
         let listing = !section.entries.is_empty();
         self.result = (self.tab == Tab::All).then(|| crate::calculator::calculate(&query)).flatten();
-        let wanted = if listing {
+        let wanted = if plugins.is_some() {
+            vec![Sec::Plugins]
+        } else if listing {
             Vec::new()
         } else if directories(self.tab, &query).is_some() {
             vec![Sec::Files]
@@ -723,8 +760,9 @@ impl Everywhere {
                 *section = Section { generation: section.generation, ..Default::default() };
                 continue;
             }
-            section.limit = if self.tab == Tab::All { ALL_LIMIT } else { TAB_LIMIT };
-            self.run(sec, query.trim().to_owned(), window, cx);
+            section.limit = if self.tab == Tab::All && plugins.is_none() { ALL_LIMIT } else { TAB_LIMIT };
+            let query = plugins.as_deref().unwrap_or(query.trim());
+            self.run(sec, query.to_owned(), window, cx);
         }
         self.rebuild(cx);
     }
@@ -738,6 +776,7 @@ impl Everywhere {
             self.backend.host.cancel_request(id);
         }
         let backend = self.backend.clone();
+        let latin = crate::typedlayout::alternative(&query, cx);
         let off_types = self.filters.types.clone();
         let off_kinds = self.filters.kinds[usize::from(self.tab == Tab::Symbols)].clone();
         let mask = self.mask.read(cx).value().to_string();
@@ -755,6 +794,40 @@ impl Everywhere {
         };
         match sec {
             Sec::Commands => {}
+            Sec::Plugins => {
+                let Some(host) = backend.plugins() else { return };
+                let project = backend.plugin_project();
+                let list = cx.background_spawn(async move { host.list(project.as_deref()).plugins });
+                self.tasks[i] = Some(cx.spawn(async move |this, cx| {
+                    let list = list.await;
+                    this.update(cx, |this, cx| {
+                        let mut found = Vec::new();
+                        for plugin in list {
+                            let marks = match_text(&plugin.name, &query);
+                            if marks.is_some() || plugin_text(&plugin).contains(&query.to_lowercase()) {
+                                found.push((marks.map_or(-1, |m| m.0), plugin));
+                            }
+                        }
+                        found.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
+                        this.plugins = found.into_iter().map(|(_, plugin)| plugin).collect();
+                        let entries = this.plugins.iter().map(|plugin| Entry {
+                            label: plugin.name.clone(),
+                            detail: format!("{} {}", plugin.version, plugin.description.lines().next().unwrap_or("")),
+                            icon: "plugin",
+                            marks: match_text(&plugin.name, &query).map_or_else(Vec::new, |(_, at)| {
+                                marks_of(&plugin.name, &at.iter().map(|&a| a as u32).collect::<Vec<_>>())
+                            }),
+                            path: PathBuf::new(),
+                            pos: None,
+                            action: None,
+                            args: None,
+                        });
+                        let entries = entries.collect();
+                        publish(this, entries, cx);
+                    })
+                    .ok();
+                }));
+            }
             Sec::RecentActions => {
                 let titles: Vec<_> = action_titles().into_iter().chain(self.here.clone()).collect();
                 let entries = self
@@ -766,11 +839,22 @@ impl Everywhere {
                 publish(self, entries, cx);
             }
             Sec::Actions => {
+                let codes = crate::settings::keymap::abbreviated(&query, cx);
+                let named: HashSet<_> = match codes.is_empty() {
+                    true => HashSet::new(),
+                    false => crate::keymap::keymap_actions()
+                        .into_iter()
+                        .filter(|a| codes.contains(a.id))
+                        .map(|a| a.action.name())
+                        .collect(),
+                };
+                let top = |hit: bool| hit.then(|| (ABBREVIATION, Vec::new()));
                 let mut hits: Vec<_> = action_titles()
                     .into_iter()
                     .chain(self.here.clone())
                     .filter_map(|(title, name)| {
-                        match_title(&title, &query).map(|(score, at)| {
+                        let hit = top(named.contains(name)).or_else(|| match_title(&title, &query));
+                        hit.or_else(|| match_title(&title, latin.as_ref()?)).map(|(score, at)| {
                             (
                                 score,
                                 action_entry(
@@ -795,7 +879,8 @@ impl Everywhere {
                 for (id, name) in crate::recorder::names(cx) {
                     for delete in [false, true] {
                         let title = format!("{} Macro · {name}", if delete { "Delete" } else { "Play" });
-                        if let Some((score, at)) = match_text(&title, &query) {
+                        let code = !delete && codes.contains(&crate::settings::keymap::macro_id(id));
+                        if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                             let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                             let action = crate::recorder::NamedMacro { id, delete };
                             let mut entry = action_entry(&title, action.name(), marks);
@@ -806,7 +891,8 @@ impl Everywhere {
                 }
                 for list in crate::quicklists::lists(cx) {
                     let title = format!("{} · {}", crate::locale::text("Quick List"), list.name);
-                    if let Some((score, at)) = match_text(&title, &query) {
+                    let code = codes.contains(&crate::settings::keymap::quick_list_id(&list.id));
+                    if let Some((score, at)) = top(code).or_else(|| match_text(&title, &query)) {
                         let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                         let action = crate::quicklists::ShowQuickList { id: list.id };
                         let mut entry = action_entry(&title, action.name(), marks);
@@ -818,7 +904,8 @@ impl Everywhere {
                 let offered = |c: &crate::plugins::PluginCommand| crate::plugins::ui::offered(c, &facts);
                 hits.extend(crate::plugins::ui::commands(&window, cx).into_iter().filter(offered).filter_map(|c| {
                     let title = c.title();
-                    match_text(&title, &query).map(|(score, at)| {
+                    let code = codes.contains(&crate::plugins::ui::action_id(&c.plugin, &c.decl.id));
+                    top(code).or_else(|| match_text(&title, &query)).map(|(score, at)| {
                         let marks = marks_of(&title, &at.iter().map(|&a| a as u32).collect::<Vec<_>>());
                         let mut entry = action_entry(&title, crate::plugins::RUN_COMMAND, marks);
                         entry.detail = c.plugin_name.clone();
@@ -826,6 +913,9 @@ impl Everywhere {
                         (score, entry)
                     })
                 }));
+                for (_, entry) in hits.iter_mut().filter(|(score, e)| *score == ABBREVIATION && e.detail.is_empty()) {
+                    entry.detail = query.clone();
+                }
                 hits.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
                 publish(self, hits.into_iter().map(|(_, e)| e).collect(), cx);
             }
@@ -834,7 +924,12 @@ impl Everywhere {
                 let call = move |cx: &App| {
                     backend.call_trusted(cx, move |host, w| async move {
                         let root = host.project_root(&w)?;
-                        let found = ops::routes::routes_search(&host, &w, query, want).await?;
+                        let mut found = ops::routes::routes_search(&host, &w, query, want).await?;
+                        if let Some(latin) = latin {
+                            let more = ops::routes::routes_search(&host, &w, latin, want).await?;
+                            let seen: HashSet<_> = found.iter().map(|e| (e.path.clone(), e.line, e.col)).collect();
+                            found.extend(more.into_iter().filter(|e| !seen.contains(&(e.path.clone(), e.line, e.col))));
+                        }
                         Ok(found
                             .into_iter()
                             .map(|e| {
@@ -958,12 +1053,15 @@ impl Everywhere {
                             .map(|p| file_entry(p.to_path_buf(), String::new(), &[], &root))
                             .collect(),
                         Sec::Files => {
-                            let mut found = ops::nav::find_files(&host, &w, query.clone(), want_files as u32).await?;
+                            let mut found =
+                                crate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32).await?;
                             if !libraries.is_empty() {
                                 let roots = libraries.into_iter().map(Into::into).collect();
                                 let entries =
                                     ops::nav::find_library_files(&host, &w, roots, query, want_files as u32).await?;
-                                found.extend(entries);
+                                // A library folder may be part of the project, as a virtualenv that is not excluded.
+                                let listed: HashSet<_> = found.iter().map(|m| m.path.clone()).collect();
+                                found.extend(entries.into_iter().filter(|m| !listed.contains(&m.path)));
                             }
                             found
                         }
@@ -973,7 +1071,7 @@ impl Everywhere {
                         _ => {
                             let filter = if sec == Sec::Classes { SymbolFilter::Types } else { SymbolFilter::All };
                             let over = if sec == Sec::Symbols { want * 2 } else { want };
-                            ops::nav::find_symbols(&host, &w, query, filter, over as u32)
+                            crate::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
                                 .await?
                                 .into_iter()
                                 .filter(|m| (sec == Sec::Classes || !is_type(m.kind)) && !off_kinds.contains(&m.kind))
@@ -1054,11 +1152,20 @@ impl Everywhere {
             }
             Some(Row::Entry(Sec::Commands, n)) => {
                 let label = self.sections[Sec::Commands.index()].entries[n].detail.clone();
+                if label == "Plugins" {
+                    self.input.update(cx, |i, cx| i.set_value(format!("{PLUGINS_COMMAND} "), window, cx));
+                    return self.query_changed(window, cx);
+                }
                 if let Some((tab, _)) = TABS.iter().find(|(_, l)| *l == label) {
                     self.tab = *tab;
                 }
                 self.input.update(cx, |i, cx| i.set_value("", window, cx));
                 self.query_changed(window, cx);
+            }
+            Some(Row::Entry(Sec::Plugins, n)) => {
+                if let Some(plugin) = self.plugins.get(n) {
+                    cx.emit(TogglePlugin(Box::new(plugin.clone())));
+                }
             }
             Some(Row::Entry(sec, n)) => {
                 let entry = self.sections[sec.index()].entries[n].clone();
@@ -1084,7 +1191,33 @@ impl Everywhere {
     }
 }
 
+/// Enter or a click on a plugin of `/plugins`.
+pub struct TogglePlugin(pub Box<ide_host::plugins::PluginInfo>);
+
+impl EventEmitter<TogglePlugin> for Everywhere {}
+
+/// What `/plugins` looks in besides the name.
+fn plugin_text(plugin: &ide_host::plugins::PluginInfo) -> String {
+    let mut text = vec![plugin.id.as_str(), &plugin.description];
+    text.extend(plugin.description_locales.values().chain(&plugin.authors).map(String::as_str));
+    text.extend(plugin.contributions.iter().map(|c| c.label.as_str()));
+    text.join("\n").to_lowercase()
+}
+
 impl Everywhere {
+    /// The plugins `/plugins` lists now, in its order.
+    pub fn plugins(&self) -> &[ide_host::plugins::PluginInfo] {
+        &self.plugins
+    }
+
+    /// A plugin was turned on or off: its row says so.
+    pub fn plugins_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.input.read(cx).value().to_string();
+        if let Some(query) = plugin_query(&query).filter(|_| self.open) {
+            self.run(Sec::Plugins, query.to_owned(), window, cx);
+        }
+    }
+
     fn filter_popup(&self, cx: &mut Context<Self>) -> AnyElement {
         let p = *theme::palette(cx);
         let rows: Vec<(String, bool)> = match self.tab {
@@ -1336,8 +1469,24 @@ impl Render for Everywhere {
                                     div()
                                         .text_size(metrics::fs_small())
                                         .text_color(p.fg_secondary)
+                                        .when(sec == Sec::Plugins, |d| d.flex_1().min_w_0().truncate())
                                         .child(e.detail.clone()),
                                 )
+                                .when_some(this.plugins.get(n).filter(|_| sec == Sec::Plugins), |d, plugin| {
+                                    let id = plugin.id.clone();
+                                    d.child(
+                                        div()
+                                            .ml_auto()
+                                            .flex_none()
+                                            .debug_selector(move || format!("se-plugin-{id}"))
+                                            .child(Checkbox::new(("se-plugin", i)).checked(plugin.enabled).on_click(
+                                                cx.listener(move |this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.choose(i, window, cx)
+                                                }),
+                                            )),
+                                    )
+                                })
                                 .children(keys.map(|keys| {
                                     div()
                                         .ml_auto()
@@ -1357,6 +1506,8 @@ impl Render for Everywhere {
         .h(px(height));
         div()
             .key_context("QuickOpen")
+            .on_action(cx.listener(|this, _: &NextScope, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PrevScope, window, cx| this.step_tab(TABS.len() - 1, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleNonProject, window, cx| this.toggle_non_project(window, cx)))
             .on_action(cx.listener(|this, _: &QuickUp, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &QuickDown, _, cx| this.step(1, cx)))
@@ -1468,7 +1619,8 @@ mod tests {
     fn a_slash_lists_the_commands_that_start_with_the_word() {
         let names = |q: &str| super::command_list(q).into_iter().map(|c| c.0).collect::<Vec<_>>();
         assert_eq!(names("/fi"), ["/files"]);
-        assert_eq!(names("/").len(), 6);
+        assert_eq!(names("/").len(), 7);
+        assert_eq!(names("/plu"), ["/plugins"]);
         assert!(names("/files x").is_empty() && names("src/a").is_empty() && names("/zz").is_empty());
     }
 

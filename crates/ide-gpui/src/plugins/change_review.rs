@@ -62,6 +62,7 @@ fn threads(review: &DiffReview, path: &str, ids: &mut Vec<String>) -> Vec<Review
             comments: t.comments.iter().enumerate().map(comment).collect(),
             can_reply: t.can_reply,
             can_resolve: t.can_resolve,
+            can_edit: false,
             resolved: t.resolved,
         })
         .collect()
@@ -129,6 +130,9 @@ impl Workspace {
                     end: line - 1,
                     body,
                 },
+                ReviewPost::Edit { .. } | ReviewPost::Remove { .. } => {
+                    return Task::ready(Err(IdeError::invalid("changing a comment")));
+                }
             };
             let Some(plugins) = backend.plugins() else {
                 return Task::ready(Err(IdeError::not_found("the plugins are off")));

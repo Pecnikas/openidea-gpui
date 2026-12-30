@@ -369,7 +369,7 @@ fn a_test_opens_its_source_once_the_scan_has_found_it(cx: &mut TestAppContext) {
     rig.trust();
     let run = run(&rig);
     let path = rig.project().join("report.xml");
-    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     show_run(&mut rig);
     wait_text(&mut rig, &run, 0, "expected 3");
 
@@ -429,7 +429,7 @@ fn an_imported_report_shows_its_tests_in_a_tab_that_cannot_run(cx: &mut TestAppC
     let run = run(&rig);
     let import = |rig: &mut common::Rig, file: &str| {
         let path = rig.project().join(file);
-        run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+        run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     };
     import(&mut rig, "report.xml");
     let r = run.clone();
@@ -484,7 +484,7 @@ fn a_failed_assertion_opens_its_values_side_by_side(cx: &mut TestAppContext) {
     rig.trust();
     let run = run(&rig);
     let path = rig.project().join("report.xml");
-    run.update(&mut rig.cx, |r, cx| r.import_tests(path, cx));
+    run.update(&mut rig.cx, |r, cx| r.import_tests(vec![path], cx));
     let r = run.clone();
     rig.until("the tab", |cx| r.read_with(cx, |r, _| r.tab_count() == 1));
     show_run(&mut rig);
@@ -2392,4 +2392,102 @@ fn the_console_menu_compares_the_output_with_the_clipboard(cx: &mut TestAppConte
     rig.until("the output cleared", |cx| {
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| !v.read(cx).text().contains("two")))
     });
+}
+
+#[gpui_kit::test]
+fn a_project_detection_does_not_reach_is_loaded_or_skipped_from_its_build_file(cx: &mut TestAppContext) {
+    let package = br#"{"scripts":{"start":"ng serve"}}"#;
+    let (web, deep) = ("src/main/resources/webapp/package.json", "a/b/c/d/tool/package.json");
+    let mut rig = common::rig_with(cx, &[("package.json", package), (web, package), (deep, package)]);
+    rig.trust();
+    let open = |rig: &mut common::Rig, name: &str| {
+        let file = rig.project().join(name);
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+        let ws = rig.ws.clone();
+        let mut view = None;
+        rig.until("the editor", |cx| {
+            view = ws.read_with(cx, |w, cx| w.active_editor(cx)).filter(|v| v.read_with(cx, |v, _| v.path == file));
+            view.is_some()
+        });
+        view.unwrap()
+    };
+    let offered = |v: &Entity<ide_gpui::editor::DocView>, cx: &mut gpui_kit::VisualTestContext| {
+        v.read_with(cx, |v, cx| v.unlinked.as_ref().unwrap().read(cx).offered().map(str::to_owned))
+    };
+    let click = |rig: &mut common::Rig, name: &'static str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let at = rig.cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).center();
+        rig.cx.simulate_click(at, gpui_kit::Modifiers::none());
+    };
+
+    let view = open(&mut rig, web);
+    rig.until("the offer", |cx| offered(&view, cx).as_deref() == Some("src/main/resources/webapp"));
+    click(&mut rig, "unlinked-load");
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.until_clocked("its script among the configurations", |cx| {
+        run.read_with(cx, |r, _| r.configs().iter().any(|c| c.id == "npm:src/main/resources/webapp:start"))
+    });
+    assert_eq!(offered(&view, &mut rig.cx), None);
+
+    let view = open(&mut rig, deep);
+    rig.until("the offer", |cx| offered(&view, cx).is_some());
+    click(&mut rig, "unlinked-skip");
+    rig.cx.run_until_parked();
+    assert_eq!(offered(&view, &mut rig.cx), None);
+    assert!(rig.cx.debug_bounds("unlinked-banner").is_none());
+
+    let view = open(&mut rig, "package.json");
+    rig.settle(std::time::Duration::from_millis(300));
+    assert_eq!(offered(&view, &mut rig.cx), None, "loaded already");
+}
+
+/// Git ignores `run.local.toml`: no file change tells of an edit made outside the IDE or by another window.
+#[gpui_kit::test]
+fn an_edit_of_the_local_run_configurations_reloads_the_list(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[(".openidea/.gitignore", b"run.local.toml\n"), (".openidea/run.local.toml", b"suppressed-ids = []\n")];
+    let mut rig = common::rig_with(cx, files);
+    let init = std::process::Command::new("git").args(["init", "-q"]).current_dir(rig.project()).status().unwrap();
+    assert!(init.success());
+    rig.trust();
+    let run = run(&rig);
+    rig.until("the configurations", |cx| run.read_with(cx, |r, _| r.loaded()));
+    let local = rig.project().join(".openidea/run.local.toml");
+    let text = "[[configurations]]\nid = \"mine\"\nname = \"Mine\"\nkind = \"shell\"\ncommand = \"true\"\n";
+    std::fs::write(local, text).unwrap();
+    rig.until_clocked("the edited list", |cx| run.read_with(cx, |r, _| r.configs().iter().any(|c| c.name == "Mine")));
+}
+
+/// A `run.toml` that cannot be read keeps its bytes, the user hears why, and the picker keeps its selection.
+#[gpui_kit::test]
+fn a_damaged_configuration_file_is_never_saved_over(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    saved(&mut rig, sh("Alpha", "true"));
+    let run = run(&rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let file = rig.project().join(".openidea/run.toml");
+    let damaged: [&[u8]; 3] = [
+        b"[[configurations]\nname = \"Mine\"\n",
+        b"[[configurations]]\nname = \"Mine\"\nargs = \"run\"\n",
+        b"[[configurations]]\nname = \"\xff\"\n",
+    ];
+    for bytes in damaged {
+        std::fs::write(&file, bytes).unwrap();
+        for (what, save) in [("save", true), ("delete", false)] {
+            let told = |cx: &gpui_kit::App| {
+                let text = format!("Cannot {what} the configuration: ");
+                overlay.read(cx).log().iter().filter(|e| e.text.starts_with(&text)).count()
+            };
+            let before = rig.cx.update(|_, cx| told(cx));
+            rig.cx.update(|_, cx| {
+                run.update(cx, |r, cx| if save { r.save(sh("Beta", "true"), cx) } else { r.delete("test:Alpha", cx) })
+            });
+            rig.until("the error", |cx| cx.update(|_, cx| told(cx)) > before);
+            let selected = run.read_with(&rig.cx, |r, _| r.selected_config().map(|c| c.id.clone()));
+            assert_eq!(selected.as_deref(), Some("test:Alpha"), "{what}");
+            assert_eq!(std::fs::read(&file).unwrap(), bytes, "{what}");
+        }
+    }
 }

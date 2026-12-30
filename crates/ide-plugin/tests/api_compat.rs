@@ -32,6 +32,9 @@ fn components() -> Vec<PathBuf> {
         repo().join("crates/ide-plugin/tests/fixtures/hover/dist/plugin.wasm"),
         repo().join("crates/ide-plugin/tests/fixtures/hover-append/dist/plugin.wasm"),
         repo().join("crates/ide-plugin/tests/fixtures/editor-tab-title/dist/plugin.wasm"),
+        repo().join("crates/ide-plugin/tests/fixtures/rename/dist/plugin.wasm"),
+        repo().join("crates/ide-plugin/tests/fixtures/rename-policy/dist/plugin.wasm"),
+        repo().join("crates/ide-plugin/tests/fixtures/plugin-apis/dist/plugin.wasm"),
         repo().join("crates/ide-plugin/tests/fixtures/diagnostics/dist/plugin.wasm"),
         repo().join("crates/ide-plugin/tests/fixtures/inlay-hints/dist/plugin.wasm"),
         repo().join("crates/ide-plugin/tests/fixtures/language-features/dist/plugin.wasm"),
@@ -146,15 +149,16 @@ fn the_version_check_runs_compatible_components_and_explains_the_rest() {
         "1.24.0",
         "1.25.0",
         "1.26.0",
+        "1.27.0",
         "1.0.0-rc.1",
     ] {
         assert_eq!(check_api(&v(ok), &host), Ok(()), "{ok}");
     }
-    let newer = check_api(&v("1.27.0"), &host).unwrap_err();
-    assert!(newer.contains("1.27") && newer.contains("update OpenIDEA"), "{newer}");
+    let newer = check_api(&v("1.28.0"), &host).unwrap_err();
+    assert!(newer.contains("1.28") && newer.contains("update OpenIDEA"), "{newer}");
     assert!(check_api(&v("2.0.0"), &host).unwrap_err().contains("update OpenIDEA"));
     let older = check_api(&v("0.2.0"), &host).unwrap_err();
-    assert!(older.contains("rebuild it with the 1.26 SDK"), "{older}");
+    assert!(older.contains("rebuild it with the 1.27 SDK"), "{older}");
     // 0.x: every minor is its own API.
     assert_eq!(check_api(&v("0.2.0"), &v("0.2.5")), Ok(()));
     assert!(check_api(&v("0.1.0"), &v("0.2.0")).is_err());
@@ -171,7 +175,7 @@ fn a_components_api_is_the_highest_plugin_interface_version() {
 
 #[test]
 fn shipped_components_are_built_for_this_api() {
-    let engine = PluginEngine::new().unwrap();
+    let engine = PluginEngine::new();
     let host = host_api();
     for wasm in components() {
         let component = engine.compile(&wasm).unwrap();
@@ -183,11 +187,11 @@ fn shipped_components_are_built_for_this_api() {
 
 #[test]
 fn the_hover_actions_component_exports_the_optional_hover_actions_world() {
-    let engine = PluginEngine::new().unwrap();
+    let engine = PluginEngine::new();
     let component =
         engine.compile(&repo().join("crates/ide-plugin/tests/fixtures/hover-actions/dist/plugin.wasm")).unwrap();
     let exports: Vec<String> =
-        component.component_type().exports(engine.engine()).map(|(name, _)| name.to_owned()).collect();
+        component.component_type().exports(engine.engine().unwrap()).map(|(name, _)| name.to_owned()).collect();
     assert!(
         exports.iter().any(|name| name.starts_with(&format!("openidea:plugin/hover-actions@{API_VERSION}.0"))),
         "{exports:?}"
@@ -195,16 +199,16 @@ fn the_hover_actions_component_exports_the_optional_hover_actions_world() {
     // A plugin that does not export the optional world stays valid.
     let old = engine.compile(&repo().join("plugins/official/test-runner/dist/plugin.wasm")).unwrap();
     let old_exports: Vec<String> =
-        old.component_type().exports(engine.engine()).map(|(name, _)| name.to_owned()).collect();
+        old.component_type().exports(engine.engine().unwrap()).map(|(name, _)| name.to_owned()).collect();
     assert!(!old_exports.iter().any(|name| name.starts_with("openidea:plugin/hover-actions")));
 }
 
 #[test]
 fn the_completion_list_component_exports_the_optional_completion_list_world() {
-    let engine = PluginEngine::new().unwrap();
+    let engine = PluginEngine::new();
     let exports_of = |path: &str| -> Vec<String> {
         let component = engine.compile(&repo().join(path)).unwrap();
-        component.component_type().exports(engine.engine()).map(|(name, _)| name.to_owned()).collect()
+        component.component_type().exports(engine.engine().unwrap()).map(|(name, _)| name.to_owned()).collect()
     };
     let exports = exports_of("crates/ide-plugin/tests/fixtures/completion-list/dist/plugin.wasm");
     let list = format!("openidea:plugin/completion-list-provider@{API_VERSION}.0");
@@ -218,10 +222,10 @@ fn the_completion_list_component_exports_the_optional_completion_list_world() {
 
 #[test]
 fn the_ai_completion_component_exports_the_optional_inline_suggestions_world() {
-    let engine = PluginEngine::new().unwrap();
+    let engine = PluginEngine::new();
     let exports_of = |path: &str| -> Vec<String> {
         let component = engine.compile(&repo().join(path)).unwrap();
-        component.component_type().exports(engine.engine()).map(|(name, _)| name.to_owned()).collect()
+        component.component_type().exports(engine.engine().unwrap()).map(|(name, _)| name.to_owned()).collect()
     };
     let exports = exports_of("crates/ide-plugin/tests/fixtures/ai-completion/dist/plugin.wasm");
     let list = format!("openidea:plugin/inline-suggestions-provider@{API_VERSION}.0");
@@ -233,10 +237,10 @@ fn the_ai_completion_component_exports_the_optional_inline_suggestions_world() {
 
 #[test]
 fn the_execution_configurations_component_exports_the_optional_execution_configurations_world() {
-    let engine = PluginEngine::new().unwrap();
+    let engine = PluginEngine::new();
     let exports_of = |path: &str| -> Vec<String> {
         let component = engine.compile(&repo().join(path)).unwrap();
-        component.component_type().exports(engine.engine()).map(|(name, _)| name.to_owned()).collect()
+        component.component_type().exports(engine.engine().unwrap()).map(|(name, _)| name.to_owned()).collect()
     };
     let exports = exports_of("crates/ide-plugin/tests/fixtures/execution-output/dist/plugin.wasm");
     let exec = format!("openidea:plugin/execution-configurations@{API_VERSION}.0");

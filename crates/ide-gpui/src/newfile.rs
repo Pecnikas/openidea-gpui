@@ -596,17 +596,38 @@ pub fn render_with(
 /// `{"includes": {"File Header": "/** Created by $USER$ on $DATE$. */"}}`, which `#parse("File Header")` inserts.
 pub const SETTINGS_FILE: &str = "file-templates.json";
 
-/// What a new settings file holds.
-pub const SETTINGS_DEFAULT: &str = "{\n  \"includes\": {\n    \"File Header\": \"\"\n  }\n}\n";
+/// What a new settings file holds: an empty header, and the JavaDoc templates as lines to edit.
+pub fn settings_default() -> String {
+    let code: serde_json::Map<_, _> = crate::javadoctemplate::defaults()
+        .into_iter()
+        .map(|(name, body)| (name.to_owned(), body.lines().collect::<Vec<_>>().into()))
+        .collect();
+    let value = serde_json::json!({ "includes": { "File Header": "" }, "code": code });
+    serde_json::to_string_pretty(&value).unwrap_or_default() + "\n"
+}
 
 /// The includes of `file`: name to body. A missing or unreadable file has none.
 pub fn includes(file: &Path) -> std::collections::BTreeMap<String, String> {
+    texts(file, "includes")
+}
+
+/// The code templates `file` replaces: name to body.
+pub fn code_templates(file: &Path) -> std::collections::BTreeMap<String, String> {
+    texts(file, "code")
+}
+
+/// The texts under `key`, each a string or a list of lines.
+fn texts(file: &Path, key: &str) -> std::collections::BTreeMap<String, String> {
+    let body = |v: &serde_json::Value| match v {
+        serde_json::Value::Array(lines) => Some(lines.iter().filter_map(|l| l.as_str()).collect::<Vec<_>>().join("\n")),
+        _ => v.as_str().map(str::to_owned),
+    };
     let Ok(text) = std::fs::read_to_string(file) else { return Default::default() };
     let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else { return Default::default() };
     value
-        .get("includes")
+        .get(key)
         .and_then(|i| i.as_object())
-        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_owned()))).collect())
+        .map(|o| o.iter().filter_map(|(k, v)| Some((k.clone(), body(v)?))).collect())
         .unwrap_or_default()
 }
 
@@ -678,16 +699,23 @@ pub fn expand_includes(body: &str, includes: &std::collections::BTreeMap<String,
 
 /// `$USER$`, `$DATE$` (`2026-01-31`), `$TIME$`, `$YEAR$` and `$PROJECT_NAME$` filled in.
 pub fn fill_context(text: &str, project: &str) -> String {
+    context(project).iter().fold(text.to_owned(), |text, (name, value)| text.replace(&format!("${name}$"), value))
+}
+
+/// The variables every template knows.
+pub fn context(project: &str) -> [(&'static str, String); 5] {
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
     let secs =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     let (y, m, d) = civil(secs.div_euclid(86_400));
     let minutes = secs.rem_euclid(86_400) / 60;
-    text.replace("$USER$", &user)
-        .replace("$DATE$", &format!("{y:04}-{m:02}-{d:02}"))
-        .replace("$TIME$", &format!("{:02}:{:02}", minutes / 60, minutes % 60))
-        .replace("$YEAR$", &y.to_string())
-        .replace("$PROJECT_NAME$", project)
+    [
+        ("USER", user),
+        ("DATE", format!("{y:04}-{m:02}-{d:02}")),
+        ("TIME", format!("{:02}:{:02}", minutes / 60, minutes % 60)),
+        ("YEAR", y.to_string()),
+        ("PROJECT_NAME", project.to_owned()),
+    ]
 }
 
 /// Year, month and day of `days` since 1970-01-01 (UTC).

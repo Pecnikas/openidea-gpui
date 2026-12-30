@@ -14,6 +14,8 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod django;
+pub mod jinja;
 mod markers;
 pub mod plugin_point;
 mod registry;
@@ -22,14 +24,15 @@ mod syntax;
 pub mod ui_toolkit;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
-pub use registry::{FileTypes, LanguageRegistry, wildcard_match};
+pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};
 pub use syntax::CsharpType;
 pub use syntax::moved;
 pub use syntax::{
-    ActualStub, DeclShape, JavaRecursion, JavaString, JavaStringEdits, JavaToKotlin, KotlinArg, KotlinCall,
-    KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes,
-    KotlinVariable, NewParam, kotlin_call_edits, kotlin_extract_interface, kotlin_extract_superclass,
-    kotlin_fill_arguments, kotlin_introduce_parameter, kotlin_introduce_property, kotlin_literal_type,
+    ActualStub, DeclShape, JavaCheck, JavaCheckOptions, JavaFinding, JavaFix, JavaRecursion, JavaString,
+    JavaStringEdits, JavaToKotlin, KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction,
+    KotlinIntroduce, KotlinMember, KotlinParam, KotlinTypes, KotlinVariable, NewParam, kotlin_call_edits,
+    kotlin_extract_interface, kotlin_extract_superclass, kotlin_fill_arguments, kotlin_introduce_parameter,
+    kotlin_introduce_property, kotlin_literal_type,
 };
 pub use syntax::{
     CSS_CLASS, CSS_ID, CSS_VARIABLE, ClassBases, ConfigurationKey, ExternalFold, ExternalSymbol, ExternalSyntax,
@@ -41,11 +44,16 @@ pub use syntax::{
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{
-    DocstringStyle, PythonImport, cargo_specification, python_doc_url, python_docstring, python_import_of,
+    DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
+    PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
-pub use syntax::{FieldOrder, FieldOrderUse, GoFunction, PhpClass, PhpGenerator, PhpProperty, StructLayout};
-pub use syntax::{INJECTED_LANGUAGES, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::{
+    FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
+    StructLayout,
+};
+pub use syntax::{Finding, InspectionRule, findings_at};
+pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
@@ -113,9 +121,8 @@ pub struct LanguageConfig {
     pub editing: EditingRules,
 }
 
-/// `[editing]` of a language definition: plain data for the editor's typing rules where the
-/// language has no editor mode of its own (indentation) and everywhere (pairing), like the
-/// rules built in for Python.
+/// `[editing]` of a language definition: plain data for the editor's typing rules. It replaces the rules the editor
+/// has built in for the language.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditingRules {
@@ -353,7 +360,14 @@ pub struct LanguageServerConfig {
     pub display_name: Option<String>,
     /// Set on plugin languages: start exactly this approved program.
     #[serde(skip)]
-    pub pinned: Option<ProgramPin>,
+    pub pinned: Option<ServerPin>,
+}
+
+/// A declaration belongs to its plugin even when two servers use the same tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerPin {
+    pub plugin: String,
+    pub binary: ProgramPin,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

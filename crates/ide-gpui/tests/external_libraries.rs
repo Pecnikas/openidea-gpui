@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Rig, rig_with};
+use common::{Rig, rig_java, rig_with};
 use gpui_kit::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use std::io::Write;
 use std::path::Path;
@@ -131,18 +131,6 @@ fn select_opened_file_shows_a_library_class_in_its_jar(cx: &mut TestAppContext) 
     assert_ne!(tree.read_with(&rig.cx, |t, _| t.selected().map(Path::to_path_buf)), Some(missing));
 }
 
-/// A trusted project whose Java server is the fake one, named java-analyzer, with `env` in its environment.
-fn rig_java(cx: &mut TestAppContext, files: &[(&str, &[u8])], env: &str) -> (Rig, std::path::PathBuf) {
-    common::rig_fake_with(cx, files, |project| {
-        let languages = project.parent().unwrap().join("config/languages");
-        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
-        let java = fake.replace("id = \"fake\"", "id = \"java\"").replace("[\"fk\"]", "[\"java\"]");
-        let java = java.replace("name = \"fake-ls\"", "name = \"java-analyzer\"");
-        let java = java.replace("FAKE_LS_LOG", &format!("{env}, FAKE_LS_LOG"));
-        std::fs::write(languages.join("java.toml"), java).unwrap();
-    })
-}
-
 /// The build file names no version: the BOM sets it, and the Java server knows it after its import.
 #[gpui_kit::test]
 fn a_gradle_dependency_without_a_version_is_listed_once_the_java_server_imported_the_build(cx: &mut TestAppContext) {
@@ -195,6 +183,60 @@ fn go_to_declaration_on_a_library_package_selects_it_under_external_libraries(cx
     rig.cx.simulate_keystrokes("cmd-b");
     let package = ide_vfs::archive_entry_path(&archive, "org/demo/kit");
     rig.until_clocked("the package", |cx| tree.read_with(cx, |t, _| t.selected() == Some(&*package)));
+}
+
+/// The modules of JARs without a descriptor, which a Java server has no declaration for, and a package.
+#[gpui_kit::test]
+fn go_to_declaration_reads_the_names_of_a_module_descriptor(cx: &mut TestAppContext) {
+    let gradle = tempfile::tempdir().unwrap();
+    let cache = gradle.path().join("caches/modules-2/files-2.1/org.demo");
+    let (kit, named) = (cache.join("demo-kit/1.0/ab/demo-kit-1.0.jar"), cache.join("other/1.0/ab/other-1.0.jar"));
+    jar(&kit, "org/demo/kit/Greeter.class", "class");
+    jar(&named, "META-INF/MANIFEST.MF", "Manifest-Version: 1.0\nAutomatic-Module-Name: org.demo.named\n");
+    let build = b"dependencies {\n implementation 'org.demo:demo-kit:1.0'\n implementation 'org.demo:other:1.0'\n}\n";
+    let info = "module app {\n  requires demo.kit;\n  requires org.demo.named;\n  uses\n    org.demo.kit.Greeter;\n}\n";
+    let path = "src/main/java/module-info.java";
+    let mut rig = rig_with(cx, &[("build.gradle", build), (path, info.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let gradle_home = Some(gradle.path().to_path_buf());
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    tree.update(&mut rig.cx, |t, _| t.set_caches(ide_gpui::modules::Caches { gradle_home, ..Default::default() }));
+    rig.trust();
+    rig.until("the libraries", |cx| tree.read_with(cx, |t, _| t.library_archives().len() == 2));
+    let file = rig.project().join(path);
+    let ws = rig.ws.clone();
+    let mut go = |before: &str| {
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+        rig.until("the tab", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file))
+        });
+        let view = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+        let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+        let at = info.find(before).unwrap() + before.len();
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(at..at, cx)
+        });
+        rig.cx.simulate_keystrokes("cmd-b");
+        if before == "org.demo.na" {
+            let manifest = ide_vfs::archive_entry_path(&named, "META-INF/MANIFEST.MF");
+            rig.until_clocked("the manifest", |cx| {
+                ws.read_with(cx, |w, cx| {
+                    let view = w.active_editor(cx).filter(|v| v.read(cx).path == manifest);
+                    view.is_some_and(|v| v.read(cx).state.read(cx).cursor_position().line == 1)
+                })
+            });
+        } else {
+            let node = match before {
+                "requires demo.k" => kit.clone(),
+                _ => ide_vfs::archive_entry_path(&kit, "org/demo/kit"),
+            };
+            rig.until_clocked(before, |cx| tree.read_with(cx, |t, _| t.selected() == Some(&*node)));
+        }
+    };
+    go("requires demo.k");
+    go("org.demo.na");
+    go("    org.demo.k");
 }
 
 /// A library folder of an SDK is no archive, and its files must not be edited by mistake either.

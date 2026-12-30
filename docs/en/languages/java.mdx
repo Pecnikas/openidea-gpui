@@ -72,7 +72,7 @@ Kotlin Language Server (fwcd) runs on Java 21 at most. When `JAVA_HOME` points t
 Each project window starts its own jdtls, with its own workspace and index. jdtls runs with these JVM options by default:
 
 ```text
--XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Xmx2G -Xms100m
+-XX:+UseG1GC -XX:G1PeriodicGCInterval=60000 -XX:MinHeapFreeRatio=10 -XX:MaxHeapFreeRatio=30 -Xmx2G -Xms100m -XX:+ExitOnOutOfMemoryError
 ```
 
 G1 with a periodic collection hands memory back to the system once an import or build is over. To change the limits, enter options in **Settings › Languages & Frameworks › Java › Language Server › JVM options**, for example `-Xmx1g` or `-Xmx4g`. An option you set replaces the default for the same setting, and choosing another collector (such as `-XX:+UseZGC`) drops the default collector options. The setting can be global or per project.
@@ -192,6 +192,8 @@ See [Debugging](/en/guide/debugging).
 ### Java names in XML
 
 Go to Declaration on a class name in an XML file opens the class, and on a segment of its package selects the package in the Project tool window. It works in Spring bean files, `web.xml`, CDI `beans.xml`, Logback and Log4j configurations (logger names included), `persistence.xml`, `orm.xml`, Hibernate configurations and `*.hbm.xml` mappings, `faces-config.xml`, `struts.xml` and TestNG suites. The file is recognized by its root element. Names must be written with their package: a class relative to the mapping's `package` is not resolved.
+
+In a `module-info.java`, Go to Declaration opens the service types of `uses` and `provides` and the modules of `requires` and `to`; for a dependency JAR without a descriptor, it opens the `Automatic-Module-Name` line of its manifest or selects the JAR. On a segment of a package, it selects the package in the Project tool window.
 
 ### MyBatis
 

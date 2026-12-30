@@ -176,6 +176,25 @@ fn a_pinned_tab_moves_first_and_survives_close_others_and_a_closed_tab_comes_bac
 }
 
 #[gpui_kit::test]
+fn a_closed_file_comes_back_at_its_caret_every_time(cx: &mut TestAppContext) {
+    let all = names(2);
+    let mut rig = rig(cx, &all);
+    std::fs::write(rig.project.join(&all[0]), "one\ntwo\nthree\n").unwrap();
+    let at = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).view_state(cx).head);
+    rig.open(&all[1]);
+    rig.open(&all[0]);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.goto(ide_core::Pos::new(1, 2), window, cx)));
+    for _ in 0..2 {
+        rig.right_click("tab-1");
+        rig.click("tab-menu-0");
+        assert_eq!(rig.tabs(), 1);
+        rig.open(&all[0]);
+        assert_eq!(at(&rig), 6);
+    }
+}
+
+#[gpui_kit::test]
 fn typing_in_the_tab_list_jumps_to_a_tab_and_enter_opens_it(cx: &mut TestAppContext) {
     let mut all = names(40);
     all.push("zebra.txt".into());

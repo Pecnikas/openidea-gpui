@@ -131,7 +131,7 @@ pub fn render(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
             .gap_2()
             .rounded(metrics::control_radius())
             .border_1()
-            .border_color(p.border)
+            .border_color(p.border_popup)
             .bg(p.island)
             .text_size(metrics::fs_ui())
             .shadow_md()

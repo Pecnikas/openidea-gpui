@@ -91,13 +91,33 @@ type ServedBy = HashMap<(Option<String>, Origin), Vec<Served>>;
 /// A call being looked into: what the parameters of `func` stand for in it.
 struct Frame {
     func: FuncId,
+    call: ExprId,
     args: Vec<ExprId>,
+    /// The parameter that takes the rest of the arguments, one by one: `paths ...string`.
+    rest: Option<usize>,
     outer: Look,
     evaluated: RefCell<HashMap<Origin, Vec<Router>>>,
     served: RefCell<ServedBy>,
 }
 
 type Look = Option<Rc<Frame>>;
+
+/// An item of a list, where it is to be read, and the call that handed the list on.
+#[derive(Clone)]
+struct Item {
+    value: ExprId,
+    frame: Look,
+    by: Look,
+}
+
+/// What a parameter stands for.
+struct Passed {
+    /// None for a parameter that takes the rest of the arguments.
+    arg: Option<ExprId>,
+    rest: Vec<ExprId>,
+    frame: Look,
+    by: Rc<Frame>,
+}
 
 /// `dir` is none for a type of a package outside the project, `name` when only the package is known.
 #[derive(Clone, PartialEq)]
@@ -145,12 +165,21 @@ struct Registered {
     framework: Framework,
     method: String,
     url: String,
+    /// The call its path was given in, when that isn't the registration itself.
+    at: Option<ExprId>,
 }
+
+/// The methods and the path of a registration, each none when only known at run time, and [`Registered::at`].
+type Route = (Vec<Option<String>>, Option<String>, Option<ExprId>);
 
 const VERBS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 const CHI_VERBS: [&str; 10] = ["Get", "Post", "Put", "Patch", "Delete", "Head", "Options", "Connect", "Trace", "Query"];
 /// More routers than this for one expression is a program this reading doesn't fit.
 const MAX_ROUTERS: usize = 64;
+/// How many functions of the project may lie between a registration and the call that gives its path.
+const MAX_WRAPPERS: usize = 4;
+/// More routes than this for one registration are not worked out.
+const MAX_ROUTES: usize = 2000;
 /// How deep routers are looked for, and anything at all: values may be defined by one another.
 const MAX_DEPTH: usize = 40;
 const MAX_NESTING: usize = 600;
@@ -211,6 +240,12 @@ struct Linker<'p> {
     strips: bool,
     /// By whether the path Chi routes by is asked for.
     served_under: HashMap<(bool, Origin), Vec<Option<String>>>,
+    /// The item each list being ranged over is at, while the routes of a registration are read.
+    item: HashMap<ExprId, Item>,
+    /// A list met on the way whose items have to be gone through one by one.
+    ranged: Option<(ExprId, Vec<Item>)>,
+    /// The outermost call that gave a part of the text read.
+    given_by: Look,
     depth: usize,
     nesting: usize,
 }
@@ -241,6 +276,9 @@ impl<'p> Linker<'p> {
             loops: HashSet::new(),
             strips: false,
             served_under: HashMap::new(),
+            item: HashMap::new(),
+            ranged: None,
+            given_by: None,
             depth: 0,
             nesting: 0,
         };
@@ -385,25 +423,16 @@ impl<'p> Linker<'p> {
         for call in program.files.iter().flat_map(|f| f.calls.iter().copied()) {
             let handler = self.handler_of(call);
             let (own, unknown) = self.registered(call, &None);
-            let mut listed = vec![(call, handler, own)];
-            let func = self.call(call).within.filter(|_| unknown);
+            let mut listed: Vec<_> = own.into_iter().map(|route| (call, handler, route)).collect();
             // `func (a *App) Get(path string, h http.HandlerFunc) { a.router.HandleFunc(path, h) }`: a route for each
             // call.
-            for caller in func.and_then(|f| self.callers.get(&f)).cloned().unwrap_or_default() {
-                let (Some(func), Caller::Call(caller)) = (func, caller) else { continue };
-                let frame = enter(func, &self.call(caller).args, &None);
-                let args = &self.call(call).args;
-                let wrapped = args.iter().any(|arg| Some(*arg) != handler && self.is_parameter(*arg));
-                let passed = handler.and_then(|h| self.argument(h, &frame)).map(|(arg, _)| arg);
-                let inner = self.registered(call, &frame).0;
-                listed.push((if wrapped { caller } else { call }, passed.unwrap_or(handler), inner));
+            if unknown {
+                self.wrapped(call, handler, &mut Vec::new(), &mut listed, &mut { MAX_ROUTES });
             }
-            for (at, handler, routes) in listed {
+            for (at, handler, route) in listed {
                 let file = file_of[&at];
-                for route in routes {
-                    let (controller, method) = self.handler_name(handler, file);
-                    found.push((file, self.call(at).offset, route, controller, method));
-                }
+                let (controller, method) = self.handler_name(handler, file);
+                found.push((file, self.call(at).offset, route, controller, method));
             }
         }
         let mut seen = HashSet::new();
@@ -428,6 +457,66 @@ impl<'p> Linker<'p> {
             }
         };
         found.into_iter().map(endpoint).collect()
+    }
+
+    /// The routes of a registration that depends on what its function is called with: for each call of the function,
+    /// and of the function that one is in while something is still missing.
+    fn wrapped(
+        &mut self,
+        call: ExprId,
+        handler: Option<ExprId>,
+        inside: &mut Vec<(FuncId, ExprId)>,
+        listed: &mut Vec<(ExprId, Option<ExprId>, Registered)>,
+        budget: &mut usize,
+    ) {
+        let Some(func) = self.call(inside.last().map_or(call, |(_, call)| *call)).within else { return };
+        if inside.iter().any(|(each, _)| *each == func) {
+            return;
+        }
+        for caller in self.callers.get(&func).cloned().unwrap_or_default() {
+            let Caller::Call(caller) = caller else { continue };
+            // Each function in between multiplies the ways through it.
+            if !inside.is_empty() {
+                if *budget == 0 {
+                    return;
+                }
+                *budget -= 1;
+            }
+            inside.push((func, caller));
+            let frame = inside.iter().rev().fold(None, |outer, (func, call)| self.enter(*func, *call, &outer));
+            let (found, unknown) = self.registered(call, &frame);
+            let given = self.given(handler, &frame);
+            listed.extend(found.into_iter().map(|route| (route.at.unwrap_or(call), given, route)));
+            if unknown && inside.len() < MAX_WRAPPERS {
+                self.wrapped(call, handler, inside, listed, budget);
+            }
+            inside.pop();
+        }
+    }
+
+    /// What a value from outside the function is in the calls that lead to it.
+    fn given(&self, expr: Option<ExprId>, frame: &Look) -> Option<ExprId> {
+        let (mut expr, mut frame) = (expr, frame.clone());
+        while let Some(passed) = expr.and_then(|expr| self.argument(expr, &frame)) {
+            (expr, frame) = (passed.arg, passed.frame);
+        }
+        expr
+    }
+
+    /// A look into a call of `func`; none when it is already being looked into.
+    fn enter(&self, func: FuncId, call: ExprId, outer: &Look) -> Look {
+        let mut at = outer.as_ref();
+        while let Some(frame) = at {
+            if frame.func == func {
+                return None;
+            }
+            at = frame.outer.as_ref();
+        }
+        let Call { args, spread, .. } = self.call(call);
+        let Func { params, variadic, .. } = self.func(func);
+        let rest = (*variadic && !spread).then(|| params.len().saturating_sub(1));
+        let (evaluated, served) = (RefCell::default(), RefCell::default());
+        Some(Rc::new(Frame { func, call, args: args.clone(), rest, outer: outer.clone(), evaluated, served }))
     }
 
     // Declarations and calls
@@ -539,7 +628,7 @@ impl<'p> Linker<'p> {
             Expr::Local(variable) => Callees::of(self.all_callees(&program.vars[*variable].values, args)),
             Expr::Name { dir, name } => Callees::of(self.package_funcs(Some(dir), name)),
             // `for _, register := range []func(chi.Router){users.Routes, posts.Routes}`
-            Expr::Element(of) => Callees::of(self.all_callees(self.items(*of), args)),
+            Expr::Element { of, .. } => Callees::of(self.all_callees(self.items(*of), args)),
             // `r.Route("/users", users.Routes(db))`: the function returned.
             Expr::Call(call) => {
                 let Callees { funcs, certain } = self.callees(call.callee, call.args.len());
@@ -572,7 +661,7 @@ impl<'p> Linker<'p> {
                 let fits = |id: &&FuncId| {
                     let func = &program.funcs[**id];
                     let package = ty.as_ref().filter(|ty| ty.name.is_none()).and_then(|ty| ty.dir.as_ref());
-                    func.params.len() == args && package.is_none_or(|dir| func.dir == *dir)
+                    takes(func, args) && package.is_none_or(|dir| func.dir == *dir)
                 };
                 let known = self.methods.get(name).map(Vec::as_slice).unwrap_or_default();
                 let funcs: Vec<FuncId> = known.iter().filter(fits).copied().collect();
@@ -608,7 +697,7 @@ impl<'p> Linker<'p> {
         let program = self.program;
         let values = match self.expr(expr) {
             Expr::Local(variable) => program.vars[*variable].values.clone(),
-            Expr::Element(of) => self.items(*of).to_vec(),
+            Expr::Element { of, .. } => self.items(*of).to_vec(),
             Expr::Member { of, name } => {
                 let owner = self.type_of(*of);
                 self.field(owner.as_ref(), name, 0).map(|f| self.given[f].values.clone()).unwrap_or_default()
@@ -865,7 +954,7 @@ impl<'p> Linker<'p> {
             Expr::Local(id) => {
                 let variable = &program.vars[*id];
                 let key = Origin::Variable(*id);
-                if let Some((arg, outer)) = self.argument(expr, frame) {
+                if let Some(Passed { arg, frame: outer, .. }) = self.argument(expr, frame) {
                     return arg.map(|arg| self.routers(arg, &outer)).unwrap_or_default();
                 }
                 if let Some((func, index)) = variable.param {
@@ -1046,7 +1135,7 @@ impl<'p> Linker<'p> {
         let mut out = Vec::new();
         for func in funcs.into_iter().filter(|_| certain) {
             // By its declared type, so that calls that have nothing to do with routers are not looked into.
-            let inner = if returns_router(self.func(func), index) { enter(func, args, frame) } else { None };
+            let inner = if returns_router(self.func(func), index) { self.enter(func, id, frame) } else { None };
             if inner.is_none() {
                 continue;
             }
@@ -1173,7 +1262,7 @@ impl<'p> Linker<'p> {
         {
             return self.served(*of, frame, stripped);
         }
-        if let Some((arg, outer)) = self.argument(handler, frame) {
+        if let Some(Passed { arg, frame: outer, .. }) = self.argument(handler, frame) {
             return arg.map(|arg| self.served(arg, &outer, stripped)).unwrap_or_default();
         }
         let routers = self.receiver(handler, "ServeHTTP", frame);
@@ -1211,7 +1300,7 @@ impl<'p> Linker<'p> {
                 let mut out = Vec::new();
                 for id in funcs {
                     let func = self.func(id);
-                    let inner = if returns_router(func, 0) { enter(id, args, frame) } else { None };
+                    let inner = if returns_router(func, 0) { self.enter(id, handler, frame) } else { None };
                     if inner.is_none() {
                         continue;
                     }
@@ -1325,14 +1414,16 @@ impl<'p> Linker<'p> {
         let Some(handler) = self.handler_of(id) else { return (Vec::new(), false) };
         let (mut found, mut unknown) = (Vec::new(), false);
         for router in self.registrars(id, frame) {
-            let Some((methods, path)) = self.registration(&router, id, frame) else { continue };
-            unknown |= path.is_none() || router.prefix.is_none() || methods.contains(&None);
-            let Some(path) = path else { continue };
             let framework = router.framework;
-            for prefix in self.prefixes(&router).into_iter().flatten() {
-                let url = normalized(framework, &join_path(framework, &prefix, &path));
-                let each = methods.iter().flatten();
-                found.extend(each.map(|method| Registered { framework, method: method.clone(), url: url.clone() }));
+            for (methods, path, at) in self.registrations(&router, id, frame, 1) {
+                unknown |= path.is_none() || router.prefix.is_none() || methods.contains(&None);
+                let Some(path) = path else { continue };
+                for prefix in self.prefixes(&router).into_iter().flatten() {
+                    let url = normalized(framework, &join_path(framework, &prefix, &path));
+                    let route =
+                        |method: &String| Registered { framework, method: method.clone(), url: url.clone(), at };
+                    found.extend(methods.iter().flatten().map(route));
+                }
             }
         }
         // A router in the handler's place has its own routes.
@@ -1343,6 +1434,25 @@ impl<'p> Linker<'p> {
             }
         }
         (found, unknown)
+    }
+
+    /// What `registration` says, for each item of the lists its arguments come from: `for _, path := range paths`.
+    fn registrations(&mut self, router: &Router, id: ExprId, frame: &Look, ways: usize) -> Vec<Route> {
+        (self.ranged, self.given_by) = (None, None);
+        let route = self.registration(router, id, frame);
+        let (ranged, given_by) = (self.ranged.take(), self.given_by.take());
+        let Some((methods, path)) = route else { return Vec::new() };
+        let Some((element, items)) = ranged else { return vec![(methods, path, given_by.map(|by| by.call))] };
+        if ways * items.len() > MAX_ROUTES {
+            return vec![(vec![None], None, None)];
+        }
+        let (ways, mut found) = (ways * items.len(), Vec::new());
+        for item in items {
+            self.item.insert(element, item);
+            found.extend(self.registrations(router, id, frame, ways));
+            self.item.remove(&element);
+        }
+        found
     }
 
     /// The methods and the path a call on a router gives, each none when only known at run time.
@@ -1469,8 +1579,9 @@ impl<'p> Linker<'p> {
                 Some(left + &self.text_within(*right, frame, depth + 1)?)
             }
             Expr::Local(variable) => {
-                if let Some((arg, outer)) = self.argument(expr, frame) {
-                    return self.text_within(arg?, &outer, depth + 1);
+                if let Some(Passed { arg, frame, by, .. }) = self.argument(expr, frame) {
+                    self.note(&Some(by));
+                    return self.text_within(arg?, &frame, depth + 1);
                 }
                 match self.program.vars[*variable].values[..] {
                     [value] => self.text_within(value, frame, depth + 1),
@@ -1485,18 +1596,81 @@ impl<'p> Linker<'p> {
                 let dir = self.package_dir(pkg, dir)?;
                 self.text_within(constant(self, &dir, name)?, &None, depth + 1)
             }
+            Expr::Element { index: false, of } => {
+                if let Some(Item { value, frame, by }) = self.item.get(&expr).cloned() {
+                    self.note(&by);
+                    return self.text_within(value, &frame, depth + 1);
+                }
+                if let Some(items) = self.items_of(*of, frame, &None, 0)
+                    && self.ranged.is_none()
+                {
+                    self.ranged = Some((expr, items));
+                }
+                None
+            }
             _ => None,
         }
     }
 
+    /// The items of a list written out in the code; none when some may only be known at run time.
+    fn items_of(&mut self, list: ExprId, frame: &Look, by: &Look, depth: usize) -> Option<Vec<Item>> {
+        if depth > MAX_DEPTH {
+            return None;
+        }
+        let items = |values: &[ExprId], frame: &Look, by: &Look| {
+            values.iter().map(|value| Item { value: *value, frame: frame.clone(), by: by.clone() }).collect()
+        };
+        let (values, frame) = match self.expr(list) {
+            Expr::List(values) => return Some(items(values, frame, by)),
+            Expr::Local(variable) => {
+                if let Some(Passed { arg, rest, frame, by }) = self.argument(list, frame) {
+                    let by = Some(by);
+                    return match arg {
+                        Some(arg) => self.items_of(arg, &frame, &by, depth + 1),
+                        None => Some(items(&rest, &frame, &by)),
+                    };
+                }
+                let variable = &self.program.vars[*variable];
+                if variable.param.is_some() {
+                    return None;
+                }
+                (variable.values.clone(), frame.clone())
+            }
+            _ => (self.package_variable(list).map(|given| self.given[given].values.clone())?, None),
+        };
+        match values[..] {
+            [value] => self.items_of(value, &frame, by, depth + 1),
+            _ => None,
+        }
+    }
+
+    fn note(&mut self, by: &Look) {
+        let mut at = by.as_ref();
+        while let Some(frame) = at {
+            if self.given_by.as_ref().is_some_and(|given| Rc::ptr_eq(given, frame)) {
+                return;
+            }
+            at = frame.outer.as_ref();
+        }
+        if by.is_some() {
+            self.given_by = by.clone();
+        }
+    }
+
     /// What a parameter stands for in the call being looked into, and where that is to be read.
-    fn argument(&self, expr: ExprId, frame: &Look) -> Option<(Option<ExprId>, Look)> {
+    fn argument(&self, expr: ExprId, frame: &Look) -> Option<Passed> {
         let Expr::Local(variable) = self.expr(expr) else { return None };
         let (func, index) = self.program.vars[*variable].param?;
         let mut at = frame.as_ref();
         while let Some(frame) = at {
             if frame.func == func {
-                return Some((frame.args.get(index).copied(), frame.outer.clone()));
+                let rest = frame.rest == Some(index);
+                return Some(Passed {
+                    arg: frame.args.get(index).copied().filter(|_| !rest),
+                    rest: frame.args.get(index..).filter(|_| rest).unwrap_or_default().to_vec(),
+                    frame: frame.outer.clone(),
+                    by: frame.clone(),
+                });
             }
             at = frame.outer.as_ref();
         }
@@ -1504,17 +1678,8 @@ impl<'p> Linker<'p> {
     }
 }
 
-/// A look into a call of `func`; none when it is already being looked into.
-fn enter(func: FuncId, args: &[ExprId], outer: &Look) -> Look {
-    let mut at = outer.as_ref();
-    while let Some(frame) = at {
-        if frame.func == func {
-            return None;
-        }
-        at = frame.outer.as_ref();
-    }
-    let (evaluated, served) = (RefCell::default(), RefCell::default());
-    Some(Rc::new(Frame { func, args: args.to_vec(), outer: outer.clone(), evaluated, served }))
+fn takes(func: &Func, args: usize) -> bool {
+    if func.variadic { args + 1 >= func.params.len() } else { args == func.params.len() }
 }
 
 fn returns_router(func: &Func, index: usize) -> bool {

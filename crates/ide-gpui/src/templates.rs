@@ -39,6 +39,59 @@ pub struct Live {
     pub scope: Option<String>,
 }
 
+/// Which expressions a postfix template puts in parentheses; `false`, `true` or `"loose"` in the files.
+#[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(from = "WrapValue", into = "WrapValue")]
+pub enum Wrap {
+    #[default]
+    Never,
+    /// Any with an operator, like `a + b`.
+    Compound,
+    /// Only those that bind looser than the comparison in the body, like `a || b`.
+    Loose,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum WrapValue {
+    Compound(bool),
+    Named(String),
+}
+
+impl From<WrapValue> for Wrap {
+    fn from(value: WrapValue) -> Self {
+        match value {
+            WrapValue::Compound(true) => Self::Compound,
+            WrapValue::Named(name) if name == "loose" => Self::Loose,
+            _ => Self::Never,
+        }
+    }
+}
+
+impl From<Wrap> for WrapValue {
+    fn from(wrap: Wrap) -> Self {
+        match wrap {
+            Wrap::Never => Self::Compound(false),
+            Wrap::Compound => Self::Compound(true),
+            Wrap::Loose => Self::Named("loose".into()),
+        }
+    }
+}
+
+impl Wrap {
+    fn is_never(&self) -> bool {
+        *self == Self::Never
+    }
+
+    fn needs_parentheses(self, expr: &str, language: &str) -> bool {
+        match self {
+            Self::Never => false,
+            Self::Compound => is_compound(expr) || (language == "php" && crate::phppostfix::joined(expr)),
+            Self::Loose => crate::postfixtypes::binds_looser_than_comparison(expr),
+        }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Postfix {
@@ -49,7 +102,7 @@ pub struct Postfix {
     pub body: String,
     pub variables: Vec<Var>,
     pub statement: bool,
-    pub wrap_compound: bool,
+    pub wrap_compound: Wrap,
     /// Offered only for expressions of these kinds (`postfixtypes::KINDS`); any when empty.
     pub expression_types: Vec<String>,
     /// The built-in this one is a copy of.
@@ -73,8 +126,8 @@ pub struct CustomPostfix {
     /// The built-in it was made from, whose generated values it keeps (Go's error checks).
     #[serde(skip_serializing_if = "String::is_empty")]
     pub source_id: String,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub wrap_compound: bool,
+    #[serde(skip_serializing_if = "Wrap::is_never")]
+    pub wrap_compound: Wrap,
 }
 
 impl CustomPostfix {
@@ -330,6 +383,124 @@ fn unity_context(language: &str, path: &Path) -> Option<&'static str> {
     path.ancestors().skip(1).any(ide_workspace::unity::is_project).then_some(context)
 }
 
+pub const PYTHON_STATEMENT: &str = "python-statement";
+pub const PYTHON_EXPRESSION: &str = "python-expression";
+
+/// The contexts Settings offers, by group: id and label. Others (of plugins and features) are typed.
+pub const CONTEXTS: &[(&str, &[(&str, &str)])] = &[
+    ("Everywhere", &[("any", "Everywhere")]),
+    (
+        "Languages",
+        &[
+            ("c", "C"),
+            ("cpp", "C++"),
+            ("csharp", "C#"),
+            ("django-html", "Django HTML"),
+            ("dockerfile", "Dockerfile"),
+            ("go", "Go"),
+            ("html", "HTML"),
+            ("http", "HTTP"),
+            ("java", "Java"),
+            ("javascript", "JavaScript"),
+            ("javascriptreact", "JavaScript JSX"),
+            ("jinja-html", "Jinja HTML"),
+            ("json", "JSON"),
+            ("kotlin", "Kotlin"),
+            ("markdown", "Markdown"),
+            ("php", "PHP"),
+            ("python", "Python"),
+            ("ruby", "Ruby"),
+            ("rust", "Rust"),
+            ("shellscript", "Shell Script"),
+            ("sql", "SQL"),
+            ("svelte", "Svelte"),
+            ("toml", "TOML"),
+            ("typescript", "TypeScript"),
+            ("typescriptreact", "TypeScript JSX"),
+            ("vue", "Vue"),
+            ("xml", "XML"),
+            ("yaml", "YAML"),
+            ("zig", "Zig"),
+        ],
+    ),
+    ("Web", &[("jsx", "JSX")]),
+    ("Python", &[(PYTHON_STATEMENT, "Statement"), (PYTHON_EXPRESSION, "Expression")]),
+    ("HTTP Client", &[(crate::httpedit::REQUEST, "HTTP request")]),
+    (
+        "Unity",
+        &[
+            ("unity-csharp", "C# script"),
+            ("unity-asmdef", "Assembly definition"),
+            ("unity-asmref", "Assembly reference"),
+        ],
+    ),
+];
+
+/// Whether a statement or an expression belongs at `offset` of a Python file; `None` in comments and strings.
+pub fn python_context(text: &str, offset: usize) -> Option<&'static str> {
+    let before = text.get(..offset)?;
+    let word = before.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    let line = word.rfind('\n').map_or(0, |i| i + 1);
+    let head = word[line..].trim();
+    let in_expression = crate::smartkeys::parsed("python", text, |root| {
+        let mut open = 0usize;
+        let mut cursor = root.walk();
+        // The tokens before the word, in order: a bracket still open holds an expression, also over lines.
+        loop {
+            let node = cursor.node();
+            let skipped = matches!(node.kind(), "comment" | "string") && node.end_byte() <= word.len();
+            if node.start_byte() < word.len() {
+                if matches!(node.kind(), "comment" | "string_content")
+                    && (node.end_byte() > word.len() || (node.kind() == "comment" && node.start_byte() >= line))
+                {
+                    return Some(None);
+                }
+                if !skipped && cursor.goto_first_child() {
+                    continue;
+                }
+                match node.kind() {
+                    // The word starts the text of the string.
+                    "string_start" if node.end_byte() == word.len() => return Some(None),
+                    "(" | "[" | "{" => open += 1,
+                    ")" | "]" | "}" => open = open.saturating_sub(1),
+                    _ => {}
+                }
+            }
+            while !cursor.goto_next_sibling() {
+                if !cursor.goto_parent() {
+                    return Some(Some(open > 0));
+                }
+            }
+            if cursor.node().start_byte() >= word.len() {
+                return Some(Some(open > 0));
+            }
+        }
+    })
+    .unwrap_or(Some(false))?;
+    let continued = word[..line].trim_end_matches(['\n', '\r']).ends_with('\\');
+    let header = head.strip_prefix("async ").unwrap_or(head).split(|c: char| !c.is_alphanumeric()).next();
+    let opens_body = head.ends_with(':')
+        && header.is_some_and(|w| {
+            matches!(
+                w,
+                "if" | "elif"
+                    | "else"
+                    | "for"
+                    | "while"
+                    | "try"
+                    | "except"
+                    | "finally"
+                    | "with"
+                    | "def"
+                    | "class"
+                    | "match"
+                    | "case"
+            )
+        });
+    let statement = !in_expression && !continued && (head.is_empty() || head.ends_with(';') || opens_body);
+    Some(if statement { PYTHON_STATEMENT } else { PYTHON_EXPRESSION })
+}
+
 /// The web's `applicableTemplates`; `context` is what the caret's place adds to the language.
 pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool, context: Option<&'static str>) -> Vec<Live> {
     let unity = unity_context(language, path);
@@ -351,7 +522,7 @@ pub const POSTFIX_FILE: &str = FILES[2];
 const TS_LANGS: &[&str] = &["typescript", "typescriptreact", "javascript", "javascriptreact", "vue", "svelte"];
 
 /// The language groups of postfix templates: the id prefix, the title and the languages.
-pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 10] = [
+pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 11] = [
     ("ts", "JavaScript / TypeScript", TS_LANGS),
     ("rust", "Rust", &["rust"]),
     ("py", "Python", &["python"]),
@@ -362,6 +533,7 @@ pub const POSTFIX_GROUPS: [(&str, &str, &[&str]); 10] = [
     ("cs", "C#", &["csharp"]),
     ("c", "C", &["c", "objective-c"]),
     ("cpp", "C++", &["cpp", "objective-cpp"]),
+    ("php", "PHP", &["php"]),
 ];
 
 /// The built-in postfix templates of `group`.
@@ -844,6 +1016,7 @@ fn call(f: &str, a: &[String], env: &Env) -> String {
         "user" => env.user.clone(),
         "clipboard" => env.clipboard.clone(),
         "suggestVariableName" => suggest_variable_name(&env.expression, &env.language, ""),
+        "unusedVariable" => crate::phppostfix::unused_variable(&env.before, &env.expression, a),
         "expressionText" => env.expression.clone(),
         "commentStart" => {
             let (line, block) = comment_tokens(&env.language);
@@ -896,11 +1069,11 @@ fn common_prefix(a: &str, b: &str) -> String {
     a.chars().zip(b.chars()).take_while(|(x, y)| x == y).map(|(x, _)| x).collect()
 }
 
-fn indentation(line: &str) -> &str {
+pub(crate) fn indentation(line: &str) -> &str {
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
+pub(crate) fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
     let mut lines: Vec<&str> = text.split('\n').collect();
     if lines.len() > 1 && lines[lines.len() - 1].trim().is_empty() {
         lines.pop();
@@ -1148,7 +1321,8 @@ pub fn postfix_rows(site: &Site, user: &User, asked: bool) -> Vec<Row> {
         return Vec::new();
     }
     let targets = text_targets(site.before, site.language);
-    if targets.is_empty() {
+    // PHP's dot joins strings: Enter behind it is a new line, not the first template.
+    if targets.first().is_none_or(|t| !asked && site.language == "php" && t.key.is_empty()) {
         return Vec::new();
     }
     postfix_for(user, site.language)
@@ -1186,13 +1360,19 @@ fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
     let own = format!("\n{}", indentation(line_of_from(site.before, from)));
     let level = t.body.lines().find(|l| l.contains("$EXPR$")).map_or("", indentation);
     let text = target.expr.replace(&own, &format!("\n{level}"));
-    let expr = if t.wrap_compound && is_compound(&target.expr) { format!("({text})") } else { text };
+    let expr = if t.wrap_compound.needs_parentheses(&target.expr, site.language) { format!("({text})") } else { text };
     let mut env = env_of(site);
     env.expression = target.expr.clone();
     let mut predefined = HashMap::from([("EXPR".to_owned(), expr)]);
     let source = if t.source_id.is_empty() { &t.id } else { &t.source_id };
     let values = go_error_values(source, &target.expr, site.go_return);
     predefined.extend(values.into_iter().map(|(name, value)| (name.to_owned(), value)));
+    // `=` binds tighter than these.
+    let words = target.expr.to_ascii_lowercase();
+    let word = words.split_whitespace().any(|w| matches!(w, "and" | "or" | "xor"));
+    if source == "php.var" && word && crate::phppostfix::joined(&target.expr) {
+        predefined.insert("EXPR".to_owned(), format!("({})", target.expr));
+    }
     let fill = Fill { predefined, selection: None };
     // The later lines start where the expression's first one does.
     let base = indentation(line_of_from(site.before, from));
@@ -1275,7 +1455,7 @@ pub struct Entry {
 }
 
 /// The web's `surroundersFor` plus `surroundEntries`: language surrounders (1-9, 0, A-Z) then the `$SELECTION$` templates.
-/// `indented`: the text's first line is, so it is likely inside a block.
+/// `indented`: the text's first line is, so it is likely inside a block; `context`: what the text adds to the language.
 pub fn surround_entries(
     user: &User,
     language: &str,
@@ -1283,6 +1463,7 @@ pub fn surround_entries(
     inline: bool,
     indented: bool,
     templates_only: bool,
+    context: Option<&'static str>,
 ) -> Vec<Entry> {
     let all: &[Surrounder] = data().surrounders.get(language).map_or(&[], Vec::as_slice);
     let statements = (lines || !inline)
@@ -1310,7 +1491,7 @@ pub fn surround_entries(
             template: false,
         });
     }
-    for t in applicable(user, language, Path::new(""), true, None).into_iter().filter(|t| uses_selection(&t.body)) {
+    for t in applicable(user, language, Path::new(""), true, context).into_iter().filter(|t| uses_selection(&t.body)) {
         let at = t.abbrev.chars().position(|c| used.insert(c.to_ascii_uppercase()));
         let mnemonic = at.and_then(|i| t.abbrev.chars().nth(i).map(|c| (c, Some(i))));
         out.push(Entry {
@@ -1365,6 +1546,28 @@ pub fn surround_snippet(entry: &Entry, selection: &str, indent: &str, site: &Sit
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn python_tells_statements_from_expressions() {
+        let at = |text: &str| python_context(&text.replace('\u{a6}', ""), text.find('\u{a6}').unwrap());
+        for text in ["pr\u{a6}", "def f():\n    pr\u{a6}\n", "x = 1; pr\u{a6}", "if x: pr\u{a6}", "f(\n  1,\n)\n\u{a6}"]
+        {
+            assert_eq!(at(text), Some(PYTHON_STATEMENT), "{text}");
+        }
+        for text in [
+            "x = pr\u{a6}",
+            "f(\n    pr\u{a6}\n)",
+            "x = [\n    pr\u{a6}",
+            "x = 1 + \\\n    pr\u{a6}",
+            "return pr\u{a6}",
+            "d = {'a': pr\u{a6}}",
+        ] {
+            assert_eq!(at(text), Some(PYTHON_EXPRESSION), "{text}");
+        }
+        for text in ["# pr\u{a6}", "x = 'pr\u{a6}'", "\"\"\"\npr\u{a6}\n\"\"\""] {
+            assert_eq!(at(text), None, "{text}");
+        }
+    }
 
     #[test]
     fn the_settings_page_edits_deletes_and_restores_templates_in_the_user_file() {
@@ -1615,6 +1818,8 @@ mod tests {
         assert_eq!((t.expr.as_str(), t.statement), ("a.b()", false));
         assert!(postfix_target("x = 1.", "rust").is_none());
         assert!(postfix_target("x..i", "rust").is_none());
+        let t = postfix_target("n < 2.if", "python").unwrap();
+        assert_eq!((t.expr.as_str(), t.key.as_str()), ("2", "if"), "the key ends the number");
         assert!(is_compound("a + b") && !is_compound("a.b(c + d)") && !is_compound("a::b"));
     }
 
@@ -1645,6 +1850,39 @@ mod tests {
     }
 
     #[test]
+    fn an_expression_next_to_a_comparison_keeps_its_meaning() {
+        for (language, code, expected) in [
+            ("typescript", "a ?? b.null", "if ((a ?? b) == null) {"),
+            ("typescript", "a || b.fori", "for (let i = 0; i < (a || b); i++) {"),
+            ("typescript", "a?.b.null", "if (a?.b == null) {"),
+            ("typescript", "xs.length - n.fori", "for (let i = 0; i < xs.length - n; i++) {"),
+            ("java", "c ? a : b.notnull", "if ((c ? a : b) != null) {"),
+            ("java", "new Box<String>().nn", "if (new Box<String>() != null) {"),
+            ("python", "a if c else b.ifnn", "if (a if c else b) is not None:"),
+            ("python", "a + b.nn", "if a + b is not None:"),
+            ("python", "n < 2.if", "if n < 2:"),
+            ("go", "a || b.nil", "if (a || b) == nil {"),
+            ("kotlin", "a || b.fori", "for (i in 0 until (a || b)) {"),
+            ("csharp", "a && b.null", "if ((a && b) == null)"),
+        ] {
+            let whole = 0..code.rfind('.').unwrap();
+            let rows = tab_postfix(&site(code, language), &User::default(), &[whole]);
+            let text = snippet::parse(&rows.last().unwrap_or_else(|| panic!("{code}")).1.snippet).text;
+            assert_eq!(text.lines().next(), Some(expected), "{code}");
+        }
+    }
+
+    #[test]
+    fn the_parentheses_of_a_postfix_template_keep_their_place_in_the_file() {
+        let own: CustomPostfix = serde_json::from_str(r#"{"wrapCompound": "loose"}"#).unwrap();
+        assert_eq!(own.wrap_compound, Wrap::Loose);
+        assert!(serde_json::to_string(&own).unwrap().contains(r#""wrapCompound":"loose""#));
+        let old: CustomPostfix = serde_json::from_str(r#"{"wrapCompound": true}"#).unwrap();
+        assert_eq!(old.wrap_compound, Wrap::Compound);
+        assert!(!serde_json::to_string(&CustomPostfix::default()).unwrap().contains("wrapCompound"));
+    }
+
+    #[test]
     fn surround_target_is_the_multi_line_statement() {
         let text = "fn f() {\n    if a {\n        b();\n    }\n    c(); d();\n}";
         let stmt = 13..38;
@@ -1669,7 +1907,7 @@ mod tests {
 
     #[test]
     fn surround_lists_surrounders_then_selection_templates() {
-        let e = surround_entries(&User::default(), "java", true, false, false, false);
+        let e = surround_entries(&User::default(), "java", true, false, false, false, None);
         assert_eq!(e[0].mnemonic, Some(('1', None)));
         assert!(e.iter().take_while(|x| !x.template).count() > 5);
         let s = surround_snippet(&e[0], "a();\nb();", "    ", &site("", "java"));
@@ -1738,6 +1976,29 @@ mod tests {
         }
         assert_eq!(expand_postfix("go", "err.rr", None), Some(check("if err != nil", "return err")));
         assert_eq!(expand_postfix("go", "x := f.Close().rr", None), None);
+    }
+
+    #[test]
+    fn php_has_postfix_templates() {
+        for (code, want) in [
+            ("$a && $b.if", "if ($a && $b) {\n    \n}"),
+            ("$a.$b.nn", "if (($a.$b) !== null) {\n    \n}"),
+            ("$user->getName().var", "$name = $user->getName();"),
+            ("$user['user'].var", "$userValue = $user['user'];"),
+            ("$x = $row->is_open.not", "$x = !$row->is_open"),
+            (
+                "foreach ($rows as $item) {\n    $item.foreach",
+                "foreach ($rows as $item) {\n    foreach ($item as $child) {\n        \n    }",
+            ),
+            ("$a['x'].isset", "isset($a['x'])"),
+            ("($a or $b).var", "$value = ($a or $b);"),
+        ] {
+            let got = expand_postfix("php", &format!("<?php\n{code}"), None);
+            assert_eq!(got.as_deref().map(|t| &t[6..]), Some(want), "{code}");
+        }
+        assert_eq!(expand_postfix("php", "<?php\nFOO.isset", None), None);
+        assert!(postfix_rows(&site("<?php\n$a.", "php"), &User::default(), false).is_empty());
+        assert!(!postfix_rows(&site("<?php\n$a.i", "php"), &User::default(), false).is_empty());
     }
 
     #[test]
@@ -1839,7 +2100,7 @@ mod tests {
     #[test]
     fn php_ruby_and_swift_surrounders() {
         let labels = |language: &str, indented: bool| -> Vec<String> {
-            let entries = surround_entries(&User::default(), language, true, false, indented, false);
+            let entries = surround_entries(&User::default(), language, true, false, indented, false, None);
             entries.into_iter().filter(|e| !e.template).map(|e| e.label).collect()
         };
         assert_eq!(
@@ -1850,13 +2111,22 @@ mod tests {
         assert!(labels("ruby", false).contains(&"BEGIN { }".to_owned()));
         assert!(!labels("ruby", true).contains(&"BEGIN { }".to_owned()), "BEGIN is for the top level");
         let wrap = |language: &str, label: &str, selection: &str| {
-            let entries = surround_entries(&User::default(), language, true, false, false, false);
+            let entries = surround_entries(&User::default(), language, true, false, false, false, None);
             let entry = entries.iter().find(|e| e.label == label).unwrap();
             snippet::parse(&surround_snippet(entry, selection, "", &site("", language))).text
         };
         assert_eq!(wrap("php", "for", "work();"), "for ($i = 0; $i < ; $i++) {\n    work();\n}");
         assert_eq!(wrap("php", "foreach", "work();"), "foreach ( as $value) {\n    work();\n}");
         assert_eq!(wrap("php", "try / catch", "$b;"), "try {\n    $b;\n} catch (\\Exception $e) {\n    \n}");
+        assert_eq!(wrap("django-html", "if", "<p>"), "{% if condition %}\n    <p>\n{% endif %}");
+        assert_eq!(wrap("jinja-html", "for", "<p>"), "{% for item in items %}\n    <p>\n{% endfor %}");
+        let inline = surround_entries(&User::default(), "django-html", false, true, false, false, None);
+        assert_eq!(inline.iter().filter(|e| !e.template).map(|e| e.label.as_str()).collect::<Vec<_>>(), ["{{ }}"]);
+        let tag = |context| {
+            let all = surround_entries(&User::default(), "typescriptreact", false, true, false, true, context);
+            all.iter().any(|e| e.id == "surround.html.tag")
+        };
+        assert!(tag(Some("jsx")) && !tag(None));
         assert_eq!(wrap("swift", "repeat / while", "a()"), "repeat {\n    a()\n} while ()");
         assert_eq!(wrap("ruby", "unless", "a\nb"), "unless \n    a\n    b\nend");
     }

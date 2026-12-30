@@ -104,6 +104,7 @@ actions!(
         SvnProperties,
         SvnCreateLine,
         SvnMergeFrom,
+        SvnSwitch,
         SvnRelocate,
         SvnCleanup,
         SvnIncoming,
@@ -162,6 +163,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             RenameSymbol,
             FindReferences,
             crate::fileusages::FindUsagesInFile,
+            crate::usagesettings::FindUsagesSettings,
             GoToDefinition,
             crate::lsp::GotoSourceDefinition,
             crate::lsp::GotoProjectConfig,
@@ -195,6 +197,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             CycleCase,
             crate::actions::CompleteStatement,
             crate::actions::Unwrap,
+            crate::actions::UpdateTag,
             crate::actions::NextEditPoint,
             crate::actions::PreviousEditPoint,
             crate::actions::FillParagraph,
@@ -284,9 +287,44 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.new_task(window, cx))
     });
+    on!(project.is_some() && ws.active_editor(cx).is_some(), crate::agent::SendToAgent, |this, window, cx| {
+        this.send_to_agent(None, window, cx)
+    });
     on!(project == Some(true), crate::agent::AgentSettings, |this, window, cx| {
         this.show_tool(ToolId::Agent, cx);
         this.agent_panel().update(cx, |a, cx| a.open_settings(crate::agent::mcp::SettingsTab::Agents, window, cx))
+    });
+    {
+        use crate::agent::review::{self, hunks};
+        let waiting = !ws.reviews().read(cx).is_empty();
+        on!(waiting, review::NextAgentChange, |this, window, cx| this.go_to_agent_change(true, window, cx));
+        on!(waiting, review::PreviousAgentChange, |this, window, cx| this.go_to_agent_change(false, window, cx));
+        on!(waiting, review::NextAgentFile, |this, _, cx| this.go_to_agent_file(true, cx));
+        on!(waiting, review::PreviousAgentFile, |this, _, cx| this.go_to_agent_file(false, cx));
+        on!(waiting, review::UndoAgentChange, |this, window, cx| this.on_agent_change(true, hunks::undo, window, cx));
+        on!(waiting, review::KeepAgentChange, |this, window, cx| this.on_agent_change(
+            true,
+            |v, i, _, cx| hunks::keep(v, i, cx),
+            window,
+            cx
+        ));
+        on!(waiting, review::UndoAgentFile, |this, window, cx| this.on_agent_change(false, hunks::undo, window, cx));
+        on!(waiting, review::KeepAgentFile, |this, window, cx| this.on_agent_change(
+            false,
+            |v, i, _, cx| hunks::keep(v, i, cx),
+            window,
+            cx
+        ));
+        on!(waiting, review::KeepAllAgentChanges, |this, _, cx| {
+            this.reviews().clone().update(cx, |q, cx| q.keep_all(cx))
+        });
+        on!(waiting, review::UndoAllAgentChanges, |this, window, cx| this.undo_all_agent_changes(window, cx));
+    }
+    on!(project.is_some(), crate::agent::SortTasksByCreated, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| a.sort_by_updated(false, cx));
+    });
+    on!(project.is_some(), crate::agent::SortTasksByUpdated, |this, _, cx| {
+        this.agent_panel().update(cx, |a, cx| a.sort_by_updated(true, cx));
     });
     on!(ws.agent_panel().read(cx).selected_task().is_some(), crate::agent::ExportConversation, |this, _, cx| {
         this.agent_panel().update(cx, |a, cx| {
@@ -503,6 +541,15 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     let android =
         project == Some(true) && ws.run_bar().read(cx).run().read(cx).configs().iter().any(|c| c.kind == "android");
+    on!(android, crate::android::build::BuildApk, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Apk, cx)
+    });
+    on!(android, crate::android::build::BuildAppBundle, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Bundle, cx)
+    });
+    on!(android, crate::android::build::CleanAndroidProject, |this, _, cx| {
+        crate::android::build::start(this, crate::android::build::Goal::Clean, cx)
+    });
     on!(android, AndroidAttach, |this, window, cx| crate::android::attach::choose(this, window, cx));
     on!(flutter, FlutterAttach, |this, _, cx| {
         crate::flutter::attach(this, cx);
@@ -877,6 +924,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnProperties, SVN_PROPERTIES);
     svn!(SvnCreateLine, SVN_LINE);
     svn!(SvnMergeFrom, SVN_MERGE);
+    svn!(SvnSwitch, SVN_SWITCH);
     svn!(SvnRelocate, SVN_RELOCATE);
     svn!(SvnCleanup, SVN_CLEANUP);
     let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
@@ -989,7 +1037,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(true, LocalHistoryPutLabel, |this, window, cx| this.put_label(window, cx));
     on!(true, crate::gitlab::ShowAccounts, |this, window, cx| {
-        this.gitlab_accounts().update(cx, |d, cx| d.open(window, cx))
+        this.gitlab_accounts(window, cx).update(cx, |d, cx| d.open(window, cx))
     });
     on!(true, crate::gitlab::ShowMergeRequests, |this, window, cx| this.open_tool(ToolId::MergeRequests, window, cx));
     on!(true, crate::gitlab::ShowPipelines, |this, window, cx| this.open_tool(ToolId::Pipelines, window, cx));
@@ -1038,6 +1086,7 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Debug", ViewDebug),
         MenuItem::separator(),
         MenuItem::action("Show Bytecode", crate::bytecode::ShowBytecode),
+        MenuItem::action("Show Effective POM", crate::maven::ShowEffectivePom),
         MenuItem::separator(),
         MenuItem::action("Compact Mode", ToggleCompactMode).checked(crate::theme::compact()),
     ];
@@ -1189,6 +1238,15 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
         MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
+        MenuItem::Submenu(Menu {
+            name: "Android Build".into(),
+            items: vec![
+                MenuItem::action("Build APK", crate::android::build::BuildApk),
+                MenuItem::action("Build App Bundle", crate::android::build::BuildAppBundle),
+                MenuItem::action("Clean Project", crate::android::build::CleanAndroidProject),
+            ],
+            disabled: false,
+        }),
         MenuItem::Submenu(Menu {
             name: "Android Devices".into(),
             items: vec![
@@ -1414,11 +1472,15 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Go to Line\u{2026}", GoToLine),
                 MenuItem::action("File Structure", FileStructure),
                 MenuItem::separator(),
+                MenuItem::action("Last Edit Location", crate::lsp::LastEditLocation),
+                MenuItem::action("Next Edit Location", crate::lsp::NextEditLocation),
+                MenuItem::separator(),
                 MenuItem::action("Go to Definition", GoToDefinition),
                 MenuItem::action("Go to Source Definition", crate::lsp::GotoSourceDefinition),
                 MenuItem::action("Actions for URL\u{2026}", crate::endpoints::UrlActions),
                 MenuItem::action("Find References", FindReferences),
                 MenuItem::action("Find Usages in File", crate::fileusages::FindUsagesInFile),
+                MenuItem::action("Find Usages Settings\u{2026}", crate::usagesettings::FindUsagesSettings),
                 MenuItem::action("Test", crate::gototest::GotoTest),
                 MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
@@ -1566,6 +1628,7 @@ pub fn menus() -> Vec<Menu> {
                         MenuItem::action("Unlock\u{2026}", SvnUnlock),
                         MenuItem::action("Properties", SvnProperties),
                         MenuItem::action("Create Branch or Tag\u{2026}", SvnCreateLine),
+                        MenuItem::action("Switch\u{2026}", SvnSwitch),
                         MenuItem::action("Merge From\u{2026}", SvnMergeFrom),
                         MenuItem::action("Relocate\u{2026}", SvnRelocate),
                         MenuItem::action("Cleanup", SvnCleanup),

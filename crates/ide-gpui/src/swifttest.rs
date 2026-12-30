@@ -2,10 +2,11 @@
 //! them (`features/run/testing/swift.ts`), and the filters that rerun failed tests (`testing/rerun.ts`).
 
 use crate::links::FileTarget;
+use crate::testcompare::{Comparison, swift as compare};
 use crate::testtree::{Event, LineParser, Status};
 use ide_run::RunConfig;
 use regex::Regex;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -32,23 +33,28 @@ const RECORD: &str = "{\"kind\":";
 /// Swift Testing's event stream records in a line of `swift test` output, and the rest of the line: the
 /// stream is written to the same stdout as the readable output, so a record and a line of text may share a line.
 pub fn split_records(line: &str) -> (Vec<Value>, String) {
-    let (mut records, mut text, mut rest) = (Vec::new(), String::new(), line);
-    while let Some(at) = rest.find(RECORD) {
-        let mut stream = serde_json::Deserializer::from_str(&rest[at..]).into_iter::<Value>();
+    let (records, gaps) = records_and_gaps(line);
+    (records, gaps.concat())
+}
+
+/// [`split_records`], with the text before each record and after the last one instead of all of it together.
+fn records_and_gaps(line: &str) -> (Vec<Value>, Vec<&str>) {
+    let (mut records, mut gaps, mut from, mut at) = (Vec::new(), Vec::new(), 0, 0);
+    while let Some(found) = line[at..].find(RECORD) {
+        at += found;
+        let mut stream = serde_json::Deserializer::from_str(&line[at..]).into_iter::<Value>();
         match stream.next() {
             Some(Ok(v)) if is_stream_record(&v) => {
-                text.push_str(&rest[..at]);
+                gaps.push(&line[from..at]);
                 records.push(v);
-                rest = &rest[at + stream.byte_offset()..];
+                at += stream.byte_offset();
+                from = at;
             }
-            _ => {
-                text.push_str(&rest[..at + RECORD.len()]);
-                rest = &rest[at + RECORD.len()..];
-            }
+            _ => at += RECORD.len(),
         }
     }
-    text.push_str(rest);
-    (records, text)
+    gaps.push(&line[from..]);
+    (records, gaps)
 }
 
 /// A record of the event stream this module asks for (`--experimental-event-stream-version 0`): a `test` or an
@@ -128,6 +134,81 @@ impl ConsoleFilter {
     }
 }
 
+const EVENT_START: &str = "{\"kind\":\"event\",\"payload\":{";
+static EVENT_END: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""testID":("(?:[^"\\]|\\.)*")\},"version":(?:\d+|"[^"]*")\}"#).unwrap());
+static EVENT_KIND: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#""kind":"(testStarted|testSkipped|testCancelled|issueRecorded|testEnded)""#).unwrap()
+});
+static EVENT_TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""instant":\{"absolute":([\d.]+),"#).unwrap());
+static MESSAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#""symbol":"(\w+)","text":("(?:[^"\\\n]|\\.)*")"#).unwrap());
+
+/// Reads the events that other output broke in two: SwiftPM forwards the test process's stdout and stderr as they
+/// come, so the runner's own lines can land inside a long record. Where they start is not marked, so the fields are
+/// read one by one, and the one with the text inside is lost.
+#[derive(Default)]
+struct BrokenEvents {
+    /// The text since the start of a record without an end; empty: none is open.
+    open: String,
+}
+
+impl BrokenEvents {
+    fn feed(&mut self, text: &str) -> Vec<Value> {
+        let mut parts = text.split(EVENT_START);
+        let rest = parts.next().unwrap_or_default();
+        let mut records = Vec::new();
+        if !self.open.is_empty() {
+            self.open.push('\n');
+            records.extend(self.add(rest));
+        }
+        for part in parts {
+            self.open = EVENT_START.to_owned();
+            records.extend(self.add(part));
+        }
+        records
+    }
+
+    fn add(&mut self, part: &str) -> Option<Value> {
+        self.open.push_str(part);
+        if let Some(end) = EVENT_END.captures(part) {
+            return broken_event(&std::mem::take(&mut self.open), &end[1]);
+        }
+        if self.open.len() > MAX_RECORD {
+            self.open = String::new();
+        }
+        None
+    }
+}
+
+fn broken_event(json: &str, test_id: &str) -> Option<Value> {
+    // The text inside can be JSON too: the record's own fields come before a guess.
+    let kind = match EVENT_KIND.captures(json) {
+        Some(m) => m.get(1)?.as_str(),
+        None => json.contains("\"issue\":{").then_some("issueRecorded")?,
+    };
+    let id: String = serde_json::from_str(test_id).ok()?;
+    let time = EVENT_TIME.captures(json).and_then(|m| m[1].parse::<f64>().ok());
+    // A string with other text inside that JSON doesn't allow is left out.
+    let messages: Vec<Value> = MESSAGE
+        .captures_iter(json)
+        .filter_map(|m| Some(json!({"symbol": &m[1], "text": serde_json::from_str::<String>(&m[2]).ok()?})))
+        .collect();
+    let has = |symbol: &str| messages.iter().any(|m| m["symbol"] == symbol);
+    let known = !has("fail") && (has("passWithKnownIssue") || json.contains("\"isKnown\":true"));
+    Some(json!({
+        "kind": "event",
+        "version": 0,
+        "payload": {
+            "kind": kind,
+            "testID": id,
+            "instant": {"absolute": time},
+            "issue": {"isKnown": known},
+            "messages": messages,
+        },
+    }))
+}
+
 /// `TallyTests.TallySuite/addsPrices()/TallySwiftTests.swift:5:6` → `[TallyTests, TallySuite, addsPrices()]`: the
 /// module, the enclosing types and the function, without the source location.
 pub fn test_path(id: &str) -> Vec<String> {
@@ -174,6 +255,12 @@ pub struct TestParser {
     locations: HashMap<String, FileTarget>,
     started: HashMap<String, f64>,
     failed: HashSet<String>,
+    /// The tests that called `Test.cancel()`.
+    cancelled: HashSet<String>,
+    broken: BrokenEvents,
+    /// The path of a failed `XCTAssertEqual`, its message and the lines after it, which may be its values', up to
+    /// XCTest's next line.
+    message: Option<(Vec<String>, Vec<String>)>,
     xc: (u32, u32, u32, f64),
     st: Option<(u32, u32, u32, f64)>,
     st_counts: (u32, u32, u32),
@@ -183,6 +270,9 @@ pub struct TestParser {
     /// The XCTest test between its `started` line and its result.
     running: Option<String>,
 }
+
+/// How many lines to hold for the end of an XCTest message, as the test may print any number after it.
+const MAX_MESSAGE_LINES: usize = 10_000;
 
 /// The path of an XCTest failure, without text the code under test printed before it on the line.
 fn after_output(path: &str) -> &str {
@@ -290,6 +380,15 @@ impl TestParser {
                 out.extend(at.map(|target| Event::Location { path: path.clone(), target }));
                 out.push(Event::Result { path, status: Status::Skipped, ms: None });
             }
+            "testCancelled" => {
+                self.cancelled.insert(id.to_owned());
+                // Cancelled by a trait's `provideScope`, a test has no other events.
+                if !self.started.contains_key(id) {
+                    self.st_counts.2 += 1;
+                    out.extend(at.map(|target| Event::Location { path: path.clone(), target }));
+                    out.push(Event::Result { path, status: Status::Skipped, ms: None });
+                }
+            }
             "issueRecorded" if p["issue"]["isKnown"] != true => {
                 // A warning (`Issue.record(_:severity: .warning)`) is reported, but the test still passes.
                 let issue = &p["issue"];
@@ -299,6 +398,11 @@ impl TestParser {
                     if let Some(target) = location(&issue["sourceLocation"]) {
                         out.push(Event::Location { path: path.clone(), target });
                     }
+                    let compared = match &issue["_expression"] {
+                        Value::Null => p["messages"][0]["text"].as_str().and_then(compare::of_message),
+                        expression => compare::of_expression(expression),
+                    };
+                    out.extend(compared.map(|comparison| Event::Comparison { path: path.clone(), comparison }));
                 }
                 for m in p["messages"].as_array().into_iter().flatten() {
                     if let Some(text) = m["text"].as_str() {
@@ -309,14 +413,24 @@ impl TestParser {
             "testEnded" => {
                 let from = self.started.get(id);
                 let ms = from.zip(p["instant"]["absolute"].as_f64()).map(|(a, b)| ((b - a) * 1000.).max(0.));
-                let failed = self.failed.contains(id);
-                out.extend(at.map(|target| Event::Location { path: path.clone(), target }));
-                if failed {
-                    self.st_counts.1 += 1;
+                let messages = p["messages"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let says = |symbol: &str| messages.iter().any(|m| m["symbol"] == symbol);
+                // Some toolchains repeat the outcome here: the issue's own record can be lost.
+                let status = if self.failed.contains(id) || says("fail") {
+                    Status::Failed
+                // A parameterized test with cancelled cases still passes, so the outcome comes before `testCancelled`.
+                } else if says("skip") || (self.cancelled.contains(id) && messages.is_empty()) {
+                    Status::Skipped
                 } else {
-                    self.st_counts.0 += 1;
+                    Status::Passed
+                };
+                out.extend(at.map(|target| Event::Location { path: path.clone(), target }));
+                match status {
+                    Status::Failed => self.st_counts.1 += 1,
+                    Status::Skipped => self.st_counts.2 += 1,
+                    _ => self.st_counts.0 += 1,
                 }
-                out.push(Event::Result { path, status: if failed { Status::Failed } else { Status::Passed }, ms });
+                out.push(Event::Result { path, status, ms });
             }
             _ => {}
         }
@@ -336,7 +450,12 @@ impl TestParser {
             let path = self.xc_path(&m, 3);
             let target =
                 FileTarget { path: after_output(&m[1]).to_owned(), line: m[2].parse().ok(), col: None, by_name: false };
-            return vec![Event::Location { path: path.clone(), target }, Event::Output { path, line: m[8].to_owned() }];
+            let mut out = self.end_message();
+            if compare::is_equality(&m[8]) {
+                self.message = Some((path.clone(), vec![m[8].to_owned()]));
+            }
+            out.extend([Event::Location { path: path.clone(), target }, Event::Output { path, line: m[8].to_owned() }]);
+            return out;
         }
         if let Some(m) = XC_CASE.captures(line) {
             let name = (1..=5).filter_map(|i| m.get(i)).map(|n| n.as_str()).collect::<Vec<_>>().join(".");
@@ -350,12 +469,14 @@ impl TestParser {
             // quote.
             let expected = if status == Status::Running { None } else { Some(&name) };
             if !line.starts_with("Test Case") && self.running.as_ref() != expected {
-                return Vec::new();
+                return self.hold(line);
             }
+            let mut out = self.end_message();
             self.running = (status == Status::Running).then_some(name);
             let ms = m.get(7).and_then(|d| d.as_str().parse::<f64>().ok()).map(|s| s * 1000.);
             let path = self.xc_path(&m, 1);
-            return vec![Event::Result { path, status, ms }];
+            out.push(Event::Result { path, status, ms });
+            return out;
         }
         if let Some(m) = XC_TOTAL.captures(line) {
             // The last `Executed` line is the run's (`All tests`); the ones before it are its suites'.
@@ -363,18 +484,58 @@ impl TestParser {
             let (total, skipped, failed) = (n(1), n(2), n(3));
             self.xc =
                 (total.saturating_sub(skipped.saturating_add(failed)), failed, skipped, m[4].parse().unwrap_or(0.));
-            return vec![self.summary()];
+            let mut out = self.end_message();
+            out.push(self.summary());
+            return out;
+        }
+        self.hold(line)
+    }
+
+    /// Keeps `line` as a possible part of the message before it.
+    fn hold(&mut self, line: &str) -> Vec<Event> {
+        if let Some((_, lines)) = &mut self.message {
+            lines.push(line.to_owned());
+            // Cut short, a value could seem to end where it doesn't.
+            if lines.len() > MAX_MESSAGE_LINES {
+                self.message = None;
+            }
         }
         Vec::new()
+    }
+
+    /// The values of the held message and its lines after the first, without what the test printed next.
+    fn end_message(&mut self) -> Vec<Event> {
+        let Some((path, lines)) = self.message.take() else { return Vec::new() };
+        let Some((comparison, count)) = compare::equality(&lines.join("\n")) else { return Vec::new() };
+        let compared = |comparison: Comparison| Event::Comparison { path: path.clone(), comparison };
+        let mut out: Vec<Event> = comparison.map(compared).into_iter().collect();
+        out.extend(lines.into_iter().take(count).skip(1).map(|line| Event::Output { path: path.clone(), line }));
+        out
     }
 }
 
 impl LineParser for TestParser {
     fn feed(&mut self, line: &str) -> Vec<Event> {
-        let (records, text) = split_records(line);
-        let mut out: Vec<Event> = records.iter().flat_map(|r| self.record(r)).collect();
-        out.extend(self.xctest(text.trim_end()));
+        let (records, gaps) = records_and_gaps(line);
+        let text = gaps.concat();
+        let mut out = Vec::new();
+        for (i, gap) in gaps.into_iter().enumerate() {
+            let mut read = self.broken.feed(gap);
+            if let Some(record) = records.get(i) {
+                self.broken = BrokenEvents::default();
+                read.push(record.clone());
+            }
+            out.extend(read.iter().flat_map(|r| self.record(r)));
+        }
+        // A line of nothing but records is no part of a message.
+        if records.is_empty() || !text.trim().is_empty() {
+            out.extend(self.xctest(text.trim_end()));
+        }
         out
+    }
+
+    fn end(&mut self) -> Vec<Event> {
+        self.end_message()
     }
 }
 
@@ -967,5 +1128,122 @@ helloTest Case '-[M.XC testC]' passed (0.002 seconds)."#;
         assert!(matches!(&events[1], Event::Output { line, .. } if *line == format!("failed - got {quoted}")));
         let events = parser.feed("okTest Case 'XC.testA' failed (0.1 seconds)");
         assert!(matches!(&events[..], [Event::Result { status: Status::Failed, .. }]), "{events:?}");
+    }
+
+    fn event(kind: &str, test: &str, messages: &str) -> String {
+        format!(
+            r#"{{"kind":"event","payload":{{"instant":{{"absolute":1,"since1970":2}},"kind":"{kind}","messages":{messages},"testID":"M.S\/{test}\/F.swift:3:4"}},"version":0}}"#
+        )
+    }
+
+    fn issue(test: &str, known: bool) -> String {
+        let symbol = if known { "passWithKnownIssue" } else { "fail" };
+        format!(
+            r#"{{"kind":"event","payload":{{"_comments":[],"instant":{{"absolute":1,"since1970":2}},"issue":{{"_backtrace":[{{"address":4420228072}}],"_expression":{{"runtimeValue":"false","sourceCode":"s == \"b\""}},"isKnown":{known}}},"kind":"issueRecorded","messages":[{{"symbol":"{symbol}","text":"Expectation failed: s == \"b\""}},{{"_indentation":1,"symbol":"details","text":"s → \"a\""}}],"testID":"M.S\/{test}\/F.swift:3:4"}},"version":0}}"#
+        )
+    }
+
+    /// The outcome and output of `M.S/a()` in a run of `lines`.
+    fn outcome(lines: &[&str]) -> (Option<Status>, Vec<String>) {
+        let all = events(&lines.join("\n"), None);
+        let output = all.iter().filter_map(|e| match e {
+            Event::Output { path, line } if path.last().is_some_and(|p| p == "a()") => Some(line.clone()),
+            _ => None,
+        });
+        let output = output.collect();
+        let results = results(all);
+        let node = results.find(&path(&["M", "S", "a()"])).and_then(|i| results.get(i));
+        (node.and_then(|n| n.own), output)
+    }
+
+    /// `record` with `text` inside, at every place it can be cut from `from` on.
+    fn broken<'a>(record: &'a str, from: &str, text: &'a str) -> impl Iterator<Item = String> + 'a {
+        let (from, to) = (record.find(from).unwrap(), record.find("\"testID\"").unwrap());
+        (from..=to).filter(|i| record.is_char_boundary(*i)).map(move |i| {
+            let (before, after) = record.split_at(i);
+            format!("{before}{text}{after}")
+        })
+    }
+
+    #[test]
+    fn an_issue_with_other_output_inside_still_fails_its_test() {
+        let (started, ended) = (event("testStarted", "a()", "[]"), event("testEnded", "a()", "[]"));
+        for text in ["✘ Test b() recorded an issue: s == \"c\"\n↳ s → \"d\"\n\n", "printed"] {
+            let cut = issue("a()", false).replace("20228072", &format!("{text}20228072"));
+            let (status, output) = outcome(&[&started, &cut, &ended]);
+            assert_eq!(status, Some(Status::Failed), "{text}");
+            assert_eq!(output, ["Expectation failed: s == \"b\"", "s → \"a\""], "{text}");
+        }
+        for record in broken(&issue("a()", false), "\"_comments\"", "✔ Test b() passed.\n") {
+            assert_eq!(outcome(&[&started, &record, &ended]).0, Some(Status::Failed), "{record}");
+        }
+        for record in broken(&issue("a()", true), "\"kind\"", "✔ Test b() passed.\n") {
+            assert_eq!(outcome(&[&started, &record, &ended]).0, Some(Status::Passed), "{record}");
+        }
+        // Text JSON does not allow in a string loses that message only.
+        let cut = issue("a()", false).replace("failed: s", "C:\\work\tfailed: s");
+        assert_eq!(outcome(&[&started, &cut, &ended]), (Some(Status::Failed), vec!["s → \"a\"".to_owned()]));
+        // JSON a test prints is not taken for fields of the record.
+        let printed = "{\"issue\":{\"id\":1},\"isKnown\":true}\n";
+        let cut = issue("a()", false).replace("20228072", &format!("{printed}20228072"));
+        assert_eq!(outcome(&[&started, &cut, &ended]).0, Some(Status::Failed));
+        let cut = ended.replace("since", &format!("{printed}since"));
+        assert_eq!(outcome(&[&started, &cut]).0, Some(Status::Passed));
+        // A record that never ends is not joined with a later one.
+        let cut = &issue("a()", false)[..150];
+        let later = started.replace("since", "x\nsince");
+        assert_eq!(outcome(&[&started, cut, &later, &ended]).0, Some(Status::Passed));
+        // The issue is lost: the end of the test says so.
+        let failed = event("testEnded", "a()", r#"[{"symbol":"fail","text":"Test a() failed."}]"#);
+        assert_eq!(outcome(&[&started, &failed]).0, Some(Status::Failed));
+    }
+
+    #[test]
+    fn a_test_ended_by_test_cancel_is_skipped() {
+        let started = event("testStarted", "a()", "[]");
+        let cancelled = event("testCancelled", "a()", "[]");
+        let ended =
+            |symbol: &str| event("testEnded", "a()", &format!(r#"[{{"symbol":"{symbol}","text":"Test a()"}}]"#));
+        let quiet = event("testEnded", "a()", "[]");
+        let status = |lines: &[&str]| outcome(lines).0;
+        assert_eq!(status(&[&started, &cancelled, &ended("skip")]), Some(Status::Skipped));
+        assert_eq!(status(&[&started, &cancelled, &quiet]), Some(Status::Skipped));
+        assert_eq!(status(&[&cancelled]), Some(Status::Skipped), "a trait cancels it before it starts");
+        let failure = issue("a()", false);
+        assert_eq!(status(&[&started, &failure, &cancelled, &quiet]), Some(Status::Failed));
+        assert_eq!(status(&[&started, &cancelled, &failure, &ended("fail")]), Some(Status::Failed));
+        // A parameterized test with cancelled cases passes.
+        assert_eq!(status(&[&started, &cancelled, &ended("pass")]), Some(Status::Passed));
+        for record in broken(&ended("skip"), "\"messages\"", "✔ Test b() passed.\n") {
+            assert_eq!(status(&[&started, &cancelled, &record]), Some(Status::Skipped), "{record}");
+        }
+    }
+
+    #[test]
+    fn failed_equalities_give_the_values_for_show_diff() {
+        let r = results(events(LINUX, Some(fixture())));
+        let compared = |r: &Results, p: &[&str]| {
+            let node = r.nodes.iter().find(|n| n.path == path(p)).unwrap();
+            node.comparison.clone().map(|c| (c.expected, c.actual))
+        };
+        let pair = |a: &str, b: &str| Some((a.to_owned(), b.to_owned()));
+        assert_eq!(compared(&r, &["TallyTests", "TallyXCTests", "testDeliberatelyFails"]), pair("4", "5"));
+        assert_eq!(compared(&r, &["TallyTests", "TallySuite", "deliberatelyFails()"]), pair("1", "2"));
+        assert_eq!(compared(&r, &["TallyTests", "TallySuite", "addsPrices()"]), None);
+
+        let run = |lines: &[&str]| {
+            let end = ["Test Case '-[M.XC testA]' failed (0.1 seconds)."];
+            let text = [&["Test Case '-[M.XC testA]' started."], lines, &end].concat().join("\n");
+            let all = events(&text, None);
+            let output = all.iter().filter(|e| matches!(e, Event::Output { .. })).count();
+            (compared(&results(all), &["M", "XC", "testA"]), output)
+        };
+        let first = "/w/X.swift:5: error: -[M.XC testA] : XCTAssertEqual failed: (\"a";
+        let (values, output) = run(&[first, "", "b\") is not equal to (\"a", "c\") - texts", "printed"]);
+        assert_eq!((values, output), (pair("a\n\nb", "a\nc"), 4), "without what the test prints next");
+        let next = "/w/X.swift:6: error: -[M.XC testA] : XCTAssertEqual failed: (\"1\") is not equal to (\"2\")";
+        assert_eq!(run(&[first, "b\") is not equal to (\"c\")", next]).0, pair("a\nb", "c"), "the first values stay");
+        // A printed line could end the message as well.
+        assert_eq!(run(&[first, "b\") is not equal to (\"a", "c\")", "print(\"x\")"]), (None, 1));
     }
 }

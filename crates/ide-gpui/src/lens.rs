@@ -97,20 +97,28 @@ pub struct Lens {
     task: Option<Task<()>>,
 }
 
-struct Spacers(Rc<RefCell<Vec<Row>>>);
+/// The rows kept free between the lines: the lenses', and above them the ones of an agent's edits under review.
+struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::agent::review::hunks::Shown>>);
 
 impl SpacerProvider for Spacers {
-    fn spacers(&self, lines: Range<usize>, _: &App) -> Vec<Spacer> {
+    fn spacers(&self, lines: Range<usize>, cx: &App) -> Vec<Spacer> {
+        let mut out = self.1.borrow().spacers(&lines, cx);
         let mut rows: Vec<usize> =
             self.0.borrow().iter().map(|r| r.anchor as usize).filter(|r| lines.contains(r)).collect();
         rows.dedup();
-        rows.into_iter().map(|r| Spacer::above(r, 1)).collect()
+        out.extend(rows.into_iter().map(|r| Spacer::above(r, 1)));
+        out
     }
 }
 
 impl Lens {
-    pub fn install(&self, state: &mut EditorState, cx: &mut Context<EditorState>) {
-        state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone()))), cx);
+    pub fn install(
+        &self,
+        state: &mut EditorState,
+        review: Rc<RefCell<crate::agent::review::hunks::Shown>>,
+        cx: &mut Context<EditorState>,
+    ) {
+        state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone(), review))), cx);
     }
 
     pub fn shift(&mut self, e: RowEdit) {
@@ -355,7 +363,7 @@ pub fn reconfigured(view: &mut DocView, cx: &mut Context<DocView>) {
 }
 
 fn vision(view: &DocView) -> ide_core::editor_settings::InlayHintsSettings {
-    view.backend.effective().editor.inlay
+    view.backend.read_effective(|s| s.editor.inlay.clone())
 }
 
 fn clear(view: &mut DocView, cx: &mut Context<DocView>) {

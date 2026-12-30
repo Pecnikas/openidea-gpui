@@ -93,6 +93,36 @@ fn a_changed_build_file_offers_the_reload_and_a_failure_is_shown(cx: &mut TestAp
 }
 
 #[gpui_kit::test]
+fn an_unsaved_build_file_offers_the_reload_which_saves_it_first(cx: &mut TestAppContext) {
+    let (mut rig, panel) = rig_sbt(cx);
+    let file = rig.project().join("build.sbt");
+    let report = serde_json::json!({
+        "id": "core", "base": rig.project().join("core"), "mainSrc": [], "testSrc": [], "mainRes": [], "testRes": [],
+    });
+    // Tells what the build file held when sbt read it.
+    launcher(&rig, &format!("cat build.sbt > seen\ncat <<'END'\n@openidea-model\t{report}\nEND"));
+    reload(&mut rig, &panel);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == file)));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("load-changes").is_none(), "nothing changed");
+
+    let editor = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = editor.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_input("// typed ");
+    rig.until("the banner", |cx| cx.debug_bounds("load-changes").is_some());
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("typed"), "not saved by the offer");
+    click(&mut rig, "load-changes");
+    let seen = rig.project().join("seen");
+    rig.until("a reload of the saved text", |_| std::fs::read_to_string(&seen).is_ok_and(|t| t.contains("// typed ")));
+    rig.until("the end of the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
+    assert!(!editor.read_with(&rig.cx, |v, _| v.is_dirty()));
+    rig.until("the offer to go", |cx| cx.debug_bounds("load-changes").is_none());
+}
+
+#[gpui_kit::test]
 fn a_build_elsewhere_is_linked_and_unlinked_after_a_question(cx: &mut TestAppContext) {
     let elsewhere = tempfile::tempdir().unwrap();
     let elsewhere = dunce::canonicalize(elsewhere.path()).unwrap();

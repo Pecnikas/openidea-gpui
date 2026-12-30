@@ -4,27 +4,58 @@
 use crate::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::ops::Range;
 
 #[derive(Clone)]
 pub enum Row {
-    Item { id: usize, label: String, hint: Option<String>, enabled: bool, active: bool, raw: bool, key: Option<String> },
-    Sub { label: String, rows: Vec<Row> },
+    Item {
+        id: usize,
+        label: String,
+        hint: Option<String>,
+        enabled: bool,
+        active: bool,
+        raw: bool,
+        key: Option<String>,
+        lead: bool,
+    },
+    Sub {
+        label: String,
+        rows: Vec<Row>,
+    },
     Sep,
 }
 
 impl Row {
     pub fn item(id: usize, label: impl Into<String>) -> Self {
-        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: false, key: None }
+        Row::Item {
+            id,
+            label: label.into(),
+            hint: None,
+            enabled: true,
+            active: false,
+            raw: false,
+            key: None,
+            lead: false,
+        }
     }
 
     /// A row that is data (a branch, a file, a device): shown as it is, never translated.
     pub fn data(id: usize, label: impl Into<String>) -> Self {
-        Row::Item { id, label: label.into(), hint: None, enabled: true, active: false, raw: true, key: None }
+        Row::Item {
+            id,
+            label: label.into(),
+            hint: None,
+            enabled: true,
+            active: false,
+            raw: true,
+            key: None,
+            lead: false,
+        }
     }
 
     pub fn hint(mut self, text: &str) -> Self {
         if let Row::Item { hint, .. } = &mut self {
-            *hint = Some(text.to_owned());
+            *hint = Some(crate::ctxmenu::key_names(text));
         }
         self
     }
@@ -33,6 +64,14 @@ impl Row {
     pub fn key(mut self, name: impl Into<String>) -> Self {
         if let Row::Item { key, .. } = &mut self {
             *key = Some(name.into());
+        }
+        self
+    }
+
+    /// The first character of the label, a mnemonic or a space, stands in a column of its own, two spaces before the rest.
+    pub fn led(mut self) -> Self {
+        if let Row::Item { lead, .. } = &mut self {
+            *lead = true;
         }
         self
     }
@@ -150,6 +189,14 @@ fn label(row: &Row) -> SharedString {
     }
 }
 
+/// Where the mnemonic and the rest of the label of a row made by [`Row::led`] are.
+fn lead(row: &Row, label: &str) -> Option<(Range<usize>, Range<usize>)> {
+    let Row::Item { lead: true, .. } = row else { return None };
+    let first = label.chars().next()?.len_utf8();
+    let rest = label[first..].strip_prefix("  ")?;
+    Some((0..first, label.len() - rest.len()..label.len()))
+}
+
 /// The rows of the level the trail's last row belongs to.
 fn level<'a>(list: &'a [Row], trail: &[usize]) -> &'a [Row] {
     let mut rows = list;
@@ -166,7 +213,7 @@ fn level<'a>(list: &'a [Row], trail: &[usize]) -> &'a [Row] {
 const NONE: usize = usize::MAX;
 
 /// Where `query` matches `text` (byte ranges): as a part of it, or by the starts of its words ("np" in "New Project").
-fn matches(query: &str, text: &str) -> Option<Vec<std::ops::Range<usize>>> {
+fn matches(query: &str, text: &str) -> Option<Vec<Range<usize>>> {
     let fold = |c: char| c.to_lowercase().next().unwrap_or(c);
     let query: Vec<char> = query.chars().map(fold).collect();
     let text: Vec<(usize, char)> = text.char_indices().collect();
@@ -332,9 +379,20 @@ fn rows(
     let none = !list.iter().any(|r| kept(r, query));
     let text = |row: &Row| {
         let label = label(row);
-        let hits = if query.is_empty() { None } else { matches(query, &label) };
+        let hits = if query.is_empty() { None } else { matches(query, &label) }.unwrap_or_default();
         let style = HighlightStyle { background_color: Some(p.search_match), ..Default::default() };
-        StyledText::new(label).with_highlights(hits.unwrap_or_default().into_iter().map(|r| (r, style)))
+        let part = |at: Range<usize>| {
+            let shown = hits.iter().filter(|r| at.start <= r.start && r.end <= at.end);
+            let shown: Vec<_> = shown.map(|r| (r.start - at.start..r.end - at.start, style)).collect();
+            StyledText::new(label[at].to_owned()).with_highlights(shown)
+        };
+        let Some((lead, rest)) = lead(row, &label) else { return part(0..label.len()).into_any_element() };
+        div()
+            .flex()
+            .flex_row()
+            .child(div().w(metrics::ICON).flex_none().child(part(lead)))
+            .child(div().min_w_0().truncate().child(part(rest)))
+            .into_any_element()
     };
     let typed = (!query.is_empty()).then(|| {
         let key = format!("{prefix}-query");
@@ -348,7 +406,7 @@ fn rows(
             .into_any_element()
     });
     let rows = list.iter().enumerate().filter(|(_, row)| kept(row, query)).map(|(n, row)| match row {
-        Row::Sep => div().h(px(1.)).mx(px(4.)).my(px(4.)).bg(p.border).into_any_element(),
+        Row::Sep => div().flex_none().h(px(1.)).mx(px(4.)).my(px(4.)).bg(p.border_popup).into_any_element(),
         Row::Item { id, hint, enabled, active, key, .. } => {
             let key = key.clone().unwrap_or_else(|| format!("{prefix}-{id}"));
             let check = format!("{key}-check");

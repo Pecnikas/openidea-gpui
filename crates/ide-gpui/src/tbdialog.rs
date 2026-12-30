@@ -148,6 +148,16 @@ impl ToolbarDialog {
         cx.notify();
     }
 
+    /// Puts a line after the selected entry.
+    pub fn add_separator(&mut self, cx: &mut Context<Self>) {
+        let (z, i) = self.selected;
+        let after = self.has_selection().then_some(i);
+        self.layout = toolbar::add_separator(&self.layout, z, after);
+        self.selected = (z, after.map_or(toolbar::zone(&self.layout, z).len() - 1, |i| i + 1));
+        self.adding = false;
+        cx.notify();
+    }
+
     pub fn restore_defaults(&mut self, cx: &mut Context<Self>) {
         self.layout = toolbar::layout(None);
         self.selected = (0, 0);
@@ -198,7 +208,7 @@ impl ToolbarDialog {
                 .px(px(8.))
                 .rounded(px(4.))
                 .cursor_pointer()
-                .when(selected, |d| d.bg(p.selection))
+                .when(selected, |d| d.bg(p.selected))
                 .when(!selected, |d| d.hover(move |d| d.bg(p.hover)))
                 .border_t_2()
                 .border_color(transparent_black())
@@ -279,7 +289,7 @@ impl Render for ToolbarDialog {
                         .items_center()
                         .rounded(px(4.))
                         .cursor_pointer()
-                        .when(n == self.pick, |d| d.bg(p.selection))
+                        .when(n == self.pick, |d| d.bg(p.selected))
                         .hover(move |d| d.bg(p.hover))
                         .child(toolbar::label(id))
                         .on_click(cx.listener(move |this, _, _, cx| this.add(id, cx)))
@@ -314,6 +324,9 @@ impl Render for ToolbarDialog {
                         this.adding = !this.adding;
                         this.pick = 0;
                         cx.notify();
+                    }))
+                    .child(self.tool("toolbar-separator", "split", "Add Separator", true, cx, |this, cx| {
+                        this.add_separator(cx)
                     }))
                     .child(self.tool("toolbar-remove", "minus", "Remove", any, cx, |this, cx| this.remove(cx)))
                     .child(

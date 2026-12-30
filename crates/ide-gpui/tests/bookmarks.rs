@@ -482,6 +482,30 @@ fn bookmarks_of_files_that_are_not_on_disk_stay_and_work_again_when_they_return(
     rig.until("the bookmarked file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
 }
 
+/// The marks of a file without a tab move with the text on disk, and wait while their line is gone.
+#[gpui_kit::test]
+fn marks_of_closed_files_follow_their_lines_on_disk(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"one\ntwo\nthree\nfour\n")]);
+    let a = rig.project().join("a.txt");
+    let (bookmarks, breakpoints, marked) =
+        rig.ws.read_with(&rig.cx, |w, _| (w.bookmarks(), w.breakpoints().clone(), w.marked_files().clone()));
+    rig.cx.update(|_, cx| {
+        bookmarks.update(cx, |s, cx| s.toggle(&a, 2, "three", None, cx));
+        breakpoints.update(cx, |b, cx| b.toggle(&a, 2, cx));
+    });
+    rig.until("the text of the closed file", |cx| marked.read_with(cx, |m, _| m.knows(&a)));
+    let lines = |cx: &mut gpui_kit::VisualTestContext| {
+        let points = breakpoints.read_with(cx, |b, _| b.in_file(&a).iter().map(|b| b.line).collect::<Vec<_>>());
+        (bookmarks.read_with(cx, |s, _| s.lines_in(&a)), points)
+    };
+    for (text, at) in
+        [("zero\none\ntwo\nthree\nfour\n", vec![3]), ("zero\n", vec![]), ("zero\none\ntwo\nthree\nfour\n", vec![3])]
+    {
+        std::fs::write(&a, text).unwrap();
+        rig.until(text, |cx| lines(cx) == (at.clone(), at.clone()));
+    }
+}
+
 /// A reload that shortens the file keeps the bookmarks of its lost lines until the text is back.
 #[gpui_kit::test]
 fn a_bookmark_on_a_line_that_a_reload_removed_returns_with_the_text(cx: &mut TestAppContext) {

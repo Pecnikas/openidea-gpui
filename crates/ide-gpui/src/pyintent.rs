@@ -9,7 +9,7 @@ use crate::lsp::Intel;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
-use ide_language::{PythonIntention, UNDEFINED_NAME_CODES};
+use ide_language::{PythonFile, PythonIntention, UNDEFINED_NAME_CODES};
 use std::hash::{Hash as _, Hasher as _};
 use std::path::{Path, PathBuf};
 
@@ -22,6 +22,63 @@ pub struct Intentions {
     pub intel: Entity<Intel>,
     pub path: PathBuf,
     pub view: WeakEntity<DocView>,
+}
+
+pub(crate) const TEMPLATE_TITLES: [&str; 2] = ["Convert f-string to t-string", "Convert t-string to f-string"];
+
+/// The lowest Python 3 minor version `requires-python` allows, or 0 when it does not say.
+fn required_minor(pyproject: &str) -> u32 {
+    let value = |line: &str| {
+        let value = line.trim().strip_prefix("requires-python")?.trim_start().strip_prefix('=')?.trim_start();
+        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        value[1..].split(quote).next().map(str::to_owned)
+    };
+    let Some(spec) = pyproject.lines().find_map(value) else { return 0 };
+    let lower = spec.split(',').find_map(|part| {
+        let part = part.trim();
+        let version = [">=", "~=", "=="].iter().find_map(|sign| part.strip_prefix(sign))?;
+        let minor = version.trim_start().strip_prefix("3.")?;
+        minor[..minor.find(|c: char| !c.is_ascii_digit()).unwrap_or(minor.len())].parse().ok()
+    });
+    lower.unwrap_or(0)
+}
+
+/// What the actions need to know about the Python file at `path`. Template strings are left on unless the project
+/// says otherwise: [`has_templates`] asks the interpreter once there is something to convert.
+pub(crate) async fn file(host: &ide_host::Host, window: &str, path: &Path, text: &str) -> PythonFile {
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let module = match text.contains("from") {
+        true => ide_host::ops::nav::nav_python_module(host, window, path.into()).await.ok().flatten(),
+        false => None,
+    };
+    let pyproject = host.project(window).ok().and_then(|p| std::fs::read_to_string(p.root.join("pyproject.toml")).ok());
+    let minor = pyproject.map_or(0, |text| required_minor(&text));
+    PythonFile {
+        module,
+        is_package: matches!(name, "__init__.py" | "__init__.pyi"),
+        is_stub: name.ends_with(".pyi"),
+        minor,
+        templates: minor == 0 || minor >= 14,
+    }
+}
+
+/// Whether the project's interpreter has template strings, when they are in `found` and the project does not say it.
+pub(crate) async fn has_templates(
+    host: &ide_host::Host,
+    window: &str,
+    path: &Path,
+    file: &PythonFile,
+    found: &[ide_language::Intention],
+) -> bool {
+    if file.minor > 0 || !found.iter().any(|i| TEMPLATE_TITLES.contains(&i.title.as_ref())) {
+        return true;
+    }
+    use ide_host::ops::sdk::{sdk_python_effective, sdk_python_interpreter};
+    let Ok(Some(python)) = sdk_python_effective(host, window, Some(path.to_path_buf())).await else { return false };
+    let Ok(Some(sdk)) = sdk_python_interpreter(host, window, python.to_path_buf()).await else { return false };
+    let version = sdk.version.unwrap_or_default();
+    let mut parts = version.trim().trim_start_matches("Python ").split('.').map(|part| part.parse::<u32>().ok());
+    matches!((parts.next(), parts.next()), (Some(Some(3)), Some(Some(14..))))
 }
 
 pub(crate) fn stamp(text: &str) -> u64 {
@@ -138,5 +195,21 @@ impl CodeActionProvider for Intentions {
     ) -> Task<Result<()>> {
         perform(state, action, window, cx);
         Task::ready(Ok(()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn requires_python_gives_the_lowest_minor_version() {
+        for (text, minor) in [
+            ("[project]\nrequires-python = \">=3.10\"\n", 10),
+            ("requires-python='~= 3.9.1'", 9),
+            ("requires-python = \"<4,>=3.8\"", 8),
+            ("requires-python = \"<3.12\"", 0),
+            ("name = \"a\"", 0),
+        ] {
+            assert_eq!(super::required_minor(text), minor, "{text}");
+        }
     }
 }

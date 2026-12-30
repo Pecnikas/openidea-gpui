@@ -257,7 +257,8 @@ fn find_osc_end(bytes: &[u8], mut i: usize) -> Option<(usize, usize)> {
     None
 }
 
-fn parse_file_url_path(url: &str) -> Option<String> {
+/// The path of the `file://` URL a shell reports as its directory (OSC 7).
+pub fn parse_file_url_path(url: &str) -> Option<String> {
     let rest = url.trim().strip_prefix("file://")?;
     let slash = rest.find('/')?;
     let raw_path = &rest[slash..];

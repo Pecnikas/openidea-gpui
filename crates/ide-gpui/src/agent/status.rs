@@ -34,6 +34,50 @@ pub fn usage_label(u: &AgentUsage) -> (String, u32) {
     (format!("{}/{} ({percent}%)", tokens(u.used), tokens(u.size)), percent)
 }
 
+/// The display name of a Claude model: `claude-sonnet-5-5` is `Sonnet 5.5`; other ids stay as they are.
+pub fn model_name(model: &str) -> String {
+    let Some(rest) = model.strip_prefix("claude-") else { return model.to_owned() };
+    let parts: Vec<_> = rest.split('-').filter(|p| !(p.len() == 8 && p.bytes().all(|b| b.is_ascii_digit()))).collect();
+    let Some(family) = parts.iter().find(|p| ["opus", "sonnet", "haiku", "fable"].contains(p)) else {
+        return model.to_owned();
+    };
+    let version: Vec<_> =
+        parts.iter().filter(|p| p.bytes().all(|b| b.is_ascii_digit() || b == b'.')).copied().collect();
+    let name = family[..1].to_uppercase() + &family[1..];
+    if version.is_empty() { name } else { format!("{name} {}", version.join(".")) }
+}
+
+/// What the row of a subagent says about it.
+pub struct SubagentText {
+    /// What it was asked to do: subagents of one type differ in that.
+    pub name: String,
+    pub kind: Option<String>,
+    /// Its model, its time and its context use, each with how full (in percent) its meter is.
+    pub facts: Vec<(String, u32)>,
+}
+
+pub fn subagent_text(entry: &AgentEntry, now: f64) -> SubagentText {
+    let AgentEntry::Subagent { title, description, model, context, started_ms, ended_ms, .. } = entry else {
+        return SubagentText { name: String::new(), kind: None, facts: Vec::new() };
+    };
+    let name = description.clone().or_else(|| title.clone()).unwrap_or_else(|| "Subagent".into());
+    let mut facts: Vec<_> = model.iter().map(|m| (model_name(m), 0)).collect();
+    facts.push((super::timeline::elapsed(ended_ms.unwrap_or(now) - started_ms), 0));
+    facts.extend(context.map(subagent_context));
+    SubagentText { kind: title.clone().filter(|t| *t != name), name, facts }
+}
+
+/// A subagent's context use: with its window when that is known, the tokens alone otherwise.
+fn subagent_context(context: ide_agent::AgentSubagentContext) -> (String, u32) {
+    match context.size.filter(|size| *size > 0) {
+        Some(size) => {
+            let percent = ((f64::from(context.used) / f64::from(size)) * 100.).round().min(100.) as u32;
+            (format!("{}/{} ({percent}%)", tokens(context.used), tokens(size)), percent)
+        }
+        None => (crate::locale::message("{tokens} tokens", "tokens", &tokens(context.used)).to_string(), 0),
+    }
+}
+
 /// Quiet until a meter nears its cap: warning from 80%, danger from 95%.
 pub fn tone(percent: u32, p: &theme::Palette) -> Hsla {
     match percent {
@@ -188,6 +232,7 @@ impl AgentPanel {
             (Some(r), _) if r.deadline_ms.is_some() => "Waiting for network connection\u{2026}".to_owned(),
             (Some(r), _) => retry_text(r, now),
             (None, AgentStatus::Starting) => "Starting the agent\u{2026}".to_owned(),
+            (None, _) if task.turn_ended => "Running a subagent\u{2026}".to_owned(),
             (None, _) => "Working\u{2026}".to_owned(),
         };
         let since = entries.iter().rev().find_map(|e| match e {
@@ -297,14 +342,20 @@ impl AgentPanel {
 
     /// The agent's background tasks, each with Stop.
     pub(super) fn background_rows(&self, task: &AgentTask, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if task.background.is_empty() {
+        let opened = self.output_of(&task.id);
+        let ended = opened.filter(|o| task.background.iter().all(|b| b.id != o.background.id));
+        if task.background.is_empty() && ended.is_none() {
             return None;
         }
         let p = *theme::palette(cx);
         let now = now_ms();
-        let several = task.background.len() > 1;
+        let several = task.background.len() + usize::from(ended.is_some()) > 1;
         let open = !several || self.background_open;
-        let rows = task.background.iter().filter(|_| open).map(|b| {
+        let listed: Vec<_> = ended.map(|o| &o.background).into_iter().chain(task.background.iter()).collect();
+        let rows = listed.into_iter().filter(|_| open).map(|b| {
+            let runs = ended.is_none_or(|o| o.background.id != b.id);
+            let shown = opened.filter(|o| o.background.id == b.id);
+            let (toggled, toggle) = (b.clone(), format!("agent-background-output-{}", b.id));
             let id = b.id.clone();
             let stop = format!("agent-background-stop-{}", b.id);
             let kind = match b.kind.as_str() {
@@ -313,15 +364,42 @@ impl AgentPanel {
                 "monitor" => "Monitor",
                 other => other,
             };
-            div()
+            let row = div()
                 .flex()
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(div().flex_none().text_color(p.fg_muted).child(kind.to_owned()))
-                .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(b.description.clone()))
-                .child(div().flex_none().text_color(p.fg_muted).child(super::timeline::elapsed(now - b.started_ms)))
                 .child(
+                    div()
+                        .id(SharedString::from(toggle.clone()))
+                        .debug_selector(move || toggle)
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .when(b.has_output, |d| {
+                            d.rounded(metrics::control_radius())
+                                .cursor_pointer()
+                                .hover(|d| d.bg(p.hover))
+                                .tab_index(0)
+                                .focus_visible(|d| d.bg(p.hover))
+                                .child(crate::icons::icon(
+                                    if shown.is_some() { "chevron-down" } else { "chevron-right" },
+                                    px(12.),
+                                    cx,
+                                ))
+                                .on_click(cx.listener(move |this, _, _, cx| this.toggle_output(&toggled, cx)))
+                        })
+                        .child(div().flex_none().text_color(p.fg_muted).child(kind.to_owned()))
+                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(b.description.clone())),
+                )
+                .child(div().flex_none().text_color(p.fg_muted).child(match runs {
+                    true => super::timeline::elapsed(now - b.started_ms).into(),
+                    false => crate::locale::text("Finished"),
+                }))
+                .children(runs.then(|| {
                     div()
                         .id(SharedString::from(stop.clone()))
                         .debug_selector(move || stop)
@@ -332,8 +410,9 @@ impl AgentPanel {
                         .text_color(p.link)
                         .hover(|d| d.bg(p.hover))
                         .child("Stop")
-                        .on_click(cx.listener(move |this, _, _, cx| this.stop_background(&id, cx))),
-                )
+                        .on_click(cx.listener(move |this, _, _, cx| this.stop_background(&id, cx)))
+                }));
+            div().flex().flex_col().gap_0p5().child(row).children(shown.map(|o| self.output_view(o, cx)))
         });
         Some(
             div()
@@ -582,5 +661,15 @@ mod tests {
         let names: Vec<(&str, Vec<&str>)> =
             groups.iter().map(|(g, cs)| (*g, cs.iter().map(|c| c.name.as_str()).collect())).collect();
         assert_eq!(names, [("System", vec!["System prompt", "Odd"]), ("User Context", vec!["Messages"])]);
+    }
+
+    #[test]
+    fn a_subagent_names_its_model_and_how_full_it_is() {
+        assert_eq!(model_name("claude-sonnet-5-5"), "Sonnet 5.5");
+        assert_eq!(model_name("claude-haiku-5-5-20261001"), "Haiku 5.5");
+        assert_eq!(model_name("gpt-6"), "gpt-6");
+        let context = |used, size| subagent_context(ide_agent::AgentSubagentContext { used, size }).0;
+        assert_eq!(context(105, None), "105 tokens");
+        assert_eq!(context(100_000, Some(200_000)), "100k/200k (50%)");
     }
 }

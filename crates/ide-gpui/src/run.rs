@@ -62,6 +62,8 @@ static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::ne
     )
     .unwrap()
 });
+/// The `SettingsChanged` key of an edited `run.local.toml`, which Git ignores: `FsChanged` leaves it out.
+const LOCAL_CONFIGS: &str = "run.local";
 const RELOAD_AFTER: std::time::Duration = std::time::Duration::from_millis(300);
 /// How long after a configure its own file changes (`.cmake` scripts, `CMakeLists.txt`) are ignored.
 const CONFIGURE_SETTLE: std::time::Duration = std::time::Duration::from_secs(2);
@@ -376,7 +378,9 @@ impl Render for DraggedTab {
 /// A setting the listed configurations are resolved with; `settings.toml` is the file edited by hand.
 fn toolchain_setting(key: &str) -> bool {
     let under = |root: &str| key == root || key.strip_prefix(root).is_some_and(|rest| rest.starts_with('.'));
-    key.is_empty() || key == "settings.toml" || ["languages", "cmake", "toolchains"].into_iter().any(under)
+    key.is_empty()
+        || key == "settings.toml"
+        || ["languages", "cmake", "toolchains", "projectStructure.linkedProjects"].into_iter().any(under)
 }
 
 impl Run {
@@ -400,6 +404,9 @@ impl Run {
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
                 if key.starts_with("languages.swift") && this.has_xcode() {
                     this.load_ios(cx);
+                }
+                if key == LOCAL_CONFIGS {
+                    this.schedule_reload(cx);
                 }
                 if !this.cmake_settings_changed(cx) && toolchain_setting(key) {
                     this.reload(cx);
@@ -1397,13 +1404,23 @@ impl Run {
             None => user.push(config.clone()),
         }
         let id = config.id;
-        self.selected = Some(id.clone());
+        let previous = self.selected.replace(id.clone());
         let asked = self.key.clone();
         let task = self
             .backend
             .call_trusted(cx, move |host, w| async move { ops::run::run_save_configs(&host, &w, user, None).await });
         cx.spawn(async move |this, cx| {
-            task.await?;
+            if let Err(e) = task.await {
+                // Not saved: the picker goes back to the selection before.
+                this.update(cx, |this, cx| {
+                    if this.key == asked && this.selected.as_ref() == Some(&id) {
+                        this.selected = previous;
+                        cx.notify();
+                    }
+                })
+                .ok();
+                return Err(e);
+            }
             this.update(cx, |this, cx| {
                 // A reload asked before the save answers without this configuration and selects another one.
                 if this.key == asked {
@@ -1681,10 +1698,9 @@ impl Run {
         }
         config.extras.display = Some(crate::runtypes::android_display(&config.extras.params));
         let named = config.extras.params.get("device").map(|d| d.trim().to_owned()).filter(|d| !d.is_empty());
-        let serial = named.or_else(|| config.env.get("ANDROID_SERIAL").cloned()).or_else(|| {
-            let logcat = self.workspace.upgrade().map(|w| w.read(cx).logcat())?;
-            logcat.read(cx).android_serial().map(str::to_owned)
-        });
+        let serial = named
+            .or_else(|| config.env.get("ANDROID_SERIAL").cloned())
+            .or_else(|| self.workspace.upgrade().and_then(|w| w.read(cx).android_serial(cx)));
         if let Some(serial) = serial {
             config.env.insert("ANDROID_SERIAL".into(), serial);
         }
@@ -1999,15 +2015,20 @@ impl Run {
             .detach();
             return;
         }
-        if !crate::javarun::needs_resolve(&config) {
+        let classpath = crate::javarun::needs_resolve(&config);
+        let covered = job.coverage.is_some();
+        // The classes of a JAR are read once the steps before the launch have built it.
+        if !classpath && !(covered && config.kind == "jar-application") {
             return self.ready(config, job, cx);
         }
         let root = self.key.as_ref().map(|k| PathBuf::from(&k.0)).unwrap_or_default();
-        let covered = job.coverage.is_some();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let config = match crate::javarun::resolve(&host, &w, &root, config).await? {
-                Ok(resolved) => resolved.config,
-                Err(why) => return Ok(Err(why)),
+            let config = match classpath {
+                true => match crate::javarun::resolve(&host, &w, &root, config).await? {
+                    Ok(resolved) => resolved.config,
+                    Err(why) => return Ok(Err(why)),
+                },
+                false => config,
             };
             if !covered {
                 return Ok(Ok((config, None)));
@@ -2350,7 +2371,7 @@ impl Run {
                         Ok(attached) => {
                             if replay {
                                 view.update(cx, |v, cx| v.reset(cx));
-                                attached.buffered.into_iter().for_each(|chunk| output(chunk));
+                                crate::term::replayed(attached.buffered).into_iter().for_each(|chunk| output(chunk));
                             }
                             attached.info.running
                         }
@@ -3085,7 +3106,9 @@ fn open_link_with(
     let target = match link {
         Link::Url { url, .. } => return crate::plugins::links::open(&url, Some(workspace), cx),
         Link::File { target, .. } => target,
-        Link::Class { name, .. } => return crate::loggerlinks::open(name, focus, workspace, window, backend, cx),
+        Link::Class { name, logged, .. } => {
+            return crate::loggerlinks::open((name, logged), focus, workspace, window, backend, cx);
+        }
         Link::Plugin { run, .. } => {
             workspace.update(cx, |w, cx| w.run_plugin(run, cx)).ok();
             return;

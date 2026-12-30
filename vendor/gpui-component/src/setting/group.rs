@@ -138,7 +138,7 @@ impl SettingGroup {
                 if item.is_match(&query, cx) {
                     Some(
                         item.clone()
-                            .render_item(&options.with_item_ix(item_ix), window, cx),
+                            .render_item(query, &options.with_item_ix(item_ix), window, cx),
                     )
                 } else {
                     None

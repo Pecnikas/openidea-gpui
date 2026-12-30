@@ -39,9 +39,10 @@ fn notice(rig: &Rig) -> Option<String> {
     rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|n| n.1.clone()))
 }
 
+/// The test clock runs no faster than the wall clock: a request gives up once the host has not had the text (an undo, a
+/// format's own edit) for two seconds.
 fn wait_for(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
     let end = std::time::Instant::now() + Duration::from_secs(30);
-    // As fast as the wall clock: an action gives the host two seconds of this clock to take the text.
     let mut last = std::time::Instant::now();
     while !done(rig) {
         let now = std::time::Instant::now();

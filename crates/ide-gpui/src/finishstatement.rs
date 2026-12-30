@@ -44,6 +44,7 @@ fn has_word_blocks(language: &str) -> bool {
             | "elixir"
             | "haskell"
             | "shellscript"
+            | "fish"
             | "julia"
             | "erlang"
             | "fsharp"
@@ -506,7 +507,7 @@ fn goes_on_in(line: &Line, root: Node) -> Option<Below> {
     Some(if in_brackets || element { Below::Inside } else { Below::Open })
 }
 
-/// The indentation of the statement that ends with the `;` before `at`, which may have started lines above.
+/// The indentation of the statement that ends at `at`, which may have started lines above.
 fn statement_indent<'t>(text: &'t str, language: &str, at: usize) -> Option<&'t str> {
     crate::smartkeys::parsed(language, text, |root| {
         let ends = |n: &Node| {
@@ -525,6 +526,32 @@ fn statement_indent<'t>(text: &'t str, language: &str, at: usize) -> Option<&'t 
     })
 }
 
+/// A backslash at the end of `code` joins the next line to it; an even number of them does not.
+fn ends_in_backslash(code: &str) -> bool {
+    (code.len() - code.trim_end_matches('\\').len()) % 2 == 1
+}
+
+/// Whether the code below the line is indented deeper and can be the body of an arrow function the line ends with.
+fn arrow_body_below(line: &Line) -> bool {
+    let rest = line.text.get(line.range.end + 1..).unwrap_or("");
+    let body = rest.split('\n').find(|l| !l.trim().is_empty() && !re!(r"^\s*(?:/[/*]|\*)").is_match(l));
+    body.is_some_and(|l| {
+        // A statement that is no expression is no arrow function's body.
+        let other = re!(r"^\s*(?:[.?)\]},;:]|(?:break|continue|return|let|var|if|for|while|do|try|case)\b)");
+        leading(l).len() > line.indent().len() && !other.is_match(l)
+    })
+}
+
+/// Whether the Python line ends an expression begun above it, so that its `for` or `if` is no block header.
+fn ends_python_expression(line: &Line) -> bool {
+    // `for a in b]`: a closer without its opener.
+    if scan(line.code, QUOTES).unmatched {
+        return true;
+    }
+    let above = line.text[..line.range.start].strip_suffix('\n');
+    above.map(|t| &t[line_start(t, t.len())..]).is_some_and(|l| ends_in_backslash(&l[..code_end(l, line.token)]))
+}
+
 /// `insert` after the code, then a line indented for what comes next.
 fn new_line(line: &Line, insert: &str) -> Done {
     let code = line.code;
@@ -533,7 +560,10 @@ fn new_line(line: &Line, insert: &str) -> Done {
     );
     let opens = code.ends_with(['{', ':'])
         || insert == ":"
-        || has_word_blocks(line.language) && word_head.is_match(code) && !re!(r"^\s*module\b.*\bwhere$").is_match(code);
+        || has_word_blocks(line.language)
+            && word_head.is_match(code)
+            && !(line.language == "python" && ends_python_expression(line))
+            && !re!(r"^\s*module\b.*\bwhere$").is_match(code);
     if opens {
         return line.then_line(insert, &format!("{}{}", line.indent(), line.unit));
     }
@@ -543,13 +573,22 @@ fn new_line(line: &Line, insert: &str) -> Done {
             return line.then_line(insert, indent);
         }
     }
-    line.then_line(insert, line.indent())
+    let above = line.language == "python" && ends_python_expression(line);
+    let indent = above.then(|| statement_indent(line.text, line.language, line.end())).flatten();
+    line.then_line(insert, indent.unwrap_or(line.indent()))
 }
 
 /// What the text of the line at `at` asks for; `None` on a blank line.
 fn by_text(text: &str, at: usize, language: &str, unit: &str) -> Option<Done> {
     let line = Line::new(text, at, language, unit)?;
     let (code, indent, trailing) = (line.code, line.indent(), line.trailing());
+    // `if a and \` goes on below, and so does `(x) =>` above its body.
+    if !line.comment
+        && (language == "python" && ends_in_backslash(code)
+            || is_js(language) && code.ends_with("=>") && arrow_body_below(&line))
+    {
+        return Some(new_line(&line, ""));
+    }
     let below = goes_on(&line);
     if below != Some(Below::Open) && !line.comment {
         let python = if language == "python" { python_def(&line) } else { None };
@@ -616,7 +655,7 @@ fn by_text(text: &str, at: usize, language: &str, unit: &str) -> Option<Done> {
         r"^\s*((async\s+)?(def|for|with)\b|(class|if|elif|while|except)\b|(else|try|finally)\s*$|(match|case)\s+[^\s=:.(\[])"
     );
     let godot = re!(r"^\s*(def|elif|static\s+func)\b");
-    let colon = language == "python" && python_head.is_match(code)
+    let colon = language == "python" && python_head.is_match(code) && !ends_python_expression(&line)
         || language == "gdscript" && (starts_block(code) || godot.is_match(code));
     if colon && !code.ends_with(':') {
         insert = ":".to_owned();

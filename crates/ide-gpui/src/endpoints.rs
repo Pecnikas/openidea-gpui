@@ -152,6 +152,11 @@ pub struct EndpointsPanel {
     error: Option<String>,
     started: bool,
     running: bool,
+    /// A pass is reading the endpoints; changes meanwhile set `again`, for one more pass after it.
+    reading: bool,
+    again: bool,
+    /// How many passes have started.
+    passes: usize,
     module: Option<String>,
     framework: Option<String>,
     by_file: bool,
@@ -200,6 +205,9 @@ impl EndpointsPanel {
             error: None,
             started: false,
             running: false,
+            reading: false,
+            again: false,
+            passes: 0,
             module: None,
             framework: None,
             by_file: false,
@@ -219,17 +227,25 @@ impl EndpointsPanel {
         self.workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten().unwrap_or_default()
     }
 
+    /// Reads the endpoints. A change of the project while they are being read waits for that pass and starts one more,
+    /// however many changes there were: a build makes many.
     pub fn reload(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        if self.reading && delay > Duration::ZERO {
+            self.again = true;
+            return;
+        }
+        self.again = false;
         self.started = true;
         self.running = true;
         let backend = self.backend.clone();
         self.load = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
+            this.update(cx, |this, _| (this.reading, this.passes) = (true, this.passes + 1)).ok();
             let call =
                 cx.update(|cx| backend.call_trusted(cx, |host, w| async move { routes::routes_list(&host, &w).await }));
             let answer = call.await;
             this.update(cx, |this, cx| {
-                this.running = false;
+                (this.running, this.reading) = (false, false);
                 match answer {
                     Ok(found) => (this.found, this.error) = (found, None),
                     Err(e) => this.error = Some(e.message),
@@ -242,11 +258,19 @@ impl EndpointsPanel {
                     this.framework = None;
                 }
                 this.preview(cx);
+                if this.again {
+                    this.reload(RELOAD_AFTER, cx);
+                }
                 cx.notify();
             })
             .ok();
         }));
         cx.notify();
+    }
+
+    /// How many times the endpoints were read.
+    pub fn passes(&self) -> usize {
+        self.passes
     }
 
     fn values(&self, of: Filter) -> BTreeSet<String> {

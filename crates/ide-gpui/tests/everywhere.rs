@@ -304,3 +304,154 @@ fn an_arithmetic_query_shows_its_result_first_and_enter_copies_it(cx: &mut TestA
     assert_eq!(rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("4096"));
     assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));
 }
+
+#[gpui_kit::test]
+fn a_pasted_path_outside_the_project_is_listed_first_and_opens_at_its_line(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("plan.md", b"inside\n")]);
+    let notes = rig.dir.path().join("my notes");
+    std::fs::create_dir(&notes).unwrap();
+    let file = notes.join("plan.md");
+    std::fs::write(&file, "one\ntwo\n").unwrap();
+    let url = url::Url::from_file_path(&file).unwrap().to_string();
+    let e = show(&mut rig);
+    let query = |rig: &mut Rig, text: String| {
+        let e = e.clone();
+        rig.cx.update(|window, cx| {
+            e.update(cx, |e, cx| e.input().clone().update(cx, |i, cx| i.set_value("", window, cx)))
+        });
+        rig.cx.simulate_input(&text);
+    };
+    for text in [file.display().to_string(), url, format!("{}:2", file.display())] {
+        query(&mut rig, text.clone());
+        let (probe, file) = (e.clone(), file.clone());
+        rig.until(&text, |cx| {
+            probe.read_with(cx, |e, _| e.entries(Sec::Files).first().is_some_and(|f| f.path == file))
+        });
+    }
+    rig.cx.simulate_keystrokes("enter");
+    let ws = rig.ws.clone();
+    rig.until("the caret in the file", |cx| {
+        ws.read_with(cx, |w, cx| {
+            w.active_editor(cx).is_some_and(|v| v.read(cx).path == file && v.read(cx).cursor(cx).line == 1)
+        })
+    });
+
+    let e = show(&mut rig);
+    rig.cx.simulate_input(&notes.join("gone.md").display().to_string());
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(e.read_with(&rig.cx, |e, _| e.entries(Sec::Files).is_empty()));
+}
+
+#[gpui_kit::test]
+fn a_name_typed_in_the_wrong_keyboard_layout_is_found(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("main.txt", b"x\n"), ("ьфшт.txt", b"x\n")]);
+    let e = show(&mut rig);
+    rig.cx.simulate_keystrokes("m->ь a->ф i->ш n->т");
+    let probe = e.clone();
+    let labels = |e: &Everywhere| e.entries(Sec::Files).iter().map(|f| f.label.clone()).collect::<Vec<_>>();
+    rig.until("both files, the name as typed first", |cx| {
+        probe.read_with(cx, |e, _| labels(e) == ["ьфшт.txt", "main.txt"])
+    });
+}
+
+#[gpui_kit::test]
+fn files_with_non_project_items_list_the_files_of_library_folders(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("gadget.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let library = rig.dir.path().join("site-packages");
+    std::fs::create_dir_all(library.join("acme")).unwrap();
+    std::fs::write(library.join("acme/gadget.py"), "").unwrap();
+    let e = show(&mut rig);
+    let project = rig.project();
+    rig.cx.update(|window, cx| {
+        e.update(cx, |e, cx| {
+            // The project itself, as a library folder in it that is not excluded.
+            e.set_libraries(vec![library.clone(), project]);
+            e.set_tab(Tab::Files, window, cx);
+        })
+    });
+    rig.cx.simulate_input("gadget");
+    rig.cx.simulate_keystrokes("alt-n");
+    let probe = e.clone();
+    rig.until("the library's file, and the project's once", |cx| {
+        probe.read_with(cx, |e, _| {
+            let labels: Vec<_> = e.entries(Sec::Files).iter().map(|f| f.label.as_str()).collect();
+            labels == ["gadget.txt", "gadget.py"]
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn a_search_starts_with_the_one_line_selected_in_the_editor(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"say needle here\nmore\n")]);
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+    let state = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
+    let mut query = |range: std::ops::Range<usize>| {
+        state.update_in(&mut rig.cx, |s, window, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(range, cx);
+        });
+        let e = show(&mut rig);
+        let everywhere = e.read_with(&rig.cx, |e, cx| e.input().read(cx).value().to_string());
+        rig.cx.simulate_input("z");
+        let typed = e.read_with(&rig.cx, |e, cx| e.input().read(cx).value().to_string());
+        assert_eq!(typed, "z", "typing replaces it");
+        rig.cx.update(|window, cx| e.update(cx, |e, cx| e.close(window, cx)));
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.find_in_files(false, window, cx)));
+        rig.cx.run_until_parked();
+        let popup = rig.ws.read_with(&rig.cx, |w, _| w.find_popup().clone());
+        let panel = popup.read_with(&rig.cx, |p, _| p.panel().clone());
+        let find = panel.read_with(&rig.cx, |p, cx| p.query_input().read(cx).value().to_string());
+        rig.cx.update(|window, cx| popup.update(cx, |p, cx| p.close(window, cx)));
+        (everywhere, find)
+    };
+    assert_eq!(query(4..10), ("needle".into(), "needle".into()));
+    assert_eq!(query(4..18), (String::new(), "needle".into()), "two lines are no query");
+}
+
+#[test]
+fn a_query_that_ends_with_a_separator_looks_for_folders() {
+    use ide_gpui::everywhere::directories;
+    assert_eq!(directories(Tab::All, "src/"), Some("src"));
+    assert_eq!(directories(Tab::Files, "src\\"), cfg!(windows).then_some("src"));
+}
+
+#[gpui_kit::test]
+fn tab_moves_through_the_tabs_and_keeps_the_query(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let e = show(&mut rig);
+    rig.cx.simulate_input("a");
+    let tab = |rig: &Rig| e.read_with(&rig.cx, |e, cx| (e.tab(), e.input().read(cx).value().to_string()));
+    rig.cx.simulate_keystrokes("tab tab");
+    assert_eq!(tab(&rig), (Tab::Files, "a".into()));
+    rig.cx.simulate_keystrokes("shift-tab shift-tab shift-tab");
+    assert_eq!(tab(&rig), (Tab::Text, "a".into()), "around the end");
+    rig.cx.simulate_keystrokes("tab");
+    assert_eq!(tab(&rig).0, Tab::All);
+}
+
+/// The popups are drawn under a question: they stay closed until it is answered.
+#[gpui_kit::test]
+fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let (ws, overlay) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()));
+    let choices = vec![ide_gpui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::prompt::Prompt { title: "Allow?".into(), body: String::new(), input: None, choices };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
+    let open = |rig: &mut Rig| {
+        rig.cx.update(|window, cx| {
+            ws.update(cx, |w, cx| w.quick_open(ide_gpui::quick::Mode::Line, window, cx));
+        });
+        let line = rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open());
+        let e = show(rig);
+        (line, e.read_with(&rig.cx, |e, _| e.is_open()))
+    };
+    assert_eq!(open(&mut rig), (false, false));
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    assert_eq!(open(&mut rig), (true, true));
+}

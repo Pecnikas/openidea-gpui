@@ -1015,7 +1015,7 @@ pub fn sync_sbt(
     Ok(error)
 }
 
-/// An exclusive OS lock on a file in the temp folder named after the canonical build
+/// An exclusive OS lock on a file in this user's temp folder named after the canonical build
 /// folder, released when the returned file is dropped (or its process dies).
 fn lock_sbt_build(
     build_root: &Path,
@@ -1027,7 +1027,7 @@ fn lock_sbt_build(
         .to_string_lossy()
         .bytes()
         .fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-    let path = std::env::temp_dir().join(format!("openidea-sbt-import-{key:016x}.lock"));
+    let path = ide_core::private_temp::dir("sync")?.join(format!("sbt-import-{key:016x}.lock"));
     let file = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(&path)?;
     let mut told = false;
     loop {
@@ -2330,7 +2330,9 @@ printf '%s\n' '[INFO] --- dependency:3.8.1:tree (default-cli) @ a ---' '[INFO] g
         let reused = sync();
         assert_eq!(configured(), 1, "the second sync configured the build again");
         assert_eq!(reused, stored);
-        std::fs::write(root.join("gradle.properties"), "org.gradle.daemon=false\n").unwrap();
+        // The model script uses nothing deprecated, which this setting would fail the sync for.
+        let strict = "org.gradle.daemon=false\norg.gradle.warning.mode=fail\n";
+        std::fs::write(root.join("gradle.properties"), strict).unwrap();
         assert_eq!(sync(), stored, "the same build without Isolated Projects");
         assert_eq!(configured(), 2);
         // A reused cache would keep the folder a symbolic link pointed to.

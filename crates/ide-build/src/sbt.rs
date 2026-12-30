@@ -133,7 +133,8 @@ pub fn build_files(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn launcher(dir: &Path) -> String {
+/// The sbt script of the build in `dir`, else the `sbt` on the PATH.
+pub fn launcher(dir: &Path) -> String {
     for script in ["sbt", "sbtx"] {
         if !cfg!(windows) && dir.join(script).is_file() {
             return format!("./{script}");
@@ -383,8 +384,7 @@ pub fn cache_dir(cache: &Path, build_dir: &str) -> PathBuf {
     if build_dir.is_empty() {
         return dir;
     }
-    let hash = build_dir.bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100000001b3));
-    dir.join(format!("{hash:016x}"))
+    dir.join(crate::gradle::dir_key(build_dir))
 }
 
 /// The projects printed by the plugin file; malformed lines are skipped.
@@ -451,11 +451,12 @@ fn strip_scala_suffix(name: &str) -> &str {
 /// project)`; a folder shared by two roles keeps the first one, as for Gradle.
 pub fn reported_source_roots(reported: &[ReportedSbtProject]) -> Vec<(PathBuf, crate::gradle::ReportedRoot, PathBuf)> {
     let mut out: Vec<(PathBuf, crate::gradle::ReportedRoot, PathBuf)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     for p in reported {
         let base = PathBuf::from(&p.base);
         let mut add = |dir: &str, kind: crate::gradle::ReportedRoot| {
             let dir = PathBuf::from(dir);
-            if !out.iter().any(|(d, _, _)| *d == dir) {
+            if seen.insert(dir.clone()) {
                 out.push((dir, kind, base.clone()));
             }
         };

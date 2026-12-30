@@ -1568,9 +1568,11 @@ fn compiled(file: &str, salt: &str, ext: &str) -> String {
     run_dir().join(name).to_string_lossy().into_owned()
 }
 
-/// The folder compiled single files run from.
+/// The folder compiled single files run from: always one of the user's own, as the binaries in it are run.
 pub fn run_dir() -> std::path::PathBuf {
-    ide_sdk::locate::compile_dir().unwrap_or_else(|_| first_run_dir())
+    ide_sdk::locate::compile_dir().unwrap_or_else(|_| {
+        dirs::cache_dir().or_else(dirs::home_dir).unwrap_or_else(first_run_dir).join("openidea-run")
+    })
 }
 
 /// [`run_dir`] of the first versions, still named by the steps saved then.

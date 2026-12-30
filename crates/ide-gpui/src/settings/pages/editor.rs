@@ -147,6 +147,10 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         .hint("Tints the whitespace of each level while the rainbow guides are on."),
                     Opt::toggle("editor.appearance.colorPreviewBackground", "Show CSS color preview as background"),
                     Opt::toggle("editor.folding.showBottomArrows", "Show a folding arrow at the last line of a block"),
+                    Opt::toggle(
+                        "editor.appearance.agentSelectionButton",
+                        "Show the Send to Agent button next to selected code",
+                    ),
                 ],
             ))
             .section(Section::new(
@@ -219,6 +223,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                         "Insert imports on paste",
                         &[("ask", "Ask"), ("always", "All"), ("never", "None")],
                     ),
+                    Opt::toggle("editor.autoImport.showImportPopup", "Python: Show import popup"),
+                    Opt::select(
+                        "editor.autoImport.preferredImportStyle",
+                        "Python: Preferred import style",
+                        &[("from", "from <module> import <name>"), ("import", "import <module>.<name>")],
+                    ),
                 ],
             ))
             .section(Section::new(
@@ -228,6 +238,16 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     Opt::int("editor.completion.parameterInfoDelay", "Show parameter info popup in (ms)", 0, 5000),
                 ],
             )),
+        PageSpec::new("editor.general.inlineCompletion", groups::EDITOR, "Inline Completion")
+            .order(7)
+            .keywords(&["ghost text", "inline suggestions", "full line completion"])
+            .section(Section::plain(vec![
+                Opt::toggle("editor.inlineCompletion.enabled", "Enable inline completion").hint(
+                    "Gray suggestions at the caret from language servers and plugins that offer them. Tab accepts a suggestion, Escape dismisses it.",
+                ),
+                Opt::toggle("editor.inlineCompletion.onlyOnPause", "Show only when typing pauses"),
+                Opt::int("editor.inlineCompletion.pauseMs", "Pause before a suggestion (ms)", 0, 3000),
+            ])),
         PageSpec::new("editor.font", groups::EDITOR, "Font")
             .order(10)
             .keywords(&["editor font", "typeface", "ligatures", "size"])
@@ -240,6 +260,8 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     f64::from(*crate::theme::CODE_FONT_SIZES.end()),
                     1.,
                 ),
+                Opt::float("editor.lineSpacing", "Line height", 0., f64::from(*crate::theme::LINE_SPACINGS.end()), 0.1)
+                    .hint("A multiple of the font height; it follows the font, its size and the zoom. 0 is automatic."),
                 Opt::toggle("editor.ligatures", "Enable ligatures"),
             ])),
         PageSpec::new("editor.colorScheme", groups::EDITOR, "Color Scheme")

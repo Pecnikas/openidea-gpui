@@ -3,7 +3,7 @@
 mod common;
 
 use common::rig_with;
-use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_gpui::db::{Console, DatabasePanel, TableView};
 use ide_gpui::workspace::ToolId;
 
@@ -126,7 +126,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
         rig.cx.update(|window, cx| {
             console.update(cx, |c, cx| {
                 c.set_text("select name from people where id = 1", window, cx);
-                c.execute(cx);
+                c.execute(window, cx);
             })
         });
         let c = console.clone();
@@ -472,7 +472,7 @@ fn a_table_loads_relationships_once_and_keeps_their_error_off_the_page(cx: &mut 
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create view broken as select x from gone", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();
@@ -516,7 +516,7 @@ fn reload_reads_foreign_keys_added_since_the_table_opened(cx: &mut TestAppContex
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {
             c.set_text("create table toys(id integer primary key, owner integer references people(id))", window, cx);
-            c.execute(cx);
+            c.execute(window, cx);
         })
     });
     let c = console.clone();
@@ -713,9 +713,11 @@ fn where_and_order_by_filter_the_rows_and_come_back_from_the_history(cx: &mut Te
     // The history holds the one condition that worked, also in a tab opened anew.
     let ws = rig.ws.clone();
     let source = panel.read_with(&rig.cx, |p, _| p.sources[0].clone());
-    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (backend, overlay) = ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
     let again = rig.cx.update(|window, cx| {
-        gpui_kit::AppContext::new(cx, |cx| TableView::new(backend, source, "main".into(), "n".into(), window, cx))
+        gpui_kit::AppContext::new(cx, |cx| {
+            TableView::new(backend, overlay, source, "main".into(), "n".into(), window, cx)
+        })
     });
     drop(again);
     click(&mut rig, "db-where-history", 1);
@@ -1168,4 +1170,266 @@ fn the_status_bar_shows_the_path_of_the_table_in_front(cx: &mut TestAppContext) 
     panel.update(&mut rig.cx, |p, cx| p.toggle(Node::Source(id.clone()), cx));
     click(&mut rig, "crumb-2", 1);
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.selected.clone()), Some(Node::Table(id, "main".into(), "n".into())));
+}
+
+const MANY: [&str; 2] = [
+    "create table many(id integer primary key, v text)",
+    "with recursive i(n) as (select 1 union all select n + 1 from i where n < 12000) insert into many select n, 'v' || n from i",
+];
+
+#[gpui_kit::test]
+fn load_all_rows_reads_a_table_to_its_end_and_draws_only_what_is_in_view(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) = prepared(cx, &MANY);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "many");
+    assert_eq!(rows_of(&rig, &table).len(), 500);
+    // A row that waits for Submit stays below the ones that arrive.
+    click(&mut rig, "db-add-row", 1);
+
+    click(&mut rig, "db-table-all", 1);
+    loaded(&mut rig, &table);
+    let rows = rows_of(&rig, &table);
+    assert_eq!(rows.len(), 12_001);
+    assert_eq!((rows[4999][0].as_deref(), rows[5000][0].as_deref()), (Some("5000"), Some("5001")));
+    assert_eq!((rows[11_999][1].as_deref(), rows[12_000][1].as_deref()), (Some("v12000"), None));
+    // The new row was scrolled to; the rows that came after are not drawn.
+    assert!(!on_screen(&mut rig, "db-cell-6000-0") && !on_screen(&mut rig, "db-cell-11999-0"));
+
+    // The last rows are drawn once they are scrolled to, and can be edited.
+    table.update(&mut rig.cx, |t, cx| t.grid().update(cx, |g, cx| g.select(11_998, 1, false, cx)));
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.grid().update(cx, |g, cx| g.focus(window, cx))));
+    press(&mut rig, "down");
+    assert!(on_screen(&mut rig, "db-cell-11999-1") && !on_screen(&mut rig, "db-cell-0-0"));
+    press(&mut rig, "enter");
+    assert!(on_screen(&mut rig, "db-cell-editor"));
+    press(&mut rig, "escape");
+
+    // A reload keeps reading all of them; the button goes back to the first page.
+    click(&mut rig, "db-table-reload", 1);
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 12_001);
+    click(&mut rig, "db-table-all", 1);
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 501);
+}
+
+#[gpui_kit::test]
+fn load_all_rows_continues_a_query_and_never_runs_a_change_again(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &MANY);
+    run(&mut rig, &console, "select id from many order by id");
+    let count = |rig: &common::Rig| console.read_with(&rig.cx, |c, _| c.result().map(|r| (r.rows.len(), r.has_more)));
+    assert_eq!(count(&rig), Some((500, true)));
+    click(&mut rig, "db-console-all", 1);
+    let c = console.clone();
+    rig.until("all rows", |cx| c.read_with(cx, |c, _| !c.running));
+    assert_eq!(count(&rig), Some((12_000, false)));
+    assert!(!on_screen(&mut rig, "db-console-all"), "nothing is left to load");
+
+    run(&mut rig, &console, "delete from many where id > 10000 returning id");
+    assert_eq!(count(&rig), Some((500, true)));
+    click(&mut rig, "db-console-all", 1);
+    let c = console.clone();
+    rig.until("the refusal", |cx| c.read_with(cx, |c, _| !c.running));
+    assert!(console.read_with(&rig.cx, |c, _| c.error.as_ref().is_some_and(|e| e.contains("read-only"))));
+    assert_eq!(count(&rig), Some((500, true)), "the rows shown stay");
+    run(&mut rig, &console, "select count(*) from many");
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.result().unwrap().rows[0][0].clone()), Some("10000".into()));
+}
+
+#[gpui_kit::test]
+fn stop_cancels_a_filter_that_never_ends_and_keeps_the_rows(cx: &mut TestAppContext) {
+    use ide_gpui::db::Field;
+    let (mut rig, panel, _) = prepared(cx, &NUMBERS);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "n");
+    let endless = "v > (with recursive i(n) as (select 1 union all select n + 1 from i) select count(*) from i)";
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.set_filter(Field::Where, endless, window, cx)));
+    assert!(table.read_with(&rig.cx, |t, _| t.is_stoppable()));
+    click(&mut rig, "db-table-stop", 1);
+    assert!(table.read_with(&rig.cx, |t, _| !t.loading && t.error.is_none()));
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    // The database let go of the statement: the next one is answered.
+    rig.cx.update(|window, cx| table.update(cx, |t, cx| t.set_filter(Field::Where, "v = 50", window, cx)));
+    loaded(&mut rig, &table);
+    assert_eq!(rows_of(&rig, &table).len(), 1);
+}
+
+#[gpui_kit::test]
+fn auto_refresh_shows_rows_written_elsewhere_until_it_is_paused_or_a_load_fails(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let (mut rig, panel, _) = prepared(cx, &NUMBERS);
+    let id = source_id(&rig, &panel);
+    let table = open_table(&mut rig, &panel, &id, "n");
+    let file = rig.project().join("app.db");
+    let write = |sql: &str| {
+        let out = std::process::Command::new("python3")
+            .args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(sys.argv[2]); c.commit()"])
+            .args([file.as_os_str(), sql.as_ref()])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    };
+    let wait = |rig: &mut common::Rig, seconds: u64| {
+        rig.cx.executor().advance_clock(Duration::from_secs(seconds));
+        rig.cx.run_until_parked();
+        let t = table.clone();
+        rig.until("the rows", |cx| t.read_with(cx, |t, _| !t.loading));
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+
+    click(&mut rig, "db-auto-refresh", 1);
+    click(&mut rig, "db-auto-refresh-menu-1", 1);
+    assert_eq!(table.read_with(&rig.cx, |t, _| t.auto_refresh()), (5, false));
+    write("insert into n values (4, 7, 'd')");
+    wait(&mut rig, 4);
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    wait(&mut rig, 2);
+    assert_eq!(rows_of(&rig, &table).len(), 4);
+
+    // A value being typed is not taken away.
+    write("insert into n values (5, 8, 'e')");
+    click(&mut rig, "db-cell-0-2", 2);
+    wait(&mut rig, 6);
+    assert!(on_screen(&mut rig, "db-cell-editor"));
+    assert_eq!(rows_of(&rig, &table).len(), 4);
+    press(&mut rig, "escape");
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 5);
+
+    // Paused from the menu, then resumed; a load that fails pauses it as well.
+    click(&mut rig, "db-auto-refresh", 1);
+    click(&mut rig, "db-auto-refresh-menu-101", 1);
+    write("delete from n where id > 3");
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 5);
+    table.update(&mut rig.cx, |t, cx| t.set_auto_refresh(5, cx));
+    wait(&mut rig, 6);
+    assert_eq!(rows_of(&rig, &table).len(), 3);
+    write("drop table n");
+    wait(&mut rig, 6);
+    assert!(table.read_with(&rig.cx, |t, _| t.error.is_some() && t.auto_refresh() == (5, true)));
+}
+
+#[gpui_kit::test]
+fn a_source_of_a_newer_version_is_named_and_mongodb_is_only_browsed(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let sources = b"[[data-source]]\nid = \"m\"\nname = \"shop\"\ndriver = \"mongodb\"\nhost = \"localhost\"\nssl = \"disable\"\n\n\
+        [[data-source]]\nid = \"network-1\"\nname = \"New\"\ndriver = \"futuredb\"\n";
+    let mut rig = rig_with(cx, &[("app.db", b""), (".openidea/data-sources.toml", sources)]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    let p = panel.clone();
+    rig.until("the sources", |cx| p.read_with(cx, |p, _| p.sources.len() == 1));
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let told = |rig: &common::Rig| {
+        overlay.read_with(&rig.cx, |o, _| o.log().iter().filter(|e| e.text.contains("New (futuredb)")).count())
+    };
+    assert_eq!(told(&rig), 1);
+    click(&mut rig, "db-refresh", 1);
+    assert_eq!(told(&rig), 1, "once until they change");
+
+    // No console and no script for a source that runs no SQL.
+    panel.update(&mut rig.cx, |p, cx| {
+        p.pick(Node::Source("m".into()), false, false, cx);
+        p.open_console_for_selected(cx);
+    });
+    rig.cx.run_until_parked();
+    let console = ide_gpui::db::console_key("m");
+    assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&console)).is_none());
+
+    // Adding a source keeps the entry this version can't read.
+    let file = rig.project().join("app.db");
+    panel.update(&mut rig.cx, |p, cx| p.add_sqlite(file, cx));
+    let p = panel.clone();
+    rig.until("the new source", |cx| p.read_with(cx, |p, _| p.sources.len() == 2));
+    let text = std::fs::read_to_string(rig.project().join(".openidea/data-sources.toml")).unwrap();
+    assert!(text.contains("futuredb") && text.contains("mongodb"), "{text}");
+}
+
+#[gpui_kit::test]
+fn a_mongodb_source_is_tested_with_the_url_typed_as_its_host(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"")]);
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
+    click(&mut rig, "db-network", 1);
+    for _ in 0..3 {
+        click(&mut rig, "db-driver", 1);
+    }
+    click(&mut rig, "db-field-1", 1);
+    press(&mut rig, if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+    // The driver itself says what it can't work with, before it looks for a server.
+    rig.cx.simulate_input("mongodb://ann:secret@localhost:1/?tlsFoo=1");
+    click(&mut rig, "db-save", 1);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    rig.until("the answer", |cx| panel.read_with(cx, |p, _| p.form_status().is_some_and(|s| s.contains("tlsFoo"))));
+    assert!(!rig.project().join(".openidea/data-sources.toml").exists());
+}
+
+#[gpui_kit::test]
+fn a_statement_with_parameters_asks_for_their_values_and_remembers_them(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &NUMBERS);
+    let statements =
+        ["create table people(id integer primary key, name text)", "insert into people values (1, 'Ann'), (2, 'Bob')"];
+    for sql in statements {
+        run(&mut rig, &console, sql);
+    }
+    let names = |rig: &common::Rig| {
+        console.read_with(&rig.cx, |c, _| c.result().map(|r| r.rows.iter().map(|r| r[0].clone()).collect::<Vec<_>>()))
+    };
+    let some = |names: &[&str]| Some(names.iter().map(|n| Some((*n).to_owned())).collect::<Vec<_>>());
+    let refresh = |rig: &mut common::Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+    let finished = |rig: &mut common::Rig| {
+        let c = console.clone();
+        rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+        refresh(rig);
+    };
+
+    let sql = "select name from people where name = :name or id = ? -- :none ?";
+    run(&mut rig, &console, sql);
+    refresh(&mut rig);
+    assert!(on_screen(&mut rig, "db-param-1") && !on_screen(&mut rig, "db-param-2"), "one field per parameter");
+    // The first field has the keys; Enter runs the statement.
+    rig.cx.simulate_input("'Ann'");
+    click(&mut rig, "db-param-1", 1);
+    rig.cx.simulate_input("2");
+    rig.cx.simulate_keystrokes("enter");
+    finished(&mut rig);
+    assert!(!on_screen(&mut rig, "db-param-0"));
+    assert_eq!(console.read_with(&rig.cx, |c, _| c.error.clone()), None);
+    assert_eq!(names(&rig), some(&["Ann", "Bob"]));
+    let editor = console.read_with(&rig.cx, |c, _| c.editor().clone());
+    assert!(rig.cx.update(|window, cx| editor.focus_handle(cx).is_focused(window)), "the keys are back in the console");
+
+    // The values come back; an empty one is NULL.
+    run(&mut rig, &console, "select :name");
+    refresh(&mut rig);
+    click(&mut rig, "db-params-execute", 1);
+    finished(&mut rig);
+    assert_eq!(names(&rig), some(&["Ann"]));
+
+    // Escape runs nothing.
+    run(&mut rig, &console, "delete from people where id = :id");
+    refresh(&mut rig);
+    rig.cx.simulate_keystrokes("escape");
+    finished(&mut rig);
+    assert!(!on_screen(&mut rig, "db-param-0"));
+    // A value can make a statement unsafe.
+    run(&mut rig, &console, "delete from people where :all");
+    refresh(&mut rig);
+    rig.cx.simulate_input("1 = 1");
+    rig.cx.simulate_keystrokes("enter");
+    finished(&mut rig);
+    assert!(console.read_with(&rig.cx, |c, _| c.unsafe_warning().is_some()));
+    console.update(&mut rig.cx, |c, cx| c.cancel_unsafe(cx));
+    run(&mut rig, &console, "select name from people order by id");
+    assert_eq!(names(&rig), some(&["Ann", "Bob"]));
 }

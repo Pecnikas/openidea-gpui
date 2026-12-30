@@ -132,3 +132,31 @@ fn a_spring_mapping_has_a_gutter_icon_that_finds_its_clients_and_can_be_turned_o
     backend.emit(ide_core::IdeEvent::SettingsChanged { key: "editor.gutterIconsDisabled".into() });
     rig.until("no icons", |cx| rows(cx).is_empty());
 }
+
+#[gpui_kit::test]
+fn changes_during_a_pass_start_one_more_and_not_one_each(cx: &mut TestAppContext) {
+    use std::time::Duration;
+    let mut rig = rig_with(cx, &files());
+    rig.trust();
+    let panel = open_panel(&mut rig);
+    let passes = |rig: &Rig| panel.read_with(&rig.cx, |p, _| p.passes());
+    let start = passes(&rig);
+    let change =
+        |rig: &mut Rig| rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(Duration::from_millis(1), cx)));
+    // The answer of a pass is taken when the foreground runs, so none ends between these.
+    change(&mut rig);
+    rig.cx.executor().advance_clock(Duration::from_millis(2));
+    while passes(&rig) == start {
+        rig.cx.executor().tick();
+    }
+    for _ in 0..5 {
+        change(&mut rig);
+    }
+    assert_eq!(passes(&rig), start + 1, "the changes wait for the pass");
+    rig.until("the pass after them", |cx| {
+        cx.executor().advance_clock(Duration::from_millis(100));
+        panel.read_with(cx, |p, _| p.passes() == start + 2)
+    });
+    rig.settle(Duration::from_millis(300));
+    assert_eq!(passes(&rig), start + 2, "one pass for all of them");
+}

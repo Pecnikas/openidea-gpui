@@ -49,6 +49,7 @@ impl InputBaseState<EditorMode> {
         let delay = self.extras.lsp.hover_delay;
         // Ask the provider only after the delay: every mouse move replaces this
         // task, so positions the pointer merely passes over never reach it.
+        self.extras.lsp._hover_definition_task = Task::ready(Ok(()));
         self.extras.lsp._hover_task = cx.spawn_in(window, async move |this, cx| {
             if should_delay {
                 cx.background_executor().timer(delay).await;
@@ -140,13 +141,15 @@ impl InputBaseState<EditorMode> {
         });
     }
 
-    /// Close the hover popover and cancel a pending [`ShowHover`] request.
+    /// Close the hover popover and cancel a pending request for one, of [`ShowHover`] or of the pointer: an answer
+    /// that comes after the caret went somewhere else would open over the target.
     ///
     /// Unlike [`Self::clear_hover_state`], this leaves the go-to-definition
     /// underline and its pending lookup alone, so a caret move made by the same
     /// click does not cancel them.
     pub(crate) fn dismiss_hover_popover(&mut self, cx: &mut Context<Self>) {
         self.extras.lsp._show_hover_task = Task::ready(Ok(()));
+        self.extras.lsp._hover_task = Task::ready(Ok(()));
         if self.extras.hover_popover.take().is_some() {
             cx.notify();
         }
@@ -191,6 +194,7 @@ impl InputBaseState<EditorMode> {
         self.extras.hover_definition.clear();
         self.extras.hover_popover = None;
         self.extras.lsp._hover_task = Task::ready(Ok(()));
+        self.extras.lsp._hover_definition_task = Task::ready(Ok(()));
         self.extras.lsp._show_hover_task = Task::ready(Ok(()));
         if changed {
             cx.notify();

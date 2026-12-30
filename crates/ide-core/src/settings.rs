@@ -17,6 +17,8 @@ pub struct Settings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
     pub editor: EditorSettings,
+    /// The active keymap of this operating system (see [`keymap_for_host_os`]).
+    #[serde(deserialize_with = "keymap_for_host_os")]
     pub keymap: String,
     pub files: FileSettings,
     /// Per-action keybinding overrides on top of the `keymap` preset: action id →
@@ -25,6 +27,9 @@ pub struct Settings {
     /// User keymaps (Keymap › Duplicate…): id → name, parent preset and the
     /// keymap's own overrides. `keymap` may name one of these ids.
     pub custom_keymaps: BTreeMap<String, CustomKeymap>,
+    /// Keymap › action abbreviations (global only): action id → short codes that
+    /// find the action in Search Everywhere and Find Action.
+    pub action_abbreviations: BTreeMap<String, Vec<String>>,
     pub notifications: NotificationSettings,
     /// System Settings › HTTP Proxy (global only).
     pub proxy: ProxySettings,
@@ -148,6 +153,15 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = NewTaskApprovals)]
     pub new_task_approvals: NewTaskApprovals,
+    /// Highlight an agent's edits in the editor, to undo them piece by piece, in the modes
+    /// that edit files without asking but ask before commands. User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = bool)]
+    pub review_edits: bool,
+    /// List tasks by their last activity instead of when they were created.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = bool)]
+    pub sort_tasks_by_updated: bool,
     /// How long an in-flight turn hit by a transient network outage waits and probes for
     /// connectivity before degrading to a manual Resume prompt.
     #[serde(deserialize_with = "or_default")]
@@ -175,6 +189,11 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = BTreeMap<String, Vec<String>>)]
     pub custom_models: BTreeMap<String, Vec<String>>,
+    /// Agents left out where one is chosen for new work; tasks they already have keep them.
+    /// User settings only.
+    #[serde(deserialize_with = "or_default")]
+    #[specta(type = Vec<String>)]
+    pub hidden_providers: Vec<String>,
     /// MCP servers passed to coding agents in `session/new`, `session/load` and `session/fork`,
     /// keyed by server name (`[agents.mcpServers.<name>]`).
     #[serde(deserialize_with = "or_default")]
@@ -226,12 +245,15 @@ impl Default for AgentSettings {
             while_running: WhileRunning::Queue,
             attach_open_file: false,
             new_task_approvals: NewTaskApprovals::Bypass,
+            review_edits: false,
+            sort_tasks_by_updated: false,
             network_retry_window: NetworkRetryWindow::Hour1,
             resume_interrupted: ResumeInterruptedPolicy::Ask,
             confirm_terminate_on_close: true,
             idle_release_minutes: DEFAULT_AGENT_IDLE_RELEASE_MINUTES,
             defaults: BTreeMap::new(),
             custom_models: BTreeMap::new(),
+            hidden_providers: Vec::new(),
             mcp_servers: BTreeMap::new(),
             skills: BTreeMap::new(),
             memory: AgentMemorySettings::default(),
@@ -1106,6 +1128,7 @@ impl Default for Settings {
             files: FileSettings::default(),
             keymap_overrides: BTreeMap::new(),
             custom_keymaps: BTreeMap::new(),
+            action_abbreviations: BTreeMap::new(),
             notifications: NotificationSettings::default(),
             proxy: ProxySettings::default(),
             languages: LanguagesSettings::default(),
@@ -1148,6 +1171,36 @@ impl Default for Settings {
 /// IDEA's keymap for the OS (`src/platform/keymaps/`).
 fn default_keymap() -> &'static str {
     if cfg!(target_os = "macos") { "intellij-macos" } else { "intellij-windows" }
+}
+
+/// The operating systems the settings file keeps an active keymap for.
+pub const KEYMAP_OS: [&str; 3] = ["macos", "windows", "linux"];
+
+/// This system's entry in the `keymap` table.
+pub const HOST_KEYMAP_OS: &str = if cfg!(target_os = "macos") {
+    "macos"
+} else if cfg!(target_os = "windows") {
+    "windows"
+} else {
+    "linux"
+};
+
+/// The file holds one id for every system, or an id per system (`keymap = { macos = "custom.x" }`),
+/// so that a synced file doesn't switch the keymap of the others. A system without an entry has
+/// its default.
+fn keymap_for_host_os<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum Value {
+        Id(String),
+        PerOs(BTreeMap<String, String>),
+    }
+    Ok(match Value::deserialize(d)? {
+        Value::Id(id) => id,
+        Value::PerOs(mut ids) => {
+            ids.remove(HOST_KEYMAP_OS).filter(|id| !id.trim().is_empty()).unwrap_or_else(|| default_keymap().into())
+        }
+    })
 }
 
 /// A named set of files: `file:src//*.ts && !file:*.test.ts` (project-relative path patterns
@@ -1241,6 +1294,9 @@ pub struct GeneralSettings {
     /// Where updates come from: `auto` (the CNB mirror for the Chinese UI, else GitHub) | `github` | `cnb`.
     pub update_source: String,
     pub auto_check_updates: bool,
+    /// System Settings › Block background network requests: OpenIDEA itself connects only for what
+    /// the user opened or started. The settings of the individual checks keep their values.
+    pub block_background_requests: bool,
     /// System Settings › Updates: open the What's New page after the app starts a new version.
     pub show_whats_new_after_update: bool,
     /// The version the app last started with, so the first start after an update is recognisable.
@@ -1265,6 +1321,7 @@ impl Default for GeneralSettings {
             recent_projects_limit: 0,
             update_source: "auto".into(),
             auto_check_updates: true,
+            block_background_requests: false,
             show_whats_new_after_update: true,
             last_run_version: String::new(),
         }
@@ -1600,6 +1657,9 @@ pub struct EditorSettings {
     #[specta(type = u8)]
     pub max_code_insight_file_size_mb: u8,
     pub line_height: f32,
+    /// Line height as a multiple of the font's own height, as in IntelliJ IDEA; it follows the font, its size and the
+    /// editor zoom. `0`: the usual distance for the font size.
+    pub line_spacing: f32,
     pub tab_size: u32,
     pub insert_spaces: bool,
     pub soft_wrap: bool,
@@ -1673,6 +1733,7 @@ impl Default for EditorSettings {
             font_size: 13.0,
             max_code_insight_file_size_mb: DEFAULT_CODE_INSIGHT_LIMIT_MB,
             line_height: 22.0,
+            line_spacing: 0.0,
             tab_size: 4,
             insert_spaces: true,
             soft_wrap: true,
@@ -2784,6 +2845,9 @@ pub struct ProjectStructureSettings {
     pub excluded: Vec<String>,
     /// Auto-detected roots (from `pom.xml`, `build.gradle`, `Cargo.toml`, …) the user unmarked.
     pub unmarked: Vec<String>,
+    /// Project-relative folders whose build files (`package.json`, `pyproject.toml`, `Cargo.toml`, …) are
+    /// loaded in addition to the discovered ones. Maven, Gradle and sbt builds have settings of their own.
+    pub linked_projects: Vec<String>,
     /// Content roots besides the project folder (absolute paths), shown and searched with it.
     pub content_roots: Vec<String>,
     /// Other projects (absolute paths) this project depends on; indexed and navigable like content roots.
@@ -2813,6 +2877,13 @@ impl ProjectStructureSettings {
         module: &std::path::Path,
     ) -> Option<&ModuleStructureSettings> {
         self.modules.iter().find_map(|(key, settings)| (root.join(key) == module).then_some(settings))
+    }
+
+    /// The existing [`Self::linked_projects`] folders inside `root`, absolute.
+    pub fn linked_dirs(&self, root: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let dirs =
+            self.linked_projects.iter().map(|dir| crate::project_roots::resolve(root, std::path::Path::new(dir)));
+        dirs.filter(|dir| dir != root && dir.starts_with(root) && dir.is_dir()).collect()
     }
 
     /// The "Exclude files" name patterns.
@@ -3381,6 +3452,16 @@ mod tests {
     }
 
     #[test]
+    fn keymap_per_os_table_resolves_to_the_host_os_entry() {
+        let table = serde_json::json!({ "keymap": { HOST_KEYMAP_OS: "custom.x", "other": "custom.y" } });
+        assert_eq!(serde_json::from_value::<Settings>(table).unwrap().keymap, "custom.x");
+        let without = serde_json::json!({ "keymap": { "other": "custom.y" } });
+        assert_eq!(serde_json::from_value::<Settings>(without).unwrap().keymap, default_keymap());
+        let plain = serde_json::json!({ "keymap": "eclipse-windows" });
+        assert_eq!(serde_json::from_value::<Settings>(plain).unwrap().keymap, "eclipse-windows");
+    }
+
+    #[test]
     fn keymap_overrides_are_camel_case_and_default_empty() {
         let s: Settings =
             serde_json::from_str(r#"{"keymapOverrides":{"file.save":["Meta+S","Ctrl+S"],"vcs.commit":[]}}"#).unwrap();
@@ -3401,6 +3482,16 @@ mod tests {
         assert_eq!((k.name.as_str(), k.parent.as_str()), ("Mine", "vscode-macos"));
         assert!(k.overrides["file.save"].is_empty());
         assert_eq!(serde_json::to_value(Settings::default()).unwrap()["customKeymaps"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn action_abbreviations_round_trip() {
+        let s: Settings =
+            serde_json::from_str(r#"{"actionAbbreviations":{"file.save":["save","s"],"vcs.commit":[]}}"#).unwrap();
+        assert_eq!(s.action_abbreviations["file.save"], vec!["save", "s"]);
+        assert!(s.action_abbreviations["vcs.commit"].is_empty());
+        let json = serde_json::to_value(Settings::default()).unwrap();
+        assert_eq!(json["actionAbbreviations"], serde_json::json!({}));
     }
 
     #[test]

@@ -277,7 +277,7 @@ impl Interpreters {
 
     /// Interpreters removed in Settings › Python › All Interpreters.
     pub fn hidden(&self) -> Vec<String> {
-        self.backend.effective().languages.python.hidden_interpreters
+        self.backend.read_effective(|s| s.languages.python.hidden_interpreters.clone())
     }
 
     /// Follows the window's project; called with every render of the status bar.
@@ -1088,7 +1088,7 @@ pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -
     if !error.starts_with(ide_dap::adapter::DEBUGPY_MISSING) {
         return None;
     }
-    let list = ops::tools::tools_list(host, window).await.ok()?;
+    let list = ops::tools::tools_list(host, window, Some(vec![ide_dap::adapter::DEBUGPY_TOOL.into()])).await.ok()?;
     list.into_iter().find(|t| t.name == ide_dap::adapter::DEBUGPY_TOOL && t.status != ide_tools::ToolStatus::Installed)
 }
 
@@ -1186,6 +1186,7 @@ pub async fn references(
     doc: ide_core::DocId,
     pos: ide_core::Pos,
     include_declaration: bool,
+    partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
     match ops::nav::nav_pytest_fixture_usages(host, window, doc, pos, id).await {
         Ok(Some(found)) => {
@@ -1196,7 +1197,7 @@ pub async fn references(
         Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
         _ => {}
     }
-    crate::hints::references(host, window, id, doc, pos, include_declaration).await
+    crate::hints::references_so_far(host, window, id, doc, pos, include_declaration, partial).await
 }
 
 const KEYWORDS: [&str; 35] = [
@@ -1593,11 +1594,11 @@ mod tests {
         }
         let doc = ops::doc::doc_open(&host, "w", root.join("tests/conftest.py")).await.unwrap().id;
         let at = ide_core::Pos { line: 4, col: 4 };
-        let found = references(&host, "w", ide_core::RequestId::next(), doc, at, true).await.unwrap();
+        let found = references(&host, "w", ide_core::RequestId::next(), doc, at, true, |_| ()).await.unwrap();
         assert_eq!(found.locations.len(), 2, "the definition and test_a's parameter");
         let id = ide_core::RequestId::next();
         host.cancel_request(id);
-        let cancelled = references(&host, "w", id, doc, at, true).await;
+        let cancelled = references(&host, "w", id, doc, at, true, |_| ()).await;
         assert!(cancelled.is_err_and(|e| e.kind == ide_core::error::ErrorKind::Cancelled), "the scan stops");
     }
 

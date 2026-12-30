@@ -698,7 +698,7 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
         text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_owned());
     let qualify = |c: &str| package.as_ref().map_or_else(|| c.to_owned(), |p| format!("{p}.{c}"));
     let (mut out, mut class, mut pending) = (Vec::new(), None::<(String, u32)>, false);
-    let mut suite_at = None;
+    let mut suites: Vec<(String, u32)> = Vec::new();
     for (row, raw) in text.lines().enumerate() {
         let line = code_only(raw);
         let t = line.trim();
@@ -717,7 +717,8 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
             &["public", "private", "protected", "internal", "abstract", "final", "open", "static", "data", "sealed"],
         );
         if let Some(name) = decl.strip_prefix("class ").or_else(|| decl.strip_prefix("object ")).and_then(ident) {
-            if class.is_none() {
+            // A nested class takes the name of its outer one; the next top-level class starts over.
+            if class.is_none() || !raw.starts_with([' ', '\t']) {
                 class = Some((qualify(name), row));
             }
             continue;
@@ -730,7 +731,9 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
         if let Some(m) = method {
             if pending {
                 let (c, at) = class.clone().unwrap_or_default();
-                suite_at.get_or_insert((c.clone(), at));
+                if suites.last().is_none_or(|(last, _)| *last != c) {
+                    suites.push((c.clone(), at));
+                }
                 let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
                 out.push(Target { row, kind: Kind::Test, name: format!("{simple}.{m}"), path: vec![c, m.into()] });
             } else if m == "main" && (kotlin && t.starts_with("fun main") || t.contains("static void main")) {
@@ -746,11 +749,12 @@ fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
             pending = false;
         }
     }
-    if let Some((c, at)) = suite_at {
+    let suites = suites.into_iter().map(|(c, at)| {
         let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
-        out.insert(0, Target { row: at, kind: Kind::Suite, name: simple, path: vec![c] });
-        out.sort_by_key(|t| t.row);
-    }
+        Target { row: at, kind: Kind::Suite, name: simple, path: vec![c] }
+    });
+    out.splice(0..0, suites);
+    out.sort_by_key(|t| t.row);
     out
 }
 
@@ -1176,6 +1180,8 @@ pub fn has_language(path: &Path) -> bool {
                 | "php"
                 | "rb"
                 | "java"
+                | "groovy"
+                | "scala"
                 | "kt"
                 | "kts"
                 | "cs"
@@ -1302,6 +1308,15 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
         Some("java") => jvm(text, false),
+        Some("scala") => crate::scala::targets(text),
+        Some("groovy") => {
+            let mut found = crate::spock::targets(text);
+            let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
+            let junit = jvm(text, false).into_iter().filter(|t| t.kind != Kind::Main && !rows.contains(&t.row));
+            found.extend(junit);
+            found.sort_by_key(|t| t.row);
+            found
+        }
         Some("kt") if text.contains("io.kotest") => {
             let mut found = kotest(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
@@ -1901,7 +1916,7 @@ fn nearest_wrapper(file: &Path, project: &Path, cwd: &Path, name: &'static str) 
 
 /// The class that holds the top-level functions of a Kotlin file: `<File>Kt`, the file name made a Java identifier with
 /// its first letter in capitals, or the name of `@file:JvmName` when `text` has one.
-fn file_class(package: &str, file: &Path, text: Option<&str>) -> Option<String> {
+pub(crate) fn file_class(package: &str, file: &Path, text: Option<&str>) -> Option<String> {
     let stem = file.file_stem()?.to_string_lossy();
     let mut chars = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' });
     let first = chars.next()?;
@@ -2119,7 +2134,62 @@ pub fn with_cargo_options(mut config: RunConfig, features: &[String], profile: &
     config
 }
 
-/// [`with_cargo_options`] with the project's Rust settings, for a configuration the IDE made.
+/// `config` with the test options after `--` of the Cargo `template` (`--nocapture`), when both run tests the same
+/// way: what a test run says itself stays, its template's test names are left out.
+fn with_test_template(mut config: RunConfig, template: &RunConfig) -> RunConfig {
+    let command = |c: &RunConfig| {
+        let at = usize::from(c.args.first().is_some_and(|a| a.starts_with('+')));
+        match c.args.get(at).map(String::as_str) {
+            Some("test" | "t") => Some("test"),
+            Some("nextest") => Some("nextest"),
+            _ => None,
+        }
+    };
+    if command(&config).is_none() || command(&config) != command(template) {
+        return config;
+    }
+    let split = |c: &RunConfig| c.args.iter().position(|a| a == "--");
+    let options = |args: &[String]| {
+        const VALUES: [&str; 7] =
+            ["--test-threads", "--skip", "--color", "--format", "--logfile", "--shuffle-seed", "-Z"];
+        let mut out: Vec<Vec<String>> = Vec::new();
+        let mut rest = args.iter().peekable();
+        while let Some(a) = rest.next() {
+            if !a.starts_with('-') || a == "--exact" {
+                continue;
+            }
+            match VALUES.contains(&a.as_str()) {
+                true => out.extend(rest.next_if(|v| !v.starts_with('-')).map(|v| vec![a.clone(), v.clone()])),
+                false => out.push(vec![a.clone()]),
+            }
+        }
+        out
+    };
+    // Each value of `--skip` counts, any other option once.
+    let key = |option: &[String]| {
+        let name = option[0].split('=').next().unwrap_or_default();
+        if name == "--skip" { option.join("=") } else { name.to_owned() }
+    };
+    let Some(from) = split(template) else { return config };
+    let own = split(&config).map_or(&[][..], |at| &config.args[at + 1..]);
+    let mut seen: Vec<String> = options(own).iter().map(|o| key(o)).collect();
+    let mut added = Vec::new();
+    for option in options(&template.args[from + 1..]) {
+        let key = key(&option);
+        if !seen.contains(&key) {
+            seen.push(key);
+            added.extend(option);
+        }
+    }
+    if !added.is_empty() && split(&config).is_none() {
+        config.args.push("--".into());
+    }
+    config.args.extend(added);
+    config
+}
+
+/// [`with_cargo_options`] with the project's Rust settings, and the test options of its Cargo template, for a
+/// configuration the IDE made.
 pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, window: &str) -> RunConfig {
     if !takes_cargo_options(&config) {
         return config;
@@ -2127,7 +2197,20 @@ pub fn with_project_cargo_options(config: RunConfig, host: &ide_host::Host, wind
     let rust = crate::backend::effective_settings(host, window).languages.rust;
     let root = host.project_root(window).ok();
     let defaults = root.as_deref().map(default_packages).unwrap_or_default();
-    with_cargo_options(config, &rust.features, &rust.profile, &defaults)
+    let config = with_cargo_options(config, &rust.features, &rust.profile, &defaults);
+    match root {
+        Some(root) => with_saved_test_template(config, &root),
+        None => config,
+    }
+}
+
+/// [`with_test_template`] with the Cargo template of the project at `root`.
+fn with_saved_test_template(config: RunConfig, root: &Path) -> RunConfig {
+    let templates = ide_run::load_templates(root).unwrap_or_default();
+    match templates.iter().find(|t| t.kind == "cargo") {
+        Some(template) => with_test_template(config, template),
+        None => config,
+    }
 }
 
 /// Whether the package spec `spec` of `-p` / `--exclude` (`name`, `name@version`, a glob of names) names `package`.
@@ -2209,7 +2292,8 @@ pub fn nextest(host: &ide_host::Host, window: &str) -> bool {
 fn gradle_test_task(module: &Path, file: &Path) -> Option<String> {
     let mut parts = file.strip_prefix(module).ok()?.iter().map(|p| p.to_string_lossy());
     let (src, set, language) = (parts.next()?, parts.next()?, parts.next()?);
-    if src != "src" || matches!(&*set, "main" | "test") || !matches!(&*language, "java" | "kotlin" | "groovy") {
+    if src != "src" || matches!(&*set, "main" | "test") || !matches!(&*language, "java" | "kotlin" | "groovy" | "scala")
+    {
         return None;
     }
     let script =
@@ -2225,6 +2309,52 @@ fn gradle_test_task(module: &Path, file: &Path) -> Option<String> {
 /// The configuration that runs `target`; `file` is the absolute path, `rel` the one inside the project.
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
+}
+
+/// A run point of a file as an MCP client sees it (`contextRun.ts`): its 0-based row and what it starts.
+pub struct RunPoint {
+    pub row: u32,
+    pub name: String,
+    pub config: RunConfig,
+}
+
+/// The run points of `text`, or the one enclosing the 0-based row `at`: the test method or `main` around it, else its
+/// class.
+pub fn run_points(file: &Path, rel: &str, text: &str, at: Option<u32>) -> Vec<RunPoint> {
+    let found = find_at(file, rel, text);
+    let point =
+        |t: &Target| Some(RunPoint { row: t.row, name: t.name.clone(), config: config_in(t, file, rel, Some(text))? });
+    let Some(at) = at else { return found.iter().filter_map(point).collect() };
+    let lines: Vec<&str> = text.lines().collect();
+    // An annotation belongs to the declaration under it.
+    let below = lines.iter().skip(at as usize).take_while(|l| l.trim_start().starts_with('@')).count() as u32;
+    let row = match found.iter().any(|t| t.row == at) {
+        true => at,
+        false => at + below,
+    };
+    let encloses = |t: &&Target| t.row <= row && row <= block_end(&lines, t.row);
+    found.iter().rev().find(encloses).and_then(point).into_iter().collect()
+}
+
+/// The last row of the declaration at `row`: where its braces close, or its expression body ends.
+fn block_end(lines: &[&str], row: u32) -> u32 {
+    let (mut depth, mut opened) = (0i32, false);
+    for (n, line) in lines.iter().enumerate().skip(row as usize) {
+        for c in code_only(line).chars() {
+            match c {
+                '{' => (depth, opened) = (depth + 1, true),
+                '}' => depth -= 1,
+                _ => {}
+            }
+            if opened && depth == 0 {
+                return n as u32;
+            }
+        }
+        if !opened && depth < 0 {
+            return row;
+        }
+    }
+    if opened { lines.len() as u32 } else { row }
 }
 
 /// [`config`] where a Python file's classification, and what a TypeScript script needs to run, read `text` (the open
@@ -2257,7 +2387,16 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     }
     let mut command_override = None::<String>;
     let mut env = std::collections::BTreeMap::new();
-    let mut ruby_root = None::<PathBuf>;
+    let mut own_root = None::<PathBuf>;
+    let mut sbt = None;
+    if rel.ends_with(".scala") {
+        let saved = text.is_none().then(|| std::fs::read_to_string(file).ok()).flatten();
+        let text = text.or(saved.as_deref())?;
+        sbt = crate::scala::sbt_run(target, file, rel, text).transpose().ok()?;
+        if sbt.is_none() && !crate::scala::selectable(target, text) {
+            return None;
+        }
+    }
     let (kind, command, args, test, cwd): (&str, &str, Vec<String>, bool, Option<&Path>) =
         match Path::new(rel).extension().map_or(Some(""), |e| e.to_str())? {
             "rs" if is_loose(file) => return loose_config(target, file, rel),
@@ -2332,11 +2471,17 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
             }
             "rb" | "" | "rake" => {
                 let (kind, command, args, test, root) = ruby_config(target, file, rel)?;
-                ruby_root = Some(root);
+                own_root = Some(root);
                 command_override = Some(command);
                 (kind, "ruby", args, test, None)
             }
-            "java" | "kt" | "kts" => {
+            "scala" if sbt.is_some() => {
+                let (root, task) = sbt?;
+                command_override = Some(ide_build::sbt::launcher(&root));
+                own_root = Some(root);
+                ("sbt", "sbt", vec![task], true, None)
+            }
+            "java" | "groovy" | "scala" | "kt" | "kts" => {
                 let Some(root) = build_root(file) else {
                     let standalone = !rel.ends_with(".java")
                         && !rel.ends_with(".gradle.kts")
@@ -2357,8 +2502,8 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                         env.insert("kotest_filter_tests".to_owned(), kotest_filter(&target.path[1..]));
                     }
                 }
-                let selector = match target.kind {
-                    Kind::Test if !spec => format!("{class}#{}", target.path[1]),
+                let selector = |separator: char, filter: fn(&str) -> String| match target.kind {
+                    Kind::Test if !spec => format!("{class}{separator}{}", filter(&target.path[1])),
                     _ => class.clone(),
                 };
                 let project = if ide_core::host_path::is_absolute(rel, file) {
@@ -2374,7 +2519,13 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 if root.join("pom.xml").exists() {
                     // The nearest mvnw inside the project; the host swaps in the configured Maven (`apply.rs`).
                     command_override = nearest_wrapper(file, project, root, "mvnw");
-                    ("maven", "mvn", vec!["test".into(), format!("-Dtest={selector}")], true, Some(root))
+                    (
+                        "maven",
+                        "mvn",
+                        vec!["test".into(), format!("-Dtest={}", selector('#', crate::spock::maven_filter))],
+                        true,
+                        Some(root),
+                    )
                 } else {
                     // The build is the nearest settings.gradle* above the file, the wrapper the nearest
                     // gradlew at or above it inside the project; the module's own task runs from the build.
@@ -2390,7 +2541,13 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                         .unwrap_or_default();
                     let test = gradle_test_task(root, file).unwrap_or_else(|| "test".into());
                     let task = if module.is_empty() { test } else { format!("{module}:{test}") };
-                    ("gradle", "gradle", vec![task, "--tests".into(), selector.replace('#', ".")], true, Some(build))
+                    (
+                        "gradle",
+                        "gradle",
+                        vec![task, "--tests".into(), selector('.', crate::spock::gradle_filter)],
+                        true,
+                        Some(build),
+                    )
                 }
             }
             "cs" => {
@@ -2420,7 +2577,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
         kind: kind.into(),
         command: command_override.unwrap_or_else(|| command.into()),
         args,
-        cwd: ruby_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
+        cwd: own_root.or_else(|| cwd.map(Path::to_path_buf)).map(Into::into),
         env,
         detected: false,
         is_test: test,
@@ -3191,6 +3348,38 @@ criterion_main!(benches);
     }
 
     #[test]
+    fn the_test_options_of_the_cargo_template_reach_the_ide_s_own_test_runs() {
+        let cargo = |id: &str, args: &[&str]| -> RunConfig {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": "t", "kind": "cargo", "command": "cargo", "args": args, "cwd": null, "env": {},
+                "detected": false, "isTest": true, "debugAdapter": null,
+            }))
+            .unwrap()
+        };
+        let with = |args: &[&str], template: &[&str]| {
+            with_test_template(cargo("gutter:src/lib.rs:t", args), &cargo("template:cargo", template)).args
+        };
+        let template = ["test", "--", "--nocapture", "--test-threads", "1", "--skip", "slow", "--exact", "name"];
+        assert_eq!(
+            with(&["test", "--", "a::b", "--exact"], &template),
+            ["test", "--", "a::b", "--exact", "--nocapture", "--test-threads", "1", "--skip", "slow"]
+        );
+        assert_eq!(with(&["test"], &["test", "--", "--nocapture"]), ["test", "--", "--nocapture"]);
+        assert_eq!(
+            with(&["+beta", "test", "--", "--test-threads=4", "--skip", "x"], &template),
+            ["+beta", "test", "--", "--test-threads=4", "--skip", "x", "--nocapture", "--skip", "slow"]
+        );
+        assert_eq!(with(&["run"], &template), ["run"]);
+        assert_eq!(with(&["test"], &["run", "--", "--port", "1"]), ["test"], "a program's arguments are no test's");
+        assert_eq!(with(&["nextest", "run"], &template), ["nextest", "run"]);
+
+        let dir = tempfile::tempdir().unwrap();
+        ide_run::save_templates(dir.path(), &[cargo("template:cargo", &["test", "--", "--nocapture"])]).unwrap();
+        let run = with_saved_test_template(cargo("gutter:src/lib.rs:t", &["test"]), dir.path());
+        assert_eq!(run.args, ["test", "--", "--nocapture"]);
+    }
+
+    #[test]
     fn a_workspace_s_default_members_are_its_default_packages() {
         let dir = tempfile::tempdir().unwrap();
         let write = |rel: &str, text: &str| {
@@ -3531,6 +3720,24 @@ class OrderSpec : BehaviorSpec({
         let spec = config(&found[0], &file, "src/test/kotlin/shop/CartSpec.kt").unwrap();
         assert_eq!(spec.args, ["test", "--tests", "shop.CartSpec"]);
         assert!(!spec.env.contains_key("kotest_filter_tests"));
+    }
+
+    #[test]
+    fn a_spock_feature_runs_by_its_name() {
+        let text = "package com.acme\n\nclass CalcSpec extends Specification {\n  def 'max of #a, v1.5'() { expect: true }\n}\n\nclass CalcTest {\n  @Test\n  void adds() {}\n}\n";
+        let rel = "src/test/groovy/com/acme/CalcSpec.groovy";
+        let run = |build: &str| -> Vec<String> {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join(build), "").unwrap();
+            let last = |t: &Target| config(t, &dir.path().join(rel), rel).unwrap().args.pop().unwrap();
+            find(rel, text).iter().filter(|t| t.path[0] == "com.acme.CalcSpec").map(last).collect()
+        };
+        assert_eq!(run("build.gradle"), ["com.acme.CalcSpec", "com.acme.CalcSpec.max of #a, v1*5"]);
+        assert_eq!(run("pom.xml"), ["-Dtest=com.acme.CalcSpec", "-Dtest=com.acme.CalcSpec#max of #a? v1.5"]);
+        assert!(has_language(Path::new(rel)));
+        // The JUnit class below is another one.
+        let junit: Vec<_> = find(rel, text).into_iter().skip(2).map(|t| (t.row, t.path.join("#"))).collect();
+        assert_eq!(junit, [(6, "com.acme.CalcTest".to_owned()), (8, "com.acme.CalcTest#adds".to_owned())]);
     }
 
     #[test]
@@ -4122,6 +4329,25 @@ end
         assert_eq!(vitest.extras.test_runner.as_deref(), Some("vitest"));
         assert_eq!(crate::testtree::framework_of(&vitest), Some(crate::testtree::Framework::Js));
         assert_eq!(crate::testtree::framework_of(&mocha), Some(crate::testtree::Framework::Mocha));
+    }
+
+    #[test]
+    fn the_run_point_at_a_line_is_the_innermost_declaration_around_it() {
+        let text = "package acme;\nimport org.junit.jupiter.api.Test;\nclass CartTest {\n  @Test\n  void adds() {\n    // }\n    go();\n  }\n\n  int helper;\n}\n";
+        let rel = "src/test/java/acme/CartTest.java";
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("pom.xml"), "<project/>").unwrap();
+        let file = &dir.path().join(rel);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+        let names = |at| run_points(file, rel, text, at).into_iter().map(|p| (p.row, p.name)).collect::<Vec<_>>();
+        let (class, method) = ((2, "CartTest".to_owned()), (4, "CartTest.adds".to_owned()));
+        assert_eq!(names(None), [class.clone(), method.clone()]);
+        for row in [3, 4, 6, 7] {
+            assert_eq!(names(Some(row)), std::slice::from_ref(&method), "row {row}");
+        }
+        assert_eq!(names(Some(9)), [class]);
+        assert_eq!(names(Some(0)), []);
     }
 
     #[test]

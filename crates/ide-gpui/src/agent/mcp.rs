@@ -172,6 +172,64 @@ pub fn format_pairs(pairs: &[McpKeyValue], sep: &str) -> String {
     pairs.iter().map(|kv| format!("{}{sep}{}", kv.name, kv.value)).collect::<Vec<_>>().join("\n")
 }
 
+/// Environment variables, one `NAME=value` (or `NAME: value`) per line. A value in quotes, its own quote doubled inside,
+/// may span lines and keeps the spaces around it.
+pub fn parse_env(text: &str) -> Vec<McpKeyValue> {
+    let mut env = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let line = rest.split('\n').next().unwrap_or_default();
+        let separator = line.find(['=', ':']);
+        let quoted = separator.and_then(|at| quoted_value(&rest[at + 1..]));
+        let len = match (&quoted, separator) {
+            (Some((_, len)), Some(at)) => at + 1 + len,
+            _ => line.len(),
+        };
+        let name = separator.map_or(line, |at| &line[..at]).trim();
+        let value = quoted
+            .map(|(value, _)| value)
+            .unwrap_or_else(|| separator.map(|at| line[at + 1..].trim().to_owned()).unwrap_or_default());
+        if !name.is_empty() {
+            env.push(McpKeyValue { name: name.to_owned(), value });
+        }
+        rest = rest.get(len + 1..).unwrap_or_default();
+    }
+    env
+}
+
+/// The quoted value `text` starts with and how much of `text` it takes, when nothing else is on its last line.
+fn quoted_value(text: &str) -> Option<(String, usize)> {
+    let blank = |c: char| c.is_whitespace() && c != '\n';
+    let body = text.trim_start_matches(blank);
+    let quote = body.chars().next().filter(|c| matches!(c, '\'' | '"'))?;
+    let mut value = String::new();
+    let mut chars = body.char_indices().skip(1).peekable();
+    while let Some((at, c)) = chars.next() {
+        if c != quote {
+            value.push(c);
+        } else if chars.next_if(|(_, next)| *next == quote).is_some() {
+            value.push(quote);
+        } else {
+            let after = body[at + 1..].trim_start_matches(blank);
+            return (after.is_empty() || after.starts_with('\n')).then(|| (value, text.len() - after.len()));
+        }
+    }
+    None
+}
+
+/// The text [`parse_env`] reads back; a value is quoted only when it needs it.
+pub fn format_env(env: &[McpKeyValue]) -> String {
+    let line = |kv: &McpKeyValue| {
+        let value = &kv.value;
+        if !value.contains(['\n', '\r']) && !value.starts_with(['"', '\'']) && value == value.trim() {
+            return format!("{}={value}", kv.name);
+        }
+        let quote = if value.contains('\'') { "\"" } else { "'" };
+        format!("{}={quote}{}{quote}", kv.name, value.replace(quote, &quote.repeat(2)))
+    };
+    env.iter().map(line).collect::<Vec<_>>().join("\n")
+}
+
 /// Agent ids separated by commas or spaces, without repeats.
 pub fn parse_agents(text: &str) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -670,7 +728,7 @@ impl AgentPanel {
             args: input(s.map(|s| join_args(&s.args)).unwrap_or_default(), "-y @scope/server", window, cx),
             url: input(s.and_then(|s| s.url.clone()).unwrap_or_default(), "https://example.com/mcp", window, cx),
             agents: input(s.map(|s| s.agents.join(", ")).unwrap_or_default(), "All agents", window, cx),
-            env: area(s.map(|s| format_pairs(&s.env, "=")).unwrap_or_default(), "KEY=value", 2, window, cx),
+            env: area(s.map(|s| format_env(&s.env)).unwrap_or_default(), "KEY=value", 2, window, cx),
             headers: area(
                 s.map(|s| format_pairs(&s.headers, ": ")).unwrap_or_default(),
                 "Authorization: Bearer \u{2026}",
@@ -726,7 +784,7 @@ impl AgentPanel {
                 enabled: form.editing.as_ref().is_none_or(|s| s.enabled),
                 command: stdio.then_some(command),
                 args: if stdio { split_args(&text(&form.args)) } else { Vec::new() },
-                env: if stdio { parse_pairs(&form.env.read(cx).value()) } else { Vec::new() },
+                env: if stdio { parse_env(&form.env.read(cx).value()) } else { Vec::new() },
                 url: (!stdio).then_some(url),
                 headers: if stdio { Vec::new() } else { parse_pairs(&form.headers.read(cx).value()) },
                 agents,
@@ -1841,6 +1899,26 @@ mod tests {
             plugin_id: None,
             plugin_name: None,
         }
+    }
+
+    #[test]
+    fn an_environment_reads_back_as_it_was_written() {
+        let env: Vec<McpKeyValue> = [
+            ("PLAIN", "a=b:c"),
+            ("EMPTY", ""),
+            ("SPACES", "  padded "),
+            ("KEY", "-----BEGIN-----\nabc=\n-----END-----\n"),
+            ("QUOTED", "'it' said \"x\""),
+            ("CRLF", "a\r\nb"),
+            ("LAST", "z"),
+        ]
+        .map(|(name, value)| McpKeyValue { name: name.into(), value: value.into() })
+        .into();
+        assert_eq!(parse_env(&format_env(&env)), env);
+        assert_eq!(format_env(&env[..1]), "PLAIN=a=b:c");
+        let typed = parse_env("\nA: 1\r\n B = 'x' y\n=z\nC");
+        let typed: Vec<_> = typed.iter().map(|kv| (kv.name.as_str(), kv.value.as_str())).collect();
+        assert_eq!(typed, [("A", "1"), ("B", "'x' y"), ("C", "")]);
     }
 
     #[test]

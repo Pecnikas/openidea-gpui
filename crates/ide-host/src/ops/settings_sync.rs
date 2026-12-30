@@ -207,6 +207,12 @@ pub fn sync_native_reviewed(
     Ok((result, fingerprint))
 }
 
+/// Takes one side of `repository` as it is, for an overwrite the user chose and confirmed: no
+/// first-sync question, no merge. Machine-specific settings, passwords and paths stay out of it.
+pub fn overwrite_native(host: &Host, repository: &str, mode: SettingsSyncMode) -> IdeResult<SettingsSyncResult> {
+    run(host, Data::Native, Some(mode), true, Some(repository), None)
+}
+
 struct Review<'a> {
     expected: Option<&'a str>,
     current: std::cell::Cell<Option<String>>,

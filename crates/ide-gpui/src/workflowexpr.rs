@@ -1,5 +1,6 @@
 //! Completion in the expressions (`${{ … }}`, `if:`) of GitHub workflows and action files, which the YAML language
-//! server knows only as text: contexts, their properties from the file itself, and functions.
+//! server knows only as text: contexts, their properties from the file itself, and functions; and where the file itself
+//! declares what a name in them stands for.
 
 use regex::Regex;
 use std::ops::Range;
@@ -122,6 +123,8 @@ regex!(GROUP_START, r"^\s*\{(?:\s|$)");
 // The `}` of a group on its own line, and of one that started on this line.
 regex!(GROUP_END, r"^\s*\}|^\s*\{\s.*[\s;]\}\s*(?:[>|;&]|$)");
 regex!(WRITTEN, r#"(?:\b(?:echo|printf|Write-Output)\s+(?:-\w+\s+)*["']?|^\s*["'])([A-Za-z_][\w-]*)(?:=|<<)"#);
+regex!(WORD_BEFORE, r"[\w-]*$");
+regex!(WORD_AFTER, r"^[\w-]*");
 regex!(OUTPUT, r"\bGITHUB_OUTPUT\b");
 regex!(ENV, r"\bGITHUB_ENV\b");
 
@@ -179,12 +182,23 @@ fn reference(expression: &str) -> Option<(Vec<String>, usize)> {
     Some((PART.captures_iter(&found[1]).map(part).collect(), found.get(2).map_or(0, |m| m.len())))
 }
 
-/// The names a script writes to the file `variable` names: on the line itself or in a `{ … } >> "$variable"`.
-fn written_names(script: &str, variable: &Regex) -> Vec<String> {
+/// The names a script writes to the file `variable` names, and where: on the line itself or in a
+/// `{ … } >> "$variable"`.
+fn writes(script: &str, variable: &Regex) -> Vec<(String, usize)> {
     let mut found = Vec::new();
-    let mut group: Option<Vec<String>> = None;
-    for line in script.lines().filter(|l| !l.trim_start().starts_with('#')) {
-        let written: Vec<String> = WRITTEN.captures_iter(line).map(|c| c[1].to_owned()).collect();
+    let mut group: Option<Vec<(String, usize)>> = None;
+    let mut start = 0;
+    for line in script.split_inclusive('\n') {
+        let from = start;
+        start += line.len();
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let written: Vec<(String, usize)> = WRITTEN
+            .captures_iter(line)
+            .filter_map(|c| c.get(1))
+            .map(|name| (name.as_str().to_owned(), from + name.start()))
+            .collect();
         let writes = variable.is_match(line);
         if GROUP_START.is_match(line) {
             group = Some(Vec::new());
@@ -203,6 +217,10 @@ fn written_names(script: &str, variable: &Regex) -> Vec<String> {
     found
 }
 
+fn written_names(script: &str, variable: &Regex) -> Vec<String> {
+    writes(script, variable).into_iter().map(|(name, _)| name).collect()
+}
+
 /// The mapping, sequence or scalar in a value, past its anchor and tag.
 fn value_in(node: Node<'_>) -> Option<Node<'_>> {
     if !matches!(node.kind(), "document" | "block_node" | "flow_node") {
@@ -213,17 +231,19 @@ fn value_in(node: Node<'_>) -> Option<Node<'_>> {
     value_in(last?)
 }
 
-fn scalar_text(text: &str, node: Option<Node<'_>>) -> String {
-    let Some(node) = node else { return String::new() };
-    let source = &text[node.byte_range()];
+/// Where the text of a scalar is, its quotes left out.
+fn scalar_range(text: &str, node: Node<'_>) -> Option<Range<usize>> {
+    let Range { start, end } = node.byte_range();
     match node.kind() {
-        "double_quote_scalar" | "single_quote_scalar" => {
-            source.get(1..source.len().saturating_sub(1)).unwrap_or_default().to_owned()
-        }
-        "block_scalar" => source.split_once('\n').map_or("", |(_, body)| body).to_owned(),
-        "plain_scalar" => source.to_owned(),
-        _ => String::new(),
+        "double_quote_scalar" | "single_quote_scalar" => (end - start > 1).then(|| start + 1..end - 1),
+        "block_scalar" => Some(text[start..end].find('\n').map_or(end, |i| start + i + 1)..end),
+        "plain_scalar" => Some(start..end),
+        _ => None,
     }
+}
+
+fn scalar_text(text: &str, node: Option<Node<'_>>) -> String {
+    node.and_then(|node| text.get(scalar_range(text, node)?)).unwrap_or_default().to_owned()
 }
 
 fn key_of(text: &str, pair: Node<'_>) -> Option<String> {
@@ -238,6 +258,16 @@ fn pairs<'t>(text: &str, node: Option<Node<'t>>) -> Vec<(String, Option<Node<'t>
         .filter(|n| matches!(n.kind(), "block_mapping_pair" | "flow_pair"))
         .filter_map(|pair| Some((key_of(text, pair)?, pair.child_by_field_name("value").and_then(value_in))))
         .collect()
+}
+
+/// Where the first key of a mapping that `matches` is.
+fn find_key(text: &str, node: Option<Node<'_>>, matches: &dyn Fn(&str) -> bool) -> Option<Range<usize>> {
+    let node = node.filter(|n| matches!(n.kind(), "block_mapping" | "flow_mapping"))?;
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).find_map(|pair| {
+        let key = scalar_range(text, value_in(pair.child_by_field_name("key")?)?)?;
+        matches(&text[key.clone()]).then_some(key)
+    })
 }
 
 fn is_item(node: Node<'_>) -> bool {
@@ -413,9 +443,95 @@ impl<'t> Declarations<'t> {
         }
     }
 
-    fn job_outputs(&self, name: &str) -> Vec<String> {
+    /// The step or the job that `steps.name`, `needs.name` or `jobs.name` stands for.
+    fn producer(&self, context: &str, name: &str) -> Vec<(String, Option<Node<'t>>)> {
+        if context == "steps" {
+            return self.steps().into_iter().find(|step| same(&self.of_step(step, "id"), name)).unwrap_or_default();
+        }
         let job = self.keys(&["jobs"]).into_iter().find(|key| same(key, name));
-        job.map(|job| self.keys(&["jobs", &job, "outputs"])).unwrap_or_default()
+        job.map(|job| pairs(self.text, self.at(&["jobs", &job]))).unwrap_or_default()
+    }
+
+    /// The `uses:` of this repository that declares the properties of the object at `path`: `steps.name.outputs` and
+    /// the like.
+    fn uses_of(&self, path: &[&str]) -> Option<String> {
+        let [context @ ("steps" | "needs" | "jobs"), name, outputs] = *path else { return None };
+        let uses = same(outputs, "outputs").then(|| self.of_step(&self.producer(context, name), "uses"))?;
+        uses.starts_with("./").then_some(uses)
+    }
+
+    fn key(&self, name: &str, path: &[&str]) -> Option<Range<usize>> {
+        find_key(self.text, self.at(path), &|key| same(key, name))
+    }
+
+    /// The last place where the script of `step` writes the name: a later write replaces the earlier ones.
+    fn written(
+        &self,
+        step: &[(String, Option<Node<'t>>)],
+        matches: &dyn Fn(&str) -> bool,
+        variable: &Regex,
+    ) -> Option<Range<usize>> {
+        let script = scalar_range(self.text, step.iter().find(|(k, _)| k == "run")?.1?)?;
+        let (name, at) = writes(&self.text[script.clone()], variable).into_iter().rfind(|(name, _)| matches(name))?;
+        Some(script.start + at..script.start + at + name.len())
+    }
+
+    /// The declaration that applies: the step's own, what the steps before it set, the job's, the workflow's.
+    fn env_declaration(&self, matches: &dyn Fn(&str) -> bool) -> Option<Range<usize>> {
+        let declared = |scope: &[&str]| {
+            let env: Vec<&str> = scope.iter().copied().chain(["env"]).collect();
+            if self.inside(&env) { None } else { find_key(self.text, self.at(&env), matches) }
+        };
+        let steps = if self.file == File::Action { vec!["runs", "steps"] } else { self.in_job(&["steps"]) };
+        let own = (self.inside(&steps) && self.path.len() > steps.len())
+            .then(|| self.path[..steps.len() + 1].iter().map(String::as_str).collect::<Vec<_>>());
+        own.and_then(|own| declared(&own))
+            .or_else(|| {
+                // Outside a step the steps have run only where the `steps` context is there.
+                let ran = contexts(&self.path.join("/"), self.file).contains(&"steps");
+                let steps = if ran { self.steps() } else { Vec::new() };
+                steps.iter().rev().find_map(|step| self.written(step, matches, &ENV))
+            })
+            .or_else(|| declared(&self.in_job(&[])))
+            .or_else(|| declared(&[]))
+    }
+
+    /// Where the file declares `name` of the object at `path`.
+    fn declaration(&self, path: &[&str], name: &str) -> Option<Range<usize>> {
+        match *path {
+            ["env"] => self
+                .env_declaration(&|other| other == name)
+                .or_else(|| self.env_declaration(&|other| same(other, name))),
+            ["inputs"] if self.file == File::Action => self.key(name, &["inputs"]),
+            ["inputs"] => self
+                .key(name, &["on", "workflow_dispatch", "inputs"])
+                .or_else(|| self.key(name, &["on", "workflow_call", "inputs"])),
+            ["jobs" | "needs"] => self.key(name, &["jobs"]),
+            ["matrix"] => {
+                let own = !same(name, "include") && !same(name, "exclude");
+                own.then(|| self.key(name, &self.in_job(&["strategy", "matrix"]))).flatten().or_else(|| {
+                    let include = self.at(&self.in_job(&["strategy", "matrix", "include"]));
+                    items(include).into_iter().find_map(|item| find_key(self.text, item, &|key| same(key, name)))
+                })
+            }
+            ["secrets"] => self.key(name, &["on", "workflow_call", "secrets"]),
+            ["steps"] => {
+                let step = self.producer("steps", name);
+                scalar_range(self.text, step.iter().find(|(k, _)| k == "id")?.1?)
+            }
+            ["job", services] if same(services, "services") => self.key(name, &self.in_job(&["services"])),
+            ["github", event, inputs] if same(event, "event") && same(inputs, "inputs") => {
+                self.key(name, &["on", "workflow_dispatch", "inputs"])
+            }
+            ["needs" | "jobs", job, outputs] if same(outputs, "outputs") => {
+                let job = self.keys(&["jobs"]).into_iter().find(|key| same(key, job))?;
+                self.key(name, &["jobs", &job, "outputs"])
+            }
+            ["steps", id, outputs] if same(outputs, "outputs") => {
+                self.written(&self.producer("steps", id), &|other| same(other, name), &OUTPUT)
+            }
+            _ => None,
+        }
     }
 
     /// The properties of the object at `path`.
@@ -444,10 +560,12 @@ impl<'t> Declarations<'t> {
             }
             ["job", services] if same(services, "services") => self.keys(&self.in_job(&["services"])),
             ["job", services, _] if same(services, "services") => list(&["id", "network", "ports"]),
-            ["needs" | "jobs", job, outputs] if same(outputs, "outputs") => self.job_outputs(job),
+            ["needs" | "jobs", job, outputs] if same(outputs, "outputs") => {
+                let outputs = self.producer("jobs", job).into_iter().find(|(k, _)| k == "outputs");
+                pairs(self.text, outputs.and_then(|(_, v)| v)).into_iter().map(|(k, _)| k).collect()
+            }
             ["steps", id, outputs] if same(outputs, "outputs") => {
-                let step = self.steps().into_iter().find(|step| same(&self.of_step(step, "id"), id));
-                step.map(|step| written_names(&self.of_step(&step, "run"), &OUTPUT)).unwrap_or_default()
+                written_names(&self.of_step(&self.producer("steps", id), "run"), &OUTPUT)
             }
             _ => {
                 let path = path.join(".").to_ascii_lowercase();
@@ -458,13 +576,62 @@ impl<'t> Declarations<'t> {
     }
 }
 
-/// What completes at `at`; with nothing typed yet only when `explicit`ly asked.
-pub fn complete(text: &str, at: usize, file: File, explicit: bool) -> Option<Completion> {
+/// The contexts of the values under a key path.
+fn contexts(path: &str, file: File) -> Vec<&'static str> {
+    let rows = if file == File::Action { &ACTION } else { &WORKFLOW };
+    let row = rows.iter().find(|(pattern, _)| pattern.is_match(path));
+    row.map(|(_, contexts)| contexts.split_whitespace().collect()).unwrap_or_default()
+}
+
+fn root_of(tree: Node<'_>) -> Option<Node<'_>> {
+    let mut cursor = tree.walk();
+    let document = tree.named_children(&mut cursor).find(|n| n.kind() == "document");
+    value_in(document?)
+}
+
+/// The outputs that the action or the reusable workflow in `text` declares.
+fn declared_outputs(text: &str) -> Vec<String> {
+    let outputs = crate::smartkeys::parsed("yaml", text, |tree| {
+        let declared = Declarations { text, root: root_of(tree), path: &[], file: File::Action };
+        // An action has only the first, a workflow only the second.
+        let places: [&[&str]; 2] = [&["outputs"], &["on", "workflow_call", "outputs"]];
+        Some(places.iter().flat_map(|place| declared.keys(place)).collect())
+    });
+    outputs.unwrap_or_default()
+}
+
+/// The name around `at` in an expression, and where the file itself declares it.
+pub fn declaration(text: &str, at: usize, file: File) -> Option<(Range<usize>, Range<usize>)> {
+    let line = text.get(..at)?.rfind('\n').map_or(0, |i| i + 1);
+    let from = line + WORD_BEFORE.find(&text[line..at])?.start();
+    let to = at + WORD_AFTER.find(&text[at..])?.end();
+    if from == to {
+        return None;
+    }
+    crate::smartkeys::parsed("yaml", text, |tree| {
+        let (path, before) = scalar_before(text, tree, to)?;
+        let start = expression_start(before, CONDITION.is_match(&path.join("/")))?;
+        let (mut object, typed) = reference(&before[start..])?;
+        object.first_mut()?.make_ascii_lowercase();
+        let object: Vec<&str> = object.iter().map(String::as_str).collect();
+        let declared = Declarations { text, root: root_of(tree), path: &path, file };
+        Some((from..to, declared.declaration(&object, text.get(to - typed..to)?)?))
+    })
+}
+
+/// What completes at `at`; with nothing typed yet only when `explicit`ly asked. `read` gives the text of the file that a
+/// `uses: ./…` stands for.
+pub fn complete(
+    text: &str,
+    at: usize,
+    file: File,
+    explicit: bool,
+    read: &dyn Fn(&str) -> Option<String>,
+) -> Option<Completion> {
     crate::smartkeys::parsed("yaml", text, |tree| {
         let (path, before) = scalar_before(text, tree, at)?;
         let key = path.join("/");
-        let rows = if file == File::Action { &ACTION } else { &WORKFLOW };
-        let contexts: Vec<&str> = rows.iter().find(|(path, _)| path.is_match(&key))?.1.split_whitespace().collect();
+        let contexts = contexts(&key, file);
         if contexts.is_empty() {
             return None;
         }
@@ -473,8 +640,6 @@ pub fn complete(text: &str, at: usize, file: File, explicit: bool) -> Option<Com
         if typed == 0 && object.is_empty() && !explicit {
             return None;
         }
-        let mut cursor = tree.walk();
-        let document = tree.named_children(&mut cursor).find(|n| n.kind() == "document");
         let mut items: Vec<Item> = Vec::new();
         if let Some((context, rest)) = object.split_first() {
             let context = context.to_lowercase();
@@ -482,8 +647,12 @@ pub fn complete(text: &str, at: usize, file: File, explicit: bool) -> Option<Com
                 return None;
             }
             let object: Vec<&str> = std::iter::once(context.as_str()).chain(rest.iter().map(String::as_str)).collect();
-            let declared = Declarations { text, root: document.and_then(value_in), path: &path, file };
-            for name in declared.properties(&object).into_iter().filter(|n| NAME.is_match(n)) {
+            let declared = Declarations { text, root: root_of(tree), path: &path, file };
+            let names = match declared.uses_of(&object) {
+                Some(uses) => read(&uses).map(|text| declared_outputs(&text)).unwrap_or_default(),
+                None => declared.properties(&object),
+            };
+            for name in names.into_iter().filter(|n| NAME.is_match(n)) {
                 let item = Item::Property(name);
                 if !items.contains(&item) {
                     items.push(item);
@@ -517,7 +686,7 @@ mod tests {
         let at = marked.find(value).unwrap() + value.find('|').unwrap();
         let mut text = marked;
         text.remove(at);
-        names(complete(&text, at, File::Workflow, false))
+        names(complete(&text, at, File::Workflow, false, &|_| None))
     }
 
     #[test]
@@ -554,18 +723,85 @@ mod tests {
         let script = at("@run", ">-\n          a\n          ${{ steps.| }}");
         assert_eq!(script, ["first"]);
         let text = "jobs:\n  a:\n    if: \n    steps: []\n";
-        let found = names(complete(text, text.find("if: ").unwrap() + 4, File::Workflow, true));
+        let found = names(complete(text, text.find("if: ").unwrap() + 4, File::Workflow, true, &|_| None));
         assert!(found.contains(&"github".into()), "{found:?}");
     }
 
     #[test]
     fn an_action_knows_its_inputs_and_steps() {
         let text = "inputs:\n  who: {}\nruns:\n  using: composite\n  steps:\n    - id: a\n      run: x\n    - run: echo ${{ inputs. }}\n      if: ${{ steps. }}\n";
-        let at = |mark: &str| names(complete(text, text.find(mark).unwrap() + mark.len(), File::Action, false));
+        let at =
+            |mark: &str| names(complete(text, text.find(mark).unwrap() + mark.len(), File::Action, false, &|_| None));
         assert_eq!(at("inputs."), ["who"]);
         assert_eq!(at("steps."), ["a"]);
         assert_eq!(file(Path::new("/r/a/action.yml")), Some(File::Action));
         assert_eq!(file(Path::new("/r/.github/workflows/action.yml")), Some(File::Workflow));
         assert_eq!(file(Path::new("/r/a.yml")), None);
+    }
+
+    /// The line of what the name around `|` leads to, and its text.
+    fn goes(value: &str, place: &str) -> Option<(usize, String)> {
+        let marked = WORKFLOW.replace(place, value).replace("@if", "true").replace("@run", "make");
+        let at = marked.find(value).unwrap() + value.find('|').unwrap();
+        let mut text = marked;
+        text.remove(at);
+        let (_, to) = declaration(&text, at, File::Workflow)?;
+        Some((text[..to.start].matches('\n').count(), text[to].to_owned()))
+    }
+
+    #[test]
+    fn a_name_leads_to_its_declaration_in_the_file() {
+        let line = |text: &str| WORKFLOW.lines().position(|l| l.contains(text)).unwrap();
+        for (value, at, name) in [
+            ("echo ${{ steps.fi|rst.outputs.one }}", "id: first", "first"),
+            ("echo ${{ steps.first.outputs.o|ne }}", "one=1", "one"),
+            ("echo ${{ steps.first.outputs.two| }}", "two<<EOF", "two"),
+            ("echo ${{ needs.|BUILD.result }}", "  build:", "build"),
+            ("echo ${{ needs.build.outputs.ver|sion }}", "version: x", "version"),
+            ("echo ${{ matrix.o|s }}", "os: [a, b]", "os"),
+            ("echo ${{ matrix.ex|tra }}", "extra: 1", "extra"),
+            ("echo ${{ env.T|OP }}", "TOP: 1", "TOP"),
+            ("echo ${{ env.JO|B }}", "JOB: 1", "JOB"),
+            ("echo ${{ env.S|ET }}", "SET=1", "SET"),
+            ("echo ${{ inputs.le|vel }}", "level: {}", "level"),
+            ("echo ${{ github.event.inputs.level| }}", "level: {}", "level"),
+            ("echo ${{ secrets.K|EY }}", "KEY: {}", "KEY"),
+            ("echo ${{ job.services.re|dis.id }}", "redis: {}", "redis"),
+        ] {
+            assert_eq!(goes(value, "@run"), Some((line(at), name.to_owned())), "{value}");
+        }
+        assert_eq!(goes("steps.fi|rst.outcome", "@if"), Some((line("id: first"), "first".to_owned())));
+        for none in
+            ["echo steps.fi|rst", "echo ${{ steps.th|ird }}", "echo ${{ st|eps.first }}", "echo ${{ env.NO|NE }}"]
+        {
+            assert_eq!(goes(none, "@run"), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn the_outputs_of_a_local_action_or_workflow_come_from_its_file() {
+        let action = "outputs:\r\n  cache-hit:\r\n    value: x\r\n  'version':\r\n    description: v\r\n";
+        let workflow = "on:\n  workflow_call:\n    outputs:\n      image: { value: x }\njobs:\n  b:\n    outputs:\n      inner: 1\n";
+        let read = |uses: &str| match uses {
+            "./setup" => Some(action.to_owned()),
+            "./.github/workflows/build.yml" => Some(workflow.to_owned()),
+            _ => None,
+        };
+        let ask = |text: &str| {
+            let at = text.find('|').unwrap();
+            names(complete(&text.replacen('|', "", 1), at, File::Workflow, false, &read))
+        };
+        let step = |uses: &str, name: &str| {
+            format!(
+                "jobs:\n  j:\n    steps:\n      - id: s\n        uses: {uses}\n      - run: echo ${{{{ {name}| }}}}\n"
+            )
+        };
+        assert_eq!(ask(&step("'./setup' # local", "steps.S.outputs.")), ["cache-hit", "version"]);
+        assert_eq!(ask(&step("./setup", "steps.s.")), ["conclusion", "outcome", "outputs"]);
+        for none in ["./gone", "actions/cache@v4"] {
+            assert_eq!(ask(&step(none, "steps.s.outputs.")), [] as [&str; 0], "{none}");
+        }
+        let job = "jobs:\n  build:\n    uses: ./.github/workflows/build.yml\n  j:\n    needs: build\n    if: needs.build.outputs.|\n";
+        assert_eq!(ask(job), ["image"]);
     }
 }

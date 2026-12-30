@@ -159,7 +159,9 @@ impl Git {
             "ask" => {
                 let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) else { return };
                 let reveal = Rc::new(move |_: &mut Window, cx: &mut App| cx.reveal_path(&path));
-                overlay.update(cx, |o, cx| o.notify_with(Level::Info, text, vec![("Finder", reveal)], cx));
+                overlay.update(cx, |o, cx| {
+                    o.notify_with(Level::Info, text, vec![(crate::ctxmenu::FILE_MANAGER, reveal)], cx)
+                });
             }
             "reveal" => {
                 cx.reveal_path(&path);

@@ -41,8 +41,10 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod coroutines;
+mod deadlocks;
 mod dotnettests;
 mod edit;
+mod evaluate;
 mod gotarget;
 mod inline;
 mod jvm;
@@ -53,6 +55,8 @@ mod snapshot;
 mod streams;
 mod typesource;
 mod xcode;
+
+pub use evaluate::{EvaluateBox, open_evaluate};
 pub use memory::{Dump, DumpThread, Memory, StackLine, find_source, parse_dump, size, stack_line};
 
 const RESTRICTED: &str = "Debugging is off in restricted mode. Trust the project to debug.";
@@ -360,6 +364,8 @@ struct Session {
     waits: (u64, BTreeMap<i64, &'static str>),
     /// The stop `threads` were listed at; also read by a wait-reason lookup under way, which ends when it moves on.
     threads_stop: u64,
+    /// The last stop whose threads were asked for.
+    threads_asked: u64,
     current_stop: std::sync::Arc<std::sync::atomic::AtomicU64>,
     edit_pending: bool,
     /// Labels of JVM objects, by object id.
@@ -395,6 +401,7 @@ impl Session {
             stops: 0,
             waits: (0, BTreeMap::new()),
             threads_stop: 0,
+            threads_asked: 0,
             current_stop: Default::default(),
             edit_pending: false,
             marks: BTreeMap::new(),
@@ -498,8 +505,8 @@ pub struct Debugger {
     device: Option<crate::run::devices::Chosen>,
     /// A tab of the Debug window somebody asked for; the panel takes it on its next frame.
     tab_request: Option<DebugTab>,
-    /// The result tree of the Evaluate dialog.
-    eval: Option<Node>,
+    evaluate_box: Option<Entity<EvaluateBox>>,
+    evaluation: evaluate::Evaluation,
     menu: Option<(Point<Pixels>, DbgMenu)>,
     heap: Memory,
     snapshots: snapshot::Snapshots,
@@ -737,7 +744,8 @@ impl Debugger {
             device: None,
             report: None,
             tab_request: None,
-            eval: None,
+            evaluate_box: None,
+            evaluation: Default::default(),
             menu: None,
             heap: Memory::default(),
             snapshots: Default::default(),
@@ -1077,6 +1085,14 @@ impl Debugger {
                 let path = path.to_path_buf();
                 self.breakpoints.update(cx, |b, cx| b.refresh_states(path, cx));
             }
+            E::FunctionBreakpointChanged { index, name, verified, message } => {
+                let state = Verified { ok: *verified, message: message.clone() };
+                self.breakpoints.update(cx, |b, cx| b.function_judged(*index as usize, name, state, cx));
+            }
+            E::DataBreakpointChanged { index, data_id, verified, message } => {
+                let state = Verified { ok: *verified, message: message.clone() };
+                self.breakpoints.update(cx, |b, cx| b.watchpoint_judged(*index as usize, data_id, state, cx));
+            }
             E::Exited { code, signal } => {
                 let s = self.session_mut(id);
                 s.exit = Some(*code);
@@ -1095,10 +1111,7 @@ impl Debugger {
         if let Some(stop) = s.stop_run {
             stop(cx);
         }
-        self.ended.push(id);
-        if self.ended.len() > 64 {
-            self.ended.remove(0);
-        }
+        self.forget(id);
         self.finished = Some(Finished { name: s.name, config: s.config, code: s.exit, console: s.console });
         if self.active == Some(id) {
             self.activate(self.sessions.first().map(|s| s.id));
@@ -1107,6 +1120,14 @@ impl Debugger {
         self.breakpoints.update(cx, |b, cx| b.set_live(live, cx));
         if !live && self.backend.effective().debugger.hide_on_termination {
             self.hide_window(cx);
+        }
+    }
+
+    /// What `id` still reports no longer opens a session for it.
+    fn forget(&mut self, id: DebugSessionId) {
+        self.ended.push(id);
+        if self.ended.len() > 64 {
+            self.ended.remove(0);
         }
     }
 
@@ -1130,41 +1151,66 @@ impl Debugger {
     fn fetch_stack(&mut self, id: DebugSessionId, thread: i64, cx: &mut Context<Self>) {
         let epoch = self.session_mut(id).epoch;
         let task = self.backend.call_trusted(cx, move |host, _| async move {
-            let threads = ops::debug::debug_threads(&host, id).await.unwrap_or_default();
-            let frames = ops::debug::debug_stack_trace(&host, id, thread, None).await?;
-            Ok((threads, frames))
+            ops::debug::debug_stack_trace(&host, id, thread, None).await
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| match result {
-                Ok((threads, frames)) => this.got_stack(id, epoch, threads, frames, cx),
-                Err(e) => this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message)),
+                Ok(frames) => this.got_stack(id, epoch, frames, cx),
+                Err(e) => {
+                    this.session_mut(id).say(Kind::Err, &format!("{}\n", e.message));
+                    this.fetch_threads(id, epoch, cx);
+                }
             })
             .ok();
         })
         .detach();
     }
 
-    fn got_stack(
-        &mut self,
-        id: DebugSessionId,
-        epoch: u64,
-        threads: Vec<ThreadInfo>,
-        frames: Vec<StackFrame>,
-        cx: &mut Context<Self>,
-    ) {
+    fn got_stack(&mut self, id: DebugSessionId, epoch: u64, frames: Vec<StackFrame>, cx: &mut Context<Self>) {
         let s = self.session_mut(id);
         if s.epoch != epoch {
             return;
         }
-        s.threads = threads;
-        s.threads_stop = s.stops;
         let core = s.config.as_ref().and_then(|c| c.extras.params.get("goKind")).is_some_and(|k| k == "core");
         let reason = s.stopped.as_ref().map_or("", |(_, reason, _)| reason.as_str());
         let crashed = s.adapter == "delve" && (matches!(reason, "panic" | "exception") || core);
         let first = first_frame(&frames, crashed);
         s.frames = frames;
+        // The variables of the frame come before the thread list, except where there are none to wait for.
+        let shown = s.frames.get(first).is_some_and(|f| !ide_dap::coroutines::is_async_frame(f.id));
+        if !shown || self.active != Some(id) {
+            self.fetch_threads(id, epoch, cx);
+        }
         self.select_frame(first, cx);
+    }
+
+    /// Lists the threads of a stop, once: an adapter may answer one request at a time and ask the program for the name
+    /// of each thread, which takes seconds over a slow connection, so the frame and its variables are read first. A
+    /// stop the user has moved on from (`epoch`) leaves the list to the next one.
+    fn fetch_threads(&mut self, id: DebugSessionId, epoch: u64, cx: &mut Context<Self>) {
+        let Some(s) = self.sessions.iter_mut().find(|s| s.id == id) else { return };
+        let read = s.scopes[..local_scopes(&s.scopes)].iter().all(|n| n.children.is_some() || n.reference <= 0);
+        if s.epoch != epoch || s.running || !read || s.threads_asked == s.stops {
+            return;
+        }
+        s.threads_asked = s.stops;
+        let stop = s.stops;
+        let task =
+            self.backend.call_trusted(cx, move |host, _| async move { ops::debug::debug_threads(&host, id).await });
+        cx.spawn(async move |this, cx| {
+            let threads = task.await.unwrap_or_default();
+            this.update(cx, |this, cx| {
+                let Some(s) = this.sessions.iter_mut().find(|s| s.id == id) else { return };
+                if s.stops == stop {
+                    s.threads = threads;
+                    s.threads_stop = stop;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     pub fn select_frame(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -1235,6 +1281,7 @@ impl Debugger {
                 for scope in 0..local_scopes(&s.scopes) {
                     this.toggle_node(vec![scope], cx);
                 }
+                this.fetch_threads(id, epoch, cx);
                 cx.notify();
             })
             .ok();
@@ -1404,6 +1451,7 @@ impl Debugger {
                         }
                         node.children = Some(children);
                     }
+                    this.fetch_threads(id, epoch, cx);
                     this.sync_values(cx);
                     cx.notify();
                 })
@@ -1451,71 +1499,6 @@ impl Debugger {
             .ok();
         })
         .detach();
-        cx.notify();
-    }
-
-    /// Evaluates for the Evaluate dialog: the result is a tree that opens like the variables.
-    pub fn evaluate_tree(&mut self, expr: String, cx: &mut Context<Self>) {
-        let (Some(id), expr) = (self.active, expr.trim().to_owned()) else { return };
-        let frame = self.frame_id();
-        self.remember(false, &expr);
-        let (asked, context) = (expr.clone(), self.eval_context(id));
-        let task = self.backend.call_trusted(cx, move |host, _| async move {
-            ops::debug::debug_evaluate_in(&host, id, frame, asked, context).await
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.eval = Some(match result {
-                    Ok(v) => Node { name: expr, ..Node::from(v) },
-                    Err(e) => Node::text(&expr, e.message),
-                });
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
-    pub fn eval_rows(&self) -> Vec<(Vec<usize>, usize, String, String, bool, bool)> {
-        self.eval.as_ref().map_or_else(Vec::new, |n| {
-            flatten(std::slice::from_ref(n), &Default::default())
-                .into_iter()
-                .map(|(p, d, n)| {
-                    let value = self.current().map_or_else(|| n.value.clone(), |s| s.labelled(n));
-                    (p, d, n.name.clone(), value, n.reference > 0, n.open)
-                })
-                .collect()
-        })
-    }
-
-    pub fn toggle_eval(&mut self, path: Vec<usize>, cx: &mut Context<Self>) {
-        let Some(id) = self.active else { return };
-        let Some(root) = self.eval.as_mut() else { return };
-        let Some(node) = node_at(std::slice::from_mut(root), &path) else { return };
-        node.open = !node.open;
-        if node.open && node.children.is_none() && node.reference > 0 {
-            let reference = node.reference;
-            let task = self.backend.call_trusted(cx, move |host, _| async move {
-                ops::debug::debug_variables(&host, id, reference).await
-            });
-            cx.spawn(async move |this, cx| {
-                let result = task.await;
-                this.update(cx, |this, cx| {
-                    if let Some(root) = this.eval.as_mut()
-                        && let Some(node) = node_at(std::slice::from_mut(root), &path)
-                    {
-                        node.children = Some(match result {
-                            Ok(vars) => vars.into_iter().map(Node::from).collect(),
-                            Err(e) => vec![Node::text("error", e.message)],
-                        });
-                    }
-                    cx.notify();
-                })
-                .ok();
-            })
-            .detach();
-        }
         cx.notify();
     }
 
@@ -1644,11 +1627,8 @@ impl Debugger {
             let values = match &stopped_at {
                 Some((path, line)) if view.read(cx).path == *path => {
                     let text = view.read(cx).text(cx);
-                    let shown = if shown {
-                        dbgdata::inline_lines(&text, *line as usize, dbgdata::dollar_names(path), &locals)
-                    } else {
-                        Vec::new()
-                    };
+                    let shown =
+                        if shown { dbgdata::inline_lines(&text, *line as usize, path, &locals) } else { Vec::new() };
                     self.with_inline_watches(shown, cx)
                 }
                 _ => Vec::new(),
@@ -3235,7 +3215,10 @@ impl Debugger {
         cx.spawn(async move |this, cx| {
             let Ok(live) = task.await else { return };
             this.update(cx, |this, cx| {
-                this.sessions.retain(|s| live.iter().any(|l| l.id == s.id));
+                let (kept, gone) =
+                    std::mem::take(&mut this.sessions).into_iter().partition(|s| live.iter().any(|l| l.id == s.id));
+                this.sessions = kept;
+                gone.iter().for_each(|s: &Session| this.forget(s.id));
                 if this.active.is_none_or(|a| !this.sessions.iter().any(|s| s.id == a)) {
                     this.active = this.sessions.first().map(|s| s.id);
                 }
@@ -3363,7 +3346,7 @@ async fn missing_tool(host: &ide_host::Host, window: &str, name: &str) -> Option
     if !matches!(name, "codelldb" | "debugpy" | "js-debug" | "delve" | "java-debug") {
         return None;
     }
-    let list = ops::tools::tools_list(host, window).await.ok()?;
+    let list = ops::tools::tools_list(host, window, Some(vec![name.to_owned()])).await.ok()?;
     list.into_iter().find(|t| t.name == name && t.status == ide_tools::ToolStatus::Missing)
 }
 
@@ -3567,65 +3550,6 @@ pub fn open_breakpoints(debugger: Entity<Debugger>, window: &mut Window, cx: &mu
     });
 }
 
-/// Alt-F8: an expression field with history and completion, and the result as a tree. It opens with `seed`, else with
-/// the expression of the selected variable or watch when the Debug window has the focus.
-pub fn open_evaluate(debugger: Entity<Debugger>, seed: Option<String>, window: &mut Window, cx: &mut App) {
-    let seed = seed.or_else(|| {
-        let d = debugger.read(cx);
-        d.panel_focus.as_ref().filter(|f| f.contains_focused(window, cx))?;
-        let watch = d.selected_watch.map(DbgMenu::Watch);
-        d.menu_expression(&watch.or_else(|| d.selected_var.clone().map(DbgMenu::Variable))?)
-    });
-    debugger.update(cx, |d, _| d.eval = None);
-    let field = cx.new(|cx| ExprField::new("Expression", false, false, debugger.clone(), window, cx));
-    if let Some(seed) = seed {
-        field.update(cx, |f, cx| f.set_text(&seed, window, cx));
-    }
-    let target = debugger.clone();
-    cx.subscribe(&field, move |_, event: &ExprEvent, cx| {
-        if let ExprEvent::Submit(text) = event {
-            target.update(cx, |d, cx| d.evaluate_tree(text.clone(), cx));
-        }
-    })
-    .detach();
-    let focus = field.clone();
-    window.open_dialog(cx, move |dialog, _, cx| {
-        let theme = cx.theme().clone();
-        let rows = debugger.read(cx).eval_rows().into_iter().enumerate().map(
-            |(i, (path, depth, name, value, expandable, open))| {
-                let debugger = debugger.clone();
-                div()
-                    .id(("eval-row", i))
-                    .pl(px(8. + 12. * depth as f32))
-                    .flex()
-                    .flex_row()
-                    .gap_2()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(theme.list_hover))
-                    .child(div().w(px(10.)).child(if !expandable {
-                        ""
-                    } else if open {
-                        "\u{25be}"
-                    } else {
-                        "\u{25b8}"
-                    }))
-                    .child(div().child(name))
-                    .child(div().flex_1().text_color(theme.muted_foreground).child(value))
-                    .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.toggle_eval(path.clone(), cx)))
-            },
-        );
-        dialog.title("Evaluate").w(px(560.)).on_ok(|_, _, _| false).child(
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .child(field.clone())
-                .child(div().id("eval-tree").min_h(px(120.)).max_h(px(320.)).overflow_y_scroll().children(rows)),
-        )
-    });
-    window.defer(cx, move |window, cx| focus.update(cx, |f, cx| f.input().update(cx, |s, cx| s.focus(window, cx))));
-}
-
 /// Breakpoint dots and the band of the line the session stands at, for one file.
 struct Gutter {
     path: PathBuf,
@@ -3711,6 +3635,13 @@ impl LineDecorationProvider for Gutter {
                 decoration = decoration.with_background(look.breakpoint_line);
             }
             out.push(decoration);
+        }
+        if let Some(line) = breakpoints.drop_in(&self.path).filter(|l| rows.contains(&(*l as usize))) {
+            out.push(
+                LineDecoration::new(line as usize)
+                    .with_gutter_icon(crate::icons::GUTTER_BP_DISABLED, theme.muted_foreground)
+                    .with_slot(area),
+            );
         }
         let marked = self.bookmarks.read(cx).lines_in(&self.path);
         self.has_bookmarks.set(!marked.is_empty());
@@ -4541,7 +4472,7 @@ impl Render for DebugPanel {
             .border_color(theme.border)
             .child(self.tool(
                 "dbg-rerun",
-                "rerun",
+                "restart-debug",
                 tip("Rerun", &RerunDebug, cx),
                 can_rerun,
                 false,
@@ -5128,9 +5059,10 @@ impl Render for DebugPanel {
                         part.when_some(tip, |d, tip| d.tooltip(theme::tooltip(tip))).on_click(move |_, window, cx| {
                             match &link {
                                 Link::Url { url, .. } => crate::plugins::links::open(url, Some(&workspace), cx),
-                                Link::Class { name, .. } => {
+                                Link::Class { name, logged, .. } => {
                                     let window = Some(window.window_handle());
-                                    crate::loggerlinks::open(name.clone(), true, &workspace, window, &backend, cx);
+                                    let class = (name.clone(), logged.clone());
+                                    crate::loggerlinks::open(class, true, &workspace, window, &backend, cx);
                                 }
                                 Link::Plugin { run, .. } => {
                                     workspace.update(cx, |w, cx| w.run_plugin(run.clone(), cx)).ok();

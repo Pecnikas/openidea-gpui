@@ -1,7 +1,8 @@
 //! Go to Declaration where a Java or Kotlin server answers nothing, as IntelliJ IDEA does: a package segment of a
 //! `package` / `import` line leads to the package's folder, and a string literal that names a property key
 //! (`getProperty("app.mail.host")`, Spring's `${app.mail.host}`) to the key in the project's configuration files. In a
-//! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration.
+//! `pom.xml`, a property, artifact, parent or `<module>` leads to its declaration. `crate::javamodule` reads the names of
+//! a `module-info.java`.
 
 use ide_core::{IdeResult, Location, Pos, Range, RequestId};
 use ide_host::Host;
@@ -48,7 +49,11 @@ pub fn package_segment_at(line: &str, col: usize) -> Option<PackageSegment> {
         None if import => drop(parts.pop()),
         None => {}
     }
-    let mut at = name.start();
+    segment_in(&parts, name.start(), col)
+}
+
+/// The segment at byte `col` of the package of `parts`, which starts at `at`.
+pub fn segment_in(parts: &[&str], mut at: usize, col: usize) -> Option<PackageSegment> {
     for (i, part) in parts.iter().enumerate() {
         let end = at + part.len();
         if (at..=end).contains(&col) {
@@ -278,7 +283,14 @@ pub async fn definitions(
         let found = ops::build::maven_goto_declaration(host, w, pom, pos).await.ok().flatten();
         return found.into_iter().map(|f| Location { path: f.path.into(), range: f.range, uri: None }).collect();
     }
-    if let Some(segment) = package_segment_at(line, col)
+    let segment = match crate::javamodule::applies(path).then(|| crate::javamodule::name_at(text, offset)).flatten() {
+        Some(crate::javamodule::Name::Module(name)) => {
+            return crate::javamodule::module(host, w, name, libraries).await.into_iter().collect();
+        }
+        Some(crate::javamodule::Name::Package(segment)) => Some(segment),
+        None => package_segment_at(line, col),
+    };
+    if let Some(segment) = segment
         && let Some(dir) = package_folder(host, w, path, text, segment, libraries).await
     {
         let top = Range::new(Pos::new(0, 0), Pos::new(0, 0));

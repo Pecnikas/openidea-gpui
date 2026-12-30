@@ -348,6 +348,8 @@ const VERBS: &[&str] = &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIO
 struct Mapping {
     methods: Vec<String>,
     paths: Vec<String>,
+    /// The conditions on parameters, as written.
+    params: Vec<String>,
 }
 
 /// A method that calls an HTTP endpoint: a Feign client's or one with a `RestTemplate` / `WebClient` / `RestClient` call.
@@ -552,14 +554,16 @@ impl<'a> Jvm<'a> {
     fn mapping(&self, file: usize, annotations: &[Annotation]) -> Option<Mapping> {
         annotations.iter().find_map(|a| {
             let paths = || self.argument_strings(file, a, &["value", "path"]);
+            let params = || self.argument_strings(file, a, &["params"]);
             if let Some((_, verb)) = SHORTCUTS.iter().find(|s| s.0 == a.name) {
-                return Some(Mapping { methods: vec![(*verb).to_owned()], paths: paths() });
+                return Some(Mapping { methods: vec![(*verb).to_owned()], paths: paths(), params: params() });
             }
             (a.name == "RequestMapping").then(|| {
                 let src = &self.files[file].src;
                 let methods = self.argument(file, a, &["method"]);
                 let methods = methods.into_iter().flat_map(|r| src.items(r));
-                Mapping { methods: methods.map(|r| simple(&src.code[r]).to_owned()).collect(), paths: paths() }
+                let methods = methods.map(|r| simple(&src.code[r]).to_owned()).collect();
+                Mapping { methods, paths: paths(), params: params() }
             })
         })
     }
@@ -598,18 +602,20 @@ impl<'a> Jvm<'a> {
         let class = std::iter::once(at)
             .chain(self.supers(at))
             .find_map(|(f, t)| self.mapping(f, &self.files[f].types[t].annotations))
-            .unwrap_or(Mapping { methods: Vec::new(), paths: Vec::new() });
+            .unwrap_or(Mapping { methods: Vec::new(), paths: Vec::new(), params: Vec::new() });
         for (own, declared) in self.mapped_methods(at, &|f, m| self.mapping(f, &m.annotations).is_some()) {
             let Some(found) = self.mapping(declared.0, &declared.1.annotations) else { continue };
             let is_mapping = |a: &&Annotation| a.name.ends_with("Mapping");
             let position = own.1.annotations.iter().find(is_mapping).map_or(own.1.at, |a| a.at);
+            let mut query = self.query(declared, "RequestParam");
+            class.params.iter().chain(&found.params).for_each(|c| apply_condition(c, &mut query));
             let base = Endpoint {
-                query: self.query(declared, "RequestParam"),
+                query,
                 body: self.annotated(declared, "RequestBody"),
                 ..self.endpoint("Spring", &ty.name, own, position)
             };
             let methods = [&found.methods, &class.methods].into_iter().find(|m| !m.is_empty());
-            push(out, base, methods.map_or(&[], |m| m), &class.paths, &found.paths);
+            push(out, base, methods.map_or(&[], |m| m), &class.paths, &found.paths, spring_url);
         }
     }
 
@@ -737,7 +743,7 @@ impl<'a> Jvm<'a> {
                 body,
                 ..self.endpoint("JAX-RS", name, own, position)
             };
-            push(out, base, &[verb], &[prefix.to_owned()], &[path]);
+            push(out, base, &[verb], &[prefix.to_owned()], &[path], join_url);
         }
         inside.pop();
     }
@@ -894,12 +900,47 @@ fn split_url(url: &str) -> (Option<&str>, &str) {
     }
 }
 
-fn push(out: &mut Vec<Endpoint>, base: Endpoint, methods: &[String], prefixes: &[String], paths: &[String]) {
+/// Spring 6 matches the slash at the end of a path literally. An empty method mapping keeps the one of the class.
+fn spring_url(prefix: &str, path: &str) -> String {
+    let url = join_url(prefix, path);
+    let slash = url != "/" && if path.is_empty() { prefix } else { path }.ends_with('/');
+    if slash { url + "/" } else { url }
+}
+
+/// What a `params` condition of a mapping asks of the query: `name`, `name=value` or, for a parameter that must be
+/// absent, `!name`. `name!=value` asks for nothing.
+fn apply_condition(condition: &str, query: &mut Vec<String>) {
+    let of = |q: &String| q.split('=').next().unwrap_or("").to_owned();
+    match condition.split_once('=') {
+        None => match condition.trim().strip_prefix('!') {
+            Some(name) => query.retain(|q| of(q) != name),
+            None if query.iter().any(|q| of(q) == condition.trim()) => {}
+            None => query.push(condition.trim().to_owned()),
+        },
+        Some((name, _)) if name.trim_end().ends_with('!') => {}
+        Some((name, value)) => {
+            let (name, wanted) = (name.trim(), format!("{}={}", name.trim(), value.trim()));
+            match query.iter_mut().find(|q| of(q) == name) {
+                Some(own) => *own = wanted,
+                None => query.push(wanted),
+            }
+        }
+    }
+}
+
+fn push(
+    out: &mut Vec<Endpoint>,
+    base: Endpoint,
+    methods: &[String],
+    prefixes: &[String],
+    paths: &[String],
+    join: fn(&str, &str) -> String,
+) {
     let (none, any) = ([String::new()], ["ANY".to_owned()]);
     for prefix in if prefixes.is_empty() { &none } else { prefixes } {
         for path in if paths.is_empty() { &none } else { paths } {
             for method in if methods.is_empty() { &any } else { methods } {
-                out.push(Endpoint { method: method.clone(), url: join_url(prefix, path), ..base.clone() });
+                out.push(Endpoint { method: method.clone(), url: join(prefix, path), ..base.clone() });
             }
         }
     }
@@ -965,6 +1006,25 @@ mod tests {
 
     fn listed(found: &[Endpoint]) -> Vec<String> {
         found.iter().map(|e| format!("{} {} {}.{}", e.method, e.url, e.controller, e.method_name)).collect()
+    }
+
+    #[test]
+    fn a_slash_at_the_end_of_a_mapping_stays() {
+        let files = sources(&[(
+            "Items.java",
+            "@RestController\n@RequestMapping(\"/api\")\nclass Items {\n  @GetMapping(\"items/\") String list() { return \"\"; }\n  @GetMapping(\"/\") String root() { return \"\"; }\n  @GetMapping String index() { return \"\"; }\n  @GetMapping(\"items\") String plain() { return \"\"; }\n}\n@RestController\n@RequestMapping(\"/docs/\")\nclass Docs {\n  @GetMapping String docs() { return \"\"; }\n}",
+        )]);
+        let urls: Vec<_> = Jvm::new(&files).spring().into_iter().map(|e| e.url).collect();
+        assert_eq!(urls, ["/api/items/", "/api/", "/api", "/api/items", "/docs/"]);
+    }
+
+    #[test]
+    fn conditions_on_parameters_decide_the_query() {
+        let files = sources(&[(
+            "Items.java",
+            "@RestController\n@RequestMapping(params = {\"tag=go!\", \"!debug\", \"type!=test\"})\nclass Items {\n  @GetMapping(path = \"/items\", params = {\"mode=live\", \"id\"})\n  String list(@RequestParam(defaultValue = \"false\") boolean debug, @RequestParam(defaultValue = \"brief\") String mode, @RequestParam(defaultValue = \"no\") String Debug) { return \"\"; }\n}",
+        )]);
+        assert_eq!(Jvm::new(&files).spring()[0].query, ["mode=live", "Debug=no", "tag=go!", "id"]);
     }
 
     #[test]

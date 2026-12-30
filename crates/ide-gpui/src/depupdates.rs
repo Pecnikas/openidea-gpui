@@ -1,4 +1,4 @@
-//! Newer versions of the dependencies a Gradle build script or version catalog declares, from Maven Central: a hint on
+//! Newer versions of the dependencies a Gradle build script, version catalog or POM declares, from Maven Central: a hint on
 //! the version string ("Newer version available") and an Alt+Enter fix that writes the newer one.
 
 use crate::editor::DocView;
@@ -30,7 +30,8 @@ pub struct Updates {
 }
 
 pub fn applies(path: &Path) -> bool {
-    path.file_name().and_then(|n| n.to_str()).is_some_and(ide_workspace::dependencies::gradle::is_gradle_file)
+    let named = |n: &str| ide_workspace::dependencies::gradle::is_gradle_file(n) || ide_build::maven::pom_name_ok(n);
+    path.file_name().and_then(|n| n.to_str()).is_some_and(named)
 }
 
 pub fn message(update: &Update) -> String {
@@ -67,6 +68,10 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     view.updates.task = Some(cx.spawn(async move |this, cx| {
         if !now {
             cx.background_executor().timer(DELAY).await;
+        }
+        let blocked = |v: &DocView| v.backend.host.background_requests_blocked();
+        if this.read_with(cx, |v, _| blocked(v)).unwrap_or(true) {
+            return;
         }
         let Ok(task) = this.update(cx, |v, cx| {
             let len = v.state.read(cx).text().len();
@@ -199,6 +204,7 @@ mod tests {
     fn scripts_and_catalogs_are_checked() {
         assert!(applies(Path::new("/p/app/build.gradle.kts")));
         assert!(applies(Path::new("/p/build.gradle")));
+        assert!(applies(Path::new("/p/app/pom.xml")));
         assert!(applies(Path::new("/p/gradle/libs.versions.toml")));
         assert!(!applies(Path::new("/p/Cargo.toml")));
         assert!(!applies(Path::new("/p/src/Main.kt")));

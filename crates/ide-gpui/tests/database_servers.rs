@@ -78,7 +78,7 @@ impl Client {
         self.rig.cx.update(|window, cx| {
             console.update(cx, |c, cx| {
                 c.set_text(sql, window, cx);
-                c.execute(cx);
+                c.execute(window, cx);
             })
         });
     }
@@ -312,5 +312,64 @@ fn postgresql(cx: &mut TestAppContext) {
     flows(&mut client, "select pg_sleep(60)");
     let left = "select count(*) from pg_stat_activity where state = 'active' and query like 'select pg_sleep(60)%'";
     assert_eq!(client.value(left), "0", "nothing keeps running in the server");
+    partitions(&mut client);
+    booleans(&mut client);
     client.run(&format!("drop schema {SCHEMA} cascade"));
+}
+
+/// A boolean reads as a word in the grid, a copy and CSV; SQL has the stored letter, and so has what an edit writes.
+fn booleans(client: &mut Client) {
+    client.run(&format!("create table {SCHEMA}.bools (id int primary key, flag bool)"));
+    client.run(&format!("insert into {SCHEMA}.bools values (1, true), (2, false), (3, null)"));
+    let table = client.open("bools");
+    let csv = |c: &Client| table.read_with(&c.rig.cx, |t, _| t.csv().unwrap());
+    assert_eq!(csv(client), "id,flag\n1,true\n2,false\n3,\n");
+    let grid = table.read_with(&client.rig.cx, |t, _| t.grid().clone());
+    client.rig.cx.update(|window, cx| {
+        grid.update(cx, |g, cx| {
+            g.select(0, 1, false, cx);
+            g.focus(window, cx);
+        })
+    });
+    let secondary = if cfg!(target_os = "macos") { "cmd" } else { "ctrl" };
+    press(&mut client.rig, &format!("{secondary}-c"));
+    assert_eq!(client.rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("true"));
+    press(&mut client.rig, "shift-down");
+    press(&mut client.rig, &format!("{secondary}-c"));
+    assert_eq!(client.rig.cx.read_from_clipboard().and_then(|c| c.text()).as_deref(), Some("1\ttrue\n2\tfalse"));
+    client.type_into(&table, 0, 1, "false");
+    assert_eq!(client.rows(&table)[0][1].as_deref(), Some("f"));
+    let end = Instant::now() + Duration::from_secs(20);
+    while client.value(&format!("select flag from {SCHEMA}.bools where id = 1")) != "f" {
+        assert!(Instant::now() < end, "the edit reaches the table: {:?}", client.error(&table));
+    }
+    assert_eq!(client.error(&table), None);
+}
+
+/// The partitions of a table are in a folder under it, and revealing one opens the folders above it.
+fn partitions(client: &mut Client) {
+    client.run(&format!("create table {SCHEMA}.orders (id int, kind int) partition by range (id)"));
+    client.run(&format!(
+        "create table {SCHEMA}.orders_a partition of {SCHEMA}.orders for values from (0) to (9) partition by list (kind)"
+    ));
+    client.run(&format!("create table {SCHEMA}.orders_a1 partition of {SCHEMA}.orders_a for values in (1)"));
+    client.open("orders");
+    let table = |name: &str| Node::Table(client.id.clone(), SCHEMA.into(), name.into());
+    let (panel, inner) = (client.panel.clone(), table("orders_a1"));
+    let shown = |rig: &mut Rig, selector: &str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds(selector.to_owned().leak()).is_some()
+    };
+    let row = |name: &str| format!("db-node-server/{SCHEMA}/{name}");
+    assert!(shown(&mut client.rig, &row("orders")));
+    assert!(!shown(&mut client.rig, &row("orders_a")), "not next to its table");
+    panel.update(&mut client.rig.cx, |p, cx| p.reveal(inner.clone(), cx));
+    assert_eq!(panel.read_with(&client.rig.cx, |p, _| p.selected.clone()), Some(inner));
+    assert!(shown(&mut client.rig, &row("orders_a1")));
+    // The columns of the tables above are read on the way, so none stays half open.
+    client.rig.until("the columns", |cx| {
+        panel.read_with(cx, |p, _| ["orders", "orders_a"].iter().all(|t| p.columns(&client.id, SCHEMA, t).is_some()))
+    });
+    client.console.clone().read_with(&client.rig.cx, |c, _| assert_eq!(c.error, None));
 }

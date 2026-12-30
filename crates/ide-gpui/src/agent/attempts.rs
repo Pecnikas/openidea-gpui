@@ -56,7 +56,11 @@ impl AgentPanel {
                 (composer_text(&self.composer, cx), self.provider.clone())
             }
         };
-        let target = self.providers.iter().find(|p| p.installed && Some(&p.id) != from.as_ref()).map(|p| p.id.clone());
+        let target = self
+            .providers
+            .iter()
+            .find(|p| p.installed && self.offers(&p.id) && Some(&p.id) != from.as_ref())
+            .map(|p| p.id.clone());
         let text = cx.new(|cx| {
             let mut state = TextareaState::new(window, cx).auto_grow(6, 18);
             state.set_value(original.clone(), window, cx);
@@ -195,25 +199,30 @@ impl AgentPanel {
                     "Hand off conversation"
                 }))
                 .child(description)
-                .child(div().flex().flex_row().flex_wrap().gap_1().children(
-                    self.providers.iter().filter(|v| v.installed && (compare || Some(&v.id) != from)).map(|v| {
-                        let id = v.id.clone();
-                        let selector = format!("agent-target-{id}");
-                        Button::new(SharedString::from(selector.clone()))
-                            .debug_selector(move || selector)
-                            .small()
-                            .label(v.name.clone())
-                            .when(review.target.as_ref() == Some(&id), |b| b.primary())
-                            .disabled(review.submitting)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Some(review) = &mut this.review {
-                                    review.target = Some(id.clone());
-                                    review.model = None;
-                                    cx.notify();
-                                }
-                            }))
-                    }),
-                ))
+                .child(
+                    div().flex().flex_row().flex_wrap().gap_1().children(
+                        self.providers
+                            .iter()
+                            .filter(|v| v.installed && self.offers(&v.id) && (compare || Some(&v.id) != from))
+                            .map(|v| {
+                                let id = v.id.clone();
+                                let selector = format!("agent-target-{id}");
+                                Button::new(SharedString::from(selector.clone()))
+                                    .debug_selector(move || selector)
+                                    .small()
+                                    .label(v.name.clone())
+                                    .when(review.target.as_ref() == Some(&id), |b| b.primary())
+                                    .disabled(review.submitting)
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if let Some(review) = &mut this.review {
+                                            review.target = Some(id.clone());
+                                            review.model = None;
+                                            cx.notify();
+                                        }
+                                    }))
+                            }),
+                    ),
+                )
                 .when(compare, |d| {
                     d.when_some(models, |d, models| {
                         d.child(div().flex().flex_row().flex_wrap().gap_1().children(

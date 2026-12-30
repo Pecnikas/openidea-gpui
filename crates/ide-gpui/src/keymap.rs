@@ -28,7 +28,7 @@ use crate::workspace::{
     SaveAll, SplitRight,
 };
 use gpui_kit::component::input::{
-    GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ToggleCodeActions,
+    GoToDefinition, MoveToEnd, MoveToStart, SelectToEnd, SelectToStart, ShowCompletions, ToggleCodeActions,
 };
 use gpui_kit::*;
 
@@ -45,6 +45,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
     vec![
         KeyBinding::new("ctrl-alt-left", NavBack, ws),
         KeyBinding::new("ctrl-alt-right", NavForward, ws),
+        KeyBinding::new("ctrl-shift-backspace", crate::lsp::LastEditLocation, ws),
         KeyBinding::new("ctrl-n", OpenClass, ws),
         KeyBinding::new("ctrl-shift-n", OpenFile, ws),
         KeyBinding::new("ctrl-alt-shift-n", OpenSymbol, ws),
@@ -54,6 +55,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-u", GotoSuperMethod, ws),
         KeyBinding::new("ctrl-shift-t", crate::gototest::GotoTest, ws),
         KeyBinding::new("ctrl-alt-f7", ShowUsages, ws),
+        KeyBinding::new("ctrl-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("ctrl-f7", FindUsagesInFile, ed),
         KeyBinding::new("ctrl-f12", FileStructure, ws),
         KeyBinding::new("f11", crate::bookmarks::ToggleBookmark, ws),
@@ -97,6 +99,9 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-shift-right", crate::actions::MoveElementRight, ed),
         KeyBinding::new("ctrl-shift-u", ToggleCase, ed),
         KeyBinding::new("ctrl-shift-v", PasteFromHistory, ed),
+        // Ctrl+Shift+V is the terminal's own paste.
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("ctrl-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         KeyBinding::new("ctrl-alt-shift-c", CopyReference, ed),
         KeyBinding::new("ctrl-alt-shift-j", SelectAllOccurrences, ed),
         KeyBinding::new("ctrl-alt-shift-t", RefactorThis, ed),
@@ -109,6 +114,8 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-f6", RefactorSignature, ed),
         KeyBinding::new("alt-delete", RefactorSafeDelete, ed),
         KeyBinding::new("ctrl-alt-shift-k", ConvertJavaToKotlin, ed),
+        KeyBinding::new("alt-shift-k", crate::agent::review::KeepAgentChange, ed),
+        KeyBinding::new("alt-shift-s", crate::agent::review::KeepAgentFile, ed),
         KeyBinding::new("ctrl-shift-f10", RunContext, ed),
         KeyBinding::new("ctrl-b", crate::mdstyle::ToggleBold, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-s", crate::mdstyle::ToggleStrikethrough, Some(MARKDOWN)),
@@ -122,6 +129,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-alt-enter", crate::git::CommitAndPush, Some("CommitMessage > Input")),
         KeyBinding::new("ctrl-l", crate::agent::FocusComposer, Some("AgentPanel")),
         KeyBinding::new("ctrl-f", crate::agent::FindInConversation, Some("AgentTimeline")),
+        KeyBinding::new("ctrl-f", crate::services::logfind::FindInLog, Some("ServicesPanel")),
         KeyBinding::new("ctrl-f5", RerunDebug, Some("DebugPanel")),
         KeyBinding::new("ctrl-shift-t", crate::term::NewTab, Some("Terminal")),
         KeyBinding::new("ctrl--", tree::CollapseAll, Some("Tree")),
@@ -173,12 +181,15 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-]", NavForward, ws),
         KeyBinding::new("cmd-alt-left", NavBack, ws),
         KeyBinding::new("cmd-alt-right", NavForward, ws),
+        KeyBinding::new("cmd-shift-backspace", crate::lsp::LastEditLocation, ws),
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
         KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
+        KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbTable")),
+        KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbTable")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-insert", crate::db::AddRow, Some("DbGrid")),
         KeyBinding::new("cmd-n", crate::db::AddRow, Some("DbGrid")),
@@ -249,6 +260,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-p", crate::lsp::ExpressionTypeInfo, ed),
         KeyBinding::new("shift-f1", crate::lsp::ExternalDocumentation, ed),
         KeyBinding::new("alt-enter", ToggleCodeActions, ed),
+        KeyBinding::new("ctrl-space", ShowCompletions, ed),
         KeyBinding::new("alt-shift-enter", ApplyQuickFix, ed),
         // python.console.executeSelection
         // Only where it acts: elsewhere Option+Shift+E must type its dead-key character.
@@ -319,10 +331,15 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("escape", QuickClose, Some("FindPopup")),
         KeyBinding::new("alt-f7", FindReferences, ws),
         KeyBinding::new("cmd-alt-f7", ShowUsages, ws),
+        KeyBinding::new("cmd-alt-shift-f7", crate::usagesettings::FindUsagesSettings, ws),
         KeyBinding::new("cmd-f7", FindUsagesInFile, ed),
         // navigate.nextError, navigate.prevError
         KeyBinding::new("f2", NextProblem, ed),
         KeyBinding::new("shift-f2", PrevProblem, ed),
+        // agents.review.*
+        KeyBinding::new("alt-shift-pagedown", crate::agent::review::NextAgentChange, ws),
+        KeyBinding::new("alt-shift-pageup", crate::agent::review::PreviousAgentChange, ws),
+        KeyBinding::new("alt-shift-backspace", crate::agent::review::UndoAgentChange, ed),
         // navigate.superMethod, navigate.relatedSymbol, navigate.headerSource
         KeyBinding::new("cmd-u", GotoSuperMethod, ws),
         // navigate.related (IntelliJ: Ctrl+Cmd+Up on macOS, Ctrl+Alt+Home elsewhere)
@@ -366,6 +383,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook")),
         KeyBinding::new("shift-enter", crate::notebook::RunCellAndSelectBelow, Some("Notebook > Input")),
         KeyBinding::new("cmd-shift-v", PasteFromHistory, ed),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("Terminal")),
+        KeyBinding::new("cmd-alt-shift-v", PasteFromHistory, Some("AgentComposer")),
         // editor.copyReference
         KeyBinding::new("cmd-alt-shift-c", CopyReference, ed),
         // code.addCaretNextOccurrence, selectAllOccurrences, addCaretsToLineEnds
@@ -473,6 +492,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-f", crate::term::Find, Some("Terminal")),
         KeyBinding::new("cmd-t", crate::term::NewTab, Some("Terminal")),
         KeyBinding::new("escape", QuickClose, Some("FindBar")),
+        KeyBinding::new("cmd-f", crate::services::logfind::FindInLog, Some("ServicesPanel")),
         // Ctrl+F2 off macOS, where cmd is the Windows/Super key; menus show the first binding.
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", StopSelected, ws),
@@ -504,6 +524,10 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-alt-k", GitCommitAndPush, ws),
         KeyBinding::new("ctrl-alt-shift-down", crate::difftab::NextChange, Some("DiffTab")),
         KeyBinding::new("ctrl-alt-shift-up", crate::difftab::PreviousChange, Some("DiffTab")),
+        KeyBinding::new("f7", crate::difftab::NextChange, Some("MergeEditor")),
+        KeyBinding::new("shift-f7", crate::difftab::PreviousChange, Some("MergeEditor")),
+        KeyBinding::new("cmd-enter", crate::git::ApplyMerge, Some("MergeEditor")),
+        KeyBinding::new("cmd-enter", crate::git::ApplyMerge, Some("MergeEditor > Input")),
         KeyBinding::new("cmd-enter", crate::git::CommitChanges, Some("CommitTree")),
         KeyBinding::new("cmd-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
         KeyBinding::new("cmd-alt-enter", crate::git::CommitAndPush, Some("CommitTree")),
@@ -547,6 +571,10 @@ pub fn bind(cx: &mut App) {
         // lists of the quick open and the search results
         KeyBinding::new("up", crate::logcat::OlderFilter, Some("LogcatFilter > Input")),
         KeyBinding::new("down", crate::logcat::NewerFilter, Some("LogcatFilter > Input")),
+        KeyBinding::new("ctrl-space", crate::logcat::CompleteFilter, Some("LogcatFilter > Input")),
+        KeyBinding::new("tab", crate::logcat::AcceptFilter, Some("LogcatCompletion > Input")),
+        KeyBinding::new("enter", crate::logcat::AcceptFilter, Some("LogcatCompletion > Input")),
+        KeyBinding::new("escape", crate::logcat::CloseCompletion, Some("LogcatCompletion > Input")),
         // The CSV / TSV grid edits the document, so undo and redo take the text editor's keys.
         #[cfg(target_os = "macos")]
         KeyBinding::new("cmd-z", gpui_kit::component::input::Undo, Some("DelimitedGrid")),
@@ -577,6 +605,8 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("left", QuickLeft, Some("QuickOpen > Input")),
         KeyBinding::new("right", QuickRight, Some("QuickOpen > Input")),
         KeyBinding::new("escape", QuickClose, Some("QuickOpen > Input")),
+        KeyBinding::new("tab", crate::everywhere::NextScope, Some("QuickOpen > Input")),
+        KeyBinding::new("shift-tab", crate::everywhere::PrevScope, Some("QuickOpen > Input")),
         KeyBinding::new("tab", crate::quick::TickRow, Some("TickList > Input")),
         KeyBinding::new("up", ResultUp, Some("SearchResults")),
         KeyBinding::new("down", ResultDown, Some("SearchResults")),
@@ -654,6 +684,8 @@ pub fn bind(cx: &mut App) {
         "ctrl-shift-7",
         "ctrl-shift-8",
         "ctrl-shift-9",
+        "alt-shift-pagedown",
+        "alt-shift-pageup",
     ] {
         cx.bind_keys([KeyBinding::new(key, NoAction, Some("Terminal"))]);
     }
@@ -701,6 +733,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<NavigationBar>("Navigate", "navigate.navigationBar", "Navigation Bar"),
         a::<NavBack>("Navigate", "navigate.back", "Back"),
         a::<NavForward>("Navigate", "navigate.forward", "Forward"),
+        a::<crate::lsp::LastEditLocation>("Navigate", "navigate.lastEditLocation", "Last Edit Location"),
+        a::<crate::lsp::NextEditLocation>("Navigate", "navigate.nextEditLocation", "Next Edit Location"),
         a::<GoToDefinition>("Navigate", "navigate.declaration", "Declaration or Usages"),
         a::<GotoImplementation>("Navigate", "navigate.implementation", "Implementation(s)"),
         a::<GotoTypeDeclaration>("Navigate", "navigate.typeDeclaration", "Type Declaration"),
@@ -773,6 +807,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<FindReferences>("Find", "find.usages", "Find Usages"),
         a::<ShowUsages>("Find", "find.showUsages", "Show Usages"),
         a::<FindUsagesInFile>("Find", "find.usagesInFile", "Find Usages in File"),
+        a::<crate::usagesettings::FindUsagesSettings>("Find", "find.usagesSettings", "Find Usages Settings\u{2026}"),
         a::<crate::lsp::ChooseLookupItemReplace>(
             "Code",
             "editor.chooseLookupItemReplace",
@@ -784,6 +819,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
         a::<crate::lsp::ShowMacroExpansion>("View", "code.showMacroExpansion", "Show Macro Expansion"),
         a::<crate::tokeninfo::InspectSemanticToken>("View", "view.inspectSemanticToken", "Inspect Semantic Token"),
+        a::<crate::android::build::BuildApk>("Android", "android.build.apk", "Build APK"),
+        a::<crate::android::build::BuildAppBundle>("Android", "android.build.bundle", "Build App Bundle"),
+        a::<crate::android::build::CleanAndroidProject>("Android", "android.clean", "Clean Project"),
         a::<crate::android::preview::ShowAndroidPreview>("View", "android.preview.show", "Android Preview"),
         a::<crate::android::preview::RefreshAndroidPreview>(
             "View",
@@ -803,6 +841,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::recorder::PlayLastMacro>("Macros", "macros.last", "Play Last Macro"),
         a::<crate::recorder::NameLastMacro>("Macros", "macros.name", "Name Last Macro…"),
         a::<CompareFiles>("File", "file.compare", "Compare Files…"),
+        a::<ShowContextMenu>("Edit", "edit.showContextMenu", "Show Context Menu"),
         a::<CompareWithClipboard>("Edit", "compare.withClipboard", "Compare with Clipboard"),
         a::<ReformatWithPrettier>("Code", "code.reformatWithPrettier", "Reformat with Prettier"),
         a::<OptimizeImports>("Code", "code.optimizeImports", "Optimize Imports"),
@@ -859,8 +898,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::actions::MoveElementRight>("Code", "code.moveElementRight", "Move Element Right"),
         a::<crate::actions::FillParagraph>("Edit", "code.fillParagraph", "Fill Paragraph"),
         a::<crate::actions::NextEditPoint>("Navigate", "emmet.nextEditPoint", "Next Emmet Edit Point"),
+        a::<crate::actions::UpdateTag>("Edit", "emmet.updateTag", "Update Tag with Emmet\u{2026}"),
         a::<crate::actions::PreviousEditPoint>("Navigate", "emmet.previousEditPoint", "Previous Emmet Edit Point"),
         a::<JoinLines>("Code", "code.joinLines", "Join Lines"),
+        a::<ShowCompletions>("Code", "code.completion", "Basic Completion"),
         a::<crate::actions::CompleteStatement>("Code", "code.completeStatement", "Complete Current Statement"),
         a::<ToggleCase>("Code", "code.toggleCase", "Toggle Case"),
         a::<CycleCase>("Code", "code.cycleCase", "Cycle Identifier Case"),
@@ -1059,8 +1100,31 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "agents.exportMarkdown",
             "Export Conversation as Markdown\u{2026}",
         ),
+        a::<crate::agent::review::NextAgentChange>("Tools", "agents.review.nextChange", "Next Agent Change"),
+        a::<crate::agent::review::PreviousAgentChange>(
+            "Tools",
+            "agents.review.previousChange",
+            "Previous Agent Change",
+        ),
+        a::<crate::agent::review::NextAgentFile>("Tools", "agents.review.nextFile", "Next File with Agent Changes"),
+        a::<crate::agent::review::PreviousAgentFile>(
+            "Tools",
+            "agents.review.previousFile",
+            "Previous File with Agent Changes",
+        ),
+        a::<crate::agent::review::UndoAgentChange>("Tools", "agents.review.undoChange", "Undo Agent Change"),
+        a::<crate::agent::review::KeepAgentChange>("Tools", "agents.review.keepChange", "Keep Agent Change"),
+        a::<crate::agent::review::KeepAgentFile>("Tools", "agents.review.keepFile", "Keep Agent Changes in File"),
+        a::<crate::agent::review::KeepAllAgentChanges>("Tools", "agents.review.keepAll", "Keep All Agent Changes"),
+        a::<crate::agent::review::UndoAgentFile>("Tools", "agents.review.undoFile", "Undo Agent Changes in File"),
+        a::<crate::agent::review::UndoAllAgentChanges>("Tools", "agents.review.undoAll", "Undo All Agent Changes"),
+        a::<crate::agent::SendToAgent>("Tools", "agents.sendToAgent", "Send to Agent"),
+        a::<crate::agent::SortTasksByCreated>("Tools", "agents.sortByCreated", "Sort Agent Tasks by Creation Time"),
+        a::<crate::agent::SortTasksByUpdated>("Tools", "agents.sortByUpdated", "Sort Agent Tasks by Last Updated"),
         a::<crate::db::ExecuteQuery>("Tools", "db.executeQuery", "Execute"),
-        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Stop Query"),
+        a::<crate::db::StopQuery>("Tools", "db.stopQuery", "Cancel Running Statements"),
+        a::<crate::db::LoadAllRows>("Tools", "db.loadAllRows", "Load All Rows"),
+        a::<crate::db::AutoRefresh>("Tools", "db.autoRefresh", "Auto-Refresh"),
         a::<crate::db::ExpandColumnList>("Tools", "db.expandColumnList", "Expand Column List"),
         a::<crate::db::AddRow>("Tools", "db.addRow", "Add Row"),
         a::<crate::db::DuplicateRows>("Tools", "db.duplicateRows", "Duplicate Row"),

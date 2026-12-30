@@ -267,9 +267,9 @@ pub struct Commit {
     /// Reachability from HEAD, computed independently of the visible filters.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_current_branch: Option<bool>,
-    /// Local and remote branches whose tip reaches this commit, computed without the visible
-    /// filters. The graph colours a commit by the highest-priority branch here, so a stretch two
-    /// branches share takes the colour of the branch that outranks the other.
+    /// The branch the graph colours this commit by, computed without the visible filters: of the
+    /// branches whose first-parent line reaches it, the one that outranks the others. At most one
+    /// name; [`LogDetails::containing_branches`] lists them all.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub containing_branches: Vec<String>,
     pub author: String,
@@ -381,6 +381,11 @@ pub struct LogQuery {
     pub request: Option<ide_core::RequestId>,
     #[serde(default)]
     pub summary_only: bool,
+    /// For lists that draw no graph: leaves out the graph parents, the current-branch mark and
+    /// the containing branches, which take a walk of the whole history. Pages by `skip` and
+    /// `limit` only.
+    #[serde(default)]
+    pub list_only: bool,
     /// Inclusive refresh boundary. Clients join only verified linear prefixes.
     #[serde(default)]
     pub stop_at: Option<String>,
@@ -1045,6 +1050,7 @@ mod blame;
 mod block_history;
 mod case_rename;
 pub mod changelists;
+mod checked_out;
 mod cherry_pick_plan;
 mod cli;
 mod commit_message;
@@ -1078,6 +1084,7 @@ mod incoming;
 mod refs;
 mod remotes;
 mod repo;
+pub use checked_out::{Checkout, CheckoutRecord};
 pub use repo::DiffEntry;
 mod roots;
 pub mod settings_repo;
@@ -1134,11 +1141,11 @@ pub struct CloneOptions {
     pub recurse_submodules: bool,
 }
 
-fn clone_args(url: &str, dest: &str, options: &CloneOptions) -> IdeResult<Vec<String>> {
+fn clone_args(no_hooks: String, url: &str, dest: &str, options: &CloneOptions) -> IdeResult<Vec<String>> {
     if options.depth == Some(0) {
         return Err(IdeError::invalid("clone depth must be greater than zero"));
     }
-    let mut args = vec!["-c".into(), "core.hooksPath=".into(), "clone".into(), "--progress".into()];
+    let mut args = vec!["-c".into(), no_hooks, "clone".into(), "--progress".into()];
     if options.recurse_submodules {
         args.push("--recurse-submodules".into());
     }
@@ -1218,13 +1225,13 @@ fn run_clone(
 ) -> IdeResult<()> {
     #[cfg(windows)]
     if let Some(target) = wsl_clone_target(dest) {
-        let args = clone_args(url, &target.dest, options)?;
+        let args = clone_args(cli::no_hooks_wsl(), url, &target.dest, options)?;
         let mut cmd = cli::wsl_git_command(&target.distro, &target.cwd, env);
         cmd.args(&args);
         let args: Vec<&str> = args.iter().map(String::as_str).collect();
         return cli::run_streaming_prepared(cmd, &args, cancel, on_output);
     }
-    let args = clone_args(url, &dest.to_string_lossy(), options)?;
+    let args = clone_args(cli::no_hooks(), url, &dest.to_string_lossy(), options)?;
     // Cloning must not inherit an enclosing project's executable Git settings.
     let cwd = tempfile::tempdir()?;
     // No repository's config applies in that empty folder, so the user's git runs as it is.
@@ -1285,17 +1292,22 @@ mod clone_tests {
         assert_eq!(wsl_clone_target(Path::new(r"\\wsl.localhost\-x\app")), None);
     }
 
+    fn none() -> String {
+        "core.hooksPath=/none".into()
+    }
+
     #[test]
     fn builds_full_and_shallow_clone_commands() {
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", &options(None, Some(" "), false)).unwrap(),
-            ["-c", "core.hooksPath=", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(None, Some(" "), false)).unwrap(),
+            ["-c", "core.hooksPath=/none", "clone", "--progress", "--", "https://example.test/repo.git", "/tmp/repo"]
         );
         assert_eq!(
-            clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true)).unwrap(),
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(3), Some("dev"), true))
+                .unwrap(),
             [
                 "-c",
-                "core.hooksPath=",
+                "core.hooksPath=/none",
                 "clone",
                 "--progress",
                 "--recurse-submodules",
@@ -1308,9 +1320,11 @@ mod clone_tests {
                 "/tmp/repo",
             ]
         );
-        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err());
+        assert!(
+            clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &options(Some(0), None, true)).is_err()
+        );
         let injected = options(None, Some("--upload-pack=x"), false);
-        assert!(clone_args("https://example.test/repo.git", "/tmp/repo", &injected).is_err());
+        assert!(clone_args(none(), "https://example.test/repo.git", "/tmp/repo", &injected).is_err());
     }
 }
 
@@ -1318,7 +1332,7 @@ mod clone_tests {
 pub fn init(dir: &Path) -> IdeResult<()> {
     let _scope = ExecutionScope::enter_with(true, opening_git_executable());
     // Writing the first `HEAD` runs the `reference-transaction` hook of a `.git` that was already there.
-    cli::run(dir, &["-c", "core.hooksPath=", "init", "-q"], None).map(|_| ())
+    cli::run(dir, &["-c", &cli::no_hooks(), "init", "-q"], None).map(|_| ())
 }
 
 /// Whether git knows who would author a commit made in `dir` (`git var GIT_COMMITTER_IDENT`).
@@ -1354,6 +1368,8 @@ pub struct Repo {
     ignored: std::sync::RwLock<IgnoredNames>,
     /// Working-tree status from `git status` instead of gitoxide.
     cli_status: std::sync::atomic::AtomicBool,
+    /// Untracked folders the last full status named as a whole.
+    untracked_folders: std::sync::RwLock<Vec<String>>,
     /// Set once the worktree or its git directory is no longer valid so callers stop retrying it.
     stale: std::sync::atomic::AtomicBool,
     automatic_shelf: std::sync::RwLock<Option<shelf::AutomaticShelf>>,
@@ -1438,6 +1454,53 @@ impl Repo {
         let _scope = self.execution_scope();
         Ok([self.git_dir.clone(), repo::absolute(self.gix()?.common_dir())?])
     }
+    pub fn review_ignored(&self, path: &Path) -> IdeResult<bool> {
+        let _scope = self.execution_scope();
+        let rel = self.rel_path(path)?;
+        if self.ignored.read().unwrap_or_else(|p| p.into_inner()).is_ignored_path(&rel) {
+            return Ok(true);
+        }
+        let result = cli::run_raw(self.root(), &["check-ignore", "--no-index", "-q", "--", &format!("./{rel}")], None)?;
+        Ok(result.code != Some(1))
+    }
+
+    /// The files outside the working tree that say what Git ignores here: `info/exclude` and
+    /// the user's `core.excludesFile` (or its default place).
+    pub fn ignore_rule_files(&self) -> IdeResult<Vec<PathBuf>> {
+        let _scope = self.execution_scope();
+        let ask = |args: &[&str]| -> IdeResult<Option<PathBuf>> {
+            let result = cli::run_raw(self.root(), args, None)?;
+            let text = String::from_utf8_lossy(&result.stdout);
+            let line = text.trim_end_matches(['\r', '\n']);
+            Ok((result.code == Some(0) && !line.is_empty()).then(|| self.root().join(line)))
+        };
+        let mut files: Vec<_> = ask(&["rev-parse", "--git-path", "info/exclude"])?.into_iter().collect();
+        match ask(&["config", "--path", "core.excludesFile"])? {
+            Some(file) => files.push(file),
+            None => files.extend(
+                std::env::var_os("XDG_CONFIG_HOME")
+                    .filter(|dir| !dir.is_empty())
+                    .map(PathBuf::from)
+                    .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+                    .map(|dir| dir.join("git/ignore")),
+            ),
+        }
+        Ok(files)
+    }
+
+    pub fn head_operation(&self, before: Option<&str>, after: Option<&str>) -> Option<String> {
+        let _scope = self.execution_scope();
+        let repo = self.gix().ok()?;
+        let reference = repo.try_find_reference("HEAD").ok()??;
+        let mut platform = reference.log_iter();
+        let mut lines = platform.rev().ok()??;
+        let line = lines.next()?.ok()?;
+        if line.new_oid != after? || before.is_some_and(|id| line.previous_oid != id) {
+            return None;
+        }
+        Some(line.message.to_string())
+    }
+
     /// Untracked files with one of these names (or under such a folder) are not reported.
     pub fn set_ignored_names(&self, names: IgnoredNames) {
         let _scope = self.execution_scope();
@@ -1770,7 +1833,13 @@ impl Repo {
     }
     /// Enables the disposable, content-addressed log cache outside the worktree.
     pub fn enable_log_index(&self, cache_dir: &Path) {
-        let key = blake3::hash(self.git_dir.to_string_lossy().as_bytes()).to_hex().to_string();
+        // All worktrees of one repository share the commit database, so the cache is keyed by
+        // the common directory: for a linked worktree `git_dir` is `<main>/.git/worktrees/<name>`.
+        // Git writes its resolved path into a linked worktree, the main one is opened as given.
+        let dir =
+            self.gix().and_then(|repo| repo::absolute(repo.common_dir())).unwrap_or_else(|_| self.git_dir.clone());
+        let dir = dunce::canonicalize(&dir).unwrap_or(dir);
+        let key = blake3::hash(dir.to_string_lossy().as_bytes()).to_hex().to_string();
         self.log_index.lock().unwrap_or_else(|p| p.into_inner()).open(&cache_dir.join(key));
     }
     /// Reference names and peeled commit ids, including tags and detached HEAD.

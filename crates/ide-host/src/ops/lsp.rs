@@ -1209,6 +1209,9 @@ pub async fn lsp_virtual_document(host: &Host, window: &str, uri: String) -> Ide
     if uri.starts_with("git-revision:") {
         return crate::ops::vcs::revision_virtual_document(host, window, &uri, None).await;
     }
+    if uri.starts_with("effective-pom:") {
+        return crate::ops::build::effective_pom_virtual_document(host, window, &uri).await;
+    }
     host.project(window)?.lsp.virtual_document(&uri).await
 }
 
@@ -1293,7 +1296,10 @@ pub async fn lsp_library_sources(
 #[command(trust = trusted)]
 pub async fn lsp_resolve_class_file(host: &Host, window: &str, path: std::path::PathBuf) -> IdeResult<String> {
     let archive = ide_vfs::split_archive_path(&path);
-    host.project(window)?.lsp.java_class_file(&path, archive, read_internal_class_name(&path)).await
+    let project = host.project(window)?;
+    // Its tab may show the class as it was before a build outside the IDE.
+    super::build::refresh_changed_classes(&project.lsp, &project.documents, Default::default()).await;
+    project.lsp.java_class_file(&path, archive, read_internal_class_name(&path)).await
 }
 
 /// The Java server's document for a `.java` entry of a library archive (`src.zip`, a sources jar).
@@ -1901,8 +1907,121 @@ async fn is_client_follow_up(
     !provided
 }
 
+/// A plugin can opt into rename policy for the document and anchor, including
+/// an indexed symbol whose edits are provided by the host rather than the plugin.
+#[command(trust = trusted)]
+pub async fn lsp_rename_policy(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+    new_name: Option<String>,
+) -> IdeResult<crate::plugins::RenamePolicyCheck> {
+    let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::RenamePolicy) else {
+        return Ok(Default::default());
+    };
+    let project = host.project(window)?;
+    let version = d.version;
+    let invocation = ide_plugin::Invocation {
+        client: Some(window.to_owned()),
+        workspace_root: Some(project.root.clone()),
+        ..Default::default()
+    };
+    let symbol = indexed_symbol(host, window, doc, pos).await?;
+    blocking(move || {
+        let mut check = plugins.check_rename_policy(&d, pos, new_name.as_deref(), invocation.clone())?;
+        if check.reason.is_some() {
+            return Ok(check);
+        }
+
+        // A reference can be in a different language/file from its indexed
+        // declaration. The policies of the actual definition must also run;
+        // a user must not bypass a catalog policy by renaming from a usage.
+        if let Some(symbol) = symbol {
+            let mut checks = 0;
+            for file in symbol.files.iter().filter(|file| !file.definitions.is_empty()) {
+                let path = dunce::simplified(&file.path);
+                let resolved = ide_plugin::resolve_in_root(&project.root, &path.to_string_lossy())
+                    .map_err(|_| IdeError::new(ErrorKind::OutOfSync, "indexed rename target is no longer available"))?;
+                if resolved != path {
+                    return Err(IdeError::new(ErrorKind::OutOfSync, "indexed rename target changed"));
+                }
+                let (text, language, def_version, large) = if let Some(id) = project.documents.by_path(path) {
+                    let snap = project.documents.text_snapshot(id)?;
+                    (snap.text, snap.language, Some(snap.version), snap.large)
+                } else {
+                    let loaded =
+                        project.documents.load_file_bounded(path, crate::plugins::navigation::MAX_DOCUMENT_BYTES)?;
+                    let language = project.languages.detect(path, loaded.text.lines().next());
+                    (loaded.text, language, None, loaded.large || loaded.binary)
+                };
+                let target = ProviderDocument {
+                    path: path.to_path_buf(),
+                    language: language.0,
+                    version: u64::from(def_version.unwrap_or_default()),
+                    text,
+                };
+                if !plugins.has_rename_policy_for(&target) {
+                    continue;
+                }
+                if large
+                    || file.version.zip(def_version).is_some_and(|(expected, actual)| expected != actual)
+                    || crate::plugins::navigation::snapshot_hash(&target.text) != file.hash
+                {
+                    return Err(IdeError::new(
+                        ErrorKind::OutOfSync,
+                        "indexed rename target changed; wait for indexing",
+                    ));
+                }
+                for definition in &file.definitions {
+                    if dunce::simplified(&target.path) == dunce::simplified(&d.path)
+                        && definition.start <= pos
+                        && pos < definition.end
+                    {
+                        // The current definition was checked already.
+                        continue;
+                    }
+                    checks += 1;
+                    if checks > 32 {
+                        return Err(IdeError::invalid("Too many indexed definitions to check rename policy safely"));
+                    }
+                    let decision = plugins.check_rename_policy(
+                        &target,
+                        definition.start,
+                        new_name.as_deref(),
+                        invocation.clone(),
+                    )?;
+                    check.applies |= decision.applies;
+                    if decision.reason.is_some() {
+                        return Ok(decision);
+                    }
+                }
+            }
+        }
+        if u64::from(project.documents.version(doc)?) != version {
+            return Err(IdeError::new(ErrorKind::OutOfSync, "document changed while checking rename policy"));
+        }
+        Ok(check)
+    })
+    .await
+}
+
+async fn require_rename_policy(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+    new_name: Option<String>,
+) -> IdeResult<()> {
+    if let Some(reason) = lsp_rename_policy(host, window, doc, pos, new_name).await?.reason {
+        return Err(IdeError::invalid(reason));
+    }
+    Ok(())
+}
+
 #[command(trust = trusted)]
 pub async fn lsp_prepare_rename(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Option<Range>> {
+    require_rename_policy(host, window, doc, pos, None).await?;
     if let Some(symbol) = indexed_symbol(host, window, doc, pos).await? {
         let project = host.project(window)?;
         if let Some(refusal) = indexed_code_identifier(host, window, doc, symbol.range, None).await?
@@ -2336,6 +2455,10 @@ pub async fn lsp_rename(
     let version = blocking(move || documents.version(doc)).await?;
     let cancel = host.begin_request(request);
     let result = async {
+        require_rename_policy(host, window, doc, pos, Some(new_name.clone())).await?;
+        if cancel.is_cancelled() {
+            return Err(IdeError::cancelled());
+        }
         let symbol = indexed_symbol(host, window, doc, pos).await?;
         let mut native_owned = false;
         let result = async {
@@ -2957,7 +3080,7 @@ pub async fn lsp_prepare_type_hierarchy(
 
 #[command(trust = always)]
 pub fn lsp_servers(host: &Host, window: &str) -> IdeResult<Vec<ServerInfo>> {
-    Ok(host.project(window)?.lsp.servers())
+    Ok(host.project(window)?.lsp.used_servers())
 }
 
 #[command(trust = always)]
@@ -4362,6 +4485,7 @@ ide_command::domain!(
     lsp_message_request_answer,
     lsp_prepare_rename,
     lsp_prepare_type_hierarchy,
+    lsp_rename_policy,
     lsp_references,
     lsp_rename,
     lsp_resend_diagnostics,

@@ -106,7 +106,7 @@ pub fn operations(task: &AgentTask, reply: &ReplyTurn, prompt: &AgentEntry, turn
     }
 }
 
-/// Whether the task's own turn runs or waits; not when only a subagent left at work waits for an answer.
+/// Whether the task's own turn runs or waits; not when only subagents still work or wait for an answer.
 fn in_turn(task: &AgentTask) -> bool {
     busy(task) && !task.turn_ended
 }
@@ -148,7 +148,8 @@ impl MessageAction {
         match self {
             Self::Copy if reply => "Copy Markdown",
             Self::Copy => "Copy",
-            Self::Quote => "Quote Reply",
+            Self::Quote if reply => "Quote Reply",
+            Self::Quote => "Quote",
             Self::Regenerate => "Regenerate Response",
             Self::Fork => "Fork Conversation from Here",
             Self::RollBack => "Roll Back to Here",
@@ -186,6 +187,9 @@ impl AgentPanel {
                 let mut out = Vec::new();
                 if !text.trim().is_empty() {
                     out.push(MessageAction::Copy);
+                    if !archived {
+                        out.push(MessageAction::Quote);
+                    }
                 }
                 if !steered && !archived && !in_turn(task) && task.capabilities.rollback {
                     out.push(MessageAction::RollBack);

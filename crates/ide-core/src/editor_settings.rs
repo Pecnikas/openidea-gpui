@@ -100,6 +100,8 @@ pub struct EditorAppearanceSettings {
     /// Right margin and visual guides from Code Style.
     pub hard_wrap_guides: bool,
     pub intention_bulb: bool,
+    /// The Send to Agent button at the end of a selection.
+    pub agent_selection_button: bool,
     /// Draw doc comments (Javadoc, KDoc, JSDoc, rustdoc) as rendered documentation
     /// instead of their source, as IDEA's option of the same name. View › Active
     /// Editor › Render Documentation Comments overrides this for one editor.
@@ -129,6 +131,7 @@ impl Default for EditorAppearanceSettings {
             rainbow_indent_guides_fill: false,
             hard_wrap_guides: true,
             intention_bulb: true,
+            agent_selection_button: false,
             render_doc_comments: false,
             distraction_free_width: 80,
         }
@@ -200,6 +203,19 @@ pub struct AutoImportSettings {
     pub add_unambiguous: bool,
     pub optimize_on_the_fly: bool,
     pub imports_on_paste: ImportsOnPaste,
+    /// Python: show the import popup while the caret is on an unresolved name.
+    pub show_import_popup: bool,
+    /// Python: which import statement comes first when a server offers both.
+    pub preferred_import_style: PreferredImportStyle,
+}
+
+/// `from <module> import <name>` or `import <module>.<name>`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PreferredImportStyle {
+    #[default]
+    From,
+    Import,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
@@ -581,6 +597,32 @@ pub struct LanguageCodeStyle {
     /// SQL › Case › Identifiers (unquoted names): `upper` | `lower` | `keep`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub identifier_case: Option<String>,
+    /// SQL › Wrapping; unset fields keep the formatter's defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_existing_line_breaks: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_columns: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wrap_values: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub align_columns: Option<bool>,
+    /// SQL query layout: `align` | `indent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subquery_indentation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cte_indentation: Option<String>,
+    /// `auto` | `parent`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub closing_parenthesis: Option<String>,
+    /// `indent` | `from`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub join_indentation: Option<String>,
+    /// `always` | `ifLong`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub select_columns_wrapping: Option<String>,
+    /// `remove` | `preserve`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blank_lines_around_union: Option<String>,
     /// Java: organize imports switches to a wildcard import once this many
     /// classes of one package are used (jdtls `starThreshold`; IDEA's default
     /// 5; unset keeps the language server's default).

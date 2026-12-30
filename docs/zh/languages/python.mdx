@@ -192,6 +192,8 @@ Django 有 `manage.py runserver` 和 `manage.py test` 运行配置、**Django �
 
 顶层（或 `src/` 下）的 `app.py`、`wsgi.py`、`main.py` 或 `app/main.py` 若把 `Flask(...)` 或 `FastAPI(...)`（或 `flask.Flask(...)`、`fastapi.FastAPI(...)`）赋给模块级变量，会自动检测出对应配置（`FLASK_APP=app` 的 `flask run`、`uvicorn app.main:app --reload`）。在工厂函数里创建的应用不会被检测到，需要手动添加配置。检测不会检查 Flask 或 uvicorn 是否已安装。
 
+在 `url_for("…")`、`flask.url_for` 和 `current_app.url_for` 中，项目的 Flask 应用和蓝图的端点名称可以补全，**转到声明** 会打开对应的视图。
+
 ### Django 模板
 
 Django 项目（上层目录有 `manage.py`）中 `templates` 目录里的 HTML 和文本文件以 **Django Template** 打开：模板标签、变量、过滤器和注释在 HTML 之上高亮，块标签（`{% block %}`、`{% if %}`、`{% for %}`、`{% with %}` 以及 Django 和其 contrib 库的其他块标签）可以折叠、缩进内容并高亮对应的结束标签。输入 `{%`、`{{` 或 `{#` 会自动补全成对符号，写完块标签会自动添加结束标签，输入 `{% end` 会补全当前打开块的结束标签。**使用行注释** 会把每一行放进各自的 `{# … #}`，多行的 **使用块注释** 则用 `{% comment %}`。HTML 语言服务器在标签之间的标记中照常工作。
@@ -200,6 +202,14 @@ Django 项目（上层目录有 `manage.py`）中 `templates` 目录里的 HTML 
 
 其他位置含有 Django 标签的 HTML 文件会显示一个横幅，可以切换为 Django Template 或保留为 HTML；两种选择都会成为该文件的 **覆盖文件类型**。
 
+没有 `djlsp` 时，IDE 会自行读取项目：
+
+- **补全**：`{% extends %}` 和 `{% include %}` 中的模板名、`{% url %}` 中的 URL 名称及其参数、`{% static %}` 中的文件、Django 及已加载库的标签和过滤器、`{% load %}` 中的库、块和 partial 名称，以及外层 `{% for %}`、`{% with %}` 和 `as` 标签的变量。
+- **转到声明** 会打开模板、`path(…, name=…)` 条目、静态文件、标签的 Python 函数或绑定变量的标签。
+- **警告**：缺失的模板、未知的 URL 名称和错误的 URL 参数、缺失的静态文件、未知的 partial、缺少 `{% load %}` 的标签和过滤器、不配对的块标签以及重复的块名称。
+
+无法确定的内容（例如变量中的名称或动态 URL 配置）不会产生警告。在 Python 文件中，`settings.` 会补全项目设置模块的常量，模型 `class Meta` 的选项也可以补全。
+
 ### Jinja2 模板
 
 `.jinja`、`.jinja2` 和 `.j2` 文件以 Jinja2 模板打开，标签之间是什么由前面的扩展名决定：`page.html.j2`、`base.html.jinja` 以及其他 `.html.*` / `.htm.*` 文件是 **Jinja2 HTML**，其他文件（`nginx.conf.j2`、`values.yaml.jinja2`、`base.jinja`）是纯文本的 **Jinja2 Template**。标签、表达式、过滤器和注释会高亮，块语句（`{% block %}`、`{% if %}`、`{% for %}`、`{% macro %}` 等）可以折叠并缩进内容，Jinja 的标签、过滤器和测试可以补全。在花括号之间输入 `%` 会变成 `{% %}`。**使用行注释** 和 **使用块注释** 都用 `{# … #}`。在 Jinja2 HTML 中，标记也会高亮，标签成对闭合、成对重命名，HTML 语言服务器在模板标签之间照常工作。两种模板中的断点都会让 Python 调试配置暂停。要把其他文件当作 Jinja2 模板打开（例如内容是 HTML 的 `base.jinja`），使用该文件的 **覆盖文件类型**。
@@ -207,6 +217,8 @@ Django 项目（上层目录有 `manage.py`）中 `templates` 目录里的 HTML 
 如果上层最近的相关文件夹（声明 `django` 的文件夹、含 `package.json` 或 `.git` 的文件夹会终止向上查找）的 `pyproject.toml`、`requirements*.txt`、`Pipfile`、`setup.cfg` 或 `setup.py` 声明了 `flask`、`quart`、`fastapi`、`starlette` 或 `jinja2`，`templates` 文件夹下的 `.html` 文件也以 Jinja2 HTML 打开。Django 项目（有 `manage.py`）中它们仍是 Django 模板，**覆盖文件类型** 优先于两者。
 
 在 Jinja2 模板中，`{% extends %}`、`{% include %}`、`{% import %}` 和 `{% from %}` 里的模板名可以补全，⌘ 单击或 **转到声明** 打开该文件。Python 中 `render_template`、`stream_template`、`get_template`、`select_template` 和 `TemplateResponse` 调用里的模板名同样支持。模板名先在当前文件所在的 `templates` 文件夹中查找，再找最近的其他 `templates` 文件夹；不读取自定义的 `template_folder`。
+
+这些标签中解析不到模板的名称会显示警告，按 Alt+Enter 可创建该模板。导入模板中的宏可在 `{% from … import %}` 以及 `{% import … as %}` 的别名之后补全；外层 `{% for %}`、`{% set %}`、`{% with %}` 和 `{% macro %}` 标签的变量可在表达式中补全，**转到声明** 会打开其定义。
 
 ### Celery
 

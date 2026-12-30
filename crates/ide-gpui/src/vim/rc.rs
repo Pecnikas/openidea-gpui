@@ -1,8 +1,8 @@
 //! `~/.openideavimrc`, else `~/.ideavimrc` (web: `vim/rc.ts`): the safe subset users keep there, `map` variants,
-//! `let mapleader` / `maplocalleader`, `if` blocks (`rcscript.rs`) and IdeaVim's `<Action>(id)` / `:action id` mappings. `set` options and everything else are
-//! reported as ignored, never run.
+//! `let mapleader` / `maplocalleader`, `if` blocks (`rcscript.rs`) and IdeaVim's `<Action>(id)` / `:action id` mappings. `set` knows `ignorecase` and
+//! `smartcase`; other options and everything else are reported as ignored, never run.
 
-use super::engine::{MapMode, Mapping, Rhs, parse_keys};
+use super::engine::{MapMode, Mapping, Rhs, SearchCase, parse_keys};
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,6 +13,7 @@ pub const RC_FILES: [&str; 2] = [".openideavimrc", ".ideavimrc"];
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Parsed {
     pub maps: HashMap<MapMode, Vec<Mapping>>,
+    pub search_case: SearchCase,
     /// Line number (1-based) and why it was skipped.
     pub ignored: Vec<(usize, String)>,
 }
@@ -120,6 +121,9 @@ impl Reader {
             }
             return Some(());
         }
+        if matches!(cmd, "set" | "se") {
+            return self.out.search_case.set(rest.split('"').next().unwrap_or_default());
+        }
         let (modes, noremap) = modes(cmd)?;
         let (rest, expression) = without_flags(rest);
         let (lhs, rhs) = rest.split_once(char::is_whitespace)?;
@@ -175,7 +179,7 @@ mod tests {
     #[test]
     fn maps_leader_and_actions() {
         let p = parse(
-            "\" comment\nset ignorecase\nlet mapleader=\" \"\nnnoremap <leader>w :action SaveAll<CR>\n\
+            "\" comment\nset number\nlet mapleader=\" \"\nnnoremap <leader>w :action SaveAll<CR>\n\
              imap jk <Esc>\nmap <silent> H 0\nnmap gd <Action>(GotoDeclaration)\nsource ~/.vimrc\n",
         );
         let normal = &p.maps[&MapMode::Normal];
@@ -210,6 +214,14 @@ mod tests {
             assert!(parsed.maps.is_empty(), "{line}");
             assert_eq!(parsed.ignored, [(1, line.to_owned())]);
         }
+    }
+
+    #[test]
+    fn the_case_of_a_search_is_set() {
+        let parsed = parse("set ignorecase smartcase \" as in Vim\nset hlsearch\n");
+        assert_eq!(parsed.search_case, SearchCase { ignore: true, smart: true });
+        assert_eq!(parsed.ignored.iter().map(|i| i.0).collect::<Vec<_>>(), [2]);
+        assert_eq!(parse("set ic\nse scs\nset noic").search_case, SearchCase { ignore: false, smart: true });
     }
 
     #[test]

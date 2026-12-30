@@ -1164,12 +1164,12 @@ pub fn only_itself(locations: &[ide_core::Location], path: &std::path::Path, lin
 
 pub fn is_header(path: &std::path::Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    matches!(ext.as_str(), "h" | "hh" | "hpp" | "hxx" | "h++" | "inl" | "ipp" | "tpp")
+    matches!(ext.as_str(), "h" | "hh" | "hpp" | "hxx" | "h++" | "inl" | "ipp" | "tpp" | "cuh")
 }
 
 pub fn is_source(path: &std::path::Path) -> bool {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
-    matches!(ext.as_str(), "c" | "cc" | "cpp" | "cxx" | "c++" | "m" | "mm")
+    matches!(ext.as_str(), "c" | "cc" | "cpp" | "cxx" | "c++" | "cu" | "m" | "mm")
 }
 
 pattern!(

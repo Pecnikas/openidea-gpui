@@ -23,6 +23,7 @@ pub(super) fn rewrites(tree: &Tree, text: &str, at: usize, style: &IntentionStyl
         out.extend(promote_property(&sides, text, at, &style.unit));
     }
     out.extend(invert_if(&sides, text, at));
+    out.extend(super::php_actions::find(tree, text, at, style));
     out
 }
 
@@ -38,7 +39,7 @@ fn token<'t>(node: Node<'t>, kind: &str) -> Option<Node<'t>> {
 // Convert to short array syntax.
 
 /// The keyword and parentheses of an `array(…)` literal; `None` for `[…]` and while the literal is incomplete.
-fn traditional_array(node: Node) -> Option<[Node; 3]> {
+pub(super) fn traditional_array(node: Node) -> Option<[Node; 3]> {
     if node.kind() != "array_creation_expression" || node.has_error() {
         return None;
     }
@@ -51,6 +52,11 @@ fn short_array(sides: &[Node], text: &str, at: usize) -> Option<Intention> {
         let [keyword, open, _] = traditional_array(node)?;
         (keyword.start_byte() <= at && at <= open.end_byte()).then_some(node)
     })?;
+    Some(rewrite("Convert to short array syntax", short_array_edits(literal, text), at))
+}
+
+/// Writes `literal` and the `array(…)` in it with brackets.
+pub(super) fn short_array_edits(literal: Node, text: &str) -> Vec<Edit> {
     let mut edits = Vec::new();
     each(literal, &mut |n| {
         if let Some([keyword, open, close]) = traditional_array(n) {
@@ -63,7 +69,8 @@ fn short_array(sides: &[Node], text: &str, at: usize) -> Option<Intention> {
         }
         true
     });
-    Some(rewrite("Convert to short array syntax", edits, at))
+    edits.sort_by_key(|(range, _)| range.start);
+    edits
 }
 
 // Convert closure to arrow function and back.
@@ -277,7 +284,7 @@ fn is_string(node: Node) -> bool {
 }
 
 /// Starts of the lines `node` continues on, without those inside a string or HTML, where indentation is text.
-fn continuation_lines(node: Node, text: &str) -> Vec<usize> {
+pub(super) fn continuation_lines(node: Node, text: &str) -> Vec<usize> {
     let mut opaque: Vec<Range<usize>> = Vec::new();
     each(node, &mut |n| {
         if is_string(n) || n.kind() == "text_interpolation" {

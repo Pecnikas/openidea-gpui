@@ -10,6 +10,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _};
 use gpui_kit::*;
+use ide_core::remote_settings::{SshProxy, SshProxyKind};
 use ide_host::ops::settings_sync::{SettingsSyncMode, SettingsSyncResult};
 use serde_json::Value as Json;
 
@@ -40,6 +41,12 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                     Opt::toggle("terminal.mouseReporting", "Mouse reporting")
                         .hint("Clicks and the wheel go to programs that ask for them; Shift keeps them for selection."),
                     Opt::toggle("terminal.copyOnSelection", "Copy to clipboard on selection"),
+                    Opt::select(
+                        "terminal.completionPopup",
+                        "Show completion popup automatically",
+                        &[("parameters", "Only for parameters"), ("always", "Always"), ("never", "Never")],
+                    )
+                    .hint("In bash, zsh and fish with shell integration. Ctrl+Space opens it at any time."),
                     Opt::select(
                         "terminal.cursorShape",
                         "Cursor shape",
@@ -83,10 +90,14 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             )),
         PageSpec::new("tools.agents", groups::TOOLS, "Agents")
             .order(16)
-            .keywords(&["agent", "idle", "timeout", "claude", "codex", "copilot", "mcp", "tools"])
+            .keywords(&["agent", "idle", "timeout", "review", "claude", "codex", "copilot", "mcp", "tools"])
             .section(Section::plain(vec![
                 Opt::int("agents.idleReleaseMinutes", "Stop idle resumable agents after (minutes)", 0, 1440)
                     .hint("A stopped agent resumes with your next message. 0 keeps idle agents running."),
+                Opt::toggle("agents.reviewEdits", "Review edits in the editor").hint(
+                    "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking \
+                     but ask before commands.",
+                ),
             ]))
             .section(Section::new(
                 "IDE tools for agents (MCP)",
@@ -118,7 +129,7 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             )])),
         PageSpec::new("tools.ssh", groups::TOOLS, "SSH Configurations")
             .order(30)
-            .keywords(&["ssh", "remote host", "private key", "sftp"])
+            .keywords(&["ssh", "remote host", "private key", "sftp", "proxy", "socks"])
             .section(Section::plain(vec![rows_with(
                 "SSH configurations",
                 "ssh.configs",
@@ -126,6 +137,14 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 &["ssh host", "port", "user name", "key file"],
                 SSH,
             )])),
+        PageSpec::new("general.network", groups::APPEARANCE, "System Settings › Network")
+            .order(11)
+            .keywords(&["network", "privacy", "offline", "background", "updates"])
+            .section(Section::plain(vec![
+                Opt::toggle("general.blockBackgroundRequests", "Block background network requests").hint(
+                    "OpenIDEA stops looking on its own for new versions of dependencies, language servers, plugins and agents. What you open or start still connects, and completion of versions does when you ask for it with its shortcut.",
+                ),
+            ])),
         PageSpec::new("general.proxy", groups::APPEARANCE, "System Settings › HTTP Proxy")
             .order(12)
             .keywords(&["proxy", "http proxy", "socks", "no proxy"])
@@ -207,16 +226,51 @@ const SSH_COLUMNS: &[Column] = &[
     ("user", "User name"),
     ("keyFile", "Private key file; empty: ~/.ssh/config and the agent"),
     ("startDirectory", "Start directory of a session; empty: the home folder"),
+    ("proxy", "Proxy, e.g. http://login@host:80 or socks5://host:1080; empty: none"),
 ];
 
 /// SSH configurations as rows. A row keeps the id (deployment servers name it), the authentication and the
-/// saved-password choice of the configuration it shows; a key file makes it a key pair configuration.
+/// saved-password choice of the configuration it shows; a key file makes it a key pair configuration. A proxy's
+/// password is asked for by the first connection through it.
 pub const SSH: Codec = Codec { read: read_ssh, write: write_ssh };
 
 fn ssh_cells(item: &Json) -> Vec<String> {
     let text = |f: &str| item.get(f).and_then(Json::as_str).unwrap_or_default().to_owned();
     let port = item.get("port").and_then(Json::as_u64).map(|p| p.to_string()).unwrap_or_default();
-    vec![text("name"), text("host"), port, text("user"), text("keyFile"), text("startDirectory")]
+    vec![text("name"), text("host"), port, text("user"), text("keyFile"), text("startDirectory"), proxy_text(item)]
+}
+
+/// The proxy of a configuration as one address; empty for a direct connection.
+fn proxy_text(item: &Json) -> String {
+    let proxy: SshProxy = item.get("proxy").cloned().and_then(|p| serde_json::from_value(p).ok()).unwrap_or_default();
+    let scheme = match proxy.kind {
+        SshProxyKind::None => return String::new(),
+        SshProxyKind::Http => "http",
+        SshProxyKind::Socks => "socks5",
+    };
+    let login = if proxy.login.is_empty() { String::new() } else { format!("{}@", proxy.login) };
+    let port = proxy.port.map(|p| format!(":{p}")).unwrap_or_default();
+    format!("{scheme}://{login}{}{port}", proxy.host)
+}
+
+/// The proxy written as `text` ([`proxy_text`]). A password in it is dropped, so that it never reaches the settings;
+/// a port that is none stays part of the host, so the connection fails instead of leaving the proxy out.
+fn parse_proxy(text: &str) -> SshProxy {
+    let text = text.trim().trim_end_matches('/');
+    if text.is_empty() {
+        return SshProxy::default();
+    }
+    let (scheme, rest) = text.split_once("://").unwrap_or(("http", text));
+    let kind = if scheme.to_ascii_lowercase().starts_with("socks") { SshProxyKind::Socks } else { SshProxyKind::Http };
+    let (login, address) = rest.rsplit_once('@').unwrap_or(("", rest));
+    let login = login.split_once(':').map_or(login, |(login, _)| login).to_owned();
+    // A bare IPv6 address has no port: `[::1]:1080` does.
+    let port = address
+        .rsplit_once(':')
+        .filter(|(host, _)| !host.contains(':') || host.ends_with(']'))
+        .and_then(|(host, port)| Some((host, port.parse::<u16>().ok()?)));
+    let (host, port) = port.map_or((address, None), |(host, port)| (host, Some(port)));
+    SshProxy { kind, host: host.to_owned(), port, login }
 }
 
 fn read_ssh(value: &Json, _: &[Column]) -> Vec<Vec<String>> {
@@ -235,6 +289,10 @@ fn new_ssh_id(taken: &[String]) -> String {
     }
 }
 
+fn proxy_json(cell: Option<&String>) -> Json {
+    serde_json::to_value(parse_proxy(cell.map_or("", String::as_str))).unwrap_or_default()
+}
+
 fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
     let mut old: Vec<Option<&Json>> = current.as_array().into_iter().flatten().map(Some).collect();
     let mut taken: Vec<String> =
@@ -246,11 +304,12 @@ fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
             if let Some(same) = same {
                 return same.clone();
             }
-            // Another start directory is the same configuration: servers that use it keep it.
+            // Another start directory or proxy is the same configuration: servers that use it keep it.
             let moved = old.iter_mut().find(|c| c.is_some_and(|c| ssh_cells(c)[..5] == row[..row.len().min(5)]));
             if let Some(moved) = moved.and_then(Option::take) {
                 let mut moved = moved.clone();
                 moved["startDirectory"] = row.get(5).map(|d| d.trim()).unwrap_or_default().into();
+                moved["proxy"] = proxy_json(row.get(6));
                 return moved;
             }
             let cell = |i: usize| row.get(i).map(|s| s.trim().to_owned()).unwrap_or_default();
@@ -269,6 +328,7 @@ fn write_ssh(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json {
                 "keyFile": key,
                 "saveSecret": true,
                 "startDirectory": cell(5),
+                "proxy": proxy_json(row.get(6)),
             })
         })
         .collect();
@@ -323,6 +383,8 @@ struct SyncState {
     /// The repository that asked for the choice.
     repository: String,
     review: Option<String>,
+    /// The overwrite waiting for a confirmation, and the repository it is about.
+    overwrite: Option<(SettingsSyncMode, String)>,
 }
 
 impl SyncState {
@@ -402,6 +464,7 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
     let current = current_repository(cx);
     let state = cx.default_global::<SyncState>();
     let (running, message, needs_choice) = (state.running, state.message.clone(), state.choice_pending(&current));
+    let overwrite = state.overwrite.clone().filter(|(_, repository)| *repository == current);
     let d = draft.read(cx);
     // Sync works on what is saved: Apply first.
     let unsaved = d.modified() || d.applying();
@@ -418,13 +481,63 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
             .on_click(move |_, _, cx| sync(&draft, mode, cx))
     };
     let mut row = div().flex().items_center().gap_2().flex_wrap();
-    if needs_choice {
+    if let Some((mode, _)) = overwrite.filter(|_| !needs_choice) {
+        let local = mode == SettingsSyncMode::ReplaceLocal;
+        let (question, label) = if local {
+            (
+                "Replace the settings on this computer with the ones in the repository? Changes made here since the last sync are lost. Passwords, paths and other machine-specific settings stay on this computer.",
+                "Overwrite This Computer",
+            )
+        } else {
+            (
+                "Replace the settings in the repository with this computer's? Settings only other computers have are removed from the repository. Those computers keep their values and may push them back on their next sync.",
+                "Overwrite Repository",
+            )
+        };
+        let cancel = Button::new("settings-sync-overwrite-cancel")
+            .debug_selector(|| "settings-sync-overwrite-cancel".into())
+            .label(crate::locale::text("Cancel"))
+            .small()
+            .on_click(|_, _, cx| {
+                cx.default_global::<SyncState>().overwrite = None;
+                cx.refresh_windows();
+            });
+        row = row
+            .child(
+                div().w_full().debug_selector(|| "settings-sync-question".into()).child(crate::locale::text(question)),
+            )
+            .child(button("settings-sync-overwrite", label, Some(mode)).danger())
+            .child(cancel);
+    } else if needs_choice {
         row = row
             .child(button("settings-sync-merge", "Merge", Some(SettingsSyncMode::Merge)).primary())
             .child(button("settings-sync-pull", "Use Repository Settings", Some(SettingsSyncMode::ReplaceLocal)))
             .child(button("settings-sync-push", "Use This Computer's Settings", Some(SettingsSyncMode::ReplaceRemote)));
     } else {
-        row = row.child(button("settings-sync-now", "Sync Now", None));
+        let ask = |id: &'static str, label: &'static str, mode: SettingsSyncMode| {
+            let current = current.clone();
+            Button::new(id)
+                .debug_selector(move || id.to_owned())
+                .label(crate::locale::text(label))
+                .small()
+                .disabled(running || !configured || unsaved)
+                .on_click(move |_, _, cx| {
+                    cx.default_global::<SyncState>().overwrite = Some((mode, current.clone()));
+                    cx.refresh_windows();
+                })
+        };
+        row = row
+            .child(button("settings-sync-now", "Sync Now", None))
+            .child(ask(
+                "settings-sync-overwrite-local",
+                "Overwrite This Computer's Settings\u{2026}",
+                SettingsSyncMode::ReplaceLocal,
+            ))
+            .child(ask(
+                "settings-sync-overwrite-remote",
+                "Overwrite Repository Settings\u{2026}",
+                SettingsSyncMode::ReplaceRemote,
+            ));
     }
     let note = if running {
         Some((muted, crate::locale::text("Syncing…").to_string()))
@@ -439,7 +552,8 @@ fn render_sync(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App
 fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     let repository = current_repository(cx);
     let state = cx.default_global::<SyncState>();
-    if mode.is_some() && !state.choice_pending(&repository) {
+    let overwrite = state.overwrite.take().is_some_and(|(chosen, r)| Some(chosen) == mode && r == repository);
+    if mode.is_some() && !overwrite && !state.choice_pending(&repository) {
         state.needs_choice = false;
         state.message = Some((false, Note::Fixed("The settings repository changed: sync again.")));
         cx.refresh_windows();
@@ -453,7 +567,11 @@ fn sync(draft: &Entity<Draft>, mode: Option<SettingsSyncMode>, cx: &mut App) {
     let task = backend.call(cx, move |host, _| async move {
         let host2 = host.clone();
         tokio::task::spawn_blocking(move || {
-            ide_host::ops::settings_sync::sync_native_reviewed(&host2, &expected, mode, review.as_deref())
+            use ide_host::ops::settings_sync::{overwrite_native, sync_native_reviewed};
+            match mode.filter(|_| overwrite) {
+                Some(mode) => overwrite_native(&host2, &expected, mode).map(|result| (result, None)),
+                None => sync_native_reviewed(&host2, &expected, mode, review.as_deref()),
+            }
         })
         .await
         .map_err(|e| ide_core::IdeError::invalid(e.to_string()))?
@@ -524,7 +642,7 @@ mod tests {
              "keyFile": "", "saveSecret": true},
         ]);
         let mut rows = read_ssh(&current, SSH_COLUMNS);
-        assert_eq!(rows[0], ["prod", "p.example", "2222", "deploy", "", ""]);
+        assert_eq!(rows[0], ["prod", "p.example", "2222", "deploy", "", "", ""]);
         rows.remove(1);
         rows.push(["", "new.example", "2200", "me", "~/.ssh/id_ed25519"].map(str::to_owned).to_vec());
         rows.push(["agent", "a.example", "x", "", ""].map(str::to_owned).to_vec());
@@ -541,6 +659,33 @@ mod tests {
         assert_ne!(configs[2].id, new.id);
         assert_eq!(configs[2].port, None, "not a port: the default");
         assert_eq!(configs[2].auth, ide_core::remote_settings::SshAuth::OpenSsh);
+    }
+
+    #[test]
+    fn a_proxy_is_written_as_an_address_and_never_with_its_password() {
+        let current = serde_json::json!([
+            {"id": "ssh-1", "name": "prod", "host": "p.example", "port": null, "user": "me", "auth": "password",
+             "keyFile": "", "saveSecret": false},
+        ]);
+        let write = |proxy: &str| {
+            let mut rows = read_ssh(&current, SSH_COLUMNS);
+            rows[0][6] = proxy.into();
+            let written = write_ssh(rows, SSH_COLUMNS, &current);
+            assert_eq!((&written[0]["id"], &written[0]["auth"]), (&"ssh-1".into(), &"password".into()));
+            (read_ssh(&written, SSH_COLUMNS)[0][6].clone(), written[0].to_string())
+        };
+        for address in
+            ["http://proxy.test", "http://me@proxy.test:3128", "socks5://proxy.test:1080", "socks5://[::1]:9"]
+        {
+            assert_eq!(write(address).0, address);
+        }
+        assert_eq!(write("proxy.test:8080/").0, "http://proxy.test:8080");
+        assert_eq!(write("socks5h://::1").0, "socks5://::1");
+        assert_eq!(write("http://proxy.test:port").0, "http://proxy.test:port", "never a direct connection");
+        let (shown, stored) = write("http://me:s3cret@proxy.test");
+        assert_eq!(shown, "http://me@proxy.test");
+        assert!(!stored.contains("s3cret"), "{stored}");
+        assert_eq!(write("").0, "");
     }
 
     #[test]

@@ -236,6 +236,94 @@ fn a_commit_whose_hook_never_returns_can_be_cancelled(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("commit-cancel").is_none(), "Cancel goes with the commit");
 }
 
+/// Opens the folder `name` next to the project in the same window.
+fn switch_to(rig: &mut Rig, git: &Entity<Git>, root: PathBuf) {
+    let name = root.file_name().unwrap().to_owned();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_project(root, None, window, cx)));
+    let git = git.clone();
+    rig.until("the other project", |cx| {
+        cx.update(|window, _| window.refresh());
+        git.read_with(cx, |g, _| g.root().is_some_and(|r| r.ends_with(&name)) && !g.changes.is_empty())
+    });
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_commit_and_its_message_stay_out_of_a_project_opened_meanwhile(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir, panel) = changed(&mut rig);
+    // The other project has a commit to push and a change of its own.
+    let (other, bare) = (rig.dir.path().join("other"), rig.dir.path().join("remote.git"));
+    git_cli(rig.dir.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    git_cli(rig.dir.path(), &["clone", "-q", dir.to_str().unwrap(), other.to_str().unwrap()]);
+    git_cli(&other, &["remote", "set-url", "origin", bare.to_str().unwrap()]);
+    std::fs::write(other.join("a.txt"), "other\n").unwrap();
+
+    let (hook, go) = (dir.join(".git/hooks/pre-commit"), rig.dir.path().join("go"));
+    let started = rig.dir.path().join("started");
+    let wait_for = format!("while [ ! -e '{}' ]; do sleep 0.05; done", go.display());
+    std::fs::write(&hook, format!("#!/bin/sh\necho > '{}'\n{wait_for}\n", started.display())).unwrap();
+    Command::new("chmod").args(["+x", hook.to_str().unwrap()]).status().unwrap();
+    rig.cx.update(|window, cx| {
+        panel.update(cx, |p, cx| {
+            p.message().update(cx, |m, cx| m.set_value("msg one", window, cx));
+            p.commit_and_push(window, cx);
+        })
+    });
+    rig.until("the hook to start", |_| started.exists());
+    switch_to(&mut rig, &git, other.clone());
+    let message = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.message().read(cx).value().to_string());
+    assert_eq!(message(&rig), "", "the message belongs to the first project");
+    std::fs::write(&go, "").unwrap();
+    rig.settle(std::time::Duration::from_millis(500));
+    assert_eq!(git_cli(&other, &["log", "--format=%s", "-1"]).trim(), "first", "it is not committed here");
+    assert_eq!(git_cli(&bare, &["for-each-ref"]).trim(), "", "the other project is not pushed");
+    assert!(git.read_with(&rig.cx, |g, _| !g.history.contains(&"msg one".to_owned())));
+
+    // Opening another project cancelled the commit: its message is still there to try again.
+    assert_eq!(git_cli(&dir, &["log", "--format=%s", "-1"]).trim(), "first");
+    switch_to(&mut rig, &git, dir);
+    assert_eq!(message(&rig), "msg one", "it is back with its project");
+}
+
+#[gpui_kit::test]
+fn refresh_lists_a_file_with_edits_that_are_not_saved_yet(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    panel(&mut rig);
+    let file = dir.join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.cx.update(|window, cx| state.update(cx, |s, cx| s.insert("x".to_owned(), window, cx)));
+    rig.until("the edit", |cx| view.read_with(cx, |v, _| v.is_dirty()));
+    let at = bounds(&mut rig, "commit-refresh").center();
+    rig.cx.simulate_click(at, Modifiers::none());
+    wait(&mut rig, &git, "the file in the list", |g| g.changes.iter().any(|c| c.path.0.ends_with("a.txt")));
+}
+
+#[gpui_kit::test]
+fn backspace_in_the_message_deletes_an_empty_pair_of_brackets(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_git, _dir, panel) = changed(&mut rig);
+    let field = panel.read_with(&rig.cx, |p, _| p.message().clone());
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    for (text, left) in [("fix()", "fix"), ("fix[]", "fix"), ("fix(x)", "fixx)"), ("fix\"\"", "fix\"")] {
+        rig.cx.update(|window, cx| {
+            field.update(cx, |m, cx| {
+                m.set_value(text, window, cx);
+                m.set_selected_range(4..4, cx);
+                m.focus(window, cx);
+            })
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes("backspace");
+        assert_eq!(field.read_with(&rig.cx, |m, _| (m.value().to_string(), m.selected_range())), (left.into(), 3..3));
+    }
+}
+
 #[gpui_kit::test]
 fn cmd_k_shows_the_commit_window_with_the_cursor_in_the_message(cx: &mut TestAppContext) {
     let mut rig = rig(cx);

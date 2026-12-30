@@ -1,5 +1,5 @@
-//! Markdown: "Fix list item numbering" on the ordered list at the caret, "Reformat table" on its table and "Omit
-//! heading from table of contents" on a heading.
+//! Markdown: "Fix list item numbering" on the ordered list at the caret, "Reformat table" on its table, "Omit
+//! heading from table of contents" on a heading and "Copy code fence content to the clipboard" in a code block.
 
 use super::{Ask, Intention};
 use std::ops::Range;
@@ -22,6 +22,74 @@ pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
         found.select = caret + COMMENT.len()..caret + COMMENT.len();
         out.push(found);
     }
+    if let Some(code) = fence_content(ask, caret) {
+        let mut found = ask.offer("Copy code fence content to the clipboard", Vec::new());
+        found.copy = Some(code);
+        out.push(found);
+    }
+}
+
+/// The column after `text`, with Markdown's tab stops.
+fn column(text: &str) -> usize {
+    text.chars().fold(0, |col, c| if c == '\t' { col + 4 - col % 4 } else { col + 1 })
+}
+
+/// The column that indentation counts from, on a line whose block quote marks end at `start`.
+fn base_column(line: &str, start: usize) -> usize {
+    column(&line[..start]) + usize::from(start > 0 && line[start..].starts_with([' ', '\t']))
+}
+
+/// The code of the fenced block at the caret, without the quote marks and the indentation it has because of the list
+/// or the fence around it. `None` outside a block, or in an empty one.
+fn fence_content(ask: &Ask, caret: usize) -> Option<String> {
+    let text = ask.text;
+    let caret = caret.min(text.len());
+    let root = ask.tree?.root_node();
+    let around = |from: usize, to: usize| {
+        let node = root.descendant_for_byte_range(from, to)?;
+        std::iter::successors(Some(node), |n| n.parent()).find(|n| n.kind() == "fenced_code_block")
+    };
+    let fence = node_near(ask, caret)
+        .and_then(|n| std::iter::successors(Some(n), |n| n.parent()).find(|n| n.kind() == "fenced_code_block"))
+        .or_else(|| around(caret, caret).filter(|f| caret < f.end_byte()))?;
+    let mut cursor = fence.walk();
+    let marks: Vec<Node> = fence.children(&mut cursor).filter(|n| n.kind() == "fenced_code_block_delimiter").collect();
+    let quotes = std::iter::successors(fence.parent(), |n| n.parent()).filter(|n| n.kind() == "block_quote").count();
+    // The node of an indented fence begins with the indentation.
+    let mark = marks.first()?;
+    let raw = &text[mark.byte_range()];
+    let open = mark.start_byte() + raw.len() - raw.trim_start().len();
+    let first = line_start(text, open);
+    let opening = &text[first..line_end(text, open)];
+    let at = open - first;
+    let quoted = if quotes > 0 { opening[..at].rfind('>').map_or(0, |i| i + 1) } else { 0 };
+    let indent = column(&opening[..at]).saturating_sub(base_column(opening, quoted));
+    let end = match &marks[1..] {
+        [close, ..] => line_start(text, close.start_byte()),
+        [] => fence.end_byte(),
+    };
+    let from = line_end(text, open) + 1;
+    let mut lines: Vec<String> = Vec::new();
+    for line in text.get(from..end)?.split_inclusive('\n') {
+        let line = line.strip_suffix('\n').unwrap_or(line);
+        let mut start = 0;
+        for _ in 0..quotes {
+            let blank = line[start..].len() - line[start..].trim_start_matches([' ', '\t']).len();
+            if line[start + blank..].starts_with('>') {
+                start += blank + 1;
+            }
+        }
+        let target = base_column(line, start) + indent;
+        let mut code = start;
+        while line[code..].starts_with([' ', '\t']) && column(&line[..code]) < target {
+            code += 1;
+        }
+        // The columns of a tab that reach into the code.
+        let rest = if code > start { column(&line[..code]).saturating_sub(target) } else { 0 };
+        lines.push(format!("{}{}", " ".repeat(rest), &line[code..]));
+    }
+    let code = lines.join("\n");
+    (!code.is_empty()).then_some(code)
 }
 
 fn line_start(text: &str, at: usize) -> usize {
@@ -307,7 +375,7 @@ mod tests {
                 &LanguageId::new("markdown"),
                 &text,
                 at..at,
-                &crate::IntentionStyle { unit: "  ".into(), php_level: None },
+                &crate::IntentionStyle { unit: "  ".into(), ..Default::default() },
             )
         });
         let action = found.into_iter().find(|i| i.title == title)?;
@@ -382,6 +450,31 @@ mod tests {
         );
         assert_eq!(table("| a   |\n| --- |\n| ¦1   |\n"), None);
         assert_eq!(table("a | b¦\n"), None);
+    }
+
+    #[test]
+    fn the_code_of_a_fence_is_copied_without_what_is_around_it() {
+        let copied = |marked: &str| {
+            let at = marked.find('¦').expect("a caret");
+            let text = marked.replacen('¦', "", 1);
+            let style = crate::IntentionStyle { unit: "  ".into(), ..Default::default() };
+            let found = Syntax::new().intentions(&LanguageId::new("markdown"), &text, at..at, &style);
+            found.into_iter().find_map(|i| i.copy)
+        };
+        for (text, code) in [
+            ("```rust\nfn a() {\n    b¦\n}\n```\n", "fn a() {\n    b\n}"),
+            ("``¦`\na\n\nb\n```\n", "a\n\nb"),
+            ("```\na\n¦\nb\n```\n", "a\n\nb"),
+            ("> ```\n> a¦\n>   b\n>\n> ```\n", "a\n  b\n"),
+            ("- x\n\n  ```\n  a¦\n    b\n  ```\n", "a\n  b"),
+            ("  ~~~\n a\n   b¦\n  ~~~\n", "a\n b"),
+            ("```\na¦\nb\n", "a\nb"),
+        ] {
+            assert_eq!(copied(text).as_deref(), Some(code), "{text}");
+        }
+        for none in ["```\n¦```\n", "te¦xt\n\n```\na\n```\n", "```\na\n```\n\n¦text\n", "    a¦\n"] {
+            assert_eq!(copied(none), None, "{none}");
+        }
     }
 
     #[test]

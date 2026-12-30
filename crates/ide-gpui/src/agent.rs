@@ -7,9 +7,11 @@ mod approvals;
 mod ask;
 pub mod attempts;
 pub mod automations;
+pub mod bgoutput;
 pub mod changes;
 mod compose;
 pub mod composer;
+pub mod diffcomments;
 mod dropin;
 pub mod export;
 mod external;
@@ -27,7 +29,9 @@ pub mod providers;
 pub mod recovery;
 mod remember;
 pub mod replies;
+pub mod review;
 pub mod rows;
+pub mod sendto;
 pub mod skills;
 pub mod status;
 pub mod strip;
@@ -44,7 +48,7 @@ use base64::Engine as _;
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{self, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::TextView;
 use gpui_kit::component::{Disableable as _, Sizable as _};
@@ -85,7 +89,10 @@ actions!(
         CycleEffort,
         FocusComposer,
         AgentSettings,
-        ExportConversation
+        ExportConversation,
+        SendToAgent,
+        SortTasksByCreated,
+        SortTasksByUpdated
     ]
 );
 
@@ -100,7 +107,9 @@ pub enum AgentPanelEvent {
     /// The badge count or the running / waiting tasks changed.
     Counts,
     /// Open a read-only diff of two texts of `path`, with the names of their sides.
-    OpenDiff { path: PathBuf, sides: (String, String), names: (String, String) },
+    OpenDiff { path: PathBuf, sides: (String, String), names: (String, String), of: diffcomments::DiffOf },
+    /// The review comments on the tasks' changes are not what they were.
+    DiffComments,
     /// Show the task in an editor tab.
     OpenInEditor { task: String },
     /// Offer the turns of a conversation (their entries and first lines) to go to.
@@ -109,8 +118,14 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// The project's tasks and its review queue are there to be read.
+    Connected,
+    /// The files with edits waiting for Keep or Undo; `left_out`: some of the agent's are not among them.
+    Review { files: Vec<ide_agent::review::AgentReviewFile>, left_out: bool },
+    /// An agent started or finished work in the project's own checkout.
+    Working(bool),
     /// Run the agent's sign-in in a Terminal tab.
-    SignIn { agent: String, name: String },
+    SignIn { agent: String, name: String, enterprise_host: Option<String> },
 }
 
 /// Longest tool output shown under a tool call.
@@ -297,6 +312,9 @@ pub struct AgentPanel {
     pub find: Option<Find>,
     _links: Task<()>,
     overlay: Entity<crate::prompt::Overlay>,
+    /// Review comments on the tasks' changes that no message has yet.
+    diff_comments: Vec<diffcomments::DiffComment>,
+    next_diff_comment: u64,
     /// The task list's filter.
     pub search: Entity<InputState>,
     pub show_archived: bool,
@@ -349,16 +367,21 @@ pub struct AgentPanel {
     pub file_menu: Option<(PathBuf, Point<Pixels>)>,
     /// Several background tasks are listed one by one rather than counted.
     pub background_open: bool,
+    /// The background command whose output is open.
+    pub output: Option<bgoutput::Opened>,
     /// The parsed edit previews drawn so far, and those opened to show every line, by task, entry and diff.
     previews: HashMap<(String, usize, usize), std::rc::Rc<preview::Parsed>>,
     previews_open: HashSet<(String, usize, usize)>,
     /// The files the shown task changed since it started, listed above the composer, and which ask they answer.
     pub strip: Vec<ide_agent::AgentChange>,
     pub strip_open: bool,
+    /// How many messages a task had when its strip was hidden.
+    strip_hidden: HashMap<String, usize>,
     strip_asked: u64,
     /// The agent display settings in effect, and where their menu is open.
     pub display: ide_core::settings::AgentSettings,
     pub view_menu: Option<Point<Pixels>>,
+    sort_menu: Option<Point<Pixels>>,
     /// Thoughts folded while they stream, when the setting keeps those open.
     folded_live: HashSet<(String, usize)>,
     statusline: view::Statusline,
@@ -579,6 +602,8 @@ impl AgentPanel {
             links,
             find: None,
             overlay,
+            diff_comments: Vec::new(),
+            next_diff_comment: 0,
             search,
             show_archived: false,
             marked_unread: HashSet::new(),
@@ -610,12 +635,15 @@ impl AgentPanel {
             message_menu: None,
             file_menu: None,
             background_open: false,
+            output: None,
             previews: HashMap::new(),
             previews_open: HashSet::new(),
             strip: Vec::new(),
             strip_open: false,
+            strip_hidden: HashMap::new(),
             strip_asked: 0,
             view_menu: None,
+            sort_menu: None,
             folded_live: HashSet::new(),
             statusline: view::Statusline::default(),
             display_saves: Default::default(),
@@ -675,6 +703,12 @@ impl AgentPanel {
         this
     }
 
+    /// What is copied from the message box is in Paste from History too.
+    fn remember_copied(&self, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).selected_value().to_string();
+        cx.default_global::<crate::actions::ClipHistory>().record(text, false);
+    }
+
     pub fn composer(&self) -> &Entity<TextareaState> {
         &self.composer
     }
@@ -715,6 +749,8 @@ impl AgentPanel {
                             this.error = None;
                             if this.pinned.is_none() {
                                 this.reconcile(cx);
+                                cx.emit(AgentPanelEvent::Connected);
+                                this.update_counts(cx);
                             }
                             cx.notify();
                         })
@@ -758,6 +794,7 @@ impl AgentPanel {
         self.load_providers(cx);
         if self.pinned.is_none() {
             self.reconcile(cx);
+            cx.emit(AgentPanelEvent::Connected);
         }
     }
 
@@ -819,13 +856,25 @@ impl AgentPanel {
         if asked != self.providers_asked {
             return;
         }
-        if self.provider.as_ref().is_none_or(|p| !providers.iter().any(|q| q.id == *p)) {
-            self.provider = providers.iter().find(|p| p.installed).map(|p| p.id.clone());
-        }
         self.providers = providers;
+        self.keep_offered_provider();
         self.restore_new_task(cx);
         self.load_accounts(cx);
         cx.notify();
+    }
+
+    /// Whether `id` is offered where an agent is chosen: the user can hide the ones they don't use.
+    pub fn offers(&self, id: &str) -> bool {
+        !self.display.hidden_providers.iter().any(|h| h == id)
+    }
+
+    /// The agent of new tasks, or the first one offered when it is gone or hidden.
+    fn keep_offered_provider(&mut self) {
+        let known = |p: &String| self.offers(p) && self.providers.iter().any(|q| q.id == *p);
+        if !self.providers.is_empty() && !self.provider.as_ref().is_some_and(known) {
+            self.provider = self.providers.iter().find(|p| p.installed && self.offers(&p.id)).map(|p| p.id.clone());
+            self.new_config.clear();
+        }
     }
 
     fn apply(&mut self, event: AgentEvent, cx: &mut Context<Self>) {
@@ -884,6 +933,8 @@ impl AgentPanel {
                 self.loading.remove(&id);
                 self.utf16_len.retain(|(t, _), _| *t != id);
                 self.news.remove(&id);
+                self.discard_diff_comments(&id, cx);
+                self.strip_hidden.remove(&id);
                 if self.selected.as_deref() == Some(&id) {
                     self.selected = None;
                 }
@@ -947,6 +998,9 @@ impl AgentPanel {
                 cx.notify();
             }
             AgentEvent::Providers => self.load_providers(cx),
+            AgentEvent::Review { files, left_out } if self.pinned.is_none() => {
+                cx.emit(AgentPanelEvent::Review { files, left_out });
+            }
             AgentEvent::ModelCatalog { catalog } => self.set_catalog(catalog, cx),
             AgentEvent::Attention { task, reason, .. } if self.pinned.is_none() => {
                 if self.creating.calls > 0 && !self.creating.known.contains(&task) {
@@ -1118,22 +1172,21 @@ impl AgentPanel {
 
     /// Follows a link of a reply: a file of the project opens in the editor, a web link in the browser.
     pub fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        match timeline::parse_file_link(url) {
-            Some((path, line, column)) => {
-                let cwd = self.cwd().unwrap_or_default();
-                let Some(path) = within(&cwd, &path) else { return };
-                if let (Ok(real), Ok(root)) = (path.canonicalize(), cwd.canonicalize())
-                    && !real.starts_with(root)
-                {
-                    return;
-                }
-                cx.emit(AgentPanelEvent::OpenFile { path, line, column });
-            }
-            None if url.starts_with("http://") || url.starts_with("https://") => {
-                cx.emit(AgentPanelEvent::OpenUrl(url.to_owned()))
-            }
-            None => {}
+        if url.starts_with("http://") || url.starts_with("https://") {
+            cx.emit(AgentPanelEvent::OpenUrl(url.to_owned()));
+            return;
         }
+        let Some((path, line, column)) = timeline::parse_file_link(url).or_else(|| timeline::file_href(url)) else {
+            return;
+        };
+        let cwd = self.cwd().unwrap_or_default();
+        let Some(path) = within(&cwd, &path) else { return };
+        if let (Ok(real), Ok(root)) = (path.canonicalize(), cwd.canonicalize())
+            && !real.starts_with(root)
+        {
+            return;
+        }
+        cx.emit(AgentPanelEvent::OpenFile { path, line, column });
     }
 
     /// Shows the full output of a tool call or a whole thought, or folds it again.
@@ -1640,6 +1693,7 @@ impl AgentPanel {
             Some(Picker::Providers) => self
                 .providers
                 .iter()
+                .filter(|p| self.offers(&p.id))
                 .map(|provider| {
                     let id = provider.id.clone();
                     let detail = if provider.installed { "" } else { "not installed" };
@@ -2131,7 +2185,7 @@ impl AgentPanel {
             AgentEntry::Plan { items, explanation } => {
                 base.child(self.plan_row(index, items, explanation.as_deref(), expanded, cx)).into_any_element()
             }
-            AgentEntry::Subagent { id, title, description, status, error, tools, activity, cancellable, .. } => {
+            AgentEntry::Subagent { id, status, error, tools, activity, cancellable, .. } => {
                 let (label, color) = match status {
                     AgentSubagentStatus::Running => ("Running", p.accent),
                     AgentSubagentStatus::NeedsInput => ("Needs input", p.warning),
@@ -2140,7 +2194,8 @@ impl AgentPanel {
                     AgentSubagentStatus::Failed => ("Failed", p.danger),
                 };
                 let live = matches!(status, AgentSubagentStatus::Running | AgentSubagentStatus::NeedsInput);
-                let name = title.clone().or_else(|| description.clone()).unwrap_or_else(|| "Subagent".into());
+                let status::SubagentText { name, kind, facts } = status::subagent_text(entry, now_ms());
+                let tip = [Some(name.clone()), activity.clone()].into_iter().flatten().collect::<Vec<_>>().join("\n");
                 let subagent = id.clone();
                 base.child(
                     div()
@@ -2158,7 +2213,19 @@ impl AgentPanel {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
-                                .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(name))
+                                .child(
+                                    div()
+                                        .id(("agent-subagent-name", index))
+                                        .debug_selector(move || format!("agent-subagent-name-{index}"))
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_row()
+                                        .gap_1p5()
+                                        .tooltip(theme::tooltip(tip))
+                                        .child(div().min_w_0().truncate().text_color(p.fg).child(name))
+                                        .children(kind.map(|k| small(k, p.fg_muted).flex_none())),
+                                )
                                 .child(small(label.into(), color))
                                 .when(live && *cancellable, |d| {
                                     let selector = format!("agent-subagent-stop-{index}");
@@ -2182,6 +2249,17 @@ impl AgentPanel {
                             },
                             p.fg_muted,
                         ))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("agent-subagent-facts-{index}"))
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .gap_x_2()
+                                .children(
+                                    facts.into_iter().map(|(text, percent)| small(text, status::tone(percent, &p))),
+                                ),
+                        )
                         .children(error.clone().map(|e| small(e, p.danger))),
                 )
                 .into_any_element()
@@ -2591,6 +2669,15 @@ impl Render for AgentPanel {
             .on_action(cx.listener(|this, _: &RecallPrevious, window, cx| this.recall(true, window, cx)))
             .on_action(cx.listener(|this, _: &RecallNext, window, cx| this.recall(false, window, cx)))
             .on_action(cx.listener(|this, _: &CycleEffort, _, cx| this.cycle_effort(cx)))
+            .capture_action(cx.listener(|this, _: &input::Copy, _, cx| this.remember_copied(cx)))
+            .capture_action(cx.listener(|this, _: &input::Cut, _, cx| this.remember_copied(cx)))
+            .on_action(cx.listener(|this, _: &crate::actions::PasteFromHistory, window, cx| {
+                let composer = this.composer.downgrade();
+                let paste = move |text: String, window: &mut Window, cx: &mut App| {
+                    composer.update(cx, |c, cx| c.replace(text, window, cx)).ok();
+                };
+                crate::pastehistory::choose(paste, window, cx);
+            }))
             .flex()
             .flex_col()
             .gap_1()
@@ -2738,9 +2825,13 @@ impl Render for AgentPanel {
             }))
             .map(|d| match self.review_view(cx) {
                 Some(review) => d.child(review),
-                None => {
-                    d.child(body).children(self.pinned_permission(cx)).children(search).children(picker).child(composer)
-                }
+                None => d
+                    .child(body)
+                    .children(self.pinned_permission(cx))
+                    .children(self.diff_comments_row(cx))
+                    .children(search)
+                    .children(picker)
+                    .child(composer),
             })
     }
 }

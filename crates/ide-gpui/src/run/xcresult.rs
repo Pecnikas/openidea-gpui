@@ -104,6 +104,14 @@ fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
                 .map(|seconds| seconds * 1000.0)
                 .or_else(|| duration_ms(field("duration")));
             out.push(Event::Result { path: path.clone(), status, ms });
+            if status == Status::Failed {
+                let messages = node["children"].as_array().into_iter().flatten();
+                let messages = messages.filter(|m| m["nodeType"].as_str().is_some_and(|ty| ty.ends_with("Message")));
+                let comparison = messages
+                    .filter_map(|m| m["name"].as_str())
+                    .find_map(|text| crate::testcompare::swift::equality(text.trim())?.0);
+                out.extend(comparison.map(|comparison| Event::Comparison { path: path.clone(), comparison }));
+            }
         }
         "Failure Message" | "Skip Message" if !parent.is_empty() => {
             for line in name.lines() {
@@ -149,7 +157,9 @@ mod tests {
     use crate::testtree::{Results, rerun_failed};
     #[test]
     fn xcresult_builds_the_tree_and_reruns_the_failed_identifier() {
-        let events = parse(include_str!("../../tests/fixtures/xcresult-tests.json")).unwrap();
+        let values = r#"XCTAssertEqual failed: (\"4\") is not equal to (\"5\")"#;
+        let report = include_str!("../../tests/fixtures/xcresult-tests.json").replace("XCTAssertEqual failed", values);
+        let events = parse(&report).unwrap();
         assert!(events.iter().any(
             |e| matches!(e,Event::Location{target,..} if target.path=="CartTests.swift" && target.line==Some(14))
         ));
@@ -158,6 +168,8 @@ mod tests {
         results.apply(events);
         assert_eq!(results.total_ms(), Some(125.));
         assert_eq!(results.failed_paths(), [["CartTests", "Cart", "testTotal"]]);
+        let compared: Vec<_> = results.nodes.iter().filter_map(|n| n.comparison.as_ref()).collect();
+        assert!(matches!(&compared[..], [c] if (&*c.expected, &*c.actual) == ("4", "5")), "{compared:?}");
         let swift = vec!["CartTests".to_owned(), "Cart".into(), "addsItem()".into()];
         assert_eq!(results.state_of(&swift), Some(Status::Passed));
         assert_eq!(rerun_args(&[], &[&swift]).unwrap(), ["-only-testing:CartTests/Cart/addsItem()"]);

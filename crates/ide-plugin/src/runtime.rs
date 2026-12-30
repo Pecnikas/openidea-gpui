@@ -19,14 +19,17 @@ use crate::types::{
     FieldValue, ServiceLog, ServiceLogToggle, ServicePane, ServiceTab, TableSort, View, ViewBody, ViewButton,
     ViewEvent, ViewField, ViewListItem, ViewTable, ViewTreeItem, Viewport,
 };
+use crate::wit_host::api_provider_bindings::exports::openidea::plugin::api_provider as wit_api_provider;
 use crate::wit_host::completion_list_bindings::exports::openidea::plugin::completion_list_provider as wit_cl;
 use crate::wit_host::completion_resolve_bindings::exports::openidea::plugin::completion_resolve_provider as wit_cr;
 use crate::wit_host::hover_actions_bindings::exports::openidea::plugin::hover_actions as wit_hia;
 use crate::wit_host::injections_bindings::exports::openidea::plugin::injections as wit_inj;
 use crate::wit_host::inline_suggestions_bindings::exports::openidea::plugin::inline_suggestions_provider as wit_is;
 use crate::wit_host::language_features_bindings::exports::openidea::plugin::language_features as wit_lf;
+use crate::wit_host::project_view_bindings::exports::openidea::plugin::project_view_inline_provider as wit_pvi;
 use crate::wit_host::project_view_bindings::exports::openidea::plugin::project_view_provider as wit_pvp;
 use crate::wit_host::rename_bindings::exports::openidea::plugin::rename_provider as wit_rename;
+use crate::wit_host::rename_policy_bindings::exports::openidea::plugin::rename_policy_provider as wit_rename_policy;
 use crate::wit_host::run_anything_bindings::exports::openidea::plugin::run_anything_provider as wit_ra;
 use crate::wit_host::run_config_completion_bindings::exports::openidea::plugin::run_configuration_completion as wit_rcc;
 use crate::wit_host::run_target_validation_bindings::exports::openidea::plugin::run_target_validation as wit_rtv;
@@ -41,8 +44,8 @@ use ide_core::ipc_path::to_ipc;
 use ide_extension::Capability;
 use parking_lot::Mutex;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use wasmtime::component::{Component, HasSelf, Linker, Resource, ResourceTable};
 use wasmtime::{Config, Engine, Store, UpdateDeadline};
@@ -75,7 +78,7 @@ use views_bindings::exports::openidea::plugin::view_provider as wit_view;
 use views_bindings::openidea::plugin::view_types as wit_vt;
 
 /// The API version of the world above, `major.minor` of [`host_api`].
-pub const API_VERSION: &str = "1.26";
+pub const API_VERSION: &str = "1.27";
 const EPOCH_TICK: Duration = Duration::from_millis(10);
 pub(crate) const MAX_TEXT: usize = 1 << 20;
 /// The most text, and the most PNG bytes, `ui.read-clipboard` returns.
@@ -205,6 +208,22 @@ pub trait HostApi: Send + Sync {
         cancel: &CancellationToken,
         timeout: Duration,
     ) -> Result<String, HostError>;
+    /// Calls `method` of `api`, which another plugin exposes, for the project at `root` (API 1.27).
+    /// `invocation` is the running call's. `params` and the answer are JSON. Checks everything:
+    /// that the plugin lists the API, that the user granted it, that the project is trusted.
+    #[allow(clippy::too_many_arguments)]
+    fn plugin_api_call(
+        &self,
+        _invocation: &Invocation,
+        _root: &Path,
+        api: &str,
+        _method: &str,
+        _params: Option<String>,
+        _cancel: &CancellationToken,
+        _timeout: Duration,
+    ) -> Result<String, HostError> {
+        Err(HostError::NotFound(format!("{api} is not available")))
+    }
     /// Read-only semantic definition query via running LSPs (`code.semantics`).
     fn lsp_definition(
         &self,
@@ -391,6 +410,7 @@ pub trait HostApi: Send + Sync {
         cwd: Option<String>,
         cancel: &CancellationToken,
         timeout: Duration,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<String, HostError>;
     /// Writes only to an owned, live terminal.
     fn write_terminal(
@@ -489,6 +509,13 @@ pub trait HostApi: Send + Sync {
     fn problems(&self, client: &str, path: Option<&Path>) -> Result<Vec<crate::FileProblems>, HostError>;
     /// Replace or clear an editor decoration set.
     fn decorations(&self, path: Option<&Path>, set: &str, items: Vec<crate::Decoration>) -> Result<(), HostError>;
+    /// Replace a file notice, or clear it on one or all files.
+    fn editor_notice(
+        &self,
+        path: Option<&Path>,
+        id: &str,
+        notice: Option<crate::EditorNotice>,
+    ) -> Result<(), HostError>;
     /// Replace or clear a tree decoration set.
     fn file_decorations(
         &self,
@@ -650,6 +677,8 @@ pub trait HostApi: Send + Sync {
     fn refresh_line_markers(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
     /// Invalidate this plugin's cached editor tab titles.
     fn refresh_tab_titles(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
+    /// Ask visible editors for this plugin's inlay hints again (API 1.27).
+    fn refresh_inlay_hints(&self, root: &Path, path: Option<&Path>) -> Result<(), HostError>;
     /// Applies edits to the open document at `path` if it is still at `version`.
     fn apply_edits(
         &self,
@@ -805,6 +834,7 @@ pub trait HostApi: Send + Sync {
         timeout: Duration,
     ) -> Result<ProcessOutput, HostError>;
     /// Runs `cmd` with configurable capture options (API 1.15).
+    #[allow(clippy::too_many_arguments)]
     fn run_process_with_options(
         &self,
         cmd: ProcessCommand,
@@ -813,6 +843,7 @@ pub trait HostApi: Send + Sync {
         cancel: &CancellationToken,
         timeout: Duration,
         options: Option<crate::types::ProcessOptions>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<ProcessOutput, HostError>;
     /// Delivers every event of `kind`, dropping its path filter.
     fn subscribe(&self, kind: EventKind);
@@ -852,6 +883,7 @@ pub trait HostApi: Send + Sync {
         cwd: Option<&Path>,
         client: Option<&str>,
         options: Option<crate::types::ProcessOptions>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<u64, HostError>;
     /// What process `id` printed since the last call, each stream at most
     /// `max` bytes (the rest waits for the next call), and its status once it
@@ -909,11 +941,19 @@ pub trait HostApi: Send + Sync {
         program: &str,
         args: Vec<String>,
         cwd: Option<&Path>,
+        review: Option<&crate::ProcessReview<'_>>,
     ) -> Result<(), HostError>;
     fn open_location(&self, client: Option<&str>, path: &Path, line: u32, column: u32) -> Result<(), HostError>;
     /// Opens a log tab `key` in `client`'s window following `log` (already
     /// checked against the plugin's grants and limits).
-    fn open_log_tab(&self, client: &str, key: String, title: String, log: ServiceLog) -> Result<(), HostError>;
+    fn open_log_tab(
+        &self,
+        client: &str,
+        key: String,
+        title: String,
+        log: ServiceLog,
+        review: Option<&crate::ProcessReview<'_>>,
+    ) -> Result<(), HostError>;
     /// The IDE's UI language as a BCP 47 tag.
     fn locale(&self) -> String;
     /// The active window theme's light/dark appearance (API 1.26).
@@ -950,27 +990,84 @@ pub trait HostApi: Send + Sync {
     fn write_bytes_file(&self, real: &Path, bytes: &[u8]) -> Result<(), HostError>;
 }
 
-/// Shared compilation engine plus an epoch ticker thread for wall-clock limits.
+/// A value made when first needed, once however many threads ask. A failure is not kept: the
+/// next need tries again.
+struct Lazy<T> {
+    value: OnceLock<T>,
+    making: Mutex<()>,
+}
+
+impl<T> Default for Lazy<T> {
+    fn default() -> Self {
+        Self { value: OnceLock::new(), making: Mutex::new(()) }
+    }
+}
+
+impl<T> Lazy<T> {
+    fn get(&self, make: impl FnOnce() -> Result<T, String>) -> Result<&T, String> {
+        if let Some(value) = self.value.get() {
+            return Ok(value);
+        }
+        let _making = self.making.lock();
+        if let Some(value) = self.value.get() {
+            return Ok(value);
+        }
+        let value = make()?;
+        Ok(self.value.get_or_init(|| value))
+    }
+}
+
+/// Shared compilation engine plus an epoch ticker thread for wall-clock limits. Costs nothing
+/// until a component is compiled, checked or run: most sessions have only data plugins.
+#[derive(Default)]
 pub struct PluginEngine {
-    engine: Engine,
-    linker: Linker<StoreData>,
+    epoch_started: Mutex<bool>,
+    engine: Lazy<Engine>,
+    /// Every host function of the plugin API; needed to check or run a component, not to compile it.
+    linker: Lazy<Linker<StoreData>>,
 }
 
 impl PluginEngine {
-    pub fn new() -> Result<Self, String> {
-        let mut config = Config::new();
-        config.wasm_component_model(true).consume_fuel(true).epoch_interruption(true);
-        let engine = Engine::new(&config).map_err(|e| format!("wasm engine: {e}"))?;
-        let mut linker = Linker::new(&engine);
-        wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
-        review::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
-        bindings::Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
-        // Cranelift caches fuel in a JIT local across `new_epoch` yields and only
-        // reloads `VMStoreContext::fuel_consumed` across host import calls, so
-        // `tasks` host calls refill `StoreContextMut::set_fuel` directly on return.
-        bind_task_fuel_refill(&mut linker).map_err(|e| e.to_string())?;
+    pub fn new() -> Self {
+        Self::default()
+    }
 
-        let weak = engine.weak();
+    pub fn engine(&self) -> Result<&Engine, String> {
+        self.engine.get(|| {
+            let mut config = Config::new();
+            config.wasm_component_model(true).consume_fuel(true).epoch_interruption(true);
+            Engine::new(&config).map_err(|e| format!("wasm engine: {e}"))
+        })
+    }
+
+    fn linker(&self) -> Result<&Linker<StoreData>, String> {
+        let engine = self.engine()?;
+        self.linker.get(|| {
+            let mut linker = Linker::new(engine);
+            wasmtime_wasi::p2::add_to_linker_sync(&mut linker).map_err(|e| e.to_string())?;
+            review::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
+            bindings::Plugin::add_to_linker::<_, HasSelf<_>>(&mut linker, |s| s).map_err(|e| e.to_string())?;
+            // Cranelift caches fuel in a JIT local across `new_epoch` yields and only
+            // reloads `VMStoreContext::fuel_consumed` across host import calls, so
+            // `tasks` host calls refill `StoreContextMut::set_fuel` directly on return.
+            bind_task_fuel_refill(&mut linker).map_err(|e| e.to_string())?;
+            Ok(linker)
+        })
+    }
+
+    /// Whether anything needed the engine yet.
+    pub fn is_created(&self) -> bool {
+        self.engine.value.get().is_some()
+    }
+
+    // Only a live Wasm store needs deadlines. Start before any guest code can execute,
+    // including component initialization, and retain the original tick for all stores.
+    fn ensure_epoch(&self) -> Result<(), String> {
+        let mut started = self.epoch_started.lock();
+        if *started {
+            return Ok(());
+        }
+        let weak = self.engine()?.weak();
         std::thread::Builder::new()
             .name("plugin-epoch".into())
             .spawn(move || {
@@ -981,7 +1078,8 @@ impl PluginEngine {
                 }
             })
             .map_err(|e| e.to_string())?;
-        Ok(Self { engine, linker })
+        *started = true;
+        Ok(())
     }
 
     pub fn compile(&self, wasm: &Path) -> Result<Component, String> {
@@ -990,7 +1088,7 @@ impl PluginEngine {
     }
 
     pub fn compile_bytes(&self, bytes: &[u8]) -> Result<Component, String> {
-        Component::new(&self.engine, bytes).map_err(|e| format!("not a valid plugin component: {e}"))
+        Component::new(self.engine()?, bytes).map_err(|e| format!("not a valid plugin component: {e}"))
     }
 
     /// Compiles `wasm`, or loads it precompiled from `cache_dir`: the key is the module's hash plus the engine's compatibility hash,
@@ -998,7 +1096,7 @@ impl PluginEngine {
     /// cost the compilation.
     pub fn compile_cached(&self, wasm: &Path, cache_dir: &Path) -> Result<Component, String> {
         let bytes = std::fs::read(wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
-        let file = cache_dir.join(format!("{}.cwasm", self.cache_key(&bytes)));
+        let file = cache_dir.join(format!("{}.cwasm", self.cache_key(&bytes)?));
         // Read into memory rather than `deserialize_file`: that maps the file and makes its pages
         // executable, which the hardened runtime of the signed macOS app refuses ("failed to make
         // memory executable"), so the cache never hit and every activation compiled again.
@@ -1006,7 +1104,7 @@ impl PluginEngine {
             // SAFETY: the cache directory belongs to the IDE (inside its plugins
             // directory) and is written only by `store_precompiled` below from
             // components this engine compiled; a corrupt file fails validation.
-            match unsafe { Component::deserialize(&self.engine, &precompiled) } {
+            match unsafe { Component::deserialize(self.engine()?, &precompiled) } {
                 Ok(component) => return Ok(component),
                 Err(e) => {
                     tracing::info!("discarding precompiled {}: {e}", file.display());
@@ -1023,7 +1121,7 @@ impl PluginEngine {
     /// cache file name, to keep it when pruning.
     pub fn precompile(&self, wasm: &Path, cache_dir: &Path) -> Result<String, String> {
         let bytes = std::fs::read(wasm).map_err(|e| format!("{}: {e}", wasm.display()))?;
-        let name = format!("{}.cwasm", self.cache_key(&bytes));
+        let name = format!("{}.cwasm", self.cache_key(&bytes)?);
         let file = cache_dir.join(&name);
         if !file.is_file() {
             let component = self.compile_bytes(&bytes)?;
@@ -1032,16 +1130,12 @@ impl PluginEngine {
         Ok(name)
     }
 
-    fn cache_key(&self, bytes: &[u8]) -> String {
+    fn cache_key(&self, bytes: &[u8]) -> Result<String, String> {
         use std::hash::{Hash, Hasher};
         let mut engine = std::collections::hash_map::DefaultHasher::new();
-        self.engine.precompile_compatibility_hash().hash(&mut engine);
+        self.engine()?.precompile_compatibility_hash().hash(&mut engine);
         let module = blake3::hash(bytes).to_hex();
-        format!("{}-{:016x}", &module[..32], engine.finish())
-    }
-
-    pub fn engine(&self) -> &Engine {
-        &self.engine
+        Ok(format!("{}-{:016x}", &module[..32], engine.finish()))
     }
 
     /// Rejects a component this host can't run, with a message that says what
@@ -1052,8 +1146,8 @@ impl PluginEngine {
     /// missing plugin export. Returns the API version the component was built
     /// for (`None`: it uses no plugin interface).
     pub fn check_component(&self, component: &Component) -> Result<Option<semver::Version>, String> {
-        let ty = component.component_type();
-        let imports: Vec<String> = ty.imports(&self.engine).map(|(name, _)| name.to_owned()).collect();
+        let (ty, engine) = (component.component_type(), self.engine()?);
+        let imports: Vec<String> = ty.imports(engine).map(|(name, _)| name.to_owned()).collect();
         let foreign: Vec<&str> = imports
             .iter()
             .map(String::as_str)
@@ -1062,14 +1156,20 @@ impl PluginEngine {
         if !foreign.is_empty() {
             return Err(format!("the component imports interfaces the IDE does not provide: {}", foreign.join(", ")));
         }
-        let exports = ty.exports(&self.engine).map(|(name, _)| name.to_owned()).collect::<Vec<_>>();
+        let exports = ty.exports(engine).map(|(name, _)| name.to_owned()).collect::<Vec<_>>();
         let built_for = component_api(imports.iter().chain(&exports).map(String::as_str))?;
         if let Some(v) = &built_for {
             check_api(v, &host_api())?;
         }
-        let pre = self.linker.instantiate_pre(component).map_err(|e| link_error(&format!("{e:#}")))?;
+        let pre = self.linker()?.instantiate_pre(component).map_err(|e| link_error(&format!("{e:#}")))?;
         bindings::PluginIndices::new(&pre).map_err(|e| link_error(&format!("{e:#}")))?;
         Ok(built_for)
+    }
+
+    /// Whether the component exports the optional `interface` of the plugin API (`api-provider`).
+    pub fn exports(&self, component: &Component, interface: &str) -> bool {
+        let name = format!("{PLUGIN_PACKAGE_PREFIX}{interface}@");
+        component.component_type().exports(component.engine()).any(|(export, _)| export.starts_with(&name))
     }
 }
 
@@ -1193,6 +1293,11 @@ impl CallerDeadline {
     }
 }
 
+/// A lookup counts against the call's budget up to this long. The rest is the host's own delay.
+const PROMPT_LOOKUP: Duration = Duration::from_millis(20);
+/// Most time one call gets back for stalled lookups.
+const MAX_HOST_STALL: Duration = Duration::from_secs(5);
+
 pub struct StoreData {
     pub(crate) caller_deadline: CallerDeadline,
     /// The running call is interrupted at the next epoch tick past this.
@@ -1208,6 +1313,9 @@ pub struct StoreData {
     stderr: PluginStderr,
     pub(crate) plugin_id: String,
     pub(crate) granted: Vec<Capability>,
+    /// The plugin is answering another one (`api-provider`): `granted` is cut down to what
+    /// the called API uses.
+    pub(crate) answering: bool,
     pub(crate) subject: ide_extension::ledger::Subject,
     pub(crate) host: Arc<dyn HostApi>,
     review_activation: Option<review::Activation>,
@@ -1230,6 +1338,8 @@ pub struct StoreData {
     pub(crate) last_report: Option<Instant>,
     /// One-shot unwind window after a blocking host I/O call times out.
     pub(crate) host_io_grace_used: bool,
+    /// How much longer the running call may take because of stalled lookups.
+    pub(crate) stall_allowance: Duration,
     /// Currently inside a `run-configurations` / `launch-configurations` / `execution-configurations` export call.
     pub(crate) in_run_configurations: bool,
     /// Fuel budget active for the running call (scales when a background task begins).
@@ -1246,6 +1356,18 @@ impl StoreData {
     /// New guest stderr output since the last call (panic messages, eprintln!).
     fn drain_stderr(&mut self) -> DrainedStderr {
         self.stderr.drain()
+    }
+
+    /// Runs a lookup the host answers from memory or a single local file. When the machine is too
+    /// busy to answer promptly, the call gets the time it waited back: the plugin did nothing
+    /// wrong, and its instance would be dropped for it.
+    pub(crate) fn lookup<R>(&mut self, f: impl FnOnce(&mut Self) -> R) -> R {
+        let started = Instant::now();
+        let out = f(self);
+        let stalled = started.elapsed().saturating_sub(PROMPT_LOOKUP).min(self.stall_allowance);
+        self.stall_allowance -= stalled;
+        self.deadline += stalled;
+        out
     }
 }
 
@@ -1309,7 +1431,10 @@ impl GuestError {
 impl std::fmt::Display for GuestError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Denied(c) => write!(f, "permission {c} was not granted"),
+            Self::Denied(c) => match crate::types::denied_reason(c) {
+                Some(reason) => f.write_str(&reason),
+                None => write!(f, "permission {c} was not granted"),
+            },
             Self::Stale => f.write_str("the document changed meanwhile"),
             Self::NotFound(m) => write!(f, "not found: {m}"),
             Self::Invalid(m) => write!(f, "invalid: {m}"),
@@ -1371,6 +1496,7 @@ struct Exports {
     review: Option<review::provider::Guest>,
     views: Option<wit_view::Guest>,
     project_view: Option<wit_pvp::Guest>,
+    project_view_inline: Option<wit_pvi::Guest>,
     semantic: Option<wit_sem::Guest>,
     details: Option<wit_detail::Guest>,
     diagnostics: Option<crate::wit_host::diagnostics_bindings::exports::openidea::plugin::diagnostics_provider::Guest>,
@@ -1387,6 +1513,8 @@ struct Exports {
     inline_suggestions: Option<wit_is::Guest>,
     completion_resolve: Option<wit_cr::Guest>,
     rename: Option<wit_rename::Guest>,
+    rename_policy: Option<wit_rename_policy::Guest>,
+    api_provider: Option<wit_api_provider::Guest>,
     run_configurations: Option<wit_configs::Guest>,
     launch_configurations: Option<wit_launch::Guest>,
     execution_configurations: Option<wit_exec::Guest>,
@@ -1488,6 +1616,9 @@ fn event_to_wit(e: WorkbenchEvent) -> wit_events::Event {
         WorkbenchEvent::ProblemsChanged => {
             wit_events::Event::Other(wit_types::Extension { kind: "problems-changed".into(), data: "{}".into() })
         }
+        WorkbenchEvent::WindowFocused => {
+            wit_events::Event::Other(wit_types::Extension { kind: "window-focused".into(), data: "{}".into() })
+        }
         WorkbenchEvent::ProblemsChangedPaths(value) => wit_events::Event::Other(wit_types::Extension {
             kind: "problems-changed-paths".into(),
             data: serde_json::to_string(&value).expect("problems paths serialize"),
@@ -1520,6 +1651,7 @@ fn event_to_wit(e: WorkbenchEvent) -> wit_events::Event {
 
 impl Runtime {
     pub fn instantiate(engine: &PluginEngine, component: &Component, setup: RuntimeSetup) -> Result<Self, String> {
+        engine.ensure_epoch()?;
         let stderr = PluginStderr::new();
         // No preopened dirs, env, args or network: host imports are the only way out.
         let wasi = WasiCtx::builder().stderr(stderr.clone()).build();
@@ -1537,6 +1669,7 @@ impl Runtime {
             stderr,
             plugin_id: setup.plugin_id,
             granted: setup.granted,
+            answering: false,
             subject: setup.subject,
             host: setup.host,
             review_activation: None,
@@ -1551,10 +1684,11 @@ impl Runtime {
             open_tasks: Vec::new(),
             last_report: None,
             host_io_grace_used: false,
+            stall_allowance: MAX_HOST_STALL,
             in_run_configurations: false,
             active_fuel: setup.limits.fuel,
         };
-        let mut store = Store::new(&engine.engine, data);
+        let mut store = Store::new(engine.engine()?, data);
         store.limiter(|d| &mut d.limiter);
         // Checked every epoch tick: the per-call deadline and cancellation.
         store.epoch_deadline_callback(|ctx| {
@@ -1572,7 +1706,7 @@ impl Runtime {
             let msg = describe_trap(&e, &setup.limits, setup.limits.fuel);
             if msg.contains("openidea:plugin/") { link_error(&msg) } else { msg }
         };
-        let pre = engine.linker.instantiate_pre(component).map_err(api_hint)?;
+        let pre = engine.linker()?.instantiate_pre(component).map_err(api_hint)?;
         let plugin_indices = bindings::PluginIndices::new(&pre).map_err(api_hint)?;
         let syntax_indices = wit_syntax::GuestIndices::new(&pre).ok();
         let index_indices = wit_index::GuestIndices::new(&pre).ok();
@@ -1593,11 +1727,14 @@ impl Runtime {
         let endpoint_indices = wit_endpoints::GuestIndices::new(&pre).ok();
         let search_indices = wit_search::GuestIndices::new(&pre).ok();
         let project_view_indices = wit_pvp::GuestIndices::new(&pre).ok();
+        let project_view_inline_indices = wit_pvi::GuestIndices::new(&pre).ok();
         let hover_actions_indices = wit_hia::GuestIndices::new(&pre).ok();
         let completion_list_indices = wit_cl::GuestIndices::new(&pre).ok();
         let inline_suggestions_indices = wit_is::GuestIndices::new(&pre).ok();
         let completion_resolve_indices = wit_cr::GuestIndices::new(&pre).ok();
         let rename_indices = wit_rename::GuestIndices::new(&pre).ok();
+        let api_provider_indices = wit_api_provider::GuestIndices::new(&pre).ok();
+        let rename_policy_indices = wit_rename_policy::GuestIndices::new(&pre).ok();
         let configs_indices = wit_configs::GuestIndices::new(&pre).ok();
         let launch_indices = wit_launch::GuestIndices::new(&pre).ok();
         let exec_indices = wit_exec::GuestIndices::new(&pre).ok();
@@ -1679,6 +1816,8 @@ impl Runtime {
         };
         let search = search_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         let project_view = project_view_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
+        let project_view_inline =
+            project_view_inline_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         let hover_actions =
             hover_actions_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         let completion_list =
@@ -1688,6 +1827,9 @@ impl Runtime {
         let completion_resolve =
             completion_resolve_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         let rename = rename_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
+        let api_provider = api_provider_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
+        let rename_policy =
+            rename_policy_indices.map(|i| i.load(&mut store, &instance)).transpose().map_err(api_hint)?;
         let endpoints = match endpoint_indices {
             Some(indices) => Some(indices.load(&mut store, &instance).map_err(api_hint)?),
             None => None,
@@ -1708,6 +1850,7 @@ impl Runtime {
                 providers,
                 views,
                 project_view,
+                project_view_inline,
                 indexer,
                 semantic,
                 details,
@@ -1725,6 +1868,8 @@ impl Runtime {
                 inline_suggestions,
                 completion_resolve,
                 rename,
+                rename_policy,
+                api_provider,
                 run_configurations,
                 launch_configurations,
                 execution_configurations,
@@ -2453,6 +2598,36 @@ impl Runtime {
             .collect())
     }
 
+    /// The separately exported policy may refuse a rename or validate its proposed name.
+    pub fn check_rename_policy(
+        &mut self,
+        doc: &ProviderDocument,
+        at: ide_core::Pos,
+        new_name: Option<&str>,
+        invocation: Invocation,
+        timeout: Duration,
+    ) -> Result<crate::RenamePolicyDecision, CallError> {
+        if self.exports.rename_policy.is_none() {
+            return Err(CallError::missing_export("rename-policy-provider"));
+        }
+        let d = wit_rename_policy::Document {
+            path: to_ipc(&doc.path),
+            language: doc.language.clone(),
+            version: doc.version,
+            text: doc.text.clone(),
+        };
+        let decision = self.call(invocation, timeout, |e, store| {
+            e.rename_policy.as_ref().expect("checked").call_check(store, &d, pos_to_wit(at), new_name)
+        })?;
+        Ok(match decision {
+            wit_rename_policy::Decision::NotApplicable => crate::RenamePolicyDecision::NotApplicable,
+            wit_rename_policy::Decision::Allowed => crate::RenamePolicyDecision::Allowed,
+            wit_rename_policy::Decision::Rejected(reason) => {
+                crate::RenamePolicyDecision::Rejected(clip(reason, MAX_TITLE))
+            }
+        })
+    }
+
     /// Checks whether `at` can be renamed by this plugin (`rename-provider`, API 1.21).
     pub fn provide_prepare_rename(
         &mut self,
@@ -2697,7 +2872,8 @@ impl Runtime {
         let children: Vec<_> = children.iter().map(project_view_node_to_wit).collect();
         let result = self.call(invocation, timeout, |exports, store| {
             let ctx = store.data_mut().new_invocation()?;
-            let result = exports.project_view.as_ref().expect("checked").call_modify_children(
+            let provider = exports.project_view.as_ref().expect("checked");
+            let nodes = provider.call_modify_children(
                 &mut *store,
                 view,
                 &parent,
@@ -2705,11 +2881,28 @@ impl Runtime {
                 settings,
                 Resource::new_borrow(ctx.rep()),
             );
+            let inline = match &exports.project_view_inline {
+                Some(provider) if nodes.is_ok() => provider.call_inline_folders(
+                    &mut *store,
+                    view,
+                    &parent,
+                    &children,
+                    settings,
+                    Resource::new_borrow(ctx.rep()),
+                ),
+                _ => Ok(Vec::new()),
+            };
             store.data_mut().drop_invocation(ctx);
-            result
+            Ok((nodes?, inline?))
         })?;
-        let Some(nodes) = result.filter(|nodes| nodes.len() <= MAX_PROVIDER_ITEMS) else { return Ok(None) };
-        Ok(Some(nodes.into_iter().map(project_view_node_from_wit).collect()))
+        let (nodes, inline) = result;
+        let nodes = nodes.filter(|nodes| nodes.len() <= MAX_PROVIDER_ITEMS);
+        let inline = Some(inline).filter(|paths| !paths.is_empty() && paths.len() <= MAX_PROVIDER_ITEMS);
+        if nodes.is_none() && inline.is_none() {
+            return Ok(None);
+        }
+        let inline = inline.into_iter().flatten().map(|path| crate::ProjectViewProjectionNode::InlineFolder { path });
+        Ok(Some(nodes.into_iter().flatten().map(project_view_node_from_wit).chain(inline).collect()))
     }
 
     pub fn activate(&mut self) -> Result<(), CallError> {
@@ -3074,6 +3267,7 @@ fn arm(store: &mut Store<StoreData>, limits: &Limits, timeout: Duration) -> wasm
     data.timeout = timeout;
     data.last_report = None;
     data.host_io_grace_used = false;
+    data.stall_allowance = MAX_HOST_STALL;
     data.active_fuel = limits.fuel;
     data.cancel.reset();
     // The callback above runs every tick and decides.
@@ -3904,7 +4098,61 @@ impl Runtime {
     }
 }
 
+/// A call to one of the plugin's `[[exports]]`.
+#[derive(Clone, Debug)]
+pub struct ApiCall {
+    /// The calling plugin's id.
+    pub caller: String,
+    pub root: PathBuf,
+    pub api: String,
+    pub method: String,
+    /// JSON.
+    pub params: Option<String>,
+    /// All the plugin may use while it answers.
+    pub granted: Vec<Capability>,
+}
+
+/// Most bytes an API's answer may have.
+const MAX_API_ANSWER: usize = 4 << 20;
+
 impl Runtime {
+    /// The optional `api-provider` export (API 1.27). The inner error is the API's own answer.
+    pub fn api_call(
+        &mut self,
+        call: &ApiCall,
+        invocation: Invocation,
+    ) -> Result<Result<String, GuestError>, CallError> {
+        if self.exports.api_provider.is_none() {
+            return Err(CallError::missing_export("api-provider"));
+        }
+        let data = self.store.data_mut();
+        let granted = std::mem::replace(&mut data.granted, call.granted.clone());
+        data.answering = true;
+        let result = self.call(invocation, self.limits.timeout, |e, store| {
+            let project = store.data_mut().new_project(call.root.clone())?;
+            let result = e.api_provider.as_ref().expect("checked").call_call(
+                &mut *store,
+                wasmtime::component::Resource::new_borrow(project.rep()),
+                &call.caller,
+                &call.api,
+                &call.method,
+                call.params.as_deref(),
+            );
+            store.data_mut().drop_project(project);
+            result
+        });
+        let data = self.store.data_mut();
+        data.granted = granted;
+        data.answering = false;
+        let invalid = |what: &str| Ok(Err(GuestError::Failed(format!("{}: the answer {what}", call.api))));
+        match result? {
+            Ok(answer) if answer.len() > MAX_API_ANSWER => invalid("exceeds 4 MiB"),
+            Ok(answer) if serde_json::from_str::<serde::de::IgnoredAny>(&answer).is_err() => invalid("is not JSON"),
+            Ok(answer) => Ok(Ok(answer)),
+            Err(e) => Ok(Err(e.into())),
+        }
+    }
+
     /// Optional MCP export, with the same wall-clock and fuel budgets as commands.
     pub fn mcp_call(&mut self, tool: &str, arguments: &str, invocation: Invocation) -> Result<String, CallError> {
         if self.exports.mcp.is_none() {
@@ -3938,7 +4186,7 @@ mod tests {
 
     #[test]
     fn the_revision_comparison_import_links() {
-        let engine = PluginEngine::new().unwrap();
+        let engine = PluginEngine::new();
         let fixture = r#"(component
             (import "openidea:plugin/types@1.26.0" (instance $types
                 (type $error (variant (case "denied" string) (case "stale")
@@ -3955,7 +4203,7 @@ mod tests {
                 (export "open-revision-comparison" (func (param "comparison" $view-comparison)
                     (result (result (error $view-error))))))))"#;
         let component = engine.compile_bytes(&wat::parse_str(fixture).unwrap()).unwrap();
-        engine.linker.instantiate_pre(&component).unwrap();
+        engine.linker().unwrap().instantiate_pre(&component).unwrap();
     }
 
     #[test]
@@ -3974,7 +4222,7 @@ mod tests {
     /// writing it again (a failed load deletes and rewrites the file).
     #[test]
     fn a_precompiled_component_is_loaded_from_the_cache() {
-        let engine = PluginEngine::new().unwrap();
+        let engine = PluginEngine::new();
         let wasm = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hello/dist/plugin.wasm");
         let cache = tempfile::tempdir().unwrap();
         engine.compile_cached(&wasm, cache.path()).unwrap();
@@ -3988,6 +4236,52 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(20));
         engine.compile_cached(&wasm, cache.path()).unwrap();
         assert_eq!(cached(), before, "loaded, not compiled and stored again");
+    }
+
+    #[test]
+    fn the_engine_is_made_for_the_first_component_and_the_linker_to_check_it() {
+        let engine = PluginEngine::new();
+        // A missing file fails before anything is made.
+        assert!(engine.compile(Path::new("/nowhere/plugin.wasm")).unwrap_err().contains("plugin.wasm"));
+        assert!(!engine.is_created());
+
+        let component = engine.compile_bytes(&wat::parse_str("(component)").unwrap()).unwrap();
+        assert!(engine.is_created());
+        assert!(engine.linker.value.get().is_none(), "compiling needs no host functions");
+        assert!(engine.check_component(&component).is_err(), "it exports no plugin");
+        assert!(engine.linker.value.get().is_some());
+        assert!(!*engine.epoch_started.lock(), "nothing ran");
+    }
+
+    #[test]
+    fn a_lazy_value_is_made_once_and_a_failure_is_tried_again() {
+        let lazy = Lazy::default();
+        assert_eq!(lazy.get(|| Err::<u32, _>("no memory".into())), Err("no memory".into()));
+        let made = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    let value = lazy.get(|| {
+                        made.fetch_add(1, Ordering::SeqCst);
+                        Ok(7)
+                    });
+                    assert_eq!(value, Ok(&7));
+                });
+            }
+        });
+        assert_eq!(made.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn epoch_is_lazy_and_can_be_requested_concurrently() {
+        let engine = PluginEngine::new();
+        assert!(!*engine.epoch_started.lock());
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| engine.ensure_epoch().unwrap());
+            }
+        });
+        assert!(*engine.epoch_started.lock());
     }
 
     #[test]

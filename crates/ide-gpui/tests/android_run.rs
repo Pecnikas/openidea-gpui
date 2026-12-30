@@ -43,7 +43,8 @@ fn lock() -> MutexGuard<'static, ()> {
 }
 
 /// A Gradle wrapper that logs its arguments and leaves the debug APK where the Android Gradle plugin does.
-const GRADLEW: &[u8] = b"echo \"$*\" >> gradle-calls
+const GRADLEW: &[u8] = b"#!/bin/sh
+echo \"$*\" >> gradle-calls
 mkdir -p app/build/outputs/apk/debug
 echo apk > app/build/outputs/apk/debug/app-debug.apk
 echo 'BUILD SUCCESSFUL in 1s'
@@ -85,7 +86,7 @@ fn detected(rig: &mut Rig) -> RunConfig {
 /// Opens Logcat, which watches the first online device of the fake (`0a1b2c3d`).
 fn watch_phone(rig: &mut Rig) {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_tool(ToolId::Logcat, window, cx)));
-    let logcat = rig.ws.read_with(&rig.cx, |w, _| w.logcat());
+    let logcat = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.logcat(window, cx)));
     rig.until("the phone", move |cx| logcat.read_with(cx, |l, _| l.serial() == Some("0a1b2c3d")));
     // The panel's own `adb logcat` starts in the background: let it, before a test reads the calls of a run.
     rig.until("its log", |_| calls().iter().any(|c| c.contains(" logcat ")));
@@ -397,7 +398,7 @@ fn android_attach_lists_jdwp_only_and_detaches_without_stopping_the_existing_app
     let mut rig = project(cx);
     let mut config = detected(&mut rig);
     let serial = "emulator-5554";
-    let logcat = rig.ws.read_with(&rig.cx, |w, _| w.logcat());
+    let logcat = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.logcat(window, cx)));
     rig.cx.update(|_, cx| logcat.update(cx, |l, cx| l.select(Some(serial.into()), cx)));
     std::fs::write(fake().join("app-running"), "").unwrap();
     let processes = attach::debuggable(serial).unwrap();
@@ -438,7 +439,7 @@ fn android_attach_does_not_point_adb_at_the_simulator_logcat_watches(cx: &mut Te
     let _guard = lock();
     let mut rig = project(cx);
     detected(&mut rig);
-    let logcat = rig.ws.read_with(&rig.cx, |w, _| w.logcat());
+    let logcat = rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.logcat(window, cx)));
     rig.cx.update(|_, cx| logcat.update(cx, |l, cx| l.select(Some("ios:SIM-UDID".into()), cx)));
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| attach::choose(w, window, cx)));
     let ws = rig.ws.clone();
@@ -584,4 +585,24 @@ fn a_wrong_pairing_code_keeps_the_dialog_open_and_the_right_one_closes_it(cx: &m
     set(&mut rig, "123456");
     let ws = rig.ws.clone();
     rig.until("the closed dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<PairDialog>().is_none()));
+}
+
+#[gpui_kit::test]
+fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let mut rig = project(cx);
+    ide_core::script::make_executable(&rig.project().join("gradlew"));
+    detected(&mut rig);
+    let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
+    rig.until("the Gradle build", move |cx| gradle.read_with(cx, |p, _| !p.models().is_empty()));
+    rig.cx.dispatch_action(ide_gpui::android::build::BuildApk);
+    let ws = rig.ws.clone();
+    rig.until("the notification", move |cx| {
+        ws.read_with(cx, |w, cx| {
+            let notice = w.overlay().read(cx).notice();
+            notice.is_some_and(|(_, n)| n.contains("APK built") && n.contains("app-debug.apk"))
+        })
+    });
+    let calls = std::fs::read_to_string(rig.project().join("gradle-calls")).unwrap();
+    assert!(calls.lines().any(|l| l.split(' ').next_back() == Some(":app:assembleDebug")), "{calls}");
 }

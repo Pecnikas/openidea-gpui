@@ -23,7 +23,8 @@ use ide_core::{DocId, IdeEvent, TaskId};
 use ide_host::ops::yaml::SchemaChoice;
 use ide_lsp::{NO_SCHEMA_URL, YamlSchema};
 use ide_text::LineEnding;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 const DONE_LINGER: Duration = Duration::from_millis(600);
@@ -34,6 +35,8 @@ const SCHEMA_RETRY: Duration = Duration::from_secs(2);
 const SCHEMA_TRIES: u32 = 30;
 /// Rows of the schema popup; the filter finds the rest.
 const SCHEMA_ROWS: usize = 60;
+/// Texts whose width is kept: many more than the bar shows at once, though each caret position is another one.
+const MAX_WIDTHS: usize = 128;
 const ENCODINGS: [(&str, &str); 12] = [
     ("utf-8", "UTF-8"),
     ("utf-16le", "UTF-16LE"),
@@ -228,6 +231,37 @@ fn schema_rows(info: &SchemaInfo, query: &str) -> (Vec<SchemaRow>, usize) {
     (rows, more)
 }
 
+/// Widths of the texts the bar showed, so a frame that changes none of them (scrolling) shapes none again.
+#[derive(Default)]
+struct Widths {
+    /// What they were measured in; the bar sets it with every frame.
+    font: Font,
+    size: Pixels,
+    known: HashMap<String, f32>,
+}
+
+impl Widths {
+    /// Forgets the widths measured in another font or size.
+    fn follow(&mut self, font: Font, size: Pixels) {
+        if self.font != font || self.size != size {
+            (self.font, self.size) = (font, size);
+            self.known.clear();
+        }
+    }
+
+    fn of(&mut self, text: &str, measure: impl FnOnce(Font, Pixels) -> f32) -> f32 {
+        if let Some(width) = self.known.get(text) {
+            return *width;
+        }
+        if self.known.len() >= MAX_WIDTHS {
+            self.known.clear();
+        }
+        let width = measure(self.font.clone(), self.size);
+        self.known.insert(text.to_owned(), width);
+        width
+    }
+}
+
 #[derive(Clone)]
 struct Task {
     id: TaskId,
@@ -236,6 +270,7 @@ struct Task {
     fraction: Option<f32>,
     done: bool,
     cancellable: bool,
+    cancelling: bool,
     shown: bool,
     /// The id a plugin's task has with the plugin host.
     plugin: Option<String>,
@@ -256,7 +291,8 @@ pub struct StatusBar {
     more: bool,
     /// The MCP server: listening port while it runs, or the reason it is not running though on.
     mcp: Option<Result<u16, String>>,
-    _mcp_poll: gpui_kit::Task<()>,
+    /// Asks for `mcp` every few seconds; `None` while the settings keep the server off.
+    mcp_poll: Option<gpui_kit::Task<()>>,
     venv: Option<Entity<crate::venv::VenvDialog>>,
     /// The memory indicator: shown, its last reading and the task that keeps reading.
     memory_shown: bool,
@@ -275,6 +311,7 @@ pub struct StatusBar {
     pub background: Vec<ide_host::mcp::McpBackgroundProject>,
     background_menu: Option<Point<Pixels>>,
     pub(crate) plugins: crate::plugins::status::Items,
+    widths: RefCell<Widths>,
     _subscription: Subscription,
     /// The connection of a remote window.
     remote: Option<Entity<crate::remote::RemoteSession>>,
@@ -303,6 +340,7 @@ impl StatusBar {
                 if shown != this.memory_shown {
                     this.show_memory(shown, cx);
                 }
+                this.follow_mcp(cx);
             }
             // Diagnostics follow a schema the server just loaded or a changed choice.
             if let BackendEvent::Ide(IdeEvent::Diagnostics { path, .. }) = event
@@ -324,6 +362,7 @@ impl StatusBar {
                         fraction: *fraction,
                         done: *done,
                         cancellable: *cancellable,
+                        cancelling: false,
                         shown: false,
                         plugin: None,
                     },
@@ -363,35 +402,14 @@ impl StatusBar {
             _ => {}
         })
         .detach();
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                let Ok(task) = this.update(cx, |this, cx| crate::mcp::status(&this.backend, cx)) else { break };
-                let shown = match task.await {
-                    Ok(s) if s.running => s.port.map(Ok),
-                    Ok(s) => s.error.map(Err),
-                    Err(_) => None,
-                };
-                if this
-                    .update(cx, |this, cx| {
-                        if this.mcp != shown {
-                            this.mcp = shown;
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
-            }
-        });
         cx.defer_in(window, |this: &mut Self, _, cx| this.load_background(cx));
         let mut bar = Self {
             mcp: None,
-            _mcp_poll: poll,
+            mcp_poll: None,
             background: Vec::new(),
             background_menu: None,
             plugins: Default::default(),
+            widths: Default::default(),
             search,
             workspace,
             editors,
@@ -418,7 +436,53 @@ impl StatusBar {
             remote: None,
         };
         bar.show_memory(memory_shown(cx), cx);
+        bar.follow_mcp(cx);
         bar
+    }
+
+    /// Reads the MCP server's state while the settings turn it on. The host applies a setting before it reports the
+    /// change, so a server that is off has already stopped and has nothing to tell.
+    fn follow_mcp(&mut self, cx: &mut Context<Self>) {
+        if !crate::mcp::watched(&self.backend) {
+            self.mcp_poll = None;
+            if self.mcp.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        // Started anew when it already runs: another port or a failed start shows at once.
+        self.mcp_poll = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let Ok(task) = this.update(cx, |this, cx| crate::mcp::status(&this.backend, cx)) else { break };
+                let shown = match task.await {
+                    Ok(s) if s.running => s.port.map(Ok),
+                    Ok(s) => s.error.map(Err),
+                    Err(_) => None,
+                };
+                if this
+                    .update(cx, |this, cx| {
+                        if this.mcp != shown {
+                            this.mcp = shown;
+                            cx.notify();
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            }
+        }));
+    }
+
+    /// What the MCP widget shows: the port listened on, or why the server is not running though on.
+    pub fn mcp(&self) -> Option<&Result<u16, String>> {
+        self.mcp.as_ref()
+    }
+
+    /// Whether the MCP server's state is being read.
+    pub fn follows_mcp(&self) -> bool {
+        self.mcp_poll.is_some()
     }
 
     /// Shows or hides the memory indicator; while shown it reads the memory every few seconds.
@@ -515,7 +579,7 @@ impl StatusBar {
         let id = task.id;
         let done = task.done;
         match self.tasks.iter_mut().find(|t| t.id == id) {
-            Some(t) => *t = Task { shown: t.shown, ..task },
+            Some(t) => *t = Task { shown: t.shown, cancelling: t.cancelling, ..task },
             None if !done => {
                 self.tasks.push(task);
                 cx.spawn(async move |this, cx| {
@@ -556,13 +620,16 @@ impl StatusBar {
         self.plugins.list()
     }
 
-    pub fn cancel_first_task(&self) {
-        if let Some(task) = self.tasks.first() {
-            self.cancel_task(task.id);
+    pub fn cancel_first_task(&mut self) {
+        if let Some(id) = self.tasks.first().map(|t| t.id) {
+            self.cancel_task(id);
         }
     }
 
-    fn cancel_task(&self, id: TaskId) {
+    fn cancel_task(&mut self, id: TaskId) {
+        if let Some(task) = self.tasks.iter_mut().find(|t| t.id == id) {
+            task.cancelling = true;
+        }
         match self.tasks.iter().find(|t| t.id == id).and_then(|t| t.plugin.as_ref()) {
             Some(task) => {
                 if let Some(host) = self.backend.plugins() {
@@ -590,6 +657,7 @@ impl StatusBar {
                 fraction: None,
                 done: false,
                 cancellable: *cancellable,
+                cancelling: false,
                 shown: false,
                 plugin: Some(task_id.clone()),
             },
@@ -743,7 +811,7 @@ impl StatusBar {
         let (backend, python) = (self.backend.clone(), self.python.clone());
         let dialog = cx.new(|cx| VenvDialog::new(backend, root, python, window, cx));
         cx.subscribe_in(&dialog, window, |this, _, event: &VenvEvent, window, cx| match event {
-            VenvEvent::Created(_) => {
+            VenvEvent::Started => {
                 this.venv = None;
                 window.close_dialog(cx);
             }
@@ -751,13 +819,11 @@ impl StatusBar {
         .detach();
         self.venv = Some(dialog.clone());
         let bar = cx.entity().downgrade();
-        window.open_dialog(cx, move |d, _, cx| {
-            let (create, cancel, close) = (dialog.clone(), dialog.clone(), bar.clone());
-            let busy = dialog.read(cx).busy();
+        window.open_dialog(cx, move |d, _, _| {
+            let (create, close) = (dialog.clone(), bar.clone());
             d.title("Create Virtual Environment")
                 .child(dialog.clone())
                 .on_close(move |_, _, cx| {
-                    cancel.update(cx, |d, cx| d.cancel(cx));
                     close.update(cx, |b, _| b.venv = None).ok();
                 })
                 .footer(
@@ -770,7 +836,7 @@ impl StatusBar {
                         .child(
                             Button::new("venv-create")
                                 .primary()
-                                .label(if busy { "Creating\u{2026}" } else { "Create" })
+                                .label("Create")
                                 .on_click(move |_, _, cx| create.update(cx, |d, cx| d.create(cx))),
                         ),
                 )
@@ -786,7 +852,11 @@ impl StatusBar {
             .and_then(|p| p.settings.file(ide_workspace::SettingsScope::Project).map(|f| f.to_path_buf()));
         match file.filter(|f| self.backend.is_file(f)) {
             Some(file) => {
-                self.workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+                // The menu action and the tool windows call this from inside an update of the workspace.
+                let workspace = self.workspace.clone();
+                window.defer(cx, move |window, cx| {
+                    workspace.update(cx, |w, cx| w.open_file(file, None, window, cx)).ok();
+                });
             }
             None => self.overlay.update(cx, |o, cx| {
                 o.notify(Level::Info, "The project has no settings file yet: choose an interpreter to create it.", cx)
@@ -819,8 +889,11 @@ impl StatusBar {
                 let running: Vec<_> = self.tasks.iter().filter(|t| t.shown && !t.done).collect();
                 let current = running.last().copied().or(self.tasks.iter().rfind(|t| t.shown))?;
                 let more = running.len().saturating_sub(1);
-                let title =
-                    if self.index_pause(current, None) == Some(true) { "Indexing paused" } else { &current.title };
+                let title = match self.index_pause(current, None) {
+                    Some(true) => "Indexing paused",
+                    _ if current.cancelling => "Cancelling\u{2026}",
+                    _ => &current.title,
+                };
                 Some(if more > 0 { format!("{title} +{more}") } else { title.to_string() })
             }
             Item::Caret => v.map(|v| {
@@ -875,7 +948,12 @@ impl StatusBar {
         if info.behind > 0 {
             label.push_str(&format!(" \u{2193}{}", info.behind));
         }
-        text_width(window, &label) + 16. + 6. + f32::from(crate::theme::metrics::ICON)
+        self.text_width(&label, window) + 16. + 6. + f32::from(crate::theme::metrics::ICON)
+    }
+
+    /// The width the text takes in the font of the last frame.
+    fn text_width(&self, text: &str, window: &Window) -> f32 {
+        self.widths.borrow_mut().of(text, |font, size| text_width(window, text, font, size))
     }
 
     fn width(&self, item: Item, label: &str, window: &Window, cx: &App) -> f32 {
@@ -883,12 +961,12 @@ impl StatusBar {
             Item::ReadOnly | Item::Servers => 30.,
             Item::Branch => self.branch_width(window, cx),
             Item::Interpreter if self.python.read(cx).status().is_some_and(|s| s.warns()) => {
-                text_width(window, label) + 16. + 6. + 14.
+                self.text_width(label, window) + 16. + 6. + 14.
             }
             Item::Ruby if self.ruby.read(cx).status().is_some_and(|s| s.warns()) => {
-                text_width(window, label) + 16. + 6. + 14.
+                self.text_width(label, window) + 16. + 6. + 14.
             }
-            _ => text_width(window, label) + 16.,
+            _ => self.text_width(label, window) + 16.,
         }
     }
 
@@ -1457,10 +1535,11 @@ impl StatusBar {
                             .flex()
                             .flex_col()
                             .gap(px(2.))
-                            .child(div().child(t.title.clone()))
+                            .child(div().child(crate::locale::text(&t.title)))
                             .children(
-                                t.message
-                                    .clone()
+                                t.cancelling
+                                    .then(|| crate::locale::text("Cancelling\u{2026}"))
+                                    .or_else(|| t.message.clone().map(Into::into))
                                     .map(|m| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(m)),
                             )
                             .child(
@@ -1487,15 +1566,24 @@ impl StatusBar {
                                                 }
                                             }))
                                     }))
-                                    .when(t.cancellable && !t.done, |d| {
+                                    .when(t.cancellable && !t.cancelling && !t.done, |d| {
                                         d.child(
                                             div()
                                                 .id(SharedString::from(format!("task-cancel-{id:?}")))
                                                 .debug_selector(move || format!("task-cancel-{id:?}"))
+                                                .size(metrics::ICON_STRIPE)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .rounded(metrics::TAB_RADIUS)
+                                                .hover(|d| d.bg(p.hover))
                                                 .cursor_pointer()
                                                 .child(icons::icon("stop", px(14.), cx))
                                                 .tooltip(theme::tooltip("Cancel"))
-                                                .on_click(cx.listener(move |this, _, _, _| this.cancel_task(id))),
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.cancel_task(id);
+                                                    cx.notify();
+                                                })),
                                         )
                                     }),
                             )
@@ -1598,18 +1686,16 @@ impl StatusBar {
     }
 }
 
-/// The width the text takes in the status bar font.
-pub fn text_width(window: &Window, text: &str) -> f32 {
-    let style = window.text_style();
+fn text_width(window: &Window, text: &str, font: Font, size: Pixels) -> f32 {
     let run = TextRun {
         len: text.len(),
-        font: style.font(),
-        color: style.color,
+        font,
+        color: Hsla::default(),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    f32::from(window.text_system().shape_line(text.to_owned().into(), metrics::fs_ui(), &[run], None).width)
+    f32::from(window.text_system().shape_line(text.to_owned().into(), size, &[run], None).width)
 }
 
 fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
@@ -1618,7 +1704,7 @@ fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
         .h(px(4.))
         .flex_none()
         .rounded(px(2.))
-        .bg(p.border)
+        .bg(p.border_strong)
         .child(div().h_full().w(width * fraction.clamp(0., 1.)).rounded(px(2.)).bg(p.accent))
 }
 
@@ -1644,7 +1730,8 @@ impl Render for StatusBar {
             Some(v) => crate::deco_ui::crumbs(v.read(cx), root.as_deref(), cx),
             None => self.table_view(cx).map(|t| t.read(cx).crumbs()).unwrap_or_default(),
         };
-        let crumb_width: f32 = crumbs.iter().map(|c| text_width(window, &c.label) + 36.).sum();
+        self.widths.borrow_mut().follow(window.text_style().font(), metrics::fs_ui());
+        let crumb_width: f32 = crumbs.iter().map(|c| self.text_width(&c.label, window) + 36.).sum();
         let last = crumbs.len().saturating_sub(1);
         let crumb_row = div().flex().flex_row().items_center().flex_none().gap(px(2.)).children(
             crumbs.into_iter().enumerate().map(|(i, c)| {
@@ -2049,6 +2136,30 @@ mod tests {
         assert_eq!(schema_label(&[]), "No JSON schema");
         assert_eq!(schema_label(&[schema("GitHub Workflow")]), "Schema: GitHub Workflow");
         assert_eq!(schema_label(&[schema("Kubernetes"), schema("Other")]), "Schema: Kubernetes +1");
+    }
+
+    #[test]
+    fn a_width_is_measured_once_until_the_font_or_its_size_changes() {
+        let mut widths = Widths::default();
+        let mut measured = 0.;
+        let mut ask = |widths: &mut Widths, text: &str| {
+            widths.of(text, |_, _| {
+                measured += 1.;
+                measured
+            })
+        };
+        widths.follow(font("A"), px(13.));
+        assert_eq!((ask(&mut widths, "UTF-8"), ask(&mut widths, "LF"), ask(&mut widths, "UTF-8")), (1., 2., 1.));
+        widths.follow(font("A"), px(13.));
+        assert_eq!(ask(&mut widths, "UTF-8"), 1., "the next frame in the same font");
+        widths.follow(font("A"), px(15.));
+        assert_eq!(ask(&mut widths, "UTF-8"), 3., "another size");
+        widths.follow(font("B"), px(15.));
+        assert_eq!(ask(&mut widths, "UTF-8"), 4., "another font");
+        for line in 0..MAX_WIDTHS * 3 {
+            ask(&mut widths, &format!("{line}:1"));
+            assert!(widths.known.len() <= MAX_WIDTHS);
+        }
     }
 
     #[test]

@@ -61,6 +61,11 @@ Turn off **View Options › Show Unversioned Files Separately** to list untracke
   <Step title="Write the message">
     Type in the message box. The **Commit Message History** button (or `⌃M` / `Ctrl+M`) offers your last 20 messages.
     During a merge, cherry-pick or revert the message is pre-filled from Git; otherwise from `commit.template`.
+
+    **Generate Commit Message with Agent** writes the message from the included changes. By default it runs the agent of
+    your latest task. In **Settings › Version Control › Commit**, choose another agent, or a model provider from
+    **Settings › Agents › Providers**: the changes are then sent straight to the model you pick, without starting an agent.
+
   </Step>
   <Step title="Commit">
     Click **Commit**, or press `⌘Enter` / `Ctrl+Enter` in the message box. **Commit and Push…** (`⌥⌘Enter` /
@@ -250,6 +255,7 @@ Turn on **Combine stashes and shelves in one tab** in the Git settings to show b
 ## Blame and history
 
 - **Annotate with Git Blame** shows author and date per line in the gutter (also from the gutter's context menu). Click an entry to open the commit in the log. **Show inline blame for the current line** in the Git settings shows the author at the end of the caret line; a click on it opens the commit unless **Open the commit when the inline blame is clicked** is off.
+- In a shallow clone, annotations can show the wrong commit and author. A notice above them offers **Fetch Full History**.
 - **Options › Colors** in the gutter's context menu tints the gutter by **Author**, by **Order** of changes (the default) or not at all (**Hide**) in every annotated editor.
 - **Options › Names** in the gutter's context menu shows authors as **Initials**, **Last Name** (the default), **First Name** or **Full Name** in every annotated editor.
 - **Annotate Revision** in an annotated line's menu opens the file as it was at that commit, annotated, next to the working copy. A file renamed since then is read under its name at that commit.
@@ -307,7 +313,7 @@ OpenIDEA runs your installed `svn` (1.8 or later), so its configuration and save
 
 **Conflicts** use the same conflicts dialog and three-way merge editor. Applying a merge result marks the file resolved (`svn resolve --accept working`); **Accept Yours** and **Accept Theirs** take one side whole. Property conflicts show both values, and tree conflicts show what happened (for example "local file edit, incoming file delete upon update") with **Mark Resolved**, **Accept Deletion** and **Show Incoming Change**.
 
-The **Subversion** submenu (in the **Git** main menu and the file context menus) has what only Subversion has: **Update** of the selected files, **Add to svn:ignore…**, **Lock…** and **Unlock…**, **Properties**, **Create Branch or Tag…**, **Merge From…**, **Relocate…** and **Cleanup**. **Reverse Merge** on revisions of the log takes their changes back out of the working copy. A file with `svn:needs-lock` is locked when you start editing it.
+The **Subversion** submenu (in the **Git** main menu and the file context menus) has what only Subversion has: **Update** of the selected files, **Add to svn:ignore…**, **Lock…** and **Unlock…**, **Properties**, **Create Branch or Tag…**, **Switch…** to another branch, **Merge From…**, **Relocate…** and **Cleanup**. **Reverse Merge** on revisions of the log takes their changes back out of the working copy. A file with `svn:needs-lock` is locked when you start editing it.
 
 To get a project, choose **Subversion** under **Version control** in **File › Project from Version Control…** and enter the URL to check out.
 

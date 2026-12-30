@@ -75,6 +75,12 @@ Every session gets `TERM=xterm-256color`, `COLORTERM=truecolor`, `TERM_PROGRAM=O
 
 With **Shell integration** on, zsh, bash and fish report the current directory and command start/end to the IDE. That keeps links and new splits in the right folder and lets the tab title follow the running program.
 
+### Completion at the prompt
+
+In bash, zsh and fish with **Shell integration**, `Ctrl+Space` suggests what continues the word at the prompt: programs on the shell's `PATH`, files and folders, and past commands that start with what is typed. In fish, its own completions add subcommands, options and values with their descriptions, in trusted projects only. `↑` and `↓` choose, `Enter` or `Tab` types the name, quoted for the shell, and `Esc` closes the popup. Nothing you typed is run.
+
+**Show completion popup automatically** also opens it while you type. Past commands show on `Ctrl+Space` only, as they may hold secrets. While a program runs, `Ctrl+Space` goes to it.
+
 ## Settings
 
 **Settings › Tools › Terminal**:
@@ -94,7 +100,8 @@ With **Shell integration** on, zsh, bash and fish report the current directory a
 | **Paste on right click**                        | off          | On: right-click pastes; Ctrl or Shift + right-click opens the context menu.                                                                 |
 | **Move focus to the Editor with Escape**        | off          | Otherwise `Esc` goes to the shell.                                                                                                          |
 | **Override IDE shortcuts**                      | on           | See above.                                                                                                                                  |
-| **Shell integration**                           | on           |                                                                                                                                             |
+| **Shell integration**                           | off          |                                                                                                                                             |
+| **Show completion popup automatically**         | Never        | Never, Only for parameters or Always. See above.                                                                                            |
 | **Highlight hyperlinks**                        | on           |                                                                                                                                             |
 | **Use Option as Meta key**                      | off          | macOS only.                                                                                                                                 |
 | **Cursor shape**                                | Block        | Block, Underline or Vertical.                                                                                                               |

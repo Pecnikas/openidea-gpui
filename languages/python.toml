@@ -9,6 +9,11 @@ indent = { tab-size = 4, insert-spaces = true }
 ui-mode = "Python"
 tree-sitter = "python"
 
+[editing]
+indent-after = [":"]
+pairs = ['"""', "'''"]
+string-prefixes = ["r", "b", "u", "f", "t", "br", "rb", "fr", "rf", "tr", "rt", "R", "B", "U", "F", "T"]
+
 [[language-servers]]
 name = "basedpyright"
 command = "basedpyright-langserver"

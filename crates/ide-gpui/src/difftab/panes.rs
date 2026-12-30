@@ -45,7 +45,7 @@ fn row_of(state: &EditorState, line: usize) -> usize {
 }
 
 /// The buffer line on the first row on screen at scroll offset `y`, and how far into that row the offset is.
-fn line_at(state: &EditorState, y: f64) -> (usize, f64) {
+pub(crate) fn line_at(state: &EditorState, y: f64) -> (usize, f64) {
     let row = (-y / lh()).max(0.);
     let map = state.display_map();
     let last = map.display_row_count().saturating_sub(1);
@@ -53,7 +53,7 @@ fn line_at(state: &EditorState, y: f64) -> (usize, f64) {
 }
 
 /// The scroll offset that puts `line` (and `frac` of its row) at the top.
-fn y_of(state: &EditorState, line: usize, frac: f64) -> f64 {
+pub(crate) fn y_of(state: &EditorState, line: usize, frac: f64) -> f64 {
     -((row_of(state, line) as f64 + frac) * lh())
 }
 

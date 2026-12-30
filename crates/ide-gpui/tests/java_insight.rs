@@ -283,6 +283,113 @@ fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx
 }
 
 #[gpui_kit::test]
+fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppContext) {
+    let pom = |properties: &str, version: &str| {
+        format!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>g</groupId>\n  <artifactId>a</artifactId>\n  <version>1</version>\n  <description>${{library}}</description>\n  <dependencies>\n    <dependency>\n      <groupId>org.demo</groupId>\n      <artifactId>lib</artifactId>\n{version}    </dependency>\n  </dependencies>\n{properties}</project>\n"
+        )
+    };
+    let mut rig = rig_java(cx, &[("pom.xml", pom("", "").as_bytes()), ("A.java", b"")]);
+    let view = open_at(&mut rig, "pom.xml", "${li");
+    let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+    let until = |rig: &mut Rig, wanted: &[&str]| {
+        rig.until(&format!("{wanted:?}"), |cx| {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            let mut found: Vec<_> = ws.read_with(cx, |w, cx| {
+                w.intel().read(cx).diagnostics_for(&path).iter().map(|d| d.message.clone()).collect()
+            });
+            found.sort();
+            found == wanted
+        });
+    };
+    let undefined = "Cannot resolve property 'library'";
+    until(&mut rig, &[undefined, "Dependency 'org.demo:lib' has no version"]);
+    context_action(&mut rig, &view, "Add property 'library'");
+    let properties = |name: &str| format!("  <properties>\n    <library>{name}</library>\n  </properties>\n");
+    rig.cx.simulate_input("text");
+    assert_eq!(text_of(&rig, &view), pom(&properties("text"), ""), "the caret is in the new property");
+    until(&mut rig, &["Dependency 'org.demo:lib' has no version"]);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        let at = ide_gpui::lsp::pos_at(s.text(), s.text().to_string().find("<dependency>").unwrap() + 3);
+        s.set_cursor_position(gpui_kit::component::input::Position::new(at.line, at.col), window, cx)
+    });
+    context_action(&mut rig, &view, "Add <version>");
+    rig.cx.simulate_input("2");
+    assert_eq!(text_of(&rig, &view), pom(&properties("text"), "      <version>2</version>\n"));
+    until(&mut rig, &[]);
+}
+
+#[gpui_kit::test]
+fn the_javadoc_templates_decide_what_a_comment_opener_writes(cx: &mut TestAppContext) {
+    let text = "class A {\n    /**\n    int f(int a) { return a; }\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);
+    let config = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.clone());
+    std::fs::create_dir_all(&config).unwrap();
+    let templates = r##"{"code": {"JavaDoc Method": ["$COMMENT_PREFIX @author Ann", "#foreach($p in $PARAMS)", "@param $p", "#end"]}}"##;
+    std::fs::write(config.join(ide_gpui::newfile::SETTINGS_FILE), templates).unwrap();
+    let view = open_at(&mut rig, "A.java", "/**");
+    rig.cx.simulate_keystrokes("end enter");
+    rig.cx.run_until_parked();
+    let written = "/**\n     * \n     * @author Ann\n     * @param a\n     */";
+    assert_eq!(text_of(&rig, &view), text.replace("/**", written));
+}
+
+#[gpui_kit::test]
+fn spaces_empty_elements_and_unknown_versions_are_marked(cx: &mut TestAppContext) {
+    let catalog = "[plugins]\njvm = { id = \"j\", version.ref = \"kotlin\" }\n";
+    let files: [(&str, &str, &str); 3] = [
+        ("a.properties", "a = b \n", "Trailing spaces"),
+        ("a.xml", "<a><b></b></a>\n", "XML tag has empty body"),
+        ("gradle/libs.versions.toml", catalog, "Version 'kotlin' is not declared in this catalog"),
+    ];
+    let mut rig = rig_java(cx, &files.map(|(name, text, _)| (name, text.as_bytes())));
+    for (name, _, message) in files {
+        let view = open_at(&mut rig, name, if name == "a.xml" { "<b>" } else { "=" });
+        let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+        rig.until(message, |cx| {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            ws.read_with(cx, |w, cx| w.intel().read(cx).diagnostics_for(&path).iter().any(|d| d.message == message))
+        });
+        if name == "a.properties" {
+            rig.cx.simulate_keystrokes("end");
+            context_action(&mut rig, &view, "Remove trailing spaces");
+            assert_eq!(text_of(&rig, &view), "a = b\n");
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_java_inspection_marks_and_fixes_without_the_server(cx: &mut TestAppContext) {
+    let text = "class A {\n    static public void f(boolean a) {\n        for (; a; ) {}\n    }\n}\n";
+    let mut rig = rig_java(cx, &[("A.java", text.as_bytes())]);
+    let view = open_at(&mut rig, "A.java", "for (");
+    let (ws, path) = (rig.ws.clone(), view.read_with(&rig.cx, |v, _| v.path.clone()));
+    let marked = |rig: &mut Rig, wanted: &[&str]| {
+        rig.until(&format!("{wanted:?}"), |cx| {
+            cx.executor().advance_clock(Duration::from_millis(400));
+            ws.read_with(cx, |w, cx| {
+                let found = w.intel().read(cx).diagnostics_for(&path);
+                let own = found.iter().filter(|d| d.source.as_deref() == Some("Java"));
+                own.map(|d| d.message.clone()).collect::<Vec<_>>() == wanted
+            })
+        });
+    };
+    marked(&mut rig, &["'for' loop may be replaced by a 'while' loop"]);
+    context_action(&mut rig, &view, "Replace with 'while'");
+    let text = text.replace("for (; a; )", "while (a)");
+    assert_eq!(text_of(&rig, &view), text);
+    marked(&mut rig, &[]);
+    // Not marked, and offered.
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.set_cursor_position(gpui_kit::component::input::Position::new(1, 6), window, cx)
+    });
+    context_action(&mut rig, &view, "Sort modifiers");
+    assert_eq!(text_of(&rig, &view), text.replace("static public", "public static"));
+}
+
+#[gpui_kit::test]
 fn a_dependency_is_typed_with_completion_and_an_artifact_brings_its_group_and_version(cx: &mut TestAppContext) {
     let pom =
         |dependencies: &str| format!("<project>\n  <dependencies>\n{dependencies}  </dependencies>\n</project>\n");

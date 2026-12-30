@@ -1313,20 +1313,23 @@ static FRAME: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SUREFIRE3: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"^(?:\[\w+\]\s+)?([\w$.]+)\.([\w$]+)(?:\(\))?\s+--\s+Time elapsed: ([\d.]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!",
+        r"^(?:\[\w+\]\s+)?([\w$.]+)\.([\w$]+)(?:\(\))?\s+--\s+Time elapsed: ([\d.,]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!",
     )
     .unwrap()
 });
 static SUREFIRE2: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:\[\w+\]\s+)?([\w$]+)\(([\w$.]+)\)\s+Time elapsed: ([\d.]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!")
+    Regex::new(r"^(?:\[\w+\]\s+)?([\w$]+)\(([\w$.]+)\)\s+Time elapsed: ([\d.,]+ s(?:ec)?)\s+<<<\s+(FAILURE|ERROR)!")
         .unwrap()
 });
 static SUREFIRE_CLASS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+), Time elapsed: ([\d.]+ s(?:ec)?).*?(?:-- in |- in )([\w$.]+)\s*$").unwrap()
+    Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+), Time elapsed: ([\d.,]+ s(?:ec)?).*?(?:-- in |- in )([\w$.]+)\s*$").unwrap()
 });
 static SUREFIRE_TOTAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:\[\w+\]\s+)?Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)\s*$").unwrap()
 });
+/// Any failed test, also one named by its parameters or in words: `add(int)[1]`, `adds two numbers`.
+static SUREFIRE_FAILED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\sTime elapsed: [\d.,]+ s(?:ec)?\s+<<<\s+(?:FAILURE|ERROR)!\s*$").unwrap());
 static LIBRARY_FRAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*at\s+(?:\S*/)?(?:org\.junit|junit\.|org\.opentest4j|org\.testng|org\.scalatest|munit\.|scala\.|kotlin\.|jdk\.internal|java\.|javax\.|sun\.|org\.gradle)").unwrap()
 });
@@ -1346,6 +1349,11 @@ pub(crate) fn frame_target(line: &str) -> Option<FileTarget> {
         }
         None => target(&f[4], &f[5], None, true),
     })
+}
+
+/// Surefire's times have thousands separators: `1,234.5 s`.
+fn surefire_ms(text: &str) -> Option<f64> {
+    duration_ms(&text.replace(',', ""))
 }
 
 #[derive(Default)]
@@ -1397,7 +1405,7 @@ impl LineParser for JvmParser {
             let (class, method) =
                 if v3 { (m[1].to_owned(), m[2].to_owned()) } else { (m[2].to_owned(), m[1].to_owned()) };
             let path = vec![class, method];
-            events.push(result(path.clone(), Status::Failed, duration_ms(&m[3])));
+            events.push(result(path.clone(), Status::Failed, surefire_ms(&m[3])));
             self.failure = Some(path);
             self.located = false;
         } else if let Some(m) = SUREFIRE_CLASS.captures(line) {
@@ -1409,7 +1417,10 @@ impl LineParser for JvmParser {
             } else {
                 Status::Passed
             };
-            events.push(result(vec![m[6].to_owned()], status, duration_ms(&m[5])));
+            events.push(result(vec![m[6].to_owned()], status, surefire_ms(&m[5])));
+            self.failure = None;
+        } else if SUREFIRE_FAILED.is_match(line) {
+            // The XML reports name this test and its class; what follows is not the previous test's failure.
             self.failure = None;
         } else if let Some(m) = SUREFIRE_TOTAL.captures(line) {
             events.push(totals(n(&m, 1), n(&m, 2) + n(&m, 3), n(&m, 4)));
@@ -2997,7 +3008,7 @@ impl TestPanel {
             let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
             let info = crate::testexport::Info { name: &name, cwd: &cwd, date: crate::testexport::date(secs) };
             let body = crate::testexport::render(format, &feed.lock().unwrap().results, &info);
-            std::fs::write(path, body).ok();
+            ide_vfs::replace_file_bytes(&path, body.as_bytes()).ok();
         })
         .detach();
     }
@@ -4366,6 +4377,36 @@ test_a.py::test_skip PASSED                                              [100%]
         );
         assert_eq!(own(&r, &["integration tests/test_api.py", "test_ok"]), Some(Status::Passed));
         assert_eq!(own(&r, &["integration tests/test_api.py", "TestA", "test_b", "[x y]"]), Some(Status::Failed));
+    }
+
+    #[test]
+    fn a_surefire_failure_is_not_added_to_the_test_before_it() {
+        for next in [
+            "[ERROR] com.acme.OrderTest.add(int)[1] -- Time elapsed: 0.01 s <<< FAILURE!",
+            "[ERROR] com.acme.OrderTest.adds two numbers -- Time elapsed: 1,200.25 s <<< ERROR!",
+            "[ERROR] com.acme.LegacyTest.old[1: v.2 (x)] -- Time elapsed: 0 s <<< FAILURE!",
+            "[ERROR] com.acme.OrderTest.info(TestInfo)  Time elapsed: 0.01 s  <<< FAILURE!",
+            "adds two numbers(com.acme.OrderTest)  Time elapsed: 0.01 sec  <<< FAILURE!",
+        ] {
+            let mut parser = JvmParser::default();
+            let mut output = Vec::new();
+            for line in [
+                "[ERROR] com.acme.OrderTest.plain -- Time elapsed: 1,200.25 s <<< FAILURE!",
+                "java.lang.AssertionError: plain",
+                next,
+                "java.lang.AssertionError: other",
+            ] {
+                for event in parser.feed(line) {
+                    match event {
+                        Event::Output { path, line } => output.push((path.join("."), line)),
+                        Event::Result { ms, .. } => assert_eq!(ms, Some(1_200_250.0), "{next}"),
+                        _ => {}
+                    }
+                }
+            }
+            let plain = ("com.acme.OrderTest.plain".to_owned(), "java.lang.AssertionError: plain".to_owned());
+            assert_eq!(output, [plain], "{next}");
+        }
     }
 
     #[test]

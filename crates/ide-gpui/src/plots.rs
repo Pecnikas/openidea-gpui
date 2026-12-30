@@ -106,8 +106,10 @@ impl PlotsPanel {
         let workspace = self.workspace.clone();
         cx.spawn(async move |_, cx| {
             let Ok(Ok(Some(to))) = asked.await else { return };
-            if let Err(e) = std::fs::copy(&path, &to) {
-                let text = format!("Cannot save the plot: {e}");
+            // Read whole first: `to` can be the figure itself.
+            let copied = std::fs::read(&path).map_err(Into::into).and_then(|b| ide_vfs::replace_file_bytes(&to, &b));
+            if let Err(e) = copied {
+                let text = format!("Cannot save the plot: {}", e.message);
                 workspace.update(cx, |w, cx| w.notify(crate::prompt::Level::Error, text, cx)).ok();
             }
         })

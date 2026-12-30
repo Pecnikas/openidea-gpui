@@ -91,3 +91,33 @@ fn enter_never_trusts_the_project(cx: &mut TestAppContext) {
     let (root, host) = rig.ws.read_with(&rig.cx, |w, _| (w.project().unwrap().root.clone(), w.backend().host.clone()));
     assert!(!host.trust.status(&root).unwrap().decided);
 }
+
+#[gpui_kit::test]
+fn a_restricted_project_of_a_workspace_restricts_its_window_and_the_banner_trusts_it(cx: &mut TestAppContext) {
+    let mut rig = common::rig_opened(cx, &[], false, false, |project| {
+        let members = ["member", "other"].map(|name| {
+            let member = project.parent().unwrap().join(name);
+            std::fs::create_dir_all(&member).unwrap();
+            dunce::canonicalize(member).unwrap()
+        });
+        ide_workspace::workspace::Workspace::save(project, "WS", members.to_vec(), true).unwrap();
+        let project = dunce::canonicalize(project).unwrap();
+        let decisions = ide_host::trust::TrustDecisions {
+            projects: vec![project],
+            restricted: vec![members[0].clone()],
+            ..Default::default()
+        };
+        let data = ide_gpui::backend::Dirs::under(members[0].parent().unwrap()).data;
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("project-trust.json"), serde_json::to_vec(&decisions).unwrap()).unwrap();
+    });
+    let member = dunce::canonicalize(rig.dir.path().join("member")).unwrap();
+    let ws = rig.ws.clone();
+    let state = |cx: &gpui_kit::VisualTestContext| {
+        ws.read_with(cx, |w, _| w.project().map(|p| (p.trusted, p.restricted_by.clone())).unwrap())
+    };
+    assert_eq!(state(&rig.cx), (false, Some(member)), "the banner names the restricted project only");
+    let ws = rig.ws.clone();
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.trust_project(cx)));
+    rig.until("the window to be trusted", |cx| state(cx) == (true, None));
+}

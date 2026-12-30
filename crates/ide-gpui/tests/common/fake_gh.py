@@ -13,6 +13,7 @@ FAKE_GH_STATE names the file:
   pulls:    pull requests as `gh pr view --json` prints them; `pr review`, `pr comment`, `pr create`,
             `pr checkout` (git checkout of headRefName) and the merge endpoint change them
   review_comments: {number: [rest review comment]}; the comment endpoints add to them
+  squash_message: {title, body} GitHub proposes for a merge; none answers as a server without the field
   calls:    every call is appended here (argv and the account it ran as)
 The account is the one whose token (`tok-<login>`) is in GH_TOKEN, else the active one.
 """
@@ -147,6 +148,12 @@ def main():
         save(state)
         print(json.dumps({"full_name": full, "description": fields.get("description"), "private": bool(fields.get("private")),
                           "clone_url": bare, "ssh_url": bare, "html_url": f"https://github.com/{full}"}))
+    elif endpoint == "graphql" and "viewerMergeHeadlineText" in fields.get("query", ""):
+        message = state.get("squash_message")
+        if message is None:
+            fail("gh: Field 'viewerMergeHeadlineText' doesn't exist on type 'PullRequest'")
+        print(json.dumps({"data": {"repository": {"pullRequest": {
+            "viewerMergeHeadlineText": message["title"], "viewerMergeBodyText": message["body"]}}}}))
     elif endpoint.startswith("search/issues"):
         search_issues(state, me, endpoint)
     elif endpoint.startswith("repos/") and endpoint.partition("?")[0].endswith(("/labels", "/assignees")):
@@ -374,7 +381,9 @@ def pull_api(state, me, endpoint, method, fields):
         if fields.get("sha") and fields["sha"] != pr.get("headRefOid"):
             fail("gh: Head branch was modified. Review and try the merge again. (HTTP 409)")
         pr["state"], pr["mergedAt"] = "MERGED", NOW
-        state.setdefault("merges", []).append({"number": int(number), "method": fields.get("merge_method")})
+        state.setdefault("merges", []).append({"number": int(number), "method": fields.get("merge_method"),
+                                               "title": fields.get("commit_title"),
+                                               "message": fields.get("commit_message")})
         save(state)
         print(json.dumps({"merged": True, "message": "Pull Request successfully merged"}))
     else:

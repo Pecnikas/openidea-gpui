@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Rig, rig_fake, rig_with};
-use gpui_kit::component::input::EditorState;
+use gpui_kit::component::input::{EditorState, Position};
 use gpui_kit::{Entity, TestAppContext};
 
 /// `marked` (the caret at `¦`) in an editor on `name`, the focus in it.
@@ -130,8 +130,8 @@ fn a_cron_expression_is_followed_by_its_meaning(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn uses_leads_to_the_action_in_the_repository_or_on_github(cx: &mut TestAppContext) {
-    let text = "jobs:\n  a:\n    steps:\n      - uses: ./tools/setup\n      - uses: actions/checkout@v4\n";
+fn uses_and_names_in_expressions_lead_to_their_declarations(cx: &mut TestAppContext) {
+    let text = "jobs:\n  a:\n    steps:\n      - uses: ./tools/setup\n      - uses: actions/checkout@v4\n      - id: one\n      - if: steps.one.outcome\n";
     let ci = ".github/workflows/ci.yml";
     let mut rig = rig_with(cx, &[(ci, text.as_bytes()), ("tools/setup/action.yml", b"name: Setup\n")]);
     let state = open_in(&mut rig, ci, 0);
@@ -139,8 +139,11 @@ fn uses_leads_to_the_action_in_the_repository_or_on_github(cx: &mut TestAppConte
         let provider = state.read_with(&rig.cx, |s, _| s.lsp().definition_provider.clone()).unwrap();
         let rope = state.read_with(&rig.cx, |s, _| s.text().clone());
         let found = rig.cx.update(|window, cx| provider.definitions(&rope, text.find(at).unwrap(), window, cx));
-        futures::executor::block_on(found).unwrap()[0].target_uri.to_string()
+        futures::executor::block_on(found).unwrap().remove(0)
     };
-    assert!(target(&mut rig, "tools").ends_with("/tools/setup/action.yml"));
-    assert_eq!(target(&mut rig, "checkout"), "https://github.com/actions/checkout/tree/v4");
+    assert!(target(&mut rig, "tools").target_uri.as_str().ends_with("/tools/setup/action.yml"));
+    assert_eq!(target(&mut rig, "checkout").target_uri.as_str(), "https://github.com/actions/checkout/tree/v4");
+    let step = target(&mut rig, "one.outcome");
+    assert!(step.target_uri.as_str().ends_with("/ci.yml"));
+    assert_eq!(step.target_selection_range.start, Position::new(5, 12), "a step's name leads to its id");
 }

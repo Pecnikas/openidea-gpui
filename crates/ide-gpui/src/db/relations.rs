@@ -51,6 +51,13 @@ pub(super) struct Destination {
     pub key: Vec<CellValue>,
 }
 
+impl Navigation {
+    /// Whether something else than the table's own rows is in front, or a menu over them.
+    pub(super) fn busy(&self) -> bool {
+        self.current.is_some() || self.diagram || self.menu.is_some()
+    }
+}
+
 fn endpoints(k: &ForeignKey) -> (Name, Name) {
     ((k.schema.clone(), k.table.clone()), (k.ref_schema.clone(), k.ref_table.clone()))
 }

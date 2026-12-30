@@ -15,10 +15,17 @@ const MAX_WAIT: Duration = Duration::from_secs(1);
 /// subfolder of its repository, a linked worktree, a mapped repository elsewhere. Commits,
 /// checkouts and resets run in a terminal then reach the IDE like those below the project.
 /// So do edits of their mailmaps outside it.
+///
+/// Most projects contain their git directory: the watcher and its thread start with the first
+/// directory to watch.
 pub struct MetadataWatch {
-    watcher: Mutex<RecommendedWatcher>,
+    watcher: Mutex<Option<RecommendedWatcher>>,
     dirs: Arc<Mutex<BTreeMap<PathBuf, Scope>>>,
+    /// Whom to tell, until the watcher starts.
+    changed: Mutex<Option<Changed>>,
 }
+
+type Changed = Box<dyn Fn(Vec<PathBuf>) + Send>;
 
 /// The files of a watched directory that count.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,10 +45,13 @@ fn metadata() -> Scope {
 
 impl MetadataWatch {
     /// `changed` receives the metadata files that changed, coalesced over short bursts.
-    pub fn new(changed: impl Fn(Vec<PathBuf>) + Send + 'static) -> IdeResult<Self> {
-        let dirs = Arc::new(Mutex::new(BTreeMap::<PathBuf, Scope>::new()));
+    pub fn new(changed: impl Fn(Vec<PathBuf>) + Send + 'static) -> Self {
+        Self { watcher: Mutex::default(), dirs: Arc::default(), changed: Mutex::new(Some(Box::new(changed))) }
+    }
+
+    fn start(&self) -> IdeResult<RecommendedWatcher> {
         let (tx, rx) = mpsc::channel::<PathBuf>();
-        let watched = dirs.clone();
+        let watched = self.dirs.clone();
         let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
             let Ok(event) = event else { return };
             if event.kind.is_access() {
@@ -53,6 +63,8 @@ impl MetadataWatch {
             }
         })
         .map_err(|e| IdeError::internal(format!("Git metadata watcher: {e}")))?;
+        let changed = self.changed.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let changed = changed.ok_or_else(|| IdeError::internal("Git metadata watcher: it did not start before"))?;
         std::thread::Builder::new()
             .name("openidea-git-metadata".into())
             .spawn(move || {
@@ -68,7 +80,7 @@ impl MetadataWatch {
                 }
             })
             .map_err(|e| IdeError::internal(format!("Git metadata watcher: {e}")))?;
-        Ok(Self { watcher: Mutex::new(watcher), dirs })
+        Ok(watcher)
     }
 
     /// Watches the metadata of `repos` that the project watcher of `covered` doesn't report:
@@ -117,6 +129,10 @@ impl MetadataWatch {
                 }
             }
         }
+        if watcher.is_none() && !wanted.is_empty() {
+            *watcher = self.start().inspect_err(|e| tracing::warn!("{}", e.message)).ok();
+        }
+        let Some(watcher) = watcher.as_mut() else { return };
         // Not held while notify (un)watches: on macOS that waits for the event thread, whose
         // callback locks `dirs`.
         // Published before the new watches start, so what they report at once counts.
@@ -149,6 +165,11 @@ impl MetadataWatch {
                 dirs.remove(dir);
             }
         }
+    }
+
+    /// Whether anything needed the watcher yet.
+    pub fn is_started(&self) -> bool {
+        self.watcher.lock().unwrap_or_else(|e| e.into_inner()).is_some()
     }
 
     pub fn watched_dirs(&self) -> Vec<PathBuf> {
@@ -249,7 +270,7 @@ mod tests {
             let seen = Arc::new(Mutex::new(Vec::new()));
             let watch = {
                 let seen = seen.clone();
-                MetadataWatch::new(move |paths| seen.lock().unwrap().extend(paths)).unwrap()
+                MetadataWatch::new(move |paths| seen.lock().unwrap().extend(paths))
             };
             watch.set_repos(std::slice::from_ref(&repo), &project);
             assert!(!watch.watched_dirs().is_empty(), "{}", project.display());
@@ -292,7 +313,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let watch = {
             let seen = seen.clone();
-            MetadataWatch::new(move |paths| seen.lock().unwrap().extend(paths)).unwrap()
+            MetadataWatch::new(move |paths| seen.lock().unwrap().extend(paths))
         };
         let covered = base.join("elsewhere");
         watch.set_repos(std::slice::from_ref(&a), &covered);
@@ -327,14 +348,16 @@ mod tests {
         let root = dunce::canonicalize(tmp.path()).unwrap();
         git(&root, &["init", "-q"]);
         let repo = Arc::new(Repo::discover(&root).unwrap().unwrap());
-        let watch = MetadataWatch::new(|_| {}).unwrap();
+        let watch = MetadataWatch::new(|_| {});
         watch.set_repos(std::slice::from_ref(&repo), &root);
         assert!(watch.watched_dirs().is_empty());
+        assert!(!watch.is_started(), "nothing to watch, no watcher");
         watch.set_repos(std::slice::from_ref(&repo), &root.join("elsewhere"));
         // The git directory, `refs` and, but on macOS, the worktree root for its `.mailmap`. macOS
         // watches the file itself, which doesn't exist here.
         let mailmap = usize::from(!cfg!(target_os = "macos"));
         assert_eq!(watch.watched_dirs().len(), 2 + mailmap, "{:?}", watch.watched_dirs());
+        assert!(watch.is_started());
         watch.set_repos(&[], &root);
         assert!(watch.watched_dirs().is_empty());
     }

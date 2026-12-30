@@ -61,36 +61,6 @@ pub fn method_at(path: &Path, text: &str, row: u32) -> Option<String> {
         .flatten()
 }
 
-/// Blanks string literals and drops a line comment, so braces and attributes inside them do not count.
-fn code(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let (mut quoted, mut escaped) = (false, false);
-    let mut chars = line.chars().peekable();
-    while let Some(c) = chars.next() {
-        if quoted {
-            match (escaped, c) {
-                (true, _) => escaped = false,
-                (false, '\\') => escaped = true,
-                (false, '"') => {
-                    quoted = false;
-                    out.push('"');
-                }
-                _ => {}
-            }
-            continue;
-        }
-        match c {
-            '"' => {
-                quoted = true;
-                out.push('"');
-            }
-            '/' if chars.peek() == Some(&'/') => break,
-            c => out.push(c),
-        }
-    }
-    out
-}
-
 fn word_at(s: &str, word: &str) -> Option<usize> {
     let bytes = s.as_bytes();
     s.match_indices(word).map(|(i, _)| i).find(|&i| {
@@ -112,12 +82,13 @@ fn ident(rest: &str) -> Option<(&str, &str)> {
     (end > 0).then(|| (&rest[..end], &rest[end..]))
 }
 
-/// A type declaration on the line: (keyword, name, what follows the name).
-fn type_decl(line: &str) -> Option<(&'static str, String, String)> {
+/// A type declaration on the line, whose code without literals and comments is `line`: (keyword, name, what follows
+/// the name).
+fn type_decl(line: &str, raw: &str) -> Option<(&'static str, String, String)> {
     for kw in ["class", "struct", "actor", "enum", "extension"] {
         let Some(i) = word_at(line, kw) else { continue };
-        let rest = &line[i + kw.len()..];
-        let Some((name, after)) = ident(rest) else { continue };
+        let Some((name, after)) = ident(&raw[i + kw.len()..]) else { continue };
+        let after = &line[line.len() - after.len()..];
         if matches!(name, "func" | "var" | "let" | "subscript") {
             continue;
         }
@@ -144,12 +115,11 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
             return out;
         }
         let mut main = false;
-        for (row, raw) in text.lines().enumerate() {
-            let line = code(raw);
-            if word_at(&line, "@main").is_some() || line.trim_start().starts_with("@main") {
+        for (row, (line, raw)) in crate::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
+            if word_at(line, "@main").is_some() || line.trim_start().starts_with("@main") {
                 main = true;
             }
-            if main && type_decl(&line).is_some() {
+            if main && type_decl(line, raw).is_some() {
                 out.push(Target { row: row as u32, kind: Kind::Main, name: target, path: Vec::new() });
                 break;
             }
@@ -174,8 +144,8 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
     }
     let mut types: Vec<Open> = Vec::new();
     let (mut depth, mut test_attr, mut suite_attr) = (0i32, false, false);
-    for (row, raw) in text.lines().enumerate() {
-        let line = code(raw);
+    // Braces outside literals and comments decide nesting.
+    for (row, (line, raw)) in crate::swiftsource::blank(text).lines().zip(text.lines()).enumerate() {
         let row = row as u32;
         if line.contains("@Test") && word_at(&line.replace('@', " "), "Test").is_some() {
             test_attr = true;
@@ -183,12 +153,12 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
         if line.contains("@Suite") {
             suite_attr = true;
         }
-        let func = word_at(&line, "func").and_then(|i| {
-            let (name, after) = ident(&line[i + 4..])?;
-            let after = after.trim_start();
+        let func = word_at(line, "func").and_then(|i| {
+            let (name, after) = ident(&raw[i + 4..])?;
+            let after = line[line.len() - after.len()..].trim_start();
             after.starts_with('(').then(|| (name.to_owned(), after.starts_with("()") || after.starts_with("( )")))
         });
-        if let Some((kw, name, after)) = type_decl(&line).filter(|_| func.is_none() || !line.contains("func ")) {
+        if let Some((kw, name, after)) = type_decl(line, raw).filter(|_| func.is_none() || !line.contains("func ")) {
             let xctest =
                 kw == "class" && after.trim_start().starts_with(':') && word_at(&after, "XCTestCase").is_some();
             types.push(Open { name, depth, row, xctest, suite: suite_attr, tests: 0 });
@@ -749,6 +719,30 @@ func launch() {}"#;
             summary(&found),
             [(2, Kind::Suite, "Edge cases".into()), (3, Kind::Test, "Edge cases/default".into())]
         );
+    }
+
+    #[test]
+    fn literals_and_comments_do_not_hide_the_tests_after_them() {
+        let paths = |body: &str| {
+            let found = targets(&format!("import Testing\n{body}"), "Tests/T/A.swift");
+            found.into_iter().map(|t| t.name).collect::<Vec<_>>()
+        };
+        for literal in [
+            "let a = \"\"\"\n    { \"a\": {\n    \"\"\"",
+            "let a = \"\"\"\n    }\n    \"\"\"",
+            "let a = #\"a\"{\"#",
+            "/* { */",
+            "if s.contains(/\"/) { // {\n    }",
+            "let r = /^\\/*a/",
+            "/*\n    }\n    */",
+        ] {
+            let body = format!(
+                "struct S {{\n  @Test func t() {{\n    {literal}\n  }}\n  @Test func u() {{}}\n}}\n@Test func v() {{}}"
+            );
+            assert_eq!(paths(&body), ["S", "S.t", "S.u", "v"], "{literal}");
+        }
+        let quoted = "/*\n@Test func a() {}\n*/\nlet s = \"\"\"\n@Test func b() {}\n\"\"\"\n@Test func c() {}";
+        assert_eq!(paths(quoted), ["c"]);
     }
 
     #[test]

@@ -80,8 +80,10 @@ impl CodeActionProvider for Intentions {
         let (view, backend, language) = (self.view.clone(), self.backend.clone(), LanguageId::new(&self.language));
         cx.spawn(async move |cx| {
             // Show Quick Fixes asks from inside the view's own update: its indent is read once that is over.
-            let shown = cx.update(|cx| view.upgrade().map(|v| (v.read(cx).indent.unit(), v.read(cx).read_only)));
-            let Some((unit, read_only)) = shown else { return Ok(Vec::new()) };
+            let shown = cx.update(|cx| {
+                view.upgrade().map(|v| (v.read(cx).indent.unit(), v.read(cx).read_only, v.read(cx).path.clone()))
+            });
+            let Some((unit, read_only, path)) = shown else { return Ok(Vec::new()) };
             let at = range.start;
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
@@ -90,9 +92,19 @@ impl CodeActionProvider for Intentions {
                         return Ok((found, stamp(&text), None, Vec::new()));
                     }
                     let level = host.project(&w)?.settings.effective().languages.php.language_level;
-                    let style = ide_language::IntentionStyle { unit, php_level: Some(level).filter(|l| !l.is_empty()) };
+                    let python = match language.as_str() {
+                        "python" => crate::pyintent::file(&host, &w, &path, &text).await,
+                        _ => ide_language::PythonFile::default(),
+                    };
+                    let php_level = Some(level).filter(|l| !l.is_empty());
+                    let style = ide_language::IntentionStyle { unit, php_level, python };
                     let special = crate::langactions::find(&host, &language, &text, range.clone());
                     let mut found = host.syntax().intentions(&language, &text, range.clone(), &style);
+                    if language.as_str() == "python"
+                        && !crate::pyintent::has_templates(&host, &w, &path, &style.python, &found).await
+                    {
+                        found.retain(|i| !crate::pyintent::TEMPLATE_TITLES.contains(&i.title.as_ref()));
+                    }
                     if language.0 == crate::langactions::CARGO && range.is_empty() {
                         found.extend(ide_language::cargo_specification(&text, at).map(Into::into));
                     }
@@ -101,7 +113,10 @@ impl CodeActionProvider for Intentions {
                         found.extend(removed.map(|change| ("Uninject language", change).into()));
                     }
                     if crate::cssactions::supported(language.as_str()) {
-                        found.extend(crate::cssactions::find(language.as_str(), &text, range));
+                        found.extend(crate::cssactions::find(language.as_str(), &text, range.clone()));
+                    }
+                    if range.is_empty() && language.as_str() == "markdown" {
+                        found.extend(crate::mdreference::find(&text, at));
                     }
                     // A read-only file has nothing to edit; what copies still works.
                     found.retain(|i| !read_only || i.copy.is_some());

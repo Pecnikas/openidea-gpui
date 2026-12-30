@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 mod imagediff;
 mod options;
-mod panes;
+pub(crate) mod panes;
 pub mod review;
 mod three;
 mod words;
@@ -449,6 +449,8 @@ pub struct DiffTab {
     embedded: bool,
     /// The comment threads of a review.
     review: Option<review::Review>,
+    /// The task's change it shows, whose lines take review comments.
+    pub agent_diff: Option<crate::agent::diffcomments::DiffOf>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -625,6 +627,7 @@ impl DiffTab {
             reveal: None,
             embedded: false,
             review: None,
+            agent_diff: None,
             _subscriptions: subscriptions,
         };
         tab.load(cx);

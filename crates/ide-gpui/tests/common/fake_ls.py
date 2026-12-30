@@ -143,7 +143,7 @@ def handle(req):
             "renameProvider": {"prepareProvider": True},
             "workspace": {"fileOperations": {"willRename": {"filters": [
                 {"scheme": "file", "pattern": {"glob": "**/rename-retry.fk", "matches": "file"}}
-            ]}}},
+            ] + ([{"scheme": "file", "pattern": {"glob": "**/*.java"}}] if "FAKE_LS_PACKAGE" in os.environ else [])}}},
             # gopls' protocol for commands that ask before they run; the host uses it for a server named gopls.
             "experimental": {"interactiveResolveProvider": {"kinds": ["command"]},
                              "java-analyzer/classFile": "FAKE_LS_CLASS" in os.environ},
@@ -153,6 +153,12 @@ def handle(req):
         reply(req, [{"range": r, "color": {"red": 1, "green": 0, "blue": 0, "alpha": 1}}
                     for r in occurrences(params["textDocument"]["uri"], "tw_red")])
     elif method == "workspace/willRenameFiles":
+        moved = params["files"][0]["oldUri"]
+        if moved.endswith(".java"):
+            old = re.search(r"package (.*);", docs[moved])
+            reply(req, {"changes": {moved: [{"newText": os.environ["FAKE_LS_PACKAGE"], "range": {
+                "start": {"line": 0, "character": old.start(1)}, "end": {"line": 0, "character": old.end(1)}}}]}})
+            return
         if not log or not os.path.isfile(log.name + ".ready"):
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32603, "message": "Index unavailable"}})
         else:
@@ -247,6 +253,13 @@ def handle(req):
         if bad:
             name = re.search(r"`(\w+)`", bad[0]["message"]).group(1)
             at0 = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}
+            if uri.endswith(".py"):
+                lines = ["import shop.%s" % name, "from shop import %s" % name]
+                if name != "UnresolvedTwice":
+                    lines = lines[1:]
+                reply(req, [{"title": line, "kind": "quickfix", "diagnostics": bad[:1],
+                             "edit": {"changes": {uri: [{"range": at0, "newText": line + "\n"}]}}} for line in lines])
+                return
             reply(req, [{"title": "Import `lib::%s`" % name, "kind": "quickfix", "diagnostics": bad[:1],
                          "edit": {"changes": {uri: [{"range": at0, "newText": "use lib::%s;\n" % name}]}}}])
             return
@@ -290,6 +303,8 @@ def handle(req):
             time.sleep(0.02)
         if before.endswith("findByTitleAnd"):
             reply(req, {"isIncomplete": False, "items": [{"label": "findByTitleAndServer", "kind": 2}]})
+        elif before.endswith("Ord"):
+            reply(req, {"isIncomplete": False, "items": [{"label": "Ordinary", "kind": 6}]})
         elif before.endswith("s"):
             reply(req, {"isIncomplete": False, "items": [
                 {"label": "snip", "kind": 15, "insertTextFormat": 2, "sortText": "1",
@@ -371,6 +386,29 @@ def handle(req):
         elif used := re.search(r"//refs (\S+):(\d+):(\d+)", lines_of(uri)[params["position"]["line"]]):
             at = {"line": int(used.group(2)), "character": int(used.group(3))}
             reply(req, [{"uri": uri[:uri.rindex("/") + 1] + used.group(1), "range": {"start": at, "end": at}}])
+        elif "//stream" in lines_of(uri)[params["position"]["line"]] and "partialResultToken" in params:
+            # The first usage at once; the rest once the test wrote LOG.refs_more, the last one with LOG.refs_done.
+            # LOG.refs_cut ends the search with an error.
+            def usage(line):
+                return {"uri": uri, "range": {"start": {"line": line, "character": 0}, "end": {"line": line, "character": 1}}}
+
+            def batch(line):
+                send({"jsonrpc": "2.0", "method": "$/progress",
+                      "params": {"token": params["partialResultToken"], "value": [usage(line)]}})
+
+            batch(2)
+            cut = False
+            for name, line in ((".refs_more", 1), (".refs_done", None)):
+                while not (os.path.exists(log.name + name) or (cut := os.path.exists(log.name + ".refs_cut"))):
+                    time.sleep(0.01)
+                if cut:
+                    break
+                if line is not None:
+                    batch(line)
+            if cut:
+                send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32803, "message": "gave out"}})
+            else:
+                reply(req, [usage(3)])
         elif log and os.path.exists(log.name + ".refs_fail"):
             os.remove(log.name + ".refs_fail")
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32803, "message": "still indexing"}})
@@ -474,7 +512,7 @@ def handle(req):
         uri = params["item"]["uri"]
         ls = lines_of(uri)
         n = params["item"]["range"]["start"]["line"]
-        base = re.match(r"class \w+ < (\w+)", ls[n])
+        base = re.match(r"class \w+ (?:<|extends) (\w+)", ls[n])
         out = []
         for i, l in enumerate(ls):
             if base and l.startswith("class " + base.group(1)):

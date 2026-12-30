@@ -24,8 +24,32 @@ fn zoom_changes_the_row_height_of_open_editors(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.zoom_editors(4, cx)));
     rig.cx.run_until_parked();
     let after = state.read_with(&rig.cx, |s, _| s.line_height());
+    // The next start takes it again.
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    ide_gpui::viewopts::set_editor_zoom(0);
+    ide_gpui::viewopts::restore_editor_zoom(&backend);
+    assert_eq!(ide_gpui::viewopts::editor_zoom(), 4);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.zoom_editors(0, cx)));
     assert!(after > before, "{before:?} -> {after:?}");
+}
+
+#[gpui_kit::test]
+fn the_line_height_can_be_a_multiple_of_the_font_height(cx: &mut TestAppContext) {
+    use ide_gpui::theme::{Setting, set_setting};
+    let mut rig = rig_with(cx, &[("a.rs", b"fn main() {}\n")]);
+    let view = open(&mut rig, "a.rs", 1);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let mut height = |line_spacing: f32, size: f32| {
+        let mut setting = Setting { line_spacing, ..Setting::default() };
+        setting.code_font.1 = size;
+        rig.cx.update(|_, cx| set_setting(setting, false, cx));
+        rig.cx.run_until_parked();
+        f32::from(state.read_with(&rig.cx, |s, _| s.line_height()).unwrap())
+    };
+    assert_eq!(height(0., 13.), 22., "the usual line height stays without the setting");
+    let (one, two, large) = (height(1., 20.), height(2., 20.), height(2., 40.));
+    assert!((two - 2. * one).abs() <= 2., "{one} -> {two}");
+    assert!((large - 2. * two).abs() <= 2., "it follows the font size: {two} -> {large}");
 }
 
 #[gpui_kit::test]

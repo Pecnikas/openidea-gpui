@@ -238,3 +238,36 @@ fn a_linked_file_is_annotated_with_the_history_of_its_target(cx: &mut TestAppCon
     let authors = blame.read_with(&rig.cx, |b, _| b.lines().iter().map(|l| l.author.clone()).collect::<Vec<_>>());
     assert_eq!(authors, ["Target", "Target"]);
 }
+
+#[gpui_kit::test]
+fn annotations_of_a_shallow_clone_say_so_until_the_full_history_is_fetched(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
+    let (dir, origin) = (rig.project(), rig.dir.path().join("origin"));
+    std::fs::create_dir(&origin).unwrap();
+    git_cli(&origin, &["init", "-q"]);
+    for (text, who) in [("one\n", "First"), ("one\ntwo\n", "Second")] {
+        std::fs::write(origin.join("a.txt"), text).unwrap();
+        git_cli(&origin, &["add", "-A"]);
+        let (name, author) = (format!("user.name={who}"), format!("{who} <a@example.com>"));
+        let config = ["-c", &name, "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false"];
+        git_cli(&origin, &[&config[..], &["commit", "-qm", who, "--author", &author]].concat());
+    }
+    std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
+    git_cli(&dir, &["init", "-q"]);
+    git_cli(&dir, &["remote", "add", "origin", &format!("file://{}", origin.display())]);
+    git_cli(&dir, &["fetch", "-q", "--depth", "1", "origin", "HEAD"]);
+    git_cli(&dir, &["reset", "-q", "--hard", "FETCH_HEAD"]);
+    rig.trust();
+    let view = open(&mut rig, "a.txt");
+    let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+    rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_annotate(cx)));
+    let author = |cx: &mut gpui_kit::VisualTestContext| {
+        blame.read_with(cx, |b, _| b.lines().first().filter(|_| b.is_fresh()).map(|l| l.author.clone()))
+    };
+    wait(&mut rig, "the blame", |cx| author(cx).as_deref() == Some("Second"));
+    wait(&mut rig, "the notice", |cx| cx.debug_bounds("blame-shallow").is_some());
+    let at = rig.cx.debug_bounds("blame-unshallow").unwrap().center();
+    rig.cx.simulate_click(at, Default::default());
+    wait(&mut rig, "the real author", |cx| author(cx).as_deref() == Some("First"));
+    wait(&mut rig, "no notice", |cx| cx.debug_bounds("blame-shallow").is_none());
+}

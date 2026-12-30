@@ -1,5 +1,6 @@
 //! What a plugin's running code asks of the window it was run in, and how the window runs a plugin's command.
 
+use super::prompts::ApiQuestion;
 use super::requests::DatabaseTarget;
 use super::ui::RunCommand;
 use crate::editor::DocView;
@@ -10,7 +11,9 @@ use gpui_kit::component::RopeExt as _;
 use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::plugins::{PluginEditor, PluginEvent};
+use std::collections::BTreeMap;
 use std::path::Path;
+use std::rc::{Rc, Weak};
 
 /// The editor a plugin call is about: its file, its selections and the lines on screen.
 pub fn editor_of(view: &DocView, cx: &App) -> PluginEditor {
@@ -34,12 +37,69 @@ pub fn editor_of(view: &DocView, cx: &App) -> PluginEditor {
     }
 }
 
+/// The plugins some window asks about the APIs they call.
+#[derive(Default)]
+struct Asking(BTreeMap<String, Weak<()>>);
+
+impl Global for Asking {}
+
 impl Workspace {
     /// Runs the plugin command Find Action chose.
     pub fn run_plugin_command(&mut self, cx: &mut Context<Self>) {
         if let Some((plugin, command)) = super::take_command(cx) {
             self.run_plugin(RunCommand { plugin, command, ..RunCommand::default() }, cx);
         }
+    }
+
+    /// Asks what the plugin `id` waits for, unless a window asks it already.
+    fn ask_consent(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Ok(plugin)) = self.backend.plugins().map(|p| p.info_of(id)) else { return };
+        if cx.default_global::<Asking>().0.get(id).is_some_and(|shown| shown.upgrade().is_some()) {
+            return;
+        }
+        if !plugin.status.is_live() {
+            return self.review_plugin(&plugin, window, cx);
+        }
+        let shown = Rc::new(());
+        cx.default_global::<Asking>().0.insert(id.to_owned(), Rc::downgrade(&shown));
+        let open = plugin.capabilities.iter().filter(|c| c.api.is_some() && !c.granted);
+        let questions = open.map(|c| ApiQuestion { plugin: plugin.clone(), cap: c.clone(), shown: shown.clone() });
+        let questions = questions.collect();
+        self.ask_apis(questions, window, cx);
+    }
+
+    /// Asks about one API of another plugin that a running plugin calls; the answer is remembered either way.
+    pub(super) fn ask_api(&mut self, question: ApiQuestion, window: &mut Window, cx: &mut Context<Self>) {
+        let ApiQuestion { plugin, cap, shown } = question;
+        let answer = |label: &'static str, allow: bool| {
+            let (me, id, cap, shown) = (cx.weak_entity(), plugin.id.clone(), cap.id.clone(), shown.clone());
+            Choice::new(label, move |_, _, cx| {
+                let _shown = shown;
+                me.update(cx, |this, cx| {
+                    let Some(plugins) = this.backend.plugins() else { return };
+                    let task = cx.background_spawn(async move { plugins.set_capability(&id, &cap, allow) });
+                    cx.spawn(async move |this, cx| {
+                        let result = task.await;
+                        this.update(cx, |this, cx| {
+                            if let Err(e) = result {
+                                this.notify(Level::Error, e.message, cx);
+                            }
+                            this.refresh_plugins(cx);
+                        })
+                        .ok();
+                    })
+                    .detach();
+                })
+                .ok();
+            })
+        };
+        let prompt = Prompt {
+            title: crate::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
+            body: super::capability_text(&cap),
+            input: None,
+            choices: vec![answer("Allow", true).primary(), answer("Deny", false)],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
 
     /// Asks whether a plugin that waits for consent (linked, or asking for more since an update) may run.
@@ -304,10 +364,17 @@ impl Workspace {
             }
             PluginEvent::OpenProject { path, .. } => self.open_project(path.into(), None, window, cx),
             // Asked when a command runs that an older version's plugin has no consent for yet.
+            // Or when an API it calls appeared or does more than was allowed: that comes to every window, and the
+            // focused one asks.
             PluginEvent::ConsentRequested { plugin_id, .. } => {
-                if let Some(Ok(plugin)) = self.backend.plugins().map(|p| p.info_of(plugin_id)) {
-                    self.review_plugin(&plugin, window, cx);
+                let id = plugin_id.clone();
+                if window.is_window_active() {
+                    return self.ask_consent(&id, window, cx);
                 }
+                cx.spawn_in(window, async move |this, cx| {
+                    this.update_in(cx, |this, window, cx| this.ask_consent(&id, window, cx)).ok();
+                })
+                .detach();
             }
             PluginEvent::OpenSettings { plugin_id, page, permissions } => {
                 let page = page.as_deref();

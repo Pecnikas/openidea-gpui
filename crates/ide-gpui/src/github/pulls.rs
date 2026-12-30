@@ -6,6 +6,7 @@
 use crate::backend::Backend;
 use crate::difftab::{ChainFile, DiffTab, Poster, ReviewPost, ReviewThread, threads_of};
 use crate::git::Git;
+use crate::prompt::{Choice, Prompt};
 use crate::theme::{self, metrics};
 use crate::workspace::Workspace;
 use gpui_kit::component::Disableable as _;
@@ -446,11 +447,14 @@ impl PullRequestsPanel {
         self.error = None;
         self.notice = None;
         let task = self.backend.call_trusted(cx, work);
+        let project = self.git.read(cx).root().map(std::path::Path::to_path_buf);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.busy = None;
                 match result {
+                    // The numbers in the answer mean other pull requests in a project opened meanwhile.
+                    _ if this.git.read(cx).root() != project.as_deref() => {}
                     Ok(value) => done(this, value, cx),
                     Err(e) => this.error = Some(format!("{what} failed: {}", e.message)),
                 }
@@ -508,8 +512,73 @@ impl PullRequestsPanel {
         );
     }
 
-    /// Merges the shown pull request with `method` (`PUT pulls/{n}/merge`).
-    pub fn merge(&mut self, method: MergeMethod, cx: &mut Context<Self>) {
+    /// Merges the shown pull request with `method`; the message of a commit made for it is asked first, starting
+    /// from the one github.com proposes.
+    pub fn merge(&mut self, method: MergeMethod, window: &mut Window, cx: &mut Context<Self>) {
+        if method == MergeMethod::Rebase {
+            return self.merge_with(method, None, cx);
+        }
+        let (Some(number), Some(repo)) = (self.selected, self.shown_repo.clone()) else { return };
+        let Some(details) = self.details.as_ref().filter(|d| d.summary.number == number) else { return };
+        let (own, sha) = (own_merge_message(details, method), details.head_oid.clone());
+        let window = window.window_handle();
+        let asked = repo.clone();
+        self.act(
+            method.label(),
+            move |this, message: String, cx| {
+                let shown = move |this: &Self| {
+                    this.selected == Some(number)
+                        && this.shown_repo.as_ref() == Some(&asked)
+                        && this.details.as_ref().is_some_and(|d| d.head_oid == sha)
+                };
+                let Ok(overlay) = this.workspace.read_with(cx, |w, _| w.overlay().clone()) else { return };
+                if !shown(this) {
+                    return;
+                }
+                let panel = cx.entity();
+                let prompt = Prompt {
+                    title: method.label().into(),
+                    body: "Commit message:".into(),
+                    input: None,
+                    choices: vec![
+                        Choice::new(method.label(), move |text, _, cx| {
+                            let text = text.unwrap_or_default();
+                            panel.update(cx, |this, cx| {
+                                if shown(this) && !text.trim().is_empty() {
+                                    this.merge_with(method, Some(text), cx);
+                                }
+                            });
+                        })
+                        .primary(),
+                        Choice::cancel(),
+                    ],
+                };
+                cx.defer(move |cx| {
+                    window
+                        .update(cx, |_, window, cx| {
+                            overlay.update(cx, |o, cx| o.ask_message(prompt, &message, window, cx))
+                        })
+                        .ok();
+                });
+            },
+            move |host, w| async move {
+                let request = GhApiRequest {
+                    method: "POST".into(),
+                    endpoint: "graphql".into(),
+                    body: Some(merge_message_query(&repo, number, method)),
+                    paginate: false,
+                    host: None,
+                };
+                // A server that doesn't offer it (an older GitHub Enterprise) leaves the message made here.
+                let proposed = ops::github::gh_api(&host, &w, None, request).await;
+                Ok(proposed.ok().and_then(|text| proposed_merge_message(&text)).unwrap_or(own))
+            },
+            cx,
+        );
+    }
+
+    /// `PUT pulls/{n}/merge`, with `message` as the message of the commit.
+    fn merge_with(&mut self, method: MergeMethod, message: Option<String>, cx: &mut Context<Self>) {
         let (Some(number), Some(repo)) = (self.selected, self.shown_repo.clone()) else {
             return;
         };
@@ -517,7 +586,13 @@ impl PullRequestsPanel {
         let Some(sha) = self.details.as_ref().filter(|d| d.summary.number == number).map(|d| d.head_oid.clone()) else {
             return;
         };
-        let body = serde_json::json!({ "merge_method": method.api(), "sha": sha }).to_string();
+        let mut body = serde_json::json!({ "merge_method": method.api(), "sha": sha });
+        if let Some(message) = &message {
+            let (title, text) = message.trim().split_once('\n').unwrap_or((message.trim(), ""));
+            body["commit_title"] = title.trim().into();
+            body["commit_message"] = text.trim().into();
+        }
+        let body = body.to_string();
         self.act(
             method.label(),
             move |this, merged: Result<String, String>, cx| {
@@ -626,6 +701,9 @@ impl PullRequestsPanel {
             let (endpoint, body) = match post {
                 // No thread here is given as one that can be resolved.
                 ReviewPost::Resolve { .. } => return Task::ready(Err(IdeError::invalid("resolving a thread"))),
+                ReviewPost::Edit { .. } | ReviewPost::Remove { .. } => {
+                    return Task::ready(Err(IdeError::invalid("changing a comment")));
+                }
                 ReviewPost::Reply { to, body } => {
                     (format!("repos/{repo}/pulls/{number}/comments/{to}/replies"), serde_json::json!({ "body": body }))
                 }
@@ -949,7 +1027,7 @@ impl PullRequestsPanel {
                             .small()
                             .label(m.label())
                             .disabled(busy || d.mergeable == "CONFLICTING")
-                            .on_click(cx.listener(move |this, _, _, cx| this.merge(m, cx))),
+                            .on_click(cx.listener(move |this, _, window, cx| this.merge(m, window, cx))),
                     )
                 }))
             });
@@ -1221,6 +1299,41 @@ impl Render for PullRequestsPanel {
     }
 }
 
+/// Asks for the message github.com proposes for merging `number` of `repo`, by the repository's settings.
+fn merge_message_query(repo: &str, number: u32, method: MergeMethod) -> String {
+    let mut parts = repo.rsplit('/');
+    let (name, owner) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+    let query = "query($owner: String!, $name: String!, $number: Int!, $type: PullRequestMergeMethod!) { \
+        repository(owner: $owner, name: $name) { pullRequest(number: $number) { \
+        viewerMergeHeadlineText(mergeType: $type) viewerMergeBodyText(mergeType: $type) } } }";
+    let kind = method.api().to_uppercase();
+    serde_json::json!({ "query": query, "variables": { "owner": owner, "name": name, "number": number, "type": kind } })
+        .to_string()
+}
+
+/// The message in the answer to [`merge_message_query`].
+fn proposed_merge_message(answer: &str) -> Option<String> {
+    let answer: serde_json::Value = serde_json::from_str(answer).ok()?;
+    let pull = &answer["data"]["repository"]["pullRequest"];
+    let title = pull["viewerMergeHeadlineText"].as_str().filter(|t| !t.is_empty())?;
+    let body = pull["viewerMergeBodyText"].as_str().unwrap_or_default().trim();
+    Some(if body.is_empty() { title.to_owned() } else { format!("{title}\n\n{body}") })
+}
+
+/// The message for a server that proposes none. Of a squash: the title, and the subjects of several commits.
+fn own_merge_message(details: &PullRequestDetails, method: MergeMethod) -> String {
+    let s = &details.summary;
+    if method == MergeMethod::Merge {
+        return format!("Merge pull request #{} from {}\n\n{}", s.number, s.head_ref, s.title);
+    }
+    let title = format!("{} (#{})", s.title, s.number);
+    if details.commits.len() < 2 {
+        return title;
+    }
+    let subjects: Vec<String> = details.commits.iter().map(|c| format!("* {}", c.headline)).collect();
+    format!("{title}\n\n{}", subjects.join("\n\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1250,6 +1363,19 @@ mod tests {
         assert_eq!(badges(&pr()), ["Draft", "Approved", "bug"]);
         let merged = PullRequestSummary { state: PrState::Merged, is_draft: false, review_decision: None, ..pr() };
         assert_eq!(badges(&merged), ["Merged", "bug"]);
+    }
+
+    #[test]
+    fn the_proposed_message_is_a_title_and_a_body() {
+        let answer = |title: &str, body: &str| {
+            let pull = serde_json::json!({ "viewerMergeHeadlineText": title, "viewerMergeBodyText": body });
+            serde_json::json!({ "data": { "repository": { "pullRequest": pull } } }).to_string()
+        };
+        assert_eq!(proposed_merge_message(&answer("Fix (#7)", "Why\n")).as_deref(), Some("Fix (#7)\n\nWhy"));
+        assert_eq!(proposed_merge_message(&answer("Fix (#7)", "")).as_deref(), Some("Fix (#7)"));
+        assert_eq!(proposed_merge_message(r#"{"errors":[{"message":"no such field"}]}"#), None);
+        let query = merge_message_query("acme/app", 7, MergeMethod::Squash);
+        assert!(query.contains(r#""owner":"acme""#) && query.contains(r#""type":"SQUASH""#), "{query}");
     }
 
     #[test]

@@ -234,6 +234,20 @@ async fn get_from_revision_replaces_files_and_keeps_them_in_local_history() {
     assert!(get("--force", vec![lib], Vec::new()).await.is_err());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_commit_list_does_not_open_the_log_index() {
+    let flow = Flow::new("rust-app").await;
+    let index = flow.host.local_data_dir.join("cache/git-log");
+    let log = |list_only| {
+        let query = LogQuery { list_only, limit: 10, ..Default::default() };
+        ops::vcs::vcs_log(&flow.host, WINDOW, Some(flow.root.clone()), query)
+    };
+    assert_eq!(log(true).await.unwrap().len(), 1);
+    assert!(!index.exists());
+    assert_eq!(log(false).await.unwrap().len(), 1);
+    assert!(index.exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn checkout_reports_a_branch_held_by_another_worktree() {
     let f = Flow::new("rust-app").await;

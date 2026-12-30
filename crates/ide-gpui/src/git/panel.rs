@@ -189,9 +189,11 @@ impl Render for GitBar {
         let label = info.head.clone().unwrap_or_else(|| "detached HEAD".into());
         let (ahead, behind) = (info.ahead, info.behind);
         let needle = self.search.read(cx).value().to_lowercase();
+        let latin = crate::typedlayout::alternative(&needle, cx);
+        let named = |name: &str| name.contains(&needle) || latin.as_ref().is_some_and(|n| name.contains(n));
         let shown: Vec<(usize, &Branch)> = if self.open {
             let mut all: Vec<_> =
-                git.branches.iter().enumerate().filter(|(_, b)| b.name.to_lowercase().contains(&needle)).collect();
+                git.branches.iter().enumerate().filter(|(_, b)| named(&b.name.to_lowercase())).collect();
             // The current branch first, then the favorites, as the web's popup.
             all.sort_by_key(|(_, b)| {
                 (

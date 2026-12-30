@@ -30,7 +30,7 @@ fn framed(id: &'static str, p: &theme::Palette) -> Stateful<Div> {
         .overflow_y_scroll()
         .rounded(metrics::control_radius())
         .border_1()
-        .border_color(p.border)
+        .border_color(p.border_popup)
 }
 
 fn row(id: String, on: bool, p: &theme::Palette) -> Stateful<Div> {
@@ -408,6 +408,8 @@ pub struct WorkingCopies {
     infos: Vec<SvnWorkingCopyInfo>,
     /// The copy whose depth is asked about before it is fixed.
     fixing: Option<usize>,
+    /// The copy and the newer format it is about to be converted to.
+    converting: Option<(usize, String)>,
     loading: bool,
     error: Option<String>,
     task: Option<Task<()>>,
@@ -415,7 +417,15 @@ pub struct WorkingCopies {
 
 pub fn open_working_copies(git: Entity<Git>, window: &mut Window, cx: &mut App) -> Entity<WorkingCopies> {
     let view = cx.new(|cx| {
-        let mut this = WorkingCopies { git, infos: Vec::new(), fixing: None, loading: false, error: None, task: None };
+        let mut this = WorkingCopies {
+            git,
+            infos: Vec::new(),
+            fixing: None,
+            converting: None,
+            loading: false,
+            error: None,
+            task: None,
+        };
         this.load(cx);
         this
     });
@@ -449,7 +459,7 @@ impl WorkingCopies {
 
     pub fn load(&mut self, cx: &mut Context<Self>) {
         self.loading = true;
-        self.fixing = None;
+        (self.fixing, self.converting) = (None, None);
         let task = self.git.read(cx).backend().call_trusted(cx, move |host, w| async move {
             svn::svn_working_copy_info(&host, &w, RequestId::next(), None).await
         });
@@ -481,6 +491,25 @@ impl WorkingCopies {
                 CopyAction::Update => g.svn_update(vec![root], cx),
             });
         });
+    }
+
+    /// `svn upgrade` of copy `i` to `format`.
+    pub fn convert(&mut self, i: usize, format: String, cx: &mut Context<Self>) {
+        let Some(root) = self.infos.get(i).map(|w| PathBuf::from(&w.root)) else { return };
+        (self.converting, self.loading) = (None, true);
+        let task = self.git.read(cx).backend().call_trusted(cx, move |host, w| async move {
+            svn::svn_upgrade(&host, &w, RequestId::next(), root, format).await
+        });
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| {
+                this.load(cx);
+                this.error = result.err().map(|e| e.message);
+            })
+            .ok();
+        })
+        .detach();
+        cx.notify();
     }
 
     /// Checks copy `i` out in full, at the newest revision.
@@ -568,7 +597,7 @@ impl WorkingCopies {
                 Some(e) => d.child(div().text_color(p.danger).child(e.clone())),
                 None => d
                     .child(line("URL:", info.url.clone()))
-                    .child(line("Format:", known(info.format.as_deref().unwrap_or_default())))
+                    .child(line("Format:", known(info.format.as_deref().map(format_name).unwrap_or_default())))
                     .child(line("Depth:", known(&info.depth))),
             })
             .children(place.map(|t| div().text_color(p.fg_muted).child(locale::text(t))))
@@ -582,6 +611,19 @@ impl WorkingCopies {
                         .child(button("svn-copy-cleanup", "Cleanup", CopyAction::Cleanup, cx))
                         .child(button("svn-copy-merge", "Merge From\u{2026}", CopyAction::Merge, cx))
                         .child(button("svn-copy-relocate", "Relocate\u{2026}", CopyAction::Relocate, cx))
+                        .children(newer_formats(info).into_iter().map(|format| {
+                            let text = locale::message("Convert to {format} Format\u{2026}", "format", &format);
+                            Button::new(SharedString::from(format!("svn-copy-convert-{i}-{format}")))
+                                .debug_selector(move || format!("svn-copy-convert-{i}"))
+                                .small()
+                                .label(text)
+                                .disabled(self.loading)
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.fixing = None;
+                                    this.converting = Some((i, format.clone()));
+                                    cx.notify();
+                                }))
+                        }))
                         .when(partial && self.fixing != Some(i), |d| {
                             d.child(
                                 Button::new(("svn-copy-fix", i))
@@ -590,6 +632,7 @@ impl WorkingCopies {
                                     .label(locale::text("Check Out in Full\u{2026}"))
                                     .disabled(self.loading)
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.converting = None;
                                         this.fixing = Some(i);
                                         cx.notify();
                                     })),
@@ -597,6 +640,28 @@ impl WorkingCopies {
                         }),
                 )
             })
+            .children(self.converting.clone().filter(|(at, _)| *at == i).map(|(_, format)| {
+                let hint =
+                    "A newer format cannot be changed back, and older Subversion clients cannot read the working copy.";
+                let convert = Button::new("svn-copy-convert-now")
+                    .debug_selector(|| "svn-copy-convert-now".into())
+                    .small()
+                    .primary()
+                    .label(locale::text("Convert"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.convert(i, format.clone(), cx)));
+                let cancel = Button::new("svn-copy-convert-cancel").small().label("Cancel").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.converting = None;
+                        cx.notify();
+                    },
+                ));
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child(locale::text(hint))
+                    .child(div().flex().gap_1().child(convert).child(cancel))
+            }))
             .when(self.fixing == Some(i), |d| {
                 d.child(locale::text(
                     "All files and folders are checked out, and the working copy is updated to the newest revision.",
@@ -623,6 +688,30 @@ impl WorkingCopies {
             })
             .into_any_element()
     }
+}
+
+/// The release a working copy's format is named after (`31` is `1.8`); a number without a name stays as it is.
+fn format_name(format: &str) -> &str {
+    match format {
+        "4" => "1.3",
+        "8" => "1.4",
+        "9" => "1.5",
+        "10" => "1.6",
+        "29" => "1.7",
+        "31" => "1.8",
+        "32" => "1.15",
+        other => other,
+    }
+}
+
+/// The formats the configured svn writes that are newer than the copy's: a format cannot go back.
+fn newer_formats(info: &SvnWorkingCopyInfo) -> Vec<String> {
+    let version = |name: &str| {
+        let (major, minor) = name.split_once('.')?;
+        Some((major.parse::<u32>().ok()?, minor.parse::<u32>().ok()?))
+    };
+    let Some(current) = info.format.as_deref().and_then(|f| version(format_name(f))) else { return Vec::new() };
+    info.formats.iter().filter(|f| info.is_wc_root && version(f).is_some_and(|v| v > current)).cloned().collect()
 }
 
 impl Render for WorkingCopies {
@@ -1260,7 +1349,7 @@ impl Browser {
                 .p_2()
                 .rounded(metrics::control_radius())
                 .border_1()
-                .border_color(p.border)
+                .border_color(p.border_popup)
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(locale::message(title, "url", &form.url)))
                 .children(asked.map(|name| field(name, "svn-change-target", &form.target)))
                 .child(field("Commit message:", "svn-change-message", &form.message))

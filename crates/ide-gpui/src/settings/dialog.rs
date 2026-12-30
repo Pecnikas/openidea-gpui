@@ -289,7 +289,10 @@ pub fn split_pairs(text: &str) -> Json {
 fn item(draft: &Entity<Draft>, option: &Opt, scope: PageScope, id: String) -> SettingItem {
     let get = |key: &SharedString| {
         let (draft, key) = (draft.clone(), key.clone());
-        move |cx: &App| draft.read(cx).get(&key, scope)
+        move |cx: &App| match draft.read(cx).get(&key, scope) {
+            Json::Null => default_of(&key),
+            value => value,
+        }
     };
     let put = |key: &SharedString| {
         let (draft, key) = (draft.clone(), key.clone());
@@ -397,7 +400,8 @@ fn default_of(key: &str) -> Json {
     thread_local! {
         static DEFAULTS: Json = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
     }
-    DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null))
+    let default = DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null));
+    if default.is_null() { super::pages::code_style::unset(key) } else { default }
 }
 
 impl Render for SettingsView {
@@ -415,6 +419,7 @@ impl Render for SettingsView {
                 .on_click(move |_, _, cx| draft.update(cx, |d, cx| d.reset(cx)))
         };
         let cancel = Button::new("settings-cancel")
+            .debug_selector(|| "settings-cancel".into())
             .label(tr("Cancel"))
             .small()
             .on_click(|_, window, cx| window.close_dialog(cx));
@@ -444,6 +449,12 @@ impl Render for SettingsView {
             .child(div().flex_1().min_h_0().child(self.render_settings(window.viewport_size().width < px(760.))))
             .child(
                 div()
+                    .relative()
+                    .child(
+                        canvas(|bounds, window, cx| buttons_at(bounds.top(), window, cx), |_, _, _, _| {})
+                            .absolute()
+                            .size_full(),
+                    )
                     .flex()
                     .items_center()
                     .gap_2()
@@ -498,6 +509,24 @@ pub fn open(backend: Backend, page: Option<&str>, window: &mut Window, cx: &mut 
 pub struct OpenSettingsView(pub Option<WeakEntity<SettingsView>>);
 
 impl Global for OpenSettingsView {}
+
+/// The top of the button row in the window, as last drawn.
+struct ButtonsTop(Pixels);
+
+impl Global for ButtonsTop {}
+
+fn buttons_at(top: Pixels, window: &mut Window, cx: &mut App) {
+    if cx.try_global::<ButtonsTop>().is_none_or(|at| at.0 != top) {
+        cx.set_global(ButtonsTop(top));
+        window.on_next_frame(|window, _| window.refresh());
+    }
+}
+
+/// Where the button row starts while Settings is open: balloons, drawn above the dialog, stay clear of it.
+pub fn buttons_top(cx: &App) -> Option<Pixels> {
+    current(cx)?;
+    cx.try_global::<ButtonsTop>().map(|at| at.0)
+}
 
 /// The Settings view on display.
 pub fn current(cx: &App) -> Option<Entity<SettingsView>> {
@@ -558,6 +587,7 @@ mod tests {
     /// Names, samples and units that read the same in Russian.
     #[rustfmt::skip]
     const SAME_IN_RUSSIAN: &[&str] = &[
+        "Emmet",
         "Markdown",
         "PascalCase",
         "SCREAMING_SNAKE_CASE",

@@ -127,10 +127,54 @@ impl<'t> Lists<'t> {
         None
     }
 
+    /// The comments at the start of `r`, blanks between them aside, and where they end.
+    fn comments(&self, r: Range<usize>) -> (Vec<Range<usize>>, usize) {
+        let (mut found, mut at) = (Vec::new(), r.start);
+        loop {
+            at += self.text[at..r.end].len() - self.text[at..r.end].trim_start().len();
+            let comment = (at < r.end).then(|| literal_at(self.root?, at)).flatten();
+            let comment = comment.filter(|(node, kind)| *kind == Kind::Comment && self.comment != Some(node.id()));
+            let Some(end) = comment.map(|(node, _)| node.end_byte()).filter(|end| *end > at) else { break };
+            found.push(at..end.min(r.end));
+            at = end.min(r.end);
+        }
+        (found, at)
+    }
+
+    /// The element between two commas, `None` when there are only comments. A line comment at the end of a line stays
+    /// there: moved along, `b // last` would take the comma after it into the comment. Others belong to the element.
+    fn without_line_comments(&self, r: Range<usize>) -> Option<Range<usize>> {
+        static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?://|#(?:[^=]|$)|--|['!%;])").unwrap());
+        let is_line = |c: &&Range<usize>| {
+            let text = &self.text[(*c).clone()];
+            LINE.is_match(text) && !text.starts_with("--[[") && !text.starts_with("--[=")
+        };
+        let (before, code) = self.comments(r.clone());
+        if code >= r.end {
+            return before.is_empty().then_some(r);
+        }
+        let mut end = r.end;
+        let mut at = code;
+        // Past the code, the comments up to the comma.
+        while at < r.end {
+            let (after, next) = self.comments(at..r.end);
+            if next >= r.end {
+                end = after.iter().find(is_line).map_or(r.end, |c| c.start);
+                break;
+            }
+            let step = self.text[next..].chars().next().map_or(1, char::len_utf8);
+            at = self.literal_end(next).unwrap_or(next + step).max(next + step);
+        }
+        let own = before.iter().find(is_line).filter(|c| !self.text[r.start..c.start].contains('\n'));
+        let start = own.map_or(r.start, |c| crate::actions::line_end(self.text, c.start));
+        Some(start..end)
+    }
+
     /// The elements between `from` and `to`, without the blanks around them.
     fn elements(&self, from: usize, to: usize) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut push = |r: Range<usize>| {
+            let Some(r) = self.without_line_comments(r) else { return };
             let raw = &self.text[r.clone()];
             let start = r.start + raw.len() - raw.trim_start().len();
             let element = start..start + raw.trim().len();
@@ -276,7 +320,29 @@ mod tests {
                 "class A { void F(int |x, Dictionary<string, List<int>> m) {} }",
             ),
             ("typescriptreact", "f(<b a={[1, 2]}>x, y</b>, |z)", "f(|z, <b a={[1, 2]}>x, y</b>)"),
-            ("python", "f(a, # don't, (stop\n  b, |c)", "f(a, |c, # don't, (stop\n  b)"),
+            ("python", "f(a, # don't, (stop\n  b, |c)", "f(a, # don't, (stop\n  |c, b)"),
+            ("javascript", "[\n  a,\n  |b // second\n]", "[\n  |b,\n  a // second\n]"),
+            ("python", "[\n  a,  # first\n  |b  # second\n]", "[\n  |b,  # first\n  a  # second\n]"),
+            ("rust", "fn g() { f(\n  a // first\n  , |b) }", "fn g() { f(\n  |b // first\n  , a) }"),
+            (
+                "java",
+                "class A {{ f(\n  a,\n  |b /* second */ // last\n); }}",
+                "class A {{ f(\n  |b /* second */,\n  a // last\n); }}",
+            ),
+            ("lua", "f(\n  a, -- one\n  |b -- two\n)", "f(\n  |b, -- one\n  a -- two\n)"),
+            ("lua", "f(a, --[[ y\n z ]] |b)", "f(--[[ y\n z ]] |b, a)"),
+            (
+                "typescript",
+                "f( // all\n  a, // first\n  |b, // second\n)",
+                "f( // all\n  |b, // first\n  a, // second\n)",
+            ),
+            ("javascript", "f(a /* x */, /* y */ |b /* z */)", "f(/* y */ |b /* z */, a /* x */)"),
+            (
+                "javascript",
+                "f(\n  // one\n  a, // 1\n  // two\n  |b // 2\n)",
+                "f(\n  // two\n  |b, // 1\n  // one\n  a // 2\n)",
+            ),
+            ("javascript", "f(a, |b, // 1)\n  c)", "f(|b, a, // 1)\n  c)"),
             ("kotlin", "fun f() { f(a, /* don't, stop */ b, |c) }", "fun f() { f(a, |c, /* don't, stop */ b) }"),
             ("kotlin", "// f(a, |b)", "// f(|b, a)"),
             ("yaml", "x: [\"a, b\", |c]", "x: [|c, \"a, b\"]"),
@@ -286,6 +352,8 @@ mod tests {
         ] {
             assert_eq!(moved(language, from, false), to, "{language}");
         }
+        let last = "f(\n  a,\n  |b,\n  // c,\n)";
+        assert_eq!(moved("javascript", last, true), last, "a comment is no element");
         for language in ["java", "typescript", "rust", "kotlin", "csharp"] {
             assert_eq!(moved(language, "f(a < b, c > |d)", false), "f(c > |d, a < b)", "{language}");
             assert_eq!(moved(language, "f(a<b, c>|d)", false), "f(c>|d, a<b)", "{language}");

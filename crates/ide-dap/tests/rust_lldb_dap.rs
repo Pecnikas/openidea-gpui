@@ -310,7 +310,8 @@ async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_sh
     let dir = project("watch");
     std::fs::write(dir.join("src/main.rs"), WATCH).unwrap();
     let source = dir.join("src/main.rs");
-    let main = FunctionBreakpoint { name: "main".into(), condition: None, hit_condition: None, enabled: true };
+    let main =
+        FunctionBreakpoint { name: "main".into(), path: None, condition: None, hit_condition: None, enabled: true };
     let (manager, owner, events) = manager();
     manager.set_function_breakpoints("test", vec![main]).await.unwrap();
     // The line of the first `bump(&mut p)`, for the watchpoint.
@@ -335,6 +336,7 @@ async fn a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_sh
     let id = info.data_id.expect("p.x can be watched");
     let watch = DataBreakpoint {
         data_id: id,
+        path: None,
         access_type: Some("write".into()),
         condition: None,
         hit_condition: None,

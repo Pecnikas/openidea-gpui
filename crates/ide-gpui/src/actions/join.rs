@@ -41,6 +41,59 @@ struct Quoted<'a> {
     body: &'a str,
 }
 
+/// Whether a line starting with `.` goes on with a member access; elsewhere it may start a word.
+fn has_leading_dot_members(language: &str) -> bool {
+    matches!(
+        language,
+        "arduino"
+            | "arkts"
+            | "astro"
+            | "c"
+            | "cpp"
+            | "csharp"
+            | "dart"
+            | "fsharp"
+            | "gdscript"
+            | "groovy"
+            | "java"
+            | "javascript"
+            | "javascriptreact"
+            | "kotlin"
+            | "objective-c"
+            | "objective-cpp"
+            | "python"
+            | "ruby"
+            | "rust"
+            | "scala"
+            | "swift"
+            | "typescript"
+            | "typescriptreact"
+            | "zig"
+    )
+}
+
+/// Whether `before` and `after`, trimmed at the line break between them, join without a space.
+pub(super) fn tight(language: &str, before: &str, after: &str) -> bool {
+    if before.is_empty() || after.is_empty() {
+        return true;
+    }
+    // `{` and `[[` are words in a shell, so `{echo` is another command.
+    if language == "shellscript"
+        && (re!(r"(?:(?:^|[\s();&|])\{|(?:^|\s)\[\[?)$").is_match(before) || after.starts_with(['}', ']']))
+    {
+        return false;
+    }
+    if before.ends_with(['(', '[', '{']) {
+        return true;
+    }
+    // `a.b()`, not `= .red` or `x ?? .red` in Swift, nor `[a, ...b]`.
+    if after.starts_with('.') {
+        return has_leading_dot_members(language)
+            && re!(r#"(?:[\p{L}\p{N}_$)\]}"'`]|\S[!>/]|[^\s?]\?)$"#).is_match(before);
+    }
+    after.starts_with([')', ']', '}', ',', ';'])
+}
+
 fn ends_in_backslash(line: &str) -> bool {
     (line.len() - line.trim_end_matches('\\').len()) % 2 == 1
 }
@@ -129,7 +182,7 @@ impl<'a> Joiner<'a> {
     /// no text: the usual separator. Not an escaped backslash, and not one in a comment or a string.
     pub fn continuation(&self, eol: usize) -> Option<(usize, Option<&'static str>)> {
         let kind = match self.language {
-            "shellscript" | "bash" | "sh" | "dockerfile" | "c" | "cpp" => Continued::Splice,
+            "shellscript" | "bash" | "sh" | "fish" | "dockerfile" | "c" | "cpp" => Continued::Splice,
             "python" => Continued::Token,
             "properties" => Continued::Value,
             _ => return None,
@@ -384,10 +437,46 @@ mod tests {
     }
 
     #[test]
+    fn words_stay_apart() {
+        for (language, text, expected) in [
+            // Shell: `{`, `}`, `[[` and `]]` are words, and so is a path.
+            ("shellscript", "f() {\n  echo hi;\n}", "f() { echo hi; }"),
+            ("shellscript", "{\n  echo hi;\n}", "{ echo hi; }"),
+            ("shellscript", "if [[\n  -f a &&\n  -f b\n]]; then", "if [[ -f a && -f b ]]; then"),
+            ("shellscript", "files=(\n  a\n  ./b\n  .env\n)", "files=(a ./b .env)"),
+            ("shellscript", "x=$(\n  pwd\n)", "x=$(pwd)"),
+            // A leading dot starts a selector, a word of text or an operator.
+            ("css", ".nav\n.item {", ".nav .item {"),
+            ("markdown", "Copy the\n.env file", "Copy the .env file"),
+            ("nix", "[\n  ./a.nix\n  ./b.nix\n]", "[./a.nix ./b.nix]"),
+            ("php", "$a = 1\n  . $b;", "$a = 1 . $b;"),
+            // Swift rejects `=.red`.
+            ("swift", "let color: Color =\n  .red", "let color: Color = .red"),
+            ("swift", "color ??\n  .red", "color ?? .red"),
+            ("javascript", "[\n  a,\n  ...b\n]", "[a, ...b]"),
+            ("java", "list.stream()\n    .map(f)\n    .toList();", "list.stream().map(f).toList();"),
+            ("swift", "view!\n  .frame()", "view!.frame()"),
+            ("kotlin", "a?\n  .b", "a?.b"),
+            ("javascript", "f(\n  a\n  , {\n    b: 1\n  }\n)", "f(a, {b: 1})"),
+            ("c", "p = {\n  .x = 1\n};", "p = {.x = 1};"),
+            // Blank lines between them.
+            ("java", "int\n\n  a;", "int a;"),
+            ("swift", "let color: Color =\n\n\n  .red", "let color: Color = .red"),
+            ("java", "list\n\n  .size()", "list.size()"),
+            ("java", "f(\n\n  a\n\n)", "f(a)"),
+            ("java", "\n\nint a;\n\nint b;", "int a; int b;"),
+            ("shellscript", "{\n\n  echo hi;\n\n}", "{ echo hi; }"),
+        ] {
+            assert_eq!(joined(language, &format!("¦{text}¦")), expected, "{language}");
+        }
+    }
+
+    #[test]
     fn a_line_continuation_backslash_goes() {
         for (language, text, expected) in [
             ("shellscript", "docker run \\\n  -it alpine", "docker run¦ -it alpine"),
             ("shellscript", "docker build \\\n  .", "docker build¦ ."),
+            ("fish", "docker build \\\n  .", "docker build¦ ."),
             ("shellscript", "[ \\\n  -f a ]", "[¦ -f a ]"),
             ("shellscript", "echo foo\\\nbar", "echo foo¦bar"),
             ("shellscript", "echo foo\\\n  bar", "echo foo¦ bar"),

@@ -1,6 +1,6 @@
-//! The string actions in Show Context Actions (Alt+Enter) of a Java file: Break string on '\n', Replace with regular
-//! string literal, Copy String Concatenation Text and Copy String Literal Text to the Clipboard. They read the syntax
-//! tree, so they are offered before the language server is ready.
+//! The syntax actions in Show Context Actions (Alt+Enter) of a Java file: Swap 'if' statements, Break string on '\n',
+//! Replace with regular string literal, Copy String Concatenation Text and Copy String Literal Text to the Clipboard.
+//! They read the syntax tree, so they are offered before the language server is ready.
 
 use crate::backend::Backend;
 use crate::editor::DocView;
@@ -68,6 +68,9 @@ impl CodeActionProvider for Strings {
                         }
                         if let Some(edits) = syntax.java_text_block_to_string(&text, caret, &unit) {
                             found.push(rewrite("Replace with regular string literal", &text, caret, edits));
+                        }
+                        if let Some(edits) = syntax.java_swap_ifs(&text, caret) {
+                            found.push(rewrite("Swap 'if' statements", &text, caret, edits));
                         }
                     }
                     if let Some(string) = syntax.java_string_at(&LanguageId::new("java"), &text, caret) {

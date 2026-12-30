@@ -6,6 +6,7 @@
 //! A minimum level and a filter expression (`query`) narrow the lines; filters used before are kept across restarts.
 //! The lines shown can be saved, and the selected ones copied, in `adb logcat -v threadtime` form.
 
+pub mod completion;
 pub mod query;
 
 use crate::backend::Backend;
@@ -13,7 +14,7 @@ use crate::icons;
 use crate::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Position};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_android::{AndroidDevice, BootedSimulator, LogcatLevel, LogcatLine};
@@ -27,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use crate::links::{self, Link};
 
-actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines]);
+actions!(logcat, [OlderFilter, NewerFilter, CopyLines, SelectAllLines, CompleteFilter, AcceptFilter, CloseCompletion]);
 
 /// Kept lines; a chatty device must not grow the buffer without bound.
 pub const MAX_LINES: usize = 20_000;
@@ -277,6 +278,10 @@ pub struct LogcatPanel {
     level_menu: Option<Point<Pixels>>,
     filter: Entity<InputState>,
     compiled: query::Filter,
+    /// What completes the filter at its caret, and the row picked.
+    suggestions: Vec<completion::Suggestion>,
+    picked: usize,
+    suggested: ScrollHandle,
     /// Filters used before, newest first; ↑/↓ in the box and the history menu walk it.
     history: Vec<String>,
     /// Where ↑/↓ are in the history, and the text typed before it; `None` while the box holds typed text.
@@ -317,7 +322,9 @@ impl LogcatPanel {
             InputEvent::Change => {
                 this.browse = None;
                 this.query_changed(cx);
+                this.suggest(false, cx);
             }
+            InputEvent::Blur => this.close_completion(cx),
             InputEvent::PressEnter { .. } => {
                 this.browse = None;
                 this.remember_filter(cx);
@@ -358,6 +365,9 @@ impl LogcatPanel {
             level_menu: None,
             filter,
             compiled: query::Filter::default(),
+            suggestions: Vec::new(),
+            picked: 0,
+            suggested: ScrollHandle::new(),
             history,
             browse: None,
             history_menu: None,
@@ -411,6 +421,101 @@ impl LogcatPanel {
     pub fn set_filter(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.filter.update(cx, |f, cx| f.set_value(text.to_owned(), window, cx));
         self.query_changed(cx);
+    }
+
+    pub fn suggestions(&self) -> &[completion::Suggestion] {
+        &self.suggestions
+    }
+
+    fn suggest(&mut self, explicit: bool, cx: &mut Context<Self>) {
+        let input = self.filter.read(cx);
+        let lookup = query::Lookup { processes: Some(&self.processes), mine: &self.mine, now: None };
+        let lines = self.lines.iter().rev().map(|row| &*row.line);
+        self.suggestions = completion::suggest(&input.value(), input.cursor(), lines, &lookup, explicit);
+        self.picked = 0;
+        self.suggested.set_offset(Point::default());
+        cx.notify();
+    }
+
+    fn close_completion(&mut self, cx: &mut Context<Self>) {
+        self.suggestions.clear();
+        cx.notify();
+    }
+
+    fn pick_suggestion(&mut self, by: isize, cx: &mut Context<Self>) {
+        self.picked = (self.picked as isize + by).rem_euclid(self.suggestions.len() as isize) as usize;
+        self.suggested.scroll_to_item(self.picked);
+        cx.notify();
+    }
+
+    fn accept_suggestion(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.suggestions.get(index).cloned() else { return };
+        let (text, caret) = completion::apply(&self.filter_text(cx), &item);
+        let character = text[..caret].encode_utf16().count() as u32;
+        self.browse = None;
+        self.filter.update(cx, |f, cx| {
+            f.set_value(text, window, cx);
+            f.set_cursor_position(Position { line: 0, character }, window, cx);
+        });
+        self.query_changed(cx);
+        self.suggestions.clear();
+        if item.key {
+            self.suggest(false, cx);
+        }
+    }
+
+    fn completion_popup(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if self.suggestions.is_empty() {
+            return None;
+        }
+        let p = *theme::palette(cx);
+        let rows = self.suggestions.iter().enumerate().map(|(i, item)| {
+            div()
+                .id(("logcat-suggestion", i))
+                .debug_selector(move || format!("logcat-suggestion-{i}"))
+                .flex_none()
+                .h(px(24.))
+                .px_2()
+                .flex()
+                .items_center()
+                .gap_2()
+                .rounded(metrics::control_radius())
+                .cursor_pointer()
+                .when(i == self.picked, |d| d.bg(p.hover))
+                .child(div().min_w_0().truncate().child(item.label.clone()))
+                .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(item.detail.clone()))
+                // The field keeps the focus.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        this.accept_suggestion(i, window, cx)
+                    }),
+                )
+        });
+        let popup = div()
+            .id("logcat-completion")
+            .debug_selector(|| "logcat-completion".to_owned())
+            .occlude()
+            .absolute()
+            .top_full()
+            .left_0()
+            .right_0()
+            .mt(px(2.))
+            .p_1()
+            .max_h(px(260.))
+            .flex()
+            .flex_col()
+            .overflow_y_scroll()
+            .track_scroll(&self.suggested)
+            .bg(p.popup)
+            .border_1()
+            .border_color(p.border_popup)
+            .rounded(metrics::control_radius())
+            .shadow(theme::popup_shadow(theme::is_dark(cx)))
+            .children(rows);
+        Some(deferred(popup).with_priority(1))
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
@@ -1206,101 +1311,119 @@ impl Render for LogcatPanel {
                 this.picker = Some(window.mouse_position());
                 cx.notify()
             }));
-        let toolbar = div()
-            .flex_none()
-            .h(px(30.))
-            .px_2()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap_1()
-            .border_b_1()
-            .border_color(p.border)
-            .child(picker)
-            .child(
-                div()
-                    .id("logcat-level")
-                    .debug_selector(|| "logcat-level".to_owned())
-                    .h(px(24.))
-                    .px_2()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap_1()
-                    .flex_none()
-                    .rounded(metrics::control_radius())
-                    .cursor_pointer()
-                    .hover(|d| d.bg(p.hover))
-                    .tooltip(theme::tooltip("Minimum Level"))
-                    .child(level_name(self.level))
-                    .child(icons::icon("chevron-down", metrics::ICON, cx))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.level_menu = Some(window.mouse_position());
+        let toolbar =
+            div()
+                .flex_none()
+                .h(px(30.))
+                .px_2()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_1()
+                .border_b_1()
+                .border_color(p.border)
+                .child(picker)
+                .child(
+                    div()
+                        .id("logcat-level")
+                        .debug_selector(|| "logcat-level".to_owned())
+                        .h(px(24.))
+                        .px_2()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_1()
+                        .flex_none()
+                        .rounded(metrics::control_radius())
+                        .cursor_pointer()
+                        .hover(|d| d.bg(p.hover))
+                        .tooltip(theme::tooltip("Minimum Level"))
+                        .child(level_name(self.level))
+                        .child(icons::icon("chevron-down", metrics::ICON, cx))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.level_menu = Some(window.mouse_position());
+                            cx.notify()
+                        })),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(120.))
+                        .relative()
+                        .key_context(if self.suggestions.is_empty() {
+                            "LogcatFilter"
+                        } else {
+                            "LogcatFilter LogcatCompletion"
+                        })
+                        .on_action(cx.listener(|this, _: &OlderFilter, window, cx| match this.suggestions.is_empty() {
+                            true => this.recall(true, window, cx),
+                            false => this.pick_suggestion(-1, cx),
+                        }))
+                        .on_action(cx.listener(|this, _: &NewerFilter, window, cx| match this.suggestions.is_empty() {
+                            true => this.recall(false, window, cx),
+                            false => this.pick_suggestion(1, cx),
+                        }))
+                        .on_action(cx.listener(|this, _: &CompleteFilter, _, cx| this.suggest(true, cx)))
+                        .on_action(cx.listener(|this, _: &AcceptFilter, window, cx| {
+                            this.accept_suggestion(this.picked, window, cx)
+                        }))
+                        .on_action(cx.listener(|this, _: &CloseCompletion, _, cx| this.close_completion(cx)))
+                        .when(self.compiled.error.is_some(), |d| {
+                            d.rounded(metrics::control_radius()).border_1().border_color(p.danger)
+                        })
+                        .child(Input::new(&self.filter).small())
+                        .children(self.completion_popup(cx)),
+                )
+                .child(tool_button("logcat-history", "search", "Filter History", false, cx).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.reload_history(cx);
+                        this.history_menu = (!this.history.is_empty()).then(|| window.mouse_position());
                         cx.notify()
+                    },
+                )))
+                .child(
+                    tool_button(
+                        "logcat-pause",
+                        if self.paused { "resume" } else { "pause" },
+                        if self.paused { "Resume" } else { "Pause" },
+                        self.paused,
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        let paused = !this.paused;
+                        this.set_paused(paused, cx)
                     })),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(120.))
-                    .key_context("LogcatFilter")
-                    .on_action(cx.listener(|this, _: &OlderFilter, window, cx| this.recall(true, window, cx)))
-                    .on_action(cx.listener(|this, _: &NewerFilter, window, cx| this.recall(false, window, cx)))
-                    .when(self.compiled.error.is_some(), |d| {
-                        d.rounded(metrics::control_radius()).border_1().border_color(p.danger)
-                    })
-                    .child(Input::new(&self.filter).small()),
-            )
-            .child(tool_button("logcat-history", "search", "Filter History", false, cx).on_click(cx.listener(
-                |this, _, window, cx| {
-                    this.reload_history(cx);
-                    this.history_menu = (!this.history.is_empty()).then(|| window.mouse_position());
-                    cx.notify()
-                },
-            )))
-            .child(
-                tool_button(
-                    "logcat-pause",
-                    if self.paused { "resume" } else { "pause" },
-                    if self.paused { "Resume" } else { "Pause" },
-                    self.paused,
-                    cx,
                 )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let paused = !this.paused;
-                    this.set_paused(paused, cx)
-                })),
-            )
-            .child(
-                tool_button(
-                    "logcat-end",
-                    "scroll-to-end",
-                    if self.following() { "Following the End" } else { "Scroll to End" },
-                    self.following(),
-                    cx,
+                .child(
+                    tool_button(
+                        "logcat-end",
+                        "scroll-to-end",
+                        if self.following() { "Following the End" } else { "Scroll to End" },
+                        self.following(),
+                        cx,
+                    )
+                    .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
                 )
-                .on_click(cx.listener(|this, _, _, cx| this.scroll_to_end(cx))),
-            )
-            .child(tool_button("logcat-wrap", "soft-wrap", "Soft-Wrap", self.wrap, cx).on_click(cx.listener(
-                |this, _, _, cx| {
-                    let wrap = !this.wrap;
-                    this.set_wrap(wrap, cx)
-                },
-            )))
-            .child(
-                tool_button("logcat-save", "export", "Save Log\u{2026}", false, cx)
-                    .when(!self.shown.is_empty(), |d| d.on_click(cx.listener(|this, _, _, cx| this.ask_save(cx)))),
-            )
-            .child(
-                tool_button("logcat-clear", "trash", "Clear", false, cx)
-                    .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
-            )
-            .child(
-                tool_button("logcat-refresh", "refresh", "Refresh Devices", false, cx)
-                    .when(!self.loading_devices, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| this.refresh_devices(cx)))
-                    }),
-            );
+                .child(tool_button("logcat-wrap", "soft-wrap", "Soft-Wrap", self.wrap, cx).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        let wrap = !this.wrap;
+                        this.set_wrap(wrap, cx)
+                    },
+                )))
+                .child(
+                    tool_button("logcat-save", "export", "Save Log\u{2026}", false, cx)
+                        .when(!self.shown.is_empty(), |d| d.on_click(cx.listener(|this, _, _, cx| this.ask_save(cx)))),
+                )
+                .child(
+                    tool_button("logcat-clear", "trash", "Clear", false, cx)
+                        .on_click(cx.listener(|this, _, _, cx| this.clear(cx))),
+                )
+                .child(
+                    tool_button("logcat-refresh", "refresh", "Refresh Devices", false, cx)
+                        .when(!self.loading_devices, |d| {
+                            d.on_click(cx.listener(|this, _, _, cx| this.refresh_devices(cx)))
+                        }),
+                );
         let empty = |title: &str, detail: &str| {
             div()
                 .flex_1()

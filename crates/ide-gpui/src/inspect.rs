@@ -7,7 +7,7 @@
 use crate::backend::Backend;
 use crate::editor::EditorArea;
 use crate::lsp::Intel;
-use crate::prompt::Level;
+use crate::prompt::{Choice, Level, Prompt};
 use crate::quick::{Item, ItemRun};
 use crate::theme::{self, metrics};
 use crate::workspace::{ToolId, Workspace};
@@ -45,6 +45,8 @@ pub enum Scope {
     File(PathBuf),
     /// The files Git lists as changed, without the deleted ones.
     Uncommitted,
+    /// The project's files whose name matches a mask (`*.py, !*.min.js`).
+    Mask(String),
 }
 
 fn name_of(path: &Path) -> String {
@@ -58,8 +60,41 @@ impl Scope {
             Scope::Module(dir) => format!("Module '{}'", name_of(dir)),
             Scope::File(file) => format!("File '{}'", name_of(file)),
             Scope::Uncommitted => "Uncommitted Files".to_owned(),
+            Scope::Mask(mask) => format!("{} ({mask})", Scope::Project.label(root)),
         }
     }
+}
+
+/// `mask` as a scope pattern, so that only matching files are listed and counted. A name is matched in any case; a
+/// glob with a `/` matches none.
+fn mask_pattern(mask: &str) -> String {
+    let term = |glob: &str| {
+        let mut out = "file:".to_owned();
+        for c in glob.chars() {
+            let (mut lower, mut upper) = (c.to_lowercase(), c.to_uppercase());
+            match (lower.next(), lower.next(), upper.next(), upper.next()) {
+                (Some(l), None, Some(u), None) if l != u => out.extend(['[', l, u, ']']),
+                _ if "\\[]{}()&|!".contains(c) => out.extend(['\\', c]),
+                _ => out.push(c),
+            }
+        }
+        out
+    };
+    let globs = || mask.split([',', ';']).map(str::trim).filter(|g| !g.is_empty());
+    let terms = |all: Vec<&str>| -> Vec<String> {
+        all.into_iter().filter(|g| !g.is_empty() && !g.contains('/')).map(term).collect()
+    };
+    let include: Vec<&str> = globs().filter(|g| !g.starts_with('!')).collect();
+    let exclude = terms(globs().filter_map(|g| g.strip_prefix('!')).map(str::trim).collect());
+    let mut pattern = match (include.is_empty(), terms(include)) {
+        (true, _) => "file:*".to_owned(),
+        (false, terms) if terms.is_empty() => "(file:* && !file:*)".to_owned(),
+        (false, terms) => format!("({})", terms.join(" || ")),
+    };
+    if !exclude.is_empty() {
+        pattern += &format!(" && !({})", exclude.join(" || "));
+    }
+    pattern
 }
 
 /// The folder of the build file nearest to `path` inside `root` (a Gradle or Maven module, a crate, a package), or
@@ -464,8 +499,28 @@ pub fn inspect_current_file(ws: &mut Workspace, window: &mut Window, cx: &mut Co
 }
 
 /// Run Inspection by Name (⌥⇧⌘I): the inspections the last run and the open files reported; the one chosen runs
-/// alone over the project.
+/// alone over the project, or over the files that match the mask set in the last row.
 pub fn choose_by_name(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+    choose_by_name_in(ws, String::new(), window, cx)
+}
+
+/// Asks for the file mask of Run Inspection by Name, then shows its list again.
+fn ask_mask(ws: &mut Workspace, mask: String, window: &mut Window, cx: &mut Context<Workspace>) {
+    let weak = cx.entity().downgrade();
+    let set = Choice::new("OK", move |value, window, cx| {
+        let mask = value.unwrap_or_default().trim().to_owned();
+        weak.update(cx, |ws, cx| choose_by_name_in(ws, mask, window, cx)).ok();
+    });
+    let prompt = Prompt {
+        title: "File mask".into(),
+        body: crate::locale::text("Names of the files to inspect, such as *.py, !*.min.js. Empty: all files.").into(),
+        input: Some(mask),
+        choices: vec![set.primary(), Choice::cancel()],
+    };
+    ws.overlay().update(cx, |o, cx| o.ask(prompt, window, cx));
+}
+
+fn choose_by_name_in(ws: &mut Workspace, mask: String, window: &mut Window, cx: &mut Context<Workspace>) {
     let Some(root) = ws.project().map(|p| p.root.clone()) else { return };
     let mut kinds = ws.inspection().read(cx).kinds();
     kinds.extend(ws.intel().read(cx).files().iter().flat_map(|(_, ds)| ds.iter().map(kind_of)));
@@ -475,12 +530,28 @@ pub fn choose_by_name(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
         return ws.notify(Level::Info, "No inspections known yet: run Inspect Code first", cx);
     }
     let weak = cx.entity().downgrade();
+    let scope = if mask.is_empty() { Scope::Project } else { Scope::Mask(mask.clone()) };
+    let set_mask = {
+        let (weak, mask) = (weak.clone(), mask.clone());
+        ItemRun::new(move |window, cx| {
+            weak.update(cx, |ws, cx| ask_mask(ws, mask.clone(), window, cx)).ok();
+        })
+    };
+    let mask_row = Item {
+        label: crate::locale::text("File mask\u{2026}").to_string(),
+        detail: mask,
+        path: root.clone(),
+        pos: None,
+        find: None,
+        run: Some(set_mask),
+        pinned: true,
+    };
     let items = kinds
         .into_iter()
         .map(|kind| {
-            let (weak, chosen) = (weak.clone(), kind.clone());
+            let (weak, chosen, scope) = (weak.clone(), kind.clone(), scope.clone());
             let run = ItemRun::new(move |window, cx| {
-                weak.update(cx, |ws, cx| start(ws, Scope::Project, Some(chosen.clone()), window, cx)).ok();
+                weak.update(cx, |ws, cx| start(ws, scope.clone(), Some(chosen.clone()), window, cx)).ok();
             });
             Item {
                 label: kind,
@@ -492,6 +563,7 @@ pub fn choose_by_name(ws: &mut Workspace, window: &mut Window, cx: &mut Context<
                 pinned: false,
             }
         })
+        .chain(std::iter::once(mask_row))
         .collect();
     ws.quick().update(cx, |q, cx| q.pick("Run Inspection by Name".to_owned(), items, window, cx));
 }
@@ -547,6 +619,7 @@ pub fn cleanup_current(ws: &mut Workspace, window: &mut Window, cx: &mut Context
 pub(crate) async fn search_scope(host: &Host, w: &str, scope: Scope) -> IdeResult<SearchScope> {
     Ok(match scope {
         Scope::Project => SearchScope::Project,
+        Scope::Mask(mask) => SearchScope::Pattern { pattern: mask_pattern(&mask) },
         Scope::Module(dir) => SearchScope::Directory { path: dir.into() },
         Scope::File(file) => SearchScope::Files { paths: vec![file.into()] },
         Scope::Uncommitted => {
@@ -599,6 +672,12 @@ impl InspectPanel {
         intel: Entity<Intel>,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.subscribe(&intel, |this, _, event, cx| {
+            if let Some((path, change)) = crate::search::Change::of(event) {
+                this.follow(path, change, cx);
+            }
+        })
+        .detach();
         Self {
             workspace,
             analysis: None,
@@ -624,6 +703,30 @@ impl InspectPanel {
             task: None,
             fixing: None,
         }
+    }
+
+    /// The text of `path` changed: what was found in it stays on its code.
+    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> crate::search::Change<'a>, cx: &mut Context<Self>) {
+        let here = |found: &&mut Found| found.path == path;
+        let mut found: Vec<&mut Found> = self.files.get_mut(path).into_iter().collect();
+        found.extend(self.incoming.iter_mut().filter(here));
+        let analysis = self.analysis.clone().filter(|panel| panel.read(cx).has(path));
+        if found.is_empty() && analysis.is_none() {
+            return;
+        }
+        let change = change();
+        for problem in found.into_iter().flat_map(|f| &mut f.diagnostics) {
+            change.follow_range(&mut problem.range);
+        }
+        if let Some(Node::Problem(_, _, file, at, _)) = &mut self.selected
+            && file == path
+        {
+            *at = change.follow(*at);
+        }
+        if let Some(panel) = analysis {
+            panel.update(cx, |panel, cx| panel.follow(path, &change, cx));
+        }
+        cx.notify();
     }
 
     pub fn focus_handle(&self) -> &FocusHandle {
@@ -1217,6 +1320,31 @@ mod tests {
 
     fn found(rel: &str, diagnostics: Vec<Diagnostic>) -> Found {
         Found { path: PathBuf::from("/p").join(rel), rel: rel.to_owned(), diagnostics }
+    }
+
+    #[test]
+    fn a_mask_lists_the_files_with_matching_names() {
+        let matches = |mask: &str, path: &str| {
+            ide_search::ScopePattern::parse(&super::mask_pattern(mask))
+                .unwrap_or_else(|e| panic!("{mask}: {e:?}"))
+                .matches(path)
+        };
+        for (mask, path, expected) in [
+            ("", "a/b.ts", true),
+            ("*.ts", "a/b.TS", true),
+            ("*.ts; *.py", "a/b.py", true),
+            ("*.ts", "a/b.tsx", false),
+            ("*.js, !*.min.js", "x.min.js", false),
+            ("*.js, !*.min.js", "x.js", true),
+            ("!b.ts", "a/b.ts", false),
+            ("!b.ts", "a/c.md", true),
+            ("src/*.ts", "src/a.ts", false),
+            ("a (1) && [b].ts", "src/a (1) && [b].ts", true),
+            ("{a,b}.ts", "a.ts", false),
+            ("?.ts", "b.ts", true),
+        ] {
+            assert_eq!(matches(mask, path), expected, "{mask} on {path}");
+        }
     }
 
     #[test]

@@ -1,12 +1,13 @@
 //! Find and replace in files; also lists the references the editor asks for.
 
 use crate::backend::Backend;
+use crate::findpreview::{FindPreview, Place};
 use crate::lsp::{self, Intel, IntelEvent};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use futures::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState, Rope, RopeExt as _};
 use gpui_kit::component::tooltip::Tooltip;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -30,6 +31,8 @@ pub struct Hit {
     /// UTF-16 column ranges in `text`.
     pub ranges: Vec<(u32, u32)>,
     pub offset: u32,
+    /// Where each match starts in the file now, once an edit made `ranges` of `text` no longer say it.
+    moved: Option<Vec<Pos>>,
     pub access: Option<ReferenceAccess>,
     /// Checksum of what the last match has after `text`; the replace compares it with the file.
     rest: Option<u32>,
@@ -37,9 +40,142 @@ pub struct Hit {
 
 impl Hit {
     /// Where each match starts in the file.
-    fn starts(&self) -> impl Iterator<Item = Pos> + '_ {
-        self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0))
+    fn starts(&self) -> Vec<Pos> {
+        let found = || self.ranges.iter().map(|r| Pos::new(self.line, self.offset + r.0)).collect();
+        self.moved.clone().unwrap_or_else(found)
     }
+
+    /// Keeps the match on its code, and its row on the text of the line as long as the match is still there.
+    fn follow(&mut self, by: &TextMove) {
+        let now: Vec<Pos> = self.starts().into_iter().map(|at| by.follow(at)).collect();
+        if !by.apply(self) || self.moved.is_some() {
+            self.line = now.first().map_or(self.line, |at| at.line);
+            self.moved = Some(now);
+        }
+    }
+}
+
+/// How the text of an open file changed.
+pub(crate) enum Change<'a> {
+    Edit(&'a TextEdit),
+    /// Another text took its place: where each of its lines went.
+    Rows(Vec<Option<u32>>),
+}
+
+impl<'a> Change<'a> {
+    /// The file whose text `event` says has changed, and how.
+    pub(crate) fn of(event: &'a IntelEvent) -> Option<(&'a Path, impl FnOnce() -> Self + 'a)> {
+        let path = match event {
+            IntelEvent::Edited(path, _) | IntelEvent::Replaced(path, _) => path,
+            _ => return None,
+        };
+        let change = move || match event {
+            IntelEvent::Edited(_, edit) => Self::Edit(edit),
+            IntelEvent::Replaced(_, texts) => Self::Rows(crate::breakpoints::carried_rows(&texts.0, &texts.1)),
+            _ => Self::Rows(Vec::new()),
+        };
+        Some((path, change))
+    }
+
+    pub(crate) fn follow_range(&self, range: &mut ide_core::Range) {
+        *range = ide_core::Range { start: self.follow(range.start), end: self.follow(range.end) };
+    }
+
+    /// Where `at` is now; a place whose text is gone stays next to it.
+    pub(crate) fn follow(&self, at: Pos) -> Pos {
+        match self {
+            Self::Edit(edit) => {
+                let kept = moved(&HashSet::from([at]), std::slice::from_ref(edit));
+                kept.into_iter().next().unwrap_or(edit.range.start)
+            }
+            Self::Rows(rows) => Pos::new(rows.get(at.line as usize).copied().flatten().unwrap_or(at.line), at.col),
+        }
+    }
+}
+
+/// How the text of an open file changed.
+#[derive(Clone, Debug)]
+pub enum TextMove {
+    /// `edit` in the coordinates of the old text, and the lines of the new one it starts and ends on.
+    Edit { edit: TextEdit, first: String, last: String },
+    /// Another text in place of the old one: where each old line is now.
+    Lines(std::rc::Rc<Vec<Option<u32>>>),
+}
+
+impl TextMove {
+    /// `removed` was replaced with `after[start..end]` (bytes).
+    pub fn edit(after: &Rope, start: usize, removed: &str, end: usize) -> Self {
+        let utf16 = |text: &str| text.encode_utf16().count() as u32;
+        let (from, to) = (after.offset_to_point(start), after.offset_to_point(end));
+        let col = utf16(&after.slice(after.line_start_offset(from.row)..start).to_string());
+        let at = Pos::new(from.row as u32, col);
+        let lines = removed.matches('\n').count() as u32;
+        let last = utf16(removed.rsplit('\n').next().unwrap_or_default());
+        let old_end = Pos::new(at.line + lines, if lines == 0 { col + last } else { last });
+        let new_text = after.slice(start..end).to_string();
+        let line = |row| after.slice_line(row).to_string().trim_end_matches(['\r', '\n']).to_owned();
+        Self::Edit {
+            edit: TextEdit { range: ide_core::Range::new(at, old_end), new_text },
+            first: line(from.row),
+            last: line(to.row),
+        }
+    }
+
+    pub fn replaced(old: &str, new: &str) -> Self {
+        Self::Lines(crate::breakpoints::carried_rows(old, new).into())
+    }
+
+    /// Where `at` is now, see [`Change::follow`].
+    fn follow(&self, at: Pos) -> Pos {
+        match self {
+            Self::Edit { edit, .. } => Change::Edit(edit).follow(at),
+            Self::Lines(rows) => Pos::new(rows.get(at.line as usize).copied().flatten().unwrap_or(at.line), at.col),
+        }
+    }
+
+    /// Moves `hit` with its code. One inside the replaced text keeps what was found: a replace leaves it alone then.
+    /// Whether its ranges still say where the matches are.
+    fn apply(&self, hit: &mut Hit) -> bool {
+        let (edit, first, last) = match self {
+            Self::Lines(rows) => {
+                hit.line = rows.get(hit.line as usize).copied().flatten().unwrap_or(hit.line);
+                return true;
+            }
+            Self::Edit { edit, first, last } => (edit, first, last),
+        };
+        let (start, end) = (edit.range.start, edit.range.end);
+        if hit.line < start.line {
+            return true;
+        }
+        let added = edit.new_text.matches('\n').count() as u32;
+        if hit.line > end.line {
+            hit.line = hit.line + added - (end.line - start.line);
+            return true;
+        }
+        let at = |col| Pos::new(hit.line, hit.offset + col);
+        let after = |(a, _): (u32, u32)| at(a) >= end;
+        let before = |(_, b): (u32, u32)| at(b) <= start;
+        let cut = hit.offset > 0 || hit.rest.is_some() || hit.moved.is_some();
+        if cut || !hit.ranges.iter().all(|r| after(*r) || before(*r)) {
+            // Its line, as far as it is still there.
+            hit.line = start.line + if hit.line == end.line && end.line > start.line { added } else { 0 };
+            return false;
+        }
+        // The line can have been split between two matches: the list keeps one row, at the first of them.
+        let one = std::slice::from_ref(edit);
+        let starts = hit.ranges.iter().map(|&(a, b)| (moved_pos(at(a), one), b - a));
+        let placed: Vec<_> = starts.filter_map(|(at, len)| Some((at?, len))).collect();
+        let Some(&(place, _)) = placed.first() else { return true };
+        hit.line = place.line;
+        hit.ranges = placed.iter().filter(|(p, _)| p.line == place.line).map(|(p, l)| (p.col, p.col + l)).collect();
+        hit.text = if place.line == start.line { first.clone() } else { last.clone() };
+        true
+    }
+}
+
+/// Where `pos` of a text is after `edits` of it; `None` inside replaced text. See [`moved`].
+fn moved_pos(pos: Pos, edits: &[TextEdit]) -> Option<Pos> {
+    moved(&HashSet::from([pos]), edits).into_iter().next()
 }
 
 /// Where `positions` of a text are after `edits` of it (disjoint, in document order, in the original coordinates).
@@ -82,14 +218,15 @@ pub fn is_import_statement(line: &str) -> bool {
 }
 
 /// The scope of a list of usages, by the kind of source root each file is in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum UsageScope {
     All,
     Production,
     Test,
 }
 
-const USAGE_SCOPES: [(UsageScope, &str); 3] = [
+pub const USAGE_SCOPES: [(UsageScope, &str); 3] = [
     (UsageScope::All, "All Places"),
     (UsageScope::Production, "Project Production Files"),
     (UsageScope::Test, "Project Test Files"),
@@ -230,6 +367,8 @@ struct Results {
     rows: Vec<Row>,
     matches: u32,
     limit_hit: bool,
+    /// The search for these usages broke off: there may be more.
+    cut_short: bool,
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
     listed: Option<SearchQuery>,
@@ -276,9 +415,14 @@ pub struct SearchPanel {
     rows: Vec<Row>,
     matches: u32,
     limit_hit: bool,
+    /// The search for these usages broke off: there may be more.
+    cut_short: bool,
     running: bool,
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
+    /// The usages are being read from their files; a list that arrives meanwhile waits in `usages_later`.
+    reading_usages: bool,
+    usages_later: Option<crate::lsp::UsageList>,
     excluded: HashSet<(usize, usize)>,
     /// Excluded matches of the list before a replace, at their new places: the search after it excludes them again.
     carried: HashMap<PathBuf, HashSet<Pos>>,
@@ -302,6 +446,8 @@ pub struct SearchPanel {
     active: Option<PathBuf>,
     open_files: Vec<PathBuf>,
     preview: Option<Preview>,
+    /// The editor shown in place of the copy in `preview` as soon as it is ready.
+    editor_preview: Option<Entity<FindPreview>>,
     preview_task: Option<Task<()>>,
     /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
     functions: HashMap<PathBuf, Vec<FunctionExtent>>,
@@ -364,9 +510,26 @@ impl SearchPanel {
                 IntelEvent::References(title, locations, origin, access) if !this.popup => {
                     this.show_references(title.clone(), locations.clone(), origin.clone(), access.clone(), window, cx)
                 }
-                _ => {}
+                IntelEvent::MoreReferences(request, found) if !this.popup => {
+                    this.more_references(*request, found, window, cx)
+                }
+                IntelEvent::ReferencesDone(request, found) if this.request == Some(*request) => {
+                    (this.request, this.running) = (None, false);
+                    if let Some(found) = found {
+                        this.cut_short = found.cut_short;
+                        this.usages_later = Some(found.clone());
+                        this.replace_references(window, cx);
+                    }
+                    cx.notify();
+                }
+                event => {
+                    if let Some((path, change)) = Change::of(event) {
+                        this.follow(path, change, cx);
+                    }
+                }
             }),
         ];
+        let usage_scope = crate::usagesettings::options(&backend).scope;
         let access = crate::session::ui_load(&backend.dirs.data, "usages-access").unwrap_or((true, true));
         let imports = crate::session::ui_load(&backend.dirs.data, "usages-imports").unwrap_or(true);
         let autoscroll = crate::session::ui_load(&backend.dirs.data, "usages-autoscroll").unwrap_or(false);
@@ -389,14 +552,17 @@ impl SearchPanel {
             rows: Vec::new(),
             matches: 0,
             limit_hit: false,
+            cut_short: false,
             running: false,
+            reading_usages: false,
+            usages_later: None,
             title: None,
             origin: None,
             excluded: HashSet::new(),
             carried: HashMap::new(),
             access,
             imports,
-            usage_scope: UsageScope::All,
+            usage_scope,
             autoscroll,
             preview_scroll: ScrollHandle::new(),
             tabs: Vec::new(),
@@ -411,6 +577,7 @@ impl SearchPanel {
             active: None,
             open_files: Vec::new(),
             preview: None,
+            editor_preview: None,
             preview_task: None,
             functions: HashMap::new(),
             functions_asked: HashSet::new(),
@@ -425,6 +592,27 @@ impl SearchPanel {
             scroll: UniformListScrollHandle::new(),
             _subscriptions: subscriptions,
         }
+    }
+
+    /// Keeps where the usages in `path` were asked for, of every tab, and its functions on their code; `follow_edit`
+    /// moves the results.
+    fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> Change<'a>, cx: &mut Context<Self>) {
+        let mut origins: Vec<&mut Pos> = Vec::new();
+        for origin in self.tabs.iter_mut().map(|t| &mut t.results.origin).chain([&mut self.origin]) {
+            origins.extend(origin.as_mut().filter(|o| o.0 == path).map(|o| &mut o.1));
+        }
+        let functions = self.functions.get_mut(path);
+        if origins.is_empty() && functions.is_none() {
+            return;
+        }
+        let change = change();
+        for at in &mut origins {
+            **at = change.follow(**at);
+        }
+        for f in functions.into_iter().flatten() {
+            f.range = ide_core::Range::new(change.follow(f.range.start), change.follow(f.range.end));
+        }
+        cx.notify();
     }
 
     pub fn groups(&self) -> &[Group] {
@@ -475,6 +663,12 @@ impl SearchPanel {
         cx.notify();
     }
 
+    /// Starts with `text` as the query.
+    pub fn seed(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.query.update(cx, |q, cx| q.set_value(text, window, cx));
+        self.changed(window, cx);
+    }
+
     pub fn set_popup(&mut self, popup: bool) {
         self.popup = popup;
     }
@@ -518,6 +712,34 @@ impl SearchPanel {
 
     pub fn preview_lines(&self) -> Vec<String> {
         self.preview.as_ref().map(|p| p.lines.clone()).unwrap_or_default()
+    }
+
+    /// The editors whose documents the preview shares.
+    pub fn set_editors(&mut self, editors: Entity<crate::editor::EditorArea>, cx: &mut Context<Self>) {
+        let preview = cx.new(|_| FindPreview::new(editors));
+        cx.observe(&preview, |_, _, cx| cx.notify()).detach();
+        self.editor_preview = Some(preview);
+    }
+
+    pub fn editor_preview(&self) -> Option<&Entity<FindPreview>> {
+        self.editor_preview.as_ref()
+    }
+
+    /// The selected match, for the editor of the preview.
+    fn preview_place(&self) -> Option<Place> {
+        let Some(Row::Hit(g, h)) = self.rows.get(self.selected).copied() else { return None };
+        let (group, hit) = (&self.groups[g], &self.groups[g].hits[h]);
+        let ranges = hit.ranges.iter().map(|&(a, b)| (hit.offset + a, hit.offset + b)).collect();
+        Some(Place { path: group.path.clone(), line: hit.line, ranges })
+    }
+
+    /// Opens the source at the caret of the preview.
+    fn open_from_preview(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.preview_place().map(|p| p.path) else { return };
+        let Some(view) = self.editor_preview.as_ref().and_then(|p| p.read(cx).view(&path).cloned()) else { return };
+        let [_, at] = view.read(cx).selection_ends(cx);
+        self.intel.update(cx, |i, cx| i.open(path, Some(at), cx));
+        cx.emit(PanelEvent::Opened);
     }
 
     /// The hits the usages window lists now, as (file, line).
@@ -596,6 +818,7 @@ impl SearchPanel {
             rows: std::mem::take(&mut self.rows),
             matches: std::mem::take(&mut self.matches),
             limit_hit: std::mem::take(&mut self.limit_hit),
+            cut_short: std::mem::take(&mut self.cut_short),
             title: self.title.take(),
             origin: self.origin.take(),
             listed: self.listed.take(),
@@ -606,7 +829,7 @@ impl SearchPanel {
 
     fn put_results(&mut self, r: Results) {
         (self.groups, self.rows, self.matches, self.limit_hit) = (r.groups, r.rows, r.matches, r.limit_hit);
-        (self.title, self.origin) = (r.title, r.origin);
+        (self.title, self.origin, self.cut_short) = (r.title, r.origin, r.cut_short);
         (self.listed, self.selected, self.excluded) = (r.listed, r.selected, r.excluded);
         self.preview = None;
     }
@@ -758,6 +981,7 @@ impl SearchPanel {
         self.rows.clear();
         self.matches = 0;
         self.limit_hit = false;
+        self.cut_short = false;
         self.selected = 0;
         self.title = None;
         self.origin = None;
@@ -784,6 +1008,16 @@ impl SearchPanel {
         }
         self.task = None;
         self.running = false;
+        self.reading_usages = false;
+        self.usages_later = None;
+    }
+
+    /// The popup closed: nothing runs or stays open for it.
+    pub fn closed(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        if let Some(preview) = &self.editor_preview {
+            preview.update(cx, |p, cx| p.clear(cx));
+        }
     }
 
     /// Starts a search; one still running is cancelled first.
@@ -855,6 +1089,7 @@ impl SearchPanel {
                         text: m.text,
                         ranges: m.ranges,
                         offset: m.text_offset,
+                        moved: None,
                         access: None,
                         rest: m.rest,
                     })
@@ -862,7 +1097,7 @@ impl SearchPanel {
                 let g = self.groups.len();
                 if let Some(carried) = self.carried.get_mut(&*file.path) {
                     for (h, hit) in hits.iter().enumerate() {
-                        let out = hit.starts().filter(|at| carried.remove(at)).count();
+                        let out = hit.starts().iter().filter(|at| carried.remove(at)).count();
                         if out > 0 {
                             self.excluded.insert((g, h));
                         }
@@ -926,7 +1161,7 @@ impl SearchPanel {
     /// The function or method a match is in, as the popup's rows show it.
     pub fn function_of(&self, g: usize, h: usize) -> Option<&str> {
         let group = &self.groups[g];
-        enclosing_function(self.functions.get(&group.path)?, group.hits[h].starts().next()?)
+        enclosing_function(self.functions.get(&group.path)?, *group.hits[h].starts().first()?)
     }
 
     fn push_group(&mut self, group: Group) {
@@ -936,9 +1171,10 @@ impl SearchPanel {
 
     /// Whether the scope and the buttons of the usages window leave `hit` in the list (unclassified usages always stay).
     fn shown(&self, group: &Group, hit: &Hit) -> bool {
-        if self.title.is_none() {
-            return true;
-        }
+        self.title.is_none() || self.lists(group, hit)
+    }
+
+    fn lists(&self, group: &Group, hit: &Hit) -> bool {
         let access = match hit.access {
             Some(ReferenceAccess::Read) => self.access.0,
             Some(ReferenceAccess::Write) => self.access.1,
@@ -976,6 +1212,18 @@ impl SearchPanel {
         self.imports = !self.imports;
         crate::session::ui_store(&self.backend.dirs.data, "usages-imports", &self.imports);
         self.filter_again(cx);
+    }
+
+    pub fn usage_scope(&self) -> UsageScope {
+        self.usage_scope
+    }
+
+    /// The only usage of `groups` that the window would show.
+    pub fn single(&self, groups: &[Group]) -> Option<(PathBuf, Pos)> {
+        let mut shown = groups.iter().flat_map(|g| g.hits.iter().map(move |h| (g, h)));
+        let mut shown = shown.by_ref().filter(|(g, h)| self.lists(g, h));
+        let (group, hit) = shown.next()?;
+        shown.next().is_none().then(|| (group.path.clone(), hit.starts().first().copied().unwrap_or_default()))
     }
 
     pub fn set_usage_scope(&mut self, scope: UsageScope, cx: &mut Context<Self>) {
@@ -1017,11 +1265,55 @@ impl SearchPanel {
     ) {
         self.cancel();
         let again = origin.is_some() && self.origin == origin;
-        if !self.groups.is_empty() && !again {
+        let reuse = origin.is_some() && self.origin.is_some() && !crate::usagesettings::options(&self.backend).new_tab;
+        if !self.groups.is_empty() && !again && !reuse {
             self.open_tab();
         }
         self.reset();
         self.origin = origin;
+        self.title = Some(title);
+        self.read_references(locations, access, window, cx);
+        cx.notify();
+    }
+
+    /// More usages of the search `request`, while it goes on. The first ones have just been listed by
+    /// `show_references`.
+    fn more_references(
+        &mut self,
+        request: RequestId,
+        found: &crate::lsp::UsageList,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.request.is_none() && !self.running && self.origin.as_ref() == Some(&found.origin) && self.reading_usages
+        {
+            (self.request, self.running) = (Some(request), true);
+            return cx.notify();
+        }
+        if self.request == Some(request) {
+            self.usages_later = Some(found.clone());
+            self.replace_references(window, cx);
+        }
+    }
+
+    /// Lists `usages_later` in place of what is shown, once the list before it has been read.
+    fn replace_references(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reading_usages {
+            return;
+        }
+        if let Some(found) = self.usages_later.take() {
+            self.read_references(found.places, found.access, window, cx);
+        }
+    }
+
+    /// Reads the lines of `locations` and lists them; the selection stays on its usage.
+    fn read_references(
+        &mut self,
+        locations: Vec<(PathBuf, ide_core::Range)>,
+        access: Vec<Option<ReferenceAccess>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let root = self.backend.host.project_root(&self.backend.window).unwrap_or_default();
         let locations = locations.into_iter().enumerate().map(|(i, (p, r))| (p, r, access.get(i).cloned().flatten()));
         let locations: Vec<_> = locations.collect();
@@ -1031,25 +1323,69 @@ impl SearchPanel {
             let roots = project.map(|p| p.roots());
             references_in(&host, &root, roots.as_ref(), locations)
         });
-        self.title = Some(title);
+        self.reading_usages = true;
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
             let groups = read.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
+                this.reading_usages = false;
+                let place = |this: &Self, row: &Row| match *row {
+                    Row::Hit(g, h) => Some(this.place(g, h)),
+                    Row::Head(_) => None,
+                };
+                let selected = this.rows.get(this.selected).and_then(|row| place(this, row));
+                (this.groups, this.rows) = (Vec::new(), Vec::new());
+                this.excluded.clear();
                 groups.into_iter().for_each(|g| this.push_group(g));
                 this.matches = this.shown_rows() as u32;
-                this.selected = 1;
-                this.load_preview(cx);
+                let kept = selected.and_then(|at| this.rows.iter().position(|r| place(this, r).as_ref() == Some(&at)));
+                this.selected = kept.unwrap_or(1);
+                if kept.is_none() || this.preview.is_none() {
+                    this.load_preview(cx);
+                }
+                this.replace_references(window, cx);
                 cx.notify();
             })
             .ok();
         }));
+    }
+
+    /// Where the selected row leads.
+    pub fn selected_place(&self) -> Option<(PathBuf, Pos)> {
+        match self.rows.get(self.selected)? {
+            Row::Hit(g, h) => Some(self.place(*g, *h)),
+            Row::Head(_) => None,
+        }
+    }
+
+    /// The text of `path` changed in an editor: its results stay on their code, in every tab.
+    pub fn follow_edit(&mut self, path: &Path, by: &TextMove, cx: &mut Context<Self>) {
+        let mut followed = false;
+        for group in self.tabs.iter_mut().flat_map(|t| &mut t.results.groups).chain(&mut self.groups) {
+            if group.path == path {
+                group.hits.iter_mut().for_each(|hit| hit.follow(by));
+                followed = true;
+            }
+        }
+        if !followed {
+            return;
+        }
+        if let (Some(preview), Some(place)) = (&self.editor_preview, self.preview_place()) {
+            preview.update(cx, |p, _| p.moved(place));
+        }
+        if matches!(self.rows.get(self.selected), Some(Row::Hit(g, _)) if self.groups[*g].path == path) {
+            // The preview reads the host's text, which has the edit a moment later.
+            self.preview_task = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                this.update(cx, |this, cx| this.load_preview(cx)).ok();
+            }));
+        }
         cx.notify();
     }
 
     fn place(&self, g: usize, h: usize) -> (PathBuf, Pos) {
         let hit = &self.groups[g].hits[h];
-        let col = hit.offset + hit.ranges.first().map_or(0, |r| r.0);
-        (self.groups[g].path.clone(), Pos::new(hit.line, col))
+        let at = hit.starts().first().copied().unwrap_or(Pos::new(hit.line, hit.offset));
+        (self.groups[g].path.clone(), at)
     }
 
     fn open_row(&mut self, row: usize, cx: &mut Context<Self>) {
@@ -1227,9 +1563,9 @@ impl SearchPanel {
         let asked = cx.prompt_for_new_path(&dir.unwrap_or_else(|_| std::env::temp_dir()), Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
-            let written = cx.background_spawn(async move { std::fs::write(path, text) }).await;
+            let written = cx.background_spawn(async move { ide_vfs::replace_file_bytes(&path, text.as_bytes()) }).await;
             if let Err(e) = written {
-                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.to_string());
+                let text = crate::locale::message("Cannot export the results: {error}", "error", &e.message);
                 this.update(cx, |this, cx| this.overlay.update(cx, |o, cx| o.notify(Level::Error, text, cx))).ok();
             }
         })
@@ -1498,7 +1834,7 @@ fn same(listed: Option<&SearchQuery>, query: &SearchQuery) -> bool {
 }
 
 /// The text of each reference's line, grouped by file.
-fn references_in(
+pub fn references_in(
     host: &ide_host::Host,
     root: &std::path::Path,
     roots: Option<&ide_workspace::roots::ProjectRoots>,
@@ -1524,8 +1860,15 @@ fn references_in(
         }
         let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(300).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
-        let hit =
-            Hit { line: range.start.line, text, ranges: vec![(range.start.col, end)], offset: 0, access, rest: None };
+        let hit = Hit {
+            line: range.start.line,
+            text,
+            ranges: vec![(range.start.col, end)],
+            offset: 0,
+            moved: None,
+            access,
+            rest: None,
+        };
         groups.last_mut().expect("a group was just pushed").hits.push(hit);
     }
     groups
@@ -1535,10 +1878,20 @@ impl SearchPanel {
     /// The head of a list of usages: no search form, only what it lists and, from a caret, a way to ask again.
     fn usages_header(&mut self, cx: &mut Context<Self>) -> Div {
         let border = cx.theme().border;
-        let rerun = self.origin.clone().map(|(path, at)| {
-            Button::new("rerun-usages").small().label("Rerun").on_click(cx.listener(move |this, _, _, cx| {
-                this.intel.update(cx, |i, cx| i.rerun_usages(path.clone(), at, cx));
-            }))
+        let rerun = self.origin.clone().filter(|_| !self.running).map(|(path, at)| {
+            div().debug_selector(|| "rerun-usages".to_owned()).child(
+                Button::new("rerun-usages").small().label("Rerun").on_click(cx.listener(move |this, _, _, cx| {
+                    this.intel.update(cx, |i, cx| i.rerun_usages(path.clone(), at, cx));
+                })),
+            )
+        });
+        let cancel = self.running.then(|| {
+            div().debug_selector(|| "cancel-usages".to_owned()).child(
+                Button::new("cancel-usages").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
+                    this.cancel();
+                    cx.notify();
+                })),
+            )
         });
         let classified = self.groups.iter().flat_map(|g| &g.hits).any(|h| {
             matches!(h.access, Some(ReferenceAccess::Read | ReferenceAccess::Write | ReferenceAccess::ReadWrite))
@@ -1582,16 +1935,19 @@ impl SearchPanel {
                 .on_click(self.opens_menu(Menu::UsageScope, cx)),
         );
         let options = self.options_button(cx);
-        div()
-            .debug_selector(|| "usages-header".to_owned())
+        let note = self.cut_short.then(|| {
+            div()
+                .debug_selector(|| "usages-incomplete".to_owned())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(crate::locale::text("The search ended early, so usages may be missing."))
+        });
+        let row = div()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap_1()
-            .p_1()
-            .border_b_1()
-            .border_color(border)
             .child(
                 div()
                     .min_w_0()
@@ -1609,8 +1965,18 @@ impl SearchPanel {
                     .children(access.into_iter().flatten())
                     .children(imports)
                     .children(rerun)
+                    .children(cancel)
                     .child(options),
-            )
+            );
+        div()
+            .debug_selector(|| "usages-header".to_owned())
+            .flex()
+            .flex_col()
+            .p_1()
+            .border_b_1()
+            .border_color(border)
+            .child(row)
+            .children(note)
     }
 
     fn controls(&mut self, cx: &mut Context<Self>) -> Div {
@@ -1702,6 +2068,7 @@ impl SearchPanel {
                 div()
                     .flex()
                     .flex_row()
+                    .items_center()
                     .gap_1()
                     .child(
                         Checkbox::new("search-mask-on")
@@ -1795,7 +2162,33 @@ impl SearchPanel {
         self.preview.as_ref().map(|p| p.styles.clone()).unwrap_or_default()
     }
 
-    fn preview_pane(&self, cx: &App) -> Option<Stateful<Div>> {
+    fn preview_pane(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let pane = |cx: &App| {
+            div()
+                .id("search-preview")
+                .debug_selector(|| "search-preview".to_owned())
+                .h(px(160.))
+                .min_h(px(40.))
+                .flex_shrink(1.)
+                .border_t_1()
+                .border_color(cx.theme().border)
+        };
+        let place = self.preview_place();
+        if let Some(preview) = &self.editor_preview {
+            let view = preview.update(cx, |p, cx| {
+                let Some(place) = place else {
+                    p.clear(cx);
+                    return None;
+                };
+                let path = place.path.clone();
+                p.show(place, window, cx);
+                p.view(&path).cloned()
+            });
+            if let Some(view) = view {
+                let open = cx.listener(|this, _: &ResultOpen, _, cx| this.open_from_preview(cx));
+                return Some(pane(cx).overflow_hidden().on_action(open).child(view));
+            }
+        }
         let p = self.preview.as_ref()?;
         let theme = cx.theme();
         let lines = p.lines.iter().zip(&p.styles).enumerate().map(|(n, (text, styles))| {
@@ -1819,20 +2212,13 @@ impl SearchPanel {
                 )
         });
         Some(
-            div()
-                .id("search-preview")
-                .debug_selector(|| "search-preview".to_owned())
-                .h(px(160.))
-                .min_h(px(40.))
-                .flex_shrink(1.)
+            pane(cx)
                 .flex()
                 .flex_col()
                 .font_family(theme.mono_font_family.clone())
                 .overflow_x_hidden()
                 .overflow_y_scroll()
                 .track_scroll(&self.preview_scroll)
-                .border_t_1()
-                .border_color(theme.border)
                 .children(lines),
         )
     }
@@ -1876,7 +2262,7 @@ impl Render for SearchPanel {
             self.controls(cx).into_any_element()
         };
         let tabs = self.tab_strip(cx);
-        let preview = self.preview_pane(cx);
+        let preview = self.preview_pane(window, cx);
         let marking = self.replacing || !(self.popup || self.title.is_some());
         let popup = self.popup;
         let list = uniform_list(
@@ -2081,5 +2467,52 @@ mod tests {
         assert_eq!(name(9, 1), None);
         assert_eq!(name(11, 4), Some("one"));
         assert_eq!(name(11, 12), Some("two"));
+    }
+
+    #[test]
+    fn a_result_moves_with_the_edits_of_its_file() {
+        let found = || Hit {
+            line: 2,
+            text: "a é needle, needle".into(),
+            ranges: vec![(4, 10), (12, 18)],
+            offset: 0,
+            moved: None,
+            access: None,
+            rest: None,
+        };
+        let old = "one\ntwo\na é needle, needle\nend\n";
+        let after = |from: &str, with: &str| {
+            let start = old.find(from).unwrap();
+            let new = Rope::from(old.replacen(from, with, 1).as_str());
+            let mut hit = found();
+            TextMove::edit(&new, start, from, start + with.len()).apply(&mut hit);
+            (hit.line, hit.text, hit.ranges)
+        };
+        let same = |line| (line, found().text, found().ranges);
+        assert_eq!(after("one\n", "one\nnew\nlines\n"), same(4), "lines added above");
+        assert_eq!(after("one\ntwo\n", ""), same(0), "lines removed above");
+        assert_eq!(after("end", "x\ny"), same(2), "an edit below");
+        assert_eq!(after("é", "éé"), (2, "a éé needle, needle".into(), vec![(5, 11), (13, 19)]), "typed before it");
+        assert_eq!(after("two\na", "b"), (1, "b é needle, needle".into(), vec![(4, 10), (12, 18)]), "lines joined");
+        assert_eq!(after("a é", "a\n é"), (3, " é needle, needle".into(), vec![(3, 9), (11, 17)]), "the line split");
+        assert_eq!(after("needle,", "pin,"), same(2), "a changed match keeps what was found");
+
+        let mut hit = found();
+        TextMove::replaced(old, &format!("head\n{old}")).apply(&mut hit);
+        assert_eq!(hit.line, 3, "a reload moves it line by line");
+
+        // Once a match changed, its row keeps what was found, and the place goes on following the code.
+        let follow = |hit: &mut Hit, old: &str, from: &str, with: &str| {
+            let start = old.find(from).unwrap();
+            let new = old.replacen(from, with, 1);
+            hit.follow(&TextMove::edit(&Rope::from(new.as_str()), start, from, start + with.len()));
+            new
+        };
+        let mut hit = found();
+        let new = follow(&mut hit, old, "needle,", "pin,");
+        let new = follow(&mut hit, &new, "a é", "é");
+        follow(&mut hit, &new, "one", "zero\none");
+        assert_eq!((hit.line, hit.text.as_str()), (3, "a é needle, needle"));
+        assert_eq!(hit.starts(), [Pos::new(3, 2), Pos::new(3, 7)]);
     }
 }

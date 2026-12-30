@@ -1,6 +1,6 @@
 ---
 title: "Keymaps"
-description: "Choose a keymap, change, add and remove shortcuts, create your own keymap, and edit bindings in settings.toml."
+description: "Choose a keymap, change, add and remove shortcuts and abbreviations, create your own keymap, and edit bindings in settings.toml."
 ---
 
 A keymap maps actions to keyboard and mouse shortcuts. Every command in OpenIDEA is an action with a stable id, so any of them can get a shortcut.
@@ -18,6 +18,18 @@ A keymap maps actions to keyboard and mouse shortcuts. Every command in OpenIDEA
 
 The default shortcuts are listed in the [shortcut reference](/en/reference/shortcuts). Inside the IDE, **Help › Keymap Reference** lists every bound action of the active keymap and filters by action name, action id or shortcut.
 
+## Review an agent's edits
+
+With **Review edits in the editor** on (see [Review edits in the editor](/en/guide/agents#review-edits-in-the-editor)), the bundled keymaps have these shortcuts. The macOS keymaps have none for Keep and Keep File: `⌥⇧K` and `⌥⇧S` type a character on many layouts, and Keep cannot be taken back. Assign your own in **Settings › Keymap**.
+
+| Action          | macOS        | Windows and Linux     |
+| --------------- | ------------ | --------------------- |
+| Next change     | `⌥⇧PageDown` | `Alt+Shift+PageDown`  |
+| Previous change | `⌥⇧PageUp`   | `Alt+Shift+PageUp`    |
+| Keep            | —            | `Alt+Shift+K`         |
+| Undo            | `⌥⇧⌫`        | `Alt+Shift+Backspace` |
+| Keep File       | —            | `Alt+Shift+S`         |
+
 ## Switch keymaps
 
 Open **Settings › Keymap** and pick one in **Keymap:**. You can also switch from the Welcome screen (**Customize** › **Keymap**) or with **View › Quick Switch Scheme…** › **Keymap**.
@@ -28,7 +40,7 @@ If you have changed shortcuts on a bundled keymap, switching to another bundled 
 
 In **Settings › Keymap**, find the action:
 
-- Type in **Search actions** to filter by name, or
+- Type in **Search actions** to filter by name, action id, shortcut or abbreviation, or
 - Click **Find Actions by Shortcut** and press a shortcut to see which actions use it.
 
 Actions are grouped as **Main Menu** (File to Help), **Editor Actions**, **Tool Windows**, **Other** and **Plugins**.
@@ -46,6 +58,17 @@ Changes are saved with **Apply** or **OK**.
   Faster: open **Find Action** (`⇧⌘A` / `Ctrl+Shift+A`), highlight an action and press `⌥↵` / `Alt+Enter` to assign a
   shortcut to it directly.
 </Tip>
+
+## Abbreviations
+
+Abbreviations are short codes that open an action from **Search Everywhere** (double Shift) or **Find Action** without a shortcut.
+
+In **Settings › Keymap**, click **Add Abbreviation** in the row of an action, type a short code, for example `gl` for Go to Line, and press Enter. The code appears in the row after the shortcuts; its cross removes it.
+
+- Typing an abbreviation in **Search Everywhere** or **Find Action** shows the matching action as the top hit. The match is exact and case-sensitive: `gl` matches, `GL` does not.
+- The **Search actions** filter on the Keymap page also matches abbreviations, as a case-insensitive substring.
+- An action can have several abbreviations, and several actions can share one.
+- Abbreviations are global for all keymaps, not part of a keymap scheme, so switching keymaps keeps them.
 
 ## Your own keymaps
 
@@ -66,11 +89,15 @@ keymap = "intellij-macos"
 "navigate.gotoFile" = ["Meta+P"]
 "code.reformat" = ["Meta+Alt+L", "Meta+Shift+F"]
 "vcs.push" = []
+
+[actionAbbreviations]
+"navigate.gotoLine" = ["gl"]
 ```
 
 - `keymap` is a bundled keymap id or the id of one of your keymaps.
 - `keymapOverrides` maps an action id to its shortcuts on top of a bundled keymap. An empty list unbinds the action.
 - `customKeymaps.<id>` holds a keymap you created: `name`, `parent` (a bundled keymap id) and its own `overrides`.
+- `actionAbbreviations` maps an action id to its abbreviations. They are global for all keymaps and sync with the **Keymaps** category.
 
 Shortcut syntax:
 

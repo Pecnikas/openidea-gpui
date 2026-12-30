@@ -299,6 +299,9 @@ pub struct CommitPanel {
     amend: bool,
     /// The message Amend filled in and the text it replaced.
     amended: Option<Amended>,
+    /// The project the message is for, and the unfinished messages of those open in this window before.
+    project: Option<PathBuf>,
+    drafts: HashMap<PathBuf, String>,
     sign_off: bool,
     /// The Sign-off default the panel last read from the settings.
     sign_off_setting: bool,
@@ -355,7 +358,8 @@ impl CommitPanel {
         let sign_off = Self::sign_off_default(&backend);
         let agent_button = Self::agent_button_shown(&backend);
         let subscriptions = vec![
-            cx.observe(&git, |this, _, cx| {
+            cx.observe_in(&git, window, |this, _, window, cx| {
+                this.follow_project(window, cx);
                 this.close_committed_diffs(cx);
                 cx.notify()
             }),
@@ -428,6 +432,8 @@ impl CommitPanel {
             committed_diffs: Vec::new(),
             amend: false,
             amended: None,
+            project: None,
+            drafts: HashMap::new(),
             sign_off,
             sign_off_setting: sign_off,
             settings: backend.effective().vcs,
@@ -538,10 +544,35 @@ impl CommitPanel {
         &self.message
     }
 
+    /// Another project opened: the message stays with its own project, and nothing is carried over to this one.
+    fn follow_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.git.read(cx).root().map(Path::to_path_buf);
+        if open == self.project {
+            return;
+        }
+        let Some(left) = std::mem::replace(&mut self.project, open) else { return };
+        let shown = self.message.read(cx).value().to_string();
+        // What Amend filled in is the last commit's; the text it replaced is the draft.
+        let draft = match self.amended.take() {
+            Some(Amended { filled, before, .. }) if filled == shown => before,
+            _ => shown,
+        };
+        if !draft.trim().is_empty() {
+            self.drafts.insert(left, draft);
+        }
+        self.amend = false;
+        if let Some(generating) = self.generating.take() {
+            generating.cancel.cancel();
+        }
+        let own = self.project.as_ref().and_then(|p| self.drafts.remove(p)).unwrap_or_default();
+        self.message.update(cx, |m, cx| m.set_value(own, window, cx));
+    }
+
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.amend = amend;
         if amend {
             let from = self.commit_repositories(cx);
+            let project = self.project.clone();
             let git = self.git.read(cx);
             let last: Vec<_> = from.iter().map(|root| git.last_message(Some(root.clone()), cx)).collect();
             cx.spawn_in(window, async move |this, cx| {
@@ -553,6 +584,9 @@ impl CommitPanel {
                 }
                 let text = messages.join("\n\n");
                 this.update_in(cx, |this, window, cx| {
+                    if this.project != project {
+                        return;
+                    }
                     let before = this.message.read(cx).value().to_string();
                     if this.amend && this.amended.is_none() && !text.is_empty() {
                         this.message.update(cx, |m, cx| m.set_value(text.clone(), window, cx));
@@ -921,15 +955,33 @@ impl CommitPanel {
         }
     }
 
+    /// Backspace between empty brackets deletes both, as in the editor; quotes are ordinary text in a message.
+    fn delete_pair(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self.git.read(cx).backend().effective().editor.smart_keys.pair_brackets;
+        let state = self.message.read(cx);
+        let at = state.selected_range();
+        let text = state.value();
+        let around = text.get(at.start.saturating_sub(1)..(at.end + 1).min(text.len()));
+        if !on || !at.is_empty() || !around.is_some_and(|pair| matches!(pair, "()" | "[]" | "{}")) {
+            return cx.propagate();
+        }
+        cx.stop_propagation();
+        self.message.update(cx, |m, cx| {
+            m.set_selected_range(at.start - 1..at.end + 1, cx);
+            m.replace("", window, cx);
+        });
+    }
+
     /// The message field with the list that completes at its cursor.
     fn message_field(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        use gpui_kit::base::input::{Enter, Escape, IndentInline, MoveDown, MoveUp};
+        use gpui_kit::base::input::{Backspace, Enter, Escape, IndentInline, MoveDown, MoveUp};
         div()
             .key_context("CommitMessage")
             .on_action(cx.listener(|this, _: &CompleteMessage, _, cx| this.complete(true, cx)))
             .capture_action(cx.listener(|this, _: &MoveUp, _, cx| this.step_completion(false, cx)))
             .capture_action(cx.listener(|this, _: &MoveDown, _, cx| this.step_completion(true, cx)))
             .capture_action(cx.listener(|this, _: &Enter, window, cx| this.take_completion(window, cx)))
+            .capture_action(cx.listener(|this, _: &Backspace, window, cx| this.delete_pair(window, cx)))
             .capture_action(cx.listener(|this, _: &IndentInline, window, cx| this.take_completion(window, cx)))
             .capture_action(cx.listener(|this, _: &Escape, _, cx| {
                 if this.completion.take().is_some() {
@@ -1257,7 +1309,11 @@ impl CommitPanel {
         common(&mut rows);
         rows.push(MenuRow::item(cmd::CREATE_PATCH, "Create Patch\u{2026}").when(!status.is_empty()));
         let on_disk = !menu.files.is_empty() && menu.files.iter().all(|f| git.backend.exists(f));
-        rows.push(MenuRow::item(cmd::DELETE, "Delete\u{2026}").hint("\u{232B}").when(on_disk));
+        rows.push(
+            MenuRow::item(cmd::DELETE, "Delete\u{2026}")
+                .hint(if cfg!(target_os = "macos") { "\u{232B}" } else { "Delete" })
+                .when(on_disk),
+        );
         rows.push(MenuRow::Sep);
         rows.push(MenuRow::item(cmd::COPY_PATH, "Copy Path"));
         rows.push(MenuRow::item(cmd::COPY_NAME, "Copy File Name"));
@@ -1732,14 +1788,16 @@ impl CommitPanel {
             .flex_none()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_2()
-            .h(px(28.))
+            .min_h(px(28.))
+            .py(px(2.))
             .border_t_1()
             .border_color(p.border)
             .text_size(metrics::fs_small())
-            .child(div().flex_1().min_w_0().truncate().child(text))
+            .child(div().flex_auto().max_w_full().child(text))
             .child(div().debug_selector(|| "commit-abort-merge".to_owned()).child(
                 Button::new("commit-abort-merge").ghost().small().label(crate::locale::text("Abort Merge")).on_click(
                     cx.listener(|this, _, window, cx| this.git.update(cx, |g, cx| g.abort_merge(window, cx))),
@@ -1777,14 +1835,16 @@ impl CommitPanel {
             .flex_none()
             .flex()
             .flex_row()
+            .flex_wrap()
             .items_center()
             .gap_2()
             .px_2()
-            .h(px(28.))
+            .min_h(px(28.))
+            .py(px(2.))
             .border_t_1()
             .border_color(p.border)
             .text_size(metrics::fs_small())
-            .child(div().flex_1().min_w_0().truncate().child(text))
+            .child(div().flex_auto().max_w_full().child(text))
             .when(conflicts == 0, |d| d.child(step("commit-rebase-continue", "Continue", || GitOperation::Continue)))
             .child(step("commit-rebase-skip", "Skip Commit", || GitOperation::Skip))
             .child(step("commit-rebase-abort", "Abort Rebase", || GitOperation::Abort {
@@ -2053,6 +2113,7 @@ impl Render for CommitPanel {
                     div()
                         .flex()
                         .flex_row()
+                        .flex_wrap()
                         .gap_2()
                         .child(
                             Button::new("commit-init")
@@ -2114,7 +2175,7 @@ impl Render for CommitPanel {
                     .px_2()
                     .child(
                         tool("commit-refresh", "refresh", "Refresh", false, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.refresh_roots(cx)))),
+                            .on_click(cx.listener(|this, _, _, cx| this.git.update(cx, |g, cx| g.refresh_changes(cx)))),
                     )
                     .child(
                         tool("commit-commit", "commit", "Commit\u{2026}", false, cx)
