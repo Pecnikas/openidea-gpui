@@ -198,3 +198,48 @@ pub(super) fn backslashes(source: &Source, out: &mut Vec<Found>) {
         at += 1;
     }
 }
+
+/// The set literal with the entries of `argument`, a list, tuple or set that has some.
+fn set_literal(source: &Source, argument: Node) -> Option<String> {
+    let mut literal = argument;
+    while literal.kind() == "parenthesized_expression" {
+        let [inner] = operands(literal)[..] else { return None };
+        literal = inner;
+    }
+    let supported =
+        matches!(literal.kind(), "list" | "set") && literal.id() == argument.id() || literal.kind() == "tuple";
+    let text = source.of(literal);
+    if !supported || operands(literal).is_empty() || !text.starts_with(['[', '(', '{']) {
+        return None;
+    }
+    let content = &text[1..text.len() - 1];
+    let content =
+        if literal.kind() == "tuple" { content.trim_end().strip_suffix(',').unwrap_or(content) } else { content };
+    Some(format!("{{{content}}}"))
+}
+
+/// `set([1, 2])`, which is `{1, 2}`.
+pub(super) fn set_calls(source: &Source, out: &mut Vec<Found>) {
+    source.each(|call| {
+        let called = call.child_by_field_name("function").filter(|_| call.kind() == "call");
+        if called.is_none_or(|f| f.kind() != "identifier" || source.of(f) != "set") || call.has_error() {
+            return;
+        }
+        let Some(arguments) = call.child_by_field_name("arguments").filter(|a| a.kind() == "argument_list") else {
+            return;
+        };
+        let [argument] = operands(arguments)[..] else { return };
+        let Some(literal) = set_literal(source, argument).filter(|_| !has_comment(call)) else { return };
+        if source.names().contains("set") {
+            return;
+        }
+        let found = Found::new(call.byte_range(), "Function call can be replaced with set literal");
+        // `{{` in an f-string is a brace of its text.
+        let gap = if source.text[..call.start_byte()].ends_with('{') { " " } else { "" };
+        out.push(if source.of(call).contains('\n') {
+            found
+        } else {
+            found.fix("Replace function call with set literal", vec![(call.byte_range(), format!("{gap}{literal}"))])
+        });
+    });
+}

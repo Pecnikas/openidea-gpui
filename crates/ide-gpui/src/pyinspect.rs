@@ -68,7 +68,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             for producer in before.union(&v.pyinspect.published).copied().collect::<Vec<_>>() {
                 let of = found.iter().filter(|p| p.producer == producer).map(diagnostic).collect();
                 let path = v.path.clone();
-                v.intel.clone().update(cx, |i, cx| i.publish(path, producer, of, cx));
+                v.intel.clone().update(cx, |i, cx| i.publish_changed(path, producer, of, cx));
             }
         })
         .ok();
@@ -157,6 +157,7 @@ impl CodeActionProvider for Fixes {
                             });
                         }
                     }
+                    out.extend(found.iter().filter_map(|p| p.all.clone()).map(|fix| action(fix, stamp, true)));
                     for p in &found {
                         let python = LanguageId::new("python");
                         let silence = host.syntax().python_suppressions(&python, &text, p.producer, p.bytes.start);

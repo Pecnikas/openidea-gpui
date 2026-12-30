@@ -2802,6 +2802,19 @@ impl Intel {
         cx.notify();
     }
 
+    /// [`Self::publish`], unless `source` already has exactly these on `path`.
+    pub fn publish_changed(
+        &mut self,
+        path: PathBuf,
+        source: &str,
+        items: Vec<ide_core::Diagnostic>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.diagnostics.get(&path).and_then(|by| by.get(source)).is_none_or(|known| *known != items) {
+            self.publish(path, source, items, cx);
+        }
+    }
+
     /// Whether a language server named like `name` is starting or busy (indexing): its answers may miss things yet.
     pub fn is_busy(&self, name: &str) -> bool {
         self.servers
