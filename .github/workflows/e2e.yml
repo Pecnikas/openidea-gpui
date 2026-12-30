@@ -126,6 +126,10 @@ jobs:
             | tar xz -C "$RUNNER_TEMP/kotlin-lsp" --strip-components=1
           ln -s "$RUNNER_TEMP/kotlin-lsp/kotlin-lsp.sh" "$RUNNER_TEMP/bin/kotlin-lsp"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # kotlin-lsp imports the fixture with Gradle once, and resolves nothing when a download fails.
+      - name: Gradle dependencies of the fixture
+        if: matrix.language == 'kotlin'
+        run: .github/scripts/download-gradle-dependencies.sh fixtures/kotlin-gradle "$KOTLIN_LSP_GRADLE"
 
       - if: matrix.language == 'yaml'
         run: |
@@ -137,6 +141,15 @@ jobs:
         if: matrix.language != 'yaml'
         working-directory: crates/ide-host
         run: ../../e2e-bin/language_smoke --ignored --exact ${{ matrix.language }}
+      # Where the server puts it without --system-path; the lines left out count downloaded bytes.
+      - name: kotlin-lsp log
+        if: failure() && matrix.language == 'kotlin'
+        run: |
+          shopt -s nullglob
+          for log in /tmp/idea-system*/system/log/intellij-server.log; do
+            echo "== $log"
+            grep -v ' bytes completed$' "$log" || true
+          done
       - name: rust-analyzer (ide-lsp)
         if: matrix.language == 'rust'
         working-directory: crates/ide-lsp
