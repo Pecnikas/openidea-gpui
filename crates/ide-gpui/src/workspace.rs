@@ -1763,7 +1763,6 @@ impl Workspace {
         }
     }
 
-    /// The side tool window and the bottom one: the split state holds the panel sizes.
     /// The area of the tool windows and the editor, which follows a drag of one of its [`Self::corners`].
     fn corner_drags(&self, cx: &mut Context<Self>) -> Div {
         let gap = metrics::island_gap();
@@ -1811,6 +1810,7 @@ impl Workspace {
         left.into_iter().chain(right).collect()
     }
 
+    /// The side tool window and the bottom one: the split state holds the panel sizes.
     pub fn splits(&self) -> (&Entity<ResizableState>, &Entity<ResizableState>) {
         (&self.side_split, &self.bottom_split)
     }
@@ -3332,69 +3332,14 @@ impl Workspace {
 
     /// Ctrl+H / Ctrl+Alt+H: the hierarchy of the symbol at the caret of the active editor.
     pub fn show_hierarchy(&mut self, mode: crate::hierarchy::Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == crate::hierarchy::Mode::Type {
+            return self.show_type_hierarchy(window, cx);
+        }
         let Some(view) = self.active_editor(cx) else { return };
         self.show_tool(ToolId::Hierarchy, cx);
         self.hierarchy().update(cx, |h, cx| h.show(mode, &view, window, cx));
     }
 
-    /// Cmd+F3: the bookmarks as a list.
-    pub fn show_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.bookmarks_popup = Some(point(window.viewport_size().width / 2. - px(180.), px(140.)));
-        cx.notify();
-    }
-
-    pub fn structure(&self) -> Entity<crate::structure::StructurePanel> {
-        self.panel(ToolId::Structure).downcast().expect("the structure panel")
-    }
-
-    pub fn flutter_properties(&self) -> Entity<crate::flutter::properties::Properties> {
-        self.panel(ToolId::FlutterProperties).downcast().expect("the Flutter Property Editor")
-    }
-
-    pub fn git_bar(&self) -> &Entity<GitBar> {
-        &self.git_bar
-    }
-
-    pub fn active_editor(&self, cx: &App) -> Option<Entity<DocView>> {
-        self.editors.read(cx).active().cloned()
-    }
-
-    /// A menu item for the editor while the focus is elsewhere (a tool window): the web version acts on the
-    /// active tab then. Not while a text field or a dialog has the focus: the web suspends the editor keys there.
-    pub fn forward_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.active_editor(cx) else { return };
-        let focus = view.read(cx).state.read(cx).focus_handle(cx);
-        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
-        if focus.contains_focused(window, cx)
-            || typing
-            || self.overlay.read(cx).is_open()
-            || self.conflicts.read(cx).is_open()
-        {
-            return;
-        }
-        window.focus(&focus, cx);
-        window.dispatch_action(action.boxed_clone(), cx);
-    }
-
-    /// Opens the diff viewer of `path` as a tab of the focused editor group.
-    pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let (git, weak) = (self.git(cx), cx.weak_entity());
-        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
-        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
-    }
-
-    /// Compare Directories of `left` and `right`.
-    pub fn compare_directories(
-        &mut self,
-        left: PathBuf,
-        if mode == crate::hierarchy::Mode::Type {
-            return self.show_type_hierarchy(window, cx);
-        }
-        right: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<crate::dircompare::DirCompareDialog> {
-        let (backend, git) = (self.backend.clone(), self.git(cx));
     /// The type hierarchy of the file selected in the focused Project view, else of the type at the caret. The tool
     /// window opens with the answer, and not at all where there is no type.
     fn show_type_hierarchy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -3405,61 +3350,6 @@ impl Workspace {
         let turn = panel.update(cx, |h, _| h.begin_search());
         let workspace = cx.entity();
         let show = move |found: IdeResult<Option<crate::hierarchy::TypeRoot>>,
-    /// Cmd+F3: the bookmarks as a list.
-    pub fn show_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.bookmarks_popup = Some(point(window.viewport_size().width / 2. - px(180.), px(140.)));
-        cx.notify();
-    }
-
-    pub fn structure(&self) -> Entity<crate::structure::StructurePanel> {
-        self.panel(ToolId::Structure).downcast().expect("the structure panel")
-    }
-
-    pub fn flutter_properties(&self) -> Entity<crate::flutter::properties::Properties> {
-        self.panel(ToolId::FlutterProperties).downcast().expect("the Flutter Property Editor")
-    }
-
-    pub fn git_bar(&self) -> &Entity<GitBar> {
-        &self.git_bar
-    }
-
-    pub fn active_editor(&self, cx: &App) -> Option<Entity<DocView>> {
-        self.editors.read(cx).active().cloned()
-    }
-
-    /// A menu item for the editor while the focus is elsewhere (a tool window): the web version acts on the
-    /// active tab then. Not while a text field or a dialog has the focus: the web suspends the editor keys there.
-    pub fn forward_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(view) = self.active_editor(cx) else { return };
-        let focus = view.read(cx).state.read(cx).focus_handle(cx);
-        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
-        if focus.contains_focused(window, cx)
-            || typing
-            || self.overlay.read(cx).is_open()
-            || self.conflicts.read(cx).is_open()
-        {
-            return;
-        }
-        window.focus(&focus, cx);
-        window.dispatch_action(action.boxed_clone(), cx);
-    }
-
-    /// Opens the diff viewer of `path` as a tab of the focused editor group.
-    pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let (git, weak) = (self.git(cx), cx.weak_entity());
-        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
-        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
-    }
-
-    /// Compare Directories of `left` and `right`.
-    pub fn compare_directories(
-        &mut self,
-        left: PathBuf,
-        right: PathBuf,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Entity<crate::dircompare::DirCompareDialog> {
-        let (backend, git) = (self.backend.clone(), self.git(cx));
                          view: Option<Entity<DocView>>,
                          cx: &mut App| {
             if !panel.read(cx).is_current(turn) {
@@ -3514,6 +3404,61 @@ impl Workspace {
         });
     }
 
+    /// Cmd+F3: the bookmarks as a list.
+    pub fn show_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bookmarks_popup = Some(point(window.viewport_size().width / 2. - px(180.), px(140.)));
+        cx.notify();
+    }
+
+    pub fn structure(&self) -> Entity<crate::structure::StructurePanel> {
+        self.panel(ToolId::Structure).downcast().expect("the structure panel")
+    }
+
+    pub fn flutter_properties(&self) -> Entity<crate::flutter::properties::Properties> {
+        self.panel(ToolId::FlutterProperties).downcast().expect("the Flutter Property Editor")
+    }
+
+    pub fn git_bar(&self) -> &Entity<GitBar> {
+        &self.git_bar
+    }
+
+    pub fn active_editor(&self, cx: &App) -> Option<Entity<DocView>> {
+        self.editors.read(cx).active().cloned()
+    }
+
+    /// A menu item for the editor while the focus is elsewhere (a tool window): the web version acts on the
+    /// active tab then. Not while a text field or a dialog has the focus: the web suspends the editor keys there.
+    pub fn forward_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let focus = view.read(cx).state.read(cx).focus_handle(cx);
+        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+        if focus.contains_focused(window, cx)
+            || typing
+            || self.overlay.read(cx).is_open()
+            || self.conflicts.read(cx).is_open()
+        {
+            return;
+        }
+        window.focus(&focus, cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+    }
+
+    /// Opens the diff viewer of `path` as a tab of the focused editor group.
+    pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Compare Directories of `left` and `right`.
+    pub fn compare_directories(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::dircompare::DirCompareDialog> {
+        let (backend, git) = (self.backend.clone(), self.git(cx));
         crate::dircompare::open_dir_compare(backend, git, cx.weak_entity(), left, right, window, cx)
     }
 
@@ -7973,7 +7918,6 @@ impl Render for Workspace {
                         .child(
                             resizable_panel()
                                 .size_range(px(80.)..px(900.))
-        let corners = self.corners([left_open, self.right.is_some()], cx);
                                 .child(div().size_full().pt(half).child(self.island(b, cx))),
                         ),
                 ),
@@ -8028,6 +7972,7 @@ impl Render for Workspace {
                 .children(self.assistant_popup(cx))
                 .child(over_dialogs(self.overlay.clone(), window, cx));
         }
+        let corners = self.corners([left_open, self.right.is_some()], cx);
         root.child(title)
             .children(banner)
             .children(lost)

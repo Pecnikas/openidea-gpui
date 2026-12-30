@@ -2811,6 +2811,7 @@ impl Tree {
         let mut sdk_roots = self.sdks.iter().flatten().flat_map(|g| &g.roots).map(|r| &*r.path);
         path.starts_with(libraries_node())
             || ide_vfs::is_archive_path(path)
+            || sdk_roots.any(|r| path.starts_with(r) && !holds_project(r))
             || self.library_roots.contains(path)
     }
 
@@ -2880,7 +2881,6 @@ impl Tree {
                 Choice::new("Rename", move |name, window, cx| {
                     let name = name.unwrap_or_default().trim().to_owned();
                     this.update(cx, |t, cx| t.rename(path, name, window, cx));
-            || sdk_roots.any(|r| path.starts_with(r) && !holds_project(r))
                 })
                 .primary(),
                 Choice::cancel(),
@@ -3364,6 +3364,8 @@ impl Tree {
             [one] => self.python_conversion(one),
             _ => None,
         };
+        let writable = !sel.is_empty() && !sel.iter().any(|p| self.is_read_only(p));
+        let target_writable = self.target_dir().or_else(|| self.root.clone()).is_some_and(|d| !self.is_read_only(&d));
         let bookmarked = self.bookmarks.as_ref().is_some_and(|b| {
             let b = b.read(cx);
             !sel.is_empty() && sel.iter().all(|p| b.has_path(p))
@@ -3406,7 +3408,7 @@ impl Tree {
                         },
                     )
                     .hint("F6")
-                    .when(!sel.is_empty()),
+                    .when(writable),
                     MenuRow::item(
                         COPY_TO,
                         if single && !file {
@@ -3418,7 +3420,7 @@ impl Tree {
                         },
                     )
                     .hint("F5")
-                    .when(writable),
+                    .when(!sel.is_empty()),
                 ]
                 .into_iter()
                 .chain(convert.map(|to_package| {
@@ -3433,8 +3435,6 @@ impl Tree {
             MenuRow::item(SAFE_DELETE, "Safe Delete\u{2026}")
                 .hint(if cfg!(target_os = "macos") { "\u{2318}\u{232B}" } else { "Alt+Delete" })
                 .when(writable),
-        let writable = !sel.is_empty() && !sel.iter().any(|p| self.is_read_only(p));
-        let target_writable = self.target_dir().or_else(|| self.root.clone()).is_some_and(|d| !self.is_read_only(&d));
             MenuRow::item(DELETE, "Delete\u{2026}")
                 .hint(if cfg!(target_os = "macos") { "\u{232B}" } else { "Delete" })
                 .when(writable),
@@ -3873,7 +3873,7 @@ impl Tree {
             }
             DELETE | SAFE_DELETE => self.delete_selected(window, cx),
             REFORMAT | OPTIMIZE_IMPORTS | REARRANGE => {
-                if let Some(path) = paths.into_iter().next() {
+                if let Some(path) = paths.into_iter().next().filter(|p| !self.deny_write(p, cx)) {
                     let which = match command {
                         REFORMAT => FileCommand::Reformat,
                         REARRANGE => FileCommand::Rearrange,
@@ -3925,7 +3925,7 @@ impl Tree {
                 .detach();
             }
             BESIDE => {
-                if let Some(path) = paths.into_iter().next().filter(|p| !self.deny_write(p, cx)) {
+                if let Some(path) = paths.into_iter().next() {
                     self.editors.update(cx, |a, cx| a.open_beside(path, window, cx));
                 }
             }
