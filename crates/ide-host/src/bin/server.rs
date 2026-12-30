@@ -174,7 +174,9 @@ fn main() {
     }
     let args: Vec<String> = raw_args.into_iter().skip(1).collect();
     if args.iter().any(|a| a == "--version") {
-        println!("openidea-server {} (protocol {})", env!("CARGO_PKG_VERSION"), rpc::PROTOCOL_VERSION);
+        // Clients read the protocol at the end of the line, so nothing goes after it.
+        let build = option_env!("OPENIDEA_BUILD").unwrap_or("dev");
+        println!("openidea-server {} build #{build} (protocol {})", env!("CARGO_PKG_VERSION"), rpc::PROTOCOL_VERSION);
         return;
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {

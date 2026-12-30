@@ -421,7 +421,7 @@ mod tests {
             Arc::new(move |cmd| match cmd {
                 "uname -sm; command -v openidea-server || true" => (format!("{uname}\n/opt/bin/openidea-server\n"), 0),
                 "/opt/bin/openidea-server --version" => {
-                    (format!("openidea-server 0.1.0 (protocol {})\n", ide_host::rpc::PROTOCOL_VERSION), 0)
+                    (format!("openidea-server 0.1.0 build #dev (protocol {})\n", ide_host::rpc::PROTOCOL_VERSION), 0)
                 }
                 _ => (String::new(), 127),
             }),
@@ -447,6 +447,8 @@ mod tests {
         assert_eq!(ensure_server(&session, &data).await.unwrap(), "/opt/bin/openidea-server");
         assert!(!data.join("server").exists(), "nothing was downloaded");
 
+        let with_build = format!("openidea-server 0.2.0 build #a1b2 (protocol {})\n", ide_host::rpc::PROTOCOL_VERSION);
+        assert!(speaks_protocol(&with_build));
         assert!(speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION)));
         assert!(!speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION + 1)));
         assert!(!speaks_protocol("openidea-server 0.2.0"));
