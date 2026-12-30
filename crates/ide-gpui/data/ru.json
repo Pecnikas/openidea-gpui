@@ -4521,7 +4521,7 @@
   "Hidden": "Скрыт",
   "Hide Until the Next Message": "Скрыть до следующего сообщения",
   "Hide from Pickers": "Скрыть из списков",
-  "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной, в режимах, где файлы меняются без запроса, а команды требуют подтверждения.",
+  "Highlights an agent's edits to undo or keep one by one; the agent doesn't wait for you. Works in modes that approve everything, and in those that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной; агент не ждёт вашего решения. Работает в режимах, где всё одобряется автоматически, и в тех, где файлы меняются без запроса, а команды требуют подтверждения.",
   "Keep Agent Change": "Оставить правку агента",
   "Keep Agent Changes in File": "Оставить правки агента в файле",
   "Keep All": "Оставить все",

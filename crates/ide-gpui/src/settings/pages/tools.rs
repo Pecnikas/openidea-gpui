@@ -95,8 +95,8 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 Opt::int("agents.idleReleaseMinutes", "Stop idle resumable agents after (minutes)", 0, 1440)
                     .hint("A stopped agent resumes with your next message. 0 keeps idle agents running."),
                 Opt::toggle("agents.reviewEdits", "Review edits in the editor").hint(
-                    "Highlights an agent's edits to undo or keep one by one, in modes that edit files without asking \
-                     but ask before commands.",
+                    "Highlights an agent's edits to undo or keep one by one; the agent doesn't wait for you. Works in \
+                     modes that approve everything, and in those that edit files without asking but ask before commands.",
                 ),
             ]))
             .section(Section::new(
