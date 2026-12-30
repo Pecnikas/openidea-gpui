@@ -2555,6 +2555,53 @@ fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn a_module_of_an_attached_project_is_not_offered_for_installation(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("app.py", b"import tinypkg\nimport shared\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let library = project.parent().unwrap().join("library");
+        std::fs::create_dir_all(library.join("shared")).unwrap();
+        std::fs::write(library.join("shared/__init__.py"), "").unwrap();
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        let settings = format!("[projectStructure]\ncontentRoots = ['{}']\n", library.display());
+        std::fs::write(project.join(".openidea/settings.toml"), settings).unwrap();
+    });
+    rig.trust();
+    let file = rig.project().join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.until("the text", |cx| state.read_with(cx, |s, _| s.text().len() > 0));
+    let missing = |line: u32, name: &str| ide_core::Diagnostic {
+        range: ide_core::Range::new(ide_core::Pos::new(line, 7), ide_core::Pos::new(line, 7 + name.len() as u32)),
+        severity: ide_core::Severity::Error,
+        message: format!("Import \"{name}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let found = vec![missing(0, "tinypkg"), missing(1, "shared")];
+    rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.publish(file, "test", found, cx)));
+    let titles = Rc::new(RefCell::new(None));
+    let out = titles.clone();
+    rig.cx.update(|window, cx| {
+        let providers = state.read(cx).lsp().code_action_providers.clone();
+        let own = providers.into_iter().find(|p| p.id() == "python-install-package").unwrap();
+        let task = own.code_actions(state.clone(), 0..28, window, cx);
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap().into_iter().map(|a| a.title).collect::<Vec<_>>());
+        })
+        .detach();
+    });
+    rig.until("the fixes", |_| titles.borrow().is_some());
+    assert_eq!(titles.take().unwrap(), ["Install package tinypkg"]);
+}
+
+#[gpui_kit::test]
 fn the_preview_of_a_usage_leaves_the_missing_interpreter_to_the_editor(cx: &mut TestAppContext) {
     let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
     let files = [("app.py", &b"x = 1\n"[..]), ("notes.txt", b"n\n"), (".openidea/settings.toml", gone)];
