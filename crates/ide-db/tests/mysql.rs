@@ -508,6 +508,36 @@ async fn table_grants_list_table_privileges() -> IdeResult<()> {
     Ok(())
 }
 
+/// Any spelling of a typed COMMIT ends a manual transaction: the toolbar's Commit after it has
+/// nothing to do, also without a default database. Skipped without `OPENIDEA_TEST_MYSQL`.
+#[tokio::test]
+async fn a_typed_commit_ends_a_manual_transaction() -> IdeResult<()> {
+    let tmp = tempfile::tempdir()?;
+    let Some(db) = manager(&tmp, "").await else { return Ok(()) };
+    let c = CancellationToken::new();
+    let schema = format!("oi_typed_{}", uuid::Uuid::new_v4().simple());
+    for sql in [format!("CREATE DATABASE `{schema}`"), format!("CREATE TABLE `{schema}`.t (id int)")] {
+        db.execute("m", &sql, 1, &c).await?;
+    }
+    for end in ["COMMIT", "COMMIT WORK", "-- done\nCOMMIT"] {
+        db.set_manual_commit("m", true).await?;
+        for sql in ["INSERT INTO t VALUES (1)", end] {
+            db.execute_from("m", sql, 0, 1, &c, Some(&schema)).await?;
+        }
+        db.finish_transaction("m", true).await?;
+        for sql in ["INSERT INTO t VALUES (2)", end, "INSERT INTO t VALUES (3)"] {
+            db.execute_from("m", sql, 0, 1, &c, Some(&schema)).await?;
+        }
+        db.finish_transaction("m", false).await?;
+        db.set_manual_commit("m", false).await?;
+    }
+    let rows =
+        db.execute("m", &format!("SELECT id, count(*) FROM `{schema}`.t GROUP BY id ORDER BY id"), 9, &c).await?;
+    db.execute("m", &format!("DROP DATABASE `{schema}`"), 1, &c).await?;
+    assert_eq!(rows.rows, [[Some("1".into()), Some("3".into())], [Some("2".into()), Some("3".into())]]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn related_rows_compare_the_bare_column_and_decode_binary_keys() -> IdeResult<()> {
     let tmp = tempfile::tempdir()?;
