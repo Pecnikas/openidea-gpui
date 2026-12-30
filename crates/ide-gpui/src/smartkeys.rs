@@ -123,6 +123,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
         "{" => template::applies(&language) && !crate::vim::is_on(cx),
         "(" => language == "python",
         ">" => language == "java",
+        " " if language == "php" => true,
         _ => language == "python" && added.is_some(),
     };
     if !applies {
@@ -178,6 +179,10 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
             view.state.update(cx, |s, cx| s.dismiss_completion_overlay(cx));
             let what = What::Parameter(name.len());
             view.added = Some(Added { caret: caret + name.len(), edits: view.edits + 1, what });
+        }
+        " " if keys.insert_doc_stub && language == "php" => {
+            let Some(stub) = crate::doccomment::php_var_comment(&doc, caret) else { return };
+            make(view, Change { edits: vec![(stub.range, stub.insert)], caret: stub.caret }, window, cx);
         }
         ">" if keys.close_javadoc_tags => {
             let Some(tag) = attrs::javadoc_closing_tag(&doc, caret) else { return };

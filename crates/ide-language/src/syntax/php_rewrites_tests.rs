@@ -1163,8 +1163,9 @@ fn a_property_gets_accessors_visibilities_and_the_type_of_its_value() {
         ("    public private(set) string $a‸;", Some("8.4"), with(&[], &[])),
     ] {
         let titles = property(body, level).1.into_iter().map(|i| i.title.into_owned());
-        // Promoting it is a rewrite of its own.
-        let found: Vec<String> = titles.filter(|t| t.starts_with("Add ") || t.starts_with("Make ")).collect();
+        // Promoting it and documenting the constructor are rewrites of their own.
+        let own = |t: &String| (t.starts_with("Add ") || t.starts_with("Make ")) && t != "Add PHPDoc";
+        let found: Vec<String> = titles.filter(own).collect();
         assert_eq!(found, expected, "{body}");
     }
 }
@@ -1437,6 +1438,111 @@ fn declarations_and_assignments_are_split() {
             ("<?php echo‸ 1;", Absent),
         ],
     );
+}
+
+#[test]
+fn doc_comments_are_made_from_signatures() {
+    check(
+        "Add PHPDoc",
+        &[
+            (
+                "<?php\nclass A {\n    #[Pure]\n    public function ‸sum(int $a, ?string &$b, int ...$rest): int { return 1; }\n}",
+                Text(
+                    "<?php\nclass A {\n    /**\n     * \n     * @param int $a\n     * @param ?string $b\n     * @param int ...$rest\n     * @return int\n     */\n    #[Pure]\n    public function sum(int $a, ?string &$b, int ...$rest): int { return 1; }\n}",
+                ),
+            ),
+            ("<?php\nfunction ‸f($x): void {}", Text("<?php\n/**\n * \n * @param $x\n */\nfunction f($x): void {}")),
+            (
+                "<?php\nclass A {\n    function __construct‸(private readonly int|string $x = 1) {}\n}",
+                Text(
+                    "<?php\nclass A {\n    /**\n     * \n     * @param int|string $x\n     */\n    function __construct(private readonly int|string $x = 1) {}\n}",
+                ),
+            ),
+            (
+                "<?php\nabstract class A {\n    abstract protected function f‸();\n}",
+                Text("<?php\nabstract class A {\n    /**\n     * \n     */\n    abstract protected function f();\n}"),
+            ),
+            ("<?php\nfunction f() { ‸return 1; }", Absent),
+            ("<?php\n/** Doc. */\nfunction ‸f() {}", Absent),
+            ("<?php\n$a = 1; function ‸f() {}", Absent),
+        ],
+    );
+    check(
+        "Update PHPDoc",
+        &[
+            (
+                "<?php\n/**\n * Sums.\n *\n * @param int $b The second,\n *               on two lines.\n * @param int $gone\n * @throws E\n */\nfunction ‸f(int $a, int $b, string $c) {}",
+                Text(
+                    "<?php\n/**\n * Sums.\n *\n * @param int $a\n * @param int $b The second,\n *               on two lines.\n * @param string $c\n * @throws E\n */\nfunction f(int $a, int $b, string $c) {}",
+                ),
+            ),
+            (
+                "<?php\n    /**\n     * @param int $a\n‸     */\n    function f(int $a): ?int {}",
+                Text(
+                    "<?php\n    /**\n     * @param int $a\n     * @return ?int\n     */\n    function f(int $a): ?int {}",
+                ),
+            ),
+            (
+                "<?php\n/**\n * Summary.\n */\nfunction ‸f(): string {}",
+                Text("<?php\n/**\n * Summary.\n * @return string\n */\nfunction f(): string {}"),
+            ),
+            (
+                "<?php\n/**\n * @deprecated\n * @return int\n */\nfunction ‸f($a): int {}",
+                Text("<?php\n/**\n * @deprecated\n * @param $a\n * @return int\n */\nfunction f($a): int {}"),
+            ),
+            ("<?php\n/**\n * @param array &$a\n * @param mixed ...$b\n */\nfunction ‸f(array &$a, ...$b) {}", Absent),
+            ("<?php\n/**\n * @param int $a\n * @return int\n */\nfunction ‸f(int $a): int {}", Absent),
+            ("<?php\n/** Doc. */\nfunction ‸f(int $a) {}", Absent),
+            ("<?php\n/**\n */\nfunction f(int $a) { ‸}", Absent),
+        ],
+    );
+}
+
+/// What the lines around a change end with stays the same.
+#[test]
+fn line_breaks_stay_those_of_the_file() {
+    for (title, before, after) in [
+        (
+            "Split 'else-if'",
+            "if ($a) {\n} else‸if ($b) {\n    b();\n}",
+            "if ($a) {\n} else {\n    if ($b) {\n        b();\n    }\n}",
+        ),
+        ("Split into 2", "if ($a &‸& $b) {\n    x();\n}", "if ($a) {\n    if ($b) {\n        x();\n    }\n}"),
+        ("Join two", "i‸f ($a) {\n    if ($b) {\n        x();\n    }\n}", "if ($a && $b) {\n    x();\n}"),
+        ("Add braces", "i‸f ($a)\n    x();\n", "if ($a) {\n    x();\n}\n"),
+        ("Remove braces", "i‸f ($a) {\n    x();\n}\n", "if ($a)\n    x();\n"),
+        ("Split into separate assignments", "$a = $‸b = 0;\n", "$b = 0;\n$a = $b;\n"),
+        ("Add PHPDoc", "function ‸f(int $a) {}\n", "/**\n * \n * @param int $a\n */\nfunction f(int $a) {}\n"),
+        (
+            "Update PHPDoc",
+            "/**\n * A.\n */\nfunction ‸f(int $a) {}\n",
+            "/**\n * A.\n * @param int $a\n */\nfunction f(int $a) {}\n",
+        ),
+    ] {
+        let crlf = |t: &str| format!("<?php\n{t}").replace('\n', "\r\n");
+        let (text, found) = at_caret(&crlf(before), None);
+        let mut out = text;
+        let intention = found.iter().find(|i| i.title.starts_with(title)).expect(title);
+        for (range, insert) in intention.edits.iter().rev() {
+            out.replace_range(range.clone(), insert);
+        }
+        assert_eq!(out, crlf(after), "{title}");
+        assert!(out.is_char_boundary(intention.select.start));
+    }
+}
+
+#[test]
+fn a_new_doc_comment_has_the_caret_on_its_summary() {
+    let (_, found) = at_caret("<?php\nfunction ‸f(int $a) {}", None);
+    let add = found.iter().find(|i| i.title == "Add PHPDoc").unwrap();
+    assert_eq!(add.select.start, "<?php\n/**\n * ".len());
+    let syntax = Syntax::new();
+    assert_eq!(
+        syntax.php_doc_tags("  #[A]\n public function f(int $a, B&C ...$b): ?int;\n}"),
+        ["@param int $a", "@param B&C ...$b", "@return ?int"]
+    );
+    assert_eq!(syntax.php_doc_tags("function f($a) {\n"), ["@param $a"]);
+    assert!(syntax.php_doc_tags("$a = function ($b) {};").is_empty());
 }
 
 /// PHP rejects a target that mixes `list()` and `[]`.

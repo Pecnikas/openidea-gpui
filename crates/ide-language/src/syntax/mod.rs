@@ -36,6 +36,7 @@ mod php_actions;
 mod php_align;
 mod php_blocks;
 mod php_conditions;
+mod php_doc;
 mod php_generate;
 mod php_inherit_doc;
 mod php_keywords;

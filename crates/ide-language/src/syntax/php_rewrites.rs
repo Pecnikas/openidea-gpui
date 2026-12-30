@@ -26,6 +26,7 @@ pub(super) fn rewrites(tree: &Tree, text: &str, at: usize, style: &IntentionStyl
     out.extend(super::php_conditions::find(tree, text, at, &style.unit));
     out.extend(super::php_blocks::find(tree, text, at, &style.unit));
     out.extend(super::php_actions::find(tree, text, at, style));
+    out.extend(super::php_doc::find(tree, text, at));
     out
 }
 
