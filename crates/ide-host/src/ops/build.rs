@@ -5,6 +5,8 @@ mod container;
 mod member_pom_tests;
 mod source_encoding;
 pub(super) mod workspace;
+pub(super) mod workspace_links;
+mod workspace_maven;
 
 use super::dependencies::{
     MavenCentralArtifacts, MavenCentralArtifactsByName, MavenCentralGroups, MavenCentralVersions,
@@ -95,8 +97,12 @@ fn scope_maven_modules(scope: &workspace::Scope) -> Vec<ide_build::maven::Module
 /// The build model with the launch settings applied: the JDK (`JAVA_HOME`), and
 /// the Maven home and options from Settings › Maven.
 pub fn load(root: &Path, cache: &Path, settings: &Settings) -> BuildModel {
+    apply_build_settings(root, settings, load_synced(root, cache, settings))
+}
+
+/// [`load`] of a model that is read already.
+fn apply_build_settings(root: &Path, settings: &Settings, mut model: BuildModel) -> BuildModel {
     let jdk = ide_sdk::apply::project_jdk(root, settings);
-    let mut model = load_synced(root, cache, settings);
     if let Some(m) = &mut model.maven {
         let mvn = ide_sdk::apply::maven_command(root, settings);
         let options = ide_sdk::apply::maven_options(root, settings);
@@ -2572,7 +2578,6 @@ pub(crate) async fn run_menu_build(
             }
         } else if let Some(workspace) = ide_workspace::workspace::Workspace::load(&root)? {
             let mut combined: Option<compile::BuildPlan> = None;
-            let mut reader = ide_workspace::ProjectSettingsReader::new(&config_dir);
             // An attached project's folder stands for that whole project, and for no other.
             let whole = file.as_ref().filter(|f| **f != root && workspace.projects.contains(f));
             let module = file.as_deref().filter(|_| whole.is_none());
@@ -2580,15 +2585,28 @@ pub(crate) async fn run_menu_build(
                 Some(whole) => p == whole,
                 None => module.is_none_or(|f| f.starts_with(p)),
             };
-            for member in workspace.projects.iter().filter(|p| built(p)) {
-                let settings = reader.effective(member);
-                let member_cache = workspace::cache_at(&root, &cache, member);
-                let model = with_maven_sync_options(load(member, &member_cache, &settings), &member_cache);
-                launch_caches.push(member_cache);
+            let members = workspace_links::menu_members(&launch_project, &workspace.projects, kind, built);
+            if let Some(result) = workspace_maven::try_build(
+                &workspace.name,
+                &members,
+                module,
+                kind,
+                &service,
+                &data_dir,
+                &docker_dir,
+                &launch_project,
+                &token,
+                &on_event,
+            )? {
+                return Ok(result);
+            }
+            for (scope, model) in &members {
+                let workspace::Scope { root: member, cache: member_cache, settings } = scope;
+                launch_caches.push(member_cache.clone());
                 let plan = prepare_plan(
                     compile::plan(
                         member,
-                        &model,
+                        model,
                         kind,
                         module,
                         ide_run::cmake_profiles(member, &settings.cmake, &settings.toolchains).as_deref(),
@@ -2596,11 +2614,10 @@ pub(crate) async fn run_menu_build(
                         &token,
                     )?,
                     member,
-                    &settings,
+                    settings,
                     &docker_dir,
                 )?;
-                let plan =
-                    with_android(plan, &launch_project, member, &workspace::cache_at(&root, &cache, member), &settings);
+                let plan = with_android(plan, &launch_project, member, member_cache, settings);
                 match &mut combined {
                     Some(combined) => combined.steps.extend(plan.steps),
                     None => combined = Some(plan),
@@ -2870,9 +2887,9 @@ pub async fn build_compile_file(
     host.require_trust(window)?;
     let project = host.project(window)?;
     let file = ide_core::project_roots::resolve(&project.root, &file);
-    let scope = {
+    let (scope, model) = {
         let (project, file) = (project.clone(), file.clone());
-        blocking(move || workspace::scope_for(&project, &file)).await?
+        blocking(move || workspace_links::scope_and_model(&project, &file, false)).await?
     };
     let scope_root = scope.root.clone();
     let detected = if scope.root == project.root {
@@ -2898,7 +2915,6 @@ pub async fn build_compile_file(
             }
         };
         {
-            let model = with_maven_sync_options(load(&scope.root, &scope.cache, &scope.settings), &scope.cache);
             if super::java::served_by_service(&scope.root, &model, &scope.settings, &file) {
                 let service = super::java::ServiceBuild {
                     service: &service,

@@ -111,18 +111,20 @@ pub(crate) async fn resolve_launch(
     progress("Resolving the module");
     let project = host.project(window)?;
     let module = ide_core::project_roots::resolve(&project.root, &module);
-    let scope = std::sync::Arc::new({
+    let (scope, model) = {
         let (project, module) = (project.clone(), module.clone());
-        tokio::task::spawn_blocking(move || workspace::scope_for(&project, &module))
+        tokio::task::spawn_blocking(move || super::build::workspace_links::scope_and_model(&project, &module, false))
             .await
             .map_err(|e| IdeError::internal(e.to_string()))??
-    });
+    };
+    let scope = std::sync::Arc::new(scope);
     if !project.lsp.java_served_by_jdtls(&module) {
         return resolve_launch_without_jdtls(
             host,
             &project,
             module,
             scope,
+            model,
             test,
             policy,
             include_provided,
@@ -144,7 +146,6 @@ pub(crate) async fn resolve_launch(
         tokio::task::spawn_blocking(move || {
             launches.snapshots.lock().initialize();
             let root = &scope.root;
-            let model = load_launch_model(&scope);
             let non_java = build && compile::launch_has_non_java_sources(root, &model, &module, test);
             let is_maven = is_maven_module(root, &model, &module);
             let served = served_by_service(root, &model, &scope.settings, &module);
@@ -164,6 +165,7 @@ pub(crate) async fn resolve_launch(
             &project,
             module,
             scope,
+            std::sync::Arc::unwrap_or_clone(model),
             test,
             policy,
             include_provided,
@@ -619,6 +621,7 @@ async fn resolve_launch_without_jdtls(
     project: &std::sync::Arc<crate::Project>,
     module: PathBuf,
     scope: std::sync::Arc<workspace::Scope>,
+    mut model: BuildModel,
     test: bool,
     policy: BuildPolicy,
     include_provided: bool,
@@ -633,7 +636,6 @@ async fn resolve_launch_without_jdtls(
         let structure_project = project.clone();
         let config = host.config_dir.clone();
         tokio::task::spawn_blocking(move || {
-            let mut model = load_launch_model(&scope);
             let aggregator = is_maven_aggregator(&scope.root, &model, &module);
             let on_event = |event: BuildEvent| {
                 if let Some(events) = &events {
