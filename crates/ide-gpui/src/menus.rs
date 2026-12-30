@@ -399,8 +399,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::pyconsole::ExecuteSelectionInPythonConsole, |this, _, cx| {
         crate::pyconsole::execute_selection(this, cx)
     });
-    let python = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "python");
-    on!(python, crate::pyconsole::RunFileInPythonConsole, |this, _, cx| crate::pyconsole::run_file(this, cx));
+    on!(ws.active_editor(cx).is_some(), crate::pyconsole::RunFileInPythonConsole, |this, _, cx| {
+        crate::pyconsole::run_file(this, cx)
+    });
     on!(true, ViewGitHubActions, |this, window, cx| this.open_tool(ToolId::Actions, window, cx));
     on!(true, ViewPullRequests, |this, window, cx| this.open_tool(ToolId::PullRequests, window, cx));
     on!(ws.project().is_some(), crate::irb::RunIrbConsole, |this, _, cx| crate::irb::open(this, cx));
