@@ -570,12 +570,18 @@ impl ApplyPatchDialog {
             return;
         };
         let partial = paths.len() < self.files.len();
+        let known: HashSet<String> = self.files.iter().filter(|f| f.exists).map(|f| f.path.clone()).collect();
         let base = self.base.clone();
         let mappings = self.mappings.clone();
         self.applying = true;
         self.error = None;
         cx.notify();
         let task = self.git.read(cx).backend.call_trusted(cx, move |host, w| async move {
+            // A file that came since the preview was not in the question about overwriting.
+            let now = vcs::vcs_patch_preview(&host, &w, None, patch.clone(), None, None).await?.files;
+            if now.iter().any(|f| f.exists && !known.contains(&f.path) && paths.contains(&f.path)) {
+                return Ok(Applied::Appeared(now));
+            }
             let project = |out: vcs::ProjectPatchOutcome| match out.failures.into_iter().next() {
                 Some(failure) => Err(failure.error),
                 None => Ok(out.outcome),
@@ -583,7 +589,8 @@ impl ApplyPatchDialog {
             if !mappings.is_empty() {
                 return project(
                     vcs::vcs_apply_mapped_patch(&host, &w, None, base, patch, Some(paths), mappings, overwrite).await?,
-                );
+                )
+                .map(Applied::Done);
             }
             match base {
                 Some(base) => {
@@ -591,13 +598,18 @@ impl ApplyPatchDialog {
                 }
                 None => vcs::vcs_apply_patch(&host, &w, None, patch, partial.then_some(paths), overwrite).await,
             }
+            .map(Applied::Done)
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| {
                 this.applying = false;
                 match result {
-                    Ok(outcome) => {
+                    Ok(Applied::Appeared(files)) => {
+                        this.files = files;
+                        this.apply(window, cx);
+                    }
+                    Ok(Applied::Done(outcome)) => {
                         window.close_dialog(cx);
                         this.git.update(cx, |g, cx| applied(g, outcome, cx));
                     }
@@ -609,6 +621,13 @@ impl ApplyPatchDialog {
         })
         .detach();
     }
+}
+
+/// What came of applying.
+enum Applied {
+    Done(ApplyOutcome),
+    /// Nothing was changed: a file the patch creates came since the preview. The files as they are now.
+    Appeared(Vec<PatchFile>),
 }
 
 /// The files the patch creates that are already there: the checked ones are overwritten, the others left alone.
