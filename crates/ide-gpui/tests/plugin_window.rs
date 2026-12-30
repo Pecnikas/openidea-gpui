@@ -8,6 +8,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{AppContext as _, ClipboardItem, Focusable as _, Modifiers, MouseButton, TestAppContext, px};
+use ide_gpui::mutes::{self, Topic};
 use ide_gpui::plugins::ui::RunCommand;
 use ide_gpui::prompt::Level;
 use ide_gpui::workspace::ToolId;
@@ -2421,6 +2422,10 @@ fn a_plugin_adds_to_the_maven_and_gradle_windows(cx: &mut TestAppContext) {
         ("app/build.gradle", b"plugins { id 'java' }\n"),
     ];
     let mut rig = installed(cx, &files);
+    // The balloon about the missing Java server comes at any time and would cover the rows clicked below.
+    let data = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.data.clone());
+    let topic = Topic { key: "install:jdtls".into(), name: "jdtls".into() };
+    mutes::mute(&data, &topic, None);
     let root = rig.project();
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let mut heard = 0;
