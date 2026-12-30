@@ -346,6 +346,8 @@ pub struct DocView {
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
     /// The import block folds once, when the parser has found the folds.
     fold_open: bool,
+    /// Method bodies fold once too, when the outline is there as well.
+    fold_bodies: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
     pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
@@ -945,6 +947,7 @@ impl DocView {
             rename_old: None,
             rename_marks,
             fold_open: !plain,
+            fold_bodies: !plain,
             decor,
             lens,
             jumped: false,
@@ -4912,7 +4915,16 @@ impl Render for DocView {
         }
         if self.fold_open && !self.state.read(cx).fold_candidates().is_empty() {
             self.fold_open = false;
-            self.state.update(cx, crate::actions::fold_imports);
+            if self.backend.read_effective(|s| s.editor.folding.imports) {
+                self.state.update(cx, crate::actions::fold_imports);
+            }
+        }
+        if self.fold_bodies && !self.fold_open && !self.decor.outline.is_empty() {
+            self.fold_bodies = false;
+            if self.edits == 0 && self.backend.read_effective(|s| s.editor.folding.method_bodies) {
+                let methods = self.decor.outline.methods();
+                self.state.update(cx, |s, cx| crate::actions::fold_bodies(s, &methods, cx));
+            }
         }
         if self.pending_top.is_some() && self.state.read(cx).visible_row_range().is_some() {
             let top = self.pending_top.take().unwrap_or(0);

@@ -154,6 +154,14 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
                 ],
             ))
             .section(Section::new(
+                "Fold by Default",
+                vec![
+                    Opt::toggle("editor.folding.imports", "Imports").hint("When a file is opened."),
+                    Opt::toggle("editor.folding.methodBodies", "Method bodies")
+                        .hint("The body the caret is opened in stays unfolded."),
+                ],
+            ))
+            .section(Section::new(
                 "Gutter Icons",
                 vec![gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings")],
             ))

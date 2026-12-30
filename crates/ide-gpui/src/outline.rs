@@ -110,6 +110,12 @@ impl Outline {
         self.nodes[i].parent.map(|p| self.nodes[p as usize].kind)
     }
 
+    /// The first and last rows of the functions and methods.
+    pub fn methods(&self) -> Vec<(usize, usize)> {
+        let method = |n: &&Node| matches!(n.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor);
+        self.nodes.iter().filter(method).map(|n| (n.start as usize, n.end as usize)).collect()
+    }
+
     /// The nodes with the same parent as `i` (the crumb chooser), `i` included, in order.
     pub fn siblings(&self, i: usize) -> Vec<usize> {
         let parent = self.nodes[i].parent;

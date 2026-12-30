@@ -1240,6 +1240,26 @@ pub fn fold_imports(state: &mut EditorState, cx: &mut Context<EditorState>) {
     state.set_folded(first, true, cx);
 }
 
+/// A file opens with the bodies of `methods` (their first and last rows) folded, but for the one the caret is in.
+pub fn fold_bodies(state: &mut EditorState, methods: &[(usize, usize)], cx: &mut Context<EditorState>) {
+    let caret = state.cursor_position().line as usize;
+    let text = state.text().to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    let folds: Vec<(usize, usize)> = state.fold_candidates().iter().map(|f| (f.start_line, f.end_line)).collect();
+    for &(start, end) in methods.iter().filter(|(start, end)| !(start..=end).contains(&&caret)) {
+        // The first fold that ends with the method, a block in braces one row later, holds it from its first row on. Below
+        // a header of several rows another one starts at the brace.
+        let from = folds.partition_point(|f| f.0 < start);
+        let inside = || folds[from..].iter().take_while(|f| f.0 <= end);
+        let whole = inside().find(|f| f.1.abs_diff(end) <= 1);
+        let opens = |row: usize| lines.get(row).is_some_and(|l| l.trim_end().ends_with('{'));
+        let body = whole.and_then(|w| inside().filter(|f| f.1 == w.1).find(|f| opens(f.0)).or(Some(w)));
+        if let Some(body) = body {
+            state.set_folded(body.0, true, cx);
+        }
+    }
+}
+
 /// Every selection of the editor, the active one first.
 pub fn selections(state: &EditorState) -> Vec<Sel> {
     state
