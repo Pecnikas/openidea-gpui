@@ -1162,6 +1162,11 @@ impl DocView {
         &self.hints
     }
 
+    /// Closes Parameter Info, the unpinned Quick Documentation and the macro expansion; whether one was open.
+    pub(crate) fn close_hints(&mut self) -> bool {
+        self.hints.close_signature() | self.quick.close_unpinned() | self.macros.close()
+    }
+
     fn key_context(&self) -> KeyContext {
         let mut context = KeyContext::default();
         match self.language.as_str() {
@@ -5276,7 +5281,7 @@ impl Render for DocView {
                         this.close_move_card(window, cx);
                         cx.stop_propagation();
                     }
-                    let closed = this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close();
+                    let closed = this.close_hints();
                     let editing = this.state.read(cx).focus_handle(cx).is_focused(window);
                     if closed
                         || (editing
