@@ -209,9 +209,11 @@ impl Session {
         check()?;
         output.file().sync_all().map_err(io_error)?;
         let verified = verify(output.file(), &digest, &check)?;
+        // Before the lock: it asks for the document of the target, and a save of that document holds it while it waits
+        // for this lock. A save in between changes the version checked below.
+        let private = authorize(&source, &target)?;
         let _guard = ide_core::replace::lock_target(&target);
         check()?;
-        let private = authorize(&source, &target)?;
         if source_version(output.path()).as_ref() != Ok(&verified)
             || target_version(&source)?.as_ref() != Some(&original)
             || (target != source && target_version(&target)? != destination)

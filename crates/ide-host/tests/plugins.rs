@@ -1314,47 +1314,35 @@ fn fs_write_session_discards_uncommitted_output_when_the_plugin_stops() {
     }
 }
 
+/// A save holds its document while it writes the file, and the commit asks that document for unsaved changes: neither
+/// may wait for the other. The user's save wins.
 #[test]
-fn fs_write_session_editor_save_waits_for_commit_then_succeeds() {
-    use std::sync::mpsc::{RecvTimeoutError, channel};
+fn fs_write_session_gives_way_to_a_save_in_the_editor() {
+    use std::sync::mpsc::channel;
 
     let (f, dir) = write_session_fixture();
     let target = dir.join("events.txt");
     std::fs::write(&target, "original").unwrap();
+    let documents = f.workspace.documents.clone();
+    let doc = documents.open(&target).unwrap().id;
     f.run("test.private-dir", "hold-write", target.to_str()).unwrap();
 
-    // Pause commit at the dirty-buffer check, after it has taken the target lock.
     let timeout = Duration::from_secs(10);
-    let (locked, wait_locked) = channel();
-    let (resume, wait_resume) = channel();
     *f.workspace.on_write_check.lock() = Some(Box::new(move || {
-        locked.send(()).unwrap();
-        wait_resume.recv_timeout(timeout).unwrap();
+        let edit = ide_core::TextEdit { range: ide_core::Range::default(), new_text: "typed ".into() };
+        documents.apply_edits(doc, &[edit]).unwrap();
+        let (saved, wait_save) = channel();
+        std::thread::spawn(move || saved.send(documents.save(doc)));
+        wait_save.recv_timeout(timeout).expect("the save waits for the commit").unwrap();
     }));
     let (committed, wait_commit) = channel();
-    let commit = std::thread::spawn(move || {
+    std::thread::spawn(move || {
         let result = f.run("test.private-dir", "commit-held", None);
-        committed.send(result).unwrap();
-        f
+        committed.send((result, f)).ok();
     });
-    wait_locked.recv_timeout(timeout).unwrap();
-
-    let (started, wait_start) = channel();
-    let (saved, wait_save) = channel();
-    let path = target.clone();
-    let editor = std::thread::spawn(move || {
-        started.send(()).unwrap();
-        saved.send(ide_vfs::save_text(&path, "editor", "utf-8", false)).unwrap();
-    });
-    wait_start.recv_timeout(timeout).unwrap();
-    assert!(matches!(wait_save.recv_timeout(Duration::from_millis(150)), Err(RecvTimeoutError::Timeout)));
-    assert_eq!(std::fs::read(&target).unwrap(), b"original");
-    resume.send(()).unwrap();
-    wait_commit.recv_timeout(timeout).expect("commit deadlocked").unwrap();
-    wait_save.recv_timeout(timeout).expect("editor save deadlocked").unwrap();
-    editor.join().unwrap();
-    let _fixture = commit.join().unwrap();
-    assert_eq!(std::fs::read(&target).unwrap(), b"editor");
+    let (result, _fixture) = wait_commit.recv_timeout(timeout * 2).expect("commit deadlocked");
+    assert!(result.is_err(), "the file changed after the plugin read it");
+    assert_eq!(std::fs::read(&target).unwrap(), b"typed original");
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 

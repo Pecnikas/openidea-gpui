@@ -494,3 +494,28 @@ fn replace_keeps_mode_but_private_files_remain_owner_only() {
         assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, mode);
     }
 }
+
+/// A save in the editor holds its document while it waits for the file, and authorizing asks for that document.
+#[test]
+fn the_target_is_not_locked_while_the_write_is_authorized() {
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("file");
+    fs::write(&target, "original").unwrap();
+    let session = pending(&target);
+    let result = session.commit(
+        || Ok(()),
+        |_, target| {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let target = target.to_path_buf();
+            std::thread::spawn(move || {
+                let _guard = ide_core::replace::lock_target(&target);
+                fs::write(&target, "saved in the editor").unwrap();
+                tx.send(()).ok();
+            });
+            rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the save must not wait for the commit");
+            Ok(false)
+        },
+    );
+    assert_eq!(result, Err(HostError::Stale));
+    assert_eq!(fs::read_to_string(&target).unwrap(), "saved in the editor");
+}
