@@ -455,3 +455,35 @@ fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
     assert_eq!(open(&mut rig), (true, true));
 }
+
+#[gpui_kit::test]
+fn find_action_lists_every_tool_window_and_the_gitlab_accounts(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let e = show(&mut rig);
+    for tool in ide_gpui::workspace::ToolId::ALL {
+        assert!(tool.action().is_some(), "no action shows {}", tool.label());
+    }
+    for (query, name) in [("maven", "Maven"), ("gradle", "Gradle"), ("gitlab acc", "GitLab Accounts")] {
+        rig.cx.update(|window, cx| {
+            e.update(cx, |e, cx| e.input().clone().update(cx, |i, cx| i.set_value("", window, cx)))
+        });
+        rig.cx.simulate_input(&format!("/actions {query}"));
+        rig.cx.run_until_parked();
+        let labels: Vec<_> =
+            e.read_with(&rig.cx, |e, _| e.entries(Sec::Actions).iter().map(|a| a.label.clone()).collect());
+        assert!(labels.iter().any(|l| l == name), "{query}: {labels:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_search_without_results_says_so_once_it_is_over(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let e = show(&mut rig);
+    assert!(!e.read_with(&rig.cx, |e, cx| e.found_nothing(cx)), "nothing was asked");
+    rig.cx.simulate_input("qqzzqqzz");
+    assert!(!e.read_with(&rig.cx, |e, cx| e.found_nothing(cx)), "still searching");
+    rig.until_clocked("the end of the search", |cx| e.read_with(cx, |e, cx| e.found_nothing(cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("se-nothing").is_some());
+}

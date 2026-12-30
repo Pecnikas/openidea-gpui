@@ -17,6 +17,7 @@ actions!(
         ToggleRightToolWindows,
         ToggleBottomToolWindows,
         HideAllToolWindows,
+        HideActiveToolWindow,
         MaximizeToolWindow,
         MaximizeActiveView
     ]
@@ -70,6 +71,7 @@ pub fn menu_items() -> Vec<MenuItem> {
         MenuItem::action("Next Project Window", NextProjectWindow),
         MenuItem::action("Previous Project Window", PreviousProjectWindow),
         MenuItem::separator(),
+        MenuItem::action("Hide Active Tool Window", HideActiveToolWindow),
         MenuItem::action("Hide All Tool Windows", HideAllToolWindows),
         MenuItem::action("Toggle Left Tool Windows", ToggleLeftToolWindows),
         MenuItem::action("Toggle Right Tool Windows", ToggleRightToolWindows),

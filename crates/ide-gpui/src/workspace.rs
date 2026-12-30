@@ -348,7 +348,7 @@ impl ToolId {
             ToolId::NpmScripts => "file-npm",
             ToolId::Endpoints => "toolwindow-endpoints",
             ToolId::Logcat => "toolwindow-logcat",
-            ToolId::LspConsole => "toolwindow-logcat",
+            ToolId::LspConsole => "file-json",
             ToolId::FlutterProperties => "file-dart",
             ToolId::Ports => "toolwindow-remote-host",
             ToolId::Plugin(_) => "plugin",
@@ -374,34 +374,34 @@ impl ToolId {
             ToolId::Git => Some(Box::new(ViewGit)),
             ToolId::Commit => Some(Box::new(ViewCommit)),
             ToolId::Terminal => Some(Box::new(ViewTerminal)),
-            ToolId::Build
-            | ToolId::Hierarchy
-            | ToolId::Todo
-            | ToolId::PythonPackages
-            | ToolId::PythonConsole
-            | ToolId::Plots
-            | ToolId::Pipelines
-            | ToolId::MergeRequests
-            | ToolId::Actions
-            | ToolId::PullRequests
-            | ToolId::Cargo
-            | ToolId::NpmScripts
-            | ToolId::Endpoints
-            | ToolId::Database
-            | ToolId::RemoteHost
-            | ToolId::JupyterVariables
-            | ToolId::Agent
-            | ToolId::Gradle
-            | ToolId::Maven
-            | ToolId::Sbt
-            | ToolId::Inspection
-            | ToolId::Coverage
-            | ToolId::UnitTests
-            | ToolId::FlutterProperties
-            | ToolId::Logcat
-            | ToolId::LspConsole
-            | ToolId::Ports
-            | ToolId::Plugin(_) => None,
+            ToolId::Build => Some(Box::new(ViewBuild)),
+            ToolId::Hierarchy => Some(Box::new(ViewHierarchy)),
+            ToolId::Todo => Some(Box::new(ViewTodo)),
+            ToolId::PythonPackages => Some(Box::new(crate::pypackages::ShowPythonPackages)),
+            ToolId::PythonConsole => Some(Box::new(crate::pyconsole::ShowPythonConsole)),
+            ToolId::Plots => Some(Box::new(crate::plots::ShowPlots)),
+            ToolId::Pipelines => Some(Box::new(crate::gitlab::ShowPipelines)),
+            ToolId::MergeRequests => Some(Box::new(crate::gitlab::ShowMergeRequests)),
+            ToolId::Actions => Some(Box::new(ViewGitHubActions)),
+            ToolId::PullRequests => Some(Box::new(ViewPullRequests)),
+            ToolId::Cargo => Some(Box::new(ViewCargo)),
+            ToolId::NpmScripts => Some(Box::new(crate::npmscripts::ShowNpmScripts)),
+            ToolId::Endpoints => Some(Box::new(crate::endpoints::ViewEndpoints)),
+            ToolId::Database => Some(Box::new(crate::db::ViewDatabase)),
+            ToolId::RemoteHost => Some(Box::new(crate::deploy::BrowseRemoteHost)),
+            ToolId::JupyterVariables => Some(Box::new(crate::notebook::ShowJupyterVariables)),
+            ToolId::Agent => Some(Box::new(crate::agent::ShowAgent)),
+            ToolId::Gradle => Some(Box::new(ViewGradle)),
+            ToolId::Maven => Some(Box::new(ViewMaven)),
+            ToolId::Sbt => Some(Box::new(ViewSbt)),
+            ToolId::Inspection => Some(Box::new(ViewInspection)),
+            ToolId::Coverage => Some(Box::new(ViewCoverage)),
+            ToolId::UnitTests => Some(Box::new(crate::unittests::ShowUnitTests)),
+            ToolId::FlutterProperties => Some(Box::new(FlutterProperties)),
+            ToolId::Logcat => Some(Box::new(ViewLogcat)),
+            ToolId::LspConsole => Some(Box::new(crate::lspconsole::ViewLspConsole)),
+            ToolId::Ports => Some(Box::new(ViewPorts)),
+            ToolId::Plugin(_) => None,
         }
     }
 }
@@ -7322,6 +7322,11 @@ impl Render for Workspace {
                 this.edit_file_templates(window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::httpclient::RunHttpRequest, window, cx| {
+                    this.http_run_at_caret(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::httpclient::SelectHttpEnvironment, window, cx| {
                 this.http_choose_environment(window, cx)
             }))

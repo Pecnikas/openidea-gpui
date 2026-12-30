@@ -185,6 +185,13 @@ impl Workspace {
         }
     }
 
+    /// Hide Active Tool Window: the focused one, or the one that is maximized.
+    pub fn hide_active_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tool) = self.focused_tool(window, cx).or(self.maximized) {
+            self.hide_tools(&[tool], window, cx);
+        }
+    }
+
     /// Maximize Tool Window: the focused one, or the one that is maximized.
     pub fn maximize_focused_tool(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tool) = self.maximized.or_else(|| self.focused_tool(window, cx)) {

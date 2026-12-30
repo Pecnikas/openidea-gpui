@@ -267,6 +267,8 @@ struct Section {
     limit: u32,
     generation: u64,
     request: Option<RequestId>,
+    /// Its search has not ended yet.
+    searching: bool,
 }
 
 fn marks_of(label: &str, chars: &[u32]) -> Vec<Range<usize>> {
@@ -656,6 +658,12 @@ impl Everywhere {
         &self.sections[sec.index()].entries
     }
 
+    /// Whether every search for the typed text has ended without a row.
+    pub fn found_nothing(&self, cx: &App) -> bool {
+        let searching = self.sections.iter().any(|s| s.searching);
+        self.rows.is_empty() && !searching && !self.input.read(cx).value().trim().is_empty()
+    }
+
     /// The calculator's result, shown above the matches.
     pub fn result(&self) -> Option<&str> {
         self.result.as_deref()
@@ -776,6 +784,7 @@ impl Everywhere {
             self.backend.host.cancel_request(id);
         }
         let backend = self.backend.clone();
+        self.sections[i].searching = sec != Sec::Commands && (sec != Sec::Plugins || backend.plugins().is_some());
         let latin = crate::typedlayout::alternative(&query, cx);
         let off_types = self.filters.types.clone();
         let off_kinds = self.filters.kinds[usize::from(self.tab == Tab::Symbols)].clone();
@@ -787,6 +796,7 @@ impl Everywhere {
             }
             let section = &mut this.sections[i];
             if section.generation == generation {
+                section.searching = false;
                 section.more = entries.len() as u32 > limit;
                 section.entries = entries.into_iter().take(limit as usize).collect();
                 this.rebuild(cx);
@@ -1015,6 +1025,7 @@ impl Everywhere {
                         }
                     }
                     call.await.ok();
+                    this.update(cx, |this, cx| publish(this, entries, cx)).ok();
                 }));
             }
             Sec::Files if let Some(name) = directories(self.tab, &query).map(str::to_owned) => {
@@ -1584,6 +1595,16 @@ impl Render for Everywhere {
                             }),
                     )
                     .child(list)
+                    .children(self.found_nothing(cx).then(|| {
+                        div()
+                            .debug_selector(|| "se-nothing".to_owned())
+                            .h(metrics::row())
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .text_color(p.fg_muted)
+                            .child(crate::locale::text("Nothing found"))
+                    }))
                     .children(pane)
                     .children(popup),
             )

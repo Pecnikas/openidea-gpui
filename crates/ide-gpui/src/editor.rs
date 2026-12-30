@@ -4916,6 +4916,7 @@ impl Render for DocView {
             .flex_col()
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
+            .when(self.language == "http", |d| d.key_context("HttpEditor"))
             .when(self.language == "rust", |d| d.key_context("RustEditor"))
             .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
             .on_mouse_down(

@@ -39,6 +39,7 @@ pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
 const ALWAYS: &str = "Workspace";
 const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
+const HTTP: &str = "HttpEditor > Input && mode == editor";
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -128,6 +129,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-u", crate::mdstyle::CreateLink, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("ctrl-enter", crate::httpclient::RunHttpRequest, Some(HTTP)),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
@@ -191,6 +193,7 @@ pub fn bind(cx: &mut App) {
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-enter", crate::httpclient::RunHttpRequest, Some(HTTP)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
         KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
@@ -307,6 +310,7 @@ pub fn bind(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-alt-[", crate::wintabs::PreviousProjectWindow, Some(ALWAYS)),
         KeyBinding::new("cmd-shift-f12", crate::wintabs::HideAllToolWindows, ws),
+        KeyBinding::new("shift-escape", crate::wintabs::HideActiveToolWindow, ws),
         KeyBinding::new("cmd-shift-'", crate::wintabs::MaximizeToolWindow, ws),
         // editor.splitRight, nextSplitter, prevSplitter
         KeyBinding::new("cmd-\\", SplitRight, ws),
@@ -790,6 +794,14 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ViewStructure>("Tool Windows", "toolwindow.structure", "Structure"),
         a::<ViewGit>("Tool Windows", "toolwindow.git", "Git"),
         a::<ViewCommit>("Tool Windows", "toolwindow.commit", "Commit"),
+        a::<crate::menus::ViewBuild>("Tool Windows", "toolwindow.build", "Build"),
+        a::<crate::menus::ViewGradle>("Tool Windows", "toolwindow.gradle", "Gradle"),
+        a::<crate::menus::ViewMaven>("Tool Windows", "toolwindow.maven", "Maven"),
+        a::<crate::menus::ViewSbt>("Tool Windows", "toolwindow.sbt", "sbt"),
+        a::<crate::menus::ViewCargo>("Tool Windows", "toolwindow.cargo", "Cargo"),
+        a::<crate::menus::ViewHierarchy>("Tool Windows", "toolwindow.hierarchy", "Hierarchy"),
+        a::<crate::menus::ViewInspection>("Tool Windows", "toolwindow.inspection", "Inspection Results"),
+        a::<crate::menus::ViewCoverage>("Tool Windows", "toolwindow.coverage", "Coverage"),
         a::<ViewTerminal>("Tool Windows", "toolwindow.terminal", "Terminal"),
         a::<DetachTerminal>("Tool Windows", "toolwindow.terminal.detach", "Detach Terminal"),
         a::<DockTerminal>("Tool Windows", "toolwindow.terminal.dock", "Dock Terminal"),
@@ -1007,12 +1019,14 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::wintabs::NextProjectWindow>("Window", "window.next", "Next Project Window"),
         a::<crate::wintabs::PreviousProjectWindow>("Window", "window.previous", "Previous Project Window"),
         a::<crate::wintabs::HideAllToolWindows>("Window", "toolwindow.hideAll", "Hide All Tool Windows"),
+        a::<crate::wintabs::HideActiveToolWindow>("Window", "toolwindow.hideActive", "Hide Active Tool Window"),
         a::<crate::wintabs::ToggleLeftToolWindows>("Window", "toolwindow.toggleLeft", "Toggle Left Tool Windows"),
         a::<crate::wintabs::ToggleRightToolWindows>("Window", "toolwindow.toggleRight", "Toggle Right Tool Windows"),
         a::<crate::wintabs::ToggleBottomToolWindows>("Window", "toolwindow.toggleBottom", "Toggle Bottom Tool Windows"),
         a::<crate::wintabs::MaximizeToolWindow>("Window", "toolwindow.maximize", "Maximize Tool Window"),
         a::<crate::wintabs::MaximizeActiveView>("Window", "window.maximizeActiveView", "Maximize Active View"),
         a::<RunSelected>("Run", "run.run", "Run"),
+        a::<crate::httpclient::RunHttpRequest>("Tools", "http.runRequest", "Run HTTP Request at Caret"),
         a::<crate::xmldtd::GenerateDtd>("Tools", "xml.generateDtd", "Generate DTD from XML File"),
         a::<crate::cargo::ShowPublishOrder>("Run", "cargo.showPublishOrder", "Show Publish Order"),
         a::<InstallCMake>("Run", "run.cmakeInstall", "CMake Install…"),
