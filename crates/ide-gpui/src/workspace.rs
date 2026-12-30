@@ -426,6 +426,13 @@ pub struct ProjectState {
     pub linked_worktree: bool,
 }
 
+/// A drag where the gap beside a side tool window meets the gap above the bottom one.
+#[derive(Clone, Copy)]
+enum CornerDrag {
+    Left,
+    Right,
+}
+
 pub struct Workspace {
     focus: FocusHandle,
     /// The focus of each tool window as a whole, to tell which one the keyboard is in.
@@ -1756,6 +1763,53 @@ impl Workspace {
     }
 
     /// The side tool window and the bottom one: the split state holds the panel sizes.
+    /// The area of the tool windows and the editor, which follows a drag of one of its [`Self::corners`].
+    fn corner_drags(&self, cx: &mut Context<Self>) -> Div {
+        let gap = metrics::island_gap();
+        div().relative().flex_1().min_w_0().pr(gap).on_drag_move(cx.listener(
+            move |this, e: &DragMoveEvent<CornerDrag>, window, cx| {
+                let (at, area) = (e.event.position, e.bounds);
+                let side = match e.drag(cx) {
+                    CornerDrag::Left => (0, at.x - area.left()),
+                    CornerDrag::Right => (2, area.right() - gap - at.x),
+                };
+                this.side_split.update(cx, |s, cx| s.resize_panel(side.0, side.1, window, cx));
+                this.bottom_split.update(cx, |s, cx| s.resize_panel(1, area.bottom() - at.y, window, cx));
+            },
+        ))
+    }
+
+    /// Where the gap of a side tool window meets that of the bottom one: a drag there resizes both.
+    fn corners(&self, sides: [bool; 2], cx: &App) -> Vec<Stateful<Div>> {
+        if self.bottom.is_none() {
+            return Vec::new();
+        }
+        let size = |split: &Entity<ResizableState>, ix: usize| split.read(cx).sizes().get(ix).copied();
+        let Some(bottom) = size(&self.bottom_split, 1).filter(|s| *s > px(0.)) else { return Vec::new() };
+        let reach = metrics::CORNER_HANDLE / 2.;
+        let corner = |name: &'static str, drag: CornerDrag, cursor: CursorStyle| {
+            div()
+                .id(name)
+                .debug_selector(move || name.to_owned())
+                .absolute()
+                .size(metrics::CORNER_HANDLE)
+                .bottom(bottom - reach)
+                .occlude()
+                .cursor(cursor)
+                .on_drag(drag, |_, _, _, cx| cx.new(|_| Empty))
+        };
+        let left = size(&self.side_split, 0).filter(|s| sides[0] && *s > px(0.));
+        let left = left.map(|width| {
+            corner("resize-corner-left", CornerDrag::Left, CursorStyle::ResizeUpRightDownLeft).left(width - reach)
+        });
+        let right = size(&self.side_split, 2).filter(|s| sides[1] && *s > px(0.));
+        let right = right.map(|width| {
+            corner("resize-corner-right", CornerDrag::Right, CursorStyle::ResizeUpLeftDownRight)
+                .right(metrics::island_gap() + width - reach)
+        });
+        left.into_iter().chain(right).collect()
+    }
+
     pub fn splits(&self) -> (&Entity<ResizableState>, &Entity<ResizableState>) {
         (&self.side_split, &self.bottom_split)
     }
@@ -3350,6 +3404,61 @@ impl Workspace {
         let turn = panel.update(cx, |h, _| h.begin_search());
         let workspace = cx.entity();
         let show = move |found: IdeResult<Option<crate::hierarchy::TypeRoot>>,
+    /// Cmd+F3: the bookmarks as a list.
+    pub fn show_bookmarks_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.bookmarks_popup = Some(point(window.viewport_size().width / 2. - px(180.), px(140.)));
+        cx.notify();
+    }
+
+    pub fn structure(&self) -> Entity<crate::structure::StructurePanel> {
+        self.panel(ToolId::Structure).downcast().expect("the structure panel")
+    }
+
+    pub fn flutter_properties(&self) -> Entity<crate::flutter::properties::Properties> {
+        self.panel(ToolId::FlutterProperties).downcast().expect("the Flutter Property Editor")
+    }
+
+    pub fn git_bar(&self) -> &Entity<GitBar> {
+        &self.git_bar
+    }
+
+    pub fn active_editor(&self, cx: &App) -> Option<Entity<DocView>> {
+        self.editors.read(cx).active().cloned()
+    }
+
+    /// A menu item for the editor while the focus is elsewhere (a tool window): the web version acts on the
+    /// active tab then. Not while a text field or a dialog has the focus: the web suspends the editor keys there.
+    pub fn forward_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_editor(cx) else { return };
+        let focus = view.read(cx).state.read(cx).focus_handle(cx);
+        let typing = window.context_stack().iter().any(|c| c.contains("Input"));
+        if focus.contains_focused(window, cx)
+            || typing
+            || self.overlay.read(cx).is_open()
+            || self.conflicts.read(cx).is_open()
+        {
+            return;
+        }
+        window.focus(&focus, cx);
+        window.dispatch_action(action.boxed_clone(), cx);
+    }
+
+    /// Opens the diff viewer of `path` as a tab of the focused editor group.
+    pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        let (git, weak) = (self.git(cx), cx.weak_entity());
+        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
+        self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
+    }
+
+    /// Compare Directories of `left` and `right`.
+    pub fn compare_directories(
+        &mut self,
+        left: PathBuf,
+        right: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::dircompare::DirCompareDialog> {
+        let (backend, git) = (self.backend.clone(), self.git(cx));
                          view: Option<Entity<DocView>>,
                          cx: &mut App| {
             if !panel.read(cx).is_current(turn) {
@@ -7863,6 +7972,7 @@ impl Render for Workspace {
                         .child(
                             resizable_panel()
                                 .size_range(px(80.)..px(900.))
+        let corners = self.corners([left_open, self.right.is_some()], cx);
                                 .child(div().size_full().pt(half).child(self.island(b, cx))),
                         ),
                 ),
@@ -7927,32 +8037,30 @@ impl Render for Workspace {
                     .flex()
                     .flex_row()
                     .child(left_strip)
-                    .child(div().flex_1().min_w_0().pr(metrics::island_gap()).children(maximized).when(
-                        self.maximized.is_none(),
-                        |d| {
-                            d.child(
-                                h_resizable("side-split")
-                                    .with_state(&self.side_split)
-                                    .child(
-                                        resizable_panel()
-                                            .visible(side.is_some())
-                                            .size(px(260.))
-                                            .size_range(px(120.)..px(700.))
-                                            .fixed()
-                                            .children(side),
-                                    )
-                                    .child(resizable_panel().child(center))
-                                    .child(
-                                        resizable_panel()
-                                            .visible(right.is_some())
-                                            .size(px(280.))
-                                            .size_range(px(160.)..px(700.))
-                                            .fixed()
-                                            .children(right),
-                                    ),
-                            )
-                        },
-                    ))
+                    .child(self.corner_drags(cx).children(maximized).when(self.maximized.is_none(), |d| {
+                        d.child(
+                            h_resizable("side-split")
+                                .with_state(&self.side_split)
+                                .child(
+                                    resizable_panel()
+                                        .visible(side.is_some())
+                                        .size(px(260.))
+                                        .size_range(px(120.)..px(700.))
+                                        .fixed()
+                                        .children(side),
+                                )
+                                .child(resizable_panel().child(center))
+                                .child(
+                                    resizable_panel()
+                                        .visible(right.is_some())
+                                        .size(px(280.))
+                                        .size_range(px(160.)..px(700.))
+                                        .fixed()
+                                        .children(right),
+                                ),
+                        )
+                        .children(corners)
+                    }))
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
