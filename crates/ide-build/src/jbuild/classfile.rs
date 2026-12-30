@@ -300,6 +300,30 @@ pub fn class_file_name(data: &[u8]) -> Option<String> {
     Some(pool.class(r.u2()?)?.to_owned())
 }
 
+/// The source a class file names (`SourceFile`), under the folders of its package:
+/// `com/acme/Order.java` for `com/acme/Order$Line`.
+pub fn class_file_source(data: &[u8]) -> Option<String> {
+    let mut r = Bytes { data, pos: 0 };
+    let pool = read_pool(&mut r)?;
+    r.u2()?; // access_flags
+    let name = pool.class(r.u2()?)?;
+    r.u2()?; // super_class
+    for _ in 0..r.u2()? {
+        r.u2()?;
+    }
+    let mut refs = BTreeSet::new();
+    members(&mut r, &pool, &mut refs)?;
+    members(&mut r, &pool, &mut refs)?;
+    let mut source = None;
+    attributes(&mut r, &pool, |attr, body| {
+        if attr == "SourceFile" {
+            source = (Bytes { data: body, pos: 0 }).u2().and_then(|i| pool.utf8(i));
+        }
+    })?;
+    let package = name.rfind('/').map_or("", |at| &name[..=at]);
+    Some(format!("{package}{}", source?))
+}
+
 /// A compile-time constant: the value of a `static final` field's `ConstantValue`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConstantValue {
