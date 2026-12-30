@@ -292,6 +292,8 @@ fn rig_with_sdk(cx: &mut TestAppContext, sdk: &Path) -> Rig {
     wait_for(&mut rig, "own.txt");
     let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
     let sdk = sdk.to_path_buf();
+    // The SDKs are asked for when the node opens.
+    open_libraries(&mut rig);
     rig.until("the library", |cx| tree.read_with(cx, |t, _| t.in_library(&sdk)));
     rig.cx.run_until_parked();
     rig
