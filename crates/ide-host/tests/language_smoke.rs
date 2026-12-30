@@ -362,7 +362,9 @@ impl Smoke {
         self.restore(doc, &before).await;
     }
 
-    async fn diagnostic(&self, file: &str, message: &str) -> Range {
+    /// The range of a diagnostic containing `message` (starting on `line`, if given) among those `file` has
+    /// now: a source's later report replaces its earlier ones.
+    async fn diagnostic(&self, file: &str, line: Option<u32>, message: &str) -> Range {
         let path = self.path(file);
         self.retry("diagnostics", self.warm_up, || async {
             let events = self.events.lock().unwrap();
@@ -370,14 +372,22 @@ impl Smoke {
                 IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
                 _ => None,
             });
+            let mut sources = BTreeSet::new();
             let mut seen = Vec::new();
             for (source, items) in latest {
-                if let Some(d) = items.iter().find(|d| d.message.contains(message)) {
+                if !sources.insert(source) {
+                    continue;
+                }
+                let found = items
+                    .iter()
+                    .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
+                if let Some(d) = found {
                     return Ok(d.range);
                 }
-                seen.push(format!("{source}: {:?}", items.iter().map(|d| &d.message).collect::<Vec<_>>()));
+                let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
+                seen.push(format!("{source}: {items:?}"));
             }
-            Err(seen.into_iter().take(4).collect::<Vec<_>>())
+            Err(seen)
         })
         .await
     }
@@ -427,8 +437,8 @@ impl Smoke {
     }
 
     async fn quick_fix(&self, q: QuickFix) {
-        let (doc, _, before) = self.type_line(q.typed).await;
-        let range = self.diagnostic(q.typed.file, q.diagnostic).await;
+        let (doc, end, before) = self.type_line(q.typed).await;
+        let range = self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
         if let Some((title, result)) = q.fix {
             assert!(!before.contains(result), "{q:?}: the file already contains the result");
             let action = self.action("quick fix", doc, range, title).await;
@@ -1248,7 +1258,7 @@ async fn go_templates_find_named_templates_in_unopened_files() {
         smoke.defined_in("web/card.tmpl", "badge", "web/badges.tmpl").await;
         smoke.references(at("web/rows.gotmpl", "define", "row"), &["web/page.gotmpl"]).await;
         smoke.doc("web/broken.gotmpl").await;
-        smoke.diagnostic("web/broken.gotmpl", "").await;
+        smoke.diagnostic("web/broken.gotmpl", None, "").await;
         smoke.defined_in("web/page.gotmpl", "row", "web/rows.gotmpl").await;
     }
 }
@@ -1258,7 +1268,7 @@ async fn go_templates_leave_out_helm_charts() {
     let smoke = go_templates("web/page.gotmpl", None).await;
     smoke.defined_in("web/page.gotmpl", "row", "web/rows.gotmpl").await;
     smoke.doc("web/broken.gotmpl").await;
-    smoke.diagnostic("web/broken.gotmpl", "").await;
+    smoke.diagnostic("web/broken.gotmpl", None, "").await;
     assert_eq!(
         smoke.template_definition("web/page.gotmpl", "row").await,
         BTreeSet::from(["web/rows.gotmpl".to_owned()])
