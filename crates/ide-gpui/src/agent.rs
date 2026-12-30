@@ -121,6 +121,8 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// The user keeps the agent's changes to these files.
+    KeepFiles { paths: Vec<PathBuf> },
     /// A rollback left these files alone, as the user had saved them while the agent worked.
     SavesKept { files: Vec<String> },
     /// The project's tasks and its review queue are there to be read.
@@ -291,6 +293,8 @@ pub struct AgentPanel {
     new_mcp: BTreeMap<String, bool>,
     /// The settings of sessions being changed, by task.
     changing: HashMap<String, overrides::Changing>,
+    /// The changed files of each task the user checked off, as they were then.
+    kept: HashMap<String, BTreeMap<String, changes::Stamp>>,
     /// The configured MCP servers and whether the IDE's own runs, for the composer's MCP picker.
     pub mcp_catalog: Option<(Vec<ide_agent::McpServer>, bool)>,
     /// The window's subscription to the project's agent events.
@@ -585,6 +589,7 @@ impl AgentPanel {
             images: Vec::new(),
             composers: HashMap::new(),
             changing: HashMap::new(),
+            kept: HashMap::new(),
             held: Vec::new(),
             window_handle: window.window_handle(),
             error: None,
@@ -830,6 +835,7 @@ impl AgentPanel {
     fn reset_project_state(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.composers.clear();
         self.changing.clear();
+        self.kept.clear();
         self.files.clear();
         self.images.clear();
         self.sent.clear();
@@ -969,6 +975,7 @@ impl AgentPanel {
                 self.tasks.retain(|t| t.id != id);
                 self.composers.remove(&Some(id.clone()));
                 self.changing.remove(&id);
+                self.kept.remove(&id);
                 self.held.retain(|t| *t != id);
                 self.entries.remove(&id);
                 self.loading.remove(&id);

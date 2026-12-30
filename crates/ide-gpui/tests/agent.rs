@@ -1546,6 +1546,36 @@ fn the_next_project_does_not_get_the_last_ones_servers_and_choices(cx: &mut Test
     assert!(a.read(|p, _| p.mcp_catalog.is_none() && p.skills.is_none() && p.memory.is_none()));
 }
 
+/// Kept files are checked off, are left out of Roll Back All, and ask again once the agent changes them.
+#[gpui_kit::test]
+fn a_kept_file_is_checked_off_until_the_agent_changes_it(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("a.txt", b"old\n"), ("b.txt", b"old\n")], true);
+    a.new_task("edit a.txt first");
+    a.turn("edit b.txt second");
+    click(a.cx(), "agent-changes-toggle");
+    let listed = |p: &ide_gpui::agent::AgentPanel| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 2);
+    a.wait("the changes", listed);
+    click(a.cx(), "agent-change-a.txt");
+    click(a.cx(), "agent-changes-keep");
+    assert!(rig::shown(a.cx(), "agent-change-kept-a.txt"));
+    assert!(!rig::shown(a.cx(), "agent-change-kept-b.txt"));
+    let selected = a.read(|p, _| p.changes.as_ref().unwrap().selected.iter().cloned().collect::<Vec<_>>());
+    assert_eq!(selected, ["b.txt"], "goes on to the next file");
+
+    a.update(|p, window, cx| {
+        p.changes.as_mut().unwrap().selected.clear();
+        p.roll_back_changes(window, cx);
+    });
+    a.answer(None, "Roll Back");
+    a.wait("the rollback", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 1));
+    let read = |name: &str| std::fs::read_to_string(a.rig.project().join(name)).unwrap();
+    assert_eq!((read("a.txt"), read("b.txt")), ("first\n".into(), "old\n".into()));
+
+    a.turn("edit a.txt changed again");
+    a.wait("the changes again", |p| p.changes.as_ref().is_some_and(|c| !c.loading) && !p.change_kept("a.txt"));
+    assert!(!rig::shown(a.cx(), "agent-change-kept-a.txt"));
+}
+
 /// Rolling back a file another task changed too says whose edits are lost.
 #[gpui_kit::test]
 fn rolling_back_a_file_names_the_other_task_that_changed_it(cx: &mut TestAppContext) {
