@@ -104,6 +104,18 @@ jdtls imports Maven and Gradle projects (including the Gradle wrapper) automatic
 
 The IDE passes its proxy settings to jdtls, so dependency resolution works behind a proxy. See [Build tools](/en/guide/build-tools) for the tool windows.
 
+The IDE's own Java build (without Maven delegation) writes Maven modules to Maven's own output folders (`target/classes`, `target/test-classes`), so tools that read them, such as Spring Boot DevTools or an external Tomcat, see what you build in the IDE. It writes there only when you build, run or debug. After `mvn clean` or another build changed the folders, the next build in the IDE compiles only what is no longer the same. The IDE deletes only the classes of the module's own sources and the copies of its resources there; what other plugins put into the folders stays.
+
+A module keeps its classes in the IDE's cache instead, and tools that read `target` don't see them, when its output folder isn't the IDE's to change. The build output says which case it is:
+
+- another module or source set compiles into the same folder;
+- the folder is a symbolic link, is behind one or holds one;
+- Git tracks files in it, or it is read-only;
+- it lies outside the project, or among its sources or resources;
+- the module has an Eclipse `.project` file, so jdtls compiles into the folder.
+
+After you change that, for example by removing the link, run **Build › Rebuild Project** once.
+
 Java build process options: **Settings › Build, Execution, Deployment › Compiler › Java Compiler** sets the maximum heap of the IDE's `javac` server (**Java build process heap size (MB)**) and its other JVM options (**Java build process VM options**). They are added after the ones in `.mvn/jvm.config`, a heap limit or a garbage collector given there replaces the file's, and the heap size setting wins over both. `-XX:ActiveProcessorCount=4`, for example, limits how many CPU cores a build of several modules uses, at the price of a longer build. JDK 8 knows this option from update 191 on.
 
 ### Kotlin in Maven projects
