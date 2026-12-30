@@ -45,9 +45,9 @@ pub fn rows(rules: &Rules) -> String {
 /// What TypeScript, Sass / Less and minifiers write next to a source file. In order: a source file takes its whole
 /// output before the output's own files nest under a script, and a minified file goes under its script before it can
 /// take its own source map.
+/// Tests are not among them: they are written by hand, so they stay in sight.
 const GENERATED: &[(&str, &[&str])] = &[
-    (".go", &["_test.go"]),
-    (".tsx", &[".test.tsx", ".jsx", ".jsx.map", ".js", ".js.map", ".d.ts", ".d.ts.map", ".min.js", ".min.js.map"]),
+    (".tsx", &[".jsx", ".jsx.map", ".js", ".js.map", ".d.ts", ".d.ts.map", ".min.js", ".min.js.map"]),
     (".ts", &[".js", ".js.map", ".d.ts", ".d.ts.map", ".min.js", ".min.js.map"]),
     (".mts", &[".mjs", ".mjs.map", ".d.mts", ".d.mts.map"]),
     (".cts", &[".cjs", ".cjs.map", ".d.cts", ".d.cts.map"]),
@@ -58,13 +58,9 @@ const GENERATED: &[(&str, &[&str])] = &[
     (".css", &[".min.css", ".min.css.map", ".css.map"]),
 ];
 
-fn generated() -> impl Iterator<Item = (String, String)> {
-    GENERATED.iter().flat_map(|(p, list)| list.iter().map(|c| ((*p).to_owned(), (*c).to_owned())))
-}
-
-/// The rules until the user saves others: compiled and minified files. Tests are written by hand, so they stay in sight.
+/// The rules until the user saves others: compiled and minified files.
 pub fn defaults() -> Rules {
-    generated().filter(|(_, child)| !child.contains("test")).collect()
+    GENERATED.iter().flat_map(|(p, list)| list.iter().map(|c| ((*p).to_owned(), (*c).to_owned()))).collect()
 }
 
 /// Whether `rules` are what the versions before [`defaults`] had until the user saved others.
@@ -74,7 +70,7 @@ pub fn former_defaults(rules: &Rules) -> bool {
 
 /// The rules for compiled and minified files, then those of `rules` that are not among them.
 pub fn with_generated(rules: &Rules) -> Rules {
-    let mut out: Rules = generated().collect();
+    let mut out = defaults();
     let own: Rules = rules.iter().filter(|r| !out.contains(r)).cloned().collect();
     out.extend(own);
     out
@@ -150,7 +146,9 @@ mod tests {
         let nested = [(4, 0), (0, 1), (1, 1), (2, 1), (3, 1), (5, 0), (6, 1), (7, 1)];
         assert_eq!(order(&names.map(Some), &rules), nested);
         assert_eq!(order(&["a.css", "a.css.map", "a.scss"].map(Some), &rules), [(2, 0), (0, 1), (1, 1)]);
-        assert_eq!(order(&["m.go", "m_test.go"].map(Some), &rules), [(0, 0), (1, 1)]);
+        assert_eq!(order(&["m.go", "m_test.go"].map(Some), &rules), [(0, 0), (1, 0)], "tests are not added");
+        let own = with_generated(&parse(".go=_test.go").unwrap());
+        assert_eq!(order(&["m.go", "m_test.go"].map(Some), &own), [(0, 0), (1, 1)], "unless the user has them");
     }
     #[test]
     fn what_is_built_from_a_source_nests_under_it_by_default() {
