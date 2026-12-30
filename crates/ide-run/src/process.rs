@@ -691,6 +691,7 @@ impl ProcessManager {
         let entry = Arc::new(Entry {
             project_root: root.to_path_buf(),
             id,
+            deliver_interrupt(&mut cmd);
             test_reports,
             config: config.clone(),
             config_id: config.id.clone(),
@@ -1298,6 +1299,7 @@ pub(crate) fn env_file_vars(root: &Path, config: &RunConfig) -> IdeResult<BTreeM
     let files = extras.env_files.iter().filter(|f| !f.trim().is_empty());
     let paths: Vec<PathBuf> = files.map(|f| resolve_cwd(root, Some(Path::new(f)))).collect();
     if paths.is_empty() {
+        deliver_interrupt(&mut cmd);
         return Ok(BTreeMap::new());
     }
     let base: BTreeMap<String, String> =
@@ -1584,6 +1586,28 @@ fn spawn_reader(
                 #[cfg(unix)]
                 Err(e) if e.raw_os_error() == Some(libc::EIO) => break,
                 Err(e) => {
+/// Lets the SIGINT of a first Stop reach the program although the IDE was started with it ignored
+/// (in the background of a script, say): programs inherit that, and a JVM leaves it so.
+#[cfg(unix)]
+fn deliver_interrupt(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    let mut current = std::mem::MaybeUninit::<libc::sigaction>::uninit();
+    // SAFETY: a null new action only reads the current one into `current`.
+    let ignored = unsafe {
+        libc::sigaction(libc::SIGINT, std::ptr::null(), current.as_mut_ptr()) == 0
+            && current.assume_init().sa_sigaction == libc::SIG_IGN
+    };
+    if ignored {
+        // SAFETY: `signal` is async-signal-safe.
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+    }
+}
+
                     tracing::warn!(%id, "run read: {e}");
                     break;
                 }
