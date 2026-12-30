@@ -126,6 +126,7 @@ struct Source<'a> {
     host: &'a Host,
     window: &'a str,
     path: &'a Path,
+    language: &'a str,
     text: &'a str,
 }
 
@@ -145,13 +146,20 @@ impl Source<'_> {
     }
 
     /// What `name`, used as `role`, refers to: of several same-named classes the one the file's imports or package mean;
-    /// for a name an import introduces (`import a.B as C`), `a.B`. `within` is the place of a name in an import.
-    async fn declarations(&self, name: &str, role: Role, within: Option<usize>, member: bool) -> Vec<SymbolMatch> {
+    /// for a name an import introduces (`import a.B as C`), `a.B`. `within` is the place of a name in an import, `member` that of
+    /// a member (`obj.name`).
+    async fn declarations(
+        &self,
+        name: &str,
+        role: Role,
+        within: Option<usize>,
+        member: Option<usize>,
+    ) -> Vec<SymbolMatch> {
         let imported = jvm::imported_names(self.text, name, within);
         let declared = jvm::declared_names(&imported, name);
         let mut found = indexed(self.host, self.window, self.path, name, role).await;
         // `obj.name` is a member of that name first of all.
-        if declared.iter().any(|n| n != name) && (within.is_some() || !member || found.is_empty()) {
+        if declared.iter().any(|n| n != name) && (within.is_some() || member.is_none() || found.is_empty()) {
             let renamed = self.imported(name, &declared, role, &imported).await;
             // The file's own `name` may hide the imported one.
             if !renamed.is_empty() {
@@ -160,7 +168,21 @@ impl Source<'_> {
                 return found;
             }
         }
-        if found.len() < 2 || found.len() > PACKAGE_READS {
+        if found.len() < 2 {
+            return found;
+        }
+        if let Some(types) = member.and_then(|at| jvm::receiver_types(self.language, self.text, at)) {
+            let own = |s: &&SymbolMatch| {
+                let container = s.container.as_deref().and_then(|c| c.rsplit(['.', '$']).next());
+                container.is_some_and(|c| types.iter().any(|t| t == c))
+            };
+            // An inherited member is declared in another class: then all of them stay.
+            let own: Vec<_> = found.iter().filter(own).cloned().collect();
+            if !own.is_empty() {
+                return own;
+            }
+        }
+        if found.len() > PACKAGE_READS {
             return found;
         }
         let names = qualified(self.host, self.window, &found).await;
@@ -185,7 +207,7 @@ pub async fn imported_class(host: &Host, window: &str, path: &Path, text: &str, 
         return Vec::new();
     }
     let imported = jvm::imported_names(text, name, None);
-    let source = Source { host, window, path, text };
+    let source = Source { host, window, path, language: "", text };
     let found = source.imported(name, &jvm::declared_names(&imported, name), Role::Type, &imported).await;
     found.into_iter().map(location).collect()
 }
@@ -236,7 +258,10 @@ pub async fn declarations(host: &Host, window: &str, asked: Asked<'_>, members: 
     let found = if jvm::is_jvm(language) {
         let import = |n: &ide_syntax::SyntaxNode| matches!(n.kind.as_str(), "import" | "import_declaration");
         let within = at.as_ref().is_some_and(|at| at.ancestors.iter().any(import)).then_some(offset);
-        Source { host, window, path, text }.declarations(&name, role, within, member).await
+        let word = |c: &char| c.is_alphanumeric() || matches!(c, '_' | '$');
+        let start = offset - text[..offset].chars().rev().take_while(word).map(char::len_utf8).sum::<usize>();
+        let member = member.then_some(start);
+        Source { host, window, path, language, text }.declarations(&name, role, within, member).await
     } else {
         indexed(host, window, path, &name, role).await
     };
