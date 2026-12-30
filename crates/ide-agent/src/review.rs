@@ -1957,10 +1957,14 @@ impl AgentManager {
     /// The IDE made these files for the user (New File, paste, Copy, Save As): what they hold
     /// is no edit of an agent's, even while one of its commands runs.
     pub fn review_ide_created(&self, path: &Path) {
-        if !self.observing_review() {
+        if !self.observing_review() && self.shared.ide_writes.lock().is_empty() {
             return;
         }
         let files = files_under(path);
+        self.shared.record_ide_writes(&files);
+        if !self.observing_review() {
+            return;
+        }
         self.shared.review_update(|s| {
             for path in files {
                 s.ide_wrote(path);
@@ -2059,11 +2063,15 @@ impl AgentManager {
 
     /// A save the user asked for wrote `bytes` to `path`.
     pub fn review_user_saved(&self, path: &Path, bytes: &[u8]) {
-        if !self.observing_review() || bytes.len() as u64 > worktree::SAVED_MAX {
+        let review = self.observing_review() && bytes.len() as u64 <= worktree::SAVED_MAX;
+        if !review && self.shared.ide_writes.lock().is_empty() {
             return;
         }
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        self.shared.review_update(|state| state.vouch(&path, bytes));
+        self.shared.record_ide_writes(std::slice::from_ref(&path));
+        if review {
+            self.shared.review_update(|state| state.vouch(&path, bytes));
+        }
     }
 
     pub fn review_files(&self) -> Vec<AgentReviewFile> {

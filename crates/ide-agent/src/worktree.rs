@@ -1578,7 +1578,7 @@ pub(crate) fn plan_restore(
 
 /// Fails, before anything is put back, when `planned` writes into a linked folder it doesn't
 /// also remove.
-fn check_links(planned: &[PutBack]) -> IdeResult<()> {
+pub(crate) fn check_links(planned: &[PutBack]) -> IdeResult<()> {
     let removed: BTreeSet<&Path> = planned.iter().filter(|f| f.content.is_none()).map(|f| f.path.as_path()).collect();
     for file in planned.iter().filter(|f| f.content.is_some()) {
         // Only the outermost link counts: the ones seen through it go when it does.

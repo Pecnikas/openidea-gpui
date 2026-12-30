@@ -4104,6 +4104,14 @@ impl Workspace {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
             }
             E::Counts => cx.notify(),
+            E::SavesKept { files } => {
+                let text = crate::locale::message(
+                    "Files saved in the IDE were kept during rollback: {files}",
+                    "files",
+                    &files.join(", "),
+                );
+                self.notify(Level::Warning, text, cx);
+            }
             E::Connected => self.reviews.update(cx, |q, cx| q.load(cx)),
             E::Review { files, left_out } => {
                 self.reviews.update(cx, |q, cx| q.receive(files.clone(), *left_out, cx));

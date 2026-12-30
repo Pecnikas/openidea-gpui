@@ -115,13 +115,19 @@ impl TaskState {
     /// A local turn begins: what other turns do from now on overlaps it.
     pub(super) fn turn_began(&mut self, shared: &Shared) {
         self.bump_context_usage_epoch();
+        let mut writes = shared.ide_writes.lock();
+        writes.remove(&self.turn_start_seq);
         self.turn_start_seq = shared.next_turn_seq();
         self.turn_end_seq = None;
+        if self.task.isolation == Isolation::Local {
+            writes.insert(self.turn_start_seq, HashSet::new());
+        }
     }
 
     pub(super) fn turn_ended(&mut self, shared: &Shared) {
         if self.turn_end_seq.is_none() {
             self.turn_end_seq = Some(shared.next_turn_seq());
+            shared.ide_writes.lock().remove(&self.turn_start_seq);
         }
     }
 
@@ -134,7 +140,28 @@ impl TaskState {
     }
 }
 
+impl TaskState {
+    /// The files the user saved in the IDE during a turn from `from` on, which rolling back several files at once
+    /// (`selection`, or all of them) leaves alone. A single chosen file goes back.
+    pub(super) fn protected_saves(&self, from: usize, selection: Option<&[String]>) -> BTreeSet<String> {
+        if matches!(selection, Some([_])) {
+            return BTreeSet::new();
+        }
+        let kept = |(rel, at): (&String, &usize)| {
+            (*at >= from && selection.is_none_or(|paths| paths.contains(rel))).then(|| rel.clone())
+        };
+        self.ide_saves.iter().filter_map(kept).collect()
+    }
+}
+
 impl Shared {
+    /// The IDE wrote these canonical paths for the user while local turns ran.
+    pub(super) fn record_ide_writes(&self, paths: &[PathBuf]) {
+        for writes in self.ide_writes.lock().values_mut() {
+            writes.extend(paths.iter().cloned());
+        }
+    }
+
     fn next_turn_seq(&self) -> u64 {
         self.turn_seq.fetch_add(1, Ordering::AcqRel) + 1
     }
@@ -191,7 +218,16 @@ impl Task {
             activity(&self.state.lock().history.conversation, &cwd, &root)
         };
         let siblings = self.siblings(&root, start);
-        let mine: BTreeSet<String> = changed.into_iter().filter(|rel| siblings.keeps(&own, &root.join(rel))).collect();
+        // A file the user saved meanwhile is the turn's only if a tool call named it, not because a command ran.
+        let saved = self.shared.ide_writes.lock().get(&start).cloned().unwrap_or_default();
+        let keeps = |key: &Path| siblings.keeps(&own, key) && (own.reported.contains(key) || !saved.contains(key));
+        if claim && !saved.is_empty() {
+            let mut s = self.state.lock();
+            let turn = s.history.turns.len();
+            s.ide_saves
+                .extend(changed.iter().filter(|rel| saved.contains(&root.join(rel))).map(|rel| (rel.clone(), turn)));
+        }
+        let mine: BTreeSet<String> = changed.into_iter().filter(|rel| keeps(&root.join(rel))).collect();
         if claim {
             let seq = self.shared.next_turn_seq();
             let mut claims = self.shared.claims.lock();

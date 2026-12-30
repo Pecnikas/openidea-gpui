@@ -455,6 +455,8 @@ struct Shared {
     turn_seq: AtomicU64,
     /// The files local turns changed, by path.
     claims: Mutex<HashMap<PathBuf, attribution::Claim>>,
+    /// Files the IDE wrote for the user while each local turn runs, by the turn's start.
+    ide_writes: Mutex<HashMap<u64, HashSet<PathBuf>>>,
     /// `type: "terminal"` login arguments reported during `initialize`, by provider id.
     terminal_auth_args: RwLock<HashMap<String, Vec<String>>>,
     /// Copilot CLI installs where `--headless` failed and fell back to `--acp`.
@@ -841,6 +843,10 @@ struct TaskFile {
     /// `None` for a worktree task, and a task saved before these were recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     touched: Option<BTreeSet<String>>,
+    /// The turn (from one) of the last save the IDE made for the user on each path. A rollback across that save
+    /// leaves the file alone unless it is the only one chosen.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    ide_saves: BTreeMap<String, usize>,
     /// The checkout as the last turn started, in task files saved before every turn's was kept.
     #[serde(default, skip_serializing)]
     turn: Option<worktree::TurnStart>,
@@ -1174,6 +1180,8 @@ struct TaskState {
     saved: Option<String>,
     /// See `TaskFile::touched`.
     touched: Option<Arc<BTreeSet<String>>>,
+    /// See `TaskFile::ide_saves`.
+    ide_saves: BTreeMap<String, usize>,
     pending_rollback: u32,
     /// The user named the task; see `TaskFile::title_renamed`.
     title_renamed: bool,
@@ -1659,6 +1667,7 @@ impl AgentManager {
             history_loads: Arc::default(),
             turn_seq: AtomicU64::new(0),
             claims: Mutex::default(),
+            ide_writes: Mutex::default(),
             copilot_acp_fallback: Mutex::new(HashSet::new()),
             idle_release_hook: RwLock::new(None),
             mcp_servers_hook: RwLock::new(None),
@@ -2295,6 +2304,7 @@ impl AgentManager {
             before: BTreeMap::new(),
             saved: None,
             touched: Some(BTreeSet::new()),
+            ide_saves: BTreeMap::new(),
             turn: None,
             turns: Vec::new(),
             subagents: Vec::new(),
@@ -2403,6 +2413,7 @@ impl AgentManager {
             before: BTreeMap::new(),
             saved: None,
             touched: Some(BTreeSet::new()),
+            ide_saves: BTreeMap::new(),
             turn: None,
             turns: Vec::new(),
             subagents: Vec::new(),
@@ -2611,6 +2622,7 @@ impl AgentManager {
             before,
             saved,
             touched: (req.isolation == Isolation::Local).then(BTreeSet::new),
+            ide_saves: BTreeMap::new(),
             turn: None,
             turns: Vec::new(),
             subagents: Vec::new(),
@@ -3138,6 +3150,7 @@ impl AgentManager {
                 before: (*s.before).clone(),
                 saved: s.saved.clone(),
                 touched: s.touched.as_deref().cloned(),
+                ide_saves: s.ide_saves.clone(),
                 // The copies are the source's: the fork's turns are recorded as it runs them.
                 turn: None,
                 turns: Vec::new(),
@@ -3187,7 +3200,8 @@ impl AgentManager {
         };
         let guard = BusyGuard(task.clone());
         // Read and checked before anything changes: a file that can't go back stops it all.
-        let planned = if files { self.plan_rewind(&task, turns as usize, starts.len()).await? } else { Vec::new() };
+        let (planned, kept_saves) =
+            if files { self.plan_rewind(&task, turns as usize, starts.len()).await? } else { Default::default() };
         // Dropping every turn starts the conversation over, which needs no agent-side
         // rewind — and some agents cannot rewind past their first turn (a resumed
         // Claude Code session). A fresh session avoids both.
@@ -3210,6 +3224,7 @@ impl AgentManager {
             }
             task.kill();
             let restamped = self.write_rewind(&task, planned).await?;
+            self.notify_kept_saves(id, kept_saves);
             let (first, dir, kept) = {
                 let mut s = task.state.lock();
                 let first = match s.history.conversation.main.entries.get(cut) {
@@ -3265,6 +3280,7 @@ impl AgentManager {
             .await
             .map_err(|e| IdeError::internal(task.describe(e)))?;
         let restamped = self.write_rewind(&task, planned).await?;
+        self.notify_kept_saves(id, kept_saves);
         // Claude replaces its process on rollback; Codex keeps its subagents running.
         let stopped_work = live.driver == provider::Driver::Claude;
         if stopped_work {
@@ -4477,8 +4493,8 @@ impl AgentManager {
         task: &Arc<Task>,
         turn: usize,
         total_turns: usize,
-    ) -> IdeResult<Vec<worktree::PutBack>> {
-        let (cwd, start, before, saved, touched, dropped_changed) = {
+    ) -> IdeResult<(Vec<worktree::PutBack>, Vec<String>)> {
+        let (cwd, start, before, saved, touched, dropped_changed, protected) = {
             let s = task.state.lock();
             let start = s.history.turns.get(turn).cloned().flatten();
             if s.task.turn_checkpoint_expired(turn)
@@ -4487,6 +4503,7 @@ impl AgentManager {
                 return Err(IdeError::unavailable(checkpoint_retention::EXPIRED));
             }
             let dropped = s.history.turns.get(turn..).unwrap_or(&[]);
+            let protected = s.protected_saves(if start.is_none() { 0 } else { turn + 1 }, None);
             let dropped_changed = (dropped.len() == total_turns - turn
                 && dropped.iter().all(|t| t.as_ref().is_some_and(|t| t.changed.is_some())))
             .then(|| {
@@ -4505,6 +4522,7 @@ impl AgentManager {
                 s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)),
                 s.touched.clone(),
                 dropped_changed,
+                protected,
             )
         };
         let Some(start) = start else {
@@ -4512,7 +4530,13 @@ impl AgentManager {
             if turn == 0 {
                 let at = task.base();
                 return vcs(&self.shared, move || {
-                    worktree::plan_restore(&at, &before, saved.as_deref(), touched.as_deref())
+                    let mut plan = worktree::plan_restore(&at, &before, saved.as_deref(), touched.as_deref())?;
+                    let kept: Vec<_> =
+                        plan.extract_if(.., |file| protected.contains(&file.rel)).map(|file| file.rel).collect();
+                    if !kept.is_empty() {
+                        worktree::check_links(&plan)?;
+                    }
+                    Ok((plan, kept))
                 })
                 .await;
             }
@@ -4528,7 +4552,8 @@ impl AgentManager {
                 let scope = dropped_changed.as_ref().unwrap_or(touched);
                 changed.retain(|rel| scope.contains(rel));
             }
-            worktree::rewind(&cwd, &start, &dir, &changed)
+            let kept = protected.into_iter().filter(|rel| changed.remove(rel)).collect();
+            Ok((worktree::rewind(&cwd, &start, &dir, &changed)?, kept))
         })
         .await
     }
@@ -4560,6 +4585,10 @@ impl AgentManager {
     /// Drops the records of the turns from `turn` on and applies any restamps to `before`.
     fn finish_rewind(s: &mut TaskState, turn: usize, restamped: Vec<(String, worktree::Stamp)>) {
         s.history.turns.truncate(turn);
+        // The messages are gone, the user's files are still in the checkout.
+        for at in s.ide_saves.values_mut() {
+            *at = (*at).min(turn);
+        }
         (s.turn_start_seq, s.turn_end_seq) = (0, Some(0));
         s.task.prompt_suggestions.clear();
         if let Some(expired) = &mut s.task.expired_checkpoints {
@@ -4578,6 +4607,12 @@ impl AgentManager {
             Ok(())
         })
         .await;
+    }
+
+    fn notify_kept_saves(&self, id: &str, kept: Vec<String>) {
+        if !kept.is_empty() {
+            self.shared.emit(AgentEvent::SavesKept { task: id.to_owned(), files: kept });
+        }
     }
 
     /// Rollback: puts the task's changed files among `rel_paths` (all with `None`) back as
@@ -4600,13 +4635,18 @@ impl AgentManager {
             return Err(IdeError::unavailable(checkpoint_retention::EXPIRED));
         }
         let at = task.base();
-        let (before, saved, touched) = {
+        let (before, saved, touched, protected) = {
             let s = task.state.lock();
-            (s.before.clone(), s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)), s.touched.clone())
+            (
+                s.before.clone(),
+                s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)),
+                s.touched.clone(),
+                s.protected_saves(0, rel_paths.as_deref()),
+            )
         };
         let cwd = at.cwd().to_path_buf();
         let review = self.shared.clone();
-        let (restamped, restored) = vcs(&self.shared, move || {
+        let (restamped, restored, kept) = vcs(&self.shared, move || {
             let (changes, rev) = match view {
                 AgentChangesView::Group => (
                     at.grouped_changes(&before, saved.as_deref(), touched.as_deref())?.uncommitted,
@@ -4617,18 +4657,33 @@ impl AgentManager {
                 }
             };
             let changes = worktree::made_by_task(changes, touched.as_deref());
-            let selected = changes.iter().filter(|c| rel_paths.as_ref().is_none_or(|p| p.contains(&c.rel_path)));
+            let mut kept = Vec::new();
+            let selected = changes.iter().filter(|c| {
+                if rel_paths.as_ref().is_some_and(|p| !p.contains(&c.rel_path)) {
+                    return false;
+                }
+                let keep =
+                    protected.contains(&c.rel_path) || c.old_path.as_ref().is_some_and(|p| protected.contains(p));
+                if keep {
+                    kept.push(c.rel_path.clone());
+                }
+                !keep
+            });
             let plan = worktree::plan_selected(at.cwd(), rev.as_deref(), selected, &before, saved.as_deref())?;
             let restored: Vec<_> = plan.iter().map(|file| file.rel.clone()).collect();
             let paths: Vec<_> = plan.iter().map(|p| p.path.clone()).collect();
             let restamped = worktree::put_back(plan, &before, saved.as_deref())?;
             review.review_rollback(&paths);
-            Ok((restamped, restored))
+            Ok((restamped, restored, kept))
         })
         .await?;
         self.shared.release_claims(id, &worktree::checkout_root(&cwd), &restored);
+        self.notify_kept_saves(id, kept);
         {
             let mut s = task.state.lock();
+            for rel in &restored {
+                s.ide_saves.remove(rel);
+            }
             if !restamped.is_empty() {
                 let mut before = (*s.before).clone();
                 before.extend(restamped);
@@ -4650,7 +4705,7 @@ impl AgentManager {
     /// Puts the last turn's changed files among `rel_paths` (all with `None`) back as they
     /// were when it started.
     async fn rollback_turn(&self, task: &Arc<Task>, rel_paths: Option<Vec<String>>) -> IdeResult<()> {
-        let (cwd, turn, before, saved) = {
+        let (cwd, turn, before, saved, protected) = {
             let s = task.state.lock();
             if s.task.expired_checkpoints.is_some()
                 && turn_starts(&s.history.conversation.main.entries)
@@ -4666,11 +4721,12 @@ impl AgentManager {
                 turn,
                 s.before.clone(),
                 s.saved.as_ref().map(|name| self.shared.paths.store_dir.join(name)),
+                s.protected_saves(s.history.turns.len(), rel_paths.as_deref()),
             )
         };
         let dir = task.turn_dir();
         let own = task.clone();
-        let restamped = vcs(&self.shared, move || {
+        let (restamped, kept) = vcs(&self.shared, move || {
             let mut changed = match &turn.changed {
                 Some(changed) => changed.clone(),
                 None => own.own_changes(&cwd, worktree::changed_in_turn(&cwd, &turn)?.1, false),
@@ -4678,15 +4734,17 @@ impl AgentManager {
             if let Some(rel_paths) = rel_paths {
                 changed.retain(|rel| rel_paths.contains(rel));
             }
+            let kept: Vec<_> = protected.into_iter().filter(|rel| changed.remove(rel)).collect();
             let planned = worktree::rewind(&cwd, &turn, &dir, &changed)?;
             let paths: Vec<_> = planned.iter().map(|p| p.path.clone()).collect();
             let restamped = worktree::put_back(planned, &before, saved.as_deref())?;
             own.shared.review_rollback(&paths);
             let restored: Vec<String> = changed.into_iter().collect();
             own.shared.release_claims(&own.id, &worktree::checkout_root(&cwd), &restored);
-            Ok(restamped)
+            Ok((restamped, kept))
         })
         .await?;
+        self.notify_kept_saves(&task.id, kept);
         if !restamped.is_empty() {
             let mut s = task.state.lock();
             let mut before = (*s.before).clone();
@@ -5114,6 +5172,7 @@ impl Task {
                 before: Arc::new(file.before),
                 saved: file.saved,
                 touched: file.touched.map(Arc::new),
+                ide_saves: file.ide_saves,
                 pending_rollback: file.pending_rollback,
                 title_renamed: file.title_renamed,
                 auto_title: file.auto_title,
@@ -5715,6 +5774,7 @@ impl Task {
                 before: (*s.before).clone(),
                 saved: s.saved.clone(),
                 touched: s.touched.as_deref().cloned(),
+                ide_saves: s.ide_saves.clone(),
                 turn: None,
                 turns: s.history.turns.iter().map(|t| t.as_deref().cloned()).collect(),
                 subagents: s.history.conversation.saved_subagents(),

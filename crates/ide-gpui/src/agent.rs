@@ -118,6 +118,8 @@ pub enum AgentPanelEvent {
     Removed { task: String },
     /// Tasks found interrupted when the project opened, and those the recovery policy resumed.
     Recovered { interrupted: Vec<String>, resumed: Vec<String> },
+    /// A rollback left these files alone, as the user had saved them while the agent worked.
+    SavesKept { files: Vec<String> },
     /// The project's tasks and its review queue are there to be read.
     Connected,
     /// The files with edits waiting for Keep or Undo; `left_out`: some of the agent's are not among them.
@@ -1008,6 +1010,9 @@ impl AgentPanel {
                 } else {
                     self.ask_attention(task, reason, cx);
                 }
+            }
+            AgentEvent::SavesKept { files, .. } if self.pinned.is_none() => {
+                cx.emit(AgentPanelEvent::SavesKept { files });
             }
             _ => {}
         }

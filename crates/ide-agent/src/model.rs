@@ -1232,6 +1232,11 @@ pub enum AgentEvent {
         event_id: String,
         reason: AgentAttentionReason,
     },
+    /// A rollback left these files alone: the user saved them in the IDE while the agent worked.
+    SavesKept {
+        task: String,
+        files: Vec<String>,
+    },
 }
 
 pub use ide_core::settings::{AgentMcpServer, McpTransport};
