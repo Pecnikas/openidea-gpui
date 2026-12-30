@@ -156,6 +156,29 @@ fn a_failing_hook_is_shown_in_full(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_the_hooks_of_a_commit_print_is_shown_after_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    for (name, body) in [("pre-commit", "echo checked"), ("post-commit", "printf '\\033[32mdone\\033[0m\\n'")] {
+        let hook = dir.join(".git/hooks").join(name);
+        std::fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
+        common::make_executable(&hook);
+    }
+    std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "untracked", |g| g.untracked().len() == 1);
+    let b = dir.join("b.txt");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.stage(vec![b], cx)));
+    wait(&mut rig, &git, "staged", |g| g.staged().len() == 1);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit("b".into(), false, cx)));
+    wait(&mut rig, &git, "the commit", |g| g.changes.is_empty());
+    git.read_with(&rig.cx, |g, _| {
+        assert_eq!(g.hook_output, "checked\ndone");
+        assert_eq!(g.output, "");
+    });
+}
+
+#[gpui_kit::test]
 fn revert_asks_first_and_cancel_keeps_the_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);

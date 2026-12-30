@@ -6,6 +6,7 @@ use crate::prompt::{Choice, Prompt};
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult, IpcPath, RequestId};
+use ide_host::ops::Channel;
 use ide_host::ops::vcs::commands as vcs;
 use ide_vcs::{ChangeKind, CommitOptions, HunkRange, LineHunk, PartialCommitFile, PreparedPartialCommit};
 use std::path::PathBuf;
@@ -100,10 +101,13 @@ impl Git {
             panel.map_or((false, true), |p| p.read_with(cx, |p, _| (p.sign_off(), p.runs_hooks())));
         let (text, path) = (message.clone(), shown.path.clone());
         let id = RequestId::next();
+        let hooks = super::HookOutput::default();
+        let printed = hooks.channel();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            commit(&host, &w, &roots, root, shown, message, sign_off, run_hooks, id).await
+            commit(&host, &w, &roots, root, shown, message, sign_off, run_hooks, id, printed).await
         });
         self.exec("Committing\u{2026}", task, cx, move |this, lost, cx| {
+            this.hook_output = hooks.take();
             this.remember(text);
             this.log_wanted.then(|| this.reload_log(cx));
             this.before_commit = vec![path];
@@ -130,6 +134,7 @@ async fn commit(
     sign_off: bool,
     run_hooks: bool,
     request: RequestId,
+    on_output: Channel<String>,
 ) -> IdeResult<Option<String>> {
     let ShownHunk { path, hunk, new_text } = shown;
     if crate::backend::effective_settings(host, w).vcs.git.staging_area {
@@ -189,7 +194,7 @@ async fn commit(
         exclude: vec![IpcPath(root.clone())],
         ..Default::default()
     };
-    vcs::vcs_commit(host, w, Some(root), message, options, request).await?;
+    vcs::vcs_commit(host, w, Some(root), message, options, request, on_output).await?;
     let Some(restore) = restore else { return Ok(None) };
     let put_back = async {
         let entry = vcs::vcs_staged_text(host, w, path.clone()).await?.filter(|e| lf(&e.text) == selected);

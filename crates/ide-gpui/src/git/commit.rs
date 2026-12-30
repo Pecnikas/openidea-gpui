@@ -2121,6 +2121,18 @@ impl CommitPanel {
                         .child(git.output.clone()),
                 )
             })
+            .when(!git.hook_output.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("git-hook-output")
+                        .debug_selector(|| "git-hook-output".to_owned())
+                        .max_h(px(120.))
+                        .overflow_y_scroll()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(git.hook_output.clone()),
+                )
+            })
     }
 }
 

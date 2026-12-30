@@ -76,6 +76,7 @@ use ide_vcs::{
     LogQuery, PushSelection, PushTags, ShelvedChangeList, Stash,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 const PAGE: u32 = 50;
@@ -212,6 +213,8 @@ pub struct Git {
     pub progress: String,
     /// What the last failed or blocked operation said, in full.
     pub output: String,
+    /// What the hooks of the last commit printed.
+    pub hook_output: String,
     /// The refresh error shown in `output`, if it still is: the next good refresh takes it away.
     refresh_error: Option<String>,
     refreshing: bool,
@@ -316,6 +319,7 @@ impl Git {
             ignored_offered: Default::default(),
             progress: String::new(),
             output: String::new(),
+            hook_output: String::new(),
             refresh_error: None,
             refreshing: false,
             lists_edits: 0,
@@ -362,6 +366,7 @@ impl Git {
         self.shown = None;
         self.log.clear();
         self.output.clear();
+        self.hook_output.clear();
         self.refresh(cx);
     }
 
@@ -537,6 +542,7 @@ impl Git {
         let key = self.key.clone();
         self.busy = Some(label.to_owned());
         self.output.clear();
+        self.hook_output.clear();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1031,6 +1037,7 @@ impl Git {
             Ok(commits)
         });
         self.exec("Committing\u{2026}", task, cx, move |this, commits, cx| {
+            this.hook_output = commits.printed.clone();
             if !commits.made.is_empty() {
                 this.log_wanted.then(|| this.reload_log(cx));
             }
@@ -2202,6 +2209,29 @@ fn rollback_hits<'a>(
 struct Commits {
     made: Vec<Option<PathBuf>>,
     stopped: Option<StoppedCommit>,
+    /// What the hooks of the commits printed.
+    printed: String,
+}
+
+/// Collects what the hooks of successful commits print, as plain text.
+#[derive(Clone, Default)]
+struct HookOutput(Arc<std::sync::Mutex<String>>);
+
+impl HookOutput {
+    fn channel(&self) -> Channel<String> {
+        let text = self.0.clone();
+        Channel::new(move |printed: String| {
+            let mut text = text.lock().unwrap();
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(ide_core::output_encoding::strip_ansi(&printed).trim_end());
+        })
+    }
+
+    fn take(&self) -> String {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
 }
 
 /// Where a commit in several repositories ended early.
@@ -2225,21 +2255,23 @@ async fn commit_planned(
     let roots: Vec<_> = planned.iter().map(|(root, _)| root.clone()).collect();
     let rest = |i: usize| roots[i..].iter().flatten().cloned().collect();
     let mut made = Vec::new();
+    let hooks = HookOutput::default();
     for (i, (root, options)) in planned.into_iter().enumerate() {
         if roots.len() > 1 && stop.is_cancelled() {
             let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
-            return Ok(Commits { made, stopped: Some(stopped) });
+            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
         }
-        if let Err(error) = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request).await {
+        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, hooks.channel());
+        if let Err(error) = commit.await {
             if roots.len() == 1 {
                 return Err(error);
             }
             let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
-            return Ok(Commits { made, stopped: Some(stopped) });
+            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
         }
         made.push(root);
     }
-    Ok(Commits { made, stopped: None })
+    Ok(Commits { made, stopped: None, printed: hooks.take() })
 }
 
 /// The commit of each repository that has something to commit, submodules before their parents.
