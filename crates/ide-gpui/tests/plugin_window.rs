@@ -258,6 +258,18 @@ fn a_plugin_runs_an_action_of_the_ide(cx: &mut TestAppContext) {
     });
 }
 
+/// Find in Files opens with the text a plugin passes as JSON.
+#[gpui_kit::test]
+fn a_plugin_opens_find_in_files_with_its_text(cx: &mut TestAppContext) {
+    let mut rig = installed(cx, &[]);
+    run(&mut rig, "execute", Some(r#"find.replaceInPath {"query":"someIdentifier"}"#));
+    expect(&mut rig, "executed");
+    let popup = rig.ws.read_with(&rig.cx, |w, _| w.find_popup().clone());
+    let panel = popup.read_with(&rig.cx, |p, _| p.is_open().then(|| p.panel().clone())).expect("the popup");
+    let query = panel.read_with(&rig.cx, |p, cx| p.query_input().read(cx).value());
+    assert_eq!(query.as_ref(), "someIdentifier");
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn a_plugin_starts_and_stops_its_run(cx: &mut TestAppContext) {
