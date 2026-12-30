@@ -4959,7 +4959,12 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         // NOTE: The normalization keeps the UTF-16 length, but may change the
         // UTF-8 byte length, so all the byte-offset calculations below must
         // use the normalized text.
+        let has_text = !new_text.is_empty();
         let new_text = if self.replaying_history { Cow::Borrowed(new_text) } else { self.normalize_input(new_text) };
+        if new_text.is_empty() && has_text && self.ime_marked_range.is_none() {
+            // OpenIDEA: the line break of an Enter, which a single-line field leaves out, keeps the selected text.
+            return;
+        }
         let new_text: &str = &new_text;
 
         let range = range_utf16

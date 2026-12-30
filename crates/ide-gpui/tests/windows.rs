@@ -585,6 +585,19 @@ fn a_window_closed_while_its_project_loads_leaves_nothing_open_in_the_host(cx: &
 }
 
 #[gpui_kit::test]
+fn trusting_the_parent_folder_in_one_window_closes_the_question_in_another(cx: &mut TestAppContext) {
+    let mut t = two(cx);
+    let asks = |w: &Win| w.ws.read_with(&w.cx, |w, _| w.trust_question().is_some());
+    t.until("both trust questions", |t| asks(&t.a) && asks(&t.b));
+    let question = t.a.ws.read_with(&t.a.cx, |w, _| w.trust_question().cloned()).unwrap();
+    t.a.cx.update(|_, cx| question.update(cx, |q, cx| q.answer(ide_gpui::trust::Decision::TrustParent, cx)));
+    let trusted = |w: &Win| w.ws.read_with(&w.cx, |w, _| w.project().is_some_and(|p| p.trusted));
+    t.until("both projects trusted", |t| trusted(&t.a) && trusted(&t.b));
+    t.b.cx.run_until_parked();
+    assert!(!asks(&t.b), "nothing is left to ask");
+}
+
+#[gpui_kit::test]
 fn a_menu_of_one_window_does_not_take_the_keys_of_another(cx: &mut TestAppContext) {
     use gpui_kit::{Modifiers, MouseButton};
     let mut t = two(cx);

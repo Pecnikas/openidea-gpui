@@ -172,20 +172,26 @@ impl AgentPanel {
 
     /// Reads the saved providers, for the page and for the agents' Configure.
     pub(super) fn load_model_providers(&mut self, cx: &mut Context<Self>) {
+        let read = self.reads.next(super::Listed::Providers);
         let page = self.model_providers.get_or_insert(ProvidersPage { catalog: None, form: None, notice: None });
         page.notice = None;
         let call = self.backend.call(cx, |host, w| async move { ops::agent::agent_model_services(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
-            this.update(cx, |this, cx| {
-                if let Some(page) = this.model_providers.as_mut() {
-                    page.catalog = Some(result);
-                }
-                cx.notify();
-            })
-            .ok();
+            this.update(cx, |this, cx| this.model_providers_answered(read, result, cx)).ok();
         })
         .detach();
+    }
+
+    /// The answer to read number `read`; one that a later read or a save has overtaken is dropped.
+    pub fn model_providers_answered(&mut self, read: u64, result: Result<AiCatalog, String>, cx: &mut Context<Self>) {
+        if !self.reads.is_last(super::Listed::Providers, read) {
+            return;
+        }
+        if let Some(page) = self.model_providers.as_mut() {
+            page.catalog = Some(result);
+        }
+        cx.notify();
     }
 
     pub(super) fn provider_catalog(&self) -> Option<&AiCatalog> {
@@ -206,6 +212,7 @@ impl AgentPanel {
                 let Some(page) = this.model_providers.as_mut() else { return };
                 match (result, page.form.as_mut()) {
                     (Ok(catalog), _) => {
+                        this.reads.next(super::Listed::Providers);
                         page.catalog = Some(Ok(catalog));
                         page.form = None;
                         page.notice = Some((done, false));

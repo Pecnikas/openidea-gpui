@@ -467,7 +467,7 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
         overlay.read_with(&a.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>())
     };
     let badge = |a: &AgentRig| a.rig.ws.read_with(&a.rig.cx, |w, cx| w.badge(ToolId::Agent, cx));
-    assert!(balloons(&a).is_empty(), "a turn on the task on screen asks for nothing");
+    assert!(balloons(&a).is_empty(), "a turn on the task on screen asks for nothing: {:?}", balloons(&a));
     a.wait("the shown reply read", |p| p.task(&task).is_some_and(|t| !t.unread));
     assert_eq!(badge(&a), None);
 
@@ -503,6 +503,27 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
 
 fn said(a: &AgentRig, what: &str) -> bool {
     a.replies().iter().any(|r| r.contains(what))
+}
+
+#[gpui_kit::test]
+fn a_new_task_that_ends_before_it_is_shown_asks_for_nothing(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let (release, gate) = futures::channel::oneshot::channel();
+    a.update(|p, _, _| p.create_gate = Some(gate));
+    a.type_text("echo quick");
+    a.press_send();
+    a.wait("the turn's end", |p| p.tasks.first().is_some_and(|t| t.status == AgentStatus::Ready && t.unread));
+    a.rig.settle(std::time::Duration::from_millis(300));
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let balloons = |a: &AgentRig| {
+        overlay.read_with(&a.rig.cx, |o, _| o.balloons().iter().map(|b| b.text.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(a.read(|p, _| p.selected.clone()), None, "the call has not returned yet");
+    assert!(balloons(&a).is_empty(), "{:?}", balloons(&a));
+    release.send(()).unwrap();
+    a.wait("the task on screen", |p| p.selected.is_some());
+    a.wait("the reply read", |p| p.tasks.first().is_some_and(|t| !t.unread));
+    assert!(balloons(&a).is_empty(), "{:?}", balloons(&a));
 }
 
 #[gpui_kit::test]
@@ -605,6 +626,12 @@ fn the_composer_completes_sets_the_session_runs_commands_and_queues(cx: &mut Tes
     a.wait("the switch", |p| {
         p.selected_task()
             .is_some_and(|t| t.config.iter().any(|o| o.id == "ultracode" && o.current.as_deref() == Some("true")))
+    });
+    // Shown before the agent has it, as the model above.
+    let log = a.log.clone();
+    a.wait("the switch at the agent", |_| {
+        let sent = std::fs::read_to_string(&log).unwrap_or_default();
+        sent.lines().any(|l| l.contains("session/set_config_option") && l.contains("ultracode"))
     });
     assert_eq!(a.received("session/set_config_option").last().unwrap()["params"]["value"], true);
     a.type_keys("");
@@ -2143,6 +2170,22 @@ fn a_hidden_agent_is_not_offered_for_new_tasks(cx: &mut TestAppContext) {
     assert!(shown(&mut a));
 }
 
+/// The second is hidden while the first is still being saved.
+#[gpui_kit::test]
+fn agents_hidden_one_after_the_other_are_all_hidden(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, _, cx| {
+        p.agent_set_hidden("scripted", true, cx);
+        p.agent_set_hidden("claude", true, cx);
+    });
+    a.wait("both hidden", |p| !p.offers("scripted") && !p.offers("claude"));
+    a.update(|p, _, cx| {
+        p.agent_set_hidden("claude", false, cx);
+        p.agent_set_hidden("scripted", false, cx);
+    });
+    a.wait("both offered again", |p| p.offers("scripted") && p.offers("claude"));
+}
+
 /// Opens Configure of agent `id`. The providers and the installs come in on their own and move the page's buttons, so a
 /// click before that can miss.
 fn configure(a: &mut AgentRig, id: &str) {
@@ -2857,6 +2900,20 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     // New Automation…: a manual one, in the project's own checkout.
     click(a.cx(), "agent-automations-new");
     a.wait("the form", |p| p.automations_page.as_ref().is_some_and(|g| g.form.is_some()));
+    // They move the form's buttons when they come in, so a click before that can miss.
+    let offers = |p: &AgentPanel| {
+        let form = p.automations_page.as_ref().unwrap().form.as_ref().unwrap();
+        form.catalog.as_ref().is_some_and(|c| c.config.iter().any(|o| o.id == "model"))
+    };
+    a.wait("the agent's settings", offers);
+    // An answer from before they were read, which comes late, does not take them away.
+    a.update(|p, _, cx| {
+        let form = p.automations_page.as_ref().unwrap().form.as_ref().unwrap();
+        let mut early = form.catalog.clone().unwrap();
+        (early.config, early.refreshing) = (Vec::new(), true);
+        p.automation_catalog_answered(&early, cx);
+    });
+    assert!(a.read(|p, _| offers(p)));
     rig::refresh(a.cx());
     click(a.cx(), "agent-automation-form-name");
     a.cx().simulate_input("Echo check");
@@ -2865,7 +2922,6 @@ fn automations_start_marked_tasks_and_session_schedules_send_later(cx: &mut Test
     click(a.cx(), "agent-automation-form-schedule-manual");
     click(a.cx(), "agent-automation-form-local");
     // The agent's model and effort are offered; its approval mode is not (Unattended permissions sets it).
-    a.wait("the agent's settings", |p| p.automations_page.as_ref().unwrap().form.as_ref().unwrap().catalog.is_some());
     rig::refresh(a.cx());
     assert!(rig::shown(a.cx(), "agent-automation-form-config-model"));
     assert!(rig::shown(a.cx(), "agent-automation-form-config-effort"));
@@ -3077,6 +3133,68 @@ fn an_older_provider_list_does_not_reset_the_picked_agent(cx: &mut TestAppContex
     });
     assert_eq!(a.read(|p, _| p.provider.clone()), picked);
     assert!(a.read(|p, _| !p.providers.is_empty()));
+}
+
+/// The schedules are read again on every change; an answer from before a schedule went must not bring it back.
+#[gpui_kit::test]
+fn an_older_list_of_schedules_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, _, cx| p.load_automations(cx));
+    a.wait("the automations", |p| p.automation_snapshot.is_some());
+    let stale = a.read(|p, _| p.automations_asked);
+    a.update(|p, _, cx| {
+        p.load_automations(cx);
+        p.automations_answered(stale, Err("overtaken".into()), cx);
+    });
+    a.rig.cx.run_until_parked();
+    assert!(a.read(|p, _| p.automation_snapshot.as_ref().is_some_and(Result::is_ok)));
+}
+
+/// The pages of Agent Settings read their lists again on every change; an answer from before does not come back.
+#[gpui_kit::test]
+fn an_older_list_of_agent_settings_does_not_replace_a_newer_one(cx: &mut TestAppContext) {
+    use ide_gpui::agent::{Listed, mcp::SettingsTab};
+    let mut a = agent_rig(cx, &[], false);
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Plugins, window, cx));
+    a.wait("the plugins", |p| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Plugins);
+        p.load_plugins(cx);
+        p.plugins_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.plugins_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Skills, window, cx));
+    a.wait("the skills", |p| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Skills);
+        p.load_skills(cx);
+        p.skills_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.skills_page.as_ref().is_some_and(|g| matches!(g.skills, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Memory, window, cx));
+    a.wait("the memory", |p| p.memory_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Memory);
+        p.load_memory_page(cx);
+        p.memory_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.memory_page.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Providers, window, cx));
+    a.wait("the providers", |p| p.model_providers.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Providers);
+        p.reads.next(Listed::Providers);
+        p.model_providers_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.model_providers.as_ref().is_some_and(|g| matches!(g.catalog, Some(Ok(_))))));
+    a.update(|p, window, cx| p.open_settings(SettingsTab::Mcp, window, cx));
+    a.wait("the servers", |p| p.mcp.as_ref().is_some_and(|g| matches!(g.servers, Some(Ok(_)))));
+    a.update(|p, _, cx| {
+        let read = p.reads.next(Listed::Mcp);
+        p.reads.next(Listed::Mcp);
+        p.mcp_answered(read, Err("overtaken".into()), cx);
+    });
+    assert!(a.read(|p, _| p.mcp.as_ref().is_some_and(|g| matches!(g.servers, Some(Ok(_))))));
 }
 
 /// Generate Commit Message with Agent: the scripted agent reads the changes in a throwaway task, its reply fills

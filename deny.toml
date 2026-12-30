@@ -14,6 +14,8 @@ allow = [
     "BSD-3-Clause", "ISC", "Zlib", "0BSD", "CC0-1.0", "Unlicense", "MIT-0",
     # File-level copyleft, used unmodified as dependencies.
     "MPL-2.0",
+    # Permissive. Needed by xxhash-rust, which notify (file watching) uses.
+    "BSL-1.0",
     "Unicode-3.0", "Unicode-DFS-2016", "CDLA-Permissive-2.0", "OpenSSL",
 ]
 

@@ -14653,6 +14653,88 @@ async fn cancelling_imported_java_libraries_stops_a_slow_classpath_request() {
     h.mgr.shutdown_all().await;
 }
 
+/// Lets `seconds` pass for the timers at once; the mock server's threads need the clock to run.
+async fn skip_seconds(seconds: u64) {
+    tokio::time::pause();
+    tokio::time::advance(Duration::from_secs(seconds)).await;
+    tokio::time::resume();
+}
+
+/// Usages that arrive in parts count the limit from the last part. A server that falls silent ends the search with
+/// those found; one that sent nothing fails it; Cancel works between the parts.
+#[tokio::test]
+async fn streamed_usages_run_out_of_time_only_when_the_server_falls_silent() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum End {
+        Answered,
+        Silent,
+        NothingSent,
+        Gone,
+        Cancelled,
+    }
+    for end in [End::Answered, End::Silent, End::NothingSent, End::Gone, End::Cancelled] {
+        let h = harness(&[("mock", incremental_caps())]);
+        let (doc, a) = h.open("a.mk", "fn foo() {}\nfoo();\nfoo();\nfoo();\nfoo();\n");
+        h.wait_status("mock", ServerStatus::Ready).await;
+        let s = h.launcher.state("mock");
+        let gate = Arc::new(Gate::default());
+        let held = gate.clone();
+        *s.responder.lock() = Some(Arc::new(move |_, method, _| {
+            (method == "textDocument/references").then(|| {
+                held.hold();
+                Value::Null
+            })
+        }));
+        let shown = Mutex::new(0);
+        let on_partial = |refs: References| *shown.lock() = refs.locations.len();
+        let cancel = CancellationToken::new();
+        let search =
+            h.mgr.references_streaming(doc, Pos::new(0, 3), false, true, false, cancel.clone(), Some(&on_partial));
+        let server = async {
+            eventually(|| gate.entered()).await;
+            let token = s.requested("textDocument/references")[0]["partialResultToken"].clone();
+            if end == End::NothingSent {
+                return skip_seconds(31).await;
+            }
+            // 80 s in all, never more than 20 s between two parts.
+            for line in 1..=4 {
+                skip_seconds(20).await;
+                let place = json!({ "uri": uri_of(&a), "range": {
+                    "start": { "line": line, "character": 0 }, "end": { "line": line, "character": 3 } } });
+                s.peer().notify("$/progress", json!({ "token": token, "value": [place] })).unwrap();
+                eventually(|| *shown.lock() == line).await;
+            }
+            match end {
+                End::Answered => gate.open(),
+                End::Gone => s.peer().kill(),
+                End::Cancelled => cancel.cancel(),
+                End::Silent | End::NothingSent => skip_seconds(31).await,
+            }
+        };
+        let started = std::time::Instant::now();
+        let (found, ()) = tokio::join!(search, server);
+        assert!(started.elapsed() < Duration::from_secs(20), "{end:?}");
+        match end {
+            End::Answered => {
+                let found = found.unwrap();
+                assert_eq!((found.locations.len(), found.incomplete), (4, None));
+            }
+            End::Silent | End::Gone => {
+                let found = found.unwrap();
+                let incomplete = Some(ReferencesIncomplete::ServerFailed);
+                assert_eq!((found.locations.len(), found.incomplete), (4, incomplete), "{end:?}");
+            }
+            End::NothingSent => assert!(found.unwrap_err().message.contains("timed out")),
+            End::Cancelled => assert_eq!(found.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled),
+        }
+        if matches!(end, End::Silent | End::NothingSent) {
+            eventually(|| !s.notified("$/cancelRequest").is_empty()).await;
+        }
+        gate.open();
+        h.mgr.shutdown_all().await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn references_partial_result_token_streams_batches_and_merges_final_response() {
     let h = harness(&[("mock", incremental_caps())]);

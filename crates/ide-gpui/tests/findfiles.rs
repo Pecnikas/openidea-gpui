@@ -663,6 +663,40 @@ fn usages_are_listed_while_the_server_searches_on(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn usages_of_a_search_that_broke_off_stay_and_are_marked_incomplete(cx: &mut TestAppContext) {
+    let (mut rig, log) = common::rig_fake(cx, &[("a.fk", b"use(x) //stream\nx = 1\nx = 2\nx = 3\n")]);
+    let file = rig.project().join("a.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let focus = view.read_with(&rig.cx, |v, cx| gpui_kit::Focusable::focus_handle(v.state.read(cx), cx));
+    rig.cx.update(|window, cx| {
+        focus.focus(window, cx);
+        window.dispatch_action(Box::new(ide_gpui::lsp::FindReferences), cx);
+    });
+    let p = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    let list = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let noted = cx.debug_bounds("usages-incomplete").is_some();
+        p.read_with(cx, |p, _| (p.listed_hits().len(), p.is_running(), noted))
+    };
+    rig.until("the first usage", |cx| list(cx) == (1, true, false));
+    let cut = format!("{}.refs_cut", log.display());
+    std::fs::write(&cut, "").unwrap();
+    rig.until("the notice", |cx| list(cx) == (1, false, true));
+    // Asked again, the search goes through.
+    std::fs::remove_file(cut).unwrap();
+    for name in ["refs_more", "refs_done"] {
+        std::fs::write(format!("{}.{name}", log.display()), "").unwrap();
+    }
+    let rerun = rig.cx.debug_bounds("rerun-usages").expect("the Rerun button").center();
+    rig.cx.simulate_click(rerun, gpui_kit::Modifiers::none());
+    rig.until("all usages", |cx| list(cx) == (3, false, false));
+}
+
+#[gpui_kit::test]
 fn cancel_ends_a_search_for_usages_and_keeps_those_listed(cx: &mut TestAppContext) {
     let (mut rig, log) = common::rig_fake(cx, &[("a.fk", b"use(x) //stream\nx = 1\nx = 2\nx = 3\n")]);
     let file = rig.project().join("a.fk");

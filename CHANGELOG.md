@@ -50,11 +50,15 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Find in Files names the function of each result and can change case in a regex replacement with `\u`, `\l`, `\U`, `\L` and `\E`. Search Everywhere calculates and opens `file#L42`.
 - Reformat File asks for the scope, imports and rearranging. Flatten Packages lists packages by their full name. The Bookmarks window lists breakpoints too.
 - The symbol index takes less memory and loads faster.
-- Find Usages lists results while the servers are still searching and has a settings dialog. The preview below the results is a real editor, and results stay on their code while you edit.
+- Find Usages lists results while the servers are still searching and has a settings dialog. When a search ends early, the list says that usages may be missing. The preview below the results is a real editor, and results stay on their code while you edit.
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 - File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are. The groups start closed and open for a file you search for, select or create. It is on by default, unless you changed the options of the Project view before.
+- A dialog blocks the shortcuts of the window beneath it.
+- A question that starts with a value has it selected, so typing replaces it. Rename of a file selects the name without the extension, and a message of several lines starts with the caret at its end.
+- Cut, Copy and Paste in the Project view have their usual shortcuts.
+- Tool windows come back after a restart when no file was open, and those on the right side too.
 
 ### Git and version control
 
@@ -63,6 +67,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - GitHub Issues: more filters and sorting. Subversion: incoming changes, working copies and a repository browser.
 - Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merge and Squash and Merge on a pull request ask for the message first, starting from the one GitHub proposes.
 - The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch, convert the working copy to a newer format, and commit many files faster. Annotations of a shallow clone say so and offer the full history.
+- Merge editor: Apply asks before it saves a result that still has lines like conflict markers, such as an indented marker or a conflict that lost one. Marker lines the versions of the file hold themselves are not taken for a conflict.
+- Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
 
 ### Run, debug and test
 

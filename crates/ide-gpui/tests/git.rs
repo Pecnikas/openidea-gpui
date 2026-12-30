@@ -3,6 +3,7 @@
 mod common;
 
 use common::{Rig, git_cli, git_cli_env, git_conflict, rig};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, TestAppContext};
 use ide_gpui::git::{Git, RepoState};
 use std::path::Path;
@@ -498,16 +499,263 @@ fn the_resolver_lists_conflicts_resolves_a_block_and_apply_marks_it_resolved(cx:
         "{tinted:?}"
     );
 
-    rig.cx.update(|_window, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     rig.cx.run_until_parked();
     assert!(dialog.read_with(&rig.cx, |d, _| d.error().is_some()), "applying with markers left is refused");
 
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Theirs, window, cx)));
-    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
     assert!(text.contains("from side") && !text.contains("<<<<<<<") && !text.contains("from main"), "{text}");
     assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
+}
+
+/// Opens the resolver on the conflict of `a.txt` and gives its result.
+fn resolver(rig: &mut Rig) -> (Entity<ide_gpui::git::ConflictsDialog>, Entity<EditorState>) {
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
+    rig.cx.update(|window, cx| {
+        ide_gpui::keymap::bind(cx);
+        dialog.update(cx, |d, cx| d.show(window, cx))
+    });
+    rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
+    rig.cx.run_until_parked();
+    let result = dialog.read_with(&rig.cx, |d, _| d.result().unwrap().clone());
+    (dialog, result)
+}
+
+fn set_result(rig: &mut Rig, result: &Entity<EditorState>, edit: impl FnOnce(&str) -> String) {
+    let text = edit(&result.read_with(&rig.cx, |r, _| r.value().to_string()));
+    rig.cx.update(|window, cx| {
+        result.update(cx, |r, cx| {
+            r.set_value(text, window, cx);
+            r.focus(window, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+}
+
+fn prompt_title(rig: &Rig) -> Option<String> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+fn applying_with_an_indented_conflict_marker_asks_first(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = conflicted_repo(&mut rig);
+    let before = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    let (_dialog, result) = resolver(&mut rig);
+    rig.cx.update(|window, cx| {
+        result.update(cx, |r, cx| {
+            let at = r.value().find("<<<<<<<").unwrap();
+            r.set_selected_range(at..at, cx);
+            r.focus(window, cx);
+        })
+    });
+    rig.cx.simulate_keystrokes("tab");
+    let text = result.read_with(&rig.cx, |r, _| r.value().to_string());
+    assert!(text.lines().any(|l| l.starts_with([' ', '\t']) && l.trim().starts_with("<<<<<<<")), "{text}");
+
+    rig.cx.simulate_keystrokes("cmd-enter");
+    rig.settle(std::time::Duration::from_millis(300));
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), before, "nothing is written without a question");
+    assert_eq!(prompt_title(&rig).as_deref(), Some("Apply with Conflict Markers?"));
+
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    rig.settle(std::time::Duration::from_millis(100));
+    assert_eq!(git.read_with(&rig.cx, |g, _| ide_gpui::git::ConflictsDialog::conflicted(g).len()), 1);
+
+    // A file may hold such lines on purpose.
+    rig.cx.simulate_keystrokes("cmd-enter");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Apply Anyway", window, cx)));
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), text);
+}
+
+#[gpui_kit::test]
+fn applying_with_a_conflict_that_lost_a_marker_asks_first(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (_git, dir) = conflicted_repo(&mut rig);
+    let before = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    let (_dialog, result) = resolver(&mut rig);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let start = result.read_with(&rig.cx, |r, _| r.value().to_string());
+    for lost in ["<<<<<<<", "=======", ">>>>>>>"] {
+        let without = |t: &str| t.split_inclusive('\n').filter(|l| !l.starts_with(lost)).collect::<String>();
+        set_result(&mut rig, &result, |_| without(&start));
+        rig.cx.simulate_keystrokes("cmd-enter");
+        rig.settle(std::time::Duration::from_millis(300));
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), before, "written without {lost}");
+        assert_eq!(prompt_title(&rig).as_deref(), Some("Apply with Conflict Markers?"), "without {lost}");
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
+    }
+}
+
+/// A Markdown heading underlined with seven `=` and a conflict quoted in the text are the file's own.
+#[gpui_kit::test]
+fn a_file_that_holds_marker_lines_of_its_own_is_applied_without_a_question(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let own = "Heading\n=======\n\n<<<<<<< HEAD\none\n=======\ntwo\n>>>>>>> topic\n\n";
+    let write = |line: &str| std::fs::write(dir.join("a.txt"), format!("{own}a\nb\nc\n{line}\n")).unwrap();
+    write("base");
+    git_cli(&dir, &["commit", "-qam", "base"]);
+    let base = git.read_with(&rig.cx, |g, _| g.branch_name().unwrap().to_owned());
+    git_cli(&dir, &["checkout", "-q", "-b", "side"]);
+    write("from side");
+    git_cli(&dir, &["commit", "-qam", "side edit"]);
+    git_cli(&dir, &["checkout", "-q", &base]);
+    write("from main");
+    git_cli(&dir, &["commit", "-qam", "main edit"]);
+    git_conflict(&dir, &["merge", "side"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+
+    let (dialog, _result) = resolver(&mut rig);
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.tinted().len()), 1, "only the real conflict is listed");
+    click(&mut rig, "merge-all-theirs");
+    rig.cx.simulate_keystrokes("cmd-enter");
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    assert_eq!(prompt_title(&rig), None);
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), format!("{own}a\nb\nc\nfrom side\n"));
+}
+
+#[gpui_kit::test]
+fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppContext) {
+    use ide_gpui::workspace::ToolId;
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let base = git.read_with(&rig.cx, |g, _| g.branch_name().unwrap().to_owned());
+    let write = |text: &str| ["a.txt", "b.txt"].iter().for_each(|f| std::fs::write(dir.join(f), text).unwrap());
+    write("base\n");
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-qm", "base"]);
+    git_cli(&dir, &["checkout", "-q", "-b", "side"]);
+    write("side\n");
+    git_cli(&dir, &["commit", "-qam", "side"]);
+    git_cli(&dir, &["checkout", "-q", &base]);
+    write("main\n");
+    git_cli(&dir, &["commit", "-qam", "main"]);
+    git_conflict(&dir, &["merge", "side"]);
+    std::fs::write(dir.join("new.txt"), "x\n").unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflicts", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 2);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Commit, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
+    // Drawn again, as the rows move with the banner of the merge.
+    let at = |rig: &mut Rig, selector: &'static str| {
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector}")).center()
+    };
+    let shown = |rig: &Rig| {
+        let selected = dialog.read_with(&rig.cx, |d, _| d.selected().filter(|_| d.is_open()).cloned());
+        selected.map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+    };
+
+    let row = at(&mut rig, "commit-file-b.txt");
+    double_click(&mut rig, row);
+    assert_eq!(shown(&rig).as_deref(), Some("b.txt"), "a double click");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig), None);
+
+    // The keyboard is back in the list.
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig).as_deref(), Some("b.txt"), "Enter");
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+
+    const RESOLVE: &str = "commit-menu-15";
+    for (target, first) in [("commit-file-b.txt", "b.txt"), ("commit-group-Changes", "a.txt")] {
+        let place = at(&mut rig, target);
+        rig.cx.simulate_mouse_down(place, MouseButton::Right, Modifiers::none());
+        rig.cx.simulate_mouse_up(place, MouseButton::Right, Modifiers::none());
+        let item = at(&mut rig, RESOLVE);
+        rig.cx.simulate_click(item, Modifiers::none());
+        rig.cx.run_until_parked();
+        assert_eq!(shown(&rig).as_deref(), Some(first), "the menu of {target}");
+        rig.cx.simulate_keystrokes("escape");
+    }
+    let place = at(&mut rig, "commit-file-new.txt");
+    rig.cx.simulate_mouse_down(place, MouseButton::Right, Modifiers::none());
+    rig.cx.simulate_mouse_up(place, MouseButton::Right, Modifiers::none());
+    at(&mut rig, "commit-menu-1");
+    assert!(rig.cx.debug_bounds(RESOLVE).is_none(), "nothing to resolve in another file");
+    assert!(panel.read_with(&rig.cx, |p, _| p.menu_open()));
+}
+
+/// A shortcut of the workspace does nothing while a dialog is over it.
+#[gpui_kit::test]
+fn shortcuts_do_not_reach_the_workspace_under_a_dialog(cx: &mut TestAppContext) {
+    use ide_gpui::prompt::{Choice, Prompt};
+    use ide_gpui::workspace::ToolId;
+    let mut rig = rig(cx);
+    conflicted_repo(&mut rig);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let push = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    let ws = rig.ws.clone();
+    type Open = fn(
+        &mut ide_gpui::workspace::Workspace,
+        &mut gpui_kit::Window,
+        &mut gpui_kit::Context<ide_gpui::workspace::Workspace>,
+    );
+    let ask = |input: Option<String>| Prompt {
+        title: "Question".into(),
+        body: String::new(),
+        input,
+        choices: vec![Choice::cancel()],
+    };
+    let dialogs: [(&str, Open); 4] = [
+        ("Trusted Locations", |w, window, cx| w.manage_trusted_locations(window, cx)),
+        ("New Project", |w, window, cx| w.new_project(window, cx)),
+        ("Conflicts", |w, window, cx| w.conflicts().clone().update(cx, |d, cx| d.show(window, cx))),
+        ("Settings", |_, window, cx| window.dispatch_action(Box::new(ide_gpui::settings::OpenSettings), cx)),
+    ];
+    let quiet = |rig: &mut Rig, name: &str| {
+        rig.cx.run_until_parked();
+        let tools = rig.ws.read_with(&rig.cx, |w, _| w.shown_tools());
+        rig.cx.simulate_keystrokes("cmd-shift-k cmd-0 cmd-1");
+        // Shift twice: Search Everywhere.
+        for _ in 0..2 {
+            rig.cx.simulate_modifiers_change(Modifiers::shift());
+            rig.cx.simulate_modifiers_change(Modifiers::none());
+        }
+        rig.cx.run_until_parked();
+        assert_eq!(push.read_with(&rig.cx, |d, _| d.mode()), None, "Push opened under {name}");
+        assert_eq!(rig.ws.read_with(&rig.cx, |w, _| w.shown_tools()), tools, "a tool window moved under {name}");
+        let everywhere = rig.ws.read_with(&rig.cx, |w, cx| w.everywhere().read(cx).is_open());
+        assert!(!everywhere, "Search Everywhere opened over {name}");
+        rig.cx.simulate_keystrokes("escape");
+        rig.cx.run_until_parked();
+    };
+    for input in [None, Some("name".to_owned())] {
+        let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(ask(input), window, cx)));
+        quiet(&mut rig, "a question");
+        assert!(!overlay.read_with(&rig.cx, |o, _| o.is_open()));
+    }
+    for (name, open) in dialogs {
+        rig.cx.update(|window, cx| {
+            let focus = ws.read(cx).focus_handle(cx);
+            window.focus(&focus, cx);
+            ws.update(cx, |w, cx| open(w, window, cx));
+        });
+        quiet(&mut rig, name);
+    }
+    // With the dialogs gone the shortcuts work again.
+    rig.cx.update(|window, cx| {
+        let focus = ws.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    rig.cx.simulate_keystrokes("cmd-0");
+    assert!(rig.ws.read_with(&rig.cx, |w, _| w.shown_tools().contains(&ToolId::Commit)));
+    rig.cx.simulate_keystrokes("cmd-shift-k");
+    rig.until("the Push dialog", |cx| push.read_with(cx, |d, _| d.mode().is_some()));
 }
 
 fn click(rig: &mut Rig, selector: &'static str) {
@@ -651,7 +899,7 @@ fn a_resolution_is_not_reused_when_the_file_conflicts_again(cx: &mut TestAppCont
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select(a.clone(), window, cx)));
     rig.until("a loaded", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::git::How::Theirs, window, cx)));
-    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "a resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 1);
     rig.until("b selected", |cx| {
         cx.update(|window, _| window.refresh());
@@ -710,7 +958,7 @@ fn applying_a_merge_keeps_the_encoding_and_line_endings_and_updates_the_open_tab
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Theirs, window, cx)));
-    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), file("side \u{e9}"));
     rig.until("the tab shows the result", |cx| {
@@ -797,7 +1045,7 @@ fn during_a_rebase_yours_keeps_the_users_own_lines(cx: &mut TestAppContext) {
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
 
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Ours, window, cx)));
-    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
     assert!(text.contains("my work") && !text.contains("upstream"), "{text}");
@@ -909,7 +1157,7 @@ fn a_conflict_in_a_library_file_is_resolved_and_the_file_stays_read_only(cx: &mu
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::git::How::Theirs, window, cx)));
-    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.apply(cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
     wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("from side") && !text.contains("<<<<<<<") && !text.contains("from main"), "{text}");

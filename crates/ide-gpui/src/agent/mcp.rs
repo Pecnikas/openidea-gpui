@@ -513,32 +513,53 @@ impl AgentPanel {
 
     /// Reads the servers and whether the IDE's own runs, for the page and the composer's picker.
     pub(super) fn load_mcp(&mut self, cx: &mut Context<Self>) {
+        let read = self.reads.next(super::Listed::Mcp);
+        self.mcp_read = read;
         let call = self.backend.call(cx, |host, w| async move {
             let servers = ops::agent::agent_mcp_list(&host, &w)?;
             Ok((servers, crate::backend::effective_settings(&host, &w).mcp_server.enabled))
         });
         cx.spawn(async move |this, cx| {
-            let result = call.await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok((servers, ide)) => {
-                        this.mcp_catalog = Some((servers.clone(), ide));
-                        if let Some(page) = this.mcp.as_mut() {
-                            page.servers = Some(Ok(servers));
-                            page.ide_enabled = ide;
-                        }
-                    }
-                    Err(e) => {
-                        if let Some(page) = this.mcp.as_mut() {
-                            page.servers = Some(Err(e.message));
-                        }
-                    }
-                }
-                cx.notify();
-            })
-            .ok();
+            let result = call.await.map_err(|e| e.message);
+            this.update(cx, |this, cx| this.mcp_answered(read, result, cx)).ok();
         })
         .detach();
+    }
+
+    /// The answer to read number `read`: the servers, and whether the IDE's own runs. One that a later read has
+    /// overtaken is dropped; after a change only its servers are, as the change did not answer the rest.
+    pub fn mcp_answered(&mut self, read: u64, result: Result<(Vec<McpServer>, bool), String>, cx: &mut Context<Self>) {
+        let last = self.reads.is_last(super::Listed::Mcp, read);
+        if !last && self.mcp_read != read {
+            return;
+        }
+        match result {
+            Ok((servers, ide)) => {
+                let servers = if last { servers } else { self.mcp_servers().to_vec() };
+                self.mcp_catalog = Some((servers.clone(), ide));
+                if let Some(page) = self.mcp.as_mut() {
+                    page.servers = Some(Ok(servers));
+                    page.ide_enabled = ide;
+                }
+            }
+            Err(e) if last => {
+                if let Some(page) = self.mcp.as_mut() {
+                    page.servers = Some(Err(e));
+                }
+            }
+            Err(_) => {}
+        }
+        cx.notify();
+    }
+
+    /// The servers a change left.
+    fn mcp_changed(&mut self, servers: Vec<McpServer>) {
+        self.reads.next(super::Listed::Mcp);
+        let ide = self.mcp_catalog.as_ref().is_some_and(|c| c.1);
+        self.mcp_catalog = Some((servers.clone(), ide));
+        if let Some(page) = self.mcp.as_mut() {
+            page.servers = Some(Ok(servers));
+        }
     }
 
     /// Runs a change that answers with the new list; `notice` says what it did, from the lists before and after.
@@ -555,13 +576,9 @@ impl AgentPanel {
                 match result {
                     Ok(servers) => {
                         let text = notice(&before, &servers);
-                        let ide = this.mcp_catalog.as_ref().is_some_and(|c| c.1);
-                        this.mcp_catalog = Some((servers.clone(), ide));
-                        if let Some(page) = this.mcp.as_mut() {
-                            page.servers = Some(Ok(servers));
-                            if let Some(text) = text {
-                                page.notice = Some((text, false));
-                            }
+                        this.mcp_changed(servers);
+                        if let (Some(page), Some(text)) = (this.mcp.as_mut(), text) {
+                            page.notice = Some((text, false));
                         }
                     }
                     Err(e) => {
@@ -783,9 +800,7 @@ impl AgentPanel {
                 match result {
                     Ok(servers) => {
                         page.form = None;
-                        page.servers = Some(Ok(servers.clone()));
-                        let ide = this.mcp_catalog.as_ref().is_some_and(|c| c.1);
-                        this.mcp_catalog = Some((servers, ide));
+                        this.mcp_changed(servers);
                     }
                     Err(e) => {
                         if let Some(form) = page.form.as_mut() {

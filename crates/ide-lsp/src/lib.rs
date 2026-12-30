@@ -121,6 +121,7 @@ use types::*;
 const DART_SERVER: &str = "dart";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
+/// Usages that arrive in parts count it from the last part.
 const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// Explicit project-wide Find/Show Usages (#7376): a large workspace (e.g. jdtls or Roslyn's
 /// first solution compilation) can take longer than `LONG_TIMEOUT`, and the user cancels it from
@@ -3733,8 +3734,10 @@ impl LspManager {
                 // Preserves pass-1 locations across `scope::widened`'s second pass so pass-2
                 // partial updates never shrink or replace already-shown usages in the UI.
                 let streamed_baseline: Mutex<Option<Vec<Location>>> = Mutex::new(None);
+                // What a query that failed (out of time, the server gone) had received by then.
+                let cut_short: Mutex<Option<Vec<Location>>> = Mutex::new(None);
                 let query = || {
-                    let streamed_baseline = &streamed_baseline;
+                    let (streamed_baseline, cut_short) = (&streamed_baseline, &cut_short);
                     async move {
                         let mut params = snap.pos_params(t, pos);
                         params["context"] = json!({ "includeDeclaration": include_declaration });
@@ -3799,19 +3802,21 @@ impl LspManager {
                                 "textDocument/references",
                                 params,
                                 Some(cancel),
-                                timeout,
+                                USAGES_TIMEOUT,
                             );
                             futures::pin_mut!(call);
-                            let final_locs = loop {
+                            let mut last_batch = tokio::time::Instant::now();
+                            let answer = loop {
                                 let can_emit = dirty && !cancel.is_cancelled() && !(indexing_at_start && !has_workspace_loc);
                                 let flush_at = last_emit + partial_interval(ui_locs.len());
                                 let wait_flush = can_emit && emitted_once;
                                 tokio::select! {
                                     biased;
-                                    res = &mut call => break res?,
+                                    res = &mut call => break res,
                                     maybe_val = stream.recv(), if !stream_closed => {
                                         match maybe_val {
                                             Some(val) => {
+                                                last_batch = tokio::time::Instant::now();
                                                 ingest(
                                                     val,
                                                     &mut pass_deduper,
@@ -3849,6 +3854,13 @@ impl LspManager {
                                             None => stream_closed = true,
                                         }
                                     }
+                                    () = tokio::time::sleep_until(last_batch + timeout) => {
+                                        break Err(rpc_err(
+                                            &t.server.name,
+                                            "textDocument/references",
+                                            RpcError::Timeout,
+                                        ));
+                                    }
                                     () = tokio::time::sleep_until(flush_at), if wait_flush => {
                                         if dirty && !cancel.is_cancelled() && !(indexing_at_start && !has_workspace_loc) {
                                             on_partial(References {
@@ -3868,6 +3880,15 @@ impl LspManager {
                                     }
                                 }
                             }
+                            let final_locs = match answer {
+                                Ok(locations) => locations,
+                                Err(e) => {
+                                    if e.kind != ErrorKind::Cancelled {
+                                        *cut_short.lock() = Some(pass_locs);
+                                    }
+                                    return Err(e);
+                                }
+                            };
                             if let Some(raw) = final_locs {
                                 for loc in raw.iter().filter_map(|l| conv.location(l)) {
                                     let mut loc = loc;
@@ -3905,6 +3926,23 @@ impl LspManager {
                         let empty = first.is_empty();
                         scope::Widened::only(first, empty, &t.server)
                     })
+                };
+                // The usages received before the search broke off stay, marked as not all of them.
+                let result = match (result, cut_short.into_inner()) {
+                    (Ok(w), Some(received)) => Ok(scope::Widened {
+                        second: Some(w.second.into_iter().flatten().chain(received).collect()),
+                        incomplete: Some(ReferencesIncomplete::ServerFailed),
+                        ..w
+                    }),
+                    (Err(e), Some(received)) if e.kind != ErrorKind::Cancelled && !received.is_empty() => {
+                        tracing::debug!("{}: usages cut short: {}", t.server.name, e.message);
+                        Ok(scope::Widened {
+                            first: received,
+                            second: None,
+                            incomplete: Some(ReferencesIncomplete::ServerFailed),
+                        })
+                    }
+                    (result, _) => result,
                 };
                 (t, result)
             }

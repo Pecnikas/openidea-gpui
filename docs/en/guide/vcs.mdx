@@ -184,7 +184,7 @@ HTTPS passwords and SSH passphrases are asked for in a dialog and can be remembe
 
 In **Git › Rebase…**, enable `--interactive` under **Modify options** to edit the replay plan. For a linear plan, select **Reword** to edit the commit message in the details pane before starting the rebase. OpenIDEA applies the edited messages as Git reaches each commit, including when you continue in the IDE after a conflict. Plans with merge instructions open in a text editor.
 
-When conflicts appear, a notification and the **Conflicts** dialog list the files. For each file choose **Accept Yours**, **Accept Theirs** or **Merge…**.
+When conflicts appear, a notification and the **Conflicts** dialog list the files. For each file choose **Accept Yours**, **Accept Theirs** or **Merge…**. To open it from the **Commit** tool window, double-click a conflicted file or press `Enter` on it, or choose **Resolve Conflicts…** in the context menu of the file or its group.
 
 While the Git operation is paused, the dialog keeps both unresolved and resolved files. Choose **Revert Resolved** in the dialog or the Commit view to reopen selected files. Review your resolutions before continuing the operation or committing the merge.
 
@@ -193,6 +193,7 @@ While the Git operation is paused, the dialog keeps both unresolved and resolved
 - Click the arrows in the gutter to accept a change, or the cross to ignore it. Hold the modifier key to resolve the whole conflict with one side.
 - The toolbar applies all non-conflicting changes (from the left, the right or both), **Resolve Simple Conflicts**, compares any two of the versions, and shows how many changes and conflicts remain.
 - Click **Apply** to save an edited text result and mark it resolved. **Accept Yours** and **Accept Theirs** take the entire chosen version, including binary files, file modes and deletions. The binary merge view offers these whole-file choices.
+- If the result still has lines that look like conflict markers, for example an indented marker, the dialog lists their numbers and **Apply** asks before saving. Choose **Apply Anyway** when the lines belong in the file. Lines that one of the versions already contains are not counted.
 
 Files with conflict markers show a banner with **Resolve conflicts…**, and the markers are reported as errors. **Accept Yours / Theirs / Both (Conflict at Caret)** resolve one conflict in the text editor.
 

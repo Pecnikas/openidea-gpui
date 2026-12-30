@@ -1,6 +1,6 @@
 //! Resolve Simple Conflicts: a conflict whose sides changed different words resolves to both changes.
 
-use super::merge::{Block, parse};
+use super::merge::Block;
 use similar::{Algorithm, DiffOp, capture_diff_slices};
 use std::ops::Range;
 
@@ -74,11 +74,11 @@ pub fn merged(block: &Block) -> Option<String> {
     Some(out)
 }
 
-/// `text` with its simple conflicts resolved; `None` when it has none.
-pub fn resolve(text: &str) -> Option<String> {
+/// `text` with the simple ones of its conflicts `blocks` resolved; `None` when it has none.
+pub fn resolve(text: &str, blocks: &[Block]) -> Option<String> {
     let (mut out, mut at, mut any) = (String::new(), 0, false);
-    for block in parse(text) {
-        if let Some(both) = merged(&block) {
+    for block in blocks {
+        if let Some(both) = merged(block) {
             out.push_str(&text[at..block.from]);
             out.push_str(&both);
             (at, any) = (block.to, true);
@@ -89,6 +89,7 @@ pub fn resolve(text: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::merge::parse;
     use super::*;
 
     fn block(base: &str, ours: &str, theirs: &str) -> Block {
@@ -121,7 +122,7 @@ mod tests {
             |ours, base, theirs| format!("<<<<<<< a\n{ours}\n||||||| b\n{base}\n=======\n{theirs}\n>>>>>>> c\n");
         let real = conflict("x", "y", "z");
         let text = format!("top\n{}mid\n{real}", conflict("p q r", "p q s", "o q s"));
-        assert_eq!(resolve(&text), Some(format!("top\no q r\nmid\n{real}")));
-        assert_eq!(resolve(&real), None);
+        assert_eq!(resolve(&text, &parse(&text)), Some(format!("top\no q r\nmid\n{real}")));
+        assert_eq!(resolve(&real, &parse(&real)), None);
     }
 }

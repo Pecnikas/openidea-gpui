@@ -2836,7 +2836,9 @@ impl HostApi for PluginApi {
         self.require_api("extension points", 5)?;
         match self.shared.registry.point_owner(point) {
             None => Err(HostError::NotFound(format!("no running plugin declares {point}"))),
-            Some(owner) if owner != self.id() => Err(HostError::Denied(format!("extension point {point}"))),
+            Some(owner) if owner != self.id() => {
+                Err(HostError::Denied(format!("extension point {point} belongs to {owner}")))
+            }
             Some(_) => Ok(self
                 .shared
                 .registry

@@ -28,7 +28,7 @@ fn open(rig: &mut Rig) -> Entity<DocView> {
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
 }
 
-/// The test clock runs no faster than the wall clock: a request gives up once the host has not had an edit for two seconds.
+/// The clock runs as fast as the wall clock: a pass waits two seconds of it for the host to take the text.
 fn wait(rig: &mut Rig, what: &str, mut done: impl FnMut(&mut gpui_kit::VisualTestContext) -> bool) {
     rig.until_clocked(what, |cx| {
         cx.update(|window, _| window.refresh());
@@ -98,7 +98,12 @@ fn counts_wait_900_ms_after_an_edit_and_cover_only_what_is_in_view(cx: &mut Test
     assert!(first < 100, "{first} rows for 200 declarations");
     assert!(rig.asked("textDocument/references") < 100);
 
-    let asked = rig.asked("textDocument/references");
+    // The server becoming ready asks for the counts again: that pass is over once nothing is asked for a while.
+    let mut asked = 0;
+    while asked != rig.asked("textDocument/references") {
+        asked = rig.asked("textDocument/references");
+        rig.settle(Duration::from_millis(1200));
+    }
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
         s.focus(window, cx);

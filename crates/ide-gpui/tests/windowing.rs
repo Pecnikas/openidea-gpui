@@ -58,6 +58,60 @@ fn a_side_hides_its_tool_windows_and_brings_them_back(cx: &mut TestAppContext) {
     assert_eq!(shown(&rig), [ToolId::Project, ToolId::Structure, ToolId::Problems]);
 }
 
+fn load(rig: &mut Rig, root: std::path::PathBuf) {
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.load_project(root.clone(), None, window, cx)));
+    let (ws, root) = (rig.ws.clone(), root.canonicalize().unwrap());
+    rig.until("the project", |cx| {
+        ws.read_with(cx, |w, _| w.project().is_some_and(|p| p.root.canonicalize().unwrap() == root))
+    });
+    rig.cx.run_until_parked();
+}
+
+/// Leaves the project for one that shows other tool windows, and opens it again from its session.
+fn opened_again(rig: &mut Rig) {
+    let (first, other) = (rig.project(), rig.dir.path().join("other"));
+    std::fs::create_dir(&other).unwrap();
+    load(rig, other);
+    show(rig, ToolId::Database);
+    let split = rig.ws.read_with(&rig.cx, |w, _| w.splits().0.clone());
+    rig.cx.update(|window, cx| split.update(cx, |s, cx| s.resize_panel(2, gpui_kit::px(200.), window, cx)));
+    rig.cx.run_until_parked();
+    dispatch(rig, HideAllToolWindows);
+    assert_eq!(shown(rig), []);
+    load(rig, first);
+}
+
+#[gpui_kit::test]
+fn the_tool_windows_come_back_without_an_open_file_and_on_the_right_too(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    show(&mut rig, ToolId::Commit);
+    show(&mut rig, ToolId::Database);
+    show(&mut rig, ToolId::Problems);
+    let before = shown(&rig);
+    assert!([ToolId::Commit, ToolId::Database, ToolId::Problems].iter().all(|t| before.contains(t)), "{before:?}");
+    assert_eq!(rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().len()), 0);
+    opened_again(&mut rig);
+    assert_eq!(shown(&rig), before);
+}
+
+#[gpui_kit::test]
+fn a_right_tool_window_comes_back_beside_an_open_file(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    show(&mut rig, ToolId::Database);
+    let before = shown(&rig);
+    let split = ws.read_with(&rig.cx, |w, _| w.splits().0.clone());
+    rig.cx.update(|window, cx| split.update(cx, |s, cx| s.resize_panel(2, gpui_kit::px(350.), window, cx)));
+    rig.cx.run_until_parked();
+    opened_again(&mut rig);
+    assert_eq!(shown(&rig), before);
+    let width = split.read_with(&rig.cx, |s, _| s.sizes()[2]);
+    assert_eq!(width, gpui_kit::px(350.), "with the width it had");
+}
+
 #[gpui_kit::test]
 fn a_side_without_hidden_windows_opens_its_first_button(cx: &mut TestAppContext) {
     let mut rig = rig(cx);

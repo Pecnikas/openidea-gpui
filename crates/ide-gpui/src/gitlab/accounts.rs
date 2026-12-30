@@ -643,8 +643,9 @@ impl Render for AccountsDialog {
             Mode::AddToken => ("Add GitLab Account", self.form_body(cx)),
             Mode::LogIn => ("Log In to GitLab", self.form_body(cx)),
         };
-        div()
-            .id("gitlab-accounts-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield(div().id("gitlab-accounts-scrim"), close)
             .absolute()
             .size_full()
             .flex()
