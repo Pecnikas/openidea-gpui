@@ -89,9 +89,11 @@ impl PluginsPage {
         self.error = None;
         cx.notify();
         let (id, owned) = (id.to_owned(), id.to_owned());
-        let task = cx.background_spawn(async move { download_set(&plugins, &owned, &optional, &download) });
+        // A thread of its own: a slow server holds it for minutes.
+        let (done, answer) = futures::channel::oneshot::channel();
+        std::thread::spawn(move || done.send(download_set(&plugins, &owned, &optional, &download)).ok());
         cx.spawn(async move |this, cx| {
-            let result = task.await;
+            let Ok(result) = answer.await else { return };
             this.update(cx, |this, cx| {
                 this.busy.remove(&id);
                 this.downloads.remove(&id);
