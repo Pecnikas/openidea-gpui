@@ -60,9 +60,9 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
 - File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are. The groups start closed and open for a file you search for, select or create. It is on by default, unless you changed the options of the Project view before.
 - A dialog blocks the shortcuts of the window beneath it. The windows of the generators and refactorings, such as Override Methods and Pull Members Up, are such dialogs now.
-- The buttons of every question stand in one order: Cancel first, the main one at the right. Enter presses the main one and Escape cancels, but Enter never confirms a question that deletes something or gives trust or a permission.
+- The buttons of every question stand in one order: Cancel first, the main one at the right. Enter presses the main one and Escape cancels, but Enter does not confirm a question that deletes something or gives trust or a permission. The permission card of an agent still allows once on Enter.
 - Find Action finds every tool window by its name, and GitLab Accounts. Shift+Escape hides the active tool window. More Tool Windows keeps the rows of the open windows and marks them.
-- Search Everywhere says when nothing is found. A menu taller than the window scrolls and shows where there is more. Settings opened during the start keeps the keyboard.
+- Search Everywhere says when nothing is found. A menu taller than the window scrolls and shows where there is more. Settings opened during the start keeps the keyboard. Find in Files, Stash, Resolve Conflicts and Surround With are fully in Russian.
 - A folder that disappears while the Project view refreshes no longer raises an error.
 - A question that starts with a value has it selected, so typing replaces it. Rename of a file selects the name without the extension, and a message of several lines starts with the caret at its end.
 - Cut, Copy and Paste in the Project view have their usual shortcuts.
