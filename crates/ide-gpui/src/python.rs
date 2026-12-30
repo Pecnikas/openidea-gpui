@@ -1050,6 +1050,9 @@ pub fn apply_debugger_settings(launch: &mut LaunchConfig, settings: &DebuggerSet
     if settings.python.gevent {
         extra.insert("gevent".into(), true.into());
     }
+    if settings.python.show_return_values {
+        extra.insert("showReturnValue".into(), true.into());
+    }
     let module = extra.get("module").and_then(|m| m.as_str()).unwrap_or_default().to_owned();
     if module == "flask"
         && let Some(run) = launch.args.iter().position(|a| a == "run")
@@ -1710,11 +1713,12 @@ mod tests {
         let mut l = debugpy(None, &[]);
         apply_debugger_settings(&mut l, &settings);
         assert_eq!((extra(&l)["justMyCode"].clone(), extra(&l)["subProcess"].clone()), (true.into(), true.into()));
-        assert!(extra(&l).get("gevent").is_none());
+        assert!(extra(&l).get("gevent").is_none() && extra(&l).get("showReturnValue").is_none());
 
         settings.skip_library_code = false;
         settings.python.attach_subprocess = false;
         settings.python.gevent = true;
+        settings.python.show_return_values = true;
         let mut l = debugpy(None, &[]);
         apply_debugger_settings(&mut l, &settings);
         let e = extra(&l);
@@ -1722,6 +1726,8 @@ mod tests {
             (e["justMyCode"].clone(), e["subProcess"].clone(), e["gevent"].clone()),
             (false.into(), false.into(), true.into())
         );
+
+        assert_eq!(e["showReturnValue"], true);
 
         let mut flask = debugpy(Some("flask"), &["--app", "app", "run", "--port", "5001"]);
         apply_debugger_settings(&mut flask, &settings);

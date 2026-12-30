@@ -796,6 +796,8 @@
   "Generator": "Генератор",
   "Get from Version Control": "Получить из системы контроля версий",
   "Gevent compatible": "Совместимость с gevent",
+  "Show return values": "Показывать возвращаемые значения",
+  "Show the returned value as a (return) variable in the caller's locals after stepping over or out of a call.": "После шага с обходом или выхода из вызова показывать возвращённое значение как переменную (return) среди локальных переменных вызывающего кода.",
   "Git": "Git",
   "Git Remotes": "Удалённые репозитории Git",
   "GitHub Accounts": "Аккаунты GitHub",
