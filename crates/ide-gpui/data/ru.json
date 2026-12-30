@@ -30,7 +30,7 @@
   "Downloaded the sources of {dependency}": "Скачан исходный код {dependency}",
   "For Maven itself, passed as MAVEN_OPTS, e.g. -Xmx2g. Empty: the options of the environment.": "Для самого Maven, передаются в MAVEN_OPTS, например -Xmx2g. Пусто — параметры из окружения.",
   "Generate Maven Wrapper": "Создать Maven Wrapper",
-  "Generating the Maven Wrapper of {name}…": "Создаётся Maven Wrapper для {name}…",
+  "Generating the Maven Wrapper of {name}": "Создаётся Maven Wrapper для {name}",
   "Maven Archetype": "Архетип Maven",
   "Maven Wrapper generated": "Maven Wrapper создан",
   "Missing POM: {dependency} ({projects})": "Не найден POM: {dependency} ({projects})",
