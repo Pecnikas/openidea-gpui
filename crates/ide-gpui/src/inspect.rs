@@ -19,8 +19,10 @@ use ide_host::Host;
 use ide_host::ops::{self, Channel, analysis::InspectEvent, analysis::InspectSummary};
 use ide_lsp::types::CodeAction;
 use ide_search::SearchScope;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 actions!(
@@ -646,6 +648,8 @@ pub struct InspectPanel {
     intel: Entity<Intel>,
     focus: FocusHandle,
     files: BTreeMap<PathBuf, Found>,
+    /// `files` in groups, once asked for.
+    grouped: RefCell<Option<Rc<Vec<SeverityGroup>>>>,
     incoming: Vec<Found>,
     flush: Option<Task<()>>,
     scope: Option<Scope>,
@@ -686,6 +690,7 @@ impl InspectPanel {
             intel,
             focus: cx.focus_handle(),
             files: BTreeMap::new(),
+            grouped: RefCell::default(),
             incoming: Vec::new(),
             flush: None,
             scope: None,
@@ -708,6 +713,7 @@ impl InspectPanel {
     /// The text of `path` changed: what was found in it stays on its code.
     fn follow<'a>(&mut self, path: &Path, change: impl FnOnce() -> crate::search::Change<'a>, cx: &mut Context<Self>) {
         let here = |found: &&mut Found| found.path == path;
+        self.grouped.take();
         let mut found: Vec<&mut Found> = self.files.get_mut(path).into_iter().collect();
         found.extend(self.incoming.iter_mut().filter(here));
         let analysis = self.analysis.clone().filter(|panel| panel.read(cx).has(path));
@@ -761,8 +767,10 @@ impl InspectPanel {
         &self.label
     }
 
-    pub fn groups(&self) -> Vec<SeverityGroup> {
-        group(self.files.values(), self.only.as_deref())
+    /// The problems as the tree shows them, grouped again only when they changed.
+    pub fn groups(&self) -> Rc<Vec<SeverityGroup>> {
+        let made = || Rc::new(group(self.files.values(), self.only.as_deref()));
+        self.grouped.borrow_mut().get_or_insert_with(made).clone()
     }
 
     /// The inspections of the last run, for Run Inspection by Name.
@@ -795,6 +803,7 @@ impl InspectPanel {
         self.scope = Some(scope.clone());
         self.only = only;
         self.files.clear();
+        self.grouped.take();
         self.incoming.clear();
         self.flush = None;
         self.collapsed.clear();
@@ -888,6 +897,9 @@ impl InspectPanel {
 
     fn flush_incoming(&mut self) {
         self.flush = None;
+        if !self.incoming.is_empty() {
+            self.grouped.take();
+        }
         for found in self.incoming.drain(..) {
             self.files.insert(found.path.clone(), found);
         }
@@ -916,6 +928,7 @@ impl InspectPanel {
             }
             call.await.ok();
             this.update(cx, |this, cx| {
+                this.grouped.take();
                 for path in &paths {
                     this.files.remove(path);
                 }
