@@ -153,12 +153,17 @@ impl Render for GitBar {
             let mut rows = vec![
                 action("git-act-update", "git-pull", "Update Project\u{2026}", cx),
                 action("git-act-commit", "commit", "Commit\u{2026}", cx),
-                action("git-act-push", "git-push", "Push\u{2026}", cx),
-                action("git-act-sync", "history", "Incoming and Outgoing Commits\u{2026}", cx),
-                action("git-act-new", "plus", "New Branch\u{2026}", cx),
-                action("git-act-rev", "branch", "Checkout Tag or Revision\u{2026}", cx),
             ];
-            rows.extend(extra);
+            let svn = self.git.read(cx).only_svn();
+            if !svn {
+                rows.push(action("git-act-push", "git-push", "Push\u{2026}", cx));
+                rows.push(action("git-act-sync", "history", "Incoming and Outgoing Commits\u{2026}", cx));
+            }
+            rows.push(action("git-act-new", "plus", "New Branch\u{2026}", cx));
+            if !svn {
+                rows.push(action("git-act-rev", "branch", "Checkout Tag or Revision\u{2026}", cx));
+                rows.extend(extra);
+            }
             let backend = self.git.read(cx).backend.clone();
             for (i, entry) in
                 crate::plugins::ui::git_menu(crate::plugins::ui::GIT_BRANCHES, &backend, cx).into_iter().enumerate()
@@ -174,7 +179,7 @@ impl Render for GitBar {
                     },
                 )));
             }
-            if repositories.len() > 1 {
+            if repositories.len() > 1 && !svn {
                 rows.push(action("git-act-submodules", "refresh", "Update Submodules", cx));
             }
             rows

@@ -64,6 +64,11 @@ impl Git {
         self.roots.iter().filter(|r| r.kind == VcsKind::Subversion).map(|r| r.root.0.clone()).collect()
     }
 
+    /// Whether every repository of the project is a Subversion working copy: nothing of Git applies then.
+    pub fn only_svn(&self) -> bool {
+        !self.roots.is_empty() && self.roots.iter().all(|r| r.kind == VcsKind::Subversion)
+    }
+
     /// The working copy `path` is in, unless a deeper repository of another kind holds it.
     pub fn svn_root_of(&self, path: &Path) -> Option<PathBuf> {
         self.roots

@@ -270,6 +270,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     let project = ws.project().map(|p| p.trusted);
     let (run, configured, running) = ws.run_state(cx);
     let in_repo = ws.in_repo(cx);
+    let in_git = in_repo && !ws.git(cx).read(cx).only_svn();
     on!(true, ViewProject, |this, window, cx| this.open_tool(ToolId::Project, window, cx));
     on!(true, ViewFind, |this, window, cx| this.open_tool(ToolId::Search, window, cx));
     on!(true, ViewCommit, |this, window, cx| this.open_tool(ToolId::Commit, window, cx));
@@ -807,10 +808,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.ask_delete(window, cx)))
     });
     on!(in_repo, GitRefresh, |this, _, cx| this.git(cx).update(cx, |g, cx| g.refresh(cx)));
-    on!(in_repo, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
+    on!(in_git, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
     on!(in_repo, GitPull, |this, window, cx| this.git(cx).update(cx, |g, cx| g.update_project(window, cx)));
-    on!(in_repo, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
-    on!(in_repo, GitManageRemotes, |this, window, cx| {
+    on!(in_git, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
+    on!(in_git, GitManageRemotes, |this, window, cx| {
         let git = this.git(cx);
         window.defer(cx, move |window, cx| {
             crate::git::open_remotes(git, window, cx);
@@ -860,7 +861,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             None => this.notify(crate::prompt::Level::Warning, "The clipboard has no patch", cx),
         }
     });
-    on!(in_repo, GitHubIssues, |this, window, cx| {
+    on!(in_git, GitHubIssues, |this, window, cx| {
         let (backend, git) = (this.backend().clone(), this.git(cx));
         window.defer(cx, move |window, cx| {
             crate::github::issues::open(backend, window, cx).update(cx, |p, _| p.set_git(git));
@@ -877,7 +878,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Commit, cx);
         this.commit_panel().update(cx, |p, cx| p.focus_message(window, cx));
     });
-    on!(in_repo, GitCommitAndPush, |this, window, cx| {
+    on!(in_git, GitCommitAndPush, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
         let panel = this.commit_panel();
         window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.commit_and_push(window, cx)));
