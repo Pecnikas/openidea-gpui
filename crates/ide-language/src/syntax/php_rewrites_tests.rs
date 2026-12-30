@@ -763,7 +763,7 @@ fn list_syntax_is_short_and_traditional() {
             ("<?php ‸list(&$a, &$b, [$c 2]) = $x;", Absent),
             ("<?php ‸list($a, list($b, $c)) = $x;", Text("<?php [$a, [$b, $c]] = $x;")),
             ("<?php ‸list('a' => list($b)) = $x;", Text("<?php ['a' => [$b]] = $x;")),
-            ("<?php list($a, ‸list($b, $c)) = $x;", Text("<?php list($a, [$b, $c]) = $x;")),
+            ("<?php list($a, ‸list($b, $c)) = $x;", Text("<?php [$a, [$b, $c]] = $x;")),
             (
                 "<?php ‸list(\n    'a' => $a, // first\n    $b,\n) = $x;",
                 Text("<?php [\n    'a' => $a, // first\n    $b,\n] = $x;"),
@@ -853,7 +853,7 @@ fn list_syntax_is_short_and_traditional() {
             ("<?php ‸list(&$a, &$b, [$c 2]) = $x;", Absent),
             ("<?php ‸[$a, [$b, $c]] = $x;", Text("<?php list($a, list($b, $c)) = $x;")),
             ("<?php ‸['a' => [$b]] = $x;", Text("<?php list('a' => list($b)) = $x;")),
-            ("<?php [$a, ‸[$b, $c]] = $x;", Text("<?php [$a, list($b, $c)] = $x;")),
+            ("<?php [$a, ‸[$b, $c]] = $x;", Text("<?php list($a, list($b, $c)) = $x;")),
             (
                 "<?php ‸[\n    'a' => $a, // first\n    $b,\n] = $x;",
                 Text("<?php list(\n    'a' => $a, // first\n    $b,\n) = $x;"),
@@ -1209,4 +1209,31 @@ fn a_property_action_changes_the_class() {
     let short =
         |level| at_caret("<?php ‸list($a) = $x;", Some(level)).1.iter().any(|i| i.title.contains("list syntax"));
     assert!(short("7.1") && !short("7.0"));
+}
+
+/// PHP rejects a target that mixes `list()` and `[]`.
+#[test]
+fn a_nested_pattern_converts_with_the_whole_target() {
+    check(
+        "Convert to short list syntax",
+        &[
+            ("<?php list(list($a), list($b, ‸list($c))) = $x;", Text("<?php [[$a], [$b, [$c]]] = $x;")),
+            ("<?php foreach ($xs as $k => list($a, ‸list($b))) {}", Text("<?php foreach ($xs as $k => [$a, [$b]]) {}")),
+            // Another assignment in the chain has its own target.
+            ("<?php list($z) = list($a, ‸list($b)) = $x;", Text("<?php list($z) = [$a, [$b]] = $x;")),
+            ("<?php list($a 2, ‸list($b)) = $x;", Absent),
+        ],
+    );
+    check(
+        "Convert to traditional list syntax",
+        &[
+            (
+                "<?php ['a' => ‸['b' => $b], 'c' => [$c]] = $x;",
+                Text("<?php list('a' => list('b' => $b), 'c' => list($c)) = $x;"),
+            ),
+            ("<?php foreach ($xs as [$a, ‸[$b]]) {}", Text("<?php foreach ($xs as list($a, list($b))) {}")),
+            ("<?php [$a, ‸[$b]] = [$x, [$y]];", Text("<?php list($a, list($b)) = [$x, [$y]];")),
+            ("<?php [$a 2, ‸[$b]] = $x;", Absent),
+        ],
+    );
 }
