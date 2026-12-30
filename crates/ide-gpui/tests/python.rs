@@ -2143,21 +2143,23 @@ fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppCont
     let file = rig.project().join("app.py");
     open_focused(&mut rig, &file);
     let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
-    let refused = |rig: &mut Rig, times: usize| {
+    let refusals = |c: &ide_gpui::pyconsole::ConsolePanel, cx: &gpui_kit::App| {
+        c.output_text(cx).matches("Project is in Restricted Mode").count()
+    };
+    let refused = |rig: &mut Rig, before: usize| {
         let c = console.clone();
         rig.until("the refusal", move |cx| {
-            c.read_with(cx, |c, cx| {
-                // The output wraps at the width of the console.
-                let shown: String = c.output_text(cx).to_lowercase().split_whitespace().collect();
-                c.status == ide_gpui::pyconsole::Status::Stopped && shown.matches("restrictedmode").count() == times
-            })
+            c.read_with(cx, |c, cx| c.status == ide_gpui::pyconsole::Status::Stopped && refusals(c, cx) > before)
         });
+        // Opening the console and running the file in it are refused one after the other.
+        rig.settle(std::time::Duration::from_millis(500));
+        console.read_with(&rig.cx, refusals)
     };
 
     rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
-    refused(&mut rig, 1);
+    let seen = refused(&mut rig, 0);
     console.update(&mut rig.cx, |c, cx| c.start(cx));
-    refused(&mut rig, 2);
+    refused(&mut rig, seen);
     let config = ide_run::RunConfig {
         id: "test:app".into(),
         name: "app".into(),
