@@ -160,6 +160,7 @@ pub mod jshell;
 pub mod jsonpath;
 pub mod jsonrust;
 pub mod jsonstructs;
+pub mod jsonsurround;
 pub mod jsontypes;
 pub mod jsrecords;
 pub mod jstargets;

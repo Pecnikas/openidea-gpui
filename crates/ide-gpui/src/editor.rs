@@ -3685,6 +3685,14 @@ impl DocView {
         let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
         let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let json = (!templates_only && matches!(self.language.as_str(), "json" | "jsonc")).then(|| {
+            let around = if selected { sel.clone() } else { line_start(sel.start)..line_end(sel.start) };
+            crate::jsonsurround::target(&text, around, !selected)
+        });
+        let json = json.flatten();
+        if let Some(target) = &json {
+            entries.splice(0..0, crate::jsonsurround::entries(target.kind));
+        }
         let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
         if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
             entries.push(t::Entry {
@@ -3708,6 +3716,7 @@ impl DocView {
             selection,
             indent,
             postfix: Vec::new(),
+            json: json.map(|t| t.range),
             rev: None,
         });
         cx.notify();
@@ -3816,11 +3825,18 @@ impl DocView {
         if text.slice(pop.range.clone()) != pop.selection {
             return;
         }
+        let (mut range, mut selection, mut indent) = (pop.range.clone(), pop.selection.clone(), pop.indent.clone());
+        if let Some(json) = pop.json.clone().filter(|_| crate::jsonsurround::is_own(entry)) {
+            let line = text.line_start_offset(text.offset_to_point(json.start).row);
+            indent = text.slice(line..json.start).chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+            selection = crate::jsonsurround::surrounded(entry, &text.slice(json.clone()).to_string());
+            range = json;
+        }
         if entry.id == crate::emmet::wrap::ENTRY {
             return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
-        let before = lsp::text_before(&text, pop.range.start);
+        let before = lsp::text_before(&text, range.start);
         let site = t::Site {
             before: &before,
             language: &self.language,
@@ -3830,16 +3846,11 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
-        provider.extras.expect(pop.range.start, snippet.clone());
+        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
-            s.replace_text_in_range_silent(
-                Some(units(pop.range.start)..units(pop.range.end)),
-                &snippet.text,
-                window,
-                cx,
-            );
+            s.replace_text_in_range_silent(Some(units(range.start)..units(range.end)), &snippet.text, window, cx);
             s.focus(window, cx);
         });
     }
@@ -3943,6 +3954,7 @@ impl DocView {
                         selection: String::new(),
                         indent: String::new(),
                         postfix: rows.drain(..).map(|r| r.1).collect(),
+                        json: None,
                         rev: None,
                     });
                     cx.notify();
