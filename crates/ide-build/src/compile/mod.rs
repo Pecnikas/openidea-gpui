@@ -6,6 +6,7 @@
 mod android;
 pub mod compdb;
 pub(crate) mod fingerprint;
+mod folders;
 mod launch_resources;
 mod modules;
 mod parse;
@@ -33,6 +34,7 @@ pub use up_to_date::{forget_menu_builds, menu_up_to_date, record_menu_build};
 
 use crate::process::{self, Stream};
 use crate::{BuildModel, maven};
+use folders::{Folders, Placed};
 use ide_core::build_jobs::append_default_jobs;
 use ide_core::maven_config::MavenConfig;
 use ide_core::settings::{CMakeProfile, split_build_args};
@@ -1255,16 +1257,26 @@ pub fn run(
                 tracing::debug!(dir = %dir.display(), %e, "cannot create the build output folder");
             }
         }
-        // One for each stream of an Android build, whose tools use both.
+        // One for each stream of an Android build, whose tools use both, and of a C or C++ build, where
+        // make's lines may come between a message and its source line.
         let mut parsers = [OutputParser::new(step.format), OutputParser::new(step.format)];
+        let per_stream = step.android.is_some() || step.format == Format::Gcc;
         // The folders make (`-w`) and ninja say they work in: their compilers' relative paths start there.
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        let mut emit = |raws: Vec<RawMessage>, cwd: &Path, messages: &mut Vec<BuildMessage>| {
-            for mut raw in raws {
+        let mut folders = Folders::new(&step.cwd);
+        let place = |raws: Vec<RawMessage>, below: Option<&str>, folders: &mut Folders, lines: &mut Lines| {
+            raws.into_iter()
+                .filter_map(|raw| match step.format {
+                    Format::Gcc => folders.place(raw, below, lines),
+                    _ => Some((raw, folders.current().to_path_buf())),
+                })
+                .collect::<Vec<_>>()
+        };
+        let mut emit = |placed: Vec<Placed>, messages: &mut Vec<BuildMessage>, lines: &mut Lines| {
+            for (mut raw, cwd) in placed {
                 if let Some(android) = &step.android {
                     android.place(&mut raw);
                 }
-                let m = resolve(raw, cwd, &paths, &mut lines);
+                let m = resolve(raw, &cwd, &paths, lines);
                 let text = step.android.as_ref().map_or_else(|| m.text.clone(), |a| a.without_variants(&m.text));
                 if seen.insert((m.path.clone().map(Into::into), m.range, text)) {
                     on_event(BuildEvent::Message { message: m.clone() });
@@ -1273,7 +1285,7 @@ pub fn run(
             }
         };
         let out = process::run_bounded(&step.program, &step.args, &step.cwd, &step.env, cancel, |stream, line| {
-            let parsed = parsers[usize::from(stream == Stream::Stderr && step.android.is_some())].feed(line);
+            let parsed = parsers[usize::from(stream == Stream::Stderr && per_stream)].feed(line);
             match parsed.console {
                 Some(text) if text.is_empty() => {}
                 Some(text) => on_event(BuildEvent::Output { text, stderr: stream == Stream::Stderr }),
@@ -1285,21 +1297,16 @@ pub fn run(
                 }
             }
             let stripped = parse::strip_ansi(line);
-            emit(parsed.messages, dirs.last().unwrap_or(&step.cwd), &mut messages);
-            match parse::directory_change(&stripped) {
-                Some(parse::DirectoryChange::Enter(dir)) => {
-                    let base = dirs.last().unwrap_or(&step.cwd);
-                    dirs.push(normalize(&base.join(dir)));
-                }
-                Some(parse::DirectoryChange::Leave) => {
-                    dirs.pop();
-                }
-                None => {}
-            }
+            emit(place(parsed.messages, Some(&stripped), &mut folders, &mut lines), &mut messages, &mut lines);
+            emit(folders.follow(&stripped, &mut lines), &mut messages, &mut lines);
             if !stripped.trim().is_empty() && !stripped.starts_with('{') {
                 last_error_line = stripped;
             }
         });
+        for parser in &mut parsers {
+            emit(place(parser.finish(), None, &mut folders, &mut lines), &mut messages, &mut lines);
+        }
+        emit(folders.finish(&mut lines), &mut messages, &mut lines);
         let out = match out {
             Ok(out) => out,
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {
@@ -1332,9 +1339,6 @@ pub fn run(
                 break;
             }
         };
-        for parser in &mut parsers {
-            emit(parser.finish(), dirs.last().unwrap_or(&step.cwd), &mut messages);
-        }
         let code = if out.success { "0" } else { "non-zero" };
         on_event(BuildEvent::Output { text: format!("\nProcess finished with exit code {code}\n"), stderr: false });
         if !out.success {
@@ -2358,6 +2362,109 @@ mod tests {
         let path: PathBuf = error.path.clone().unwrap().into();
         assert_eq!(dunce::canonicalize(path).unwrap(), dunce::canonicalize(root.join("lib/util.c")).unwrap());
         assert_eq!(error.range.unwrap().start.line, 0);
+    }
+
+    /// Builds the Makefile project in `root`, with the output of `last` read only after all of the other
+    /// stream, and returns the files of its messages relative to `root`.
+    #[cfg(unix)]
+    fn made_files(root: &Path, last: Stream) -> Vec<(PathBuf, u32)> {
+        let built = plan(root, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new());
+        process::READ_LAST.set(Some(last));
+        let printed = Mutex::new((String::new(), String::new()));
+        let result = run(root, &built.unwrap(), &CancellationToken::new(), &|e| {
+            if let BuildEvent::Output { text, stderr } = e {
+                let mut printed = printed.lock().unwrap();
+                if stderr { &mut printed.1 } else { &mut printed.0 }.push_str(&text);
+            }
+        });
+        process::READ_LAST.set(None);
+        let (stdout, stderr) = printed.into_inner().unwrap();
+        assert!(stdout.contains("Entering directory") && !stdout.contains("error:"), "{stdout}");
+        assert!(stderr.contains("error:") && !stderr.contains("Entering directory"), "{stderr}");
+        let real = dunce::canonicalize(root).unwrap();
+        let mut files: Vec<(PathBuf, u32)> = result
+            .unwrap()
+            .messages
+            .iter()
+            .filter_map(|m| {
+                let path = dunce::canonicalize(m.path.as_ref()?).expect("the message names a file");
+                Some((path.strip_prefix(&real).unwrap().to_path_buf(), m.range?.start.line))
+            })
+            .collect();
+        files.sort();
+        files
+    }
+
+    #[cfg(unix)]
+    fn has_make_and_cc() -> bool {
+        let search = ide_core::tool_path::search_path();
+        ["make", "cc"].iter().all(|tool| ide_core::process::find_executable(tool, &search).is_some())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_make_error_points_into_its_folder_whichever_stream_is_read_first() {
+        if !has_make_and_cc() {
+            return;
+        }
+        for same_name in [false, true] {
+            for last in [Stream::Stdout, Stream::Stderr] {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = tmp.path();
+                write(root, "Makefile", "all:\n\t$(MAKE) -C lib\n");
+                write(root, "lib/Makefile", "util.o: util.c\n\t$(CC) -c util.c\n");
+                write(root, "lib/util.c", "\nint twice(int x) { return 2 * x }\n");
+                if same_name {
+                    write(root, "util.c", "\nint other(void);\n");
+                }
+                let files = made_files(root, last);
+                assert_eq!(files, [("lib/util.c".into(), 1)], "{last:?} read last, same name: {same_name}");
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parallel_makes_with_files_of_the_same_name_keep_their_errors_apart() {
+        if !has_make_and_cc() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "Makefile", "all: a b c\na b c:\n\t-$(MAKE) -C $@\n.PHONY: all a b c\n");
+        for (dir, line) in [("a", 1), ("b", 2), ("c", 3)] {
+            write(root, &format!("{dir}/Makefile"), "main.o: main.c\n\t$(CC) -c main.c\n");
+            let code = format!("{}\tint {dir} = 1 +;\n", "\n".repeat(line));
+            write(root, &format!("{dir}/main.c"), &code);
+        }
+        // One job at a time still prints all three with `-k`: the order of the folders does not matter.
+        for last in [Stream::Stdout, Stream::Stderr] {
+            let files = made_files(root, last);
+            let expected = [("a/main.c".into(), 1), ("b/main.c".into(), 2), ("c/main.c".into(), 3)];
+            assert_eq!(files, expected, "{last:?} read last");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stopping_make_keeps_the_error_that_still_waits_for_its_folder() {
+        if !has_make_and_cc() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        write(root, "Makefile", "all:\n\t@echo 'gone.c:1:1: error: lost' >&2; echo '    1 | gone' >&2; sleep 60\n");
+        let built = plan(root, &BuildModel::default(), BuildKind::Build, None, None, None, &CancellationToken::new());
+        let (cancel, messages) = (CancellationToken::new(), Mutex::new(Vec::new()));
+        let started = Instant::now();
+        let result = run(root, &built.unwrap(), &cancel, &|e| match e {
+            BuildEvent::Output { text, stderr: true } if text.contains("1 | gone") => cancel.cancel(),
+            BuildEvent::Message { message } => messages.lock().unwrap().push(message.text),
+            _ => {}
+        });
+        assert_eq!(result.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled);
+        assert!(started.elapsed() < Duration::from_secs(30), "took {:?}", started.elapsed());
+        assert_eq!(*messages.lock().unwrap(), ["lost"]);
     }
 
     fn write(root: &Path, rel: &str, text: &str) {

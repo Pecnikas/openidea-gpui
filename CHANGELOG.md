@@ -146,6 +146,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
 - Menus keep visible separators in the dark themes, and a tooltip no longer covers the menu its button opened. Git banners wrap in a narrow Commit window.
 - The debugger no longer shows a session as running after its start was rejected.
+- Errors of a recursive `make` open the file in the folder that was compiled, also when several folders build at once or have files of the same name.
 
 ## [0.3.0] - 2026-12-23
 
