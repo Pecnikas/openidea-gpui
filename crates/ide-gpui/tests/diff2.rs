@@ -1030,3 +1030,50 @@ fn the_sides_scroll_together_until_the_option_is_off(cx: &mut TestAppContext) {
     set_options(&mut rig, &tab, |o| o.sync_scroll = true);
     assert_ne!(scroll(&mut rig, -20.), followed);
 }
+
+#[gpui_kit::test]
+fn show_diff_of_the_editor_starts_at_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let a = dir.join("a.txt");
+    std::fs::write(&a, format!("changed\n{}", lines(400))).unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the change", |g| g.changes.len() == 1);
+    let at = ide_core::Pos { line: 300, col: 0 };
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a, Some(at), window, cx)));
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.until("the editor", |cx| editors.read_with(cx, |a, _| a.active().is_some()));
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::menus::GitShowDiff);
+    let tab = diff_tab(&rig);
+    rig.until("the diff at the caret", |cx| {
+        tab.read_with(cx, |t, cx| {
+            // 250 lines at the very least, whatever their height.
+            t.doc().is_some_and(|d| d.read(cx).state.read(cx).target_scroll_y_f64() < -250. * 10.)
+        })
+    });
+}
+
+#[gpui_kit::test]
+fn the_branch_selected_in_the_log_is_compared_with_the_current_one_by_an_action(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    git_cli(&dir, &["checkout", "-q", "-b", "topic"]);
+    git_cli(&dir, &["commit", "-qm", "on topic", "--allow-empty"]);
+    git_cli(&dir, &["checkout", "-q", "-"]);
+    show_log(&mut rig, &git, false);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "branches", |g| {
+        g.branches.iter().any(|b| b.name == "topic") && g.branch_name().is_some_and(|b| b != "topic")
+    });
+    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    rig.cx.run_until_parked();
+    assert!(git.read_with(&rig.cx, |g, _| g.compare.is_none()), "no branch is selected");
+
+    let mut filter = git.read_with(&rig.cx, |g, _| g.filter.clone());
+    filter.set_branches(vec!["topic".into()]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.set_filter(filter, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    wait(&mut rig, &git, "the comparison", |g| g.compare.as_ref().is_some_and(|(other, _)| other == "topic"));
+}

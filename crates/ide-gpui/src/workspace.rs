@@ -1373,7 +1373,7 @@ impl Workspace {
                     AreaEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                     AreaEvent::InstallDependencies(path) => crate::installdeps::start(this, Some(path.clone()), cx),
                     AreaEvent::SyncRequirements(path) => crate::reqsync::start(this, Some(path.clone()), window, cx),
-                    AreaEvent::Diff(path) => this.open_diff(path.clone(), cx),
+                    AreaEvent::Diff(path, line) => this.open_diff_at(path.clone(), Some(*line), cx),
                     AreaEvent::StageHunk(path, start, lines) => {
                         let (path, start, lines) = (path.clone(), *start, *lines);
                         let git = this.git(cx);
@@ -3323,8 +3323,19 @@ impl Workspace {
 
     /// Opens the diff viewer of `path` as a tab of the focused editor group.
     pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_diff_at(path, None, cx);
+    }
+
+    /// As [`Self::open_diff`], showing `line` (0-based) of the working text first.
+    pub fn open_diff_at(&mut self, path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
-        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
+        let tab = cx.new(|cx| {
+            let mut tab = crate::difftab::DiffTab::new(git, weak, path, cx);
+            if let Some(line) = line {
+                tab.show_line(gpui_kit::component::diff::DiffSide::Modified, line as usize + 1, cx);
+            }
+            tab
+        });
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 

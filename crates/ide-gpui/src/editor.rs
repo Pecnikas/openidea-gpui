@@ -56,7 +56,8 @@ const IDLE_SAVE: Duration = Duration::from_millis(1000);
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
     TextMoved(crate::search::TextMove),
-    ShowDiff(PathBuf),
+    /// The diff of the file, from a line of it.
+    ShowDiff(PathBuf, u32),
     /// The sources of a library class were found: open them at `Pos` and close the class tab (`from`).
     OpenSources {
         from: PathBuf,
@@ -5690,7 +5691,7 @@ pub enum AreaEvent {
     DartSaved(PathBuf),
     IgnoreSaved(PathBuf),
     Changed,
-    Diff(PathBuf),
+    Diff(PathBuf, u32),
     StageHunk(PathBuf, u32, u32),
     CommitHunk(Box<crate::git::ShownHunk>),
     /// Find Usages of this file.
@@ -7482,7 +7483,7 @@ impl EditorArea {
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DocEvent::TextMoved(by) => cx.emit(AreaEvent::TextMoved(view.read(cx).path.clone(), by.clone())),
-            DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
+            DocEvent::ShowDiff(path, line) => cx.emit(AreaEvent::Diff(path.clone(), *line)),
             DocEvent::SavedAs(path) | DocEvent::Converted(path) => {
                 self.remove(view, window, cx);
                 self.open(path.clone(), None, window, cx);
