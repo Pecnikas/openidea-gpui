@@ -50,7 +50,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Find in Files names the function of each result and can change case in a regex replacement with `\u`, `\l`, `\U`, `\L` and `\E`. Search Everywhere calculates and opens `file#L42`.
 - Reformat File asks for the scope, imports and rearranging. Flatten Packages lists packages by their full name. The Bookmarks window lists breakpoints too.
 - The symbol index takes less memory and loads faster.
-- Find Usages lists results while the servers are still searching and has a settings dialog. The preview below the results is a real editor, and results stay on their code while you edit.
+- Find Usages lists results while the servers are still searching and has a settings dialog. When a search ends early, the list says that usages may be missing. The preview below the results is a real editor, and results stay on their code while you edit.
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.

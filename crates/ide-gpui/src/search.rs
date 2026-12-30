@@ -367,6 +367,8 @@ struct Results {
     rows: Vec<Row>,
     matches: u32,
     limit_hit: bool,
+    /// The search for these usages broke off: there may be more.
+    cut_short: bool,
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
     listed: Option<SearchQuery>,
@@ -413,6 +415,8 @@ pub struct SearchPanel {
     rows: Vec<Row>,
     matches: u32,
     limit_hit: bool,
+    /// The search for these usages broke off: there may be more.
+    cut_short: bool,
     running: bool,
     title: Option<String>,
     origin: Option<(PathBuf, Pos)>,
@@ -512,6 +516,7 @@ impl SearchPanel {
                 IntelEvent::ReferencesDone(request, found) if this.request == Some(*request) => {
                     (this.request, this.running) = (None, false);
                     if let Some(found) = found {
+                        this.cut_short = found.cut_short;
                         this.usages_later = Some(found.clone());
                         this.replace_references(window, cx);
                     }
@@ -547,6 +552,7 @@ impl SearchPanel {
             rows: Vec::new(),
             matches: 0,
             limit_hit: false,
+            cut_short: false,
             running: false,
             reading_usages: false,
             usages_later: None,
@@ -812,6 +818,7 @@ impl SearchPanel {
             rows: std::mem::take(&mut self.rows),
             matches: std::mem::take(&mut self.matches),
             limit_hit: std::mem::take(&mut self.limit_hit),
+            cut_short: std::mem::take(&mut self.cut_short),
             title: self.title.take(),
             origin: self.origin.take(),
             listed: self.listed.take(),
@@ -822,7 +829,7 @@ impl SearchPanel {
 
     fn put_results(&mut self, r: Results) {
         (self.groups, self.rows, self.matches, self.limit_hit) = (r.groups, r.rows, r.matches, r.limit_hit);
-        (self.title, self.origin) = (r.title, r.origin);
+        (self.title, self.origin, self.cut_short) = (r.title, r.origin, r.cut_short);
         (self.listed, self.selected, self.excluded) = (r.listed, r.selected, r.excluded);
         self.preview = None;
     }
@@ -974,6 +981,7 @@ impl SearchPanel {
         self.rows.clear();
         self.matches = 0;
         self.limit_hit = false;
+        self.cut_short = false;
         self.selected = 0;
         self.title = None;
         self.origin = None;
@@ -1871,9 +1879,11 @@ impl SearchPanel {
     fn usages_header(&mut self, cx: &mut Context<Self>) -> Div {
         let border = cx.theme().border;
         let rerun = self.origin.clone().filter(|_| !self.running).map(|(path, at)| {
-            Button::new("rerun-usages").small().label("Rerun").on_click(cx.listener(move |this, _, _, cx| {
-                this.intel.update(cx, |i, cx| i.rerun_usages(path.clone(), at, cx));
-            }))
+            div().debug_selector(|| "rerun-usages".to_owned()).child(
+                Button::new("rerun-usages").small().label("Rerun").on_click(cx.listener(move |this, _, _, cx| {
+                    this.intel.update(cx, |i, cx| i.rerun_usages(path.clone(), at, cx));
+                })),
+            )
         });
         let cancel = self.running.then(|| {
             div().debug_selector(|| "cancel-usages".to_owned()).child(
@@ -1925,16 +1935,19 @@ impl SearchPanel {
                 .on_click(self.opens_menu(Menu::UsageScope, cx)),
         );
         let options = self.options_button(cx);
-        div()
-            .debug_selector(|| "usages-header".to_owned())
+        let note = self.cut_short.then(|| {
+            div()
+                .debug_selector(|| "usages-incomplete".to_owned())
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(crate::locale::text("The search ended early, so usages may be missing."))
+        });
+        let row = div()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap_1()
-            .p_1()
-            .border_b_1()
-            .border_color(border)
             .child(
                 div()
                     .min_w_0()
@@ -1954,7 +1967,16 @@ impl SearchPanel {
                     .children(rerun)
                     .children(cancel)
                     .child(options),
-            )
+            );
+        div()
+            .debug_selector(|| "usages-header".to_owned())
+            .flex()
+            .flex_col()
+            .p_1()
+            .border_b_1()
+            .border_color(border)
+            .child(row)
+            .children(note)
     }
 
     fn controls(&mut self, cx: &mut Context<Self>) -> Div {

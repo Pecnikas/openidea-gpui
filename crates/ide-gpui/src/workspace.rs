@@ -4830,6 +4830,10 @@ impl Workspace {
                     self.sync_project_plugins(cx);
                     if *trusted {
                         self.agent_panel().update(cx, |a, cx| a.project_trusted(cx));
+                        // Trusted elsewhere, for example with its parent folder in another window: nothing is left to ask.
+                        if let Some(question) = &self.trust_question {
+                            question.update(cx, |_, cx| cx.emit(crate::trust::QuestionEvent::Dismissed));
+                        }
                     }
                     cx.notify();
                 }
@@ -6090,7 +6094,8 @@ impl Workspace {
                 return;
             }
             this.update_in(cx, |this, window, cx| {
-                if this.project.as_ref().is_none_or(|p| p.root != root) {
+                // Trusted while the answer was on its way: nothing is left to ask.
+                if this.project.as_ref().is_none_or(|p| p.root != root || p.trusted) {
                     return;
                 }
                 let question = cx.new(|cx| crate::trust::TrustQuestion::new(root.clone(), window, cx));
@@ -6205,6 +6210,36 @@ impl Workspace {
 
     pub fn trust_dialog(&self) -> Option<&Entity<crate::trust::TrustedLocations>> {
         self.trust_dialog.as_ref()
+    }
+
+    /// What lies over the window and takes its clicks, for the message of a UI test that waits in vain.
+    #[cfg(feature = "test-support")]
+    pub fn covered_by(&self, window: &mut Window, cx: &mut App) -> Vec<&'static str> {
+        [
+            ("loading", self.loading),
+            ("kit dialog", window.has_active_dialog(cx)),
+            ("drag", cx.has_active_drag()),
+            ("prompt", self.overlay.read(cx).is_open()),
+            ("notifications", self.overlay.read(cx).log_open()),
+            ("balloon", !self.overlay.read(cx).balloons().is_empty()),
+            ("quick open", self.quick.read(cx).is_open()),
+            ("search everywhere", self.everywhere.read(cx).is_open()),
+            ("chooser", self.chooser.read(cx).is_open()),
+            ("push or update", self.sync_dialog.read(cx).mode().is_some()),
+            ("conflicts", self.conflicts.read(cx).is_open()),
+            ("stripe menu", self.stripe_menu.is_some()),
+            ("options menu", self.options_menu.is_some()),
+            ("toolbar menu", self.toolbar_menu.is_some()),
+            ("bookmarks", self.bookmarks_popup.is_some()),
+            ("trusted locations", self.trust_dialog.is_some()),
+            ("trust question", self.trust_question.is_some()),
+            ("mcp confirmation", self.mcp_confirm.is_some()),
+            ("dialog", self.deploy_dialog.is_some()),
+            ("askpass", self.askpass.read(cx).current().is_some()),
+        ]
+        .into_iter()
+        .filter_map(|(name, open)| open.then_some(name))
+        .collect()
     }
 
     pub fn trust_question(&self) -> Option<&Entity<crate::trust::TrustQuestion>> {

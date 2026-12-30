@@ -235,15 +235,24 @@ impl AgentPanel {
 
     /// Reads the catalog again (Rescan), for the page and the composer's picker.
     pub fn load_memory_page(&mut self, cx: &mut Context<Self>) {
+        let read = self.reads.next(super::Listed::Memory);
         let call = self.backend.call(cx, |host, w| async move { ops::agent::agent_memory_list(&host, &w).await });
         cx.spawn(async move |this, cx| {
             let result = call.await.map_err(|e| e.message);
-            this.update(cx, |this, cx| this.memory_listed(result, cx)).ok();
+            this.update(cx, |this, cx| this.memory_answered(read, result, cx)).ok();
         })
         .detach();
     }
 
+    /// The answer to read number `read`; one that a later read or a change has overtaken is dropped.
+    pub fn memory_answered(&mut self, read: u64, result: Result<AgentMemoryCatalog, String>, cx: &mut Context<Self>) {
+        if self.reads.is_last(super::Listed::Memory, read) {
+            self.memory_listed(result, cx);
+        }
+    }
+
     fn memory_listed(&mut self, result: Result<AgentMemoryCatalog, String>, cx: &mut Context<Self>) {
+        self.reads.next(super::Listed::Memory);
         if let Ok(catalog) = &result {
             self.memory = Some(catalog.clone());
         }
