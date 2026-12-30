@@ -14,6 +14,7 @@ mod javascript;
 mod php;
 mod php_modern;
 mod php_statements;
+mod regexp;
 mod yaml;
 
 pub(super) use php::has_comment;
@@ -57,6 +58,7 @@ const JAVASCRIPT: &[Rule] = &[
     at_caret("js-operator-assignment", javascript::operator_assignment),
     at_caret("js-arrow-function-braces", javascript::arrow_function_braces),
     at_caret("js-string-concatenation-template", javascript::string_concatenation),
+    rule("regexp-duplicate-alternation-branch", regexp::duplicate_branch),
 ];
 
 const PHP: &[Rule] = &[

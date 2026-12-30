@@ -308,6 +308,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::None),
     ),
     builtin(
+        "builtin:regexp-duplicate-alternation-branch",
+        "regexp-duplicate-alternation-branch",
+        "Duplicate branch in alternation",
+        "RegExp",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:php-unnecessary-stop-statement",
         "php-unnecessary-stop-statement",
         "Unnecessary 'return/continue' statement",
