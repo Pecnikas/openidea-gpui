@@ -124,7 +124,9 @@ pub fn syntax_context(state: &gpui_kit::component::input::EditorState, at: usize
             Some(Code)
         } else if name.contains("comment") {
             Some(Comment)
-        } else if ["string", "heredoc", "char_literal", "character_literal", "text_block"].iter().any(|k| name.contains(k))
+        } else if ["string", "heredoc", "char_literal", "character_literal", "text_block"]
+            .iter()
+            .any(|k| name.contains(k))
         {
             Some(InString)
         } else {

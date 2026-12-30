@@ -6134,9 +6134,8 @@ impl PluginApi {
             Ok(resolved) => resolved,
             Err(outside) => {
                 let library = PathBuf::from(path);
-                let known = semantic_query(&host, cancel, deadline, async {
-                    Ok(is_library_class(&project, &library).await)
-                });
+                let known =
+                    semantic_query(&host, cancel, deadline, async { Ok(is_library_class(&project, &library).await) });
                 if !known? {
                     return Err(HostError::Invalid(outside));
                 }

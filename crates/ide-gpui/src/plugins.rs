@@ -1128,9 +1128,7 @@ impl PluginsPage {
         let button = Button::new(SharedString::from(selector.clone())).debug_selector(move || selector).small();
         let button = button.label(crate::locale::text("Report to Author\u{2026}"));
         Some(button.on_click(
-            cx.listener(move |_, _, _, cx| {
-                cx.emit(PluginsEvent::Report(Box::new(plugin.clone()), target.clone()))
-            }),
+            cx.listener(move |_, _, _, cx| cx.emit(PluginsEvent::Report(Box::new(plugin.clone()), target.clone()))),
         ))
     }
 

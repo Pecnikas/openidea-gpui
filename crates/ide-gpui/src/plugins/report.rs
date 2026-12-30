@@ -119,7 +119,9 @@ fn issue_url(new_issue: &str, title: &str, body: &str) -> String {
     const CUT: &str = "\n```\n\n_(Cut to fit the address; paste the full diagnostics if needed.)_";
     let ends: Vec<usize> = body.char_indices().map(|(i, _)| i).collect();
     let keep = ends.partition_point(|end| fits(&build(&format!("{}{CUT}", &body[..*end]))));
-    keep.checked_sub(1).and_then(|i| build(&format!("{}{CUT}", &body[..ends[i]]))).unwrap_or_else(|| new_issue.to_owned())
+    keep.checked_sub(1)
+        .and_then(|i| build(&format!("{}{CUT}", &body[..ends[i]])))
+        .unwrap_or_else(|| new_issue.to_owned())
 }
 
 impl Workspace {
@@ -136,7 +138,8 @@ impl Workspace {
         let reason = if failure.summary.is_empty() { &failure.detail } else { &failure.summary };
         let (level, notice) = match restored {
             Some(restored) => {
-                let values = [("name", name), ("version", &failure.version), ("reason", reason), ("restored", restored)];
+                let values =
+                    [("name", name), ("version", &failure.version), ("reason", reason), ("restored", restored)];
                 let line = "{name} {version} failed to start ({reason}); version {restored} was restored.";
                 (Level::Warning, messages(line, &values))
             }
@@ -257,6 +260,8 @@ mod tests {
         let url = issue_url("https://github.com/acme/p/issues/new", "t", &long);
         assert!(url.len() <= MAX_URL && url.len() > MAX_URL - 100, "{}", url.len());
         let cut = read(&url);
-        assert!(cut.starts_with("### Environment") && cut.matches("```").count() == 2 && cut.contains("paste the full"));
+        assert!(
+            cut.starts_with("### Environment") && cut.matches("```").count() == 2 && cut.contains("paste the full")
+        );
     }
 }

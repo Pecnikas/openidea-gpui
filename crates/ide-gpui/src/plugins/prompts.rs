@@ -352,7 +352,8 @@ impl Workspace {
         let here = window.window_handle().window_id();
         let me = cx.weak_entity();
         let keys = cx.intercept_keystrokes(move |event, window, cx| {
-            if window.window_handle().window_id() != here || event.keystroke.is_modifier_key() || !reads_key(window, cx) {
+            if window.window_handle().window_id() != here || event.keystroke.is_modifier_key() || !reads_key(window, cx)
+            {
                 return;
             }
             let key = dom_key(&event.keystroke);

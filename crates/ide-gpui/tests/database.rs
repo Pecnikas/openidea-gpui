@@ -840,7 +840,9 @@ fn the_console_expands_a_star_and_names_the_values_of_an_insert(cx: &mut TestApp
 fn a_paste_into_a_string_of_the_console_is_escaped(cx: &mut TestAppContext) {
     let (mut rig, _, console) = prepared(cx, &["select 1"]);
     let select = |rig: &mut common::Rig, range: std::ops::Range<usize>| {
-        rig.cx.update(|_, cx| console.update(cx, |c, cx| c.editor().clone().update(cx, |e, cx| e.set_selected_range(range, cx))));
+        rig.cx.update(|_, cx| {
+            console.update(cx, |c, cx| c.editor().clone().update(cx, |e, cx| e.set_selected_range(range, cx)))
+        });
     };
     rig.cx.update(|window, cx| {
         console.update(cx, |c, cx| {

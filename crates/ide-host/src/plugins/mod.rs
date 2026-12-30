@@ -57,8 +57,8 @@ mod mcp;
 pub mod navigation;
 mod net_requests;
 mod network_inbox;
-mod plugin_apis;
 mod pending_updates;
+mod plugin_apis;
 mod points;
 mod problems_changed;
 mod programs;
@@ -3241,10 +3241,7 @@ impl PluginHost {
                 events: Vec::new(),
                 files_source: None,
             });
-            let modes = wanted
-                .iter()
-                .filter(|e| matches!(e, WorkbenchEvent::InputModeChanged(_)))
-                .count();
+            let modes = wanted.iter().filter(|e| matches!(e, WorkbenchEvent::InputModeChanged(_))).count();
             // One semantic transition wakes only subscribers; coalesce bursts per plugin/window.
             let semantic = wanted.iter().any(|e| matches!(e, WorkbenchEvent::EditorContextChanged(_)));
             if semantic {
@@ -3258,12 +3255,7 @@ impl PluginHost {
             }
             wake |= modes > 0 || semantic;
             if wanted.iter().any(|event| {
-                !matches!(
-                    event,
-                    WorkbenchEvent::InputModeChanged(_)
-                       
-                        | WorkbenchEvent::EditorContextChanged(_)
-                )
+                !matches!(event, WorkbenchEvent::InputModeChanged(_) | WorkbenchEvent::EditorContextChanged(_))
             }) {
                 queue.last_event = now;
             }
@@ -3368,10 +3360,7 @@ impl PluginHost {
                         now.saturating_duration_since(q.last_event) >= *debounce
                             || now.saturating_duration_since(q.since) >= MAX_DEBOUNCE_WAIT
                     });
-                let has_mode = q
-                    .events
-                    .iter()
-                    .any(|e| matches!(e, WorkbenchEvent::InputModeChanged(_)));
+                let has_mode = q.events.iter().any(|e| matches!(e, WorkbenchEvent::InputModeChanged(_)));
                 let prompt = has_mode || q.events.iter().any(|e| matches!(e, WorkbenchEvent::EditorContextChanged(_)));
                 let mode = if prompt { self.start_mode_delivery(key) } else { None };
                 // Keep subsequent transitions ordered in the capped host queue, not in the

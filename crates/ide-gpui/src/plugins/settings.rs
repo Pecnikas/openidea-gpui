@@ -1534,7 +1534,8 @@ impl Render for PluginSettings {
                 }
             }
         }
-        let beside = |a: &Action| content.properties.iter().zip(&visible).any(|(s, on)| *on && a.key.as_ref() == Some(&s.key));
+        let beside =
+            |a: &Action| content.properties.iter().zip(&visible).any(|(s, on)| *on && a.key.as_ref() == Some(&s.key));
         if content.actions.iter().any(|a| a.key.is_none() || beside(a)) {
             body = body.child(small(tr("Running an action applies pending settings first."), cx));
         }
