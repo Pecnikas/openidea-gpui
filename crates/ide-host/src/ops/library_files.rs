@@ -252,7 +252,15 @@ mod tests {
         std::fs::create_dir(site.join("redis")).unwrap();
         std::fs::write(site.join("redis").join("client.py"), "").unwrap();
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(60);
-        std::fs::File::open(&site).unwrap().set_modified(later).ok();
+        #[cfg(not(windows))]
+        let folder = std::fs::File::open(&site).unwrap();
+        #[cfg(windows)]
+        let folder = {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            std::fs::OpenOptions::new().write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&site).unwrap()
+        };
+        folder.set_modified(later).unwrap();
         assert_eq!(find(&cache, &roots, "redis/client", 10).len(), 1);
     }
 
