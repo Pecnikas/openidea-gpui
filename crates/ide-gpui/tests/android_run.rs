@@ -50,19 +50,29 @@ echo apk > app/build/outputs/apk/debug/app-debug.apk
 echo 'BUILD SUCCESSFUL in 1s'
 ";
 
+/// The same for Windows, where the build looks for `gradlew.bat`.
+const GRADLEW_BAT: &[u8] = b"@echo off\r
+echo %*>>gradle-calls\r
+mkdir app\\build\\outputs\\apk\\debug\r
+echo apk>app\\build\\outputs\\apk\\debug\\app-debug.apk\r
+echo BUILD SUCCESSFUL in 1s\r
+";
+
 fn project(cx: &mut TestAppContext) -> Rig {
-    let mut rig = rig_with(
-        cx,
-        &[
-            ("settings.gradle.kts", b"include(\":app\", \":lib\")\n"),
-            ("gradlew", GRADLEW),
-            (
-                "app/build.gradle.kts",
-                b"plugins { id(\"com.android.application\") }\nandroid {\n    namespace = \"com.example.app\"\n    defaultConfig { applicationId = \"com.example.app\" }\n}\n",
-            ),
-            ("lib/build.gradle.kts", b"plugins { id(\"com.android.library\") }\n"),
-        ],
-    );
+    project_with(cx, &[])
+}
+
+fn project_with(cx: &mut TestAppContext, more: &[(&str, &[u8])]) -> Rig {
+    let files: &[(&str, &[u8])] = &[
+        ("settings.gradle.kts", b"include(\":app\", \":lib\")\n"),
+        ("gradlew", GRADLEW),
+        (
+            "app/build.gradle.kts",
+            b"plugins { id(\"com.android.application\") }\nandroid {\n    namespace = \"com.example.app\"\n    defaultConfig { applicationId = \"com.example.app\" }\n}\n",
+        ),
+        ("lib/build.gradle.kts", b"plugins { id(\"com.android.library\") }\n"),
+    ];
+    let mut rig = rig_with(cx, &[files, more].concat());
     rig.trust();
     rig
 }
@@ -590,7 +600,7 @@ fn a_wrong_pairing_code_keeps_the_dialog_open_and_the_right_one_closes_it(cx: &m
 #[gpui_kit::test]
 fn build_apk_runs_the_wrapper_and_names_the_file(cx: &mut TestAppContext) {
     let _guard = lock();
-    let mut rig = project(cx);
+    let mut rig = project_with(cx, &[("gradlew.bat", GRADLEW_BAT)]);
     ide_core::script::make_executable(&rig.project().join("gradlew"));
     detected(&mut rig);
     let gradle = rig.ws.read_with(&rig.cx, |w, _| w.gradle().clone());
