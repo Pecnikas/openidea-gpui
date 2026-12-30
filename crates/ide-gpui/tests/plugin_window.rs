@@ -435,6 +435,7 @@ fn ask(rig: &Rig, plugin: &'static str, command: &'static str) -> std::thread::J
 }
 
 fn open_in_editor(rig: &mut Rig, name: &str) -> gpui_kit::Entity<gpui_kit::component::input::EditorState> {
+    rig.cx.update(|window, _| window.activate_window());
     let (ws, path) = (rig.ws.clone(), rig.project().join(name));
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
     let w = ws.clone();
@@ -456,8 +457,10 @@ fn a_plugin_reads_the_next_key_of_the_editor(cx: &mut TestAppContext) {
     for (keys, answer) in [("escape", "Escape"), ("x", "x"), ("up", "ArrowUp"), ("ctrl-s", "s")] {
         let key = ask(&rig, "test.pick-at", "read-key");
         let b = bar.clone();
-        rig.until("the wait", |cx| b.read_with(cx, |b, _| b.hint().is_some()));
-        assert!(!key.is_finished());
+        rig.until("the wait", |cx| key.is_finished() || b.read_with(cx, |b, _| b.hint().is_some()));
+        if key.is_finished() {
+            panic!("nothing was waited for: {:?}", key.join());
+        }
         rig.cx.simulate_keystrokes(keys);
         assert_eq!(key.join().unwrap().as_deref(), Some(answer));
         assert!(bar.read_with(&rig.cx, |b, _| b.hint().is_none()));
