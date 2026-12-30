@@ -6,8 +6,8 @@ use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::plugins::EventKind;
 use ide_plugin::{
-    ActionPerformed, ActionSource, CaretMoved, DocumentChanged, DocumentTextChange, InputMode,
-    ProblemsChangedPathsEvent, WorkbenchEvent,
+    ActionPerformed, ActionSource, CaretMoved, DocumentChanged, DocumentTextChange, EditorSyntaxContext,
+    EditorSyntaxSnapshot, InputMode, ProblemsChangedPathsEvent, WorkbenchEvent,
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -34,6 +34,8 @@ pub struct Events {
     active: Option<PathBuf>,
     caret: Option<(PathBuf, Pos)>,
     mode: Option<(PathBuf, String)>,
+    /// What the caret is in, as last told: the editor, its language and the kind of text.
+    syntax: Option<(EntityId, String, EditorSyntaxContext)>,
     watch: Option<(EntityId, Subscription)>,
     expanded: BTreeSet<PathBuf>,
     /// The window has the focus.
@@ -100,6 +102,64 @@ pub(crate) fn classes_redefined(
     workspace.update(cx, post).ok();
 }
 
+/// What text typed at `at` becomes part of, by the syntax tree the editor has. A line comment still owns the end of its
+/// line; a closed string or block comment does not own what follows it.
+pub fn syntax_context(state: &gpui_kit::component::input::EditorState, at: usize) -> EditorSyntaxContext {
+    use EditorSyntaxContext::{Code, Comment, String as InString, Unknown};
+    let text = state.text();
+    if at > text.len() {
+        return Unknown;
+    }
+    let Some(prev) = text.chars_at(at).reversed().next() else {
+        return if text.len() == 0 { Unknown } else { Code };
+    };
+    // The nodes over the character before the caret, from the root to the innermost.
+    let before = at - prev.len_utf8()..at;
+    let nodes = match state.syntax_nodes(std::slice::from_ref(&before), 256) {
+        Some(nodes) if !nodes.is_empty() => nodes,
+        _ => return Unknown,
+    };
+    let kind = |name: &str| {
+        if ["interpolat", "substitution", "expansion"].iter().any(|k| name.contains(k)) {
+            Some(Code)
+        } else if name.contains("comment") {
+            Some(Comment)
+        } else if ["string", "heredoc", "char_literal", "character_literal", "text_block"].iter().any(|k| name.contains(k))
+        {
+            Some(InString)
+        } else {
+            None
+        }
+    };
+    let Some((i, found)) = nodes.iter().enumerate().rev().find_map(|(i, n)| Some((i, kind(n.name)?))) else {
+        return if nodes.iter().any(|n| n.name == "ERROR") { Unknown } else { Code };
+    };
+    if found == Code {
+        return Code;
+    }
+    // The whole literal: its content is a node inside it.
+    let whole = nodes[..i].iter().rev().take_while(|n| kind(n.name) == Some(found)).last().unwrap_or(&nodes[i]);
+    if at < whole.range.end {
+        return found;
+    }
+    let start = text.slice(whole.range.start..at).chars().take(4).collect::<String>();
+    let tail = |close: &str| {
+        let from = at.saturating_sub(close.len()).max(whole.range.start);
+        text.is_char_boundary(from) && text.slice(from..at) == close
+    };
+    if found == Comment {
+        const BLOCKS: [(&str, &str); 6] =
+            [("/*", "*/"), ("<!--", "-->"), ("{-", "-}"), ("(*", "*)"), ("--[[", "]]"), ("#=", "=#")];
+        let ended = match BLOCKS.iter().find(|(open, _)| start.starts_with(open)) {
+            Some((open, close)) => at - whole.range.start >= open.len() + close.len() && tail(close),
+            None => prev == '\n',
+        };
+        return if ended { Code } else { Comment };
+    }
+    let closed = at - whole.range.start > 1 && matches!(prev, '"' | '\'' | '`' | '#' | '\n' | ']');
+    if closed { Code } else { InString }
+}
+
 fn text(path: &Path) -> String {
     path.to_string_lossy().into_owned()
 }
@@ -128,8 +188,10 @@ impl Workspace {
     /// The window took or lost the focus. The host drops repeats, which only it can tell across windows.
     pub(crate) fn plugin_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
         self.plugin_events.focused = active;
+        self.forget_syntax_context(cx);
         if active {
             self.post_plugin_event(WorkbenchEvent::WindowFocused, cx);
+            self.track_syntax_context(cx);
         }
     }
 
@@ -148,6 +210,7 @@ impl Workspace {
             event,
             WorkbenchEvent::ProjectTreeExpanded(_)
                 | WorkbenchEvent::InputModeChanged(_)
+                | WorkbenchEvent::EditorContextChanged(_)
                 | WorkbenchEvent::WindowFocused
         );
         self.plugin_events.push(event);
@@ -213,11 +276,49 @@ impl Workspace {
                 }
                 self.track_plugin_caret(cx);
             }
-            None => self.plugin_events.watch = None,
+            None => {
+                self.plugin_events.watch = None;
+                self.forget_syntax_context(cx);
+            }
         }
     }
 
+    /// The caret left the editor it was in: what plugins were told of it no longer holds.
+    fn forget_syntax_context(&mut self, cx: &mut Context<Self>) {
+        if self.plugin_events.syntax.take().is_some() {
+            self.post_plugin_event(WorkbenchEvent::EditorContextChanged(None), cx);
+        }
+    }
+
+    /// Tells plugins that the caret entered code, a comment or a string.
+    fn track_syntax_context(&mut self, cx: &mut Context<Self>) {
+        if !self.plugin_events.focused || !self.plugin_events.wants(EventKind::EditorContextChanged) {
+            return;
+        }
+        let Some(view) = self.editors.read(cx).active() else { return };
+        let (state, view) = (view.read(cx).state.clone(), view.read(cx));
+        let editor = state.read(cx);
+        let context = syntax_context(editor, editor.cursor());
+        let now = (state.entity_id(), view.language.clone(), context);
+        if self.plugin_events.syntax.as_ref() == Some(&now) {
+            return;
+        }
+        let snapshot = EditorSyntaxSnapshot {
+            path: text(&view.path),
+            context,
+            language: now.1.clone(),
+            document_version: view.sync_version().into(),
+            admission: 0,
+        };
+        if self.plugin_events.syntax.as_ref().is_some_and(|(id, ..)| *id != now.0) {
+            self.forget_syntax_context(cx);
+        }
+        self.plugin_events.syntax = Some(now);
+        self.post_plugin_event(WorkbenchEvent::EditorContextChanged(Some(snapshot)), cx);
+    }
+
     fn track_plugin_caret(&mut self, cx: &mut Context<Self>) {
+        self.track_syntax_context(cx);
         let (caret, modes) =
             (self.plugin_events.wants(EventKind::CaretMoved), self.plugin_events.wants(EventKind::InputModeChanged));
         if !caret && !modes {

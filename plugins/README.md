@@ -590,6 +590,10 @@ A plugin answers calls from others with `ApiProvider` and calls theirs with
 `fs.read:setting:<key>` grants reads under the folder the user picked in a setting.
 `host::set_editor_notice` puts a notice with up to three actions above the editors of a file.
 
+**Editor syntax context (API 1.27, `events`).** Subscribe to `editor-context-changed` to observe the focused file's primary insertion point entering code, a comment, a string, an unknown/unparsed region, or a different document language. The SDK delivers `Event::Other { kind, data }`; JSON example: `{"path":"src/main.rs","context":"comment","language":"rust","documentVersion":4}`. The path is relative to the invoking project, and the revision is the visible editor model's change counter, not a saved-file or server version. Do not compare revisions across document opens. A Markdown fence or other embedded language does not change the document language. No text, key, caret position or selection is included. No permissions for executing programs, changing input sources or observing keyboard input are required.
+
+The first editor observer and each new focus lifetime receive an initial snapshot. A subscriber joining an already observed editor receives future transitions; subscribing is not a state query. Same-context movements/edits are silent. Delivery is asynchronous and best-effort: a busy plugin receives the latest pending state, and leaving the editor drops obsolete pending snapshots. This is not a before-input hook and does not block or guarantee delivery before the next keystroke.
+
 ### API 1.26
 
 Use `engines.openidea = "^1.26"` and the matching SDK. Plugins for 1.25 and earlier keep
@@ -2053,6 +2057,7 @@ log/blame return empty lists and diff returns `None`.
 | `input-mode-changed`    | `events.input` | API 1.4, `Event::Other`: JSON `{path, mode, sub}` on focused Vim mode changes; `ctx.editor()` includes the document and current selections |
 | `problems-changed-paths` | `events` | API 1.26, `Event::ProblemsChangedPaths`: JSON `{paths, full}`; up to 256 deduplicated in-project paths, or `full: true` to re-read all problems |
 | `window-focused` | `events` | API 1.26, `Event::Other`: this window took the focus, opened or shows another project; once when subscribing. Sent once while the same window keeps it |
+| `editor-context-changed` | `events`      | API 1.27, `Event::Other`: JSON `{path, context, language, documentVersion}` when the caret enters code, a comment or a string; see [API 1.27](#api-127) |
 | `files-changed`         | `events`       | debounced created, modified and removed paths in open projects (API 1.3)                                                                   |
 | `file-saved`            | `events`       | after the file is written                                                                                                                  |
 | `editor-focused`        | `events`       | the focused editor changes (path, or none)                                                                                                 |
