@@ -1346,6 +1346,30 @@ fn fs_write_session_gives_way_to_a_save_in_the_editor() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
 }
 
+/// The grant is for the path as it was: a link put in the target's place before the commit leads nowhere.
+#[cfg(unix)]
+#[test]
+fn fs_write_session_refuses_a_link_put_in_place_of_the_target() {
+    let (f, dir) = write_session_fixture();
+    let outside = f._tmp.path().join("secret.txt");
+    for link_parent in [false, true] {
+        let folder = dir.join(format!("folder-{link_parent}"));
+        std::fs::create_dir(&folder).unwrap();
+        let target = folder.join("secret.txt");
+        std::fs::write(&target, "original").unwrap();
+        f.run("test.private-dir", "hold-write", target.to_str()).unwrap();
+        if link_parent {
+            std::fs::rename(&folder, dir.join("moved")).unwrap();
+            std::os::unix::fs::symlink(outside.parent().unwrap(), &folder).unwrap();
+        } else {
+            std::fs::remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+        }
+        assert!(f.run("test.private-dir", "commit-held", None).is_err(), "link_parent: {link_parent}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"top secret", "link_parent: {link_parent}");
+    }
+}
+
 #[test]
 fn fs_write_session_shutdown_during_commit_prevents_publish() {
     let (f, dir) = write_session_fixture();
