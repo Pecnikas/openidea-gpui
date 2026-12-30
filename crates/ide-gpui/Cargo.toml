@@ -91,6 +91,8 @@ tree-sitter.workspace = true
 url = "2"
 unicode-segmentation.workspace = true
 unicode-width = "0.2"
+# The Excel export of a query result.
+zip.workspace = true
 
 [features]
 test-support = []
@@ -103,7 +105,6 @@ ide-scaffold.workspace = true
 ide-gitlab = { workspace = true, features = ["mock"] }
 ide-ssh = { workspace = true, features = ["testing"] }
 syn.workspace = true
-zip.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

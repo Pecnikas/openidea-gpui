@@ -93,6 +93,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
     // Export writes the result as CSV.
     run(&mut rig, &console, "select id, name from people order by id");
     click(&mut rig, "db-console-export", 1);
+    click(&mut rig, "db-export-0", 1);
     let csv = rig.dir.path().join("people.csv");
     let target = csv.clone();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
@@ -977,6 +978,25 @@ fn go_to_ddl_shows_what_creates_a_table(cx: &mut TestAppContext) {
     shown(&mut rig, "late text");
 }
 
+#[gpui_kit::test]
+fn a_table_is_exported_as_an_excel_workbook(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) =
+        prepared(cx, &["create table n(id integer primary key, v text)", "insert into n values (7, '=1+1')"]);
+    let id = source_id(&rig, &panel);
+    open_table(&mut rig, &panel, &id, "n");
+    click(&mut rig, "db-table-export", 1);
+    click(&mut rig, "db-export-1", 1);
+    let file = rig.dir.path().join("n.xlsx");
+    let target = file.clone();
+    rig.cx.simulate_new_path_selection(move |_| Some(target));
+    rig.until("the export", |_| file.exists());
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+    let sheet = std::io::read_to_string(zip.by_name("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(sheet.contains("<c r=\"A2\"><v>7</v></c>") && sheet.contains(">=1+1</t>"), "{sheet}");
+    let book = std::io::read_to_string(zip.by_name("xl/workbook.xml").unwrap()).unwrap();
+    assert!(book.contains("<sheet name=\"n\""), "{book}");
+}
+
 /// A key declared in the data source file is followed like one of the database; one that names a missing column is not.
 #[gpui_kit::test]
 fn virtual_foreign_keys_lead_to_related_rows(cx: &mut TestAppContext) {
@@ -1018,12 +1038,12 @@ fn export_starts_in_the_folder_of_the_last_export(cx: &mut TestAppContext) {
     std::fs::create_dir(&folder).unwrap();
     let file = folder.join("one.csv");
     let target = file.clone();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export_csv(window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
     rig.until("the export", |_| file.exists());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export_csv(window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     let asked = std::rc::Rc::new(std::cell::RefCell::new(None));
     let seen = asked.clone();

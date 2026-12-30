@@ -27,6 +27,7 @@ mod autorefresh;
 mod booleans;
 mod ddl;
 mod details;
+mod export;
 mod filter;
 mod grid;
 mod heatmap;
@@ -39,8 +40,10 @@ mod relations;
 mod rows;
 mod script;
 mod tree;
+mod xlsx;
 
 pub use ddl::{DdlView, ddl_key};
+pub use export::Format;
 pub use filter::Field;
 pub use grid::{Grid, GridEvent};
 pub use heatmap::Heat;
@@ -156,29 +159,6 @@ fn utf16(text: &str, byte: usize) -> u32 {
     text[..b].encode_utf16().count() as u32
 }
 
-const EXPORT_KEY: &str = "db-export-folder";
-
-/// The save dialog of Export to CSV, then the file write. The dialog starts in the folder of the last export.
-fn export(csv: String, name: String, backend: &Backend, window: &mut Window, cx: &mut App) {
-    let data = backend.dirs.data.clone();
-    let last = crate::session::ui_load::<PathBuf>(&data, EXPORT_KEY).filter(|d| d.is_dir());
-    let asked = cx.prompt_for_new_path(&last.unwrap_or_else(dirs_home), Some(&name));
-    window
-        .spawn(cx, async move |_| {
-            if let Ok(Ok(Some(path))) = asked.await {
-                match ide_vfs::replace_file_bytes(&path, csv.as_bytes()) {
-                    Ok(()) => crate::session::ui_store(&data, EXPORT_KEY, &path.parent()),
-                    Err(e) => tracing::warn!("export to {}: {}", path.display(), e.message),
-                }
-            }
-        })
-        .detach();
-}
-
-fn dirs_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // The query console
 
@@ -208,6 +188,8 @@ pub struct Console {
     param_values: HashMap<String, String>,
     /// The tables and columns of the source, once read.
     model: Option<ide_db::CompletionModel>,
+    /// The menu with the formats of Export, where it opened.
+    export_menu: Option<Point<Pixels>>,
 }
 
 impl Console {
@@ -261,6 +243,7 @@ impl Console {
             pending: None,
             param_values: HashMap::new(),
             model: None,
+            export_menu: None,
         };
         this.load_model(cx);
         this
@@ -416,22 +399,18 @@ impl Console {
         }
     }
 
-    /// Export to CSV: the rows shown, with every cell whole (cells shown cut short are read again first). When the
+    /// Export: the rows shown, with every cell whole (cells shown cut short are read again first). When the
     /// result has more rows than were fetched, the suggested file name says which rows the file holds.
-    pub fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(result), Some(statement)) = (self.result.clone(), self.result_statement.clone()) else { return };
-        let name = if result.has_more {
-            format!("result (rows 1-{}).csv", result.rows.len())
-        } else {
-            "result.csv".to_owned()
-        };
+        let name = if result.has_more { format!("result (rows 1-{})", result.rows.len()) } else { "result".to_owned() };
         let task = self.complete_rows(result, statement, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(r) => {
-                    let csv = result_csv(this.source.driver, &r);
-                    export(csv, name, &this.backend, window, cx)
+                    let task = export::save(format, this.source.driver, r, name, &this.backend, window, cx);
+                    this.report_export(task, cx)
                 }
                 Err(e) => {
                     this.error = Some(format!("Export failed: {}", e.message));
@@ -560,9 +539,12 @@ impl Render for Console {
                     .debug_selector(|| "db-console-export".into())
                     .small()
                     .ghost()
-                    .label("Export to CSV\u{2026}")
+                    .label(locale::text("Export\u{2026}"))
                     .disabled(self.result.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
+                    .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                        this.export_menu = Some(e.position());
+                        cx.notify();
+                    })),
             );
         let messages = div()
             .debug_selector(|| "db-console-output".into())
@@ -633,6 +615,7 @@ impl Render for Console {
             )
             .child(div().border_t_1().border_color(p.border).child(messages))
             .child(div().flex_1().min_h_0().border_t_1().border_color(p.border).child(self.grid.clone()))
+            .children(self.export_menu(cx))
     }
 }
 
@@ -672,6 +655,8 @@ pub struct TableView {
     column: Option<String>,
     /// The added rows, while the grid shows related rows of another table.
     parked: Vec<Vec<rows::NewCell>>,
+    /// The menu with the formats of Export, where it opened.
+    export_menu: Option<Point<Pixels>>,
 }
 
 impl TableView {
@@ -707,6 +692,7 @@ impl TableView {
             filter,
             column: None,
             parked: Vec::new(),
+            export_menu: None,
             nav: Default::default(),
             refresh: 0,
             request: None,
@@ -961,12 +947,11 @@ impl Render for TableView {
                     .debug_selector(|| "db-table-export".into())
                     .small()
                     .ghost()
-                    .label("Export to CSV\u{2026}")
+                    .label(locale::text("Export\u{2026}"))
                     .disabled(self.page.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(csv) = this.csv() {
-                            export(csv, format!("{}.csv", this.table), &this.backend, window, cx);
-                        }
+                    .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                        this.export_menu = Some(e.position());
+                        cx.notify();
                     })),
             );
         let own = self.nav.current.is_none() && !self.nav.diagram;
@@ -1018,6 +1003,7 @@ impl Render for TableView {
             .children(self.auto_refresh_menu(cx))
             .children(self.history_menu(cx))
             .children(self.related_menu(cx))
+            .children(self.export_menu(cx))
     }
 }
 
