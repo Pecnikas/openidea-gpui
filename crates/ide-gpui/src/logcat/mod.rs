@@ -759,7 +759,7 @@ impl LogcatPanel {
         let keep = self.serial.clone().filter(|s| usable.contains(s));
         if keep.is_some() {
             self.missed_polls = 0;
-        } else if self.serial.is_some() && matches!(self.status, Status::Stopped(_)) {
+        } else if self.android_serial().is_some() && matches!(self.status, Status::Stopped(_)) {
             // The device was unplugged: its log goes on once it is back. Another one is the user's to pick.
             cx.notify();
             return;
@@ -950,7 +950,9 @@ impl LogcatPanel {
                             this.status = match result {
                                 Ok(()) => Status::Idle,
                                 Err(message) => {
-                                    this.await_return(cx);
+                                    if this.android_serial().is_some() {
+                                        this.await_return(cx);
+                                    }
                                     Status::Stopped(message)
                                 }
                             };

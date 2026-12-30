@@ -289,6 +289,8 @@ fn the_log_goes_on_once_an_unplugged_device_is_back(cx: &mut TestAppContext) {
         rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Ok(phone.clone()), Vec::new(), cx)));
     }
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.serial().map(str::to_owned)).as_deref(), Some("emulator-5554"));
+    // The process that failed left its pid.
+    std::fs::remove_file(fake().join("logcat-emulator-5554.pid")).unwrap();
     std::fs::remove_file(&exit).unwrap();
     let p = panel.clone();
     rig.until_clocked("the log again", move |cx| p.read_with(cx, |p, _| p.status() == &Status::Running));
