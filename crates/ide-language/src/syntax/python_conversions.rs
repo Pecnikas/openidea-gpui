@@ -5,11 +5,12 @@
 use super::intentions::{Ask, Intention};
 use super::python_annotations::type_comment;
 use super::python_intentions::{PythonIntention, documents, each, indent_at, line_end, line_start, slice};
-use super::python_rewrites::{comparison_at, has_comment, is_keyword, operand_text, starts_its_line};
+use super::python_rewrites::{comparison_at, has_comment, is_keyword};
 use super::rewrites::{
     all_children, ancestors, child_of_kind, children, ends_in_word, is_blank, is_word, operands, rewrite, sides,
     starts_with_word,
 };
+use super::{python_comprehensions, python_docstring_types, python_formats, python_if_expression, python_raw_strings};
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -34,13 +35,18 @@ pub(super) fn find(ask: &Ask, out: &mut Vec<Intention>) {
     let found = [
         negate_comparison(&sides, text, at),
         yield_from(tree, &sides, text, at),
-        comprehension_to_loop(&sides, text, at, &ask.style.unit),
+        python_comprehensions::to_loop(&sides, text, at, &ask.style.unit),
+        python_comprehensions::from_loop(&sides, text, at),
+        python_if_expression::to_expression(&sides, text),
+        python_docstring_types::from_docstring(tree, text, at),
         single_quoted(&sides, text, at),
+        python_raw_strings::convert(&sides, text, at),
         type_comment(ask, tree, at),
         import_style(&sides, text, at, file),
         template_string(&sides, text, at, file),
     ];
     out.extend(found.into_iter().flatten().map(Into::into));
+    out.extend(python_formats::conversions(&sides, text, at).into_iter().map(Into::into));
     if let Some(copied) = sides.iter().find_map(|side| copied_string(*side, text, at)) {
         out.push(Intention {
             title: "Copy string literal content to clipboard".into(),
@@ -151,96 +157,19 @@ fn yielded_source(node: Node, text: &str) -> Option<String> {
     simple.then(|| if right.kind() == "expression_list" { format!("({source})") } else { source.to_owned() })
 }
 
-// Convert list comprehension to for loop.
-
-fn comprehension_to_loop(sides: &[Node], text: &str, at: usize, unit: &str) -> Option<PythonIntention> {
-    let is_list = |n: &Node| n.kind() == "list_comprehension" && n.start_byte() <= at && at <= n.end_byte();
-    let list = sides
-        .iter()
-        .filter_map(|side| ancestors(*side).filter(is_list).last())
-        .min_by_key(|n| (n.start_byte(), std::cmp::Reverse(n.end_byte())))?;
-    let statement = list.parent().filter(|p| p.kind() == "assignment")?;
-    let target = statement.child_by_field_name("left")?;
-    if statement.child_by_field_name("right")? != list
-        || statement.child_by_field_name("type").is_some()
-        || statement.parent().is_none_or(|p| p.kind() != "expression_statement")
-        || !matches!(target.kind(), "identifier" | "attribute" | "subscript")
-        || statement.has_error()
-        || has_comment(statement, statement.byte_range())
-        // `items = [x for x in items]` reads the old list, which `items = []` would drop first.
-        || reads(list, target, text)
-        || !starts_its_line(text, statement)
-    {
-        return None;
-    }
-    let end = line_end(text, statement.end_byte());
-    let trailing = text[statement.end_byte()..end].trim();
-    if !trailing.is_empty() && !trailing.starts_with('#') {
-        return None;
-    }
-    let operand = |from: Node, to: Node| operand_text(text, list, from.start_byte()..to.end_byte());
-    let target = slice(text, target);
-    let mut level = indent_at(text, statement.start_byte()).to_owned();
-    let mut lines = vec![format!("{target} = []{}{trailing}", if trailing.is_empty() { "" } else { "  " })];
-    let parts = operands(list);
-    let (element, clauses) = parts.split_first()?;
-    if element.kind() == "list_splat" {
-        return None;
-    }
-    for clause in clauses {
-        let header = match clause.kind() {
-            "for_in_clause" if child_of_kind(*clause, "async").is_none() => {
-                let sources: Vec<Node> = {
-                    let mut cursor = clause.walk();
-                    clause.children_by_field_name("right", &mut cursor).collect()
-                };
-                let left = clause.child_by_field_name("left")?;
-                format!("for {} in {}:", operand(left, left), operand(*sources.first()?, *sources.last()?))
-            }
-            "if_clause" => {
-                let condition = *operands(*clause).first()?;
-                format!("if {}:", operand(condition, condition))
-            }
-            _ => return None,
-        };
-        lines.push(format!("{level}{header}"));
-        level.push_str(unit);
-    }
-    lines.push(format!("{level}{target}.append({})", operand(*element, *element)));
-    let start = statement.start_byte();
-    let mut done = rewrite("Convert list comprehension to for loop", vec![(start..end, lines.join("\n"))], start);
-    done.select = start..start;
-    Some(done)
-}
-
-/// Whether the code in `node` reads `target`; the name of an attribute or argument is something else.
-fn reads(node: Node, target: Node, text: &str) -> bool {
-    let own = slice(text, target);
-    let mut found = false;
-    each(node, &mut |n| {
-        let field = |name: &str| n.parent().and_then(|p| p.child_by_field_name(name)) == Some(n);
-        let parent = n.parent().map(|p| p.kind());
-        let named = (parent == Some("attribute") && field("attribute"))
-            || (parent == Some("keyword_argument") && field("name"));
-        found |= n.kind() == target.kind() && slice(text, n) == own && !named;
-        !found
-    });
-    found
-}
-
 // Strings.
 
 /// The prefix, quotes and content of a complete string literal.
-struct Literal<'t> {
-    node: Node<'t>,
-    prefix: Range<usize>,
+pub(super) struct Literal<'t> {
+    pub node: Node<'t>,
+    pub prefix: Range<usize>,
     /// One or three of the same quote.
-    quotes: Range<usize>,
-    content: Range<usize>,
+    pub quotes: Range<usize>,
+    pub content: Range<usize>,
 }
 
 impl<'t> Literal<'t> {
-    fn read(node: Node<'t>, text: &str) -> Option<Self> {
+    pub fn read(node: Node<'t>, text: &str) -> Option<Self> {
         let parts = all_children(node);
         let (open, close) = (parts.first()?, parts.last()?);
         if node.kind() != "string"
@@ -261,20 +190,20 @@ impl<'t> Literal<'t> {
         })
     }
 
-    fn has(&self, text: &str, letter: char) -> bool {
+    pub fn has(&self, text: &str, letter: char) -> bool {
         text[self.prefix.clone()].chars().any(|c| c.eq_ignore_ascii_case(&letter))
     }
 
-    fn quote(&self, text: &str) -> char {
+    pub fn quote(&self, text: &str) -> char {
         if text[self.quotes.clone()].starts_with('"') { '"' } else { '\'' }
     }
 
-    fn fields(&self) -> Vec<Node<'t>> {
+    pub fn fields(&self) -> Vec<Node<'t>> {
         all_children(self.node).into_iter().filter(|n| n.kind() == "interpolation").collect()
     }
 
     /// The content between the replacement fields.
-    fn literals(&self) -> Vec<Range<usize>> {
+    pub fn literals(&self) -> Vec<Range<usize>> {
         let mut out = Vec::new();
         let mut from = self.content.start;
         for field in self.fields() {

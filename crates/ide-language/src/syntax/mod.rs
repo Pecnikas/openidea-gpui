@@ -44,20 +44,25 @@ mod php_rewrites_tests;
 mod property_keys;
 mod python_add_import;
 mod python_annotations;
+mod python_comprehensions;
 mod python_conversions;
 #[cfg(test)]
 mod python_conversions_tests;
 mod python_docs;
 mod python_docstring;
 mod python_docstring_tags;
+mod python_docstring_types;
 mod python_exports;
 mod python_facts;
 mod python_fixtures;
+mod python_formats;
+mod python_if_expression;
 mod python_imports;
 mod python_inspections;
 mod python_intentions;
 mod python_models;
 mod python_property;
+mod python_raw_strings;
 mod python_rewrites;
 #[cfg(test)]
 mod python_rewrites_tests;
