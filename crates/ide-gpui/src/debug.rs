@@ -351,6 +351,8 @@ struct Session {
     /// The run configuration this session was started from, as it was when it started: Rerun starts that again.
     config: Option<ide_run::RunConfig>,
     stop_run: Option<crate::run::StopAndroidRun>,
+    /// The Maven or Gradle run whose JVM this session debugs: Stop ends it too, the end of one JVM does not.
+    launch: Option<crate::run::Launch>,
     /// Stop ends the test run too; a test host that is done leaves it running, to write its results.
     stop_tests: Option<dotnettests::StopTests>,
     /// The folder a Rust Single File session compiled into: removed with the session.
@@ -392,6 +394,7 @@ impl Session {
             exit: None,
             config: None,
             stop_run: None,
+            launch: None,
             stop_tests: None,
             rundir: None,
             flutter_ready: false,
@@ -442,12 +445,22 @@ impl Session {
     }
 }
 
+/// The test JVMs of one Maven debug launch, which all listen on the same port one after another.
+#[derive(Default)]
+struct Forks {
+    /// The wait for the next one to listen.
+    waiting: std::cell::Cell<Option<ide_core::RequestId>>,
+    attached: std::cell::Cell<bool>,
+}
+
 /// What is left of a session that ended: its console and how it exited.
 pub struct Finished {
     pub name: String,
     pub(crate) config: Option<ide_run::RunConfig>,
     pub code: Option<i32>,
     pub console: Vec<Line>,
+    /// Its run while that is still shutting down after a Stop, and what redraws the window when it ends.
+    process: Option<(crate::run::Launch, Option<Subscription>)>,
 }
 
 /// A debugger the host cannot find, and what can be done about it.
@@ -807,7 +820,13 @@ impl Debugger {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn end_session_for_test(&mut self, name: &str, config: ide_run::RunConfig, cx: &mut Context<Self>) {
-        self.finished = Some(Finished { name: name.into(), config: Some(config), code: Some(0), console: Vec::new() });
+        self.finished = Some(Finished {
+            name: name.into(),
+            config: Some(config),
+            code: Some(0),
+            console: Vec::new(),
+            process: None,
+        });
         cx.notify();
     }
 
@@ -1112,7 +1131,11 @@ impl Debugger {
             stop(cx);
         }
         self.forget(id);
-        self.finished = Some(Finished { name: s.name, config: s.config, code: s.exit, console: s.console });
+        let process = s.launch.filter(|l| l.is_stopping(cx)).map(|l| {
+            let redraw = l.run().map(|run| cx.observe(&run, |_, _, cx| cx.notify()));
+            (l, redraw)
+        });
+        self.finished = Some(Finished { name: s.name, config: s.config, code: s.exit, console: s.console, process });
         if self.active == Some(id) {
             self.activate(self.sessions.first().map(|s| s.id));
         }
@@ -1797,10 +1820,21 @@ impl Debugger {
 
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         self.go_target.cancel();
+        // The debugger is gone and only the process it stopped is left: this Stop is for that.
+        if !self.is_live()
+            && let Some(launch) = self.stopping_process(cx).cloned()
+        {
+            return launch.stop_again(cx);
+        }
         let ids: Vec<DebugSessionId> = self.sessions.iter().map(|s| s.id).collect();
         for id in ids {
             self.stop_session(id, cx);
         }
+    }
+
+    /// The run of the session that ended last, while it shuts down after a Stop.
+    pub fn stopping_process(&self, cx: &App) -> Option<&crate::run::Launch> {
+        self.finished.as_ref()?.process.as_ref().map(|(l, _)| l).filter(|l| l.is_stopping(cx))
     }
 
     /// The close button of a session tab: stops the session when its program still runs, then drops it.
@@ -1835,6 +1869,9 @@ impl Debugger {
         let tests = self.sessions.iter_mut().find(|s| s.id == id).and_then(|s| s.stop_tests.take());
         if let Some(stop) = tests.and_then(|t| t.take()) {
             stop(cx);
+        }
+        if let Some(launch) = self.sessions.iter().find(|s| s.id == id).and_then(|s| s.launch.clone()) {
+            launch.stop(cx);
         }
         // An adapter may never report `terminated` (kotlin-lsp's): a session the host no longer lists is over.
         let gone = self.backend.call(cx, move |host, w| async move {
@@ -3080,12 +3117,14 @@ impl Debugger {
     fn start_agent(&mut self, config: ide_run::RunConfig, root: PathBuf, run: Entity<Run>, cx: &mut Context<Self>) {
         self.show(cx);
         self.starting = true;
-        let stale: Vec<DebugSessionId> = self
-            .sessions
-            .iter()
-            .filter(|s| s.config.as_ref().is_some_and(|c| c.id == config.id))
-            .map(|s| s.id)
-            .collect();
+        let same = |c: &Option<ide_run::RunConfig>| c.as_ref().is_some_and(|c| c.id == config.id);
+        let stale: Vec<DebugSessionId> = self.sessions.iter().filter(|s| same(&s.config)).map(|s| s.id).collect();
+        // Their processes may still hold a port the new one needs.
+        let finished =
+            self.finished.iter().filter(|f| same(&f.config)).filter_map(|f| Some(f.process.as_ref()?.0.clone()));
+        let sessions = self.sessions.iter().filter(|s| same(&s.config)).filter_map(|s| s.launch.clone());
+        let previous: Vec<crate::run::Launch> = sessions.chain(finished).collect();
+        previous.iter().for_each(|l| l.stop(cx));
         let prepared = config.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
@@ -3116,26 +3155,84 @@ impl Debugger {
                     return;
                 }
             };
+            // As long as it takes: a second Stop kills it.
+            while this.update(cx, |_, cx| previous.iter().any(|l| l.is_running(cx))).unwrap_or(false) {
+                cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+            }
             let (tx, mut ports) = futures::channel::mpsc::unbounded();
-            let Ok(mut stop) = this.update(cx, |_, cx| run.update(cx, |r, cx| r.start_watched(launch, tx, pinned, cx)))
+            let Ok((mut stop, process)) =
+                this.update(cx, |_, cx| run.update(cx, |r, cx| r.start_watched(launch, tx, pinned, cx)))
             else {
                 return;
             };
             let mut seen = Vec::new();
+            let forks = Rc::new(Forks::default());
             while let Some(port) = ports.next().await {
-                if !seen.contains(&port) {
+                if Some(port) == pinned {
+                    this.update(cx, |this, cx| {
+                        this.attach_test_fork(config.clone(), root.clone(), port, process.clone(), forks.clone(), cx)
+                    })
+                    .ok();
+                } else if !seen.contains(&port) {
                     seen.push(port);
-                    this.update(cx, |this, cx| this.attach_jvm(config.clone(), root.clone(), port, stop.take(), cx))
-                        .ok();
+                    this.update(cx, |this, cx| {
+                        let process = (config.kind != "android").then(|| process.clone());
+                        this.attach_jvm(config.clone(), root.clone(), port, stop.take(), process, cx)
+                    })
+                    .ok();
                 }
             }
-            if seen.is_empty() {
-                let none = IdeError::unavailable("the run ended without starting a JVM that waits for a debugger");
+            if let Some(request) = forks.waiting.take() {
+                this.update(cx, |this, _| ops::project::cancel_request(&this.backend.host, request)).ok();
+            }
+            if seen.is_empty() && !forks.attached.get() {
+                let none = IdeError::unavailable(match pinned {
+                    Some(_) => {
+                        "no test JVM waited for the debugger. The build may set its own debug options for the tests."
+                    }
+                    None => "the run ended without starting a JVM that waits for a debugger",
+                });
                 this.update(cx, |this, cx| this.started(Err(none), Some(config.clone()), cx)).ok();
             }
         })
         .detach();
         cx.notify();
+    }
+
+    /// Attaches to the JVM Surefire or Failsafe is starting on the pinned `port` once it listens: no debugger retries
+    /// a refused connect. Waits as long as the run goes on.
+    fn attach_test_fork(
+        &mut self,
+        config: ide_run::RunConfig,
+        root: PathBuf,
+        port: u16,
+        process: crate::run::Launch,
+        forks: Rc<Forks>,
+        cx: &mut Context<Self>,
+    ) {
+        if forks.waiting.get().is_some() {
+            return;
+        }
+        let request = ide_core::RequestId::next();
+        forks.waiting.set(Some(request));
+        let waited = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::debug::debug_wait_for_jvm(&host, &w, request, port).await
+        });
+        cx.spawn(async move |this, cx| {
+            let relay = waited.await;
+            if forks.waiting.take().is_none() {
+                return; // the run ended
+            }
+            let port = match relay {
+                Ok(Some(relay)) => relay,
+                // A test printed the banner: its JVM has the debugger.
+                Ok(None) => return,
+                Err(e) => return tracing::warn!("waiting for the test JVM: {}", e.message),
+            };
+            forks.attached.set(true);
+            this.update(cx, |this, cx| this.attach_jvm(config, root, port, None, Some(process), cx)).ok();
+        })
+        .detach();
     }
 
     pub(crate) fn attach_android(
@@ -3152,7 +3249,7 @@ impl Debugger {
         self.starting = true;
         self.message = None;
         self.missing = None;
-        self.attach_jvm(config, root, port, Some(stop), cx);
+        self.attach_jvm(config, root, port, Some(stop), None, cx);
     }
 
     fn attach_jvm(
@@ -3161,6 +3258,7 @@ impl Debugger {
         root: PathBuf,
         port: u16,
         stop_android_run: Option<crate::run::StopAndroidRun>,
+        process: Option<crate::run::Launch>,
         cx: &mut Context<Self>,
     ) {
         let files = self.breakpoints.read(cx).for_host();
@@ -3201,6 +3299,11 @@ impl Debugger {
                         }
                         _ => stop(cx),
                     }
+                }
+                if let Ok(Started::Session(id, ..)) = &result
+                    && !this.ended.contains(id)
+                {
+                    this.session_mut(*id).launch = process;
                 }
                 this.started(result, launched, cx);
             })
@@ -3398,7 +3501,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     let debugger = ws.debugger().clone();
     let (stopped, movable, live, rerunnable, can_stop) = {
         let d = debugger.read(cx);
-        (d.is_stopped(), d.can_move(), d.is_live(), d.can_rerun(), d.can_stop())
+        (d.is_stopped(), d.can_move(), d.is_live(), d.can_rerun(), d.can_stop(cx))
     };
     let (can_run, ..) = ws.run_state(cx);
     let editor = ws.active_editor(cx).is_some();
@@ -4254,9 +4357,9 @@ impl Render for DebugPanel {
             )
         };
         let running = live && !stopped;
-        let (can_rerun, can_stop) = {
+        let (can_rerun, can_stop, stopping) = {
             let d = self.debugger.read(cx);
-            (d.can_rerun(), d.can_stop())
+            (d.can_rerun(), d.can_stop(cx), !live && d.stopping_process(cx).is_some())
         };
         let movable = self.debugger.read(cx).can_move();
         let (frames, frame_index, threads, selected_thread, variables, watches, console, finished_name) = {
@@ -4278,6 +4381,7 @@ impl Render for DebugPanel {
             self.console_scroll.scroll_to_bottom();
         }
         let status = match (live, stopped) {
+            (false, _) if stopping => crate::locale::text("Stopping\u{2026}").to_string(),
             (false, _) => {
                 finished_name.unwrap_or_else(|| "No debug session. Press Debug in the title bar (shift-F9).".into())
             }
@@ -4498,7 +4602,7 @@ impl Render for DebugPanel {
             .child(self.tool(
                 "dbg-stop",
                 "stop",
-                tip("Stop", &StopDebug, cx),
+                tip(if stopping { "Kill process" } else { "Stop" }, &StopDebug, cx),
                 can_stop,
                 false,
                 Some(p.danger),

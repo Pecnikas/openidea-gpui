@@ -3286,3 +3286,140 @@ fn the_ide_stays_usable_beside_the_evaluate_box(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("evaluate-box").is_none(), "it closes with the last session");
 }
+
+/// `mvnw spring-boot:run` of a JVM that waits for a debugger; an interrupted one shuts down until `release` exists.
+#[cfg(unix)]
+fn slow_maven_app(rig: &Rig) -> RunConfig {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = rig.project();
+    let mvnw = dir.join("mvnw");
+    let script = "#!/bin/sh\necho start >> starts\n\
+        trap 'echo bye >> stops; while [ ! -e release ]; do sleep 0.05; done; exit 0' INT\n\
+        echo Listening for transport dt_socket at address: 45123\nwhile :; do sleep 0.05; done\n";
+    std::fs::write(&mvnw, script).unwrap();
+    std::fs::set_permissions(&mvnw, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = config(&["spring-boot:run"]);
+    config.id = "maven:app".into();
+    config.name = "app".into();
+    config.kind = "maven".into();
+    config.command = "./mvnw".into();
+    config.debug_adapter = None;
+    config
+}
+
+#[cfg(unix)]
+fn debug_the_app(rig: &mut Rig, config: &RunConfig) {
+    let mut config = config.clone();
+    let (server, _attached) = common::dap::java_adapter(false);
+    config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
+    let dbg = debugger(rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    rig.until("the attached session", |cx| {
+        dbg.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_live() && d.active().is_some() && d.can_rerun()
+        })
+    });
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn stop_ends_the_run_a_debugger_is_attached_to_and_a_second_stop_kills_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let config = slow_maven_app(&rig);
+    let (dir, dbg) = (rig.project(), debugger(&mut rig));
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    debug_the_app(&mut rig, &config);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the debugger to leave", |cx| dbg.read_with(cx, |d, _| !d.is_live()));
+    rig.until("the program to be asked to end", |_| dir.join("stops").exists());
+    dbg.read_with(&rig.cx, |d, cx| {
+        assert!(d.stopping_process(cx).is_some(), "the program is still shutting down");
+        assert!(d.can_stop(cx), "so Stop can kill it");
+    });
+    assert!(run.read_with(&rig.cx, |r, _| r.exit_code(0).is_none()));
+
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+    rig.until("the program to die", |cx| run.read_with(cx, |r, _| r.exit_code(0).is_some()));
+    dbg.read_with(&rig.cx, |d, cx| assert!(d.stopping_process(cx).is_none() && !d.can_stop(cx)));
+}
+
+#[cfg(unix)]
+#[gpui_kit::test]
+fn debug_again_waits_until_the_previous_program_has_shut_down(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let config = slow_maven_app(&rig);
+    let dir = rig.project();
+    let count = |file: &str| std::fs::read_to_string(dir.join(file)).unwrap_or_default().lines().count();
+    debug_the_app(&mut rig, &config);
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    rig.until("the first program to be asked to end", |_| count("stops") == 1);
+    let shown = std::time::Instant::now();
+    rig.until("a while", |_| shown.elapsed() > std::time::Duration::from_millis(700));
+    assert_eq!((count("starts"), count("stops")), (1, 1), "it is neither killed nor joined by a second program");
+    std::fs::write(dir.join("release"), "").unwrap();
+    rig.until_clocked("the second program", |_| count("starts") == 2);
+}
+
+/// Surefire prints its banner before the test JVM listens, and no debugger retries a refused connect.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_maven_test_is_attached_to_once_its_jvm_listens(cx: &mut TestAppContext) {
+    use std::io::{Read as _, Write as _};
+    use std::os::unix::fs::PermissionsExt;
+    let mut rig = rig(cx);
+    rig.trust();
+    let dir = rig.project();
+    let script = "#!/bin/sh\necho \"$*\" > args\necho '[INFO]  T E S T S'\nwhile :; do sleep 0.05; done\n";
+    std::fs::write(dir.join("mvnw"), script).unwrap();
+    std::fs::set_permissions(dir.join("mvnw"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut config = config(&["test"]);
+    (config.id, config.kind, config.command) = ("maven:test".into(), "maven".into(), "./mvnw".into());
+    (config.debug_adapter, config.is_test) = (None, true);
+    let (server, attached) = common::dap::java_adapter(false);
+    config.extras.params.insert("testJavaDebugServer".into(), server.to_string());
+    let dbg = debugger(&mut rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(config), cx)));
+    let mut args = String::new();
+    rig.until("the test run", |_| {
+        args = std::fs::read_to_string(dir.join("args")).unwrap_or_default();
+        args.ends_with('\n')
+    });
+    let port: u16 = args.split("address=127.0.0.1:").nth(1).unwrap().trim().parse().unwrap();
+    let begun = std::time::Instant::now();
+    rig.until("the test JVM to take its time", |_| begun.elapsed() > std::time::Duration::from_millis(600));
+    assert!(attached.try_recv().is_err(), "nothing listens yet");
+    let jvm = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+    let handshake = std::thread::spawn(move || {
+        let (mut socket, _) = jvm.accept().unwrap();
+        let mut hello = [0; 14];
+        socket.read_exact(&mut hello).unwrap();
+        socket.write_all(&hello).unwrap();
+        (socket, hello)
+    });
+    rig.until("the session", |cx| {
+        dbg.read_with(cx, |d, _| {
+            assert!(d.message().is_none(), "{:?}", d.message());
+            d.is_live() && d.active().is_some()
+        })
+    });
+    let request = attached.try_recv().expect("an attach request");
+    assert_ne!(request["port"], port, "the debugger gets the connection the IDE holds");
+    assert_eq!(&handshake.join().unwrap().1, b"JDWP-Handshake");
+}
+
+/// An inline watch of a file without a tab moves with its line when the file changes on disk.
+#[gpui_kit::test]
+fn inline_watches_of_closed_files_follow_their_lines_on_disk(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.rs", b"fn a() {}\nfn b() {}\nfn c() {}\n")]);
+    let file = rig.project().join("a.rs");
+    let points = breakpoints(&mut rig);
+    let marked = rig.ws.read_with(&rig.cx, |w, _| w.marked_files().clone());
+    rig.cx.update(|_, cx| points.update(cx, |b, cx| b.add_inline_watch(&file, 2, "total", cx)));
+    rig.until("the text of the closed file", |cx| marked.read_with(cx, |m, _| m.knows(&file)));
+    std::fs::write(&file, "// new\nfn a() {}\nfn b() {}\nfn c() {}\n").unwrap();
+    rig.until("the watch on its line", |cx| points.read_with(cx, |b, _| b.inline_watches()[0].line == 3));
+}

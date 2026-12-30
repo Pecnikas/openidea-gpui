@@ -206,6 +206,49 @@ pub type Started = Box<dyn FnOnce(&mut Run, Result<(), String>, &mut Context<Run
 pub type StopAndroidRun = Box<dyn FnOnce(&mut App)>;
 
 enum OutputWatch {
+/// One launch, whichever tab shows it: the process of a debug session that the build tool started.
+#[derive(Clone)]
+pub struct Launch {
+    run: WeakEntity<Run>,
+    serial: Rc<Cell<Option<usize>>>,
+}
+
+impl Launch {
+    fn tab(&self, cx: &App) -> Option<(usize, bool)> {
+        let serial = self.serial.get()?;
+        let run = self.run.upgrade()?;
+        let tabs = &run.read(cx).tabs;
+        tabs.iter().position(|t| t.serial == serial && t.exit.is_none()).map(|i| (i, tabs[i].stopping))
+    }
+
+    pub fn run(&self) -> Option<Entity<Run>> {
+        self.run.upgrade()
+    }
+
+    pub fn is_running(&self, cx: &App) -> bool {
+        self.tab(cx).is_some()
+    }
+
+    /// Stop was asked and the process has not exited.
+    pub fn is_stopping(&self, cx: &App) -> bool {
+        self.tab(cx).is_some_and(|(_, stopping)| stopping)
+    }
+
+    /// Asks the process to end, once: a second Stop would kill it.
+    pub fn stop(&self, cx: &mut App) {
+        if let Some((tab, false)) = self.tab(cx) {
+            self.run.update(cx, |run, cx| run.stop(tab, cx)).ok();
+        }
+    }
+
+    /// Stop pressed again: kills a process that is shutting down.
+    pub fn stop_again(&self, cx: &mut App) {
+        if let Some((tab, _)) = self.tab(cx) {
+            self.run.update(cx, |run, cx| run.stop(tab, cx)).ok();
+        }
+    }
+}
+
     Jvm(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch),
     Xcode(xcode_debug::Watch),
     Delve(Box<crate::godebugtarget::Watch>),
@@ -1627,11 +1670,14 @@ impl Run {
         ports: futures::channel::mpsc::UnboundedSender<u16>,
         pinned: Option<u16>,
         cx: &mut Context<Self>,
-    ) -> Option<StopAndroidRun> {
+    /// The launch itself ends when the user stops the debugging.
+    ) -> (Option<StopAndroidRun>, Launch) {
         let watch = Some(OutputWatch::Jvm(ports, crate::jvmagent::PortWatch::new(pinned)));
-        let android_serial = (config.kind == "android").then(|| Rc::new(Cell::new(None)));
-        self.start_job(config, Job { watch, android_serial: android_serial.clone(), ..Job::default() }, cx);
-        Some(self.stop_launch(android_serial?, cx))
+        let android = config.kind == "android";
+        let serial = Rc::new(Cell::new(None));
+        self.start_job(config, Job { watch, android_serial: Some(serial.clone()), ..Job::default() }, cx);
+        let stop = android.then(|| self.stop_launch(serial.clone(), cx));
+        (stop, Launch { run: cx.weak_entity(), serial })
     }
 
     /// Starts `config`, a Go configuration Debug runs under Delve on its run target as `watch` says, and tells
