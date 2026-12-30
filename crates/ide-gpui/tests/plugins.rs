@@ -413,6 +413,54 @@ fn market_of(
     path.to_string_lossy().into_owned()
 }
 
+/// Install shows how much of the package is here and becomes Cancel, which ends the download without a word. Rescan reads
+/// the list again; when it can't, the old one stays with the reason.
+#[gpui_kit::test]
+fn a_marketplace_download_shows_its_progress_and_stops(cx: &mut TestAppContext) {
+    use std::io::{Read as _, Write as _};
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let index = market(dir.path(), &host);
+    // The package comes from a server that sends half of it and keeps the rest.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (_test, over) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 4194304\r\n\r\n");
+        let _ = stream.write_all(&vec![0; 2 << 20]);
+        let _ = over.recv();
+    });
+    let text = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, text.replace("\"acme.one.oiplugin\"", &format!("\"{base}/one.oiplugin\""))).unwrap();
+    host.set_market_url(Some(index.clone()));
+
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.show(plugins::PageTab::Marketplace, cx)));
+    rig.until("the listing", |cx| page.read_with(cx, |p, _| matches!(p.market, Some(Ok(_)))));
+    rig.until("the install button", |cx| cx.debug_bounds("market-install-acme.one").is_some());
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.install_market("acme.one", cx)));
+    rig.until("half of it", |cx| {
+        page.read_with(cx, |p, _| p.download_text("acme.one").is_some_and(|t| t == "2.0 of 4.0 MB"))
+            && cx.debug_bounds("market-progress-acme.one").is_some()
+    });
+    let cancel = rig.cx.debug_bounds("market-cancel-acme.one").expect("Cancel").center();
+    rig.cx.simulate_click(cancel, Modifiers::none());
+    rig.until("the end of it", |cx| page.read_with(cx, |p, _| p.busy.is_empty()));
+    assert!(page.read_with(&rig.cx, |p, _| p.error.is_none() && p.download_text("acme.one").is_none()));
+    assert!(ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().is_none()), "nothing is asked");
+
+    std::fs::remove_file(&index).unwrap();
+    let rescan = rig.cx.debug_bounds("plugins-rescan").expect("Rescan").center();
+    rig.cx.simulate_click(rescan, Modifiers::none());
+    rig.until("the reason", |cx| page.read_with(cx, |p, _| p.market_error.is_some()));
+    assert_eq!(page.read_with(&rig.cx, |p, _| p.market_list().len()), 2, "the list stays");
+}
+
 /// The marketplace puts what the project has files for first; two downloads run side by side and ask one after another.
 #[gpui_kit::test]
 fn the_marketplace_suggests_for_the_project_and_installs_several_at_once(cx: &mut TestAppContext) {

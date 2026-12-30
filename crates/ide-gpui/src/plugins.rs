@@ -7,6 +7,7 @@ pub mod commit;
 pub mod console;
 pub mod content;
 pub mod decorations;
+mod downloads;
 pub mod events;
 pub mod links;
 pub mod markers;
@@ -670,22 +671,6 @@ pub struct PackageSet {
     pub optional: Vec<InstallItem>,
 }
 
-/// Downloads `id` and what it requires, with the plugins of `optional` that it can use.
-fn download_set(plugins: &PluginHost, id: &str, optional: &[String]) -> IdeResult<PackageSet> {
-    let mut set = plugins.market_install_set(id, optional)?;
-    if let Some(problem) = &set.problem {
-        let nothing = crate::locale::text("Nothing was installed.");
-        return Err(IdeError::invalid(format!("{} {nothing}", problem_text(problem))));
-    }
-    set.optional.retain(|item| !optional.contains(&item.id));
-    let packages = set.plugins.iter().map(|item| {
-        let path = plugins.download_market_version(&item.id, Some(&item.version))?;
-        let preview = plugins.preview_install(&path)?;
-        Ok((path, preview))
-    });
-    Ok(PackageSet { root: id.to_owned(), packages: packages.collect::<IdeResult<_>>()?, optional: set.optional })
-}
-
 /// Why a plugin can't be installed with what it needs.
 fn problem_text(problem: &InstallProblem) -> String {
     use crate::locale::{messages, text};
@@ -789,6 +774,11 @@ pub struct PluginsPage {
     pub suggested: BTreeMap<String, String>,
     /// Changes and downloads in flight: the plugins they are about.
     pub busy: BTreeSet<String>,
+    downloads: BTreeMap<String, downloads::Download>,
+    /// How often the marketplace is being read again right now, when its list was read, and why the last try failed.
+    reading: usize,
+    read_at: Option<std::time::SystemTime>,
+    pub market_error: Option<String>,
     /// The marketplace's plugins whose long description is shown whole.
     expanded: BTreeSet<String>,
     focus: FocusHandle,
@@ -806,10 +796,15 @@ impl PluginsPage {
             error: None,
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
+            downloads: BTreeMap::new(),
+            reading: 0,
+            read_at: None,
+            market_error: None,
             expanded: BTreeSet::new(),
             focus: cx.focus_handle(),
             scroll: ScrollHandle::new(),
         };
+        cx.on_release(|this, _| this.cancel_downloads()).detach();
         this.refresh(cx);
         this
     }
@@ -879,28 +874,6 @@ impl PluginsPage {
         }))
     }
 
-    fn load_market(&mut self, refresh: bool, cx: &mut Context<Self>) {
-        let Some(plugins) = self.backend.plugins() else { return };
-        let backend = self.backend.clone();
-        let task = cx.background_spawn(async move {
-            let list = plugins.market_listing(refresh)?;
-            let suggested = suggestions(&backend, &list);
-            Ok::<_, IdeError>((list, suggested))
-        });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.market = Some(result.map_err(|e| e.message).map(|(list, suggested)| {
-                    this.suggested = suggested;
-                    list
-                }));
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// Runs `work` on the plugin host for plugin `id`, then reads the list again.
     fn change(
         &mut self,
@@ -959,36 +932,6 @@ impl PluginsPage {
     /// Uses theme `theme` of plugin `plugin`: the host selects it and the appearance setting names it.
     pub fn use_theme(&mut self, plugin: &str, theme: &str, cx: &mut Context<Self>) {
         use_theme(&self.backend, plugin, theme, cx);
-    }
-
-    /// Downloads a marketplace plugin and the plugins it requires, then asks about installing them.
-    pub fn install_market(&mut self, id: &str, cx: &mut Context<Self>) {
-        self.install_market_with(id, Vec::new(), cx);
-    }
-
-    /// [`Self::install_market`] with the plugins of `optional`, which `id` can use.
-    pub fn install_market_with(&mut self, id: &str, optional: Vec<String>, cx: &mut Context<Self>) {
-        let Some(plugins) = self.backend.plugins() else { return };
-        self.busy.insert(id.to_owned());
-        cx.notify();
-        let (id, owned) = (id.to_owned(), id.to_owned());
-        let task = cx.background_spawn(async move { download_set(&plugins, &owned, &optional) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            this.update(cx, |this, cx| {
-                this.busy.remove(&id);
-                match result {
-                    Ok(mut set) if set.packages.len() == 1 && set.optional.is_empty() => {
-                        cx.emit(PluginsEvent::Install(set.packages.remove(0).0))
-                    }
-                    Ok(set) => cx.emit(PluginsEvent::InstallSet(set)),
-                    Err(e) => this.error = Some(e.message),
-                }
-                cx.notify();
-            })
-            .ok();
-        })
-        .detach();
     }
 
     fn installed(&self, plugin: &PluginInfo, cx: &mut Context<Self>) -> AnyElement {
@@ -1236,7 +1179,8 @@ impl PluginsPage {
                     .children(self.suggested.get(&entry.id).map(|file| {
                         let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
-                    })),
+                    }))
+                    .children(self.download_bar(&entry.id, cx)),
             )
             .children(
                 entry
@@ -1245,14 +1189,14 @@ impl PluginsPage {
                     .filter(|s| !s.images.is_empty())
                     .map(|_| self.screenshots_button(&entry.id, &entry.name, screenshots::Source::Marketplace, cx)),
             )
-            .child(
+            .child(self.cancel_button(&entry.id, cx).unwrap_or_else(|| {
                 Button::new(SharedString::from(selector.clone()))
                     .debug_selector(move || selector)
                     .small()
                     .label(label)
                     .disabled(busy || !plugin.compatible || (plugin.installed.is_some() && !plugin.is_update()))
-                    .on_click(cx.listener(move |this, _, _, cx| this.install_market(&id, cx))),
-            )
+                    .on_click(cx.listener(move |this, _, _, cx| this.install_market(&id, cx)))
+            }))
             .into_any_element()
     }
 }
@@ -1317,6 +1261,7 @@ impl Render for PluginsPage {
                     .on_click(cx.listener(|this, _, _, cx| this.show(PageTab::Marketplace, cx))),
             )
             .child(div().flex_1())
+            .children((self.tab == PageTab::Marketplace).then(|| self.list_status(cx)))
             .children((self.tab == PageTab::Marketplace).then(|| self.sort_button(cx)).flatten())
             .child(
                 Button::new("plugins-install-disk")

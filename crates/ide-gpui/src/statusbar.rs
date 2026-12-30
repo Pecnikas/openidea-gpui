@@ -1698,7 +1698,7 @@ fn text_width(window: &Window, text: &str, font: Font, size: Pixels) -> f32 {
     f32::from(window.text_system().shape_line(text.to_owned().into(), size, &[run], None).width)
 }
 
-fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
+pub(crate) fn progress(fraction: f32, width: Pixels, p: &theme::Palette) -> Div {
     div()
         .w(width)
         .h(px(4.))
