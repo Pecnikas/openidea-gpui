@@ -39,7 +39,7 @@ pub use syntax::{
     ExternalToken, FileReference, Literal, LiteralKind, MAX_CACHED_TREES, MAX_PARSE_BYTES, ParsedTree, SpellingKind,
     SpellingRegion, Syntax, SyntaxCache, SyntaxCacheStats, SyntaxHighlightKind, SyntaxHighlights, TreeError,
     VariableRole, VariableRoles, VueComponentImport, VueRefAccess, VueRefElement, WebReference, WebReferenceKind,
-    merge_impl_traits, merge_kinds, merge_visibility, set_external_syntax, shift_pos, shift_range,
+    maven_placeholders, merge_impl_traits, merge_kinds, merge_visibility, set_external_syntax, shift_pos, shift_range,
 };
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};

@@ -89,7 +89,7 @@ use crate::{FoldRange, LanguageConfig, LanguageRegistry, ScriptRegion, SymbolTag
 pub use bundler_aliases::{bundler_additional_data, bundler_aliases};
 pub use cache::{MAX_CACHED_TREES, SyntaxCache, SyntaxCacheStats};
 pub use cargo_specification::cargo_specification;
-pub use configuration::ConfigurationKey;
+pub use configuration::{ConfigurationKey, maven_placeholders};
 pub use csharp_types::CsharpType;
 pub use editor::{EditorGrammar, editor_grammars};
 pub use external::{ExternalFold, ExternalSymbol, ExternalSyntax, ExternalToken, set_external_syntax};
