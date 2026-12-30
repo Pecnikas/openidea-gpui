@@ -1366,10 +1366,12 @@ impl AgentPanel {
         self.error = None;
         match self.selected.clone() {
             Some(task) => {
+                let draft = ComposerDraft { text: raw, files: self.files.clone(), images: self.images.clone() };
+                let id = task.clone();
                 let send = self.backend.call_trusted(cx, move |host, w| async move {
-                    ops::agent::agent_prompt(&host, &w, task, prompt, false).await
+                    ops::agent::agent_prompt(&host, &w, id, prompt, false).await
                 });
-                self.after(send, |_, _, _| {}, cx);
+                self.after_sent(send, task, draft, |_, _: (), _| {}, window, cx);
             }
             None => {
                 let Some(provider) = self.provider.clone() else {
@@ -1423,18 +1425,7 @@ impl AgentPanel {
                         if !this.same_project(&project) {
                             return;
                         }
-                        // Keep a failed submission with the new-task draft. Never merge its
-                        // attachments into another task or a new message typed in the meantime.
-                        if this.selected.is_some() {
-                            this.composers.entry(None).or_insert(draft);
-                        } else if this.composer.read(cx).value().is_empty()
-                            && this.files.is_empty()
-                            && this.images.is_empty()
-                        {
-                            this.composer.update(cx, |c, cx| c.set_value(draft.text, window, cx));
-                            this.files = draft.files;
-                            this.images = draft.images;
-                        }
+                        this.restore_draft(None, draft, window, cx);
                     },
                     window,
                     cx,
@@ -1445,6 +1436,49 @@ impl AgentPanel {
         self.files.clear();
         self.images.clear();
         cx.notify();
+    }
+
+    /// Puts a message that could not be sent back in the composer of its task (`None`: the new task's). Never merges its
+    /// attachments into another task or a new message typed in the meantime.
+    fn restore_draft(&mut self, of: Option<String>, draft: ComposerDraft, window: &mut Window, cx: &mut Context<Self>) {
+        if self.selected != of {
+            self.composers.entry(of).or_insert(draft);
+            return;
+        }
+        // A scheduled text left its attachments here.
+        let only_text = draft.files.is_empty() && draft.images.is_empty();
+        let free = only_text || self.files.is_empty() && self.images.is_empty();
+        if free && self.composer.read(cx).value().is_empty() {
+            self.composer.update(cx, |c, cx| c.set_value(draft.text, window, cx));
+            if !only_text {
+                (self.files, self.images) = (draft.files, draft.images);
+            }
+        }
+    }
+
+    /// Runs `then` once `call` took `task`'s message; when it fails the message goes back to its composer.
+    fn after_sent<T: 'static>(
+        &mut self,
+        call: Task<ide_core::IdeResult<T>>,
+        task: String,
+        draft: ComposerDraft,
+        then: impl FnOnce(&mut Self, T, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let project = self.backend.host.project(&self.backend.window).map(|p| Arc::downgrade(&p));
+        self.after_or(
+            call,
+            move |this, value, _, cx| then(this, value, cx),
+            move |this, window, cx| {
+                // A deleted task has no composer to go back to.
+                if project.is_ok_and(|p| this.same_project(&p)) && this.task(&task).is_some() {
+                    this.restore_draft(Some(task), draft, window, cx);
+                }
+            },
+            window,
+            cx,
+        );
     }
 
     /// A new task was created, or could not be: what the new tasks asked for meanwhile is told now.

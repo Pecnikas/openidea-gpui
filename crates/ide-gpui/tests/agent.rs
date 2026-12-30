@@ -501,6 +501,55 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
     assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
 }
 
+/// Waits for the backend's refusal, which `wait` would take for a failure.
+fn refused(a: &mut AgentRig) {
+    let probe = a.panel.clone();
+    until(a.cx(), "the refusal", |cx| probe.read_with(cx, |p, _| p.error.is_some()));
+}
+
+/// A message the backend refuses goes back to the composer it was sent from, with its picture.
+#[gpui_kit::test]
+fn a_message_that_cannot_be_sent_returns_to_its_composer(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let other = a.new_task("echo other");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    let task = a.new_task("echo hi");
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::agent::agent_archive(&backend.host, &backend.window, task.clone()).unwrap();
+    a.wait("archived", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Archived));
+    let image = a.rig.project().join("draft.png");
+    std::fs::write(&image, [1u8, 2, 3]).unwrap();
+    a.type_text("a long answer");
+    a.update(|p, _, cx| p.attach_paths(vec![image], cx));
+    a.wait("the picture", |p| !p.images.is_empty());
+    a.update(|p, window, cx| p.send(window, cx));
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "a long answer");
+    assert_eq!(a.read(|p, _| p.images.len()), 1);
+
+    // Another task shown meanwhile does not get it.
+    a.update(|p, window, cx| {
+        p.send(window, cx);
+        assert!(p.error.is_none());
+        p.select(Some(other), cx);
+    });
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "");
+    a.update(|p, _, cx| p.select(Some(task), cx));
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "a long answer");
+
+    // Nor is a message lost whose schedule is refused.
+    a.update(|p, window, cx| {
+        p.error = None;
+        let kind = ide_agent::automation::SessionScheduleKind::Loop { interval_secs: 0 };
+        p.schedule_message("a long answer".into(), kind, window, cx);
+    });
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "a long answer");
+}
+
 fn said(a: &AgentRig, what: &str) -> bool {
     a.replies().iter().any(|r| r.contains(what))
 }
