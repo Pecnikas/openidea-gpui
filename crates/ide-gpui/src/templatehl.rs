@@ -1,4 +1,4 @@
-//! Highlighting for languages without a grammar of their own: templates whose tags stand in HTML (Twig, Blade) or
+//! Highlighting for languages without a grammar of their own: templates whose tags stand in HTML (Twig, Blade, EJS) or
 //! in plain text (T4), Unity's shaders and YAML assets, and HTTP request files. Like Helm templates, a language's constructs are
 //! blanked out before the text around them is parsed, and coloured on their own. The formats `linehl` reads line by line
 //! are registered here too.
@@ -14,6 +14,7 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "twig" => ("twig", "html", twig),
         "gohtml" => ("gohtml", "html", crate::helm::split),
         "blade" => ("blade", "html", blade),
+        "ejs" => ("ejs", "html", ejs),
         "t4" => ("t4", "text", t4),
         "hlsl" => ("hlsl", "text", hlsl),
         "shaderlab" => ("shaderlab", "text", shaderlab),
@@ -740,6 +741,35 @@ fn matching_paren(text: &str, open: usize) -> usize {
     bytes.len()
 }
 
+/// `<% code %>`, `<%= value %>`, `<%# comment %>`; `-` and `_` at the end trim what follows.
+fn ejs(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
+    let mut lexer = Lexer::new(text);
+    let mut at = 0;
+    while let Some(found) = text[at..].find("<%") {
+        let start = at + found;
+        let open = match text.as_bytes().get(start + 2) {
+            // `<%%` prints `<%`.
+            Some(b'%') => {
+                lexer.region(start..start + 3);
+                lexer.token(start..start + 3, "string.escape");
+                at = start + 3;
+                continue;
+            }
+            Some(b'#') => {
+                at = lexer.comment(start, 3, "%>");
+                continue;
+            }
+            Some(b'=' | b'-' | b'_') => 3,
+            _ => 2,
+        };
+        // EJS ends the tag at the first `%>`, in a string too.
+        let (end, closed) = lexer.close(start + open, "%>");
+        let trims = usize::from(closed && text[start + open..end].ends_with(['-', '_']));
+        at = lexer.tag_to(start, open, end - trims, 2 * usize::from(closed) + trims, &JAVASCRIPT);
+    }
+    lexer.finish()
+}
+
 fn t4(text: &str) -> (String, Vec<Range<usize>>, Vec<Token>) {
     let mut lexer = Lexer::new(text);
     let mut at = 0;
@@ -1190,6 +1220,30 @@ mod tests {
     }
 
     #[test]
+    fn ejs_tags_hold_javascript() {
+        let text = "<% for (const user of users) { // each -%>\n<li class=\"<%= user.admin ? 'a' : `b` %>\"><%- show(user) _%></li>\n<%# <b> %>\n<%% x %>\n<% } %>";
+        let tokens = named(ejs, text);
+        for (t, n) in [
+            ("for", "keyword"),
+            ("users", "variable"),
+            ("// each", "comment"),
+            ("-%>", "punctuation.special"),
+            ("admin", "property"),
+            ("'a'", "string"),
+            ("`b`", "string"),
+            ("<%-", "punctuation.special"),
+            ("show", "function.call"),
+            ("_%>", "punctuation.special"),
+            ("<%# <b> %>", "comment"),
+            ("<%%", "string.escape"),
+        ] {
+            has(&tokens, t, n);
+        }
+        let masked = ejs(text).0;
+        assert!(masked.contains("<li class=\"") && masked.contains("</li>") && !masked.contains("user"), "{masked}");
+    }
+
+    #[test]
     fn t4_blocks_and_directives() {
         let text = "<#@ output extension=\".cs\" #>\nclass <#= name #> {\n<# foreach (var x in \"#>\") { #>\n}";
         let tokens = named(t4, text);
@@ -1244,9 +1298,23 @@ mod tests {
 
     #[test]
     fn unfinished_constructs_reach_the_end_without_panicking() {
-        for text in ["{{ a", "{%", "{#", "@if (", "@php é", "<#= \"é", "{!!", "HLSLPROGRAM é /*", "--- !u!", "\"", "#"]
-        {
-            for split in [twig as Split, blade, t4, hlsl, shaderlab, unity_yaml] {
+        for text in [
+            "<% é",
+            "<%",
+            "<%= a -",
+            "{{ a",
+            "{%",
+            "{#",
+            "@if (",
+            "@php é",
+            "<#= \"é",
+            "{!!",
+            "HLSLPROGRAM é /*",
+            "--- !u!",
+            "\"",
+            "#",
+        ] {
+            for split in [twig as Split, blade, ejs, t4, hlsl, shaderlab, unity_yaml] {
                 named(split, text);
             }
         }

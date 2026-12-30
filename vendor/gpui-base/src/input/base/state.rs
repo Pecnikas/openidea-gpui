@@ -4095,7 +4095,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Extend selections with caret affinity, preserving their column anchors even
     /// when vertical movement collapses a selection to a cursor.
-    fn select_all_cursors_to_with_affinity(
+    pub(super) fn select_all_cursors_to_with_affinity(
         &mut self,
         f: impl Fn(&Self, &CursorSelection) -> (usize, bool),
         preserve_column: bool,

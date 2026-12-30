@@ -5,6 +5,7 @@
 
 pub mod attrs;
 pub mod json;
+pub mod pairs;
 pub mod python;
 pub mod statement;
 pub mod template;
@@ -12,6 +13,7 @@ pub mod yaml;
 
 use crate::actions::{Out, Sel, selections, smart};
 use crate::editor::DocView;
+pub(crate) use attrs::all_closed;
 use gpui_kit::{Context, Window};
 use ide_language::markdown_table;
 pub use ide_language::{Change, markup};
@@ -99,13 +101,36 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
 
 /// Backspace in the editor; false when nothing applies.
 pub(crate) fn backspace(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
-    if view.read_only || view.language != "yaml" {
+    if view.read_only || !matches!(view.language.as_str(), "yaml" | "latex") {
         return false;
     }
-    let Some(change) = one_caret(view, cx).and_then(|(text, caret)| yaml::backspace(&text, caret)) else {
-        return false;
-    };
+    let latex = (view.language == "latex").then(|| smart(view, |s| s.editor.smart_keys.clone()));
+    let change = one_caret(view, cx).and_then(|(text, caret)| match &latex {
+        Some(keys) => pairs::empty_pair(&text, caret, keys)
+            .map(|pair| Change { caret: pair.start, edits: vec![(pair, String::new())] }),
+        None => yaml::backspace(&text, caret),
+    });
+    let Some(change) = change else { return false };
     make(view, change, window, cx);
+    true
+}
+
+/// `ch` typed in the editor where it opens or closes a pair of its language; false leaves it to the usual typing.
+pub(crate) fn pair_key(view: &mut DocView, ch: char, window: &mut Window, cx: &mut Context<DocView>) -> bool {
+    if view.read_only || !matches!(ch, '{' | '$' | '(' | ')' | '[' | ']') || !pairs::applies(&view.language) {
+        return false;
+    }
+    let keys = smart(view, |s| s.editor.smart_keys.clone());
+    let (text, sels) = {
+        let s = view.state.read(cx);
+        (s.text().to_string(), selections(s))
+    };
+    let Some(typed) = pairs::typed(&view.language, &text, &sels, ch, &keys) else { return false };
+    view.state.update(cx, |s, cx| match typed {
+        pairs::Typed::Pair(open, close) => s.insert_pair(open, close, window, cx),
+        pairs::Typed::Edit(out) if out.edits.is_empty() => crate::actions::set_selections(s, &out.sels, cx),
+        pairs::Typed::Edit(out) => crate::actions::apply(s, out, window, cx),
+    });
     true
 }
 
@@ -186,6 +211,7 @@ pub(crate) fn typed(view: &mut DocView, text: &str, window: &mut Window, cx: &mu
         }
         ">" if keys.close_javadoc_tags => {
             let Some(tag) = attrs::javadoc_closing_tag(&doc, caret) else { return };
+            view.closing.adds(caret, &tag);
             make(view, Change { edits: vec![(caret..caret, tag)], caret }, window, cx);
         }
         _ => {

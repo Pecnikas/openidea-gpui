@@ -79,6 +79,7 @@ impl DocView {
             selection: String::new(),
             indent: String::new(),
             postfix: std::mem::take(&mut rows),
+            json: None,
             rev: Some(self.decor.rev),
         });
         cx.notify();

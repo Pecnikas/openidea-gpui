@@ -34,6 +34,8 @@ use gpui_kit::*;
 
 /// The editor text field, without the single-line fields of dialogs and search boxes.
 pub const EDITOR: &str = "Input && mode == editor";
+/// The editor while Parameter Info shows several signatures.
+pub const OVERLOADS: &str = "ParameterOverloads > Input && mode == editor";
 /// Off while a dialog is over the workspace (`dialog::shield`): these would act on what is beneath it.
 pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
@@ -370,6 +372,17 @@ pub fn bind(cx: &mut App) {
         // code.extendSelection / shrinkSelection
         KeyBinding::new("alt-up", ExtendSelection, ed),
         KeyBinding::new("alt-down", ShrinkSelection, ed),
+        // While Parameter Info shows several signatures these switch between them.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-up", crate::lsp::PreviousMethodOverload, Some(OVERLOADS)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-down", crate::lsp::NextMethodOverload, Some(OVERLOADS)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-up", crate::lsp::PreviousMethodOverload, Some(OVERLOADS)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-down", crate::lsp::NextMethodOverload, Some(OVERLOADS)),
+        KeyBinding::new("shift-pageup", crate::actions::PageUpWithSelection, ed),
+        KeyBinding::new("shift-pagedown", crate::actions::PageDownWithSelection, ed),
         // code.duplicateLine, deleteLine, moveLine, moveStatement
         KeyBinding::new("cmd-d", DuplicateLine, ed),
         KeyBinding::new("cmd-backspace", DeleteLine, ed),
@@ -836,6 +849,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Choose Lookup Item Replace",
         ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
+        a::<crate::lsp::PreviousMethodOverload>("Code", "code.previousMethodOverload", "Previous Method Overload"),
+        a::<crate::lsp::NextMethodOverload>("Code", "code.nextMethodOverload", "Next Method Overload"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ExpressionTypeInfo>("View", "code.expressionTypeInfo", "Expression Type Info"),
         a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
@@ -934,6 +949,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::mdstyle::CreateLink>("Markdown", "markdown.createLink", "Create Link"),
         a::<crate::mdexport::ExportMarkdown>("Markdown", "markdown.exportHtml", "Export Markdown File to HTML\u{2026}"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
+        a::<crate::actions::PageUp>("Edit", "editor.pageUp", "Page Up"),
+        a::<crate::actions::PageDown>("Edit", "editor.pageDown", "Page Down"),
+        a::<crate::actions::PageUpWithSelection>("Edit", "editor.pageUpWithSelection", "Page Up with Selection"),
+        a::<crate::actions::PageDownWithSelection>("Edit", "editor.pageDownWithSelection", "Page Down with Selection"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),

@@ -126,6 +126,22 @@ fn counts_wait_900_ms_after_an_edit_and_cover_only_what_is_in_view(cx: &mut Test
 }
 
 #[gpui_kit::test]
+fn counts_stay_when_their_declarations_are_scrolled_away(cx: &mut TestAppContext) {
+    let text: String = (0..200).map(|i| format!("fn f{i}() {{}}\n")).collect();
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
+    let view = open(&mut rig);
+    let v = view.clone();
+    wait(&mut rig, "the first pass", |cx| rows(cx, &v).first().is_some_and(|r| r.0 == 0));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, _, cx| s.set_scroll_y_f64(-22. * 150., cx));
+    let v = view.clone();
+    wait(&mut rig, "the pass after the scroll", |cx| rows(cx, &v).last().is_some_and(|r| r.0 > 100));
+    let found = rows(&rig.cx, &view);
+    assert_eq!((found[0].0, found[0].1), (0, Some(1)), "the first declaration keeps its row");
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
 fn a_lens_scrolled_under_the_top_edge_is_cut_there(cx: &mut TestAppContext) {
     let text: String = (0..60).map(|i| format!("fn f{i}() {{}}\n")).collect();
     let (mut rig, _) = rig_fake(cx, &[("a.fk", text.as_bytes())]);
@@ -213,6 +229,41 @@ fn a_server_becoming_ready_recounts_the_usages(cx: &mut TestAppContext) {
     let v = view.clone();
     wait(&mut rig, "the recount", |cx| rows(cx, &v)[0].1 == Some(1));
     assert!(rig.asked("textDocument/references") > before);
+}
+
+/// java-analyzer says so with new code lenses when it has read the project.
+#[gpui_kit::test]
+fn inheritors_the_server_did_not_know_are_asked_again_with_new_lenses(cx: &mut TestAppContext) {
+    let (mut rig, log) = rig_fake(cx, &[("a.fk", b"class Shape\nclass Circle < Shape\n")]);
+    let empty = log.with_extension("log.impl_empty");
+    std::fs::write(&empty, "").unwrap();
+    let view = open(&mut rig);
+    let asked = log.clone();
+    let count = move || {
+        let log = std::fs::read_to_string(&asked).unwrap_or_default();
+        log.lines().filter(|l| l.starts_with("textDocument/implementation")).count()
+    };
+    let first = count.clone();
+    wait(&mut rig, "the first question", |_| first() > 0);
+    // The server becoming ready asks once more: that is over once nothing is asked for a while.
+    let mut before = 0;
+    while before != count() {
+        before = count();
+        rig.settle(Duration::from_millis(1200));
+    }
+    let inheritors = |cx: &gpui_kit::VisualTestContext| {
+        view.read_with(cx, |v, _| v.lens.rows.borrow().iter().find_map(|r| r.inheritors.clone()))
+    };
+    assert_eq!(inheritors(&rig.cx), None);
+    std::fs::remove_file(&empty).unwrap();
+    let events = rig.ws.read_with(&rig.cx, |w, _| w.backend().events.clone());
+    let refresh = ide_core::IdeEvent::LspRefresh {
+        server: ide_core::ServerId(7),
+        kind: ide_core::event::LspRefreshKind::CodeLens,
+    };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(refresh))));
+    wait(&mut rig, "the inheritors", |cx| inheritors(cx).as_deref() == Some("1 inheritor"));
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
 
 #[gpui_kit::test]

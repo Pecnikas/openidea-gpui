@@ -221,8 +221,8 @@ fn svelte_blocks_indent_their_body_and_fold_by_branch(cx: &mut TestAppContext) {
     // The branch and the closing tag go back under the opening one as they are typed.
     press(&mut rig, "x enter { : e l s e");
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "<div>\n  {#if a}\n    x\n  {:else}");
-    // The slash completes the closing tag.
-    press(&mut rig, "} enter y enter { /");
+    // The slash completes the closing tag, which can be typed on all the same.
+    press(&mut rig, "} enter y enter { / i f }");
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "<div>\n  {#if a}\n    x\n  {:else}\n    y\n  {/if}");
 
     let view = open(&mut rig, "B.svelte", 2);

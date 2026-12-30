@@ -628,6 +628,7 @@ pub static EXTS: &[(&str, &str)] = &[
     ("dylib", "file-binary"),
     ("edn", "file-clojure"),
     ("egg", "file-archive"),
+    ("ejs", "file-html"),
     ("entitlements", "file-xml"),
     ("env", "file-dotenv"),
     ("erb", "file-ruby"),

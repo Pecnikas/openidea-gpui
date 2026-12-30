@@ -4704,5 +4704,19 @@
   "{names} also changed one or more of these files. Rolling back loses those tasks' edits too.": "Некоторые из этих файлов менялись и в задачах {names}. При откате их правки тоже пропадут.",
   "{names} also changed this file. Rolling back loses that task's edits too.": "Этот файл менялся и в задаче {names}. При откате её правки тоже пропадут.",
   "{names} also changed this file. Rolling back loses those tasks' edits too.": "Этот файл менялся и в задачах {names}. При откате их правки тоже пропадут.",
-  "Highlights an agent's edits to undo or keep one by one; the agent doesn't wait for you. Works in modes that approve everything, and in those that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной; агент не ждёт вашего решения. Работает в режимах, где всё одобряется автоматически, и в тех, где файлы меняются без запроса, а команды требуют подтверждения."
+  "Highlights an agent's edits to undo or keep one by one; the agent doesn't wait for you. Works in modes that approve everything, and in those that edit files without asking but ask before commands.": "Выделяет правки агента, чтобы отменять или оставлять их по одной; агент не ждёт вашего решения. Работает в режимах, где всё одобряется автоматически, и в тех, где файлы меняются без запроса, а команды требуют подтверждения.",
+  "Array Literal": "Литерал массива",
+  "Fold by Default": "Сворачивать по умолчанию",
+  "Imports": "Импорт",
+  "Method bodies": "Тела методов",
+  "Next Method Overload": "Следующая перегрузка метода",
+  "Object Literal": "Литерал объекта",
+  "Page Down": "Страница вниз",
+  "Page Down with Selection": "Страница вниз с выделением",
+  "Page Up": "Страница вверх",
+  "Page Up with Selection": "Страница вверх с выделением",
+  "Previous Method Overload": "Предыдущая перегрузка метода",
+  "Quotes": "Кавычки",
+  "The body the caret is opened in stays unfolded.": "Тело, в котором при открытии находится курсор, остаётся развёрнутым.",
+  "When a file is opened.": "При открытии файла."
 }

@@ -23,6 +23,7 @@ pub struct Node {
 #[derive(Default)]
 pub struct Outline {
     nodes: Vec<Node>,
+    id: u64,
 }
 
 /// What the web version pins: scopes, not the fields and variables inside them.
@@ -95,7 +96,13 @@ impl Outline {
         }
         let mut nodes = Vec::new();
         walk(items, None, &mut nodes);
-        Self { nodes }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Self { nodes, id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+
+    /// Tells this outline from every other one; an edit that only moves its rows keeps it.
+    pub fn id(&self) -> u64 {
+        self.id
     }
 
     pub fn len(&self) -> usize {
@@ -108,6 +115,12 @@ impl Outline {
 
     pub fn parent_kind(&self, i: usize) -> Option<SymbolKind> {
         self.nodes[i].parent.map(|p| self.nodes[p as usize].kind)
+    }
+
+    /// The first and last rows of the functions and methods.
+    pub fn methods(&self) -> Vec<(usize, usize)> {
+        let method = |n: &&Node| matches!(n.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::Constructor);
+        self.nodes.iter().filter(method).map(|n| (n.start as usize, n.end as usize)).collect()
     }
 
     /// The nodes with the same parent as `i` (the crumb chooser), `i` included, in order.

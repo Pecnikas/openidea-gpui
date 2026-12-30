@@ -34,6 +34,8 @@ const OUTLINE_AFTER_EDIT: Duration = Duration::from_millis(450);
 const OCCURRENCES_AFTER: Duration = Duration::from_millis(100);
 const RUN_AFTER_EDIT: Duration = Duration::from_millis(350);
 const IMPLEMENTED_AFTER: Duration = Duration::from_millis(500);
+/// How often a server that found no implementations is asked again when it has news.
+const ASKED_AGAIN: u8 = 3;
 const STUBS_AFTER_EDIT: Duration = Duration::from_millis(500);
 const BRACKET_SCAN: usize = 20_000;
 const SELECTION_MATCHES: usize = 500;
@@ -313,6 +315,8 @@ pub struct Decor {
     pub(crate) vim_seen: Option<Option<Range<usize>>>,
     /// Counts the outlines received.
     pub(crate) outline_rev: u64,
+    /// How often the implementations were asked again because the server had news, since the last edit.
+    asked_again: u8,
     seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
@@ -385,6 +389,7 @@ impl Decor {
             vim_block: state.create_range_decorations_collection(Vec::new(), cx),
             vim_seen: None,
             outline_rev: 0,
+            asked_again: 0,
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
@@ -549,6 +554,8 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
             crate::lens::recount(view, cx);
+            implemented_later(view, cx);
+            overrides_later(view, cx);
             crate::cppcode::server_changed(view, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::FlutterOutline, .. })
@@ -557,7 +564,14 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             outline_later(view, Duration::ZERO, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
-            crate::lens::recount(view, cx)
+            crate::lens::recount(view, cx);
+            // How java-analyzer says that it has read the project. Asking opens closed files on the server, which can
+            // bring the next refresh: what is known already is not asked again.
+            if view.decor.marks.implemented.borrow().is_empty() && view.decor.asked_again < ASKED_AGAIN {
+                view.decor.asked_again += 1;
+                implemented_later(view, cx);
+                overrides_later(view, cx);
+            }
         }
         BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => {
             crate::cppcode::server_changed(view, cx);
@@ -587,6 +601,7 @@ pub fn shifted(view: &mut DocView, edit: RowEdit) {
 /// The edits of one event are applied; recomputations start their debounce again.
 pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.rev += 1;
+    view.decor.asked_again = 0;
     show_popup(view, None, cx);
     view.decor.run_menu = None;
     crate::agent::review::hunks::edited(view, cx);

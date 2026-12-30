@@ -300,6 +300,8 @@ pub struct DocView {
     pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
     /// The one of the edit whose change event has not come yet.
     pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
+    /// The closing tags of markup the editor wrote, for whoever types them all the same.
+    pub(crate) closing: crate::closetag::Written,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -351,6 +353,8 @@ pub struct DocView {
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
     /// The import block folds once, when the parser has found the folds.
     fold_open: bool,
+    /// Method bodies fold once too, when the outline is there as well.
+    fold_bodies: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
     pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
@@ -928,6 +932,7 @@ impl DocView {
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
+            closing: Default::default(),
             list_open: false,
             mirrored: 0,
             replaced: None,
@@ -961,6 +966,7 @@ impl DocView {
             rename_old: None,
             rename_marks,
             fold_open: !plain,
+            fold_bodies: !plain,
             decor,
             lens,
             jumped: false,
@@ -1097,6 +1103,12 @@ impl DocView {
         self.hints.lookup_inlay(&provider, &state, hints::INLAY_DELAY, hints::INLAY_RETRIES, cx);
         lens::later(self, lens::AFTER, cx);
         state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        provider.learn_triggers(&self.language, cx);
+    }
+
+    /// Whether `c` is before `at` in the text as it was before the edit under way.
+    pub(crate) fn typed_after(&self, at: usize, c: char) -> bool {
+        at <= self.last_text.len() && self.last_text.chars_at(at).reversed().next() == Some(c)
     }
 
     /// The quick documentation window: whether it is pinned, and its text.
@@ -1168,6 +1180,37 @@ impl DocView {
 
     pub fn hints(&self) -> &Hints {
         &self.hints
+    }
+
+    /// Closes Parameter Info, the unpinned Quick Documentation and the macro expansion; whether one was open.
+    pub(crate) fn close_hints(&mut self) -> bool {
+        self.hints.close_signature() | self.quick.close_unpinned() | self.macros.close()
+    }
+
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        match self.language.as_str() {
+            "python" => context.add("PythonEditor"),
+            "ruby" => context.add("RubyEditor"),
+            "http" => context.add("HttpEditor"),
+            "rust" => context.add("RustEditor"),
+            "markdown" | "mdx" => context.add("MarkdownEditor"),
+            _ => {}
+        }
+        if self.hints.has_overloads() {
+            context.add("ParameterOverloads");
+        }
+        context
+    }
+
+    fn switch_overload(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let before = {
+            let s = self.state.read(cx);
+            s.text().slice(0..s.cursor()).to_string()
+        };
+        if self.hints.switch_overload(&before, &self.language, forward) {
+            cx.notify();
+        }
     }
 
     pub fn hints_mut(&mut self) -> &mut Hints {
@@ -3143,6 +3186,7 @@ impl DocView {
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            self.closing.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
@@ -3221,7 +3265,7 @@ impl DocView {
             }
             if !own
                 && event.edits().len() == 1
-                && insert.len() == 1
+                && (matches!(&*insert, "}" | ")" | "]" | ".") || self.language == "svelte" && insert.len() == 1)
                 && let Some((span, indent)) = {
                     let text = after.to_string();
                     crate::indent::dedent_close(&text, edit.start_byte)
@@ -3239,6 +3283,7 @@ impl DocView {
         }
         self.move_marks(replaced, cx);
         self.added_ends.extend(self.pending_end.take());
+        self.closing.settle();
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -3555,6 +3600,11 @@ impl DocView {
             .flatten()
         });
         let Some(f) = follow else { return };
+        match inserted {
+            ">" => self.closing.adds(f.range.start, &f.insert),
+            "/" => self.closing.completes(f.range.start + f.insert.len(), &f.insert),
+            _ => {}
+        }
         let caret = f.caret.unwrap_or_else(|| {
             if f.range.end <= caret { (caret + f.insert.len()).saturating_sub(f.range.len()) } else { caret }
         });
@@ -3780,6 +3830,14 @@ impl DocView {
         let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
         let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let json = (!templates_only && matches!(self.language.as_str(), "json" | "jsonc")).then(|| {
+            let around = if selected { sel.clone() } else { line_start(sel.start)..line_end(sel.start) };
+            crate::jsonsurround::target(&text, around, !selected)
+        });
+        let json = json.flatten();
+        if let Some(target) = &json {
+            entries.splice(0..0, crate::jsonsurround::entries(target.kind));
+        }
         let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
         if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
             entries.push(t::Entry {
@@ -3804,6 +3862,7 @@ impl DocView {
             selection,
             indent,
             postfix: Vec::new(),
+            json: json.map(|t| t.range),
             rev: None,
         });
         cx.notify();
@@ -3912,11 +3971,18 @@ impl DocView {
         if text.slice(pop.range.clone()) != pop.selection {
             return;
         }
+        let (mut range, mut selection, mut indent) = (pop.range.clone(), pop.selection.clone(), pop.indent.clone());
+        if let Some(json) = pop.json.clone().filter(|_| crate::jsonsurround::is_own(entry)) {
+            let line = text.line_start_offset(text.offset_to_point(json.start).row);
+            indent = text.slice(line..json.start).chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+            selection = crate::jsonsurround::surrounded(entry, &text.slice(json.clone()).to_string());
+            range = json;
+        }
         if entry.id == crate::emmet::wrap::ENTRY {
             return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
-        let before = lsp::text_before(&text, pop.range.start);
+        let before = lsp::text_before(&text, range.start);
         let site = t::Site {
             before: &before,
             language: &self.language,
@@ -3926,16 +3992,11 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
-        provider.extras.expect(pop.range.start, snippet.clone());
+        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
-            s.replace_text_in_range_silent(
-                Some(units(pop.range.start)..units(pop.range.end)),
-                &snippet.text,
-                window,
-                cx,
-            );
+            s.replace_text_in_range_silent(Some(units(range.start)..units(range.end)), &snippet.text, window, cx);
             s.focus(window, cx);
         });
     }
@@ -4040,6 +4101,7 @@ impl DocView {
                         selection: String::new(),
                         indent: String::new(),
                         postfix: rows.drain(..).map(|r| r.1).collect(),
+                        json: None,
                         rev: None,
                     });
                     cx.notify();
@@ -5004,7 +5066,16 @@ impl Render for DocView {
         }
         if self.fold_open && !self.state.read(cx).fold_candidates().is_empty() {
             self.fold_open = false;
-            self.state.update(cx, crate::actions::fold_imports);
+            if self.backend.read_effective(|s| s.editor.folding.imports) {
+                self.state.update(cx, crate::actions::fold_imports);
+            }
+        }
+        if self.fold_bodies && !self.fold_open && !self.decor.outline.is_empty() {
+            self.fold_bodies = false;
+            if self.edits == 0 && self.backend.read_effective(|s| s.editor.folding.method_bodies) {
+                let methods = self.decor.outline.methods();
+                self.state.update(cx, |s, cx| crate::actions::fold_bodies(s, &methods, cx));
+            }
         }
         if self.pending_top.is_some() && self.state.read(cx).visible_row_range().is_some() {
             let top = self.pending_top.take().unwrap_or(0);
@@ -5038,11 +5109,7 @@ impl Render for DocView {
             .size_full()
             .flex()
             .flex_col()
-            .when(self.language == "python", |d| d.key_context("PythonEditor"))
-            .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
-            .when(self.language == "http", |d| d.key_context("HttpEditor"))
-            .when(self.language == "rust", |d| d.key_context("RustEditor"))
-            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
+            .key_context(self.key_context())
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -5212,6 +5279,10 @@ impl Render for DocView {
                     this.hints.show_signature(&provider, &state, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::PreviousMethodOverload, _, cx| this.switch_overload(false, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::NextMethodOverload, _, cx| this.switch_overload(true, cx)))
             .on_action(cx.listener(|this, _: &crate::lsp::ShowMacroExpansion, window, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
@@ -5256,7 +5327,8 @@ impl Render for DocView {
                         || crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
                         || crate::goblocks::enter(this, w, cx)
-                        || crate::blocktags::enter_key(this, w, cx))
+                        || crate::blocktags::enter_key(this, w, cx)
+                        || crate::goindent::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }
@@ -5347,7 +5419,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    let closed = this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close();
+                    let closed = this.close_hints();
                     let editing = this.state.read(cx).focus_handle(cx).is_focused(window);
                     if closed
                         || (editing

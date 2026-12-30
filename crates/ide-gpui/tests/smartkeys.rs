@@ -475,3 +475,81 @@ fn a_twig_block_tag_gets_its_end_tag(cx: &mut TestAppContext) {
     assert_eq!(o.typed("{% if a %}"), "{% if a %}|{% endif %}\n");
     assert_eq!(o.typed("x{% endif %}"), "{% if a %}x{% endif %}|\n");
 }
+
+#[gpui_kit::test]
+fn a_closing_tag_typed_in_full_is_not_doubled(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.tsx", "const a = |;\n");
+    for keys in ["<div></div>", "<div>a</div>", "<div><b>a</b> c</div>", "<div id=\"x\">a</div>", "<>a</>"] {
+        for around in ["const a = |;\n", "const a = <p>|</p>;\n"] {
+            o.set(around);
+            assert_eq!(o.typed(keys), around.replace('|', &format!("{keys}|")), "{keys} in {around}");
+        }
+    }
+    // One that had no closing tag gets it on `</`.
+    o.set("const a = (<p><Foo.Bar>x|</p>);\n");
+    assert_eq!(o.typed("</Foo.Bar>"), "const a = (<p><Foo.Bar>x</Foo.Bar>|</p>);\n");
+    // Other text after the completed tag stays.
+    o.set("const a = <b>a|;\n");
+    assert_eq!(o.typed("</bold"), "const a = <b>a</b>bold|;\n");
+    o.set("const a = <b>a|;\n");
+    assert_eq!(o.typed("</div>"), "const a = <b>a</b>div>|;\n");
+    // A tag the editor didn't add is typed as text.
+    o.set("const a = <div>|</div>;\n");
+    assert_eq!(o.typed("</div>"), "const a = <div></div>|</div>;\n");
+    // On two lines the added one stays, with its indentation.
+    o.set("  |\n");
+    o.typed("<div>");
+    let state = o.state.clone();
+    state.update_in(&mut o.rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(7..7, "\n    a\n    \n  ".into())], &[(18..18, false)], window, cx)
+    });
+    assert_eq!(o.marked(), "  <div>\n    a\n    |\n  </div>\n");
+    assert_eq!(o.typed("</div>"), "  <div>\n    a\n  </div>|\n");
+}
+
+#[gpui_kit::test]
+fn a_svelte_or_javadoc_closing_tag_typed_in_full_is_not_doubled(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "App.svelte", "{#if a}x|\n");
+    assert_eq!(o.typed("{/if}"), "{#if a}x{/if}|\n");
+    o.set("{#if a}{#each b as c}x|{/if}\n");
+    assert_eq!(o.typed("{/each}"), "{#if a}{#each b as c}x{/each}|{/if}\n");
+    drop(o);
+    let mut o = Open::new(cx, "A.java", "/** | */\nclass A {}\n");
+    assert_eq!(o.typed("a <b>c"), "/** a <b>c|</b> */\nclass A {}\n");
+    assert_eq!(o.typed("</b> d"), "/** a <b>c</b> d| */\nclass A {}\n");
+    o.set("/** | */\nclass A {}\n");
+    assert_eq!(o.typed("<ul><li>a</li></ul>"), "/** <ul><li>a</li></ul>| */\nclass A {}\n");
+}
+
+#[gpui_kit::test]
+fn braces_of_format_strings_and_latex_math_pair(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.rs", "fn main() { println!(\"|\"); }\n");
+    assert_eq!(o.typed("{"), "fn main() { println!(\"{|}\"); }\n");
+    assert_eq!(o.typed("}"), "fn main() { println!(\"{}|\"); }\n");
+    o.set("fn main() { println!(\"|\"); }\n");
+    o.typed("{");
+    assert_eq!(o.keys("backspace"), "fn main() { println!(\"|\"); }\n");
+    o.setting("editor.smartKeys.pairBrackets", serde_json::json!(false));
+    assert_eq!(o.typed("{"), "fn main() { println!(\"{|\"); }\n");
+    drop(o);
+
+    let mut o = Open::new(cx, "a.tex", "a |\n");
+    assert_eq!(o.typed("$x$"), "a $x$|\n");
+    assert_eq!(o.typed(" \\(y\\)"), "a $x$ \\(y\\)|\n");
+    o.set("|\n");
+    o.typed("$");
+    assert_eq!(o.keys("backspace"), "|\n");
+    o.set("|\n");
+    assert_eq!(o.typed("\\["), "\\[|\\]\n");
+    o.state.update(&mut o.rig.cx, |s, cx| s.set_selected_range(0..4, cx));
+    assert_eq!(o.typed("$").replace('|', ""), "$\\[\\]$\n");
+}
+
+#[gpui_kit::test]
+fn a_jinja_block_tag_gets_its_end_tag(cx: &mut TestAppContext) {
+    let mut o = Open::new(cx, "a.html.j2", "|\n");
+    assert_eq!(o.typed("{% raw %}"), "{% raw %}|{% endraw %}\n");
+    o.set("|\n");
+    assert_eq!(o.typed("{%- if a %}"), "{%- if a %}|{%- endif %}\n");
+    assert_eq!(o.typed("x{% endif %}"), "{%- if a %}x{% endif %}|\n");
+}

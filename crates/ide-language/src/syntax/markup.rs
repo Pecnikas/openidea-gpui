@@ -20,7 +20,7 @@ impl Dialect {
         match language {
             "xml" | "axaml" | "uxml" => Some(Self::Xml),
             "html" | "jsp" | "django-html" | "jinja-html" | "twig" | "freemarker" | "php" | "razor" | "blade"
-            | "erb" => Some(Self::Html),
+            | "erb" | "ejs" => Some(Self::Html),
             "vue" | "svelte" | "astro" => Some(Self::Component),
             _ => None,
         }

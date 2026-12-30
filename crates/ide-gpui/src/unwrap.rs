@@ -78,8 +78,9 @@ fn is_statement(kind: &str) -> bool {
     )
 }
 
-fn clause(kind: &str) -> Option<&'static str> {
+fn clause(kind: &str, language: &str) -> Option<&'static str> {
     Some(match kind {
+        "catch_block" if language == "swift" => "catch",
         "else_clause" => "else",
         "elif_clause" => "elif",
         "else_if_clause" => "else if",
@@ -124,8 +125,8 @@ struct Line<'t> {
 }
 
 /// The text of `body` without its braces, indented by `base`, and the range that stays.
-fn unwrap_body(text: &str, root: Node, body: Node, base: &str) -> (String, Option<Range<usize>>) {
-    let (mut from, mut to) = (body.start_byte(), body.end_byte());
+fn unwrap_body(text: &str, root: Node, body: Range<usize>, base: &str) -> (String, Option<Range<usize>>) {
+    let (mut from, mut to) = (body.start, body.end);
     if text[from..to].starts_with('{') && text[from..to].ends_with('}') && to - from > 1 {
         (from, to) = (from + 1, to - 1);
     }
@@ -167,6 +168,44 @@ fn unwrap_body(text: &str, root: Node, body: Node, base: &str) -> (String, Optio
     (out.join("\n"), Some(retained))
 }
 
+/// The last character before `at` that is not blank, `;` or in a comment.
+fn code_before(text: &str, root: Node, mut at: usize) -> Option<usize> {
+    while let Some((i, c)) = text[..at].char_indices().next_back() {
+        at = i;
+        if c.is_whitespace() || c == ';' {
+            continue;
+        }
+        match literal_at(root, i) {
+            Some((comment, Kind::Comment)) => at = comment.start_byte(),
+            _ => return Some(i),
+        }
+    }
+    None
+}
+
+/// The first such character from `at` on.
+fn code_after(text: &str, root: Node, mut at: usize) -> Option<usize> {
+    while let Some(c) = text[at..].chars().next() {
+        if c.is_whitespace() || c == ';' {
+            at += c.len_utf8();
+            continue;
+        }
+        match literal_at(root, at) {
+            Some((comment, Kind::Comment)) => at = comment.end_byte().max(at + 1),
+            _ => return Some(at),
+        }
+    }
+    None
+}
+
+/// The block around `body`, which the Swift grammar gives without its braces and the comments next to them. `None` when
+/// what is around `body` is no block.
+fn swift_block(text: &str, root: Node, body: Node) -> Option<Range<usize>> {
+    let from = code_before(text, root, body.start_byte())?;
+    let to = code_after(text, root, body.end_byte())?;
+    (text[from..].starts_with('{') && text[to..].starts_with('}')).then_some(from..to + 1)
+}
+
 /// What the parent of a statement takes in its place: any statements, a single one or a block, or a value.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -175,19 +214,23 @@ enum Place {
     Value,
 }
 
-fn place(target: Node, kotlin: bool) -> Place {
+fn place(target: Node, language: &str) -> Place {
     let Some(parent) = target.parent() else { return Place::List };
     let kind = parent.kind();
-    let control = is_statement(kind) || clause(kind).is_some() || matches!(kind, "do_while_statement" | "when_entry");
+    let control =
+        is_statement(kind) || clause(kind, language).is_some() || matches!(kind, "do_while_statement" | "when_entry");
     if control && field(target) != Some("condition") {
         return Place::Body;
     }
-    // Anywhere but in a list of statements a Kotlin `if` or `try` is a value.
-    let list = matches!(
-        kind,
-        "block" | "lambda_literal" | "source_file" | "labeled_expression" | "annotated_expression" | "ERROR"
-    );
-    let value = if kotlin { !list } else { field(target) == Some("value") };
+    // Anywhere but in a list of statements a Kotlin `if` or `try` and a Swift `if` are values.
+    let value = match language {
+        "kotlin" => !matches!(
+            kind,
+            "block" | "lambda_literal" | "source_file" | "labeled_expression" | "annotated_expression" | "ERROR"
+        ),
+        "swift" => !matches!(kind, "statements" | "source_file" | "ERROR"),
+        _ => field(target) == Some("value"),
+    };
     if value { Place::Value } else { Place::List }
 }
 
@@ -231,8 +274,49 @@ fn is_trailing_comment(tail: &str) -> bool {
     COMMENT.is_match(tail)
 }
 
+/// Whether a Swift statement has no value; an `if` or `switch` may have one.
+fn swift_has_no_value(statement: &str) -> bool {
+    static NO_VALUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:throw|return|break|continue|fallthrough|for|while|repeat|do|guard|defer)\b").unwrap()
+    });
+    NO_VALUE.is_match(statement)
+}
+
+/// Where the label before the Swift statement at `at` starts, unless `inner`, the only one left, can have it.
+fn swift_label(text: &str, root: Node, from: usize, at: usize, inner: Option<&str>) -> Option<usize> {
+    static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}_][\p{L}\p{N}_]*\s*:\s*$").unwrap());
+    static LABELLED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:for|while|repeat|if|switch|do)\b").unwrap());
+    let start = from + LABEL.find(&text[from..at])?.start();
+    (literal_at(root, start).is_none() && !inner.is_some_and(|i| LABELLED.is_match(i))).then_some(start)
+}
+
+/// The place of a body in the text, with its braces, and its only statement.
+struct Body<'t> {
+    range: Range<usize>,
+    statement: Option<Node<'t>>,
+}
+
+fn body_of<'t>(text: &str, root: Node, node: Node<'t>, language: &str) -> Option<Body<'t>> {
+    let mut cursor = node.walk();
+    let mut statements = node.named_children(&mut cursor);
+    if language == "swift" && node.kind() == "statements" {
+        let range = swift_block(text, root, node)?;
+        let alone = |s: &Node| {
+            code_before(text, root, s.start_byte()) == Some(range.start)
+                && code_after(text, root, s.end_byte()) == Some(range.end - 1)
+        };
+        let statement = statements.find(|s| !s.kind().contains("comment")).filter(alone);
+        return Some(Body { range, statement });
+    }
+    let raw = &text[node.byte_range()];
+    let inner = raw.strip_prefix('{').and_then(|r| r.strip_suffix('}')).unwrap_or(raw).trim();
+    let statement = statements.next().filter(|s| text[s.byte_range()] == *inner && !s.kind().contains("comment"));
+    Some(Body { range: node.byte_range(), statement })
+}
+
 /// `None` when the body can't take the place of the statement.
 fn choice(text: &str, root: Node, label: String, target: Node, body: Node, language: &str) -> Option<Choice> {
+    let Body { range: body, statement } = body_of(text, root, body, language)?;
     let node = target;
     let target = node.byte_range();
     let (first, last) = (line_start(text, target.start), line_end(text, target.end));
@@ -241,27 +325,43 @@ fn choice(text: &str, root: Node, label: String, target: Node, body: Node, langu
     let tail = &text[target.end..last];
     let starts_line = text[first..target.start].trim().is_empty();
     let whole_lines = starts_line && tail.trim().is_empty();
-    let raw = &text[body.byte_range()];
+    let raw = &text[body.clone()];
     // In the middle of a line (`} else if (…) {…}`) the branch stays a block with braces.
     let block = Choice {
         label: label.clone(),
         insert: raw.to_owned(),
-        retained: Some(body.byte_range()),
+        retained: Some(body.clone()),
         range: target.clone(),
         target: target.clone(),
     };
     let inline = |insert: String, retained: Option<Range<usize>>| {
         Some(Choice { label: label.clone(), insert, retained, range: target.clone(), target: target.clone() })
     };
+    // Puts `insert` in the place of the statement from `from` on: the rest of the line must not end up in a comment
+    // that ends the body.
+    let swift = language == "swift";
+    let in_line = |insert: String, retained: Option<Range<usize>>, from: usize| {
+        let comment = insert.rsplit('\n').next().is_some_and(|l| l.contains("//"));
+        let more = comment && !tail.trim().is_empty() && !is_trailing_comment(tail);
+        // Swift takes no `;` at the start of a line.
+        let rest = tail.trim_start();
+        let rest = rest.strip_prefix(';').unwrap_or(rest).trim_start();
+        let to = target.end + if more && swift { tail.len() - rest.len() } else { 0 };
+        let end = if more { format!("\n{indent}") } else { String::new() };
+        Some(Choice {
+            label: label.clone(),
+            insert: format!("{}{end}", insert.trim_start()),
+            retained,
+            range: from..to,
+            target: target.clone(),
+        })
+    };
     if raw.len() > 1 && raw.starts_with('{') && raw.ends_with('}') {
         // In Kotlin braces that follow no keyword make a lambda, which nothing calls.
         let kotlin = language == "kotlin";
         let inner = raw[1..raw.len() - 1].trim();
-        let mut cursor = body.walk();
-        let mut statements = body.named_children(&mut cursor);
-        let statement = statements.next().filter(|s| text[s.byte_range()] == *inner && !s.kind().contains("comment"));
         let declares = |n: &Node| n.kind().contains("declaration") || n.kind().contains("function");
-        let mut place = place(node, kotlin);
+        let mut place = place(node, language);
         let above = (kotlin && place == Place::List && starts_line && first > 0)
             .then(|| loop_header(&text[line_start(text, first - 1)..first - 1]))
             .flatten();
@@ -281,6 +381,17 @@ fn choice(text: &str, root: Node, label: String, target: Node, body: Node, langu
                 let whole = word || node.parent().is_some_and(|p| is_whole_value(p.kind()));
                 return inline(if whole { value.to_owned() } else { format!("({value})") }, retained);
             }
+            Place::Value if swift => {
+                let alone = statement.filter(|s| {
+                    let kind = s.kind();
+                    !(kind.contains("assignment") || kind.contains("declaration"))
+                        && !swift_has_no_value(&text[s.byte_range()])
+                });
+                alone?;
+                let (insert, retained) = unwrap_body(text, root, body, indent);
+                return in_line(insert, retained, target.start);
+            }
+            Place::Body if swift => return Some(block),
             // Without braces only the first statement would belong to the loop or branch around, and an `else` after
             // it could go to another `if`.
             Place::Body => {
@@ -291,13 +402,12 @@ fn choice(text: &str, root: Node, label: String, target: Node, body: Node, langu
                 }
             }
             Place::Value if statement.is_none() || inner.ends_with(';') => return Some(block),
-            Place::List if kotlin && !whole_lines => {
+            Place::List if (kotlin || swift) && !whole_lines => {
                 let (insert, retained) = unwrap_body(text, root, body, indent);
-                // The rest of the line must not end up in a comment that ends the body.
-                let comment = insert.rsplit('\n').next().is_some_and(|l| l.contains("//"));
-                let more = comment && !tail.trim().is_empty() && !is_trailing_comment(tail);
-                let end = if more { format!("\n{indent}") } else { String::new() };
-                return inline(format!("{}{end}", insert.trim_start()), retained);
+                let from = node.parent().map_or(0, |p| p.start_byte());
+                let only = statement.map(|s| &text[s.byte_range()]);
+                let label = swift.then(|| swift_label(text, root, from, target.start, only)).flatten();
+                return in_line(insert, retained, label.unwrap_or(target.start));
             }
             _ => {}
         }
@@ -327,8 +437,8 @@ pub fn choices(text: &str, root: Node, at: usize, language: &str) -> Vec<Choice>
     let Some(mut child) = root.named_descendant_for_byte_range(at, at) else { return out };
     while let Some(node) = child.parent() {
         let body = std::mem::replace(&mut child, node);
-        let clause = clause(node.kind());
-        let branch = self::clause(body.kind()).is_some();
+        let clause = clause(node.kind(), language);
+        let branch = self::clause(body.kind(), language).is_some();
         if clause.is_none() && !is_statement(node.kind()) || branch || !is_body(body) {
             continue;
         }
@@ -342,6 +452,16 @@ pub fn choices(text: &str, root: Node, at: usize, language: &str) -> Vec<Choice>
         let label = match clause {
             Some(word) => word.to_owned(),
             None if field(body) == Some("alternative") => "else".to_owned(),
+            // The Swift grammar has no fields for the branches.
+            None if language == "swift"
+                && text[node.start_byte()..body.start_byte()]
+                    .trim_end()
+                    .trim_end_matches('{')
+                    .trim_end()
+                    .ends_with("else") =>
+            {
+                "else".to_owned()
+            }
             None => {
                 let word: String =
                     text[target.byte_range()].chars().take_while(|c| c.is_ascii_alphabetic() || *c == '_').collect();
@@ -467,6 +587,36 @@ mod tests {
             at("rust", "fn f() {\n    loop {\n        a|();\n    }\n}\n"),
             found(&[("loop", "fn f() {\n    a|();\n}\n")])
         );
+    }
+
+    #[test]
+    fn swift_code_stays_valid() {
+        let chain = "if a {\n    x()\n} else if b {\n    y|()\n} else {\n    z()\n}";
+        assert_eq!(
+            at("swift", chain),
+            found(&[
+                ("if", "if a {\n    x()\n} else {\n    y|()\n}"),
+                ("else", "if b {\n    y|()\n} else {\n    z()\n}"),
+            ])
+        );
+        for (marked, label, want) in [
+            ("if a { x() }\nelse\nif b { y|() }", "if", "if a { x() }\nelse\n{ y|() }"),
+            ("if a { // why {\n    /* } */\n    x|();\n    // end }\n}", "if", "// why {\n/* } */\nx|();\n// end }"),
+            ("do {\n    try x|()\n} catch {\n    z()\n}", "do", "try x|()"),
+            ("do {\n    try x()\n} catch let e as E {\n    y|(e)\n} catch {\n    z()\n}", "catch", "y|(e)"),
+            ("xs.forEach { if $0 { x|(); y() } }", "if", "xs.forEach { x|(); y() }"),
+            ("  outer: for x in xs { y|(x) }", "for", "  y|(x)"),
+            ("let v = if a { |1 } else { 2 }", "if", "let v = |1"),
+            ("a()\n// note:\nif b {\n    x|()\n} // why", "if", "a()\n// note:\nx|() // why"),
+            ("if b {\n    x|() // c\n}; y()", "if", "x|() // c\ny()"),
+        ] {
+            let all = at("swift", marked);
+            assert_eq!(all.first(), Some(&(label.to_owned(), want.to_owned())), "{marked}");
+        }
+        assert_eq!(at("swift", "let v = if a { 1 } else { throw |E() }"), []);
+        let labelled = at("swift", "outer: for x in xs { for y in ys { if y { continue| outer } } }");
+        let want = "outer: for y in ys { if y { continue| outer } }";
+        assert_eq!(labelled.last(), Some(&("for".to_owned(), want.to_owned())));
     }
 
     #[test]

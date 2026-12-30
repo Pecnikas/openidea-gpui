@@ -149,6 +149,18 @@ fn stays_closed(rig: &mut common::Rig, state: &gpui_kit::Entity<gpui_kit::compon
 }
 
 #[gpui_kit::test]
+fn a_character_the_server_declares_opens_the_list(cx: &mut TestAppContext) {
+    let (mut rig, state) = typing_rig(cx);
+    rig.until_clocked("the server", |_| true);
+    rig.settle(Duration::from_millis(500));
+    rig.cx.simulate_keystrokes("+");
+    stays_closed(&mut rig, &state);
+    rig.cx.simulate_keystrokes("%");
+    let s = state.clone();
+    rig.until_clocked("the menu", move |cx| s.read_with(cx, |s, _| s.completion_menu_state().open));
+}
+
+#[gpui_kit::test]
 fn backspace_inside_the_typed_word_keeps_the_menu_open_and_leaving_it_closes_it(cx: &mut TestAppContext) {
     let (mut rig, state) = typing_rig(cx);
     rig.cx.simulate_keystrokes(".");
@@ -310,4 +322,36 @@ fn a_name_accepted_in_a_plain_python_string_makes_it_an_f_string(cx: &mut TestAp
     rig.cx.dispatch_action(gpui_kit::component::input::Undo);
     let undone = state.read_with(&rig.cx, |s, _| s.text().to_string());
     assert!(!undone.contains("f\"") && !undone.contains("alpha}"), "one step takes it all back: {undone}");
+}
+
+/// Parameter Info lists the overloads; the keys that switch them do something else without any.
+#[gpui_kit::test]
+fn the_overload_picked_in_parameter_info_stays_while_the_call_is_typed(cx: &mut TestAppContext) {
+    let (previous, next) = if cfg!(target_os = "macos") { ("alt-up", "alt-down") } else { ("ctrl-up", "ctrl-down") };
+    let (mut rig, state) = typing_rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let shows = |rig: &mut common::Rig, label: &'static str| {
+        let v = view.clone();
+        rig.until_clocked(label, move |cx| {
+            cx.update(|window, _| window.refresh());
+            v.update(cx, |v, _| v.hints_mut().active_signature().as_deref() == Some(label))
+        });
+    };
+    rig.cx.simulate_input("pick(");
+    shows(&mut rig, "pick()");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("parameter-info-count").is_some());
+    rig.cx.simulate_keystrokes(next);
+    shows(&mut rig, "pick(a)");
+    rig.cx.simulate_keystrokes(previous);
+    rig.cx.simulate_keystrokes(previous);
+    shows(&mut rig, "pick(a, b)");
+    let asked = rig.asked("textDocument/signatureHelp");
+    rig.cx.simulate_input("1, ");
+    rig.settle(Duration::from_millis(600));
+    assert!(rig.asked("textDocument/signatureHelp") > asked);
+    shows(&mut rig, "pick(a, b)");
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "pick(1, )");
 }

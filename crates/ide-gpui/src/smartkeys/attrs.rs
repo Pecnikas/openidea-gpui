@@ -89,6 +89,15 @@ fn unpaired(text: &str, name: &str) -> (usize, usize) {
     (open, close)
 }
 
+/// Whether every HTML element opened in `html`, Javadoc text, is closed in it, but for those that need no closing tag.
+pub fn all_closed(html: &str) -> bool {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(&format!(r"(?i)<(?:/(?:{PAIRED})\s*|({PAIRED})\b[^<>]*)>")).unwrap());
+    let (html, _) = without_inline_tags(html);
+    html.is_empty()
+        || TAG.captures_iter(&html).filter_map(|m| m.get(1)).all(|name| unpaired(&html, name.as_str()).0 == 0)
+}
+
 /// The Javadoc comment of a Java file around `at`: strings and other comments before it are told apart.
 fn javadoc(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
     let bytes = text.as_bytes();
