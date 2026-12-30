@@ -222,7 +222,7 @@ impl AgentPanel {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         let Some(task) = this.selected.clone() else { return };
                                         let paths = this.strip_paths();
-                                        this.ask_roll_back(task, AgentChangesView::SinceStart, paths, window, cx)
+                                        this.ask_roll_back(task, AgentChangesView::SinceStart, paths, true, window, cx)
                                     })),
                             )
                             .when(!worktree, |d| {

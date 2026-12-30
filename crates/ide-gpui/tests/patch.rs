@@ -350,6 +350,37 @@ fn a_file_the_patch_creates_is_overwritten_only_when_chosen(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_file_that_came_after_the_preview_is_asked_about(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("one.txt"), "mine one\n").unwrap();
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let dialog =
+        rig.cx.update(|window, cx| ide_gpui::git::open_apply_patch(git.clone(), Some(TWO_NEW.into()), window, cx));
+    previewed(&mut rig, &dialog);
+    let states = |rig: &Rig| dialog.read_with(&rig.cx, |d, _| d.files().iter().map(|f| f.exists).collect::<Vec<_>>());
+    assert_eq!(states(&rig), [true, false]);
+
+    // The question names the first file only; the second one comes while it is open.
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
+    rig.cx.run_until_parked();
+    std::fs::create_dir(dir.join("sub")).unwrap();
+    std::fs::write(dir.join("sub/two.txt"), "mine two\n").unwrap();
+    click(&mut rig, "overwrite-apply");
+    rig.until("the file is noticed", |cx| {
+        dialog.read_with(cx, |d, _| !d.applying() && d.files().iter().all(|f| f.exists))
+    });
+    assert_eq!((read("one.txt").as_str(), read("sub/two.txt").as_str()), ("mine one\n", "mine two\n"));
+
+    // It asks again, now about both.
+    click(&mut rig, "overwrite-file-1");
+    click(&mut rig, "overwrite-apply");
+    rig.until("the overwritten file", |_| std::fs::read_to_string(dir.join("one.txt")).is_ok_and(|t| t == "patch\n"));
+    rig.until("the end", |cx| !dialog.read_with(cx, |d, _| d.applying()));
+    assert_eq!(read("sub/two.txt"), "mine two\n");
+}
+
+#[gpui_kit::test]
 fn a_directory_of_the_patch_is_left_out_with_its_files(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);

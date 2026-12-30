@@ -1475,7 +1475,7 @@ async fn agent_review_conflict_keeps_the_lines_of_the_buffer_and_refuses_undo() 
     f.finish(&id).await;
     // Rolling the task's file back reads the disk, not the buffer.
     let task = f.host.project("main").unwrap().agents.task_snapshot(&id).unwrap().id;
-    agent_rollback_changes(&f.host, "main", task, None, Default::default()).await.unwrap();
+    agent_rollback_changes(&f.host, "main", task, None, Default::default(), None).await.unwrap();
     assert_eq!(fs::read_to_string(&path).unwrap(), "one\ntwo\nTHREE\n");
     assert_eq!(docs.open(&path).unwrap().text, "typed\none\nTWO\nTHREE\n");
     assert_eq!(lines(agent_review_hunks(&f.host, "main", path.clone()).await.unwrap()), [2]);
