@@ -362,7 +362,7 @@ fn apply_over(base: &Overrides, overrides: &Overrides, cx: &mut App) {
             }
         }
         if contexts.is_empty() {
-            let context = if entry.id.starts_with(MACRO_PREFIX) { crate::keymap::EDITOR } else { "Workspace" };
+            let context = if entry.id.starts_with(MACRO_PREFIX) { crate::keymap::EDITOR } else { crate::keymap::WS };
             contexts.push(KeyBindingContextPredicate::parse(context).ok().map(Rc::new));
         }
         let active: Vec<KeyBinding> =

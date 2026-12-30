@@ -476,8 +476,9 @@ impl Render for CloneDialog {
         };
         let cloning = self.cloning.is_some();
         let can_clone = !cloning && self.selected.is_some();
-        div()
-            .id("gitlab-clone-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield(div().id("gitlab-clone-scrim"), close)
             .absolute()
             .size_full()
             .flex()

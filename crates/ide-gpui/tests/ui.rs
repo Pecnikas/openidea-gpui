@@ -221,6 +221,83 @@ fn the_tree_creates_and_renames_items(cx: &mut TestAppContext) {
     rig.until("the rename", |_, _| b.is_file() && !a.exists());
 }
 
+#[gpui_kit::test]
+fn typing_replaces_the_value_a_question_starts_with(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x"), (".gitignore", "x"), ("Makefile", "x"), ("lib.v2/b.tar.gz", "x")]);
+    rig.until("the listing", |ws, cx| ws.read_with(cx, |w, cx| w.tree().read(cx).visible().len() == 4));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    // A file keeps its extension; a folder, a dotfile and a name without a dot are replaced whole.
+    for (name, selected, typed) in
+        [("a.txt", 0..1, "new.txt"), (".gitignore", 0..10, "new"), ("Makefile", 0..8, "new"), ("lib.v2", 0..6, "new")]
+    {
+        let path = rig.project().join(name);
+        rig.cx.update(|window, cx| {
+            rig.ws.update(cx, |w, cx| {
+                w.tree().update(cx, |t, cx| {
+                    t.select(path, cx);
+                    t.rename_selected(window, cx);
+                })
+            })
+        });
+        let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the name field");
+        let start = input.read_with(&rig.cx, |i, _| (i.value().to_string(), i.selected_range()));
+        assert_eq!(start, (name.to_owned(), selected));
+        rig.cx.simulate_input("new");
+        assert_eq!(input.read_with(&rig.cx, |i, _| i.value().to_string()), typed);
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.dismiss(window, cx)));
+    }
+}
+
+/// Enter comes with a line break, on macOS and in the tests, which must not replace the selected value.
+#[gpui_kit::test]
+fn enter_answers_a_question_with_the_value_it_starts_with(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    for file_name in [false, true] {
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let given = answer.clone();
+        let prompt = ide_gpui::prompt::Prompt {
+            title: "Name".into(),
+            body: String::new(),
+            input: Some("a.txt".into()),
+            choices: vec![
+                ide_gpui::prompt::Choice::new("OK", move |text, _, _| *given.borrow_mut() = text).primary(),
+                ide_gpui::prompt::Choice::cancel(),
+            ],
+        };
+        rig.cx.update(|window, cx| {
+            overlay.update(cx, |o, cx| match file_name {
+                true => o.ask_file_name(prompt, window, cx),
+                false => o.ask(prompt, window, cx),
+            })
+        });
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes("enter");
+        assert_eq!(answer.borrow().as_deref(), Some("a.txt"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let prompt = ide_gpui::prompt::Prompt {
+        title: "Message".into(),
+        body: String::new(),
+        input: None,
+        choices: vec![ide_gpui::prompt::Choice::cancel()],
+    };
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask_message(prompt, "Fix\n\nthe é", window, cx)));
+    let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 11..11);
+    rig.cx.simulate_input("!");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!");
+    // Enter adds a line here and does not answer.
+    rig.cx.simulate_keystrokes("enter");
+    assert_eq!(area.read_with(&rig.cx, |a, _| a.value().to_string()), "Fix\n\nthe é!\n");
+    assert!(overlay.read_with(&rig.cx, |o, _| o.is_open()));
+}
+
 /// The default disks of macOS and Windows ignore case: README.md is Readme.md itself, not a file in the way.
 #[cfg(any(target_os = "macos", windows))]
 #[gpui_kit::test]

@@ -7,7 +7,7 @@ use crate::icons;
 use crate::plugins::ui::{MenuEntry, RunCommand};
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::theme::{self, metrics};
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{self, Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::IdeEvent;
@@ -2792,6 +2792,7 @@ impl Tree {
         if self.blocked_by_unsaved(&path, cx) {
             return;
         }
+        let folder = self.rows.iter().any(|r| r.path == path && r.dir);
         let this = cx.entity();
         let current = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let prompt = Prompt {
@@ -2807,7 +2808,10 @@ impl Tree {
                 Choice::cancel(),
             ],
         };
-        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        self.overlay.update(cx, |o, cx| match folder {
+            true => o.ask(prompt, window, cx),
+            false => o.ask_file_name(prompt, window, cx),
+        });
     }
 
     fn rename(&mut self, from: PathBuf, name: String, window: &mut Window, cx: &mut Context<Self>) {
@@ -3286,12 +3290,13 @@ impl Tree {
             let b = b.read(cx);
             !sel.is_empty() && sel.iter().all(|p| b.has_path(p))
         });
+        let keys = |mac: &'static str, other: &'static str| if cfg!(target_os = "macos") { mac } else { other };
         let mut rows = vec![
             MenuRow::Sub { label: "New".into(), rows: self.new_rows_here() },
             MenuRow::item(SEND_TO_AGENT, "Send to Agent").when(inside && !sel.is_empty()),
             MenuRow::Sep,
-            MenuRow::item(CUT, "Cut").when(!sel.is_empty()),
-            MenuRow::item(COPY, "Copy").when(!sel.is_empty()),
+            MenuRow::item(CUT, "Cut").hint(keys("\u{2318}X", "Ctrl+X")).when(!sel.is_empty()),
+            MenuRow::item(COPY, "Copy").hint(keys("\u{2318}C", "Ctrl+C")).when(!sel.is_empty()),
             MenuRow::Sub {
                 label: "Copy Path/Reference\u{2026}".into(),
                 rows: [
@@ -3301,7 +3306,7 @@ impl Tree {
                 ]
                 .into(),
             },
-            MenuRow::item(PASTE, "Paste").when(self.clip.is_some()),
+            MenuRow::item(PASTE, "Paste").hint(keys("\u{2318}V", "Ctrl+V")).when(self.clip.is_some()),
             MenuRow::Sep,
             MenuRow::item(OPEN, "Jump to Source").hint("F4").when(single),
             MenuRow::Sep,
@@ -4067,6 +4072,14 @@ impl Tree {
         crate::session::ui_store(&self.backend.dirs.data, "tree", &options);
     }
 
+    /// The shortcuts of Cut, Copy and Paste; in the name editor they belong to its text.
+    fn clipboard(&mut self, command: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.inline.is_some() {
+            return cx.propagate();
+        }
+        self.run_command(command, window, cx);
+    }
+
     /// Copies or moves what Copy or Cut took into the selected folder; a name that is taken is never overwritten.
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((paths, cut)) = self.clip.clone() else { return };
@@ -4640,6 +4653,9 @@ impl Render for Tree {
                     cx.propagate();
                 }
             }))
+            .on_action(cx.listener(|this, _: &input::Cut, window, cx| this.clipboard(cmd::CUT, window, cx)))
+            .on_action(cx.listener(|this, _: &input::Copy, window, cx| this.clipboard(cmd::COPY, window, cx)))
+            .on_action(cx.listener(|this, _: &input::Paste, window, cx| this.clipboard(cmd::PASTE, window, cx)))
             .on_action(cx.listener(|this, _: &MoveTo, window, cx| this.run_command(cmd::MOVE, window, cx)))
             .on_action(cx.listener(|this, _: &CopyTo, window, cx| this.run_command(cmd::COPY_TO, window, cx)))
             .on_action(cx.listener(|this, _: &ConvertToPackage, window, cx| this.convert_action(true, window, cx)))

@@ -283,8 +283,9 @@ impl Render for CreateMrDialog {
                 .child(div().w(px(100.)).text_color(p.fg_secondary).child(label))
                 .child(div().flex_1().min_w_0().child(field))
         };
-        div()
-            .id("gitlab-create-mr-scrim")
+        let this = cx.entity();
+        let close = move |_: &mut Window, cx: &mut App| this.update(cx, |this, cx| this.close(cx));
+        crate::dialog::shield(div().id("gitlab-create-mr-scrim"), close)
             .absolute()
             .size_full()
             .flex()

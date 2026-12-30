@@ -34,16 +34,6 @@ impl Catalog {
     }
 }
 
-fn empty() -> Session {
-    Session {
-        version: 1,
-        active_pane: 0,
-        layout: Layout::Pane { tabs: vec![], active: 0 },
-        files: BTreeMap::new(),
-        tools: None,
-    }
-}
-
 /// Drop missing files and project paths that resolve outside the project, preserving the active tab
 /// and pane indices as tabs disappear. A file opened from outside the project stays while it exists.
 /// A dirty deleted file is already open and can still be placed in its saved pane.
@@ -144,7 +134,7 @@ impl Tracker {
 
 impl Workspace {
     fn snapshot_context(&self, cx: &App) -> Session {
-        self.editors.read(cx).snapshot(cx).unwrap_or_else(empty)
+        self.editors.read(cx).snapshot(cx).unwrap_or_else(Session::empty)
     }
 
     pub fn save_context(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -372,7 +362,7 @@ mod tests {
         let file = root.join("file.txt");
         std::fs::write(&file, "unchanged").unwrap();
         let name = file.display().to_string();
-        let mut session = empty();
+        let mut session = Session::empty();
         session.layout = Layout::Split {
             dir: "row".into(),
             children: vec![
@@ -384,7 +374,7 @@ mod tests {
         session.files.insert(name.clone(), View { head: 4, anchor: 2, top_line: 1 });
         let mut catalog = Catalog::default();
         catalog.named.insert("work".into(), session.clone());
-        catalog.named.insert("review".into(), empty());
+        catalog.named.insert("review".into(), Session::empty());
         catalog.branches.insert("main".into(), session.clone());
         catalog.write(&data, &root).unwrap();
         assert_eq!(Catalog::read(&data, &root).unwrap().named, catalog.named);
@@ -412,7 +402,7 @@ mod tests {
         std::fs::write(&inner, "in").unwrap();
         std::fs::write(&outer, "out").unwrap();
         let names = [&inner, &outer, &gone].map(|p| p.display().to_string());
-        let mut session = empty();
+        let mut session = Session::empty();
         session.layout = Layout::Pane { tabs: names.to_vec(), active: 1 };
         for name in &names {
             session.files.insert(name.clone(), View { head: 1, anchor: 1, top_line: 0 });
@@ -439,7 +429,7 @@ mod tests {
         let file = dir.path().join("link/root/a.txt");
         std::fs::write(&file, "a").unwrap();
         let name = file.display().to_string();
-        let mut session = empty();
+        let mut session = Session::empty();
         session.layout = Layout::Pane { tabs: vec![name.clone()], active: 0 };
         session.files.insert(name, View { head: 1, anchor: 1, top_line: 0 });
         let root = real.join("root").canonicalize().unwrap();
@@ -451,7 +441,7 @@ mod tests {
     #[test]
     fn the_files_of_a_windows_host_are_looked_up_over_there() {
         let names = ["C:/src/app/a.txt", "D:/notes.txt", "C:/src/app/gone.txt", "a.txt"].map(String::from);
-        let mut session = empty();
+        let mut session = Session::empty();
         session.layout = Layout::Pane { tabs: names.to_vec(), active: 0 };
         let there = |p: &Path| !p.ends_with("gone.txt");
         let (kept, missing) = prepare(session, Path::new("C:/src/app"), &HashSet::new(), Some(&there));
@@ -463,11 +453,11 @@ mod tests {
     fn branch_tracker_only_transitions_after_head_changes() {
         let mut tracker = Tracker::default();
         assert!(tracker.changed(Some("A".into()), 1).is_none());
-        tracker.pending = Some((1, empty()));
+        tracker.pending = Some((1, Session::empty()));
         assert!(tracker.changed(Some("A".into()), 2).is_none());
         assert!(tracker.pending.is_none());
-        tracker.pending = Some((2, empty()));
-        assert_eq!(tracker.changed(Some("B".into()), 3), Some(("A".into(), "B".into(), Some(empty()))));
+        tracker.pending = Some((2, Session::empty()));
+        assert_eq!(tracker.changed(Some("B".into()), 3), Some(("A".into(), "B".into(), Some(Session::empty()))));
         assert_eq!(tracker.changed(Some("A".into()), 4), Some(("B".into(), "A".into(), None)));
         assert!(tracker.changed(None, 5).is_none());
     }
