@@ -4873,7 +4873,9 @@ impl Render for DocView {
         let quick_doc = self.quick.view(&self.state.clone(), cx);
         let macro_popup = crate::macroexp::view(self, cx);
         let token_panel = crate::tokeninfo::view(self, cx);
-        if std::mem::take(&mut self.focus_pending) {
+        // A dialog that is open, such as Settings during the start, keeps the keyboard; the file gets it afterwards.
+        if self.focus_pending && !gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
+            self.focus_pending = false;
             let grid = self.grid_focus().filter(|_| !show_text);
             let handle = grid.unwrap_or_else(|| self.state.read(cx).focus_handle(cx));
             if !self.overlay.update(cx, |o, _| o.keep_focus_for(handle.clone())) {

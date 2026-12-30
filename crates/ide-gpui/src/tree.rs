@@ -1205,8 +1205,12 @@ impl Tree {
                             this.prefetch(&dir, cx);
                         }
                         Err(e) => {
-                            let message = format!("Cannot read {}: {}", dir.display(), e.message);
-                            this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                            // A folder deleted since it was listed only leaves the tree; the project's own is missed.
+                            let gone = e.kind == ide_core::error::ErrorKind::NotFound;
+                            if !gone || this.root.as_ref() == Some(&dir) {
+                                let message = format!("Cannot read {}: {}", dir.display(), e.message);
+                                this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                            }
                             this.children.remove(&dir);
                             this.expanded.remove(&dir);
                         }

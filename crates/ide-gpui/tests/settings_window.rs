@@ -4,6 +4,7 @@
 mod common;
 
 use gpui_kit::TestAppContext;
+use gpui_kit::component::WindowExt as _;
 use ide_gpui::settings::{self, Draft, Opt, PageScope, PageSpec, Section, SettingsView};
 use serde_json::json;
 
@@ -426,4 +427,27 @@ fn balloons_leave_the_buttons_of_settings_free(cx: &mut TestAppContext) {
     rig.cx.simulate_click(cancel.center(), Default::default());
     rig.cx.run_until_parked();
     assert!(rig.cx.update(|_, cx| settings::dialog_view(cx)).is_none(), "Cancel closed the dialog");
+}
+
+/// A file that finishes opening behind the dialog, as those of the last session do at the start.
+#[gpui_kit::test]
+fn a_file_that_opens_behind_settings_leaves_it_the_keyboard(cx: &mut TestAppContext) {
+    let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.cx.update(|window, cx| settings::open(backend, None, window, cx));
+    rig.cx.run_until_parked();
+    let settings_focus = rig.cx.update(|window, cx| window.focused(cx)).expect("the search of Settings");
+    let (ws, file) = (rig.ws.clone(), rig.project().join("a.txt"));
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.update(|window, _| settings_focus.is_focused(window)), "Settings keeps the keyboard");
+    rig.cx.update(|window, cx| window.close_dialog(cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let state = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).state.clone());
+    let editing = rig.cx.update(|window, cx| gpui_kit::Focusable::focus_handle(state.read(cx), cx).is_focused(window));
+    assert!(editing, "the file has it once Settings is closed");
 }

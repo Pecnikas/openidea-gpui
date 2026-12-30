@@ -1401,3 +1401,17 @@ fn a_copied_java_file_takes_the_package_of_its_folder(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "package a;\nclass A {}\n");
 }
+
+#[gpui_kit::test]
+fn a_folder_that_is_gone_leaves_the_tree_without_a_word(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.click("tree-row-0");
+    rig.until("sub open", |r| r.visible().contains(&"c.txt".to_owned()));
+    std::fs::remove_dir_all(rig.project.join("sub")).unwrap();
+    let tree = rig.tree();
+    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.reload(window, cx)));
+    rig.until("the folder gone", |r| !r.visible().contains(&"sub".to_owned()));
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let said = overlay.read_with(&rig.cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert!(!said.iter().any(|t| t.contains("Cannot read")), "{said:?}");
+}
