@@ -40,6 +40,7 @@ mod relations;
 mod rows;
 mod script;
 mod tree;
+mod viewopts;
 mod xlsx;
 
 pub use ddl::{DdlView, ddl_key};
@@ -69,6 +70,8 @@ actions!(
         GoToDdl,
         RunSqlScript,
         ShowTableSizes,
+        GroupByPrefix,
+        NaturalOrder,
         ExpandColumnList
     ]
 );
@@ -1018,6 +1021,8 @@ pub enum Node {
     Column(String, String, String, String),
     /// The folder with the partitions of a table.
     Partitions(String, String, String),
+    /// The tables and views of a schema whose names start with the same prefix.
+    Prefix(String, String, String),
 }
 
 impl Node {
@@ -1028,7 +1033,8 @@ impl Node {
             | Node::Schema(id, _)
             | Node::Table(id, ..)
             | Node::Column(id, ..)
-            | Node::Partitions(id, ..) => id,
+            | Node::Partitions(id, ..)
+            | Node::Prefix(id, ..) => id,
         }
     }
 
@@ -1036,7 +1042,7 @@ impl Node {
         match self {
             Node::Source(_) => None,
             Node::Schema(id, _) => Some(Node::Source(id.clone())),
-            Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
+            Node::Table(id, schema, _) | Node::Prefix(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
             Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => {
                 Some(Node::Table(id.clone(), schema.clone(), table.clone()))
             }
@@ -1076,6 +1082,7 @@ pub struct DatabasePanel {
     /// The current node.
     pub selected: Option<Node>,
     tree: tree::Tree,
+    view: viewopts::ViewOptions,
     script: Option<script::Run>,
     pub error: Option<String>,
     loaded: bool,
@@ -1090,6 +1097,7 @@ impl DatabasePanel {
     pub fn new(backend: Backend, overlay: Entity<Overlay>, cx: &mut Context<Self>) -> Self {
         Self {
             tree: tree::Tree::load(&backend),
+            view: viewopts::ViewOptions::load(&backend),
             script: None,
             backend,
             overlay,
@@ -1343,6 +1351,7 @@ impl DatabasePanel {
                     Ok(_) if !this.connected.contains(&id) => {}
                     Ok(tables) => {
                         this.load_sizes(id.clone(), schema.clone(), cx);
+                        let tables = this.arrange(tables);
                         this.tables.insert((id, schema), tables);
                     }
                     Err(e) => this.error = Some(e.message),
@@ -1379,7 +1388,7 @@ impl DatabasePanel {
                     cx.emit(DatabaseEvent::OpenTable(source, schema.clone(), table.clone(), column));
                 }
             }
-            Node::Schema(..) | Node::Partitions(..) => self.toggle(node.clone(), cx),
+            Node::Schema(..) | Node::Partitions(..) | Node::Prefix(..) => self.toggle(node.clone(), cx),
         }
     }
 

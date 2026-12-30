@@ -1146,6 +1146,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::db::EditOrdering>("Tools", "db.editOrdering", "Edit Ordering"),
         a::<crate::db::RunSqlScript>("Tools", "db.runSqlScript", "Run SQL Script\u{2026}"),
         a::<crate::db::ShowTableSizes>("Tools", "db.showTableSizes", "Show Table Sizes"),
+        a::<crate::db::GroupByPrefix>("Tools", "db.groupByPrefix", "Group Schema Objects by Prefix"),
+        a::<crate::db::NaturalOrder>("Tools", "db.naturalOrder", "Use Natural Order When Sorting"),
         a::<crate::db::GoToDdl>("Tools", "db.goToDdl", "Go to DDL"),
         a::<crate::db::DropObjects>("Tools", "db.drop", "Drop Tables and Views\u{2026}"),
     ]

@@ -53,6 +53,7 @@ pub static NAMES: &[(&str, &str)] = &[
     ("db-mysql", "openidea/database/mysql"),
     ("db-oracle", "openidea/database/oracle"),
     ("db-postgres", "openidea/database/postgres"),
+    ("db-prefix-group", "openidea/database/prefixGroup"),
     ("db-schema", "openidea/database/schema"),
     ("db-sort-dropdown", "openidea/database/sortDropdown"),
     ("db-sqlite", "openidea/database/sqlite"),
