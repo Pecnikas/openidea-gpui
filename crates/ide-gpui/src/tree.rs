@@ -1251,7 +1251,17 @@ impl Tree {
             .gap(px(4.))
             .text_size(metrics::fs_small())
             .text_color(p.fg_muted)
-            .child(div().min_w_0().truncate().child(b.branch.clone()))
+            .child(
+                div()
+                    .id(SharedString::from(format!("tree-branch-name-{row}")))
+                    .min_w_0()
+                    .truncate()
+                    .child(b.branch.clone())
+                    .when_some(b.detached.clone(), |d, commit| {
+                        let text = crate::locale::message("Detached HEAD at {commit}", "commit", &commit);
+                        d.tooltip(theme::tooltip_raw(text))
+                    }),
+            )
             .children(count("vcs-outgoing", b.outgoing))
             .children(count("vcs-incoming", b.incoming))
             .children((b.changed > 0).then(|| {
