@@ -6935,6 +6935,7 @@ version = "0.1.56"
 dependencies = [
  "dunce",
  "futures",
+ "blake3",
  "globset",
  "ide-core",
  "ide-run",
