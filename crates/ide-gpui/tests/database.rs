@@ -947,6 +947,40 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
     assert!(!offer(&mut rig.cx));
 }
 
+/// A key declared in the data source file is followed like one of the database; one that names a missing column is not.
+#[gpui_kit::test]
+fn virtual_foreign_keys_lead_to_related_rows(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) = prepared(
+        cx,
+        &[
+            "create table users(id integer primary key)",
+            "create table audit(id integer primary key, actor integer)",
+            "insert into users values (1), (2)",
+            "insert into audit values (5, 2)",
+        ],
+    );
+    let id = source_id(&rig, &panel);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let key = |column: &str| ide_db::DbVirtualForeignKey {
+        schema: "main".into(),
+        table: "audit".into(),
+        columns: vec![column.into()],
+        ref_schema: "main".into(),
+        ref_table: "users".into(),
+        ref_columns: vec!["id".into()],
+        ..Default::default()
+    };
+    let mut sources = ide_host::ops::db::db_sources(&backend.host, &backend.window).unwrap();
+    sources[0].virtual_foreign_keys = vec![key("gone"), key("actor"), key("actor")];
+    futures::executor::block_on(ide_host::ops::db::db_save_sources(&backend.host, &backend.window, sources)).unwrap();
+    let audit = open_table(&mut rig, &panel, &id, "audit");
+    assert!(on_screen(&mut rig, "db-link-0-0") && !on_screen(&mut rig, "db-link-1-0"));
+    click(&mut rig, "db-cell-0-0", 1);
+    rig.cx.dispatch_action(ide_gpui::db::GoToRelatedRows);
+    loaded(&mut rig, &audit);
+    assert_eq!(rows_of(&rig, &audit), [[Some("2".into())]]);
+}
+
 #[gpui_kit::test]
 fn export_starts_in_the_folder_of_the_last_export(cx: &mut TestAppContext) {
     let (mut rig, _, console) = prepared(cx, &["select 1 as a"]);

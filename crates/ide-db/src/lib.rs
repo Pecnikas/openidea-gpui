@@ -40,7 +40,7 @@ pub use plan::{PlanNode, PlanProperty};
 pub use source::{
     DataSource, DbAuth, DbColor, DbDriver, DbDuckLake, DbDuckLakeKind, DbExternalTunnel, DbIntrospection, DbOptions,
     DbProperty, DbSchemaSelection, DbSnowflake, DbSnowflakeAuth, DbSourceFolder, DbSsh, DbSshAuth, DbSslMode, DbTxMode,
-    DbVisibilityChange,
+    DbVirtualForeignKey, DbVisibilityChange,
 };
 pub use sql::{CellValue, DbRowEdit, SortKey};
 
@@ -383,6 +383,41 @@ pub struct CompletionModel {
     pub default_schema: String,
     pub tables: Vec<CompletionTable>,
     pub foreign_keys: Vec<ForeignKey>,
+}
+
+impl CompletionModel {
+    /// Adds the virtual foreign keys of `source` after the ones the database declares. A key that repeats another,
+    /// or whose tables or columns no longer exist, is left out.
+    pub fn add_virtual_keys(&mut self, source: &DataSource) {
+        fn relation(k: &ForeignKey) -> (&str, &str, &str, &str, Vec<(&String, &String)>) {
+            let mut columns: Vec<_> = k.columns.iter().zip(&k.ref_columns).collect();
+            columns.sort();
+            (&k.schema, &k.table, &k.ref_schema, &k.ref_table, columns)
+        }
+        for v in &source.virtual_foreign_keys {
+            let has = |schema: &str, table: &str, columns: &[String]| {
+                let found = self.tables.iter().find(|t| t.schema == schema && t.name == table);
+                found.is_some_and(|t| columns.iter().all(|c| t.columns.iter().any(|x| x.name == *c)))
+            };
+            let key = ForeignKey {
+                schema: v.schema.clone(),
+                table: v.table.clone(),
+                columns: v.columns.clone(),
+                ref_schema: v.ref_schema.clone(),
+                ref_table: v.ref_table.clone(),
+                ref_columns: v.ref_columns.clone(),
+            };
+            if (v.database.is_empty() || v.database == source.database)
+                && !v.columns.is_empty()
+                && v.columns.len() == v.ref_columns.len()
+                && has(&v.schema, &v.table, &v.columns)
+                && has(&v.ref_schema, &v.ref_table, &v.ref_columns)
+                && !self.foreign_keys.iter().any(|k| relation(k) == relation(&key))
+            {
+                self.foreign_keys.push(key);
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
@@ -818,7 +853,7 @@ impl DbManager {
         Ok(source)
     }
 
-    /// Saves the data source list, preserving connections when only visibility rules change.
+    /// Saves the data source list, preserving connections when only visibility rules or virtual foreign keys change.
     /// Global ones (`global`) go to the app-wide list, the others to the project's.
     pub async fn save_sources(&self, mut sources: Vec<DataSource>) -> IdeResult<()> {
         for source in &sources {
@@ -871,7 +906,7 @@ impl DbManager {
         };
         for o in old {
             match sources.iter().find(|s| s.id == o.id) {
-                Some(n) if o.same_except_visibility(n) => {}
+                Some(n) if o.same_connection(n) => {}
                 gone_or_changed => {
                     let keys =
                         [o.id.clone(), secrets::jdbc_key(&o.id), secrets::ssh_key(&o.id), Self::sso_credential(&o.id)];
@@ -982,7 +1017,7 @@ impl DbManager {
             return false;
         }
         for o in &before {
-            if now.iter().find(|s| s.id == o.id).is_none_or(|n| !o.same_except_visibility(n)) {
+            if now.iter().find(|s| s.id == o.id).is_none_or(|n| !o.same_connection(n)) {
                 self.disconnect_source(&o.id).await;
             }
         }
