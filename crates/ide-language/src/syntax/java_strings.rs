@@ -229,7 +229,10 @@ fn value(node: Node, text: &str) -> Option<String> {
         "character_literal" => quoted('\''),
         "true" | "false" => Some(source.to_owned()),
         "decimal_integer_literal" if source.bytes().all(|b| b.is_ascii_digit()) => Some(source.to_owned()),
-        "parenthesized_expression" => value(node.named_child(0)?, text),
+        "parenthesized_expression" => {
+            let inner = node.named_children(&mut node.walk()).find(|c| !c.kind().ends_with("_comment"))?;
+            value(inner, text)
+        }
         _ => None,
     }
 }
@@ -431,6 +434,10 @@ mod tests {
         assert_eq!(copied(r#""a = " + a + ", b\n" + 1 + 'c' + true"#, "a = "), (true, "a = ?, b\n1ctrue".into()));
         assert_eq!(copied("\"select *\"\n + \" from t\"", "select"), (true, "select *\n from t".into()));
         assert_eq!(at("1 + 2", "1 +"), None, "no string among the operands");
+        // Comments before the operator and in brackets.
+        assert_eq!(copied(r#""a" /* one */ /* two */ + "b" + "c""#, "\"a"), (true, "abc".into()));
+        assert_eq!(copied("\"a\" // first line\n + \"b\"", "\"a"), (true, "a\nb".into()));
+        assert_eq!(copied(r#""a" + (/* label */ "b")"#, "\"a"), (true, "ab".into()));
     }
 
     #[test]
