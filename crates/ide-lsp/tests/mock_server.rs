@@ -5987,6 +5987,30 @@ async fn snapshot_diagnostics_collect_pull_and_push_without_publishing_problems(
     )));
 }
 
+fn pull_caps() -> Value {
+    let mut caps = incremental_caps();
+    caps["diagnosticProvider"] = json!({ "interFileDependencies": false, "workspaceDiagnostics": false });
+    caps
+}
+
+/// Its configuration can name files by path, which a copy under another name would not match.
+#[tokio::test(flavor = "multi_thread")]
+async fn eslint_checks_a_snapshot_under_the_files_own_path_beside_the_open_document() {
+    let h = harness(&[("eslint", pull_caps())]);
+    let s = h.launcher.state("eslint");
+    *s.responder.lock() = Some(pull_responder());
+    let (_, path) = h.open("a.mk", "newer\n");
+    h.wait_status("eslint", ServerStatus::Ready).await;
+
+    let items = h.mgr.snapshot_diagnostics(&path, &h.lang, "bad\n", &Default::default()).await.unwrap();
+    assert_eq!(items.iter().map(|d| d.message.as_str()).collect::<Vec<_>>(), ["bad"]);
+    let opened = uris(&s.notified("textDocument/didOpen"));
+    assert_eq!(opened.len(), 2);
+    assert_eq!(opened[1].split_once('?').map(|(file, _)| file), Some(uri_of(&path).as_str()));
+    eventually(|| uris(&s.notified("textDocument/didClose")) == opened[1..]).await;
+    assert!(s.notified("textDocument/didChange").is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn snapshot_completion_asks_a_transient_copy_and_leaves_the_live_document() {
     let caps = json!({
