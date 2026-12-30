@@ -6,6 +6,7 @@ use crate::native;
 use crate::tree::{FrameKey, TreeBuilder};
 use serde_json::Value;
 use std::collections::HashMap;
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 /// A frame of a collapsed stack: `name (file:line)` (py-spy), otherwise just the name
@@ -374,7 +375,12 @@ pub(crate) fn add_memray_csv(b: &mut TreeBuilder, text: &str, base: &Path, launc
 
 /// Adds `perf script --no-demangle` output: one sample per blank-line separated block, a header line followed by
 /// leaf-first frames `  addr symbol+0x1f (dso)`. `symbols` names the frames (and finds their source).
-pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut native::Symbols) {
+/// Holds one sample at a time besides the distinct stacks, so `text` can be of any length.
+pub(crate) fn add_perf_script(
+    b: &mut TreeBuilder,
+    mut text: impl BufRead,
+    symbols: &mut native::Symbols,
+) -> std::io::Result<()> {
     let mut samples = DistinctStacks::default();
     let mut frames: Vec<FrameKey> = Vec::new();
     let mut in_sample = false;
@@ -384,7 +390,13 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
             samples.push(std::mem::take(frames));
         }
     };
-    for line in text.lines() {
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        if text.read_until(b'\n', &mut bytes)? == 0 {
+            break;
+        }
+        let line = String::from_utf8_lossy(&bytes);
         if line.trim().is_empty() {
             flush(&mut frames, &mut samples);
             in_sample = false;
@@ -421,6 +433,7 @@ pub(crate) fn add_perf_script(b: &mut TreeBuilder, text: &str, symbols: &mut nat
     for (stack, weight) in stacks.into_iter().zip(weights) {
         b.add_stack(stack, weight);
     }
+    Ok(())
 }
 
 /// Identical stacks kept once with their sample count, so a long recording holds its distinct stacks only.
@@ -586,7 +599,7 @@ mod tests {
                     \t    55d0b0 main+0x20 (/bin/app)\n\
                     \t    ffffff [unknown] ([kernel.kallsyms])\n";
         let mut b = TreeBuilder::new();
-        add_perf_script(&mut b, text, &mut native::Symbols::default());
+        add_perf_script(&mut b, text.as_bytes(), &mut native::Symbols::default()).unwrap();
         let p = b.finish("perf", "samples", ProfileMode::Cpu);
         assert_eq!(p.total, 2.0);
         let root = &p.nodes[0];
@@ -601,11 +614,25 @@ mod tests {
         let sample = "app 1 1.0: 1 cpu-clock:\n\t 55d0c1 work+0x1 (/bin/app)\n\t 55d0b0 main+0x2 (/bin/app)\n\n";
         let text = sample.repeat(5) + "app 1 1.0: 1 cpu-clock:\n\t 55d0b0 main+0x2 (/bin/app)\n";
         let mut b = TreeBuilder::new();
-        add_perf_script(&mut b, &text, &mut native::Symbols::default());
+        add_perf_script(&mut b, text.as_bytes(), &mut native::Symbols::default()).unwrap();
         let p = b.finish("perf", "samples", ProfileMode::Cpu);
         assert_eq!(p.total, 6.0);
         let work = p.nodes.iter().find(|n| p.frames[n.frame as usize].name == "work").unwrap();
         assert_eq!(work.total, 5.0);
+    }
+
+    #[test]
+    fn perf_script_text_is_read_leniently() {
+        // Not UTF-8, CRLF, no `+0x…`, no symbol at all, frames without a header, no final newline.
+        let text = b"\t  1 stray+0x1 (/bin/app)\n\
+                     app 1 1.0: cpu-clock:\r\n\t  1 caf\xe9+0x1 (/bin/app)\r\n\t  2 main (/bin/app)\r\n\r\n\
+                     app 1 1.1: cpu-clock:\n\t  3\n\t  2 main (/bin/app)";
+        let mut b = TreeBuilder::new();
+        add_perf_script(&mut b, &text[..], &mut native::Symbols::default()).unwrap();
+        let p = b.finish("perf", "samples", ProfileMode::Cpu);
+        assert_eq!(p.total, 2.0);
+        let names: Vec<&str> = p.frames.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(names, ["all", "main", "caf\u{fffd}", "[unknown]"]);
     }
 
     const MEMRAY: &str = "allocator,num_allocations,size,tid,thread_name,stack_trace\r\n";
