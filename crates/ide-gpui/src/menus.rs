@@ -105,6 +105,7 @@ actions!(
         GitShowHistory,
         GitShowHistoryForSelection,
         GitCompareWithRevision,
+        GitShowDiff,
         SvnUpdate,
         SvnIgnore,
         SvnLock,
@@ -121,6 +122,7 @@ actions!(
         GitCommitAndPush,
         GitGenerateCommitMessage,
         GitBranches,
+        GitCompareSelectedBranch,
         GitManageRemotes,
         GitHubAccounts,
         GitHubIssues,
@@ -915,8 +917,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         }
     });
     on!(in_repo, GitCompareWithRevision, |this, window, cx| {
-        if let Some(path) = this.active_editor(cx).map(|v| v.read(cx).path.clone()) {
-            this.compare_with_revision(vec![path], window, cx);
+        if let Some((path, (_, line))) = this.active_editor(cx).map(|v| v.read(cx).selected_lines(cx)) {
+            let dialog = this.compare_with_revision(vec![path], window, cx);
+            dialog.update(cx, |d, _| d.start_at(line));
+        }
+    });
+    on!(in_repo, GitShowDiff, |this, _, cx| {
+        if let Some((path, (_, line))) = this.active_editor(cx).map(|v| v.read(cx).selected_lines(cx)) {
+            this.open_diff_at(path, Some(line), cx);
         }
     });
     // On the file in the editor, else on the whole project.
@@ -1066,6 +1074,12 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::gitlab::ShareOnGitLab, |this, window, cx| this.show_gitlab_share(window, cx));
     on!(project == Some(true), crate::gitlab::CreateSnippet, |this, window, cx| this.show_gitlab_snippet(window, cx));
     on!(in_repo, GitBranches, |this, _, cx| this.git_bar().update(cx, |b, cx| b.toggle(cx)));
+    let picked = ws.log_panel().read(cx).selected_branch(cx).is_some();
+    on!(in_repo && picked, GitCompareSelectedBranch, |this, window, cx| {
+        if let Some(name) = this.log_panel().read(cx).selected_branch(cx) {
+            this.git(cx).update(cx, |g, cx| g.compare_with(name, window, cx));
+        }
+    });
     crate::debug::attach(root, ws, cx)
 }
 
@@ -1617,6 +1631,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 MenuItem::action("Commit\u{2026}", GitCommit),
                 MenuItem::action("Commit and Push", GitCommitAndPush),
+                MenuItem::action("Show Diff", GitShowDiff),
                 MenuItem::action("Show History", GitShowHistory),
                 MenuItem::action("Show History for Selection", GitShowHistoryForSelection),
                 MenuItem::action("Compare with Branch or Revision\u{2026}", GitCompareWithRevision),
@@ -1627,6 +1642,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Recent Changes", RecentChanges),
                 MenuItem::action("Local History: Put Label\u{2026}", LocalHistoryPutLabel),
                 MenuItem::action("Branches\u{2026}", GitBranches),
+                MenuItem::action("Compare Selected Branch with Current", GitCompareSelectedBranch),
                 MenuItem::separator(),
                 MenuItem::action("Fetch", GitFetch),
                 MenuItem::action("Pull", GitPull),

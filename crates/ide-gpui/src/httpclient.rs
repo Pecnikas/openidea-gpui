@@ -107,7 +107,14 @@ pub fn succeeded(exchange: &HttpExchange) -> bool {
 /// `1.2 KB, 35 ms`.
 pub fn summary(exchange: &HttpExchange) -> String {
     let Some(r) = &exchange.response else { return String::new() };
-    let size = if r.size >= 1024.0 { format!("{:.1} KB", r.size / 1024.0) } else { format!("{} B", r.size as u64) };
+    let size = if r.size_at_least {
+        let mb = (r.size / (1024.0 * 1024.0)) as u64;
+        crate::locale::message("more than {size} MB", "size", &mb.to_string())
+    } else if r.size >= 1024.0 {
+        format!("{:.1} KB", r.size / 1024.0)
+    } else {
+        format!("{} B", r.size as u64)
+    };
     format!("{size}, {} ms{}", r.total_ms.round() as u64, if r.truncated { ", truncated" } else { "" })
 }
 
@@ -306,6 +313,7 @@ impl ResponseView {
                         redirects,
                         body: (!binary).then(String::new),
                         size: 0.0,
+                        size_at_least: false,
                         truncated: false,
                         saved_to: None,
                         raw_body_saved: false,
@@ -1332,6 +1340,7 @@ mod tests {
                 redirects: Vec::new(),
                 body: Some(body.into()),
                 size: 2048.0,
+                size_at_least: false,
                 truncated: false,
                 saved_to: None,
                 raw_body_saved: false,
@@ -1464,6 +1473,10 @@ mod tests {
         assert_eq!(body_text(&e), "{\n  \"a\": 1\n}");
         assert_eq!(status_line(&e), "HTTP/1.1 200 OK");
         assert_eq!(summary(&e), "2.0 KB, 12 ms");
+        let mut endless = e.clone();
+        let response = endless.response.as_mut().unwrap();
+        (response.size, response.size_at_least) = (268_500_000.0, true);
+        assert_eq!(summary(&endless), "more than 256 MB, 12 ms");
         assert_eq!(body_text(&exchange("plain", "text/plain")), "plain");
     }
 }

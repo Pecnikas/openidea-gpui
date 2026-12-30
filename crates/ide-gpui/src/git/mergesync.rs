@@ -28,6 +28,13 @@ impl Scrolls {
         if (y - self.last[i]).abs() <= 0.5 {
             return;
         }
+        if let Some(target) = self.sent[i]
+            && (y - target).abs() <= 0.5
+            && (panes[i].read(cx).scroll_y_f64() - target).abs() > 0.5
+        {
+            // Only asked to go there: the end of a shorter text may stop it on the way, which is no scroll of its own.
+            return;
+        }
         let from = std::mem::replace(&mut self.last[i], y);
         if let Some(target) = self.sent[i] {
             if y >= from.min(target) - 0.5 && y <= from.max(target) + 0.5 {

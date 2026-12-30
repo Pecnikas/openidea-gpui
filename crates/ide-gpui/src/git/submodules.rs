@@ -34,7 +34,10 @@ pub fn by_repository(roots: &[PathBuf], files: &[PathBuf]) -> Vec<(PathBuf, Vec<
 /// What the Project view shows beside a repository root.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RootBranch {
+    /// The branch, or for a detached HEAD the tag on its commit, else the start of its id.
     pub branch: String,
+    /// The commit of a detached HEAD.
+    pub detached: Option<String>,
     pub outgoing: u32,
     pub incoming: u32,
     /// Changed files of the repository, when the settings ask for the details.
@@ -45,11 +48,11 @@ impl Git {
     /// Reads the branches for the Project view: nothing with one Git repository or with the setting off.
     pub(super) fn load_root_branches(&mut self, cx: &mut Context<Self>) {
         let settings = self.backend.effective().vcs.git;
-        let git: Vec<(PathBuf, Option<String>)> = self
+        let git: Vec<(PathBuf, Option<String>, Option<String>)> = self
             .roots
             .iter()
             .filter(|r| r.kind == ide_vcs::VcsKind::Git)
-            .map(|r| (r.root.0.clone(), r.head.clone()))
+            .map(|r| (r.root.0.clone(), r.head.clone(), r.head_commit.clone()))
             .collect();
         self.root_branches_run += 1;
         let run = self.root_branches_run;
@@ -60,27 +63,49 @@ impl Git {
         let changes = self.changes.iter().map(|c| c.path.0.clone()).collect::<Vec<_>>();
         let mut found: std::collections::HashMap<PathBuf, RootBranch> = git
             .into_iter()
-            .filter_map(|(root, head)| Some((root, RootBranch { branch: head?, ..Default::default() })))
+            .filter_map(|(root, head, commit)| {
+                let (branch, detached) = match (head, commit) {
+                    (Some(branch), _) => (branch, None),
+                    (None, commit) => (commit.as_ref()?.chars().take(7).collect(), commit),
+                };
+                Some((root, RootBranch { branch, detached, ..Default::default() }))
+            })
             .collect();
-        if !settings.show_sync_details_in_project_view {
+        let details = settings.show_sync_details_in_project_view;
+        let detached: Vec<(PathBuf, String)> =
+            found.iter().filter_map(|(root, b)| Some((root.clone(), b.detached.clone()?))).collect();
+        if !details && detached.is_empty() {
             return self.set_root_branches(found, cx);
         }
-        let ask: Vec<PathBuf> = found.keys().cloned().collect();
+        let ask: Vec<PathBuf> = if details { found.keys().cloned().collect() } else { Vec::new() };
         let task = self.backend.call(cx, move |host, w| async move {
+            let mut tags = Vec::new();
+            for (root, commit) in detached {
+                let refs = vcs::vcs_commit_refs(&host, &w, Some(root.clone()), vec![commit.clone()]).await;
+                let labels = refs.ok().and_then(|mut refs| refs.remove(&commit)).unwrap_or_default();
+                if let Some(tag) = labels.iter().find_map(|l| l.strip_prefix("tag: ")) {
+                    tags.push((root, tag.to_owned()));
+                }
+            }
             let mut infos = Vec::new();
             for root in ask {
                 if let Ok(info) = vcs::vcs_branch_info(&host, &w, Some(root.clone())).await {
                     infos.push((root, info.outgoing.map_or(info.ahead, |o| o.count), info.behind));
                 }
             }
-            Ok(infos)
+            Ok((tags, infos))
         });
         cx.spawn(async move |this, cx| {
-            let infos = task.await.unwrap_or_default();
+            let (tags, infos) = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {
                 // A later read, or the setting turned off meanwhile, has the last word.
                 if this.root_branches_run != run {
                     return;
+                }
+                for (root, tag) in tags {
+                    if let Some(b) = found.get_mut(&root) {
+                        b.branch = tag;
+                    }
                 }
                 for (root, outgoing, incoming) in infos {
                     if let Some(b) = found.get_mut(&root) {

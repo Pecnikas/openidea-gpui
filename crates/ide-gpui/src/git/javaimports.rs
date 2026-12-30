@@ -153,9 +153,95 @@ pub fn resolve(text: &str) -> Option<String> {
     Some(out)
 }
 
+/// Where an import stands in IDEA's default layout: all others, `javax` and `java`, static ones.
+fn layout(import: &str) -> (u8, bool, String) {
+    let import = normalized(import);
+    let path = import.trim_start_matches("import ").trim_end_matches(';');
+    match path.strip_prefix("static ") {
+        Some(path) => (2, false, path.to_owned()),
+        None if path.starts_with("javax.") => (1, false, path.to_owned()),
+        None if path.starts_with("java.") => (1, true, path.to_owned()),
+        None => (0, false, path.to_owned()),
+    }
+}
+
+/// The Java file `text` with its imports sorted, grouped and each there once. `None` when that changes nothing or is
+/// not safe: a comment stands among them, or a conflict of `blocks` holds imports or touches theirs.
+pub fn organize(text: &str, blocks: &[Block]) -> Option<String> {
+    let mut from = 0;
+    for line in text.split_inclusive('\n') {
+        if line.trim_start().starts_with("import ") {
+            break;
+        }
+        from += line.len();
+    }
+    if from == text.len() || header(&text[..from]) != (Vec::new(), true) {
+        return None;
+    }
+    let (mut imports, mut to) = (Vec::new(), from);
+    loop {
+        let rest = &text[to..];
+        let start = to + rest.len() - rest.trim_start().len();
+        let Some(end) = text[start..].find(';').map(|i| start + i + 1).filter(|&e| is_import(&text[start..e])) else {
+            break;
+        };
+        imports.push(text[start..end].to_owned());
+        to = end;
+    }
+    let holds = |side: &str| !header(side).0.is_empty();
+    if imports.is_empty()
+        || holds(&text[to..])
+        || blocks.iter().any(|b| (b.from <= to && b.to >= from) || holds(&b.ours) || holds(&b.theirs))
+    {
+        return None;
+    }
+    let mut seen = HashSet::new();
+    imports.retain(|i| seen.insert(normalized(i)));
+    imports.sort_by_cached_key(|i| layout(i));
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::new();
+    for (i, import) in imports.iter().enumerate() {
+        if i > 0 {
+            out.push_str(eol);
+            if layout(&imports[i - 1]).0 != layout(import).0 {
+                out.push_str(eol);
+            }
+        }
+        out.push_str(import);
+    }
+    (text[from..to] != out).then(|| format!("{}{out}{}", &text[..from], &text[to..]))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::resolve;
+    use super::{organize, parse, resolve};
+
+    #[test]
+    fn imports_are_sorted_grouped_and_kept_once() {
+        let text = "package p;\n\nimport java.util.List;\nimport static a.B.*;\nimport org.x.Y;\n\nimport javax.a.C;\nimport  org.x.Y;\nimport com.a.B;\n\nclass C {}\n";
+        let done = "package p;\n\nimport com.a.B;\nimport org.x.Y;\n\nimport javax.a.C;\nimport java.util.List;\n\nimport static a.B.*;\n\nclass C {}\n";
+        assert_eq!(organize(text, &[]).unwrap(), done);
+        assert_eq!(organize(done, &[]), None, "nothing to change");
+        // An open conflict below does not matter, one with imports does.
+        let code = conflict("int x = 1;\n", "", "int x = 2;\n");
+        let text = format!("import b.B;\nimport a.A;\nclass C {{\n{code}}}\n");
+        assert!(organize(&text, &parse(&text)).unwrap().starts_with("import a.A;\nimport b.B;\nclass C {\n<<<<<<<"));
+        let text = format!("import b.B;\nimport a.A;\n\n{}class C {{}}\n", conflict("import a.Z;\n", "", ""));
+        assert_eq!(organize(&text, &parse(&text)), None);
+    }
+
+    #[test]
+    fn imports_with_a_comment_or_none_stay() {
+        for text in [
+            "import b.B;\n// why\nimport a.A;\nclass C {}\n",
+            "import b.B; import a.A; /* x */ import a.C;\n",
+            "class C {\n  String s = \"\n import b.B; import a.A;\";\n}\n",
+            "/* old:\nimport b.B;\nimport a.A;\n*/\nclass C {}\n",
+            "class C {}\n",
+        ] {
+            assert_eq!(organize(text, &[]), None, "{text}");
+        }
+    }
 
     fn conflict(ours: &str, base: &str, theirs: &str) -> String {
         format!("<<<<<<< HEAD\n{ours}||||||| base\n{base}=======\n{theirs}>>>>>>> side\n")

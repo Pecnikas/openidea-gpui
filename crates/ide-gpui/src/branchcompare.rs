@@ -105,6 +105,8 @@ pub struct BranchCompareDialog {
     loading: bool,
     error: Option<String>,
     diff: Option<Entity<DiffTab>>,
+    /// The line the first diff starts at.
+    start: Option<u32>,
     focus: FocusHandle,
     task: Option<Task<()>>,
     _refs: Task<()>,
@@ -187,6 +189,7 @@ impl BranchCompareDialog {
             loading: false,
             error: None,
             diff: None,
+            start: None,
             focus: cx.focus_handle(),
             task: None,
             _refs: refs,
@@ -305,8 +308,20 @@ impl BranchCompareDialog {
             self.rows.iter().filter(same).map(|r| ChainFile { path: r.path(), old: r.old() }).collect();
         let at = self.rows[..i].iter().filter(same).count();
         let (git, ws) = (self.git.clone(), self.workspace.clone());
-        self.diff = Some(cx.new(|cx| DiffTab::between(git, ws, chain, at, revision, WORKING_TREE.to_owned(), cx)));
+        let start = self.start.take();
+        self.diff = Some(cx.new(|cx| {
+            let mut tab = DiffTab::between(git, ws, chain, at, revision, WORKING_TREE.to_owned(), cx);
+            if let Some(line) = start {
+                tab.show_line(gpui_kit::component::diff::DiffSide::Modified, line as usize + 1, cx);
+            }
+            tab
+        }));
         cx.notify();
+    }
+
+    /// The first diff starts at `line` (0-based), not at its first difference.
+    pub fn start_at(&mut self, line: u32) {
+        self.start = Some(line);
     }
 
     fn step(&mut self, down: bool, cx: &mut Context<Self>) {

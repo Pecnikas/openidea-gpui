@@ -184,3 +184,29 @@ fn group_by_directory_puts_the_files_under_their_folders_and_is_remembered(cx: &
     let again = self::panel(&mut rig);
     assert!(again.read_with(&rig.cx, |p, _| p.groups_by_directory()), "a new window starts with the last choice");
 }
+
+#[gpui_kit::test]
+fn a_save_that_keeps_the_todo_comments_does_not_redraw_the_list(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.rs", b"// TODO: one\nfn a() {}\n"), ("b.rs", b"fn b() {}\n")]);
+    let panel = panel(&mut rig);
+    scanned(&mut rig, &panel);
+    let drawn = std::rc::Rc::new(std::cell::Cell::new(0));
+    let count = drawn.clone();
+    let _watch = rig.cx.update(|_, cx| cx.observe(&panel, move |_, _| count.set(count.get() + 1)));
+
+    std::fs::write(rig.project().join("a.rs"), b"// TODO: one\nfn a() { work(); }\n").unwrap();
+    // Long enough for the watcher and the rescan.
+    for _ in 0..20 {
+        rig.cx.executor().advance_clock(Duration::from_millis(200));
+        std::thread::sleep(Duration::from_millis(100));
+        rig.cx.run_until_parked();
+    }
+    assert_eq!(drawn.get(), 0, "nothing changed");
+    std::fs::write(rig.project().join("a.rs"), b"// TODO: two\nfn a() { work(); }\n").unwrap();
+    let p = panel.clone();
+    rig.until("the new text", move |cx| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        p.read_with(cx, |p, cx| p.shown(cx)[0].1 == [item(0, "TODO", "TODO: two")])
+    });
+    assert!(drawn.get() > 0);
+}

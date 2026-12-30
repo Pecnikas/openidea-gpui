@@ -2156,6 +2156,18 @@ impl CommitPanel {
                         .child(git.output.clone()),
                 )
             })
+            .when(!git.hook_output.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("git-hook-output")
+                        .debug_selector(|| "git-hook-output".to_owned())
+                        .max_h(px(120.))
+                        .overflow_y_scroll()
+                        .text_sm()
+                        .text_color(theme.muted_foreground)
+                        .child(git.hook_output.clone()),
+                )
+            })
     }
 }
 
@@ -2230,7 +2242,10 @@ impl Render for CommitPanel {
         .flex_1()
         .min_h_0();
         let empty = self.git.read(cx).changes.is_empty();
-        root.relative()
+        // A dock too short for the changes and the message scrolls as a whole.
+        root.id("commit-panel")
+            .overflow_y_scroll()
+            .relative()
             .key_context("CommitPanel")
             .on_action(cx.listener(|this, _: &CommitChanges, window, cx| this.commit(window, cx)))
             .on_action(cx.listener(|this, _: &CommitAndPush, window, cx| this.commit_and_push(window, cx)))
@@ -2306,8 +2321,9 @@ impl Render for CommitPanel {
                     .key_context("CommitTree")
                     .track_focus(&self.focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| this.on_key(event, window, cx)))
+                    .debug_selector(|| "commit-tree".to_owned())
                     .flex_1()
-                    .min_h_0()
+                    .min_h(px(120.))
                     .flex()
                     .flex_col()
                     .child(list)
@@ -2317,7 +2333,7 @@ impl Render for CommitPanel {
             )
             .children(self.git.read(cx).merging().then(|| self.merge_banner(cx)))
             .children(self.git.read(cx).rebasing().then(|| self.rebase_banner(cx)))
-            .child(self.commit_box(cx))
+            .child(div().flex_none().child(self.commit_box(cx)))
             .children(self.menu_view(cx))
             .children(self.view_menu_view(cx))
             .into_any_element()
