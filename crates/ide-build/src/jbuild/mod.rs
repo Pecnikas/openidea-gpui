@@ -3310,6 +3310,20 @@ fn leads_elsewhere(dir: &Path, output: &Path) -> bool {
     false
 }
 
+/// Whether the `target` folder of a Maven module isn't the IDE's to empty: Git tracks files in it, or it leads
+/// somewhere else.
+pub(crate) fn keeps_users_files(module: &Path, cancel: &CancellationToken) -> IdeResult<bool> {
+    if leads_elsewhere(module, &module.join("target")) {
+        return Ok(true);
+    }
+    let args = ["-c", "core.fsmonitor=false", "-c", "safe.directory=*", "ls-files", "-z", "--", "target"];
+    match crate::process::run("git", &args.map(str::to_owned), module, &BTreeMap::new(), cancel, |_, _| {}) {
+        Ok(listed) => Ok(listed.success && !listed.text.trim().is_empty()),
+        Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
+        Err(_) => Ok(false),
+    }
+}
+
 fn tracked_file(dir: &Path) -> PathBuf {
     dir.join("tracked.txt")
 }

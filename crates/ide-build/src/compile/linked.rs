@@ -123,7 +123,7 @@ pub fn prepare_linked_launch(
         let _outputs = claim_maven_outputs(dir, folders, true, cancel, on_event)?;
         let step = &mut plan.steps[0];
         // `clean` deletes all of the module's build folder, so only when a source of the last build is gone.
-        let mut clean = kind == BuildKind::Rebuild;
+        let mut lost = false;
         let mut records = Vec::new();
         for module in &selected {
             let Some(inputs) = launch_fingerprint(dir, build, module, tests, None, cancel)? else {
@@ -135,9 +135,25 @@ pub fn prepare_linked_launch(
             if let Ok(bytes) = std::fs::read(&path)
                 && let Ok(old) = serde_json::from_slice::<BTreeSet<PathBuf>>(&bytes)
             {
-                clean |= !old.is_subset(&files);
+                lost |= !old.is_subset(&files);
             }
             records.push((path, files));
+        }
+        let mut clean = kind == BuildKind::Rebuild;
+        if lost && !clean {
+            let mut kept = false;
+            for module in &selected {
+                kept |= crate::jbuild::keeps_users_files(module, cancel)?;
+            }
+            if kept {
+                let text = format!(
+                    "Classes of deleted sources may remain in {}: its target folder holds files tracked by Git or a \
+                     link, so it was not cleaned.\n",
+                    dir.display()
+                );
+                on_event(BuildEvent::Output { text, stderr: true });
+            }
+            clean = !kept;
         }
         if clean {
             step.args.insert(0, "clean".into());
@@ -259,6 +275,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         let (app, mut model) = member(&root, "app", "lib");
+        let fresh = model.clone();
         let lib = member(&root, "lib", "");
         let source = |dir: &Path, name: &str, body: &str| {
             let src = dir.join("src/main/java/demo");
@@ -298,13 +315,39 @@ mod tests {
             std::slice::from_ref(&app),
             false,
             BuildKind::Build,
-            &[lib],
+            std::slice::from_ref(&lib),
             &cancel,
             &event,
         )
         .unwrap();
         assert!(!jar.parent().unwrap().join("classes/deleted.xml").exists());
         assert!(uses_linked_artifacts(&model));
+
+        // Files Git tracks there are the user's: the folder isn't emptied for a source that is gone.
+        let committed = lib.0.join("target/classes/committed.xml");
+        fs::write(&committed, "<committed/>").unwrap();
+        for args in [&["init", "-q"][..], &["add", "-f", "target/classes/committed.xml"]] {
+            assert!(std::process::Command::new("git").args(args).current_dir(&lib.0).status().unwrap().success());
+        }
+        let said = std::sync::Mutex::new(String::new());
+        let listen = |e: BuildEvent| {
+            if let BuildEvent::Output { text, .. } = &e {
+                said.lock().unwrap().push_str(text);
+            }
+        };
+        let launch = || {
+            let others = std::slice::from_ref(&lib);
+            let modules = std::slice::from_ref(&app);
+            let mut model = fresh.clone();
+            prepare_linked_launch(&app, &mut model, modules, false, BuildKind::Build, others, &cancel, &listen)
+                .unwrap();
+        };
+        fs::write(resources.join("deleted.xml"), "<old/>").unwrap();
+        launch();
+        fs::remove_file(resources.join("deleted.xml")).unwrap();
+        launch();
+        assert_eq!(fs::read_to_string(&committed).unwrap(), "<committed/>");
+        assert!(said.lock().unwrap().contains("was not cleaned"));
         let result = build_for_launch(&app, &model, &app, false, BuildKind::Build, &cancel, &event).unwrap();
         assert_eq!(result.failure, None);
         let cp = module_classpath(&app, &model, &app, false, false, None, &root.join("cache"), &cancel).unwrap();
