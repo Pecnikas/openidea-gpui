@@ -141,19 +141,7 @@ pub fn prepare_linked_launch(
         }
         let mut clean = kind == BuildKind::Rebuild;
         if lost && !clean {
-            let mut kept = false;
-            for module in &selected {
-                kept |= crate::jbuild::keeps_users_files(module, cancel)?;
-            }
-            if kept {
-                let text = format!(
-                    "Classes of deleted sources may remain in {}: its target folder holds files tracked by Git or a \
-                     link, so it was not cleaned.\n",
-                    dir.display()
-                );
-                on_event(BuildEvent::Output { text, stderr: true });
-            }
-            clean = !kept;
+            clean = may_clean(selected.iter().map(PathBuf::as_path), cancel, on_event)?;
         }
         if clean {
             step.args.insert(0, "clean".into());
@@ -205,6 +193,42 @@ pub fn prepare_linked_launch(
         .ok_or_else(|| IdeError::invalid("No launch reactor"))?;
     p.options.push(format!("{ARTIFACTS}{}", file.display()));
     Ok(())
+}
+
+/// Whether a launch may add `clean` by itself to the build of `modules`: not when the target folder of one of them
+/// holds what isn't the IDE's to delete. The build output then says that old classes may remain.
+fn may_clean<'a>(
+    modules: impl Iterator<Item = &'a Path>,
+    cancel: &CancellationToken,
+    on_event: &(dyn Fn(BuildEvent) + Sync),
+) -> IdeResult<bool> {
+    let mut clean = true;
+    for module in modules {
+        if crate::jbuild::keeps_users_files(module, cancel)? {
+            let text = format!(
+                "Classes of deleted sources may remain in {}: it holds files tracked by Git or a link, so it was not \
+                 cleaned.\n",
+                module.join("target").display()
+            );
+            on_event(BuildEvent::Output { text, stderr: true });
+            clean = false;
+        }
+    }
+    Ok(clean)
+}
+
+/// [`may_clean`] for the launch of `module`, whose build takes the modules it depends on along.
+pub fn launch_may_clean(
+    root: &Path,
+    model: &BuildModel,
+    module: &Path,
+    test: bool,
+    cancel: &CancellationToken,
+    on_event: &(dyn Fn(BuildEvent) + Sync),
+) -> IdeResult<bool> {
+    let projects = model.maven.iter().flat_map(|m| maven_launch_projects(root, m, module, test));
+    let modules: Vec<_> = projects.map(|p| subdir(root, &p.dir)).collect();
+    may_clean(modules.iter().map(PathBuf::as_path), cancel, on_event)
 }
 
 /// A language server fallback can still name the installed SNAPSHOT.
@@ -267,6 +291,54 @@ mod tests {
         cycle.1.maven.as_mut().unwrap().projects[0].dependencies[0].scope = "test".into();
         let scopes = [(&*app.0, &app.1), (&*lib.0, &lib.1), (&*cycle.0, &cycle.1)];
         assert_eq!(Upstream::select(&scopes, std::slice::from_ref(&app.0), false).order().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_launch_does_not_clean_folders_that_hold_the_users_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        let pom = |body: &str| {
+            format!(
+                "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><version>1</version>{body}</project>"
+            )
+        };
+        let modules = "<artifactId>top</artifactId><packaging>pom</packaging><modules><module>lib</module><module>app</module></modules>";
+        let needs = "<artifactId>app</artifactId><dependencies><dependency><groupId>g</groupId><artifactId>lib</artifactId><version>1</version></dependency></dependencies>";
+        for (dir, body) in [("", modules), ("lib", "<artifactId>lib</artifactId>"), ("app", needs)] {
+            fs::create_dir_all(root.join(dir)).unwrap();
+            fs::write(root.join(dir).join("pom.xml"), pom(body)).unwrap();
+        }
+        let model = crate::load(&root, &root.join("cache"), Some(root.join("m2")));
+        let git = |args: &[&str]| {
+            assert!(std::process::Command::new("git").args(args).current_dir(&root).status().unwrap().success());
+        };
+        let said = std::sync::Mutex::new(String::new());
+        let may_clean = |module: &str| {
+            let listen = |e| {
+                if let BuildEvent::Output { text, .. } = e {
+                    said.lock().unwrap().push_str(&text);
+                }
+            };
+            launch_may_clean(&root, &model, &root.join(module), false, &CancellationToken::new(), &listen).unwrap()
+        };
+        for module in ["lib", "app"] {
+            fs::create_dir_all(root.join(module).join("target/classes")).unwrap();
+            fs::write(root.join(module).join("target/classes/A.class"), "").unwrap();
+        }
+        assert!(may_clean("app"), "no repository");
+        git(&["init", "-q"]);
+        assert!(may_clean("app"), "nothing is tracked");
+        git(&["add", "-f", "lib/target/classes/A.class"]);
+        assert!(!may_clean("lib"));
+        assert!(!may_clean("app"), "its build takes lib along");
+        assert!(said.lock().unwrap().contains(&root.join("lib/target").display().to_string()));
+        git(&["rm", "-q", "--cached", "lib/target/classes/A.class"]);
+        assert!(may_clean("app"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("app"), root.join("lib/target/link")).unwrap();
+            assert!(!may_clean("app"), "a link in the folder");
+        }
     }
 
     #[test]

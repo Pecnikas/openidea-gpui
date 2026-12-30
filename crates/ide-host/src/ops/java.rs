@@ -705,7 +705,14 @@ async fn resolve_launch_without_jdtls(
             }
             let lost_input =
                 before.as_ref().is_some_and(|current| cache::lost_input(root, cache_dir, &module, test, current));
-            let kind = if lost_input { compile::BuildKind::Rebuild } else { kind };
+            let kind = match lost_input && kind != compile::BuildKind::Rebuild {
+                true => match compile::launch_may_clean(root, &model, &module, test, &cancel, &on_event) {
+                    Ok(true) => compile::BuildKind::Rebuild,
+                    Ok(false) => kind,
+                    Err(e) => return (model, Some(Err(e)), false),
+                },
+                false => kind,
+            };
             let built = match compile::build_for_launch(root, &model, &module, test, kind, &cancel, &on_event) {
                 // No build tool: a Java project builds from its Project Structure.
                 Err(e) if e.kind == ErrorKind::NotFound => {

@@ -19,7 +19,7 @@ mod up_to_date;
 pub use android::AndroidSources;
 pub use fingerprint::{LaunchFingerprint, builds_outside, launch_fingerprint, menu_fingerprint};
 pub use launch_resources::process_launch_resources;
-pub use linked::{prepare_linked_launch, uses_linked_artifacts};
+pub use linked::{launch_may_clean, prepare_linked_launch, uses_linked_artifacts};
 pub use modules::record_module_build;
 pub use single::{
     SingleFileTarget, compile_file_plan, compile_file_plan_cancellable, find_javac, gradle_compile_file_plan,
