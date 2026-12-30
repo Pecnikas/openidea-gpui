@@ -1042,16 +1042,17 @@ fn show_diff_of_the_editor_starts_at_the_caret(cx: &mut TestAppContext) {
     let at = ide_core::Pos { line: 300, col: 0 };
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a, Some(at), window, cx)));
     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    rig.until("the editor", |cx| editors.read_with(cx, |a, _| a.active().is_some()));
+    rig.until("the caret", |cx| {
+        editors.read_with(cx, |a, cx| a.active().is_some_and(|v| v.read(cx).cursor(cx).line == 300))
+    });
     rig.cx.run_until_parked();
     rig.cx.dispatch_action(ide_gpui::menus::GitShowDiff);
     let tab = diff_tab(&rig);
-    rig.until("the diff at the caret", |cx| {
-        tab.read_with(cx, |t, cx| {
-            // 250 lines at the very least, whatever their height.
-            t.doc().is_some_and(|d| d.read(cx).state.read(cx).target_scroll_y_f64() < -250. * 10.)
-        })
-    });
+    rig.until("the editors", |cx| tab.read_with(cx, |t, _| t.doc().is_some() && !t.is_loading()));
+    rig.cx.run_until_parked();
+    let top = tab.read_with(&rig.cx, |t, cx| t.doc().unwrap().read(cx).state.read(cx).target_scroll_y_f64());
+    // 250 lines at the very least, whatever their height.
+    assert!(top < -250. * 10., "{top}");
 }
 
 #[gpui_kit::test]
