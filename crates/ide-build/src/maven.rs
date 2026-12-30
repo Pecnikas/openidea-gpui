@@ -60,6 +60,11 @@ pub struct MavenModel {
     /// Build files changed since that sync.
     pub stale: bool,
     pub sync_error: Option<String>,
+    /// Dependencies whose POM the last sync didn't find. The sync worked: only their own
+    /// dependencies are unknown.
+    #[serde(default)]
+    #[specta(optional)]
+    pub missing_poms: Vec<crate::sync::MissingPom>,
     /// By project POM, the parent POMs Maven reads through `relativePath` above it, each with
     /// the project POM it is, if it is one.
     #[serde(skip)]
@@ -335,6 +340,43 @@ impl MavenDependency {
     pub fn resolved(&self) -> bool {
         self.omitted.is_none()
     }
+}
+
+/// Where the local repository `repo` keeps an artifact, whether it is there or not.
+pub fn artifact_file(
+    repo: &Path,
+    group: &str,
+    artifact: &str,
+    version: &str,
+    kind: &str,
+    classifier: Option<&str>,
+) -> Option<PathBuf> {
+    if group.is_empty() || artifact.is_empty() || version.is_empty() {
+        return None;
+    }
+    let (ext, effective_classifier) = match kind {
+        "" | "jar" | "bundle" | "maven-plugin" | "ejb" | "eclipse-plugin" => ("jar", classifier),
+        "test-jar" => ("jar", classifier.or(Some("tests"))),
+        other => (other, classifier),
+    };
+    let mut path = repo.to_path_buf();
+    for seg in group.split('.') {
+        if seg.is_empty() || seg == "." || seg == ".." || seg.contains(['/', '\\', '\0']) {
+            return None;
+        }
+        path.push(seg);
+    }
+    if artifact == "." || artifact == ".." || version == "." || version == ".." {
+        return None;
+    }
+    path.push(artifact);
+    path.push(version);
+    let file_name = match effective_classifier.filter(|c| !c.is_empty()) {
+        Some(c) => format!("{artifact}-{version}-{c}.{ext}"),
+        None => format!("{artifact}-{version}.{ext}"),
+    };
+    path.push(file_name);
+    Some(path)
 }
 
 /// Why a dependency occurrence is not part of the resolved graph.

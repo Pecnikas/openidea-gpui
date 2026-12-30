@@ -223,6 +223,36 @@ fn a_reload_shows_what_maven_printed(cx: &mut TestAppContext) {
     assert!(rig.cx.debug_bounds("sync-output").is_some());
 }
 
+/// Maven only warns about a dependency whose POM it can't find: the reload worked, and the window names it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_reload_names_a_dependency_without_a_pom(cx: &mut TestAppContext) {
+    let (mut rig, panel) = rig_maven(cx);
+    let folder = rig.project().join("repo/junit/junit/4.13.2");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("junit-4.13.2.pom.lastUpdated"), "").unwrap();
+    std::fs::create_dir(rig.project().join(".mvn")).unwrap();
+    let repo = format!("-Dmaven.repo.local={}", rig.project().join("repo").display());
+    std::fs::write(rig.project().join(".mvn/maven.config"), repo).unwrap();
+    let wrapper = rig.project().join("mvnw");
+    let script = "#!/bin/sh
+echo '[WARNING] The POM for junit:junit:jar:4.13.2 is missing, no dependency information available'
+echo '[INFO] --- dependency:3.8.1:tree (default-cli) @ app ---'
+echo '[INFO] demo:app:jar:1'
+echo '[INFO] \\- junit:junit:jar:4.13.2:test'
+";
+    std::fs::write(&wrapper, script).unwrap();
+    ide_core::script::make_executable(&wrapper);
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
+    rig.until("the reload", |cx| panel.read_with(cx, |p, _| !p.is_syncing()));
+    panel.read_with(&rig.cx, |p, _| {
+        assert_eq!(p.error(), None);
+        assert_eq!(p.missing_poms(), ["Missing POM: junit:junit:4.13.2 (app)"]);
+    });
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("maven-banner").is_some());
+}
+
 #[cfg(unix)]
 #[gpui_kit::test]
 fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut TestAppContext) {

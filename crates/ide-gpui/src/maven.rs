@@ -15,6 +15,7 @@ use gpui_kit::*;
 use ide_build::maven;
 use ide_build::pom_edit::ArtifactKey;
 use ide_build::{BuildModel, BuildTool, MavenDependency, MavenModel, MavenPlugin, MavenProfile, MavenProject};
+use ide_core::event::LspRefreshKind;
 use ide_core::{IdeEvent, RequestId};
 use ide_host::ops::{self, Channel};
 use ide_run::RunConfig;
@@ -539,6 +540,12 @@ impl MavenPanel {
             {
                 this.load(cx)
             }
+            // The Java server may just have downloaded an artifact that is published without a POM.
+            BackendEvent::Ide(IdeEvent::LspRefresh { kind: LspRefreshKind::JavaClasspath, .. })
+                if this.model.as_ref().is_some_and(|m| !m.missing_poms.is_empty()) =>
+            {
+                this.load(cx)
+            }
             _ => {}
         });
         let output = cx.new(|_| crate::syncoutput::SyncOutput::new());
@@ -600,6 +607,19 @@ impl MavenPanel {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// A line for each dependency whose POM the last reload did not find, with the first projects that use it.
+    pub fn missing_poms(&self) -> Vec<String> {
+        let missing = self.model.iter().flat_map(|m| &m.missing_poms);
+        missing
+            .map(|m| {
+                let more = if m.modules.len() > 3 { ", \u{2026}" } else { "" };
+                let projects = format!("{}{more}", m.modules[..m.modules.len().min(3)].join(", "));
+                let values = [("dependency", m.dependency.as_str()), ("projects", projects.as_str())];
+                crate::locale::messages("Missing POM: {dependency} ({projects})", &values)
+            })
+            .collect()
     }
 
     /// The labels of the rows on screen, indented by two spaces a level.
@@ -1349,11 +1369,15 @@ impl Render for MavenPanel {
                 },
             )))
             .children(plugin_buttons);
+        // The reload with a missing POM worked: only what that dependency needs itself is unknown.
         let banner = match &self.sync {
-            Sync::Running { message, .. } => Some((message.clone(), false)),
-            Sync::Idle => self.error.clone().map(|e| (e, true)),
+            Sync::Running { message, .. } => Some((message.lines().next().unwrap_or_default().to_owned(), p.fg_muted)),
+            Sync::Idle => match &self.error {
+                Some(error) => Some((error.lines().next().unwrap_or_default().to_owned(), p.danger)),
+                None => Some(self.missing_poms().join("\n")).filter(|t| !t.is_empty()).map(|t| (t, p.warning)),
+            },
         };
-        let banner = banner.map(|(text, error)| {
+        let banner = banner.map(|(text, color)| {
             div()
                 .id("maven-banner")
                 .debug_selector(|| "maven-banner".into())
@@ -1361,10 +1385,10 @@ impl Render for MavenPanel {
                 .px_2()
                 .py_1()
                 .text_size(metrics::fs_small())
-                .text_color(if error { p.danger } else { p.fg_muted })
+                .text_color(color)
                 .max_h(px(80.))
                 .overflow_y_scroll()
-                .child(text.lines().next().unwrap_or_default().to_owned())
+                .child(text)
         });
         let rows = self.rows(cx);
         let body = if rows.is_empty() {
