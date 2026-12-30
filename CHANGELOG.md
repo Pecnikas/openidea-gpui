@@ -4,6 +4,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+## [0.4.0] - Unreleased
+
+Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
+
 ### Languages
 
 - Context actions that work without a language server: numbers, JSON objects, tags and attributes, Markdown lists and tables, CSS colours and shorthands, `.properties`, Python, PHP, Go, Ruby, shell and `Cargo.toml`. More of them for JavaScript and TypeScript.
@@ -74,6 +78,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Merge editor: Apply asks before it saves a result that still has lines like conflict markers, such as an indented marker or a conflict that lost one. Marker lines the versions of the file hold themselves are not taken for a conflict.
 - Commit is disabled while files have unresolved conflicts, and the tooltip of a disabled Commit button says why. A project that only has Subversion working copies no longer shows the controls of Git.
 - Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
+- Git › Show Diff opens the diff at the caret's line, and a branch can be compared with the current one by an action of its own. A detached HEAD shows its tag or short commit beside the project root.
+- Apply Patch groups files by folder, lets you choose files, and asks before it overwrites files that are already there.
+- The output of commit hooks is shown in the Commit window.
+- Merge editor: Compare Contents, and Optimize Imports for Java. Subversion: Configure Branches.
 
 ### Run, debug and test
 
@@ -85,12 +93,17 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish, with Shell integration on in Settings › Tools › Terminal (it is off by default).
 - Xcode: Debug on My Mac for macOS apps and command-line tools, with breakpoints in Swift, Objective-C and C from the first line. When macOS refuses the debugger, the IDE says why and what to change. Command-line tool schemes also run.
 - JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
+- Podman works in place of Docker.
+- Application configurations suggest main classes. Run configurations for Flask and FastAPI app factories and Poetry scripts.
+- Tests: jump to a passed JVM test, `<Click to see difference>` in the output, and clearer names and icons for test configurations.
+- Terminal: completion of commands in PowerShell.
 
 ### Remote development
 
 - Open a folder in WSL, or on an x86_64 Windows machine over SSH (#83).
 - The IDE offers to rebuild a dev container when its configuration changes.
 - SSH through an HTTP or SOCKS5 proxy, and Kerberos sign-in on macOS. The files of a commit can be uploaded to a server from the Git Log.
+- Uploads can warn before they overwrite a file that changed on the server. Off by default, in the deployment configuration.
 
 ### HTTP client and databases
 
@@ -120,6 +133,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Coverage follows the file in the editor. Child debug sessions are grouped under their parent.
 - Java: Build, Run and Debug write the classes of Maven modules to `target/classes` and `target/test-classes` instead of the IDE's cache, so Spring Boot DevTools and an external Tomcat see them. Opening a project or typing writes nothing there. A module whose folder is shared, a symbolic link, read-only or tracked by Git keeps its classes in the cache.
 - Databases, the plugin runtime, the MCP server's status, Logcat and GitLab start when they are first used. Large projects use less memory for the index and are searched with fewer pauses.
+- Subversion schedules a deleted file for removal only as Version Control › Confirmation › When files are deleted says. By default nothing is scheduled, and the file shows as missing until a commit removes it.
+- HTTP client: a response that sends no data for 60 seconds times out, and reading stops at 256 MB.
 
 ### Fixed
 
@@ -141,7 +156,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - C# solutions with many projects no longer flood the language server with requests.
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
 - A failed reinstall of a tool keeps the version that was installed.
-- QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709.
+- QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709. zbus, which reaches the desktop's password store and settings on Linux, is updated for RUSTSEC-2026-0740.
 - Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries. So do modules that only repackage their dependencies with the shade plugin.
 - The Java and Python language servers say when they run out of memory; the Java one restarts.
 - Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
@@ -157,6 +172,16 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Menus keep visible separators in the dark themes, and a tooltip no longer covers the menu its button opened. Git banners wrap in a narrow Commit window.
 - The debugger no longer shows a session as running after its start was rejected.
 - Errors of a recursive `make` open the file in the folder that was compiled, also when several folders build at once or have files of the same name.
+- Stop ends everything a run started, in Run and in Debug, including programs started through Gradle and Maven.
+- A lost remote connection is noticed after about 30 seconds instead of hanging the window.
+- Shelved and unshelved changes survive a power cut. Patches no longer include files you did not select, or lose paths written without `a/` and `b/`.
+- Lines of a commit template that start with `#` are kept. Putting local changes aside works on Windows. A repository without a remote no longer blocks Push.
+- The history of a selection and the line counts of the Git Log work with renames, unusual paths, and branches named like files.
+- The commit buttons stay in reach in a low window, and the panes of a diff or merge no longer jump back when one side is shorter.
+- Inline watches follow their lines in files that are not open. Java exception breakpoints work with java-analyzer. Maven package tests include subpackages.
+- Proxy variables set for a program replace the manual proxy. Terminal links that wrap over several rows open.
+- Windows: Ctrl+C reaches programs run in the terminal, Git Bash shows when it is busy, and PowerShell text is readable on Windows 10.
+- Faster Git Log colours, file lists of Subversion commits, TODO updates and reviews of an agent's edits.
 
 ## [0.3.0] - 2026-12-23
 
@@ -391,7 +416,8 @@ Tracked in a matrix of 171 rows, each one a visible element or behaviour of the 
 
 Based on OpenIDEA by l0ng-ai (Apache-2.0), built on GPUI from Zed and gpui-component by Longbridge (both Apache-2.0). Not affiliated with or endorsed by the OpenIDEA authors. See NOTICE and THIRD_PARTY_LICENSES.md.
 
-[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.1.1
