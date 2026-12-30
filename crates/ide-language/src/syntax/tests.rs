@@ -2898,3 +2898,18 @@ fn cfml_survives_unclosed_and_mismatched_tags() {
         let _ = syntax().tags(&lang("cfml"), src);
     }
 }
+
+#[test]
+fn the_block_after_a_go_range_over_two_type_arguments_is_its_body() {
+    let go = LanguageId::new("go");
+    let syntax = Syntax::new();
+    for loop_ in [
+        "for range m[K, V] {\n\t\tx()\n\t}",
+        "for k := range f(true) {\n\t\tx()\n\t}",
+        "for ok := true; ok; {\n\t\tx()\n\t}",
+    ] {
+        let src = format!("package p\n\nfunc f() {{\n\t{loop_}\n}}\n");
+        let tree = syntax.with_parsed(&go, &src, &|| false, |p| p.tree.root_node().to_sexp()).unwrap();
+        assert!(!tree.contains("ERROR") && tree.contains("body: (block (statement_list"), "{tree}");
+    }
+}
