@@ -4367,14 +4367,7 @@ impl HostApi for PluginApi {
         let fut = project.lsp.references_streaming(doc.1, at, true, true, false, cancel.clone(), None);
         let res = semantic_query(&host, cancel, deadline, fut);
         drop(doc);
-        let refs = res?;
-        Ok(refs
-            .locations
-            .into_iter()
-            .filter(|l| location_allowed_for_semantics(root, &project, l))
-            .take(limit)
-            .map(|l| ide_plugin::Location { path: l.path.0, range: l.range })
-            .collect())
+        semantic_query(&host, cancel, deadline, allowed_for_semantics(root, &project, res?.locations, limit))
     }
 
     fn lsp_hover_info(
@@ -6137,7 +6130,19 @@ impl PluginApi {
         }
         let mut roots = vec![root.to_path_buf()];
         roots.extend(workspace.member_roots(root));
-        let resolved = ide_plugin::resolve_in_roots(&roots, path).map_err(HostError::Invalid)?;
+        let resolved = match ide_plugin::resolve_in_roots(&roots, path) {
+            Ok(resolved) => resolved,
+            Err(outside) => {
+                let library = PathBuf::from(path);
+                let known = semantic_query(&host, cancel, deadline, async {
+                    Ok(is_library_class(&project, &library).await)
+                });
+                if !known? {
+                    return Err(HostError::Invalid(outside));
+                }
+                library
+            }
+        };
         let doc = project.documents.open(&resolved).map_err(failed)?;
         Ok((host, project.clone(), SemanticDocGuard(project, doc.id, resolved)))
     }
@@ -6155,23 +6160,52 @@ impl PluginApi {
         let (host, project, doc) = self.open_semantic_doc(root, path, true, cancel, deadline)?;
         let res = semantic_query(&host, cancel, deadline, project.lsp.goto(doc.1, at, kind));
         drop(doc);
-        let locs = res?;
-        Ok(locs
-            .into_iter()
-            .filter(|l| location_allowed_for_semantics(root, &project, l))
-            .map(|l| ide_plugin::Location { path: l.path.0, range: l.range })
-            .collect())
+        semantic_query(&host, cancel, deadline, allowed_for_semantics(root, &project, res?, usize::MAX))
     }
 }
 
-fn location_allowed_for_semantics(root: &Path, project: &crate::project::Project, loc: &ide_core::Location) -> bool {
-    if loc.uri.as_deref().is_some_and(|u| u.starts_with("jdt://")) || loc.path.0.to_string_lossy().starts_with("jdt://")
-    {
-        return true;
-    }
+/// The first `limit` of `locations` a plugin may see: in the project, or in a library class.
+async fn allowed_for_semantics(
+    root: &Path,
+    project: &crate::project::Project,
+    locations: Vec<ide_core::Location>,
+    limit: usize,
+) -> ide_core::IdeResult<Vec<ide_plugin::Location>> {
     let mut roots = vec![root.to_path_buf()];
     roots.extend(crate::project::workspace_member_roots(&project.root));
-    ide_plugin::inside_roots(&roots, &loc.path.0.to_string_lossy()).unwrap_or(false)
+    let mut outside: HashMap<PathBuf, bool> = HashMap::new();
+    let mut allowed = Vec::new();
+    for loc in locations {
+        if allowed.len() == limit {
+            break;
+        }
+        let path = loc.path.0;
+        let text = path.to_string_lossy();
+        let ok = loc.uri.as_deref().is_some_and(|u| u.starts_with("jdt://"))
+            || text.starts_with("jdt://")
+            || ide_plugin::inside_roots(&roots, &text).unwrap_or(false)
+            || match outside.get(&path) {
+                Some(known) => *known,
+                None => {
+                    let known = is_library_class(project, &path).await;
+                    outside.insert(path.clone(), known);
+                    known
+                }
+            };
+        if ok {
+            allowed.push(ide_plugin::Location { path, range: loc.range });
+        }
+    }
+    Ok(allowed)
+}
+
+/// Whether `path` is a library class java-analyzer extracted or decompiled into its cache, where
+/// jdtls has a `jdt://` document. The server that wrote the file says so, not its location.
+async fn is_library_class(project: &crate::project::Project, path: &Path) -> bool {
+    path.is_absolute()
+        && path.extension().is_some_and(|e| e == "java")
+        && !path.components().any(|c| c == std::path::Component::ParentDir)
+        && matches!(project.lsp.java_source_origin(path).await, Ok(Some(_)))
 }
 
 fn flatten_outline_symbols(
