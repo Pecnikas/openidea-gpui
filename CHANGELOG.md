@@ -210,6 +210,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Faster Git Log colours, file lists of Subversion commits, TODO updates and reviews of an agent's edits.
 - Agents: rolling back keeps files you saved in the IDE meanwhile and warns before it discards another task's edits. Lines of a refactoring you undo are no longer shown as the agent's.
 - Agents: queued messages wait after Stop, and a message that could not be sent returns to its field. A task's notification closes once you read or answer it.
+- Agents: with Review edits in the editor on, the edits of a turn are no longer sometimes left without their marks and without Keep and Undo.
 - Agents: `AGENTS.md` and Hermes's `config.yaml` stay whole when writing them fails. Quick changes of a session's MCP, skill and memory settings no longer overwrite each other.
 - Renaming one side of an object shorthand leaves the other. An Angular rename reaches the usages in templates.
 - A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
