@@ -2323,6 +2323,7 @@
   "Average": "Среднее",
   "Cancel Running Statements": "Отменить выполняемые инструкции",
   "Clear History": "Очистить историю",
+  "more than {size} MB": "больше {size} МБ",
   "Color Boolean Columns": "Окрашивать логические столбцы",
   "Color boolean columns": "Окрашивать логические столбцы",
   "Color range": "Диапазон цветов",
