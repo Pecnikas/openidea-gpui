@@ -790,6 +790,17 @@ fn the_preview_edits_the_document_of_the_open_file_and_f4_opens_the_source_at_it
     let tab = ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     assert_eq!(tab.read_with(&rig.cx, |v, cx| (v.text(cx), v.cursor(cx).line)), ("x 0\nnew\nx 1\nx 2\n".into(), 2));
 
+    // F4 right after typing: the tab has not got the text yet.
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| s.insert("more\n", window, cx));
+        window.dispatch_action(Box::new(ide_gpui::search::ResultOpen), cx);
+    });
+    let found = |cx: &gpui_kit::VisualTestContext| tab.read_with(cx, |v, cx| (v.text(cx), v.cursor(cx).line));
+    rig.until("the typed line in the tab", |cx| found(cx).0.contains("more"));
+    rig.until("the caret", |cx| found(cx).1 != 2);
+    assert_eq!(found(&rig.cx), ("x 0\nnew\nmore\nx 1\nx 2\n".into(), 3));
     // Another file takes the place of the first.
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(4, cx)));
     let second = shown(b);
