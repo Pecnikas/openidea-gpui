@@ -2147,6 +2147,8 @@ pub struct PythonSettings {
     /// Where External Documentation opens the names of a module or package, by its dotted name: an address with
     /// `{qname}`, `{module}` and `{name}`. They come before the pages the IDE knows itself.
     pub external_docs: BTreeMap<String, String>,
+    /// Run the Python Console in IPython when the interpreter has it installed; off: a plain interpreter.
+    pub use_ipython: bool,
 }
 
 impl Default for PythonSettings {
@@ -2163,6 +2165,7 @@ impl Default for PythonSettings {
             profiler: "auto".into(),
             show_plots_in_tool_window: true,
             external_docs: BTreeMap::new(),
+            use_ipython: true,
         }
     }
 }
@@ -3024,6 +3027,19 @@ mod tests {
         for local in ["", "target:", "/usr/bin/python3", ".venv/bin/python", "targets/python"] {
             assert_eq!(python(local).run_target(), None, "{local}");
         }
+    }
+
+    #[test]
+    fn python_console_uses_ipython_by_default_and_keeps_an_explicit_opt_out() {
+        assert!(PythonSettings::default().use_ipython);
+        let old: Settings = serde_json::from_str(r#"{"languages":{"python":{"testRunner":"pytest"}}}"#).unwrap();
+        assert!(old.languages.python.use_ipython);
+        let off: Settings = serde_json::from_str(r#"{"languages":{"python":{"useIpython":false}}}"#).unwrap();
+        assert!(!off.languages.python.use_ipython);
+        assert_eq!(serde_json::to_value(&off).unwrap()["languages"]["python"]["useIpython"], false);
+        let round: PythonSettings =
+            serde_json::from_value(serde_json::to_value(&off.languages.python).unwrap()).unwrap();
+        assert!(!round.use_ipython);
     }
 
     #[test]
