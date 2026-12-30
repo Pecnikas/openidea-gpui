@@ -936,6 +936,38 @@ fn the_external_libraries_node_lists_go_modules_when_opened(cx: &mut TestAppCont
     rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_from_template(0, 0, window, cx)));
     rig.cx.run_until_parked();
     assert!(rig.tree().read_with(&rig.cx, |t, _| t.inline_input()).is_none(), "no name editor in a library");
+
+    // Neither a file dropped from outside nor a row of the project lands in the module's folder.
+    let folder = cache.path().join("example.com/lib@v1.0.0");
+    let held = || {
+        let entries = std::fs::read_dir(&folder).unwrap();
+        entries.map(|e| e.unwrap().file_name().into_string().unwrap()).collect::<Vec<_>>()
+    };
+    let refused = |rig: &mut Rig| {
+        rig.cx.run_until_parked();
+        let notice = rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|n| n.1.clone()));
+        assert!(notice.is_some_and(|n| n.contains("read-only")));
+        assert!(rig.prompt().is_none(), "nothing is asked");
+        assert_eq!(held(), ["lib.go"]);
+        rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.overlay().update(cx, |o, cx| o.clear_notice(cx))));
+    };
+    let outside = rig._dir.path().join("outside.txt");
+    std::fs::write(&outside, "from outside").unwrap();
+    let to = rig.bounds(Box::leak(format!("tree-row-{module}").into_boxed_str())).center();
+    let paths = gpui_kit::ExternalPaths(vec![outside.clone()].into());
+    rig.cx.simulate_event(gpui_kit::FileDropEvent::Entered { position: to, paths });
+    rig.cx.simulate_event(gpui_kit::FileDropEvent::Submit { position: to });
+    refused(&mut rig);
+    let from = rig.visible().iter().position(|n| n == "a.txt").unwrap();
+    let from = rig.bounds(Box::leak(format!("tree-row-{from}").into_boxed_str())).center();
+    rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
+    for step in 1..=4 {
+        let at = point(from.x, from.y + (to.y - from.y) * (step as f32 / 4.));
+        rig.cx.simulate_mouse_move(at, MouseButton::Left, Modifiers::none());
+    }
+    rig.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    refused(&mut rig);
+    assert!(rig.project.join("a.txt").is_file());
 }
 
 /// `fixtures/ts-app` after `npm install`: each package it depends on is in `node_modules`, and External Libraries
