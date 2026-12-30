@@ -549,13 +549,10 @@ impl ApplyPatchDialog {
         let dialog = cx.entity();
         let ask = cx.new(|_| OverwriteDialog { dialog, chosen: existing.iter().cloned().collect(), files: existing });
         window.open_dialog(cx, move |d, _, _| {
-            let confirm = ask.clone();
+            // Enter does not answer: overwriting takes a press of the button.
             d.title(crate::locale::text("Overwrite Existing Files"))
                 .w(px(460.))
-                .on_ok(move |_, window, cx| {
-                    confirm.update(cx, |d, cx| d.confirm(window, cx));
-                    false
-                })
+                .on_ok(|_, _, _| false)
                 .child(ask.clone())
         });
     }
@@ -699,7 +696,7 @@ impl Render for OverwriteDialog {
                         div().debug_selector(|| "overwrite-apply".to_owned()).child(
                             Button::new("overwrite-apply")
                                 .small()
-                                .primary()
+                                .danger()
                                 .label(crate::locale::text("Overwrite"))
                                 .disabled(nothing)
                                 .on_click(cx.listener(|this, _, window, cx| this.confirm(window, cx))),

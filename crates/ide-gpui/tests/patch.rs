@@ -331,6 +331,12 @@ fn a_file_the_patch_creates_is_overwritten_only_when_chosen(cx: &mut TestAppCont
     assert!(!dialog.read_with(&rig.cx, |d, _| d.applying()));
     assert_eq!((read("one.txt").as_str(), read("sub/two.txt").as_str()), ("mine one\n", "mine two\n"));
 
+    // Neither does Enter in the question.
+    rig.cx.simulate_keystrokes("enter");
+    rig.cx.run_until_parked();
+    assert!(!dialog.read_with(&rig.cx, |d, _| d.applying()));
+    assert_eq!((read("one.txt").as_str(), read("sub/two.txt").as_str()), ("mine one\n", "mine two\n"));
+
     // The first file is cleared: only the second one is overwritten.
     click(&mut rig, "overwrite-file-0");
     click(&mut rig, "overwrite-apply");
