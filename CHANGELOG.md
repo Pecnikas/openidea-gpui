@@ -32,6 +32,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
 - PHP: fixes for code that newer versions spell shorter, `switch` to `match`, more context actions, Add PHPDoc and Update PHPDoc.
+- Maven: New Project from an archetype, Generate Maven Wrapper, sources of a single dependency, JVM options for Maven, and usages of a property. More profile conditions, repository settings and module paths are read as Maven reads them.
+- Java: the Hard wrap at setting works in Reformat Code, and the project's JDK is found in more Gradle and Maven files and beside `JAVA_HOME`. Spring: requests generated from a controller follow the server's profile, SSL and context path.
 - JavaScript and Vue: duplicate branches in regular expressions are reported, and JSDoc tags are coloured in component scripts. Vue finds its TypeScript plugin beside the selected Node.js and types templates with older TypeScript.
 - Rust: the features of a dependency complete and open in `Cargo.toml`. Go: External Libraries follow the project's toolchain. Liquibase changelogs are checked, and JSONL and NDJSON files are read line by line.
 
@@ -154,6 +156,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
 - Export… of a database table opens a menu with CSV and Excel.
 - The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder.
+- Maven: a dependency on a module that is open in the same workspace uses that module, compiled together with your project, instead of the installed JAR. Folders tracked by Git are neither written nor read.
 
 ### Fixed
 
@@ -209,6 +212,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
 - YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
 - Python: Create Test keeps the test framework of an existing file, Install package is not offered for modules of attached projects, and the language servers know the chosen Conda or Pixi environment.
+- Maven: Offline Mode applies to every build, and a dependency whose POM is missing is named after a reload. Tomcat: the WAR is built again after another Maven profile is chosen.
+- Android: Logcat goes on when a device reconnects, its filter completes regular expressions and negated keys, and the default Build Variant follows `isDefault`.
 - A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
 - Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
 - Logged classes become links in the run console also while the project is still being indexed.
