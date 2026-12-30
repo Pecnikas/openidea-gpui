@@ -33,6 +33,7 @@ pub mod replies;
 pub mod review;
 pub mod rows;
 pub mod sendto;
+pub mod sent;
 pub mod skills;
 pub mod status;
 pub mod strip;
@@ -1998,7 +1999,11 @@ impl AgentPanel {
                         .rounded(metrics::control_radius())
                         .bg(p.selected)
                         .text_color(p.fg_strong)
-                        .child(self.chat_text(div()).child(text.clone()))
+                        .child({
+                            let (text, styles) = sent::formatted(text);
+                            let text = StyledText::new(text).with_highlights(sent::highlights(styles, &p));
+                            self.chat_text(div()).child(text)
+                        })
                         .children(attachments.iter().map(|a| {
                             let name = Path::new(a).file_name().map_or(a.clone(), |n| n.to_string_lossy().into_owned());
                             div()
