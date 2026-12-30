@@ -378,6 +378,7 @@ pub(super) struct Queue {
     /// queue locked.
     restoring: Mutex<Vec<PathBuf>>,
     state: Mutex<State>,
+    emitting: Mutex<()>,
     /// Whether the IDE is moving files right now.
     moving: RwLock<Option<Setting>>,
     /// `None` until the queue of the project's store is read.
@@ -1459,7 +1460,6 @@ impl Shared {
         if !state.removed.paths().eq(self.review.recall.read().iter()) {
             *self.review.recall.write() = state.removed.paths().cloned().collect();
         }
-        let files = dirty.then(|| state.list());
         let stamp = state.stamp();
         let unwritten = stamp != state.stamp;
         state.stamp = stamp;
@@ -1475,7 +1475,10 @@ impl Shared {
                 }
             });
         }
-        if let Some(files) = files {
+        if dirty {
+            // Read and sent under one lock: a view keeps the last queue it gets, so an older one must not overtake it.
+            let _order = self.review.emitting.lock();
+            let files = self.review.state.lock().list();
             self.emit(AgentEvent::Review { files, left_out });
         }
         result
