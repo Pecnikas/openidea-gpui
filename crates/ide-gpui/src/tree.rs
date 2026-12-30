@@ -1229,8 +1229,12 @@ impl Tree {
                             this.prefetch(&dir, cx);
                         }
                         Err(e) => {
-                            let message = format!("Cannot read {}: {}", dir.display(), e.message);
-                            this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                            // A folder deleted since it was listed only leaves the tree; the project's own is missed.
+                            let gone = e.kind == ide_core::error::ErrorKind::NotFound;
+                            if !gone || this.root.as_ref() == Some(&dir) {
+                                let message = format!("Cannot read {}: {}", dir.display(), e.message);
+                                this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
+                            }
                             this.children.remove(&dir);
                             this.expanded.remove(&dir);
                         }
@@ -3354,6 +3358,7 @@ impl Tree {
         // An archive is compared as the folder it holds.
         let folders = dirs + sel.iter().filter(|p| ide_vfs::is_archive_file(p) && p.is_file()).count();
         let inside = self.root.is_some();
+        let svn = !sel.is_empty() && sel.iter().all(|p| self.svn_roots.iter().any(|r| p.starts_with(r)));
         let native = single && dirs == 1 && self.is_native_project(&sel[0]);
         let playground = single && file && crate::goplayground::applies(&sel[0]);
         let convert = match sel.as_slice() {
@@ -3462,10 +3467,15 @@ impl Tree {
                     MenuRow::item(GIT_COMPARE, "Compare with Branch or Revision\u{2026}"),
                 ],
             }
-            .when(inside),
+            .when(inside && !svn),
             MenuRow::Sub {
                 label: "Subversion".into(),
                 rows: vec![
+                    MenuRow::item(GIT_ADD, "Add"),
+                    MenuRow::item(GIT_ROLLBACK, "Rollback\u{2026}"),
+                    MenuRow::item(GIT_HISTORY, "Show History").when(single),
+                    MenuRow::item(GIT_COMPARE, "Compare with Branch or Revision\u{2026}"),
+                    MenuRow::Sep,
                     MenuRow::item(SVN_UPDATE, "Update"),
                     MenuRow::item(SVN_IGNORE, "Add to svn:ignore\u{2026}"),
                     MenuRow::item(SVN_LOCK, "Lock\u{2026}").when(dirs == 0),
@@ -3479,7 +3489,7 @@ impl Tree {
                     MenuRow::item(SVN_CLEANUP, "Cleanup"),
                 ],
             }
-            .when(!sel.is_empty() && sel.iter().all(|p| self.svn_roots.iter().any(|r| p.starts_with(r)))),
+            .when(svn),
             MenuRow::item(COMPARE_DIRS, "Compare Directories").when(folders == 2 && sel.len() == 2),
             MenuRow::item(COMPARE_FILES, "Compare Files")
                 .when(folders < sel.len() && dirs == 0 && matches!(sel.len(), 2 | 3)),

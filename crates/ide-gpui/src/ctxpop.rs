@@ -177,6 +177,17 @@ fn release(cx: &mut App) {
     }
 }
 
+/// Puts the keyboard's place on row `row` of the menu `prefix`, which is about to open.
+pub fn preselect(prefix: &str, row: usize, cx: &mut App) {
+    if !cx.has_global::<Keys>() {
+        cx.set_global(Keys::default());
+    }
+    let keys = cx.global_mut::<Keys>();
+    keys.root = prefix.to_owned();
+    keys.trail = vec![row];
+    keys.queries = vec![String::new()];
+}
+
 fn selectable(row: &Row) -> bool {
     matches!(row, Row::Item { enabled: true, .. } | Row::Sub { .. })
 }
@@ -398,7 +409,8 @@ fn rows(
         let key = format!("{prefix}-query");
         div()
             .debug_selector(move || key)
-            .h(px(22.))
+            .flex_none()
+            .h(px(QUERY))
             .px(px(8.))
             .text_size(metrics::fs_small())
             .text_color(if none { p.danger } else { p.fg_muted })
@@ -414,7 +426,8 @@ fn rows(
                 .id(SharedString::from(key.clone()))
                 .debug_selector(move || key.clone())
                 .on_hover(over(level.to_owned()))
-                .h(px(28.))
+                .flex_none()
+                .h(px(ROW))
                 .px(px(8.))
                 .flex()
                 .flex_row()
@@ -464,7 +477,8 @@ fn rows(
                     move || key
                 })
                 .relative()
-                .h(px(28.))
+                .flex_none()
+                .h(px(ROW))
                 .px(px(8.))
                 .flex()
                 .flex_row()
@@ -477,14 +491,15 @@ fn rows(
                 .when(open, |d| {
                     d.child(
                         div().absolute().left_full().top(px(-4.)).child(
-                            deferred(
-                                anchored().snap_to_window_with_margin(px(8.)).child(
-                                    frame(rows(root, &format!("{prefix}-{n}"), &path, &deeper, inner, pick, cx), cx)
-                                        .on_mouse_up(MouseButton::Right, |_, _, cx| {
-                                            end_right_drag(cx);
-                                        }),
-                                ),
-                            )
+                            deferred(anchored().snap_to_window_with_margin(px(8.)).child(Level::new(
+                                &format!("{prefix}-{n}"),
+                                inner,
+                                keys.map_or("", |k| k.query(root, &deeper)),
+                                frame(Vec::new(), cx).on_mouse_up(MouseButton::Right, |_, _, cx| {
+                                    end_right_drag(cx);
+                                }),
+                                rows(root, &format!("{prefix}-{n}"), &path, &deeper, inner, pick, cx),
+                            )))
                             .with_priority(3),
                         ),
                     )
@@ -547,17 +562,12 @@ pub fn menu(
     let (on_press, on_drop) = (close.clone(), close.clone());
     let (root, rows_now, key_close) = (prefix.to_owned(), list.to_vec(), close.clone());
     let first_lit = list.iter().position(|r| matches!(r, Row::Item { active: true, .. }));
-    let scroll = SCROLLS.with(|s| s.borrow_mut().entry(prefix.to_owned()).or_default().clone());
-    let opening = scroll.clone();
-    let body = frame(rows(prefix, prefix, "", &[], list, &pick, cx), cx)
+    let opening = scroll_of(prefix);
+    let body = frame(Vec::new(), cx)
         .id(SharedString::from(format!("{prefix}-scroll")))
         .debug_selector({
             let key = prefix.to_owned();
             move || key
-        })
-        .track_scroll(&scroll)
-        .when(list.iter().filter(|r| !matches!(r, Row::Sep)).count() > LONG_MENU, |d| {
-            d.max_h(px(LONG_MENU as f32 * 28. + 8.)).overflow_y_scroll()
         })
         .on_mouse_down_out(move |event, window, cx| {
             if event.button == MouseButton::Left { cx.set_global(LeftPress) } else { on_press(window, cx) }
@@ -617,7 +627,8 @@ pub fn menu(
                             .detach();
                             let gone = name.clone();
                             cx.on_release(move |_: &mut Guard, cx| {
-                                SCROLLS.with(|s| s.borrow_mut().remove(&gone));
+                                // Its submenus are kept under names that begin with its own.
+                                SCROLLS.with(|s| s.borrow_mut().retain(|name, _| !name.starts_with(&gone)));
                                 if cx
                                     .try_global::<Keys>()
                                     .and_then(|k| k.active.as_ref())
@@ -643,6 +654,8 @@ pub fn menu(
             .absolute()
             .size_0(),
         );
+    let query = cx.try_global::<Keys>().map_or("", |k| k.query(prefix, &[]));
+    let body = Level::new(prefix, list, query, body, rows(prefix, prefix, "", &[], list, &pick, cx));
     // The pointer is over the menu from the start, so what opened it neither stays lit nor shows its tooltip.
     let at = at - point(px(2.), px(2.));
     deferred(anchored().position(at).snap_to_window_with_margin(px(8.)).child(body)).with_priority(2)
@@ -650,8 +663,70 @@ pub fn menu(
 
 struct Guard;
 
-/// A menu with more rows than this scrolls, as the web's does, and the row the keyboard reaches is kept in view.
-const LONG_MENU: usize = 16;
+/// The heights of a row, of a separator with its margins, and of the line that shows the typed filter.
+const ROW: f32 = 28.;
+const SEPARATOR: f32 = 9.;
+const QUERY: f32 = 22.;
+/// The strip above and below rows that scroll.
+const EDGE: f32 = 14.;
+
+fn scroll_of(prefix: &str) -> ScrollHandle {
+    SCROLLS.with(|s| s.borrow_mut().entry(prefix.to_owned()).or_default().clone())
+}
+
+/// One level of a menu, never taller than the window. Rows that do not fit scroll between two edges, whose arrows
+/// say on which side there are more.
+#[derive(IntoElement)]
+struct Level<E: ParentElement + IntoElement + 'static> {
+    prefix: String,
+    height: f32,
+    frame: E,
+    rows: Vec<AnyElement>,
+}
+
+impl<E: ParentElement + IntoElement + 'static> Level<E> {
+    fn new(prefix: &str, list: &[Row], query: &str, frame: E, rows: Vec<AnyElement>) -> Self {
+        let shown = || list.iter().filter(|r| kept(r, query));
+        let separators = shown().filter(|r| matches!(r, Row::Sep)).count();
+        let items = shown().count() - separators;
+        let typed = if query.is_empty() { 0. } else { QUERY };
+        let height = items as f32 * ROW + separators as f32 * SEPARATOR + typed;
+        Self { prefix: prefix.to_owned(), height, frame, rows }
+    }
+}
+
+impl<E: ParentElement + IntoElement + 'static> RenderOnce for Level<E> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // The margins to the window, and the padding and border of the frame.
+        let most = f32::from(window.viewport_size().height) - 2. * 8. - 10.;
+        let scroll = scroll_of(&self.prefix);
+        let list = div()
+            .id(SharedString::from(format!("{}-rows", self.prefix)))
+            .flex()
+            .flex_col()
+            .track_scroll(&scroll)
+            .children(self.rows);
+        if self.height <= most {
+            return self.frame.child(list);
+        }
+        let view = (most - 2. * EDGE).max(ROW);
+        let above = -f32::from(scroll.offset().y);
+        let p = *theme::palette(cx);
+        let edge = |name: &'static str, icon: &'static str, more: bool| {
+            let key = format!("{}-{name}", self.prefix);
+            let arrow = more.then(|| {
+                let icon = crate::icons::icon_tinted(icon, px(12.), Some(p.fg_muted), cx);
+                div().debug_selector(move || key).child(icon)
+            });
+            let strip = div().flex_none().h(px(EDGE)).flex().items_center().justify_center();
+            strip.border_color(p.border_popup).children(arrow)
+        };
+        self.frame
+            .child(edge("above", "chevron-up", above > 1.).border_b_1())
+            .child(list.h(px(view)).overflow_y_scroll())
+            .child(edge("below", "chevron-down", above + view < self.height - 1.).border_t_1())
+    }
+}
 
 thread_local! {
     static SCROLLS: std::cell::RefCell<std::collections::HashMap<String, ScrollHandle>> = Default::default();
@@ -759,6 +834,7 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         }
         Move::Stay => {}
     }
+    let innermost = level(&rows, &trail);
     let mut level = String::new();
     let mut sub = root.clone();
     for &n in &trail[..trail.len().saturating_sub(1)] {
@@ -766,9 +842,9 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         sub = format!("{sub}-{n}");
     }
     cx.set_global(OpenSub(level));
-    if let ([row], Some(handle)) = (&trail[..], SCROLLS.with(|s| s.borrow().get(&root).cloned())) {
-        let query = queries.first().map_or("", String::as_str);
-        let above = rows.iter().take(*row).filter(|r| kept(r, query)).count();
+    if let (Some(row), Some(handle)) = (trail.last(), SCROLLS.with(|s| s.borrow().get(&sub).cloned())) {
+        let query = queries.last().map_or("", String::as_str);
+        let above = innermost.iter().take(*row).filter(|r| kept(r, query)).count();
         handle.scroll_to_item(above + usize::from(!query.is_empty()));
     }
     let keys = cx.global_mut::<Keys>();

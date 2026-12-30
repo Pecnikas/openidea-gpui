@@ -1345,6 +1345,27 @@ impl DocView {
         .detach();
     }
 
+    /// The dialog a generator or a refactoring of this file has open. The workspace draws it over the whole window.
+    pub(crate) fn dialog_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let card = self
+            .hierarchy_view(cx)
+            .or_else(|| self.java_card_view(cx))
+            .or_else(|| self.move_card_view(cx))
+            .or_else(|| self.chooser_view(cx))
+            .or_else(|| crate::fieldchooser::render(self, cx))?;
+        let view = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.close_card(window, cx);
+                this.close_move_card(window, cx);
+                this.close_chooser(window, cx);
+                crate::fieldchooser::close(this, window, cx);
+            })
+            .ok();
+        };
+        Some(crate::dialog::scrim("editor-dialog", close, cx).child(card).into_any_element())
+    }
+
     pub(crate) fn ask_prompt(&self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -2456,15 +2477,13 @@ impl DocView {
         }
     }
 
-    /// The line of the gutter at `position` that can take the pressed breakpoint: not blank, and without one.
+    /// The line of the gutter at `position` that can take the pressed breakpoint: any without one, as a click there.
     fn drop_line(&self, position: Point<Pixels>, cx: &App) -> Option<u32> {
         let state = self.state.read(cx);
         let hit = state.hit_test(position)?;
         let (InputHitArea::Gutter { .. }, Some(row)) = (hit.area, hit.row) else { return None };
-        let text = state.text();
-        let blank = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string().trim().is_empty();
         let taken = self.breakpoints.read(cx).in_file(&self.path).iter().any(|b| b.line as usize == row);
-        (!blank && !taken).then_some(row as u32)
+        (!taken).then_some(row as u32)
     }
 
     fn drag_breakpoint(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -3752,6 +3771,7 @@ impl DocView {
             return;
         }
         let at = state.range_to_bounds(&(sel.start..sel.start)).unwrap_or_default();
+        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
         self.surround = Some(crate::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
@@ -3987,6 +4007,7 @@ impl DocView {
                             template: false,
                         })
                         .collect();
+                    crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
                     this.surround = Some(crate::tplui::Surround {
                         at: point(at.origin.x, at.origin.y + at.size.height),
                         entries,
@@ -4947,7 +4968,9 @@ impl Render for DocView {
         let quick_doc = self.quick.view(&self.state.clone(), cx);
         let macro_popup = crate::macroexp::view(self, cx);
         let token_panel = crate::tokeninfo::view(self, cx);
-        if std::mem::take(&mut self.focus_pending) {
+        // A dialog that is open, such as Settings during the start, keeps the keyboard; the file gets it afterwards.
+        if self.focus_pending && !gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
+            self.focus_pending = false;
             let grid = self.grid_focus().filter(|_| !show_text);
             let handle = grid.unwrap_or_else(|| self.state.read(cx).focus_handle(cx));
             if !self.overlay.update(cx, |o, _| o.keep_focus_for(handle.clone())) {
@@ -4992,6 +5015,7 @@ impl Render for DocView {
             .flex_col()
             .when(self.language == "python", |d| d.key_context("PythonEditor"))
             .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
+            .when(self.language == "http", |d| d.key_context("HttpEditor"))
             .when(self.language == "rust", |d| d.key_context("RustEditor"))
             .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
             .on_mouse_down(
@@ -5298,14 +5322,6 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.has_card() {
-                        this.close_card(window, cx);
-                        cx.stop_propagation();
-                    }
-                    if this.moving.is_some() {
-                        this.close_move_card(window, cx);
-                        cx.stop_propagation();
-                    }
                     let closed = this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close();
                     let editing = this.state.read(cx).focus_handle(cx).is_focused(window);
                     if closed
@@ -5411,11 +5427,6 @@ impl Render for DocView {
                                 .children(quick_doc)
                                 .children(macro_popup)
                                 .children(token_panel)
-                                .children(self.hierarchy_view(cx))
-                                .children(self.java_card_view(cx))
-                                .children(self.move_card_view(cx))
-                                .children(self.chooser_view(cx))
-                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
@@ -6422,6 +6433,12 @@ impl EditorArea {
         Some(self.mirrors.get(&(g.id, tab.entity_id())).unwrap_or(tab))
     }
 
+    /// The dialog of a generator or a refactoring that is open over an editor on screen.
+    pub(crate) fn dialog_view(&self, cx: &mut App) -> Option<AnyElement> {
+        let views: Vec<_> = self.active().cloned().into_iter().chain(self.shown()).collect();
+        views.into_iter().find_map(|view| view.update(cx, |view, cx| view.dialog_view(cx)))
+    }
+
     /// The editor each group shows for its active tab, groups in visual order.
     pub fn shown(&self) -> Vec<Entity<DocView>> {
         let at = |id: &usize| self.at(*id).map(|i| &self.groups[i]);
@@ -7384,7 +7401,9 @@ impl EditorArea {
                                     }
                                     if virtual_doc {
                                         v.library = Some(library);
-                                        v.note = Some(if decompiled {
+                                        v.note = Some(if crate::maven::effective_pom_of(&path).is_some() {
+                                            "What Maven builds with (read-only): the POM together with its parents and defaults."
+                                        } else if decompiled {
                                             "Decompiled .class file: sources are not available."
                                         } else {
                                             "Library source (read-only)."

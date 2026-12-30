@@ -1904,7 +1904,7 @@ fn add_annotation_button(
     file: usize,
     side: DiffSide,
     ix: usize,
-    left: Pixels,
+    text_left: Pixels,
     code: &CodePresentation,
     cx: &App,
 ) -> Option<AnyElement> {
@@ -1932,8 +1932,10 @@ fn add_annotation_button(
             .test_support()
             .absolute()
             .top_0()
-            .left(left)
-            .size(code.row_height)
+            // OpenIDEA: the button ends where the code starts, so it hides no letter of the line.
+            .left(text_left - code.rem)
+            .w(code.rem)
+            .h(code.row_height)
             .flex()
             .items_center()
             .justify_center()
@@ -2066,11 +2068,16 @@ fn code_line(
         code.hover_highlight,
         DiffHoverHighlight::Line | DiffHoverHighlight::Both
     );
+    // The padding of the row and the width of `indicator`.
+    let indent = match code.change_indicator {
+        DiffChangeIndicator::None => code.rem,
+        _ => code.rem * 1.5,
+    };
     let add_button = add_annotation_button(
         file,
         side,
         ix,
-        gutters_width + code.lane_width + code.rem / 2.,
+        gutters_width + code.lane_width + indent,
         &code,
         cx,
     );

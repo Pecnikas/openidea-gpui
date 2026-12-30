@@ -322,7 +322,7 @@ impl AgentPanel {
                 &capability_lines(&plugin.capabilities).join("\n"),
             ),
             input: None,
-            choices: vec![Choice::new("Trust & Enable Plugin", run).primary(), Choice::cancel()],
+            choices: vec![Choice::new("Trust & Enable Plugin", run).grant(), Choice::cancel()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }

@@ -2416,7 +2416,7 @@ impl Render for LogPanel {
             Button::new("git-resolve-conflicts")
                 .primary()
                 .small()
-                .label(format!("Resolve Conflicts ({conflicts})"))
+                .label(crate::locale::message("Resolve Conflicts ({count})", "count", &conflicts.to_string()))
                 .on_click(move |_, window, cx| {
                     workspace.update(cx, |w, cx| w.conflicts().update(cx, |d, cx| d.show(window, cx))).ok();
                 })

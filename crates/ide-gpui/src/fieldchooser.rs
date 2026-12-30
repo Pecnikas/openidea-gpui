@@ -45,8 +45,10 @@ pub fn open(
     cx.notify();
 }
 
-fn close(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
-    view.fields = None;
+pub(crate) fn close(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
+    if view.fields.take().is_none() {
+        return;
+    }
     view.state.update(cx, |s, cx| s.focus(window, cx));
     cx.notify();
 }
@@ -110,39 +112,27 @@ pub fn render(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
     });
     let ready = c.ready();
     Some(
-        div()
-            .id("field-chooser")
-            .debug_selector(|| "field-chooser".to_owned())
+        crate::dialog::card("field-chooser", px(480.), cx)
             .key_context("FieldChooser")
             .track_focus(&c.focus)
             .on_key_down(cx.listener(|this, e: &KeyDownEvent, window, cx| key(this, e, window, cx)))
-            .occlude()
-            .absolute()
-            .top(metrics::titlebar())
-            .left_0()
-            .right_0()
-            .mx_auto()
-            .w(px(480.))
-            .max_w(relative(0.9))
-            .max_h(px(420.))
-            .p_3()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .rounded(metrics::control_radius())
-            .border_1()
-            .border_color(p.border_popup)
-            .bg(p.island)
             .text_size(metrics::fs_ui())
-            .shadow_md()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(c.title.clone()))
-            .child(div().id("field-chooser-rows").flex().flex_col().overflow_y_scroll().children(rows))
+            .child(div().id("field-chooser-rows").max_h(px(320.)).flex().flex_col().overflow_y_scroll().children(rows))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .justify_end()
                     .gap_2()
+                    .child(
+                        div().debug_selector(|| "field-chooser-cancel".to_owned()).child(
+                            Button::new("field-chooser-cancel")
+                                .small()
+                                .label("Cancel")
+                                .on_click(cx.listener(|this, _, window, cx| close(this, window, cx))),
+                        ),
+                    )
                     .child(
                         div().debug_selector(|| "field-chooser-ok".to_owned()).child(
                             Button::new("field-chooser-ok")
@@ -151,14 +141,6 @@ pub fn render(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                                 .label("OK")
                                 .disabled(!ready)
                                 .on_click(cx.listener(|this, _, window, cx| accept(this, window, cx))),
-                        ),
-                    )
-                    .child(
-                        div().debug_selector(|| "field-chooser-cancel".to_owned()).child(
-                            Button::new("field-chooser-cancel")
-                                .small()
-                                .label("Cancel")
-                                .on_click(cx.listener(|this, _, window, cx| close(this, window, cx))),
                         ),
                     ),
             )

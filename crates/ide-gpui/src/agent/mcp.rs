@@ -623,7 +623,7 @@ impl AgentPanel {
             title: "Approve Project MCP Server".into(),
             body,
             input: None,
-            choices: vec![Choice::new("Approve and Enable", run).danger().primary(), Choice::cancel()],
+            choices: vec![Choice::new("Approve and Enable", run).danger().grant(), Choice::cancel()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }

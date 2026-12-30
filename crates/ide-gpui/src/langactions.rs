@@ -130,7 +130,7 @@ fn explain_shell(view: &mut DocView, command: String, window: &mut Window, cx: &
         body: crate::locale::message("This command will be sent to explainshell.com: {command}", "command", &command),
         input: None,
         choices: vec![
-            Choice::new("Open in Browser", move |_, _, cx: &mut App| cx.open_url(&url)).primary(),
+            Choice::new("Open in Browser", move |_, _, cx: &mut App| cx.open_url(&url)).grant(),
             Choice::cancel(),
         ],
     };

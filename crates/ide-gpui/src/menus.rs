@@ -26,6 +26,14 @@ actions!(
         ViewGitHubActions,
         ViewPullRequests,
         ViewLogcat,
+        ViewBuild,
+        ViewGradle,
+        ViewMaven,
+        ViewSbt,
+        ViewCargo,
+        ViewHierarchy,
+        ViewInspection,
+        ViewCoverage,
         ViewStructure,
         ViewBookmarks,
         ViewTerminal,
@@ -270,6 +278,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     let project = ws.project().map(|p| p.trusted);
     let (run, configured, running) = ws.run_state(cx);
     let in_repo = ws.in_repo(cx);
+    let in_git = in_repo && !ws.git(cx).read(cx).only_svn();
     on!(true, ViewProject, |this, window, cx| this.open_tool(ToolId::Project, window, cx));
     on!(true, ViewFind, |this, window, cx| this.open_tool(ToolId::Search, window, cx));
     on!(true, ViewCommit, |this, window, cx| this.open_tool(ToolId::Commit, window, cx));
@@ -457,6 +466,14 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     });
     on!(true, crate::lspconsole::ClearTrace, |this, _, cx| this.lsp_console().update(cx, |p, cx| p.clear(cx)));
     on!(true, ViewLogcat, |this, window, cx| this.open_tool(ToolId::Logcat, window, cx));
+    on!(true, ViewBuild, |this, window, cx| this.open_tool(ToolId::Build, window, cx));
+    on!(true, ViewGradle, |this, window, cx| this.open_tool(ToolId::Gradle, window, cx));
+    on!(true, ViewMaven, |this, window, cx| this.open_tool(ToolId::Maven, window, cx));
+    on!(true, ViewSbt, |this, window, cx| this.open_tool(ToolId::Sbt, window, cx));
+    on!(true, ViewCargo, |this, window, cx| this.open_tool(ToolId::Cargo, window, cx));
+    on!(true, ViewHierarchy, |this, window, cx| this.open_tool(ToolId::Hierarchy, window, cx));
+    on!(true, ViewInspection, |this, window, cx| this.open_tool(ToolId::Inspection, window, cx));
+    on!(true, ViewCoverage, |this, window, cx| this.open_tool(ToolId::Coverage, window, cx));
     on!(true, ViewBookmarks, |this, window, cx| this.open_tool(ToolId::Bookmarks, window, cx));
     let editing = ws.active_editor(cx).is_some();
     on!(editing, crate::recorder::StartRecordingMacro, |this, window, cx| this.start_macro(window, cx));
@@ -807,10 +824,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         window.defer(cx, move |window, cx| bar.update(cx, |b, cx| b.ask_delete(window, cx)))
     });
     on!(in_repo, GitRefresh, |this, _, cx| this.git(cx).update(cx, |g, cx| g.refresh(cx)));
-    on!(in_repo, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
+    on!(in_git, GitFetch, |this, _, cx| this.git(cx).update(cx, |g, cx| g.fetch(cx)));
     on!(in_repo, GitPull, |this, window, cx| this.git(cx).update(cx, |g, cx| g.update_project(window, cx)));
-    on!(in_repo, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
-    on!(in_repo, GitManageRemotes, |this, window, cx| {
+    on!(in_git, GitPush, |this, window, cx| this.sync_dialog().update(cx, |d, cx| d.open_push(window, cx)));
+    on!(in_git, GitManageRemotes, |this, window, cx| {
         let git = this.git(cx);
         window.defer(cx, move |window, cx| {
             crate::git::open_remotes(git, window, cx);
@@ -860,7 +877,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             None => this.notify(crate::prompt::Level::Warning, "The clipboard has no patch", cx),
         }
     });
-    on!(in_repo, GitHubIssues, |this, window, cx| {
+    on!(in_git, GitHubIssues, |this, window, cx| {
         let (backend, git) = (this.backend().clone(), this.git(cx));
         window.defer(cx, move |window, cx| {
             crate::github::issues::open(backend, window, cx).update(cx, |p, _| p.set_git(git));
@@ -877,7 +894,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.show_tool(ToolId::Commit, cx);
         this.commit_panel().update(cx, |p, cx| p.focus_message(window, cx));
     });
-    on!(in_repo, GitCommitAndPush, |this, window, cx| {
+    on!(in_git, GitCommitAndPush, |this, window, cx| {
         this.show_tool(ToolId::Commit, cx);
         let panel = this.commit_panel();
         window.defer(cx, move |window, cx| panel.update(cx, |p, cx| p.commit_and_push(window, cx)));
@@ -1017,6 +1034,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             this.toggle_side(Side::Bottom, window, cx)
         });
         on!(open, crate::wintabs::HideAllToolWindows, |this, window, cx| this.toggle_all_tools(window, cx));
+        on!(open, crate::wintabs::HideActiveToolWindow, |this, window, cx| this.hide_active_tool(window, cx));
         on!(open, crate::wintabs::MaximizeToolWindow, |this, window, cx| this.maximize_focused_tool(window, cx));
         on!(open, crate::wintabs::MaximizeActiveView, |this, window, cx| this.maximize_active_view(window, cx));
         on!(open, crate::menus::RenameProject, |this, window, cx| this.rename_project(window, cx));
@@ -1073,6 +1091,14 @@ fn tools() -> Vec<MenuItem> {
         MenuItem::action("Pull Requests", ViewPullRequests),
         MenuItem::action("Logcat", ViewLogcat),
         MenuItem::action("LSP Console", crate::lspconsole::ViewLspConsole),
+        MenuItem::action("Build", ViewBuild),
+        MenuItem::action("Gradle", ViewGradle),
+        MenuItem::action("Maven", ViewMaven),
+        MenuItem::action("sbt", ViewSbt),
+        MenuItem::action("Cargo", ViewCargo),
+        MenuItem::action("Hierarchy", ViewHierarchy),
+        MenuItem::action("Inspection Results", ViewInspection),
+        MenuItem::action("Coverage", ViewCoverage),
         MenuItem::action("Structure", ViewStructure),
         MenuItem::action("Bookmarks", ViewBookmarks),
         MenuItem::action("Find in Files", FindInFiles),
@@ -1150,6 +1176,7 @@ pub fn debug_items() -> Vec<MenuItem> {
 /// The Tools menu: the app's own actions, then the plugins'.
 fn tools_actions() -> Vec<MenuItem> {
     let mut items = vec![
+        MenuItem::action("Run HTTP Request at Caret", crate::httpclient::RunHttpRequest),
         MenuItem::action("HTTP Client: Select Environment\u{2026}", crate::httpclient::SelectHttpEnvironment),
         MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
         MenuItem::action("HTTP Client: Show Cookies\u{2026}", crate::httpclient::ShowHttpCookies),

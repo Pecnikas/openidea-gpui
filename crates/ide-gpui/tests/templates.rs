@@ -184,7 +184,7 @@ fn surround_with_wraps_the_selection(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a cmd-alt-t" } else { "ctrl-a cmd-alt-t" });
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("surround-menu-0").is_some(), "the popup is shown");
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "if  {\n    foo();\n    bar();\n}");
     rig.cx.simulate_keystrokes(common::UNDO);
@@ -232,7 +232,7 @@ fn postfix_on_a_wider_expression_asks_which_one(cx: &mut TestAppContext) {
     });
     rig.cx.simulate_keystrokes("tab");
     rig.until_clocked("the Expressions chooser", |cx| cx.debug_bounds("surround-menu-1").is_some());
-    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.simulate_keystrokes("down enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "fn f() {\n    let c = (a + b)\n}");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
@@ -248,7 +248,7 @@ fn surround_without_selection_wraps_the_whole_statement(cx: &mut TestAppContext)
     });
     rig.cx.simulate_keystrokes("cmd-alt-t");
     rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "fn f() {\n    if  {\n        foo(\n            1,\n        );\n    }\n}");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
@@ -333,7 +333,7 @@ fn surrounding_ruby_code_takes_the_text_of_its_heredoc_along(cx: &mut TestAppCon
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(0..source.find("\n  text").unwrap(), cx));
     rig.cx.simulate_keystrokes("cmd-alt-t");
     rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "if \n  a\n  x = <<~X\n    text\n  X\nend\n");
     rig.cx.executor().advance_clock(Duration::from_secs(1));

@@ -199,7 +199,7 @@ impl DocView {
                             })
                         })
                         .primary(),
-                        Choice::new("Cancel", move |_, _, cx| {
+                        Choice::cancel_with(move |_, cx| {
                             back.update(cx, |this, cx| {
                                 if let Some(d) = this.hier.as_mut().filter(|d| d.id == id) {
                                     d.busy = false;
@@ -331,9 +331,7 @@ impl DocView {
         });
         let ready = d.ready();
         Some(
-            div()
-                .id("hier-dialog")
-                .debug_selector(|| "hier-dialog".to_owned())
+            crate::dialog::card("hier-dialog", px(520.), cx)
                 .track_focus(&d.focus)
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                     let Some(d) = this.hier.as_mut().filter(|d| d.focus.is_focused(window)) else { return };
@@ -346,31 +344,14 @@ impl DocView {
                     cx.stop_propagation();
                     cx.notify();
                 }))
-                .occlude()
-                .absolute()
-                .top(metrics::titlebar())
-                .left_0()
-                .right_0()
-                .mx_auto()
-                .w(px(520.))
-                .max_h(px(480.))
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded(metrics::control_radius())
-                .border_1()
-                .border_color(p.border)
-                .bg(p.island)
                 .text_size(metrics::fs_ui())
-                .shadow_md()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
                     "{} from '{}'",
                     d.title(),
                     d.info.class_name
                 )))
                 .children(targets)
-                .child(div().id("hier-members").flex().flex_col().overflow_y_scroll().children(members))
+                .child(div().id("hier-members").max_h(px(360.)).flex().flex_col().overflow_y_scroll().children(members))
                 .children(d.error.clone().map(|e| div().text_color(p.danger).child(e)))
                 .child(
                     div()
@@ -379,6 +360,14 @@ impl DocView {
                         .justify_end()
                         .gap_2()
                         .child(
+                            div().debug_selector(|| "hier-cancel".to_owned()).child(
+                                Button::new("hier-cancel")
+                                    .small()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
+                            ),
+                        )
+                        .child(
                             div().debug_selector(|| "hier-ok".to_owned()).child(
                                 Button::new("hier-ok")
                                     .small()
@@ -386,14 +375,6 @@ impl DocView {
                                     .label("Refactor")
                                     .disabled(!ready)
                                     .on_click(cx.listener(|this, _, window, cx| this.hierarchy_submit(window, cx))),
-                            ),
-                        )
-                        .child(
-                            div().debug_selector(|| "hier-cancel".to_owned()).child(
-                                Button::new("hier-cancel")
-                                    .small()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, window, cx| this.close_card(window, cx))),
                             ),
                         ),
                 )

@@ -715,7 +715,9 @@ impl Render for DatabasePanel {
                     .debug_selector(|| "db-network".into())
                     .small()
                     .ghost()
-                    .label("+ Network")
+                    .child(crate::icons::icon("plus", metrics::ICON, cx))
+                    .child(crate::locale::text_in_context("database", "Network"))
+                    .tooltip(crate::locale::text("Add a Data Source on a Server"))
                     .on_click(cx.listener(|this, _, window, cx| this.show_network(false, window, cx))),
             )
             .when(editable, |d| {
@@ -836,12 +838,9 @@ impl Render for DatabasePanel {
                     .track_scroll(&self.tree.scroll)
                     .children(list)
                     .when(empty, |d| {
-                        d.child(
-                            div()
-                                .p_3()
-                                .text_color(p.fg_muted)
-                                .child("Add a SQLite file with + or use Network for PostgreSQL and MySQL."),
-                        )
+                        d.child(div().p_3().text_color(p.fg_muted).child(crate::locale::text(
+                            "Add a SQLite file, or a PostgreSQL, MySQL, SQL Server or MongoDB server with Network.",
+                        )))
                     }),
             )
             .children(self.script_progress(cx))

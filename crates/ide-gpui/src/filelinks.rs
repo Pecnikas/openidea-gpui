@@ -135,7 +135,7 @@ fn answer(ask: Ask, cx: &mut App) {
                         Choice::new("Open", move |_, _, _| {
                             reply.send(true).ok();
                         })
-                        .primary(),
+                        .grant(),
                     ],
                 };
                 w.overlay().clone().update(cx, |o, cx| o.ask(prompt, window, cx));

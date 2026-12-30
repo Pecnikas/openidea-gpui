@@ -214,7 +214,7 @@ pub fn first_run(config: &RunConfig, run: &RunConfig, target: &RunTarget, debug:
             command.join(" "),
         ),
         input: None,
-        choices: vec![debug.primary(), Choice::cancel()],
+        choices: vec![debug.grant(), Choice::cancel()],
     }
 }
 
@@ -231,7 +231,7 @@ pub fn install_delve(target: &RunTarget, install: Choice) -> Prompt {
             "Debugging needs Delve there. Install it with:\ngo install {DELVE_MODULE}\nIt goes to the GOBIN or GOPATH bin folder of the target.{lasting}"
         ),
         input: None,
-        choices: vec![install.primary(), Choice::cancel()],
+        choices: vec![install.grant(), Choice::cancel()],
     }
 }
 

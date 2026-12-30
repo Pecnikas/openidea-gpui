@@ -359,14 +359,18 @@ impl Render for CreateMrDialog {
                                     .label("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             )
-                            .child(
+                            .child(if super::without_account(&self.gitlab, cx) {
+                                let me = cx.entity();
+                                super::accounts_button(move |cx| me.update(cx, |this, cx| this.close(cx)))
+                            } else {
                                 Button::new("gitlab-create-run")
                                     .primary()
                                     .label("Create")
                                     .loading(self.busy)
                                     .disabled(self.busy)
-                                    .on_click(cx.listener(|this, _, _, cx| this.create(cx))),
-                            ),
+                                    .on_click(cx.listener(|this, _, _, cx| this.create(cx)))
+                                    .into_any_element()
+                            }),
                     ),
             )
             .into_any_element()

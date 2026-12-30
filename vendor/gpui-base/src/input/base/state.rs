@@ -3283,6 +3283,26 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.scroll_to_with_padding(offset, direction, padding, cx);
     }
 
+    /// OpenIDEA: scrolls down until `rows` rows below the caret's are on screen, or the caret's row is the first one.
+    /// The lines an inline suggestion adds are painted there and count into the height of the text only once laid out.
+    pub(crate) fn reveal_rows_below_caret(&mut self, rows: usize, cx: &mut Context<Self>) {
+        let (Some(layout), Some(bounds)) = (self.last_layout.as_ref(), self.last_bounds.as_ref()) else { return };
+        if rows == 0 {
+            return;
+        }
+        let line_height = f64::from(f32::from(layout.line_height));
+        let cursor = self.cursor();
+        let row = self.display_map.offset_to_display_row(cursor, self.line_end_affinity_at(cursor));
+        let (top, scrolled) = (line_height * row as f64, self.effective_scroll_y_f64());
+        let bottom = top + line_height * (rows + 1) as f64;
+        let target = (f64::from(f32::from(bounds.size.height)) - bottom).max(-top);
+        if target < scrolled {
+            let offset = point(self.scroll_handle.offset().x, px(target as f32));
+            (self.deferred_scroll_offset, self.deferred_scroll_y_f64) = (Some(offset), Some(target));
+            cx.notify();
+        }
+    }
+
     /// Reveal an offset with independently chosen direction restriction and padding.
     /// Search uses surrounding lines without restricting movement to match order.
     pub(crate) fn scroll_to_with_padding(

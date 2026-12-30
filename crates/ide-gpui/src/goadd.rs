@@ -733,7 +733,7 @@ fn finished(
                     this.update(cx, |ws, cx| ws.notify(text.0, text.1, cx));
                 })
                 .primary(),
-                Choice::new("Keep", |_, _, _| {}),
+                Choice::new("Keep", |_, _, _| {}).refusal(),
             ],
         };
         return ws.overlay().update(cx, |o, cx| o.ask(prompt, window, cx));

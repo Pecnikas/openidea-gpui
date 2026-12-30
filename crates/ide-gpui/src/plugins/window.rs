@@ -97,7 +97,7 @@ impl Workspace {
             title: crate::locale::message("Allow {name} to use another plugin?", "name", &plugin.name),
             body: super::capability_text(&cap),
             input: None,
-            choices: vec![answer("Allow", true).primary(), answer("Deny", false)],
+            choices: vec![answer("Allow", true).grant(), answer("Deny", false).refusal()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -132,7 +132,7 @@ impl Workspace {
             title: crate::locale::message("Allow {name} to run?", "name", &plugin.name),
             body: super::run_text(plugin),
             input: None,
-            choices: vec![allow.primary(), Choice::cancel()],
+            choices: vec![allow.grant(), Choice::cancel()],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }

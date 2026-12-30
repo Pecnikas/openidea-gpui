@@ -348,7 +348,7 @@ impl ToolId {
             ToolId::NpmScripts => "file-npm",
             ToolId::Endpoints => "toolwindow-endpoints",
             ToolId::Logcat => "toolwindow-logcat",
-            ToolId::LspConsole => "toolwindow-logcat",
+            ToolId::LspConsole => "file-json",
             ToolId::FlutterProperties => "file-dart",
             ToolId::Ports => "toolwindow-remote-host",
             ToolId::Plugin(_) => "plugin",
@@ -374,34 +374,34 @@ impl ToolId {
             ToolId::Git => Some(Box::new(ViewGit)),
             ToolId::Commit => Some(Box::new(ViewCommit)),
             ToolId::Terminal => Some(Box::new(ViewTerminal)),
-            ToolId::Build
-            | ToolId::Hierarchy
-            | ToolId::Todo
-            | ToolId::PythonPackages
-            | ToolId::PythonConsole
-            | ToolId::Plots
-            | ToolId::Pipelines
-            | ToolId::MergeRequests
-            | ToolId::Actions
-            | ToolId::PullRequests
-            | ToolId::Cargo
-            | ToolId::NpmScripts
-            | ToolId::Endpoints
-            | ToolId::Database
-            | ToolId::RemoteHost
-            | ToolId::JupyterVariables
-            | ToolId::Agent
-            | ToolId::Gradle
-            | ToolId::Maven
-            | ToolId::Sbt
-            | ToolId::Inspection
-            | ToolId::Coverage
-            | ToolId::UnitTests
-            | ToolId::FlutterProperties
-            | ToolId::Logcat
-            | ToolId::LspConsole
-            | ToolId::Ports
-            | ToolId::Plugin(_) => None,
+            ToolId::Build => Some(Box::new(ViewBuild)),
+            ToolId::Hierarchy => Some(Box::new(ViewHierarchy)),
+            ToolId::Todo => Some(Box::new(ViewTodo)),
+            ToolId::PythonPackages => Some(Box::new(crate::pypackages::ShowPythonPackages)),
+            ToolId::PythonConsole => Some(Box::new(crate::pyconsole::ShowPythonConsole)),
+            ToolId::Plots => Some(Box::new(crate::plots::ShowPlots)),
+            ToolId::Pipelines => Some(Box::new(crate::gitlab::ShowPipelines)),
+            ToolId::MergeRequests => Some(Box::new(crate::gitlab::ShowMergeRequests)),
+            ToolId::Actions => Some(Box::new(ViewGitHubActions)),
+            ToolId::PullRequests => Some(Box::new(ViewPullRequests)),
+            ToolId::Cargo => Some(Box::new(ViewCargo)),
+            ToolId::NpmScripts => Some(Box::new(crate::npmscripts::ShowNpmScripts)),
+            ToolId::Endpoints => Some(Box::new(crate::endpoints::ViewEndpoints)),
+            ToolId::Database => Some(Box::new(crate::db::ViewDatabase)),
+            ToolId::RemoteHost => Some(Box::new(crate::deploy::BrowseRemoteHost)),
+            ToolId::JupyterVariables => Some(Box::new(crate::notebook::ShowJupyterVariables)),
+            ToolId::Agent => Some(Box::new(crate::agent::ShowAgent)),
+            ToolId::Gradle => Some(Box::new(ViewGradle)),
+            ToolId::Maven => Some(Box::new(ViewMaven)),
+            ToolId::Sbt => Some(Box::new(ViewSbt)),
+            ToolId::Inspection => Some(Box::new(ViewInspection)),
+            ToolId::Coverage => Some(Box::new(ViewCoverage)),
+            ToolId::UnitTests => Some(Box::new(crate::unittests::ShowUnitTests)),
+            ToolId::FlutterProperties => Some(Box::new(FlutterProperties)),
+            ToolId::Logcat => Some(Box::new(ViewLogcat)),
+            ToolId::LspConsole => Some(Box::new(crate::lspconsole::ViewLspConsole)),
+            ToolId::Ports => Some(Box::new(ViewPorts)),
+            ToolId::Plugin(_) => None,
         }
     }
 }
@@ -2685,7 +2685,7 @@ impl Workspace {
                 Choice::new("Trust and Connect", move |_, _, _| {
                     tx.send(true).ok();
                 })
-                .primary(),
+                .grant(),
             ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
@@ -6458,7 +6458,7 @@ impl Workspace {
                 Choice::new("Install", move |_, _, cx| {
                     me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
                 })
-                .primary(),
+                .grant(),
                 Choice::cancel(),
             ],
         };
@@ -6484,17 +6484,18 @@ impl Workspace {
             Choice::new("Install", move |_, _, cx| {
                 me.update(cx, |this, cx| this.finish_install_set(set, cx)).ok();
             })
-            .primary(),
+            .grant(),
         ];
         if !optional.is_empty() {
-            choices.push(Choice::new("Install with Optional Plugins", move |_, _, cx| {
+            let install = move |_: Option<String>, _: &mut Window, cx: &mut App| {
                 more.update(cx, |this, cx| {
                     if let Some(page) = this.plugins_page(cx) {
                         page.update(cx, |p, cx| p.install_market_with(&root, optional, cx));
                     }
                 })
                 .ok();
-            }));
+            };
+            choices.push(Choice::new("Install with Optional Plugins", install).grant());
         }
         choices.push(Choice::cancel());
         let prompt = Prompt { title, body, input: None, choices };
@@ -7321,6 +7322,11 @@ impl Render for Workspace {
                 this.edit_file_templates(window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::httpclient::RunHttpRequest, window, cx| {
+                    this.http_run_at_caret(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::httpclient::SelectHttpEnvironment, window, cx| {
                 this.http_choose_environment(window, cx)
             }))
@@ -7379,6 +7385,8 @@ impl Render for Workspace {
                 .child(self.overlay.clone())
                 .children(self.new_project.clone());
         };
+        let editors = self.editors.clone();
+        let editor_dialogs = editors.update(cx, |editors, cx| editors.dialog_view(cx));
         let banner = (!project.trusted && !project.banner_dismissed).then(|| {
             div()
                 .flex()
@@ -7466,7 +7474,9 @@ impl Render for Workspace {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
         };
         let tools = self.tools();
-        let listed = |t: &ToolId| !shown(t) && (*t != ToolId::Ports || self.remote.is_some());
+        // A window keeps its row when it opens, so the rows below stay in their places.
+        let listed =
+            |t: &ToolId| (!shown(t) || !ToolId::PINNED.contains(t)) && (*t != ToolId::Ports || self.remote.is_some());
         let more_tools: Vec<ToolId> = tools.iter().copied().filter(listed).collect();
         let mut top: Vec<_> =
             tools.iter().copied().filter(|t| t.is_left() && shown(t)).map(|t| self.stripe_button(t, cx)).collect();
@@ -7487,7 +7497,8 @@ impl Render for Workspace {
                 .iter()
                 .map(|t| {
                     let at = tools.iter().position(|x| x == t).unwrap_or(0);
-                    crate::ctxpop::Row::item(at, t.title().to_string())
+                    let open = [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t));
+                    crate::ctxpop::Row::item(at, t.title().to_string()).active(open)
                 })
                 .collect();
             let (pick, close, listed) = (me.clone(), me.clone(), tools.clone());
@@ -7844,6 +7855,7 @@ impl Render for Workspace {
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
+                .children(editor_dialogs)
                 .child(self.sync_dialog.clone())
                 .children(self.gitlab_dialogs.views())
                 .child(self.conflicts.clone())
@@ -7902,6 +7914,7 @@ impl Render for Workspace {
             .child(self.quick.clone())
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
+            .children(editor_dialogs)
             .child(over_dialogs(self.chooser.clone(), window, cx))
             .child(self.sync_dialog.clone())
             .children(self.gitlab_dialogs.views())

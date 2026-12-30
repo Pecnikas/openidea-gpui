@@ -101,11 +101,16 @@ fn a_breakpoint_dragged_in_the_gutter_moves_with_its_properties(cx: &mut TestApp
         rig.cx.simulate_mouse_move(end, MouseButton::Left, Modifiers::none());
         (end, bps.read_with(&rig.cx, |b, _| b.drop_in(&file)))
     };
-    for (to, why) in [(2, "a blank line"), (4, "another breakpoint")] {
-        let (at, shown) = drag(&mut rig, 0, to);
-        assert_eq!(shown, None, "{why}");
+    let (at, shown) = drag(&mut rig, 0, 4);
+    assert_eq!(shown, None, "another breakpoint");
+    rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+    assert_eq!(lines(&mut rig, &file), [0, 4], "another breakpoint");
+    // A blank line takes one, as a click there does.
+    for (from, to) in [(0, 2), (2, 0)] {
+        let (at, shown) = drag(&mut rig, from, to);
+        assert_eq!(shown, Some(to as u32));
         rig.cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
-        assert_eq!(lines(&mut rig, &file), [0, 4], "{why}");
+        assert_eq!(lines(&mut rig, &file), [to as u32, 4]);
     }
     let (at, shown) = drag(&mut rig, 0, 1);
     assert_eq!(shown, Some(1));

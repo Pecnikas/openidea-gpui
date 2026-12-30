@@ -2386,6 +2386,9 @@ impl AgentPanel {
     }
 }
 
+/// The room the title of a task keeps in the header: when there is less, the buttons go to a second line.
+const TITLE_MIN: Pixels = px(110.);
+
 impl Focusable for AgentPanel {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
@@ -2419,109 +2422,125 @@ impl Render for AgentPanel {
             .as_deref()
             .and_then(|id| self.providers.iter().find(|pr| pr.id == id))
             .map_or("No agent".to_owned(), |pr| pr.name.clone());
-        let header =
-            div().flex().flex_row().items_center().gap_1().px_2().py_1().border_b_1().border_color(p.border).map(|d| {
-                match &selected {
-                    Some(task) => d
-                        .when(self.pinned.is_none(), |d| {
-                            d.child(
-                                Button::new("agent-back")
-                                    .debug_selector(|| "agent-back".into())
-                                    .small()
-                                    .ghost()
-                                    .label("\u{2039} Tasks")
-                                    .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
-                            )
-                        })
-                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(task.title.clone()))
-                        .when(self.pinned.is_none() && self.entries.contains_key(&task.id), |d| {
-                            d.child(
-                                icon_button("agent-handoff", HANDOFF_ICON, "Hand off to another agent", cx)
-                                    .on_click(cx.listener(|this, _, window, cx| this.review_attempt(window, cx))),
-                            )
-                        })
-                        .child(self.view_button(cx))
-                        .child(
-                            Button::new("agent-changes-toggle")
-                                .debug_selector(|| "agent-changes-toggle".into())
-                                .small()
-                                .when(self.changes.is_some(), |b| b.primary())
-                                .when(self.changes.is_none(), |b| b.ghost())
-                                .label(match self.changes.as_ref().filter(|c| !c.loading) {
-                                    Some(c) => format!("Changes ({})", c.files.len()),
-                                    None => "Changes".to_owned(),
-                                })
-                                .tooltip("Show the files the task changed, or the conversation again")
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx))),
-                        )
-                        .when(busy(task), |d| {
-                            d.child(
-                                Button::new("agent-stop")
-                                    .debug_selector(|| "agent-stop".into())
-                                    .small()
-                                    .label("Stop")
-                                    .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
-                            )
-                        })
-                        .when(!busy(task), |d| {
-                            let id = task.id.clone();
-                            d.child(
-                                Button::new("agent-archive")
-                                    .debug_selector(|| "agent-archive".into())
-                                    .small()
-                                    .ghost()
-                                    .label("Archive")
-                                    .on_click(cx.listener(move |this, _, _, cx| this.archive(&id, cx))),
-                            )
-                        }),
-                    None if self.pinned.is_some() => {
-                        d.child(div().flex_1().text_color(p.fg_muted).child(crate::locale::text("Agent task")))
-                    }
-                    None => d
-                        .child(div().flex_1().min_w_0().truncate().text_color(p.fg_strong).child(crate::locale::text(
-                            if self.settings.is_some() {
-                                "Agent Settings"
-                            } else if self.import.is_some() {
-                                "Import Sessions"
-                            } else if self.automations_page.is_some() {
-                                "Agent Automations"
-                            } else {
-                                "Agent tasks"
-                            },
-                        )))
-                        .child(
-                            Button::new("agent-provider")
-                                .debug_selector(|| "agent-provider".into())
+        let header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap_1()
+            .px_2()
+            .py_1()
+            .border_b_1()
+            .border_color(p.border)
+            .map(|d| match &selected {
+                Some(task) => d
+                    .when(self.pinned.is_none(), |d| {
+                        d.child(
+                            Button::new("agent-back")
+                                .debug_selector(|| "agent-back".into())
                                 .small()
                                 .ghost()
-                                .label(format!("{provider_name} \u{25be}"))
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
+                                .label("\u{2039} Tasks")
+                                .on_click(cx.listener(|this, _, _, cx| this.select(None, cx))),
                         )
-                        .when(
-                            self.settings.is_none() && self.automations_page.is_none() && self.import.is_none(),
-                            |d| {
-                                d.child(
-                                    icon_button("agent-compare", "branch", "Compare two worktree attempts", cx)
-                                        .on_click(cx.listener(|this, _, window, cx| this.review_attempt(window, cx))),
-                                )
-                            },
+                    })
+                    .child(div().flex_1().min_w(TITLE_MIN).truncate().text_color(p.fg_strong).child(task.title.clone()))
+                    .when(self.pinned.is_none() && self.entries.contains_key(&task.id), |d| {
+                        d.child(
+                            icon_button("agent-handoff", HANDOFF_ICON, "Hand off to another agent", cx)
+                                .on_click(cx.listener(|this, _, window, cx| this.review_attempt(window, cx))),
                         )
-                        .child(
-                            icon_button("agent-automations", "clock", "Automations", cx)
-                                .when(self.automations_page.is_some(), |d| d.bg(p.toolbar_hover))
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_automations(window, cx))),
+                    })
+                    .child(self.view_button(cx))
+                    .child(
+                        Button::new("agent-changes-toggle")
+                            .debug_selector(|| "agent-changes-toggle".into())
+                            .small()
+                            .when(self.changes.is_some(), |b| b.primary())
+                            .when(self.changes.is_none(), |b| b.ghost())
+                            .label(match self.changes.as_ref().filter(|c| !c.loading) {
+                                Some(c) => format!("Changes ({})", c.files.len()),
+                                None => "Changes".to_owned(),
+                            })
+                            .tooltip("Show the files the task changed, or the conversation again")
+                            .on_click(cx.listener(|this, _, window, cx| this.toggle_changes(window, cx))),
+                    )
+                    .when(busy(task), |d| {
+                        d.child(
+                            Button::new("agent-stop")
+                                .debug_selector(|| "agent-stop".into())
+                                .small()
+                                .label("Stop")
+                                .on_click(cx.listener(|this, _, _, cx| this.stop(cx))),
                         )
-                        .child(
-                            icon_button("agent-import-sessions", "download", "Import Sessions\u{2026}", cx)
-                                .when(self.import.is_some(), |d| d.bg(p.toolbar_hover))
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
+                    })
+                    .when(!busy(task), |d| {
+                        let id = task.id.clone();
+                        d.child(
+                            Button::new("agent-archive")
+                                .debug_selector(|| "agent-archive".into())
+                                .small()
+                                .ghost()
+                                .label("Archive")
+                                .on_click(cx.listener(move |this, _, _, cx| this.archive(&id, cx))),
                         )
-                        .child(
-                            icon_button("agent-settings", "settings", "Agent Settings", cx)
-                                .when(self.settings.is_some(), |d| d.bg(p.toolbar_hover))
-                                .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
-                        ),
+                    }),
+                None if self.pinned.is_some() => {
+                    d.child(div().flex_1().text_color(p.fg_muted).child(crate::locale::text("Agent task")))
                 }
+                None => d
+                    .child(div().flex_auto().whitespace_nowrap().text_color(p.fg_strong).child(crate::locale::text(
+                        if self.settings.is_some() {
+                            "Settings"
+                        } else if self.import.is_some() {
+                            "Sessions"
+                        } else if self.automations_page.is_some() {
+                            "Automations"
+                        } else {
+                            "Tasks"
+                        },
+                    )))
+                    .child(
+                        Button::new("agent-provider")
+                            .debug_selector(|| "agent-provider".into())
+                            .small()
+                            .ghost()
+                            .label(format!("{provider_name} \u{25be}"))
+                            .on_click(cx.listener(|this, _, _, cx| this.toggle_picker(Picker::Providers, cx))),
+                    )
+                    .child(
+                        // They go to a second line together.
+                        div()
+                            .flex()
+                            .flex_row()
+                            .gap_1()
+                            .when(
+                                self.settings.is_none() && self.automations_page.is_none() && self.import.is_none(),
+                                |d| {
+                                    d.child(
+                                        icon_button("agent-compare", "branch", "Compare two worktree attempts", cx)
+                                            .on_click(
+                                                cx.listener(|this, _, window, cx| this.review_attempt(window, cx)),
+                                            ),
+                                    )
+                                },
+                            )
+                            .child(
+                                icon_button("agent-automations", "clock", "Automations", cx)
+                                    .when(self.automations_page.is_some(), |d| d.bg(p.toolbar_hover))
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_automations(window, cx))),
+                            )
+                            .child(
+                                icon_button("agent-import-sessions", "download", "Import Sessions\u{2026}", cx)
+                                    .when(self.import.is_some(), |d| d.bg(p.toolbar_hover))
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_import(window, cx))),
+                            )
+                            .child(
+                                icon_button("agent-settings", "settings", "Agent Settings", cx)
+                                    .when(self.settings.is_some(), |d| d.bg(p.toolbar_hover))
+                                    .on_click(cx.listener(|this, _, window, cx| this.toggle_settings(window, cx))),
+                            ),
+                    ),
             });
         let changes = self.changes_view(self.worktree_task(), cx);
         let body: AnyElement = match &selected {
@@ -2602,6 +2621,9 @@ impl Render for AgentPanel {
                 .bg(p.popup)
                 .children(self.picker_rows(cx))
         });
+        // The agents belong to the button in the header, the other lists to those of the composer.
+        let (under_header, picker) =
+            if self.picker == Some(Picker::Providers) { (picker, None) } else { (None, picker) };
         let chips = self
             .files
             .iter()
@@ -2813,7 +2835,7 @@ impl Render for AgentPanel {
             .bg(p.island)
             .text_size(metrics::fs_ui())
             .text_color(p.fg)
-            .when(self.review.is_none(), |d| d.child(header).children(self.comparison_view(cx)))
+            .when(self.review.is_none(), |d| d.child(header).children(under_header).children(self.comparison_view(cx)))
             .children(self.error.clone().map(|e| {
                 div()
                     .debug_selector(|| "agent-error".into())

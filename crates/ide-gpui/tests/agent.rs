@@ -2052,6 +2052,10 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     click(a.cx(), "agent-settings");
     click(a.cx(), "agent-provider");
     assert!(rig::shown(a.cx(), "agent-provider-second-agent"));
+    let (button, list) = (a.cx().debug_bounds("agent-provider").unwrap(), a.cx().debug_bounds("agent-picker").unwrap());
+    // At most the second line of a header with a long name lies between them.
+    let gap = list.top() - button.bottom();
+    assert!(gap >= gpui_kit::px(0.) && gap < gpui_kit::px(40.), "the list hangs from its button: {gap:?}");
     click(a.cx(), "agent-provider");
 
     // Remove asks first, then the picker no longer offers it.

@@ -71,6 +71,7 @@ impl DocView {
                 template: false,
             })
             .collect();
+        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
         self.surround = Some(crate::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,

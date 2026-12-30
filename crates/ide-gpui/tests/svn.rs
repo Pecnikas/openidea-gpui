@@ -81,6 +81,37 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
     assert_eq!(svn(&dir, &["cat", &format!("{url}/trunk/a.txt")]), "two\n");
 }
 
+/// Git has no part in a project that only has Subversion working copies.
+#[gpui_kit::test]
+fn a_working_copy_shows_no_controls_of_git(cx: &mut TestAppContext) {
+    let Some((mut rig, git, _, _, _server)) = checkout(cx) else { return };
+    git.read_with(&rig.cx, |g, _| assert!(g.only_svn()));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.git_bar().update(cx, |b, cx| b.toggle(cx))));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    for there in ["commit-button", "commit-tab-shelf", "git-act-update", "git-act-commit", "git-act-new"] {
+        assert!(rig.cx.debug_bounds(there).is_some(), "{there}");
+    }
+    let of_git = [
+        "git-amend",
+        "commit-push-button",
+        "commit-options-button",
+        "commit-tab-stash",
+        "git-act-push",
+        "git-act-sync",
+        "git-act-rev",
+    ];
+    for gone in of_git {
+        assert!(rig.cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    let available =
+        |rig: &mut Rig, a: &dyn gpui_kit::Action| rig.cx.update(|window, cx| window.is_action_available(a, cx));
+    assert!(available(&mut rig, &ide_gpui::menus::GitCommit));
+    assert!(!available(&mut rig, &ide_gpui::menus::GitPush) && !available(&mut rig, &ide_gpui::menus::GitFetch));
+}
+
 #[gpui_kit::test]
 fn the_subversion_menu_updates_ignores_locks_and_branches(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };

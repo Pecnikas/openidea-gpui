@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-actions!(http_client, [SelectHttpEnvironment, ShowHttpHistory, ShowHttpCookies, ConvertToCurl]);
+actions!(http_client, [RunHttpRequest, SelectHttpEnvironment, ShowHttpHistory, ShowHttpCookies, ConvertToCurl]);
 
 pub const TAB_KEY: &str = "http-response";
 
@@ -868,6 +868,12 @@ fn request_at(text: &str, line: u32) -> IdeResult<Option<u32>> {
     Ok(found.map(|r| r.index))
 }
 
+/// The request whose block holds `line` of `text`, or the last one above it.
+fn request_above(text: &str, line: u32) -> IdeResult<Option<u32>> {
+    let found = ide_http::parse::requests(text)?.into_iter().filter(|r| r.kind != "run" && r.start_line <= line);
+    Ok(found.max_by_key(|r| r.start_line).map(|r| r.index))
+}
+
 impl Workspace {
     /// Does what the response tab or a play icon asked for since the last frame.
     pub(crate) fn http_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1175,6 +1181,21 @@ impl Workspace {
     }
 
     /// Convert to cURL and Copy: the request at the caret, with its variables filled in.
+    /// Run HTTP Request at Caret: the request the caret is in, else the nearest one above it.
+    pub fn http_run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.editors().read(cx).active().filter(|v| v.read(cx).language == "http").cloned();
+        let Some(view) = view else { return };
+        let (path, text, line) = {
+            let v = view.read(cx);
+            (v.path.clone(), v.text(cx), v.cursor(cx).line)
+        };
+        match request_above(&text, line) {
+            Ok(Some(index)) => self.http_send(Source { path, text, index }, window, cx),
+            Ok(None) => self.notify(Level::Info, crate::locale::text("No HTTP request at the caret"), cx),
+            Err(e) => self.notify(Level::Error, e.message, cx),
+        }
+    }
+
     pub fn http_copy_curl(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.editors().read(cx).active() else { return };
         let (path, text, line) = {

@@ -262,6 +262,8 @@ fn the_effective_pom_of_the_last_reload_opens_and_follows_the_next_one(cx: &mut 
         ide_gpui::deco_ui::crumbs(view.read(cx), None, cx).into_iter().next().map(|c| c.label)
     });
     assert_eq!(path.as_deref(), Some("Effective POM (app/pom.xml)"), "not the code its path carries");
+    let note = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap().read(cx).note());
+    assert!(note.is_some_and(|n| n.contains("Maven") && !n.contains("Library source")), "{note:?}");
     maven_says("2");
     reload(&mut rig);
     rig.until("the new effective POM", |cx| shown(cx) == of("2"));

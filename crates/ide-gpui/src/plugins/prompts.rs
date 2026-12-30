@@ -220,7 +220,7 @@ impl Workspace {
                 });
             }
             Prompt::Confirm { title, message } => {
-                self.ask_buttons(title, message, vec![("OK", "ok")], reply, window, cx);
+                self.ask_buttons(title, message, vec![("OK", "ok")], false, reply, window, cx);
             }
             Prompt::Message { level, title, message } => {
                 let ok = self.answering("OK", reply, |_| String::new(), cx).primary();
@@ -236,7 +236,7 @@ impl Workspace {
                 if !session_only {
                     buttons.push(("Always Allow", "always"));
                 }
-                self.ask_buttons(format!("Allow a connection to {host}?"), body, buttons, reply, window, cx);
+                self.ask_buttons(format!("Allow a connection to {host}?"), body, buttons, true, reply, window, cx);
             }
             Prompt::ProgramPermission { path } => {
                 let plugin = ui::plugin_name(&plugin, cx);
@@ -252,7 +252,7 @@ impl Workspace {
                 let body = crate::locale::messages(text, &[("name", &plugin), ("selected", &path)]);
                 let allow = self.answering("Allow", reply, |_| "allow".to_owned(), cx).danger();
                 let title = crate::locale::text("Approve plugin executable").to_string();
-                let question = Question { title, body, input: None, choices: vec![Choice::cancel().primary(), allow] };
+                let question = Question { title, body, input: None, choices: vec![Choice::cancel(), allow.grant()] };
                 self.overlay.update(cx, |o, cx| o.ask_with_level(question, Level::Warning, window, cx));
             }
             Prompt::ProgramChanged { change } => {
@@ -343,12 +343,14 @@ impl Workspace {
         })
     }
 
-    /// A question with a button per answer; Cancel and Escape dismiss it.
+    /// A question with a button per answer, which `grants` something or not; Cancel and Escape dismiss it.
+    #[allow(clippy::too_many_arguments)]
     fn ask_buttons(
         &mut self,
         title: String,
         body: String,
         buttons: Buttons,
+        grants: bool,
         reply: Reply,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -360,13 +362,13 @@ impl Workspace {
             .enumerate()
             .map(|(i, (label, value))| {
                 let (reply, me) = (reply.clone(), me.clone());
-                Choice::new(label, move |_, window, cx| {
+                let choice = Choice::new(label, move |_, window, cx| {
                     if let Some(reply) = reply.take() {
                         reply.send(vec![value.to_owned()]);
                     }
                     me.update(cx, |this, cx| this.next_plugin_prompt(window, cx)).ok();
-                })
-                .primary_if(i == 0)
+                });
+                if grants { choice.grant() } else { choice.primary_if(i == 0) }
             })
             .collect();
         choices.push(Choice::cancel());

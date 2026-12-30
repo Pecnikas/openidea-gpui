@@ -3,6 +3,7 @@
 use gpui_kit::component::input::InputState;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions};
 use ide_gpui::backend::{Backend, Dirs};
+use ide_gpui::prompt::{Choice, Prompt};
 use ide_gpui::workspace::{CloseTab, NextTab, PrevTab, Save, Workspace};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -256,14 +257,11 @@ fn enter_answers_a_question_with_the_value_it_starts_with(cx: &mut TestAppContex
     for file_name in [false, true] {
         let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
         let given = answer.clone();
-        let prompt = ide_gpui::prompt::Prompt {
+        let prompt = Prompt {
             title: "Name".into(),
             body: String::new(),
             input: Some("a.txt".into()),
-            choices: vec![
-                ide_gpui::prompt::Choice::new("OK", move |text, _, _| *given.borrow_mut() = text).primary(),
-                ide_gpui::prompt::Choice::cancel(),
-            ],
+            choices: vec![Choice::new("OK", move |text, _, _| *given.borrow_mut() = text).primary(), Choice::cancel()],
         };
         rig.cx.update(|window, cx| {
             overlay.update(cx, |o, cx| match file_name {
@@ -281,12 +279,7 @@ fn enter_answers_a_question_with_the_value_it_starts_with(cx: &mut TestAppContex
 fn a_message_that_starts_with_a_text_is_continued_at_its_end(cx: &mut TestAppContext) {
     let mut rig = rig(cx, &[("a.txt", "x")]);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
-    let prompt = ide_gpui::prompt::Prompt {
-        title: "Message".into(),
-        body: String::new(),
-        input: None,
-        choices: vec![ide_gpui::prompt::Choice::cancel()],
-    };
+    let prompt = Prompt { title: "Message".into(), body: String::new(), input: None, choices: vec![Choice::cancel()] };
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask_message(prompt, "Fix\n\nthe é", window, cx)));
     let area = overlay.read_with(&rig.cx, |o, _| o.area().cloned()).unwrap();
     assert_eq!(area.read_with(&rig.cx, |a, _| a.selected_range()), 11..11);
@@ -426,4 +419,82 @@ fn a_dirty_tab_keeps_its_text_and_reports_the_conflict(cx: &mut TestAppContext) 
     rig.until("the conflict", |_, cx| view.read_with(cx, |v, _| v.conflict.is_some()));
     assert_eq!(rig.text(), "mine one\n");
     assert!(view.read_with(&rig.cx, |v, _| v.is_dirty()));
+}
+
+type Answers = std::rc::Rc<std::cell::RefCell<Vec<&'static str>>>;
+
+/// Asks a question with `choices`, whose answers are written down.
+fn ask(rig: &mut Rig, answers: &Answers, choices: impl FnOnce(&dyn Fn(&'static str) -> Choice) -> Vec<Choice>) {
+    let make = |label: &'static str| {
+        let answers = answers.clone();
+        Choice::new(label, move |_, _, _| answers.borrow_mut().push(label))
+    };
+    let prompt = Prompt { title: "Sure?".into(), body: String::new(), input: None, choices: choices(&make) };
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+}
+
+/// A focused button acts when its key comes up.
+fn press_enter(rig: &mut Rig, keys: &str) {
+    rig.cx.simulate_keystrokes(keys);
+    rig.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("enter").unwrap() });
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_buttons_of_a_question_stand_cancel_first_and_the_main_one_at_the_right(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let answers = Answers::default();
+    ask(&mut rig, &answers, |c| vec![c("Save").primary(), c("Don't Save").danger(), Choice::cancel()]);
+    let left = |rig: &mut Rig, i: usize| {
+        let name = ["prompt-choice-0", "prompt-choice-1", "prompt-choice-2"][i];
+        rig.cx.debug_bounds(name).unwrap_or_else(|| panic!("no {name}")).left()
+    };
+    let (save, dont, cancel) = (left(&mut rig, 0), left(&mut rig, 1), left(&mut rig, 2));
+    assert!(cancel < dont && dont < save, "Cancel at {cancel:?}, Don't Save at {dont:?}, Save at {save:?}");
+    rig.answer("Cancel");
+    // The refusal comes first whatever the order it is given in, and whatever it is called.
+    ask(&mut rig, &answers, |c| vec![c("Deny").refusal(), c("Allow").grant()]);
+    assert!(left(&mut rig, 0) < left(&mut rig, 1));
+}
+
+#[gpui_kit::test]
+fn enter_answers_only_a_question_that_neither_destroys_nor_grants(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let answers = Answers::default();
+    let taken = |rig: &Rig| (rig.prompt().is_some(), std::mem::take(&mut *answers.borrow_mut()));
+    ask(&mut rig, &answers, |c| vec![c("Unlink").primary(), Choice::cancel()]);
+    press_enter(&mut rig, "enter");
+    assert_eq!(taken(&rig), (false, vec!["Unlink"]));
+    ask(&mut rig, &answers, |c| vec![c("OK")]);
+    press_enter(&mut rig, "enter");
+    assert_eq!(taken(&rig), (false, vec!["OK"]), "the only button");
+
+    ask(&mut rig, &answers, |c| vec![c("Unlink").primary(), Choice::cancel()]);
+    rig.cx.simulate_keystrokes("escape");
+    assert_eq!(taken(&rig), (false, vec![]), "Escape cancels");
+
+    type Mark = fn(Choice) -> Choice;
+    let careful: [Mark; 4] = [|c| c.danger(), |c| c.danger().primary(), |c| c.grant(), |c| c.primary().grant()];
+    for (i, mark) in careful.into_iter().enumerate() {
+        ask(&mut rig, &answers, |c| vec![mark(c("Go")), Choice::cancel()]);
+        press_enter(&mut rig, "enter");
+        assert_eq!(taken(&rig), (true, vec![]), "Enter leaves question {i} open");
+        press_enter(&mut rig, "tab enter");
+        assert_eq!(taken(&rig), (false, vec![]), "Tab reaches Cancel first in question {i}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_that_waits_for_the_answer_hears_escape_as_cancel(cx: &mut TestAppContext) {
+    let mut rig = rig(cx, &[("a.txt", "x")]);
+    let answers = Answers::default();
+    let heard = answers.clone();
+    let cancel = Choice::cancel_with(move |_, _| heard.borrow_mut().push("cancelled"));
+    ask(&mut rig, &answers, |c| vec![c("Continue").primary(), cancel]);
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert_eq!(*answers.borrow(), ["cancelled"]);
 }

@@ -550,7 +550,9 @@ impl InputBaseState<EditorMode> {
                     InlineCompletionResponse::Array(items) => items.into_iter().next(),
                     InlineCompletionResponse::List(comp_list) => comp_list.items.into_iter().next(),
                 } {
+                    let below = item.insert_text.lines().count().saturating_sub(1);
                     editor.extras.inline_completion.item = Some(item);
+                    editor.reveal_rows_below_caret(below, cx);
                     cx.notify();
                 }
             })?;

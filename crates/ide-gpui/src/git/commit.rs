@@ -481,6 +481,7 @@ impl CommitPanel {
     fn tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let (shelves, stashes) = (self.git.read(cx).shelves.len(), self.git.read(cx).stashes.len());
+        let svn = self.git.read(cx).only_svn();
         let tab = |id: &'static str, label: String, which: CommitTab, cx: &mut Context<Self>| {
             div()
                 .id(id)
@@ -520,16 +521,18 @@ impl CommitPanel {
                 CommitTab::Shelf,
                 cx,
             ))
-            .child(tab(
-                "commit-tab-stash",
-                if stashes > 0 {
-                    crate::locale::message("Stash {count}", "count", &stashes.to_string())
-                } else {
-                    crate::locale::text("Stash").to_string()
-                },
-                CommitTab::Stash,
-                cx,
-            ))
+            .children((!svn).then(|| {
+                tab(
+                    "commit-tab-stash",
+                    if stashes > 0 {
+                        crate::locale::message("Stash {count}", "count", &stashes.to_string())
+                    } else {
+                        crate::locale::text_in_context("tab", "Stash").to_string()
+                    },
+                    CommitTab::Stash,
+                    cx,
+                )
+            }))
     }
 
     pub fn git(&self) -> &Entity<Git> {
@@ -570,6 +573,7 @@ impl CommitPanel {
     }
 
     pub fn set_amend(&mut self, amend: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let amend = amend && !self.git.read(cx).only_svn();
         self.amend = amend;
         if amend {
             let from = self.commit_repositories(cx);
@@ -679,7 +683,23 @@ impl CommitPanel {
         roots.into_iter().filter(|r| owners.iter().any(|(owner, _)| owner == r)).collect()
     }
 
+    /// Why Commit and Commit and Push are disabled, if they are.
+    pub fn commit_block(&self, cx: &App) -> Option<&'static str> {
+        let git = self.git.read(cx);
+        let files = match self.settings.git.staging_area {
+            true => git.staged().into_iter().map(|c| c.path.0.clone()).collect(),
+            false => self.checked(),
+        };
+        if git.busy.is_none() && git.has_conflicts(&self.commit_repositories(cx), &files) {
+            return Some("Resolve the conflicts before you commit");
+        }
+        git.commit_block_for(&self.message.read(cx).value(), self.amend, files.len())
+    }
+
     fn commit_then(&mut self, push: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.commit_block(cx).is_some() {
+            return cx.notify();
+        }
         let message = self.message.read(cx).value().to_string();
         let targets = self.commit_repositories(cx);
         let other = self.amended.as_ref().filter(|a| self.amend && !message.trim().is_empty() && a.from != targets);
@@ -1892,12 +1912,14 @@ impl CommitPanel {
     fn commit_box(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let backend = self.git.read(cx).backend().clone();
         let plugin_buttons = crate::plugins::ui::toolbar("commit.message", &Default::default(), None, &backend, cx);
-        let plugin_checks = self.options_open.then(|| crate::plugins::commit::check_boxes(&backend, cx));
+        let plugin_checks = crate::plugins::commit::check_boxes(&backend, cx);
         let text = self.message.read(cx).value().to_string();
         let field = self.message_field(cx).into_any_element();
         let git = self.git.read(cx);
-        let count = if self.settings.git.staging_area { git.staged().len() } else { self.checked.len() };
-        let block = git.commit_block_for(&text, self.amend, count);
+        let block = self.commit_block(cx);
+        let svn = git.only_svn();
+        // Author, Sign-off and hooks are Git's; what is left of the options are the checks of plugins.
+        let options = !svn || !plugin_checks.is_empty();
         let theme = cx.theme();
         let history: Vec<_> = git
             .history
@@ -1921,7 +1943,9 @@ impl CommitPanel {
             })
             .collect();
         let button = |id: &'static str, label: &'static str, push: bool| {
-            div().debug_selector(move || id.to_owned()).child(
+            // A disabled button has no tooltip of its own.
+            let place = div().id(SharedString::from(format!("{id}-place"))).debug_selector(move || id.to_owned());
+            place.when_some(block, |d, why| d.tooltip(theme::tooltip(why))).child(
                 Button::new(id)
                     .small()
                     .when(!push, |b| b.primary())
@@ -1974,11 +1998,18 @@ impl CommitPanel {
                     .flex_wrap()
                     .items_center()
                     .gap_2()
-                    .child(div().debug_selector(|| "git-amend".to_owned()).child(
-                        Checkbox::new("git-amend").label(crate::locale::text("Amend")).checked(self.amend).on_click(
-                            cx.listener(|this, checked: &bool, window, cx| this.set_amend(*checked, window, cx)),
-                        ),
-                    ))
+                    .when(!svn, |d| {
+                        d.child(
+                            div().debug_selector(|| "git-amend".to_owned()).child(
+                                Checkbox::new("git-amend")
+                                    .label(crate::locale::text("Amend"))
+                                    .checked(self.amend)
+                                    .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                                        this.set_amend(*checked, window, cx)
+                                    })),
+                            ),
+                        )
+                    })
                     .child(div().flex_1())
                     .children(plugin_buttons)
                     .when(self.agent_button && self.generating.is_none(), |d| {
@@ -2004,19 +2035,21 @@ impl CommitPanel {
                                 .on_click(cx.listener(|this, _, _, cx| this.toggle_history(cx))),
                         ),
                     )
-                    .child(
-                        div().debug_selector(|| "commit-options-button".to_owned()).child(
-                            Button::new("commit-options-toggle")
-                                .ghost()
-                                .small()
-                                .label(crate::locale::text("Options"))
-                                .selected(self.options_open)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.options_open = !this.options_open;
-                                    cx.notify();
-                                })),
-                        ),
-                    ),
+                    .when(options, |d| {
+                        d.child(
+                            div().debug_selector(|| "commit-options-button".to_owned()).child(
+                                Button::new("commit-options-toggle")
+                                    .ghost()
+                                    .small()
+                                    .label(crate::locale::text("Options"))
+                                    .selected(self.options_open)
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.options_open = !this.options_open;
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                    }),
             )
             .when(self.generating.is_some(), |d| {
                 d.child(
@@ -2048,36 +2081,38 @@ impl CommitPanel {
             .when(self.history_open, |d| {
                 d.child(div().id("commit-history-list").max_h(px(120.)).overflow_y_scroll().children(history))
             })
-            .when(self.options_open, |d| {
+            .when(self.options_open && options, |d| {
                 d.child(
                     div()
                         .flex()
                         .flex_col()
                         .gap_1()
-                        .child(Input::new(&self.author))
-                        .child(
-                            div().debug_selector(|| "commit-sign-off".to_owned()).child(
-                                Checkbox::new("commit-sign-off")
-                                    .label(crate::locale::text("Sign-off commit"))
-                                    .checked(self.sign_off)
-                                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                        this.sign_off = *on;
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                        .child(
-                            div().debug_selector(|| "commit-hooks".to_owned()).child(
-                                Checkbox::new("commit-hooks")
-                                    .label(crate::locale::text("Run Git hooks"))
-                                    .checked(self.hooks)
-                                    .on_click(cx.listener(|this, on: &bool, _, cx| {
-                                        this.hooks = *on;
-                                        cx.notify();
-                                    })),
-                            ),
-                        )
-                        .children(plugin_checks.into_iter().flatten()),
+                        .when(!svn, |d| {
+                            d.child(Input::new(&self.author))
+                                .child(
+                                    div().debug_selector(|| "commit-sign-off".to_owned()).child(
+                                        Checkbox::new("commit-sign-off")
+                                            .label(crate::locale::text("Sign-off commit"))
+                                            .checked(self.sign_off)
+                                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                                this.sign_off = *on;
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                                .child(
+                                    div().debug_selector(|| "commit-hooks".to_owned()).child(
+                                        Checkbox::new("commit-hooks")
+                                            .label(crate::locale::text("Run Git hooks"))
+                                            .checked(self.hooks)
+                                            .on_click(cx.listener(|this, on: &bool, _, cx| {
+                                                this.hooks = *on;
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                        })
+                        .children(plugin_checks),
                 )
             })
             .child(
@@ -2087,7 +2122,7 @@ impl CommitPanel {
                     .flex_wrap()
                     .gap_2()
                     .child(button("commit-button", "Commit", false))
-                    .child(button("commit-push-button", "Commit and Push", true)),
+                    .when(!svn, |d| d.child(button("commit-push-button", "Commit and Push", true))),
             )
             .children(
                 block.map(|reason| {
@@ -2170,6 +2205,9 @@ impl Render for CommitPanel {
                         ),
                 )
                 .into_any_element();
+        }
+        if self.tab == CommitTab::Stash && self.git.read(cx).only_svn() {
+            self.tab = CommitTab::Commit;
         }
         if self.tab != CommitTab::Commit {
             let panel = match self.tab {
