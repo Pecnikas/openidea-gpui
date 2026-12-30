@@ -352,7 +352,8 @@ fn surrounded_json(cx: &mut TestAppContext, marked: &str, row: usize) -> String 
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(range, cx));
     rig.cx.simulate_keystrokes("cmd-alt-t");
     rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
-    rig.cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(row)));
+    // The first entry is selected when the popup opens.
+    rig.cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(row - 1)));
     rig.cx.run_until_parked();
     rig.cx.executor().advance_clock(Duration::from_secs(1));
     text(&rig, &state).0
