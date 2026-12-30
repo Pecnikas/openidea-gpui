@@ -56,6 +56,9 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
     }
     let config = add_java_agents(config, &agents.options);
     let mut config = keep_vm_argfiles_on_command_line(start_java_attach_listener(config, cfg!(windows)));
+    if config.request == "launch" {
+        cover_manual_proxy(&mut config);
+    }
     if config.adapter == "debugpy"
         && config.request == "launch"
         && let Ok(project) = host.project(window)
@@ -312,6 +315,23 @@ fn debug_server_port(config: &LaunchConfig) -> Option<u16> {
     }
     let extra: serde_json::Value = serde_json::from_str(config.extra_json.as_deref()?).ok()?;
     extra.get("debugServer")?.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)
+}
+
+/// Sets a proxy the launch names (its launch JSON's `env` replaces the configuration's) in both cases: the launch
+/// can't take the manual proxy's out of the environment its debugger runs in.
+fn cover_manual_proxy(config: &mut LaunchConfig) {
+    use ide_core::process::manual_proxy_twins;
+    let mut extra: Option<serde_json::Value> = config.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok());
+    if let Some(env) = extra.as_mut().and_then(|extra| extra.get_mut("env")?.as_object_mut()) {
+        let twins = manual_proxy_twins(env.iter().filter_map(|(name, value)| Some((name.as_str(), value.as_str()?))));
+        if !twins.is_empty() {
+            env.extend(twins.into_iter().map(|(name, value)| (name, value.into())));
+            config.extra_json = extra.map(|extra| extra.to_string());
+        }
+    } else {
+        let twins = manual_proxy_twins(config.env.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        config.env.extend(twins);
+    }
 }
 
 /// java-debug 0.60.1+ authenticates each connection with the token jdtls handed out with the

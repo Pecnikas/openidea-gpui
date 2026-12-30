@@ -387,7 +387,7 @@ impl TerminalManager {
         // block and CreateProcessW fails with os error 87 (#6806). Build the
         // child's environment from sanitized host vars instead.
         cmd.env_clear();
-        for (k, v) in ide_core::process::spawnable_host_vars_in(&cwd) {
+        for (k, v) in ide_core::process::spawnable_host_vars_with(&cwd, env.keys()) {
             cmd.env(k, v);
         }
         for (k, v) in env {

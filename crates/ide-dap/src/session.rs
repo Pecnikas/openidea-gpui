@@ -1366,7 +1366,8 @@ pub(crate) fn run_in_terminal(s: &Arc<Session>, args: &Value) -> Result<Value, S
     let cwd = args.get("cwd").and_then(Value::as_str).filter(|c| !c.is_empty()).map_or(s.spec.cwd.as_path(), Path::new);
     // See #6806: do not inherit portable-pty's registry-built Windows env block.
     cmd.env_clear();
-    for (k, v) in ide_core::process::spawnable_host_vars_in(cwd) {
+    let own = args.get("env").and_then(Value::as_object).into_iter().flat_map(|env| env.keys());
+    for (k, v) in ide_core::process::spawnable_host_vars_with(cwd, own) {
         cmd.env(k, v);
     }
     for (k, v) in ide_core::process::shell_env_in(cwd) {

@@ -792,7 +792,7 @@ impl ProcessManager {
         // See #6806: do not inherit portable-pty's registry-built Windows env block.
         cmd.env_clear();
         if !env.clear {
-            for (k, v) in ide_core::process::spawnable_host_vars_in(cwd) {
+            for (k, v) in ide_core::process::spawnable_host_vars_with(cwd, env.vars.keys()) {
                 cmd.env(k, v);
             }
             for (k, v) in ide_core::process::shell_env_in(cwd) {
@@ -1350,11 +1350,15 @@ fn launch_env(root: &Path, config: &RunConfig) -> IdeResult<LaunchEnv> {
 /// What a run in the project at `root` inherits with "Include system environment variables"
 /// on: this process's variables, the login shell's ones it lacks and the project's own.
 pub(crate) fn inherited_env(root: &Path) -> BTreeMap<String, String> {
-    let mut vars = crate::system_env_in(root);
-    vars.extend(
-        ide_core::process::shell_env_in(root).filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?))),
-    );
-    vars
+    inherited_env_with(root, std::iter::empty::<&str>())
+}
+
+/// [`inherited_env`] of a run that sets the variables `own` names.
+fn inherited_env_with<K: AsRef<OsStr>>(root: &Path, own: impl IntoIterator<Item = K>) -> BTreeMap<String, String> {
+    ide_core::process::host_vars_with(root, own)
+        .chain(ide_core::process::shell_env_in(root))
+        .filter_map(|(k, v)| Some((k.into_string().ok()?, v.into_string().ok()?)))
+        .collect()
 }
 
 /// The variables a run adds to the ones it inherits.
@@ -1364,7 +1368,7 @@ pub(crate) fn configured_env(root: &Path, config: &RunConfig) -> IdeResult<BTree
 
 pub(crate) fn resolved_env(root: &Path, config: &RunConfig) -> IdeResult<BTreeMap<String, String>> {
     let env = launch_env(root, config)?;
-    let mut vars = if env.clear { BTreeMap::new() } else { inherited_env(root) };
+    let mut vars = if env.clear { BTreeMap::new() } else { inherited_env_with(root, env.vars.keys()) };
     if cfg!(windows) && env.vars.contains_key("PATH") {
         vars.retain(|key, _| !key.eq_ignore_ascii_case("PATH"));
     }
@@ -1381,7 +1385,7 @@ fn apply_env(cmd: &mut Command, env: &LaunchEnv) {
             Some(dir) => ide_core::process::shell_env_in(dir).collect(),
             None => ide_core::process::shell_env().collect(),
         };
-        ide_core::process::host_env(cmd).envs(shell);
+        ide_core::process::host_env_with(cmd, env.vars.keys()).envs(shell);
     }
     cmd.envs(&env.vars);
 }
