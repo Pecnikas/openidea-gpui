@@ -1358,6 +1358,9 @@ fn go_error_values(id: &str, expr: &str, returns: Option<&str>) -> Vec<(&'static
     }
 }
 
+/// Keys that can't name a member where they are keywords, so what is typed after the dot means the template.
+const STATEMENT_KEYS: [&str; 7] = ["else", "for", "if", "return", "switch", "try", "while"];
+
 fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
     // The snippet indents every line after the first, but not to the level `$EXPR$` has in the body.
     let from = site.before.len() - target.whole;
@@ -1384,7 +1387,8 @@ fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
         label: t.key.clone(),
         description: t.description.clone(),
         typed: target.key.clone(),
-        boost: -10,
+        // `cond.if` is the template: above the members that only contain the letters.
+        boost: if t.key == target.key && STATEMENT_KEYS.contains(&t.key.as_str()) { 1000 } else { -10 },
         from: target.whole,
         snippet: reindent(&expand(&t.body, &t.variables, &fill, &env), base, site.unit),
         postfix: true,
