@@ -8,7 +8,7 @@ permissions:
 jobs:
   windows:
     runs-on: windows-2025
-    timeout-minutes: 180
+    timeout-minutes: 240
     env:
       CARGO_INCREMENTAL: 0
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -34,10 +34,7 @@ jobs:
           path: ${{ runner.temp }}/openidea-smoke-results/*.png
           if-no-files-found: warn
           retention-days: 7
-      - name: Verify native shortcuts
-        run: cargo test --locked --release -p ide-gpui --test keymap_contexts --test settings_keymap
-      - name: Verify that the release build opens no console window
-        run: cargo test --locked --release -p ide-gpui --test windows_console
+      # Before the tests, which build for an hour: a package that passed the smoke test isn't lost with them.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-x86_64
@@ -45,6 +42,10 @@ jobs:
             dist/*.zip
             dist/*.zip.sha256
           if-no-files-found: error
+      - name: Verify native shortcuts
+        run: cargo test --locked --release -p ide-gpui --test keymap_contexts --test settings_keymap
+      - name: Verify that the release build opens no console window
+        run: cargo test --locked --release -p ide-gpui --test windows_console
       # Every test target of the app and the host builds here, so none breaks on Windows unseen.
       - name: Build the test targets
         run: cargo test --locked --release --no-run -p ide-gpui -p ide-host

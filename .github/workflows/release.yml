@@ -66,7 +66,8 @@ jobs:
     name: macOS arm64
     needs: version
     runs-on: macos-15
-    timeout-minutes: 150
+    # A budget of the whole build: it takes some 60 (Linux) to 130 (macOS) minutes.
+    timeout-minutes: 240
     env:
       # Faster CI builds, slightly slower binary.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -108,7 +109,8 @@ jobs:
     needs: version
     # The oldest supported Ubuntu image: the binary needs at least its glibc (2.35).
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    # A budget of the whole build: it takes some 60 (Linux) to 130 (macOS) minutes.
+    timeout-minutes: 240
     env:
       # Faster CI builds, slightly slower binary.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
