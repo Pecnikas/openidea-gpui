@@ -82,6 +82,22 @@ pub struct ServerClasspath {
     pub jdk_home: Option<PathBuf>,
 }
 
+/// Whether `dir` holds the sources of the build around its `src`, with whatever projects tests have as their data
+/// (`src/test/resources/app/pom.xml`). Any other folder of a `src` may hold projects of its own.
+fn is_source_folder(dir: &Path) -> bool {
+    if dir.parent().and_then(Path::file_name).is_none_or(|parent| parent != "src") {
+        return false;
+    }
+    const LANGUAGES: [&str; 6] = ["java", "kotlin", "groovy", "scala", "resources", "webapp"];
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    // `it`: the projects the Maven Invoker Plugin builds in tests.
+    if matches!(&*name, "main" | "test" | "it") {
+        return true;
+    }
+    let project = ["pom.xml", "settings.gradle", "settings.gradle.kts"].iter().any(|f| dir.join(f).is_file());
+    !project && (LANGUAGES.contains(&&*name) || LANGUAGES.iter().any(|l| dir.join(l).is_dir()))
+}
+
 /// With a root POM java-analyzer only follows that reactor. Keep the other builds
 /// as separate workspace folders on the same server.
 pub(crate) fn nested_builds(
@@ -100,7 +116,7 @@ pub(crate) fn nested_builds(
     walker.max_depth(Some(SEARCH_DEPTH + 1)).require_git(false).filter_entry(move |entry| {
         entry.depth() == 0
             || !entry.file_type().is_some_and(|ty| ty.is_dir())
-            || (entry.file_name() != "src"
+            || (!is_source_folder(entry.path())
                 && !is_skipped_dir(&entry.file_name().to_string_lossy())
                 && !entry.path().strip_prefix(&base).is_ok_and(|rel| excludes.is_excluded(rel))
                 && !is_linked_worktree(entry.path()))
@@ -669,6 +685,41 @@ mod tests {
     use ide_core::event::ServerStatus;
     use ide_language::LanguageRegistry;
     use std::sync::Arc;
+
+    #[test]
+    fn builds_in_a_src_folder_are_found_and_those_in_sources_are_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let project = |path: &str, file: &str| {
+            std::fs::create_dir_all(root.join(path)).unwrap();
+            std::fs::write(root.join(path).join(file), "<project/>").unwrap();
+        };
+        project("", "pom.xml");
+        let builds = ["src/service", "src/java", "tools/src/cli"];
+        project("src/service", "pom.xml");
+        std::fs::create_dir_all(root.join("src/service/src/main/java")).unwrap();
+        // One folder per language, each a build.
+        project("src/java", "pom.xml");
+        project("tools/src/cli", "settings.gradle");
+        // Data of tests, examples and templates among the sources.
+        project("src/main/resources/template", "pom.xml");
+        project("src/test/resources/app", "pom.xml");
+        project("src/it/simple", "pom.xml");
+        project("src/integrationTest/resources", "pom.xml");
+        project("src/service/src/test/app", "pom.xml");
+        project("src/resources/app", "pom.xml");
+        project("src/service/target/app", "pom.xml");
+        let none = || ide_vfs::ExcludeMatcher::new(&[]);
+        let found = nested_builds(root, &[], none(), &CancellationToken::new());
+        let mut wanted: Vec<_> = builds.iter().map(|b| root.join(b)).collect();
+        wanted.sort();
+        assert_eq!(found, wanted);
+        // A module of the root build is no build of its own.
+        std::fs::write(root.join("pom.xml"), "<project><modules><module>src/service</module></modules></project>")
+            .unwrap();
+        let found = nested_builds(root, &[], none(), &CancellationToken::new());
+        assert_eq!(found, [root.join("src/java"), root.join("tools/src/cli")]);
+    }
 
     #[test]
     fn class_file_uri_roundtrips_to_an_ipc_path() {
