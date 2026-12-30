@@ -39,7 +39,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Notebooks: split and merge cells, run the cells above or below.
 - CSV and TSV files over 512 MB open read-only, page by page.
 - Emmet, on by default: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP. Tab after a plain word in HTML text now makes a tag; Settings › Editor › General › Emmet changes the key or turns it off.
-- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion.
+- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion. One of several lines at the end of the window scrolls into view.
 - Asking for completion a second time lists the names of a Python project with their imports. Notebook cells pair brackets and quotes.
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
@@ -54,7 +54,11 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
-- A dialog blocks the shortcuts of the window beneath it.
+- A dialog blocks the shortcuts of the window beneath it. The windows of the generators and refactorings, such as Override Methods and Pull Members Up, are such dialogs now.
+- The buttons of every question stand in one order: Cancel first, the main one at the right. Enter presses the main one and Escape cancels, but Enter never confirms a question that deletes something or gives trust or a permission.
+- Find Action finds every tool window by its name, and GitLab Accounts. Shift+Escape hides the active tool window. More Tool Windows keeps the rows of the open windows and marks them.
+- Search Everywhere says when nothing is found. A menu taller than the window scrolls and shows where there is more. Settings opened during the start keeps the keyboard.
+- A folder that disappears while the Project view refreshes no longer raises an error.
 - A question that starts with a value has it selected, so typing replaces it. Rename of a file selects the name without the extension, and a message of several lines starts with the caret at its end.
 - Cut, Copy and Paste in the Project view have their usual shortcuts.
 - Tool windows come back after a restart when no file was open, and those on the right side too.
@@ -67,6 +71,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merge and Squash and Merge on a pull request ask for the message first, starting from the one GitHub proposes.
 - The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch, convert the working copy to a newer format, and commit many files faster. Annotations of a shallow clone say so and offer the full history.
 - Merge editor: Apply asks before it saves a result that still has lines like conflict markers, such as an indented marker or a conflict that lost one. Marker lines the versions of the file hold themselves are not taken for a conflict.
+- Commit is disabled while files have unresolved conflicts, and the tooltip of a disabled Commit button says why. A project that only has Subversion working copies no longer shows the controls of Git.
 - Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
 
 ### Run, debug and test
@@ -91,6 +96,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Endpoints lists the routes of Django, Go (net/http, Gin, Chi, Gorilla mux) and Micronaut, and reads Laravel and Symfony routes the way the frameworks do.
 - Database: add, duplicate and paste rows, copy rows as SQL INSERT, and Stop ends the running statement.
 - Services: pull an image, Exec, Scale and Create Container.
+- Ctrl+Enter (Cmd+Enter on macOS) runs the HTTP request at the caret.
 - Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
 - Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page. `.sql` files are formatted by the IDE and no longer through sqls.
 
