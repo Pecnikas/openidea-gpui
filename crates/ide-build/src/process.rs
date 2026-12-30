@@ -221,10 +221,12 @@ fn run_with_env_capture(
             }
         })
     };
-    let readers = [
-        child.stdout.take().map(|s| pump(Box::new(s), Stream::Stdout, tx.clone())),
-        child.stderr.take().map(|s| pump(Box::new(s), Stream::Stderr, tx.clone())),
-    ];
+    let stdout = child.stdout.take().map(|s| Box::new(s) as Box<dyn Read + Send>);
+    let stderr = child.stderr.take().map(|s| Box::new(s) as Box<dyn Read + Send>);
+    #[cfg(test)]
+    let (stdout, stderr) = tests::in_order(stdout, stderr);
+    let readers =
+        [stdout.map(|s| pump(s, Stream::Stdout, tx.clone())), stderr.map(|s| pump(s, Stream::Stderr, tx.clone()))];
     drop(tx);
     // Retained copy of the output: the first half of the cap, then — once output overflows —
     // a rolling tail instead of the middle. Error summaries read the end of the output, while
@@ -332,11 +334,51 @@ fn run_with_env_capture(
 }
 
 #[cfg(test)]
+pub(crate) use tests::READ_LAST;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::time::Instant;
+
+    thread_local! {
+        /// The stream that runs started on this thread read only once the other one has ended.
+        pub(crate) static READ_LAST: Cell<Option<Stream>> = const { Cell::new(None) };
+    }
+
+    /// A pipe whose reading waits until the sender is gone.
+    struct Late(Box<dyn Read + Send>, mpsc::Receiver<()>);
+    /// A pipe that holds the sender until its reader is done with it.
+    struct Early(Box<dyn Read + Send>, #[allow(dead_code)] mpsc::Sender<()>);
+
+    impl Read for Late {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let _ = self.1.recv();
+            self.0.read(buf)
+        }
+    }
+
+    impl Read for Early {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    type Pipe = Option<Box<dyn Read + Send>>;
+
+    pub(super) fn in_order(stdout: Pipe, stderr: Pipe) -> (Pipe, Pipe) {
+        let (gone, wait) = mpsc::channel();
+        let late = |p: Pipe, wait| p.map(|p| Box::new(Late(p, wait)) as Box<dyn Read + Send>);
+        let early = |p: Pipe, gone| p.map(|p| Box::new(Early(p, gone)) as Box<dyn Read + Send>);
+        match READ_LAST.get() {
+            None => (stdout, stderr),
+            Some(Stream::Stdout) => (late(stdout, wait), early(stderr, gone)),
+            Some(Stream::Stderr) => (early(stdout, gone), late(stderr, wait)),
+        }
+    }
 
     #[test]
     fn a_model_line_over_one_mebibyte_is_kept_whole_for_the_parsers() {
