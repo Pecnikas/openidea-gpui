@@ -34,15 +34,16 @@ static HEADING: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^(#{2,6} +)(\S.*)
 static BULLET: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^([ \t]*)- (?=\S)(?!- )"));
 static DIFF: LazyLock<Regex> = LazyLock::new(|| regex(r"(?m)^(?:diff --git |@@ |\+)"));
 // Chinese and Japanese run on without a space before a mark. The lengths are bounded so a long pasted line stays cheap.
+// Word characters are the ASCII ones, as those languages follow a mark without a space too.
 static INLINE: LazyLock<[(Kind, usize, Regex); 3]> = LazyLock::new(|| {
     const BEFORE: &str = r#"(^|[\s("'\x{3000}-\x{9fff}\x{ff00}-\x{ffef}])"#;
     [
-        (Kind::Code, 1, regex(r"(?m)(^|[^`\\\w=$])`([^`\n]{1,500})`(?![`\w])")),
-        (Kind::Strong, 2, regex(&format!(r"(?m){BEFORE}\*\*([^\s*/](?:[^\n]{{0,500}}?[^\s*])?)\*\*(?![\w*])"))),
+        (Kind::Code, 1, regex(r"(?m)(^|[^`\\0-9A-Za-z_=$])`([^`\n]{1,500})`(?![`0-9A-Za-z_])")),
+        (Kind::Strong, 2, regex(&format!(r"(?m){BEFORE}\*\*([^\s*/](?:[^\n]{{0,500}}?[^\s*])?)\*\*(?![0-9A-Za-z_*])"))),
         (
             Kind::Em,
             1,
-            regex(&format!(r#"(?m){BEFORE}\*([\p{{L}}\p{{N}}"'(`\[](?:[^*\n]{{0,500}}?[^\s*/])?)\*(?![\w*])"#)),
+            regex(&format!(r#"(?m){BEFORE}\*([\p{{L}}\p{{N}}"'(`\[](?:[^*\n]{{0,500}}?[^\s*/])?)\*(?![0-9A-Za-z_*])"#)),
         ),
     ]
 });
