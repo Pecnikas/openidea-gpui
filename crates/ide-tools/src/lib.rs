@@ -22,6 +22,7 @@ pub mod formatter;
 pub mod jdk;
 pub mod mirror;
 mod moved_venv;
+mod partial;
 pub mod platform;
 #[cfg(any(windows, test))]
 pub mod portable_update;
@@ -1875,6 +1876,26 @@ impl Tools {
         result
     }
 
+    /// [`fetch_verified`], continuing a download of the same file that the network cut off.
+    fn fetch_archive(
+        &self,
+        http: &Http,
+        dl: &sources::Download,
+        staging: &Path,
+        cancel: &CancellationToken,
+        emit: Emit,
+    ) -> IdeResult<PathBuf> {
+        let partials = partial::dir(&self.root);
+        let result = fetch_continuing(Some(&partials), &self.downloads, http, dl, staging, cancel, emit);
+        // Done or cancelled: whatever its other sources left is of no more use.
+        if result.as_ref().err().is_none_or(|e| e.kind == ErrorKind::Cancelled) {
+            for source in mirror::candidates(&dl.url, &self.downloads) {
+                partial::forget(&partials, &source.url);
+            }
+        }
+        result
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn download_and_unpack(
         &self,
@@ -1886,7 +1907,7 @@ impl Tools {
         cancel: &CancellationToken,
         emit: Emit,
     ) -> IdeResult<()> {
-        let archive = fetch_verified(&self.downloads, http, dl, staging, cancel, emit)?;
+        let archive = self.fetch_archive(http, dl, staging, cancel, emit)?;
         emit(InstallEvent::Line { text: "Extracting…".into() });
         let pkg = staging.join("pkg");
         let kind = archive::ArchiveKind::from_name(&dl.name);
@@ -2161,9 +2182,25 @@ pub fn fetch_verified(
     cancel: &CancellationToken,
     emit: Emit,
 ) -> IdeResult<PathBuf> {
+    fetch_continuing(None, downloads, http, dl, staging, cancel, emit)
+}
+
+/// [`fetch_verified`], keeping in `partials` what each source delivered before the network failed
+/// and continuing from it the next time. Only with a published SHA-256: nothing else tells whether
+/// the two parts belong together.
+fn fetch_continuing(
+    partials: Option<&Path>,
+    downloads: &ToolDownloadSettings,
+    http: &Http,
+    dl: &sources::Download,
+    staging: &Path,
+    cancel: &CancellationToken,
+    emit: Emit,
+) -> IdeResult<PathBuf> {
     let archive = staging.join("download");
     let candidates = mirror::candidates(&dl.url, downloads);
     let expected = expected_sha256(http, dl, cancel)?;
+    let partials = partials.filter(|_| expected.is_some());
     let mut failures: Vec<String> = Vec::new();
     for (index, candidate) in candidates.iter().enumerate() {
         if cancel.is_cancelled() {
@@ -2180,7 +2217,18 @@ pub fn fetch_verified(
                 text: format!("Trying {} ({} of {})…", candidate.describe(), index + 1, candidates.len()),
             });
         }
-        let attempt = http.download(&candidate.url, &archive, dl.size, cancel, emit);
+        let continued = partials.is_some_and(|dir| partial::take(dir, &candidate.url, &archive));
+        let mut attempt = http.download(&candidate.url, &archive, dl.size, cancel, emit);
+        // The kept part was damaged, or the file behind the URL changed: once more, from zero.
+        if continued && attempt.is_ok() && Some(sources::sha256_file(&archive)?) != expected {
+            attempt = http.download(&candidate.url, &archive, dl.size, cancel, emit);
+        }
+        if let Some(dir) = partials
+            && attempt.is_err()
+            && !cancel.is_cancelled()
+        {
+            partial::keep(dir, &candidate.url, &archive);
+        }
         if let Some(mirror) = &candidate.mirror
             && attempt.as_ref().err().is_none_or(|e| e.kind != ErrorKind::Cancelled)
         {
