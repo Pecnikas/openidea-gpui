@@ -212,9 +212,9 @@ fn debug_on_the_mac_builds_launches_and_leaves_no_process_behind(cx: &mut TestAp
     assert_eq!(launch["program"], root.join("dd/Debug/Demo.app/Contents/MacOS/runner").to_string_lossy().as_ref());
     assert_eq!(launch["sourceMap"][0], serde_json::json!(["/tmp", "/private/tmp"]));
     let console = dbg.read_with(&rig.cx, |d, _| d.console_text());
-    let folder = format!("folder: {}\n", root.display());
-    for line in [folder.as_str(), "MODE: from the scheme\n", "argument: --name\n", "argument: Ada Lovelace\n"] {
-        assert!(console.contains(line), "{line} in {console}");
+    let folder = format!("folder: {}", root.display());
+    for line in [folder.as_str(), "MODE: from the scheme", "argument: --name", "argument: Ada Lovelace"] {
+        assert!(console.lines().any(|l| l == line), "{line} in {console}");
     }
     // The Run window has the build, which is over; only the session is left to stop.
     let r = run(&rig);
