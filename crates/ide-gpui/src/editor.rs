@@ -2466,15 +2466,13 @@ impl DocView {
         }
     }
 
-    /// The line of the gutter at `position` that can take the pressed breakpoint: not blank, and without one.
+    /// The line of the gutter at `position` that can take the pressed breakpoint: any without one, as a click there.
     fn drop_line(&self, position: Point<Pixels>, cx: &App) -> Option<u32> {
         let state = self.state.read(cx);
         let hit = state.hit_test(position)?;
         let (InputHitArea::Gutter { .. }, Some(row)) = (hit.area, hit.row) else { return None };
-        let text = state.text();
-        let blank = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string().trim().is_empty();
         let taken = self.breakpoints.read(cx).in_file(&self.path).iter().any(|b| b.line as usize == row);
-        (!blank && !taken).then_some(row as u32)
+        (!taken).then_some(row as u32)
     }
 
     fn drag_breakpoint(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {

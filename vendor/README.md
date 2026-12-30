@@ -23,6 +23,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/button/button.rs` | the focus ring is drawn only while the last input was the keyboard (`window.last_input_was_keyboard()`) | web `:focus-visible`: no ring after a mouse click (A20) |
 | `src/theme/mod.rs`, `src/dialog/dialog.rs` | `Theme::input_background` is `secondary`; a dialog is painted in `muted` | fields, check boxes and dialogs had the grey of the window frame, `background` here |
 | `src/diff/mod.rs` | `Diff::code_size(Pixels)`: text size and row height of the code | the unified diff follows the editor zoom |
+| `src/diff/mod.rs` | the add-comment button ends where the code of its line starts | it covered the first letter of the line |
 
 ## gpui-base 0.12.0
 
@@ -39,6 +40,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/lsp/{completions,overlay}.rs` | `CompletionMenuState::session` (set by a request, kept by the hide of an edit, cleared by any other hide), `keep_completion_session` in `base/state.rs`; a deletion inside the typed word asks again and keeps the menu open | backspace in the prefix closed the popup |
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |
 | `src/input/editor/lsp/completions.rs` | `refresh_completions`: asks the provider again for the open list's word while its first row is selected | the plugins' items show before a slow server's, which join the same list |
+| `src/input/editor/lsp/completions.rs`, `base/state.rs` | `reveal_rows_below_caret()`: a suggestion of several lines scrolls into view | its lines were cut at the end of the viewport |
 | `src/input/editor/lsp/completions.rs` | `inline_completion_text()`; an opening completion list drops the inline suggestion, and several carets ask for none | the editor shows plugins' and servers' inline suggestions, and Tab has to know whether one is on screen |
 | `src/input/base/element.rs` | the cover painted under the first line of an inline suggestion takes the colour of its row (active line, line decorations) | the suggestion showed as a white box on the current line |
 | `src/input/base/state.rs` | `steps_over()`: whether a typed closer only moves the caret over the one there | a Go template's block start is finished by a `}` that is typed or stepped over |
