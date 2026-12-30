@@ -2759,7 +2759,8 @@ fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(at..at, cx));
     rig.cx.simulate_input("Par");
-    rig.until("the section", |cx| {
+    // The list waits for the host to have the text.
+    rig.until_clocked("the section", |cx| {
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "Parameters"))
     });
     rig.cx.simulate_keystrokes("enter");
