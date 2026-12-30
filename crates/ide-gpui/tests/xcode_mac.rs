@@ -53,7 +53,7 @@ def send(message):
     with lock:
         sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n" % len(data) + data)
         sys.stdout.buffer.flush()
-def event(name, **body): send({"type": "event", "event": name, "body": body})
+def event(kind, **body): send({"type": "event", "event": kind, "body": body})
 def reply(request, ok=True, message=None, **body):
     send({"type": "response", "request_seq": request["seq"], "command": request["command"], "success": ok,
           "message": message, "body": body})

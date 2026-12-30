@@ -34,7 +34,8 @@ pub async fn debug_start_xcode_mac(host: &Host, window: &str, config: RunConfig)
     let Some((program, launch)) = found else { return Ok(None) };
     match debug_start(host, window, launch).await {
         Ok(id) => Ok(Some(id)),
-        Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
+        // An adapter that is missing or crashed says nothing about the program.
+        Err(e) if e.kind == ErrorKind::Cancelled || e.message.starts_with("debug adapter `") => Err(e),
         Err(e) => {
             let explained = host
                 .blocking(move || {
