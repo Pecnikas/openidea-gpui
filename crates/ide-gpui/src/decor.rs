@@ -281,6 +281,8 @@ pub struct Decor {
     typos: TextDecorationCollection,
     pub lane: crate::lane::Lane,
     pub hunks: Vec<LineHunk>,
+    /// The file is reached through a link and tracked by a repository outside the project.
+    linked: bool,
     pub popup: Option<usize>,
     /// The words of the shown change that replaced others, marked while its popup is open.
     popup_words: RangeDecorationCollection,
@@ -368,6 +370,7 @@ impl Decor {
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             hunks: Vec::new(),
+            linked: false,
             popup: None,
             unwrap: state.create_range_decorations_collection(Vec::new(), cx),
             popup_words: state.create_range_decorations_collection(Vec::new(), cx),
@@ -1339,6 +1342,13 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
     view.decor.put(Slot::Colors, task);
 }
 
+/// The changed lines of `path`, and whether it is a link's target that a repository outside the project tracks.
+pub(crate) async fn changes_of(host: &ide_host::Host, w: &str, path: std::path::PathBuf) -> (Vec<LineHunk>, bool) {
+    use ide_host::ops::vcs::commands as vcs;
+    let linked = vcs::vcs_linked_file_has_history(host, w, path.clone()).await.unwrap_or(false);
+    (vcs::vcs_line_hunks(host, w, path).await.unwrap_or_default(), linked)
+}
+
 fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let path = view.path.clone();
     let task = fetch(
@@ -1346,8 +1356,20 @@ fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         delay,
         false,
         |_, _| (),
-        move |host, w, _, ()| async move { ide_host::ops::vcs::commands::vcs_line_hunks(&host, &w, path).await },
-        |v, hunks, cx| apply_hunks(v, hunks.unwrap_or_default(), cx),
+        move |host, w, _, ()| async move { Ok(changes_of(&host, &w, path).await) },
+        |v, found, cx| {
+            let (hunks, linked) = found.unwrap_or_default();
+            // Edits of a file the project's own repositories track say nothing here.
+            if linked || v.decor.linked {
+                let event = crate::backend::BackendEvent::LinkedFile {
+                    path: v.path.clone(),
+                    changed: linked.then_some(!hunks.is_empty()),
+                };
+                v.backend.events.clone().update(cx, |_, cx| cx.emit(event));
+                v.decor.linked = linked;
+            }
+            apply_hunks(v, hunks, cx)
+        },
     );
     view.decor.put(Slot::Changes, task);
 }

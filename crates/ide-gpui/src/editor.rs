@@ -8908,6 +8908,18 @@ impl EditorArea {
                     .when(preview, |d| d.font_family(theme::UI_ITALIC_FONT).italic())
                     .child(name),
             )
+            .when(active && p.tab_underline.a > 0., |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "tab-underline".into())
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(metrics::TAB_UNDERLINE)
+                        .bg(p.tab_underline),
+                )
+            })
             .child(
                 div()
                     .absolute()

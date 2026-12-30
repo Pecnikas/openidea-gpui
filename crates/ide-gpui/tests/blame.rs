@@ -239,6 +239,41 @@ fn a_linked_file_is_annotated_with_the_history_of_its_target(cx: &mut TestAppCon
     assert_eq!(authors, ["Target", "Target"]);
 }
 
+/// The Project view colours a changed file opened through a link, also once its tab is closed, until it is committed.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn a_changed_linked_file_keeps_its_colour_in_the_project_view(cx: &mut TestAppContext) {
+    use ide_vcs::ChangeKind;
+    let elsewhere = tempfile::tempdir().unwrap();
+    let dir = dunce::canonicalize(elsewhere.path()).unwrap();
+    std::fs::write(dir.join("notes.txt"), "one\ntwo\n").unwrap();
+    git_cli(&dir, &["init", "-q"]);
+    let commit = |message: &str| {
+        git_cli(&dir, &["add", "-A"]);
+        git_cli(&dir, &["-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", message]);
+    };
+    commit("notes");
+    let mut rig = rig_with(cx, &[("a.txt", b"plain\n")]);
+    std::os::unix::fs::symlink(&dir, rig.project().join("shared")).unwrap();
+    std::fs::write(dir.join("notes.txt"), "one\nchanged\n").unwrap();
+    rig.trust();
+    let view = open(&mut rig, "shared/notes.txt");
+    let (path, tree) =
+        (view.read_with(&rig.cx, |v, _| v.path.clone()), rig.ws.read_with(&rig.cx, |w, _| w.tree().clone()));
+    let status = |cx: &gpui_kit::VisualTestContext| tree.read_with(cx, |t, _| t.file_status(&path));
+    wait(&mut rig, "the colour of the changed file", |cx| status(cx) == Some(ChangeKind::Modified));
+    let folder = path.parent().unwrap().to_path_buf();
+    assert_eq!(tree.read_with(&rig.cx, |t, _| t.dir_status(&folder)), Some(ChangeKind::Modified));
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.cx.update(|window, cx| editors.update(cx, |a, cx| a.forget_under(&path, window, cx)));
+    drop(view);
+    rig.cx.run_until_parked();
+    assert_eq!(status(&rig.cx), Some(ChangeKind::Modified), "the tab is closed");
+    commit("changed");
+    rig.cx.update(|_, cx| tree.update(cx, |t, cx| t.refresh_linked(cx)));
+    wait(&mut rig, "the colour to go with the commit", |cx| status(cx).is_none());
+}
+
 #[gpui_kit::test]
 fn annotations_of_a_shallow_clone_say_so_until_the_full_history_is_fetched(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);

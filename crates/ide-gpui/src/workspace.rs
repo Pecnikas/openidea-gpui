@@ -426,6 +426,13 @@ pub struct ProjectState {
     pub linked_worktree: bool,
 }
 
+/// A drag where the gap beside a side tool window meets the gap above the bottom one.
+#[derive(Clone, Copy)]
+enum CornerDrag {
+    Left,
+    Right,
+}
+
 pub struct Workspace {
     focus: FocusHandle,
     /// The focus of each tool window as a whole, to tell which one the keyboard is in.
@@ -1186,6 +1193,7 @@ impl Workspace {
                 let files = this.files_settings();
                 this.plugin_window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
+                    this.tree.update(cx, |t, cx| t.refresh_linked(cx));
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
                     crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);
@@ -1760,6 +1768,53 @@ impl Workspace {
         if self.sizes_pending != [None; 3] && (open != drawn || applied != [false; 3]) {
             cx.notify();
         }
+    }
+
+    /// The area of the tool windows and the editor, which follows a drag of one of its [`Self::corners`].
+    fn corner_drags(&self, cx: &mut Context<Self>) -> Div {
+        let gap = metrics::island_gap();
+        div().relative().flex_1().min_w_0().pr(gap).on_drag_move(cx.listener(
+            move |this, e: &DragMoveEvent<CornerDrag>, window, cx| {
+                let (at, area) = (e.event.position, e.bounds);
+                let side = match e.drag(cx) {
+                    CornerDrag::Left => (0, at.x - area.left()),
+                    CornerDrag::Right => (2, area.right() - gap - at.x),
+                };
+                this.side_split.update(cx, |s, cx| s.resize_panel(side.0, side.1, window, cx));
+                this.bottom_split.update(cx, |s, cx| s.resize_panel(1, area.bottom() - at.y, window, cx));
+            },
+        ))
+    }
+
+    /// Where the gap of a side tool window meets that of the bottom one: a drag there resizes both.
+    fn corners(&self, sides: [bool; 2], cx: &App) -> Vec<Stateful<Div>> {
+        if self.bottom.is_none() {
+            return Vec::new();
+        }
+        let size = |split: &Entity<ResizableState>, ix: usize| split.read(cx).sizes().get(ix).copied();
+        let Some(bottom) = size(&self.bottom_split, 1).filter(|s| *s > px(0.)) else { return Vec::new() };
+        let reach = metrics::CORNER_HANDLE / 2.;
+        let corner = |name: &'static str, drag: CornerDrag, cursor: CursorStyle| {
+            div()
+                .id(name)
+                .debug_selector(move || name.to_owned())
+                .absolute()
+                .size(metrics::CORNER_HANDLE)
+                .bottom(bottom - reach)
+                .occlude()
+                .cursor(cursor)
+                .on_drag(drag, |_, _, _, cx| cx.new(|_| Empty))
+        };
+        let left = size(&self.side_split, 0).filter(|s| sides[0] && *s > px(0.));
+        let left = left.map(|width| {
+            corner("resize-corner-left", CornerDrag::Left, CursorStyle::ResizeUpRightDownLeft).left(width - reach)
+        });
+        let right = size(&self.side_split, 2).filter(|s| sides[1] && *s > px(0.));
+        let right = right.map(|width| {
+            corner("resize-corner-right", CornerDrag::Right, CursorStyle::ResizeUpLeftDownRight)
+                .right(metrics::island_gap() + width - reach)
+        });
+        left.into_iter().chain(right).collect()
     }
 
     /// The side tool window and the bottom one: the split state holds the panel sizes.
@@ -3297,9 +3352,76 @@ impl Workspace {
 
     /// Ctrl+H / Ctrl+Alt+H: the hierarchy of the symbol at the caret of the active editor.
     pub fn show_hierarchy(&mut self, mode: crate::hierarchy::Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == crate::hierarchy::Mode::Type {
+            return self.show_type_hierarchy(window, cx);
+        }
         let Some(view) = self.active_editor(cx) else { return };
         self.show_tool(ToolId::Hierarchy, cx);
         self.hierarchy().update(cx, |h, cx| h.show(mode, &view, window, cx));
+    }
+
+    /// The type hierarchy of the file selected in the focused Project view, else of the type at the caret. The tool
+    /// window opens with the answer, and not at all where there is no type.
+    fn show_type_hierarchy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.tree.read(cx);
+        let selected = tree.focus_handle(cx).contains_focused(window, cx).then(|| tree.selection());
+        let panel = self.hierarchy();
+        let direction = panel.read(cx).type_direction();
+        let turn = panel.update(cx, |h, _| h.begin_search());
+        let workspace = cx.entity();
+        let show = move |found: ide_core::IdeResult<Option<crate::hierarchy::TypeRoot>>,
+                         view: Option<Entity<DocView>>,
+                         cx: &mut App| {
+            if !panel.read(cx).is_current(turn) {
+                return;
+            }
+            workspace.update(cx, |this, cx| {
+                let (level, text) = match found {
+                    Ok(Some(found)) => {
+                        this.show_tool(ToolId::Hierarchy, cx);
+                        return panel.update(cx, |h, cx| h.show_type(found, direction, view.as_ref(), cx));
+                    }
+                    Ok(None) => {
+                        (Level::Info, crate::locale::text("No type at the caret to show the hierarchy of").to_string())
+                    }
+                    Err(e) => (Level::Error, e.message),
+                };
+                this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+            });
+        };
+        if let Some(selected) = selected {
+            let [path] = selected.as_slice() else { return };
+            if !self.backend.is_file(path) {
+                return;
+            }
+            let path = path.clone();
+            let task = self.backend.call_trusted(cx, move |host, w| async move {
+                crate::hierarchy::find_file_type(&host, &w, path, None, direction).await
+            });
+            cx.spawn(async move |_, cx| {
+                let found = task.await;
+                cx.update(|cx| show(found, None, cx));
+            })
+            .detach();
+            return;
+        }
+        let Some(view) = self.active_editor(cx) else { return };
+        view.update(cx, |v, cx| {
+            let path = v.path.clone();
+            v.ask_at(
+                None,
+                move |host, w, _, doc, at| async move {
+                    Ok(crate::hierarchy::find_type(&host, &w, doc, &path, Some(at), direction).await)
+                },
+                // The view is in use here.
+                move |_, found, window, cx| {
+                    let view = cx.entity();
+                    window.defer(cx, move |_, cx| show(found, Some(view), cx));
+                },
+                window,
+                cx,
+            )
+        });
     }
 
     /// Cmd+F3: the bookmarks as a list.
@@ -7939,6 +8061,7 @@ impl Render for Workspace {
                 .children(self.assistant_popup(cx))
                 .child(over_dialogs(self.overlay.clone(), window, cx));
         }
+        let corners = self.corners([left_open, self.right.is_some()], cx);
         root.child(title)
             .children(banner)
             .children(lost)
@@ -7949,32 +8072,30 @@ impl Render for Workspace {
                     .flex()
                     .flex_row()
                     .child(left_strip)
-                    .child(div().flex_1().min_w_0().pr(metrics::island_gap()).children(maximized).when(
-                        self.maximized.is_none(),
-                        |d| {
-                            d.child(
-                                h_resizable("side-split")
-                                    .with_state(&self.side_split)
-                                    .child(
-                                        resizable_panel()
-                                            .visible(side.is_some())
-                                            .size(px(260.))
-                                            .size_range(px(120.)..px(700.))
-                                            .fixed()
-                                            .children(side),
-                                    )
-                                    .child(resizable_panel().child(center))
-                                    .child(
-                                        resizable_panel()
-                                            .visible(right.is_some())
-                                            .size(px(280.))
-                                            .size_range(px(160.)..px(700.))
-                                            .fixed()
-                                            .children(right),
-                                    ),
-                            )
-                        },
-                    ))
+                    .child(self.corner_drags(cx).children(maximized).when(self.maximized.is_none(), |d| {
+                        d.child(
+                            h_resizable("side-split")
+                                .with_state(&self.side_split)
+                                .child(
+                                    resizable_panel()
+                                        .visible(side.is_some())
+                                        .size(px(260.))
+                                        .size_range(px(120.)..px(700.))
+                                        .fixed()
+                                        .children(side),
+                                )
+                                .child(resizable_panel().child(center))
+                                .child(
+                                    resizable_panel()
+                                        .visible(right.is_some())
+                                        .size(px(280.))
+                                        .size_range(px(160.)..px(700.))
+                                        .fixed()
+                                        .children(right),
+                                ),
+                        )
+                        .children(corners)
+                    }))
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))

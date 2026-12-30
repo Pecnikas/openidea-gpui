@@ -349,6 +349,10 @@ async fn move_with(
     if let Some(path) = keep_inside(&mut edit.clone(), &project_roots(&project)).first() {
         return Err(ide_core::IdeError::invalid(format!("{} is outside the project", path.display())));
     }
+    for m in &moves {
+        project.documents.check_not_library(&m.from)?;
+        project.documents.check_not_library(&m.to)?;
+    }
     let p = project.clone();
     let moved = moves.clone();
     let tidy = cleanup.clone();

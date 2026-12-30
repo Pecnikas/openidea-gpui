@@ -307,6 +307,38 @@ fn a_theme_brings_its_background_image(cx: &mut TestAppContext) {
     });
 }
 
+/// A theme may draw a line under the selected tab; the built-in ones have none.
+#[gpui_kit::test]
+fn a_theme_underlines_the_selected_tab(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let mut shown = |theme: &str| {
+        let setting = theme::Setting { theme: theme.into(), ..theme::Setting::default() };
+        rig.cx.update(|window, cx| {
+            theme::set_setting(setting, true, cx);
+            window.refresh();
+        });
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds("tab-underline").is_some()
+    };
+    assert!(!shown("light") && !shown("dark"));
+    let tokens = [("--tab-underline-selected".to_owned(), "#3574f0".to_owned())];
+    cx.update(|cx| {
+        let theme = theme::PluginTheme {
+            reference: "plugin:p/t".into(),
+            name: "T".into(),
+            dark: true,
+            tokens: tokens.into(),
+            background: None,
+        };
+        theme::set_plugin_theme(Some(theme), cx)
+    });
+    assert!(shown("plugin:p/t"));
+}
+
 /// The scope menu keeps a plugin out of one project: its commands go there and are back in the next project.
 #[gpui_kit::test]
 fn a_plugin_is_disabled_in_one_project_and_enabled_in_another(cx: &mut TestAppContext) {

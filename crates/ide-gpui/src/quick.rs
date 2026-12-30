@@ -88,6 +88,23 @@ fn listed(i: &Item, q: &str) -> bool {
     i.find.is_some() || i.pinned || i.label.to_lowercase().contains(q) || i.detail.to_lowercase().contains(q)
 }
 
+/// The item whose name matches `query` best, the first of equals: Recent Files keeps its order and selects it.
+fn best_name(items: &[Item], query: &str) -> usize {
+    let query = query.to_lowercase();
+    let rank = |i: &Item| {
+        let name = i.label.to_lowercase();
+        let stem = name.rsplit_once('.').map_or(name.as_str(), |(stem, _)| stem);
+        match name.find(&query) {
+            Some(0) if name == query || stem == query => 0,
+            Some(0) => 1,
+            Some(at) if !name[..at].ends_with(char::is_alphanumeric) => 2,
+            Some(_) => 3,
+            None => 4,
+        }
+    };
+    (0..items.len()).min_by_key(|&i| rank(&items[i])).unwrap_or(0)
+}
+
 /// `name` as a path of the disk when it is pasted as one: absolute, `~/` or a `file://` URL.
 fn disk_path(name: &str) -> Option<String> {
     if name.starts_with("file://") {
@@ -439,18 +456,20 @@ impl QuickOpen {
         self.icons.clear();
         let generation = self.generation;
         let backend = self.backend.clone();
+        let best_of = (self.mode == Mode::Recent).then(|| query.trim().to_owned()).filter(|q| !q.is_empty());
         let (root, call) = match self.mode {
             Mode::Files | Mode::Recent => {
                 let recent = self.mode == Mode::Recent;
                 let (name, pos) = if recent { ("", None) } else { split_location(&query) };
-                let filter = recent.then(|| query.to_lowercase());
+                let filter = recent.then(|| query.trim().to_lowercase());
                 let latin = crate::typedlayout::alternative(name, cx);
                 let name = name.to_owned();
                 let call = backend.call(cx, move |host, w| async move {
                     let root = host.project_root(&w)?;
                     let found = if name.is_empty() {
                         let recent = ops::nav::recent_files(&host, &w)?;
-                        recent.into_iter().take(LIMIT as usize).map(|p| (p.to_path_buf(), String::new())).collect()
+                        let rel = |p: &Path| p.strip_prefix(&root).unwrap_or(p).display().to_string();
+                        recent.into_iter().take(LIMIT as usize).map(|p| (p.to_path_buf(), rel(&p))).collect()
                     } else {
                         let found = find_files(&host, &w, name, latin, LIMIT).await?;
                         found.into_iter().map(|m| (m.path.to_path_buf(), m.rel_path)).collect::<Vec<_>>()
@@ -507,6 +526,7 @@ impl QuickOpen {
                 let items = call.await.unwrap_or_default();
                 this.update(cx, |this, cx| {
                     if this.generation == generation {
+                        this.selected = best_of.map_or(0, |q| best_name(&items, &q));
                         this.items = items;
                         cx.notify();
                     }
@@ -771,6 +791,24 @@ impl Render for QuickOpen {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn recent_files_select_the_best_name() {
+        let item = |label: &str| super::Item {
+            label: label.into(),
+            detail: format!("src/{label}"),
+            path: label.into(),
+            pos: None,
+            find: None,
+            run: None,
+            pinned: false,
+        };
+        let items = ["remodel.rs", "data_model.rs", "model_view.rs", "Model.rs", "model.ts"].map(item);
+        assert_eq!(super::best_name(&items, "model"), 3, "the name itself, the more recent of two");
+        assert_eq!(super::best_name(&items[..3], "model"), 2, "then the start of a name");
+        assert_eq!(super::best_name(&items[..2], "model"), 1, "then the start of a word");
+        assert_eq!(super::best_name(&items, "src"), 0, "only the paths match");
+    }
+
     use super::{Item, ItemRun, listed, preview_lines, split_location};
     use core::prelude::v1::test;
 

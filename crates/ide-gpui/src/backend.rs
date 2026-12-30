@@ -80,6 +80,12 @@ fn adopt_old_dir(old: &Path, new: PathBuf) -> PathBuf {
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     Ide(IdeEvent),
+    /// Whether a file reached through a link, which a repository outside the project tracks, has changes; `None` when
+    /// it is no such file any more.
+    LinkedFile {
+        path: std::path::PathBuf,
+        changed: Option<bool>,
+    },
     Edited {
         doc: DocId,
         client: u64,

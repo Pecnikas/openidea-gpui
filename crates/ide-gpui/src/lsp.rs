@@ -2892,9 +2892,31 @@ impl Intel {
                 cx.emit(IntelEvent::Changed);
             }
             IdeEvent::SettingsChanged { .. } => return self.reload_profile(cx),
+            IdeEvent::FsChanged { created, modified, removed, .. } if !removed.is_empty() => {
+                // An atomic save removes the file and brings it back.
+                let back: Vec<&Path> = created.iter().chain(modified).map(|p| &**p).collect();
+                return self.forget_removed(removed, &back, cx);
+            }
             _ => return,
         }
         cx.notify();
+    }
+
+    /// Drops the problems of deleted files and of the files in deleted folders: a server may never send an empty
+    /// list for them.
+    fn forget_removed(&mut self, removed: &[ide_core::IpcPath], back: &[&Path], cx: &mut Context<Self>) {
+        let gone: Vec<(PathBuf, Vec<String>)> = self
+            .diagnostics
+            .iter()
+            .filter(|(path, _)| removed.iter().any(|r| path.starts_with(&**r)) && !back.contains(&path.as_path()))
+            .filter(|(path, _)| !self.backend.as_ref().is_some_and(|b| b.exists(path)))
+            .map(|(path, sources)| (path.clone(), sources.keys().cloned().collect()))
+            .collect();
+        for (path, sources) in gone {
+            for source in sources {
+                self.publish(path.clone(), &source, Vec::new(), cx);
+            }
+        }
     }
 
     /// Replaces what `source` reports for `path`: the host's producers, and checks the app runs itself.

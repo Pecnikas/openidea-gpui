@@ -44,7 +44,8 @@ fn a_missing_server_offers_its_install_and_a_missing_jdk_offers_the_download(cx:
         .iter()
         .find(|t| {
             t.kind == ide_tools::ToolKind::LanguageServer
-                && ide_gpui::toolprompt::installable(&tools, &t.name, &Default::default()).is_some()
+                && ide_gpui::toolprompt::installable(&tools, &t.name, &Default::default(), &Default::default())
+                    .is_some()
         })
         .expect("a language server that is missing and installable");
 

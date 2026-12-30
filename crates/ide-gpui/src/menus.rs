@@ -510,7 +510,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         this.bookmarks_panel().update(cx, |b, cx| b.bookmark_open_tabs(window, cx))
     });
     on!(true, crate::bookmarks::ShowBookmarks, |this, window, cx| this.show_bookmarks_popup(window, cx));
-    on!(editing, crate::hierarchy::TypeHierarchy, |this, window, cx| {
+    // Also on a file selected in the Project view.
+    on!(editing || ws.project().is_some(), crate::hierarchy::TypeHierarchy, |this, window, cx| {
         this.show_hierarchy(crate::hierarchy::Mode::Type, window, cx)
     });
     on!(editing, crate::hierarchy::CallHierarchy, |this, window, cx| {
