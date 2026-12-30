@@ -748,6 +748,8 @@ fn results_follow_the_edits_of_an_open_file_and_replace_there(cx: &mut TestAppCo
         panel.read_with(cx, |p, _| p.groups()[0].hits.iter().map(|h| h.line).collect::<Vec<_>>())
     };
     rig.until("the moved results", |cx| lines(cx) == [3, 4]);
+    // The replace leaves a file alone whose text the host does not have yet.
+    rig.until("the text at the host", |cx| view.read_with(cx, |v, _| v.sync_state(v.sync_len()) == Some(true)));
     confirm_replace(&mut rig, &panel, "Replaced 1 ");
     let v = view.clone();
     rig.until("the replacement", |cx| v.read_with(cx, |v, cx| v.text(cx)) == "x\ny\nhead\nold needle\npin two\n");
