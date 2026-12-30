@@ -81,17 +81,24 @@ pub(super) fn pages() -> Vec<PageSpec> {
         PageSpec::new("languages.python.docstrings", groups::LANGUAGES, "Python › Docstrings")
             .order(64)
             .keywords(&["docstring format", "rest", "google", "numpy", "epytext"])
-            .section(Section::plain(vec![Opt::select(
-                "editor.docstringFormat",
-                "Docstring format",
-                &[
-                    ("plain", "Plain"),
-                    ("rest", "reStructuredText"),
-                    ("epytext", "Epytext"),
-                    ("google", "Google"),
-                    ("numpy", "NumPy"),
-                ],
-            )])),
+            .section(Section::plain(vec![
+                Opt::select(
+                    "editor.docstringFormat",
+                    "Docstring format",
+                    &[
+                        ("plain", "Plain"),
+                        ("rest", "reStructuredText"),
+                        ("epytext", "Epytext"),
+                        ("google", "Google"),
+                        ("numpy", "NumPy"),
+                    ],
+                ),
+                Opt::toggle(
+                    "editor.docstringTypePlaceholders",
+                    "Insert type placeholders in the documentation comment stub",
+                )
+                .hint("Writes the parameter and return annotations of the signature into the docstring stub."),
+            ])),
         PageSpec::new("languages.python.externalDocs", groups::LANGUAGES, "Python › External Documentation")
             .order(64)
             .keywords(&["documentation urls", "external docs", "sphinx"])

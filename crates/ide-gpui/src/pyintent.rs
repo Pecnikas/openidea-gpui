@@ -172,10 +172,14 @@ impl CodeActionProvider for Intentions {
             let Some(unit) = unit else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let format = host.project(&w)?.settings.effective().editor.docstring_format;
+                    let (format, types) = host
+                        .project(&w)?
+                        .settings
+                        .read_effective(|s| (s.editor.docstring_format.clone(), s.editor.docstring_type_placeholders));
                     let stamp = stamp(&text);
                     let language = LanguageId::new("python");
-                    let found = host.syntax().python_intentions(&language, &text, caret, &unresolved, &format, &unit);
+                    let found =
+                        host.syntax().python_intentions(&language, &text, caret, &unresolved, (&format, types), &unit);
                     Ok(found.into_iter().map(|i| action(i, stamp)).collect())
                 })
             });
