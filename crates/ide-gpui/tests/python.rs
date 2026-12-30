@@ -2147,8 +2147,9 @@ fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppCont
         let c = console.clone();
         rig.until("the refusal", move |cx| {
             c.read_with(cx, |c, cx| {
-                c.status == ide_gpui::pyconsole::Status::Stopped
-                    && c.output_text(cx).matches("restricted mode").count() == times
+                // The output wraps at the width of the console.
+                let shown: String = c.output_text(cx).to_lowercase().split_whitespace().collect();
+                c.status == ide_gpui::pyconsole::Status::Stopped && shown.matches("restrictedmode").count() == times
             })
         });
     };
