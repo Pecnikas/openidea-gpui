@@ -563,6 +563,39 @@ fn prompt_title(rig: &Rig) -> Option<String> {
 }
 
 #[gpui_kit::test]
+fn the_texts_of_a_merge_are_compared_and_the_edits_stay(cx: &mut TestAppContext) {
+    use ide_gpui::git::Comparison;
+    let mut rig = rig(cx);
+    let (_git, _dir) = conflicted_repo(&mut rig);
+    let (dialog, result) = resolver(&mut rig);
+    set_result(&mut rig, &result, |_| "edited\n".to_owned());
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.compare(Comparison::YoursResult, cx)));
+    let tab = dialog.read_with(&rig.cx, |d, _| d.comparing().unwrap().1.clone());
+    rig.until("the comparison", |cx| tab.read_with(cx, |t, _| t.sides().is_some()));
+    let (left, right) = tab.read_with(&rig.cx, |t, _| t.sides().cloned().unwrap());
+    assert!(left.contains("from main") && !left.contains("<<<<<<<"), "{left}");
+    assert_eq!(right, "edited\n");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("merge-comparison").is_some());
+    let back = rig.cx.debug_bounds("merge-compare-back").expect("Back to Merge").center();
+    rig.cx.simulate_click(back, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert!(dialog.read_with(&rig.cx, |d, _| d.is_open() && d.comparing().is_none()));
+    assert_eq!(result.read_with(&rig.cx, |r, _| r.value().to_string()), "edited\n");
+
+    // Escape leaves the comparison first, then the dialog.
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.compare(Comparison::BaseTheirs, cx);
+            window.focus(&gpui_kit::Focusable::focus_handle(&d.comparing().unwrap().1, cx), cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape");
+    assert!(dialog.read_with(&rig.cx, |d, _| d.is_open() && d.comparing().is_none()));
+}
+
+#[gpui_kit::test]
 fn applying_with_an_indented_conflict_marker_asks_first(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted_repo(&mut rig);

@@ -45,7 +45,7 @@ pub use commithunk::{ShownHunk, lines_of};
 pub use graph::{GraphRow, RefKind, lane_color};
 pub use history::{HistoryRow, HistoryTab};
 pub use log::{CopyFiles, LogPanel};
-pub use merge::{ApplyMerge, ConflictsDialog, How};
+pub use merge::{ApplyMerge, Comparison, ConflictsDialog, How};
 pub use panel::{ExtraAction, GitBar};
 pub use patch::{ApplyPatchDialog, open_apply_patch};
 pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};

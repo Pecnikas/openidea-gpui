@@ -5,8 +5,9 @@
 use super::mergesync::Scrolls;
 use super::{Git, RepoState};
 use crate::actions::{Out, Sel};
+use crate::ctxpop;
 use crate::decor::BraceMarks;
-use crate::difftab::{NextChange, PreviousChange};
+use crate::difftab::{DiffTab, NextChange, PreviousChange};
 use crate::indent::Indent;
 use crate::prompt::{Choice, Level, Prompt};
 use crate::theme::{self, metrics};
@@ -233,6 +234,36 @@ struct Loaded {
     _carets: [Subscription; 3],
 }
 
+/// Two of the texts of a merge beside each other.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Comparison {
+    YoursResult,
+    ResultTheirs,
+    YoursTheirs,
+    BaseYours,
+    BaseTheirs,
+    BaseResult,
+}
+
+impl Comparison {
+    const ALL: [(Self, &str); 6] = [
+        (Self::YoursResult, "Your Version and Result"),
+        (Self::ResultTheirs, "Result and Their Version"),
+        (Self::YoursTheirs, "Your Version and Their Version"),
+        (Self::BaseYours, "Base and Your Version"),
+        (Self::BaseTheirs, "Base and Their Version"),
+        (Self::BaseResult, "Base and Result"),
+    ];
+
+    fn label(self) -> &'static str {
+        Self::ALL.iter().find(|(c, _)| *c == self).map_or("", |(_, label)| label)
+    }
+
+    fn needs_base(self) -> bool {
+        matches!(self, Self::BaseYours | Self::BaseTheirs | Self::BaseResult)
+    }
+}
+
 const RESOLVE_IMPORTS: &str = "merge-resolve-imports";
 
 pub struct ConflictsDialog {
@@ -251,6 +282,9 @@ pub struct ConflictsDialog {
     notice: Option<String>,
     /// The name and command of the plugin that resolves the selected file, when Settings chooses one.
     plugin: Option<(String, crate::plugins::ui::RunCommand)>,
+    /// Compare Contents: the diff in place of the three panes.
+    comparing: Option<(Comparison, Entity<DiffTab>)>,
+    compare_menu: Option<Point<Pixels>>,
     /// The file a plugin marked resolved; the dialog comes back for the rest once the status says so.
     resolved: Option<PathBuf>,
     /// What had the focus before the dialog; it gets it back.
@@ -301,6 +335,8 @@ impl ConflictsDialog {
             resolve_imports,
             notice: None,
             plugin: None,
+            comparing: None,
+            compare_menu: None,
             resolved: None,
             restore: None,
         }
@@ -386,6 +422,7 @@ impl ConflictsDialog {
         self.keep(cx);
         self.open = false;
         self.loaded = None;
+        (self.comparing, self.compare_menu) = (None, None);
         self.selected = None;
         self.generation += 1;
         cx.notify();
@@ -395,6 +432,7 @@ impl ConflictsDialog {
         self.keep(cx);
         self.selected = Some(path.clone());
         self.loaded = None;
+        (self.comparing, self.compare_menu) = (None, None);
         self.error = None;
         self.notice = None;
         self.generation += 1;
@@ -609,6 +647,93 @@ impl ConflictsDialog {
             crate::editor::reveal_caret(r, cx);
             r.focus(window, cx);
         });
+        cx.notify();
+    }
+
+    /// Compare Contents: two of the texts as they are now, in place of the three panes.
+    pub fn compare(&mut self, what: Comparison, cx: &mut Context<Self>) {
+        let Some(l) = &self.loaded else { return };
+        let base = l.versions.base.clone().unwrap_or_default();
+        let yours = l.versions.ours.clone().unwrap_or_default();
+        let theirs = l.versions.theirs.clone().unwrap_or_default();
+        let result = self.text(cx);
+        let name = |source: &str| crate::locale::text(source).to_string();
+        let (your, their) = (name("Your version"), name("Their version"));
+        let (sides, names) = match what {
+            Comparison::YoursResult => ((yours, result), (your, name("Result"))),
+            Comparison::ResultTheirs => ((result, theirs), (name("Result"), their)),
+            Comparison::YoursTheirs => ((yours, theirs), (your, their)),
+            Comparison::BaseYours => ((base, yours), (name("Base"), your)),
+            Comparison::BaseTheirs => ((base, theirs), (name("Base"), their)),
+            Comparison::BaseResult => ((base, result), (name("Base"), name("Result"))),
+        };
+        let (path, git, workspace) = (l.path.clone(), self.git.clone(), self.git.read(cx).workspace.clone());
+        let tab = cx.new(|cx| DiffTab::texts(git, workspace, path, sides, names, cx));
+        self.comparing = Some((what, tab));
+        cx.notify();
+    }
+
+    pub fn comparing(&self) -> Option<&(Comparison, Entity<DiffTab>)> {
+        self.comparing.as_ref()
+    }
+
+    /// Back from Compare Contents to the panes, with the keyboard in the result.
+    pub fn stop_comparing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.comparing = None;
+        if let Some(result) = self.result().cloned() {
+            result.update(cx, |r, cx| r.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    fn compare_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let at = self.compare_menu?;
+        let based = self.loaded.as_ref().is_some_and(|l| l.versions.base.is_some());
+        let mut rows = Vec::new();
+        for (i, (what, label)) in Comparison::ALL.iter().enumerate() {
+            if what.needs_base() && !Comparison::ALL[i - 1].0.needs_base() {
+                rows.push(ctxpop::Row::Sep);
+            }
+            rows.push(ctxpop::Row::item(i, *label).when(based || !what.needs_base()));
+        }
+        let me = cx.weak_entity();
+        let pick = {
+            let me = me.clone();
+            move |id: usize| -> ctxpop::Pick {
+                let me = me.clone();
+                Box::new(move |_, _, cx| {
+                    me.update(cx, |d, cx| {
+                        d.compare_menu = None;
+                        d.compare(Comparison::ALL[id].0, cx);
+                    })
+                    .ok();
+                })
+            }
+        };
+        let close = move |_: &mut Window, cx: &mut App| {
+            me.update(cx, |d, cx| {
+                d.compare_menu = None;
+                cx.notify();
+            })
+            .ok();
+        };
+        Some(ctxpop::menu("merge-compare-menu", at, &rows, pick, close, cx).into_any_element())
+    }
+
+    /// Optimize Imports: the Java imports of the result sorted, grouped and each there once. What is unused shows only
+    /// in the applied file, so nothing is removed for that.
+    pub fn optimize_imports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(l) = &self.loaded else { return };
+        if !l.java {
+            self.notice = Some(crate::locale::text("Apply the result to optimize its imports.").to_string());
+            return cx.notify();
+        }
+        let text = self.text(cx);
+        if let Some(next) = super::javaimports::organize(&text, &self.blocks(&text)) {
+            self.replace(&next, window, cx);
+        }
+        let notice = "Unused imports can be removed only after the result is applied.";
+        self.notice = Some(crate::locale::text(notice).to_string());
         cx.notify();
     }
 
@@ -838,6 +963,26 @@ impl ConflictsDialog {
                 cx,
             ))
             .child(icon("merge-revert", "revert", text("Restore All Conflicts").to_string(), changed, Self::revert, cx))
+            .when(self.loaded.as_ref().is_some_and(|l| l.java), |d| {
+                d.child(tagged(
+                    "merge-optimize-imports",
+                    label("merge-optimize-imports", "Optimize Imports")
+                        .tooltip(tip("Optimize Imports", &crate::actions::OptimizeImports)),
+                    true,
+                    Self::optimize_imports,
+                    cx,
+                ))
+            })
+            .child(tagged(
+                "merge-compare",
+                label("merge-compare", "Compare Contents"),
+                true,
+                |this, window, cx| {
+                    this.compare_menu = Some(window.mouse_position());
+                    cx.notify();
+                },
+                cx,
+            ))
     }
 
     fn pane(&self, id: &'static str, title: String, state: &Entity<EditorState>, readonly: bool, cx: &App) -> Div {
@@ -871,6 +1016,44 @@ impl ConflictsDialog {
                 ),
             )
     }
+}
+
+/// The diff of Compare Contents under a bar that names it and leads back.
+fn comparison(
+    what: Comparison,
+    tab: &Entity<DiffTab>,
+    p: &theme::Palette,
+    cx: &mut Context<ConflictsDialog>,
+) -> impl IntoElement {
+    div()
+        .debug_selector(|| "merge-comparison".to_owned())
+        .flex_1()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .flex_none()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(p.border)
+                .child(
+                    div().debug_selector(|| "merge-compare-back".to_owned()).child(
+                        Button::new("merge-compare-back")
+                            .ghost()
+                            .small()
+                            .label(crate::locale::text("Back to Merge"))
+                            .on_click(cx.listener(|this, _, window, cx| this.stop_comparing(window, cx))),
+                    ),
+                )
+                .child(div().text_color(p.fg_muted).child(crate::locale::text(what.label()))),
+        )
+        .child(div().flex_1().min_h_0().child(tab.clone()))
 }
 
 impl Render for ConflictsDialog {
@@ -978,51 +1161,59 @@ impl Render for ConflictsDialog {
                     .h_full()
                     .flex()
                     .flex_col()
-                    .child(self.toolbar(blocks.len(), simple, changed, &p, window, cx))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .gap_3()
-                            .px_2()
-                            .py_1()
-                            .border_b_1()
-                            .border_color(p.border)
-                            .children(strip)
-                            .when(blocks.is_empty(), |d| {
-                                d.child(match leftovers.as_slice() {
-                                    [] => div()
-                                        .text_color(p.success)
-                                        .child(crate::locale::text("All changes have been processed.")),
-                                    lines => div()
-                                        .debug_selector(|| "merge-leftovers".to_owned())
-                                        .text_color(p.warning)
-                                        .child(crate::locale::message(
-                                            "Lines that look like conflict markers: {lines}",
-                                            "lines",
-                                            &listed(lines),
-                                        )),
-                                })
-                            }),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .flex()
-                            .flex_row()
-                            .child(self.pane("conflict-yours-pane", yours, &l.yours, true, cx))
-                            .child(self.pane(
-                                "conflict-result-pane",
-                                crate::locale::text("Result").to_string(),
-                                &l.result,
-                                false,
-                                cx,
-                            ))
-                            .child(self.pane("conflict-theirs-pane", theirs, &l.theirs, true, cx)),
-                    )
+                    // The buttons act on the result, which a comparison hides.
+                    .when(self.comparing.is_none(), |d| {
+                        d.child(self.toolbar(blocks.len(), simple, changed, &p, window, cx))
+                    })
+                    .children(self.compare_menu(cx))
+                    .map(|d| match &self.comparing {
+                        Some((what, tab)) => d.child(comparison(*what, tab, &p, cx)),
+                        None => d
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .gap_3()
+                                    .px_2()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(p.border)
+                                    .children(strip)
+                                    .when(blocks.is_empty(), |d| {
+                                        d.child(match leftovers.as_slice() {
+                                            [] => div()
+                                                .text_color(p.success)
+                                                .child(crate::locale::text("All changes have been processed.")),
+                                            lines => div()
+                                                .debug_selector(|| "merge-leftovers".to_owned())
+                                                .text_color(p.warning)
+                                                .child(crate::locale::message(
+                                                    "Lines that look like conflict markers: {lines}",
+                                                    "lines",
+                                                    &listed(lines),
+                                                )),
+                                        })
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .flex()
+                                    .flex_row()
+                                    .child(self.pane("conflict-yours-pane", yours, &l.yours, true, cx))
+                                    .child(self.pane(
+                                        "conflict-result-pane",
+                                        crate::locale::text("Result").to_string(),
+                                        &l.result,
+                                        false,
+                                        cx,
+                                    ))
+                                    .child(self.pane("conflict-theirs-pane", theirs, &l.theirs, true, cx)),
+                            ),
+                    })
             }
             None if let Some((name, _)) = &self.plugin => div()
                 .p_3()
@@ -1074,7 +1265,11 @@ impl Render for ConflictsDialog {
                 }
             }))
             .on_action(cx.listener(|this, _: &crate::lsp::FormatDocument, window, cx| this.format(window, cx)))
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| match event.keystroke.key.as_str() {
+            .on_action(
+                cx.listener(|this, _: &crate::actions::OptimizeImports, window, cx| this.optimize_imports(window, cx)),
+            )
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| match event.keystroke.key.as_str() {
+                "escape" if this.comparing.is_some() => this.stop_comparing(window, cx),
                 "escape" => this.close(cx),
                 "enter" if this.plugin.is_some() => this.merge_in_plugin(cx),
                 _ => {}
