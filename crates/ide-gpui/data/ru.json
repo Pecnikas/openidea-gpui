@@ -2375,6 +2375,8 @@
   "Script finished: {ran} statements on {databases} databases": "Скрипт выполнен. Инструкций: {ran}, баз данных: {databases}",
   "Script stopped after {ran} statements": "Скрипт остановлен. Выполнено инструкций: {ran}",
   "Show Table Sizes": "Показывать размеры таблиц",
+  "Go to DDL": "Перейти к DDL",
+  "Read only": "Только чтение",
   "Sum": "Сумма",
   "1 minute": "1 минута",
   "1 second": "1 секунда",

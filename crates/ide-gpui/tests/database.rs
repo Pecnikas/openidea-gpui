@@ -947,6 +947,36 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
     assert!(!offer(&mut rig.cx));
 }
 
+/// Go to DDL shows the statement of a table; asked for again, it is read anew.
+#[gpui_kit::test]
+fn go_to_ddl_shows_what_creates_a_table(cx: &mut TestAppContext) {
+    let (mut rig, panel, console) = prepared(cx, &["create table n(id integer primary key, v text)"]);
+    let id = source_id(&rig, &panel);
+    open_table(&mut rig, &panel, &id, "n");
+    let key = ide_gpui::db::ddl_key(&id, "main", "n");
+    let shown = |rig: &mut common::Rig, wanted: &'static str| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open_ddl(cx)));
+        let (ws, key) = (rig.ws.clone(), key.clone());
+        rig.until("the statement", |cx| {
+            let view = ws.read_with(cx, |w, cx| w.editors().read(cx).extra(&key));
+            let view = view.and_then(|v| v.downcast::<ide_gpui::db::DdlView>().ok());
+            view.is_some_and(|v| {
+                v.read_with(cx, |v, cx| !v.loading && v.error.is_none() && v.text(cx).contains(wanted))
+            })
+        });
+    };
+    shown(&mut rig, "v text");
+    rig.cx.update(|window, cx| {
+        console.update(cx, |c, cx| {
+            c.set_text("alter table n add column late text", window, cx);
+            c.execute(window, cx);
+        })
+    });
+    let c = console.clone();
+    rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+    shown(&mut rig, "late text");
+}
+
 /// A key declared in the data source file is followed like one of the database; one that names a missing column is not.
 #[gpui_kit::test]
 fn virtual_foreign_keys_lead_to_related_rows(cx: &mut TestAppContext) {

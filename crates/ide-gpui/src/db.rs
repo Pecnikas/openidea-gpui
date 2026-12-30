@@ -25,6 +25,7 @@ mod allrows;
 mod assist;
 mod autorefresh;
 mod booleans;
+mod ddl;
 mod details;
 mod filter;
 mod grid;
@@ -39,6 +40,7 @@ mod rows;
 mod script;
 mod tree;
 
+pub use ddl::{DdlView, ddl_key};
 pub use filter::Field;
 pub use grid::{Grid, GridEvent};
 pub use heatmap::Heat;
@@ -61,6 +63,7 @@ actions!(
         EditOrdering,
         GoToRelatedRows,
         DropObjects,
+        GoToDdl,
         RunSqlScript,
         ShowTableSizes,
         ExpandColumnList
@@ -873,11 +876,8 @@ impl TableView {
     pub fn crumbs(&self) -> Vec<crate::deco_ui::Crumb> {
         let node = Node::Table(self.source.id.clone(), self.schema.clone(), self.table.clone());
         let crumb = |label: &str, icon, node| crate::deco_ui::Crumb { label: label.into(), icon, at: None, node };
-        let mut path = vec![crumb(
-            &self.source.name,
-            tree::source_icon(&self.source),
-            node.parent().and_then(|n| n.parent()),
-        )];
+        let mut path =
+            vec![crumb(&self.source.name, tree::source_icon(&self.source), node.parent().and_then(|n| n.parent()))];
         if !self.schema.is_empty() {
             path.push(crumb(&self.schema, "db-schema", node.parent()));
         }
@@ -1067,6 +1067,8 @@ pub enum DatabaseEvent {
     OpenConsole(DataSource),
     /// Schema and table, and the column to show.
     OpenTable(DataSource, String, String, Option<String>),
+    /// Schema and table.
+    OpenDdl(DataSource, String, String),
 }
 
 impl EventEmitter<DatabaseEvent> for DatabasePanel {}

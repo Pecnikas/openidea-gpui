@@ -420,6 +420,7 @@ impl DatabasePanel {
             MenuRow::item(3, "Refresh"),
             MenuRow::item(4, "Show Table Sizes")
                 .active(self.tree.show_sizes)
+            MenuRow::item(8, "Go to DDL").when(one && opens && sql),
                 .when(source.is_some_and(|s| sizes_known(s.driver))),
             MenuRow::Sep,
         ];
@@ -465,6 +466,7 @@ impl DatabasePanel {
                         cx.notify();
                     })
                 })
+                            8 => this.open_ddl(cx),
             },
             move |_, cx| {
                 close.update(cx, |this, cx| {
@@ -872,6 +874,7 @@ mod tests {
         let table = |name: &str, parent: Option<&str>, kind| TableInfo {
             name: name.into(),
             kind,
+            .on_action(cx.listener(|this, _: &GoToDdl, _, cx| this.open_ddl(cx)))
             comment: None,
             parent: parent.map(Into::into),
         };

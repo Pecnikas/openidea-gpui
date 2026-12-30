@@ -878,6 +878,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&database, window, |this, _, event: &crate::db::DatabaseEvent, window, cx| match event {
                 crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
+                crate::db::DatabaseEvent::OpenDdl(source, schema, table) => {
+                    this.open_db_ddl(source.clone(), schema.clone(), table.clone(), window, cx)
+                }
                 crate::db::DatabaseEvent::OpenTable(source, schema, table, column) => {
                     this.open_db_table(source.clone(), schema.clone(), table.clone(), window, cx);
                     let key = crate::db::table_key(&source.id, schema, table);
@@ -3192,6 +3195,35 @@ impl Workspace {
         if let Ok(console) = view.downcast::<crate::db::Console>() {
             let editor = console.read(cx).editor().clone();
             editor.update(cx, |e, cx| e.focus(window, cx));
+        }
+        cx.notify();
+    }
+
+    /// Opens the statement that creates `table`, read again when its tab was open.
+    pub fn open_db_ddl(
+        &mut self,
+        source: ide_db::DataSource,
+        schema: String,
+        table: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::db::ddl_key(&source.id, &schema, &table);
+        let title = format!("{table} [DDL]");
+        let backend = self.backend.clone();
+        let open = self.editors.read(cx).extra(&key).is_some();
+        let view = self.editors.update(cx, |area, cx| {
+            let make = |cx: &mut Context<EditorArea>| {
+                cx.new(|cx| crate::db::DdlView::new(backend, source, schema, table, window, cx)).into()
+            };
+            area.open_extra(&key, SharedString::from(title), "db-table", make, cx)
+        });
+        if let Ok(ddl) = view.downcast::<crate::db::DdlView>() {
+            if open {
+                ddl.update(cx, |d, cx| d.reload(window, cx));
+            }
+            let focus = ddl.focus_handle(cx);
+            window.focus(&focus, cx);
         }
         cx.notify();
     }
