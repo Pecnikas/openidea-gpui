@@ -41,6 +41,8 @@ const PROCESSES_EVERY: Duration = Duration::from_secs(2);
 /// How often `adb devices` is asked while an emulator starts, and how long it may take to come online.
 /// Polls of `adb devices` that must all miss the watched device before it is deselected.
 const GONE_POLLS: u8 = 3;
+/// How often the devices are listed while the watched one's log is stopped.
+const RETURN_POLL: Duration = Duration::from_secs(2);
 const BOOT_POLL: Duration = Duration::from_secs(2);
 const BOOT_WAIT: Duration = Duration::from_secs(300);
 /// Picker row ids of the AVDs start here, after the devices and simulators.
@@ -292,6 +294,8 @@ pub struct LogcatPanel {
     processes_task: Option<Task<()>>,
     /// Polls in a row that did not list the watched device.
     missed_polls: u8,
+    /// Looks for the watched device while its log is stopped.
+    return_task: Option<Task<()>>,
     /// The open project, and the application ids of its Android modules (`package:mine`).
     root: Option<PathBuf>,
     mine: Vec<String>,
@@ -374,6 +378,7 @@ impl LogcatPanel {
             processes: HashMap::new(),
             processes_task: None,
             missed_polls: 0,
+            return_task: None,
             root: None,
             mine: Vec::new(),
             mine_task: None,
@@ -482,7 +487,11 @@ impl LogcatPanel {
                 .rounded(metrics::control_radius())
                 .cursor_pointer()
                 .when(i == self.picked, |d| d.bg(p.hover))
-                .child(div().min_w_0().truncate().child(item.label.clone()))
+                .child(div().min_w_0().truncate().child({
+                    let mark = HighlightStyle { color: Some(p.completion_match), ..Default::default() };
+                    let typed = (!item.typed.is_empty()).then(|| (item.typed.clone(), mark));
+                    StyledText::new(item.label.clone()).with_highlights(typed)
+                }))
                 .child(div().flex_1().min_w_0().truncate().text_color(p.fg_muted).child(item.detail.clone()))
                 // The field keeps the focus.
                 .on_mouse_down(
@@ -750,6 +759,10 @@ impl LogcatPanel {
         let keep = self.serial.clone().filter(|s| usable.contains(s));
         if keep.is_some() {
             self.missed_polls = 0;
+        } else if self.android_serial().is_some() && matches!(self.status, Status::Stopped(_)) {
+            // The device was unplugged: its log goes on once it is back. Another one is the user's to pick.
+            cx.notify();
+            return;
         } else if self.serial.is_some() && self.missed_polls + 1 < GONE_POLLS {
             // One failed or empty `adb devices` is a hiccup: the device keeps its log until it stays gone.
             self.missed_polls += 1;
@@ -758,6 +771,30 @@ impl LogcatPanel {
         }
         self.select(keep.or_else(|| usable.first().cloned()), cx);
         cx.notify();
+    }
+
+    /// Lists the devices again until the watched one, whose log stopped, is back and its log runs.
+    fn await_return(&mut self, cx: &mut Context<Self>) {
+        self.return_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(RETURN_POLL).await;
+                let listed = cx.background_spawn(async move {
+                    let android = ide_android::devices().map_err(|e| e.message);
+                    (android, ide_android::booted_simulators().unwrap_or_default())
+                });
+                let (android, simulators) = listed.await;
+                let stopped = this.update(cx, |this, cx| {
+                    let stopped = |this: &Self| matches!(this.status, Status::Stopped(_));
+                    if stopped(this) {
+                        this.set_devices(android, simulators, cx);
+                    }
+                    stopped(this)
+                });
+                if !matches!(stopped, Ok(true)) {
+                    break;
+                }
+            }
+        }));
     }
 
     pub fn avds(&self) -> &[String] {
@@ -912,7 +949,12 @@ impl LogcatPanel {
                             }
                             this.status = match result {
                                 Ok(()) => Status::Idle,
-                                Err(message) => Status::Stopped(message),
+                                Err(message) => {
+                                    if this.android_serial().is_some() {
+                                        this.await_return(cx);
+                                    }
+                                    Status::Stopped(message)
+                                }
                             };
                             cx.notify();
                         }

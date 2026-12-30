@@ -7,9 +7,11 @@ license.workspace = true
 
 [dependencies]
 blake3.workspace = true
+dirs.workspace = true
 ide-core.workspace = true
 ide-tools = { path = "../ide-tools" }
 ide-vcs.workspace = true
+roxmltree = "0.21"
 serde.workspace = true
 serde_json.workspace = true
 specta.workspace = true

@@ -220,3 +220,54 @@ fn installed_dotnet_templates_replace_the_fixed_ones(cx: &mut TestAppContext) {
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select_id("empty", window, cx)));
     assert!(!sent(&rig).keys().any(|k| k.starts_with("opt:")));
 }
+
+/// Maven Central lists thousands of archetypes: they are filtered by typing, and Custom shows the fields of its own.
+#[gpui_kit::test]
+fn a_choice_with_thousands_of_options_is_filtered_by_typing(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.new_project(window, cx)));
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.new_project_dialog().cloned()).unwrap();
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            // The catalog answers from this test, not from Maven Central.
+            d.generators.iter_mut().find(|g| g.id == "maven-archetype").unwrap().dynamic = false;
+            d.select_id("maven-archetype", window, cx);
+        })
+    });
+    let refresh = |rig: &mut common::Rig| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+    };
+    refresh(&mut rig);
+    assert!(rig.cx.debug_bounds("np-menu-archetype").is_some(), "the built-in ones are a menu");
+    let sent = |rig: &common::Rig| dialog.read_with(&rig.cx, |d, cx| d.collect_shown(cx));
+    assert!(sent(&rig)["archetype"].ends_with(":maven-archetype-quickstart:1.5"));
+    assert!(!sent(&rig).contains_key("archetype-group"));
+
+    let mut all = vec![String::new()];
+    all.extend((0..4000).map(|i| format!("com.example:archetype-{i}:1")));
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            let options: Vec<&str> = all.iter().map(String::as_str).collect();
+            d.set_provider_fields(vec![choice("archetype", &options, &[])], window, cx)
+        })
+    });
+    refresh(&mut rig);
+    click(&mut rig, "np-list-archetype".into());
+    rig.cx.simulate_input("archetype-3777");
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.run_until_parked();
+    assert_eq!(sent(&rig)["archetype"], "com.example:archetype-3777:1");
+    // Custom has fields for the coordinates.
+    let shown = |rig: &common::Rig| {
+        dialog.read_with(&rig.cx, |d, cx| {
+            let (fields, values) = (d.fields(), d.collect(cx));
+            let group = fields.iter().find(|f| f.id == "archetype-group").unwrap();
+            ide_gpui::newproject::visible(group, &fields, &values)
+        })
+    };
+    assert!(!shown(&rig));
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.choose("archetype", "", cx)));
+    assert!(shown(&rig));
+}

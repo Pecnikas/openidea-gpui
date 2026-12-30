@@ -79,6 +79,12 @@ pub struct JavaBuildService {
 /// A source set that takes longer is logged with what it spent the time on.
 const SLOW_SET: Duration = Duration::from_secs(3);
 
+/// One attempt at compiling a source set; a tracked output whose origin changes restarts from scratch.
+enum CompileAttempt {
+    Done(IncrementalOutcome),
+    Conflict,
+}
+
 impl JavaBuildService {
     pub fn new(installed_jdks: fn() -> Vec<PathBuf>) -> Self {
         Self { installed_jdks: Some(installed_jdks), ..Self::default() }
@@ -96,6 +102,29 @@ impl JavaBuildService {
         on_event: &(dyn Fn(BuildEvent) + Sync),
         messages: &mut Vec<BuildMessage>,
     ) -> IdeResult<IncrementalOutcome> {
+        let reported = messages.len();
+        match self.compile_incremental_attempt(set, cancel, on_event, messages, false)? {
+            CompileAttempt::Done(outcome) => Ok(outcome),
+            CompileAttempt::Conflict => {
+                // The sources of the abandoned attempt are compiled, and reported, again.
+                messages.truncate(reported);
+                match self.compile_incremental_attempt(set, cancel, on_event, messages, true)? {
+                    CompileAttempt::Done(outcome) => Ok(outcome),
+                    // A from-scratch attempt compiles every source in one batch; it reports no conflict.
+                    CompileAttempt::Conflict => unreachable!("from-scratch compile conflicted"),
+                }
+            }
+        }
+    }
+
+    fn compile_incremental_attempt(
+        &self,
+        set: &IncrementalSet<'_>,
+        cancel: &CancellationToken,
+        on_event: &(dyn Fn(BuildEvent) + Sync),
+        messages: &mut Vec<BuildMessage>,
+        force_from_scratch: bool,
+    ) -> IdeResult<CompileAttempt> {
         let started = Instant::now();
         let (mut javac_time, mut rounds) = (Duration::ZERO, 0);
         if set.clean {
@@ -115,19 +144,23 @@ impl JavaBuildService {
         let split = incremental::split_class_path(options);
         let traceable = split.is_some();
         let (stamp_options, class_path) = split.unwrap_or_else(|| (options.clone(), String::new()));
+        let old_stamp = previous.as_ref().map(|p| &p.stamp);
+        let (libraries, library_contents) =
+            content_stamps(&set.libraries, old_stamp.map(|s| (s.libraries.as_slice(), &s.library_contents)));
+        let (processor_path, processor_contents) = content_stamps(
+            set.processor_path.iter().chain(&set.processor_states),
+            old_stamp.map(|s| (s.processor_path.as_slice(), &s.processor_contents)),
+        );
         let stamp = SetStamp {
             format: incremental::STATE_FORMAT,
             options: stamp_options,
             jvm_args: javac::semantic_jvm_args(&set.jvm_args),
             class_path,
-            libraries: set.libraries.iter().map(|e| (e.clone(), file_stamp(e))).collect(),
+            libraries,
+            library_contents,
             reactor,
-            processor_path: set
-                .processor_path
-                .iter()
-                .chain(&set.processor_states)
-                .map(|p| (p.clone(), file_stamp(p)))
-                .collect(),
+            processor_path,
+            processor_contents,
             java_home: java_home.clone(),
         };
 
@@ -175,8 +208,11 @@ impl JavaBuildService {
             self.servers.server(set.jar, &key)
         };
         let stamp_changed = previous.stamp != stamp;
-        let mut from_scratch =
-            !had_state || upstream_all || !set.output.is_dir() || (!previous.success && previous.dirty.is_empty());
+        let mut from_scratch = force_from_scratch
+            || !had_state
+            || upstream_all
+            || !set.output.is_dir()
+            || (!previous.success && previous.dirty.is_empty());
         if stamp_changed && !from_scratch {
             // Another library, or another version of one: javac's result is the same when every
             // package it asked the class path for still holds the same classes.
@@ -201,10 +237,32 @@ impl JavaBuildService {
         if had_state && !from_scratch {
             if let Some(build_dir) = &set.maven_build_dir {
                 let known = previous.classes.values().map(|r| &r.file).chain(&previous.unowned);
+                let known = known.chain(previous.tracked_outputs.keys());
                 remove_foreign_classes(set, build_dir, &previous, known.chain(&set.resource_classes));
             }
             from_scratch =
                 previous.unowned_written.iter_mut().any(|(path, written)| !written.is_current(path, &mut restamped));
+            let generated_origins = &previous.generated_origins;
+            for (path, output) in previous.tracked_outputs.iter_mut() {
+                if output.written.is_current(path, &mut restamped) {
+                    continue;
+                }
+                match &output.source {
+                    source if source_stamps.contains_key(source) => {
+                        changed.insert(source.clone());
+                    }
+                    source if removed.contains(source) => {}
+                    source => match generated_origins.get(source) {
+                        Some(origin) if source_stamps.contains_key(origin) => {
+                            changed.insert(origin.clone());
+                        }
+                        _ => {
+                            from_scratch = true;
+                            break;
+                        }
+                    },
+                }
+            }
             for record in previous.classes.values_mut() {
                 let current = match &mut record.written {
                     Some(written) => written.is_current(&record.file, &mut restamped),
@@ -239,12 +297,12 @@ impl JavaBuildService {
             if stamp_changed || restamped || previous.upstream != upstream {
                 model::write_json(&set.state_file, &SetState { stamp, upstream, ..previous })?;
             }
-            return Ok(IncrementalOutcome {
+            return Ok(CompileAttempt::Done(IncrementalOutcome {
                 failed: false,
                 compiled_files: 0,
                 outputs_changed: false,
                 ..Default::default()
-            });
+            }));
         }
         // Aggregating processors: any file they wrote without an origin (a generated source, a
         // class, or a resource such as `META-INF/services` or configuration metadata, which they
@@ -256,6 +314,10 @@ impl JavaBuildService {
             .any(|g| !previous.generated_origins.contains_key(g) && !merges_previous_output(g))
             || previous.unowned.iter().any(|path| !merges_previous_output(path));
         let from_scratch = from_scratch || (unattributed && has_changes);
+        // The owner each tracked output had before this build, to notice a processor writing the
+        // same path from another source, or a source outside the batch.
+        let previous_outputs: BTreeMap<PathBuf, PathBuf> =
+            previous.tracked_outputs.iter().map(|(path, output)| (path.clone(), output.source.clone())).collect();
 
         let mut state = SetState {
             stamp,
@@ -268,6 +330,7 @@ impl JavaBuildService {
             generated_origins: previous.generated_origins.clone(),
             unowned: previous.unowned.clone(),
             unowned_written: previous.unowned_written.clone(),
+            tracked_outputs: previous.tracked_outputs.clone(),
             ..Default::default()
         };
         let mut api_changed = BTreeSet::new();
@@ -295,6 +358,16 @@ impl JavaBuildService {
                 state.generated_origins.remove(file);
             }
             state.generated.retain(|g| !removed_generated.contains(g));
+            let removed_outputs: Vec<PathBuf> = state
+                .tracked_outputs
+                .iter()
+                .filter(|(_, output)| removed_sources.contains(&output.source))
+                .map(|(path, _)| path.clone())
+                .collect();
+            for file in &removed_outputs {
+                set.remove(file);
+                state.tracked_outputs.remove(file);
+            }
         }
         // Classes of removed sources go first, and count as changed.
         let gone: Vec<String> = state
@@ -319,13 +392,14 @@ impl JavaBuildService {
             } else {
                 remove_classes(&set.output, &set.resource_classes);
             }
-            for file in previous.generated.iter().chain(&previous.unowned) {
+            for file in previous.generated.iter().chain(&previous.unowned).chain(previous.tracked_outputs.keys()) {
                 set.remove(file);
             }
             let _ = std::fs::remove_dir_all(&set.generated_dir);
             state.generated.clear();
             state.generated_origins.clear();
             state.unowned.clear();
+            state.tracked_outputs.clear();
             state.classes.retain(|_, r| r.source.as_ref().is_some_and(|s| source_stamps.contains_key(s)));
             source_stamps.keys().cloned().collect()
         } else {
@@ -392,6 +466,16 @@ impl JavaBuildService {
                 state.generated_origins.remove(generated);
             }
             state.generated.retain(|g| !generated_of_batch.contains(g));
+            let replaced_outputs: Vec<PathBuf> = state
+                .tracked_outputs
+                .iter()
+                .filter(|(_, output)| batch.contains(&output.source) || generated_of_batch.contains(&output.source))
+                .map(|(path, _)| path.clone())
+                .collect();
+            for path in &replaced_outputs {
+                set.remove(path);
+                state.tracked_outputs.remove(path);
+            }
             let files: Vec<PathBuf> = batch.iter().cloned().collect();
             let noun = if total == 1 { "file" } else { "files" };
             let count = if files.len() == total {
@@ -449,11 +533,13 @@ impl JavaBuildService {
                 retry.dirty.extend(to_compile.union(&compiled).filter(|s| source_stamps.contains_key(*s)).cloned());
                 retry.success = false;
                 let _ = model::write_json(&set.state_file, &retry);
-                return result.map(|_| IncrementalOutcome {
-                    failed: true,
-                    compiled_files: compiled.len(),
-                    outputs_changed: false,
-                    ..Default::default()
+                return result.map(|_| {
+                    CompileAttempt::Done(IncrementalOutcome {
+                        failed: true,
+                        compiled_files: compiled.len(),
+                        outputs_changed: false,
+                        ..Default::default()
+                    })
                 });
             }
             written_classes.extend(
@@ -508,19 +594,45 @@ impl JavaBuildService {
             for (path, source) in written {
                 let imported = source.as_ref().and_then(|s| imports.get(s));
                 let source = source.and_then(own);
-                let bytes =
-                    (path.extension().is_some_and(|e| e == "class")).then(|| std::fs::read(&path).ok()).flatten();
-                let written = bytes.as_ref().and_then(|bytes| Written::of(&path, bytes));
-                match (bytes.and_then(|bytes| classfile::parse(&bytes)), source) {
+                let is_class = path.extension().is_some_and(|e| e == "class");
+                if !is_class && !from_scratch {
+                    let owned_by_batch = |owner: &PathBuf| batch.contains(owner) || generated_of_batch.contains(owner);
+                    let changed_owner = previous_outputs
+                        .get(&path)
+                        .is_some_and(|owner| !owned_by_batch(owner) || source.as_ref() != Some(owner))
+                        || state.tracked_outputs.get(&path).is_some_and(|output| {
+                            !owned_by_batch(&output.source) || source.as_ref() != Some(&output.source)
+                        });
+                    if changed_owner {
+                        return Ok(CompileAttempt::Conflict);
+                    }
+                }
+                let bytes = is_class.then(|| std::fs::read(&path).ok()).flatten();
+                let written_file = bytes.as_ref().and_then(|bytes| Written::of(&path, bytes));
+                match (bytes.as_ref().and_then(|bytes| classfile::parse(bytes)), source) {
                     (Some(class), Some(source)) => {
-                        let (name, mut record) = ClassRecord::new(class, path, Some(source));
-                        record.written = written;
+                        let (name, mut record) = ClassRecord::new(class, path.clone(), Some(source));
+                        record.written = written_file;
                         record.refs.extend(imported.into_iter().flatten().flat_map(|i| incremental::import_refs(i)));
                         record.refs.sort();
                         record.refs.dedup();
                         fresh.insert(name, record);
+                        state.tracked_outputs.remove(&path);
                     }
-                    _ => state.unowned.push(path),
+                    (_, Some(source)) if !is_class => match Written::new(&path) {
+                        Some(written) => {
+                            state.tracked_outputs.insert(path.clone(), incremental::TrackedOutput { source, written });
+                            state.unowned.retain(|unowned| unowned != &path);
+                        }
+                        None => {
+                            state.unowned.push(path.clone());
+                            state.tracked_outputs.remove(&path);
+                        }
+                    },
+                    _ => {
+                        state.unowned.push(path.clone());
+                        state.tracked_outputs.remove(&path);
+                    }
                 }
             }
             let round = incremental::diff(&replaced, &fresh);
@@ -551,7 +663,18 @@ impl JavaBuildService {
         // A class javac now attributes to a generated source is tracked in `classes`, not as an
         // unowned output, even when an earlier build recorded it as one.
         let class_files: BTreeSet<PathBuf> = state.classes.values().map(|r| r.file.clone()).collect();
-        state.unowned.retain(|path| !class_files.contains(path));
+        let tracked_conflicts: Vec<PathBuf> = state
+            .tracked_outputs
+            .keys()
+            .filter(|path| {
+                class_files.contains(*path) || state.unowned.contains(path) || state.generated.contains(path)
+            })
+            .cloned()
+            .collect();
+        for path in tracked_conflicts {
+            state.tracked_outputs.remove(&path);
+        }
+        state.unowned.retain(|path| !class_files.contains(path) && !state.tracked_outputs.contains_key(path));
         state.unowned_written =
             state.unowned.iter().filter_map(|path| Some((path.clone(), Written::new(path)?))).collect();
         state.success = true;
@@ -596,12 +719,12 @@ impl JavaBuildService {
                 "java build: slow source set"
             );
         }
-        Ok(IncrementalOutcome {
+        Ok(CompileAttempt::Done(IncrementalOutcome {
             failed: false,
             compiled_files: compiled.len(),
             outputs_changed: !compiled.is_empty() || !gone_empty,
             written_classes,
-        })
+        }))
     }
 }
 
@@ -764,11 +887,84 @@ pub enum Built {
 /// `(length, mtime in ns)` of a file.
 type FileStamp = (u64, u128);
 
+/// The stamps and content fingerprints of a set's library or processor files.
+type ContentStamps = (Vec<(PathBuf, Option<FileStamp>)>, BTreeMap<PathBuf, u64>);
+
+/// The previous stamp list and content fingerprints recorded for a set.
+type PreviousContentStamps<'a> = (&'a [(PathBuf, Option<FileStamp>)], &'a BTreeMap<PathBuf, u64>);
+
+/// Memoized content fingerprint key: `(path, size, mtime in ns)`.
+type FingerprintKey = (PathBuf, u64, u128);
+
+/// Process-wide memo of content fingerprints, keyed by [`FingerprintKey`].
+type FingerprintMemo = Mutex<HashMap<FingerprintKey, u64>>;
+
 /// `(length, mtime in ns)` of a file; `None` for a folder or a missing file.
 fn file_stamp(path: &Path) -> Option<FileStamp> {
     let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     Some((meta.len(), mtime))
+}
+
+/// The stamps of `paths` for the set's stamp, with their content fingerprints. A file rewritten
+/// with the same bytes (a build tool re-resolving a dependency, `purge-local-repository`) keeps
+/// the stamp the previous state recorded, so it does not invalidate the compilation.
+fn content_stamps<'a>(
+    paths: impl IntoIterator<Item = &'a PathBuf>,
+    previous: Option<PreviousContentStamps<'_>>,
+) -> ContentStamps {
+    let mut stamps = Vec::new();
+    let mut contents = BTreeMap::new();
+    for path in paths {
+        let stamp = file_stamp(path);
+        let old = previous.and_then(|(stamps, contents)| {
+            let recorded = stamps.iter().find(|(p, _)| p == path).and_then(|(_, s)| *s)?;
+            Some((recorded, contents.get(path).copied()))
+        });
+        let entry = match (stamp, old) {
+            (Some(stamp), Some((recorded, Some(hash)))) if stamp != recorded => match content_fingerprint(path) {
+                Some(now) if now == hash => Some((recorded, hash)),
+                Some(now) => Some((stamp, now)),
+                None => None,
+            },
+            (Some(_), Some((recorded, Some(hash)))) => Some((recorded, hash)),
+            (Some(stamp), _) => content_fingerprint(path).map(|hash| (stamp, hash)),
+            (None, _) => None,
+        };
+        match entry {
+            Some((stamp, hash)) => {
+                contents.insert(path.clone(), hash);
+                stamps.push((path.clone(), Some(stamp)));
+            }
+            None => stamps.push((path.clone(), None)),
+        }
+    }
+    (stamps, contents)
+}
+
+/// Content fingerprint of a library or processor file. Memoized by `(path, size, mtime)`: several
+/// source sets share the same jars, and a build only hashes the ones it has not seen at that
+/// timestamp before.
+fn content_fingerprint(path: &Path) -> Option<u64> {
+    static MEMO: std::sync::LazyLock<FingerprintMemo> = std::sync::LazyLock::new(Default::default);
+    let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+    let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let key = (path.to_path_buf(), meta.len(), mtime);
+    if let Ok(memo) = MEMO.lock()
+        && let Some(hash) = memo.get(&key)
+    {
+        return Some(*hash);
+    }
+    let mut hasher = blake3::Hasher::new();
+    let hash = hasher.update_reader(std::fs::File::open(path).ok()?).ok()?.finalize();
+    let hash = u64::from_le_bytes(hash.as_bytes()[..8].try_into().ok()?);
+    if let Ok(mut memo) = MEMO.lock() {
+        if memo.len() > 8192 {
+            memo.clear();
+        }
+        memo.insert(key, hash);
+    }
+    Some(hash)
 }
 
 fn now_generation() -> u64 {
@@ -1536,6 +1732,11 @@ impl JavaBuild<'_> {
                     self.clean(top, &dir, project, *test)?;
                 }
             }
+            // `maven.test.skip` leaves the tests out of ordinary builds, as in Maven, but not out
+            // of running one or recompiling it.
+            if !matches!(target, Target::Launch { test: true, .. } | Target::File(_)) {
+                projects.retain(|(project, test)| !(*test && project.skips_tests()));
+            }
             if let Some(mut failure) = self.resources(top, &dir, &projects, cancel, &nested)? {
                 failure.class_paths = class_path;
                 failure.failure = joined_failure(upstream_failure, failure.failure);
@@ -1890,8 +2091,7 @@ impl JavaBuild<'_> {
                     .map(|reason| format!("the IDE doesn't build it ({reason})")),
             };
             // Its tests jar stays installed when the IDE builds its main classes only.
-            let skipped = p.test.compiler.as_ref().and_then(|c| c.skip) == Some(true);
-            let test = (reason(true).is_none() && !skipped).then(|| p.test.output.clone());
+            let test = (reason(true).is_none() && !p.skips_tests()).then(|| p.test.output.clone());
             let main_skipped = p.main.compiler.as_ref().and_then(|c| c.skip) == Some(true);
             let reason = reason(false)
                 .or_else(|| main_skipped.then(|| "its main compile is skipped".to_owned()))
@@ -2117,7 +2317,13 @@ impl JavaBuild<'_> {
             for test in [false, true] {
                 let stamp = resource_stamp(project.set(test), project.build_directory.as_deref(), cancel)?;
                 self.prune_resources(dir, project, test, cancel)?;
-                model::write_json(&state_path(dir, project, test, "resources"), &stamp)?;
+                let state = state_path(dir, project, test, "resources");
+                if test && project.skips_tests() {
+                    // Maven skipped the test resources: a test launch processes them.
+                    let _ = std::fs::remove_file(state);
+                } else {
+                    model::write_json(&state, &stamp)?;
+                }
             }
         }
         Ok(Ok((reactor_model, true)))
@@ -2170,6 +2376,9 @@ impl JavaBuild<'_> {
                 extra.push(MAVEN_RESOURCES.into());
                 if changed.iter().any(|(_, test, _)| *test) {
                     extra.push(MAVEN_TEST_RESOURCES.into());
+                }
+                if changed.iter().any(|(project, test, _)| *test && project.skips_tests()) {
+                    extra.push("-Dmaven.test.skip=false".into());
                 }
                 model::maven_step(self.root, top, self.jar, &out, None, &extra)
             }
@@ -2436,7 +2645,7 @@ impl JavaBuild<'_> {
     ) -> IdeResult<bool> {
         let SetBuild { top, dir, project, test, outputs, force } = *build;
         let set = project.set(test);
-        if set.compiler.as_ref().is_some_and(|c| c.skip == Some(true)) || set.compiler.is_none() {
+        if set.compiler.as_ref().is_none_or(|c| !test && c.skip == Some(true)) {
             return Ok(false);
         }
         let sources = java_sources(set, cancel)?;

@@ -271,6 +271,32 @@ fn a_stream_that_fails_says_why(cx: &mut TestAppContext) {
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.lines().len()), 14, "what came before the failure stays");
 }
 
+/// Unplugging ends `adb logcat`; plugging the device in again starts it, and no other device takes its place.
+#[gpui_kit::test]
+fn the_log_goes_on_once_an_unplugged_device_is_back(cx: &mut TestAppContext) {
+    let _guard = lock();
+    let exit = fake().join("logcat-emulator-5554.exit");
+    std::fs::write(&exit, "error: device offline\n").unwrap();
+    let mut rig = rig(cx);
+    let panel = rig.cx.update(|window, cx| cx.new(|cx| LogcatPanel::new(window, cx)));
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.select(Some("emulator-5554".into()), cx)));
+    let p = panel.clone();
+    rig.until("the failure", move |cx| p.read_with(cx, |p, _| matches!(p.status(), Status::Stopped(_))));
+    // Only the phone is listed while the emulator is away.
+    let phone = ide_android::devices().unwrap().into_iter().filter(|d| d.serial == "0a1b2c3d").collect::<Vec<_>>();
+    assert_eq!(phone.len(), 1);
+    for _ in 0..5 {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.set_devices(Ok(phone.clone()), Vec::new(), cx)));
+    }
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.serial().map(str::to_owned)).as_deref(), Some("emulator-5554"));
+    // The process that failed left its pid.
+    std::fs::remove_file(fake().join("logcat-emulator-5554.pid")).unwrap();
+    std::fs::remove_file(&exit).unwrap();
+    let p = panel.clone();
+    rig.until_clocked("the log again", move |cx| p.read_with(cx, |p, _| p.status() == &Status::Running));
+    assert!(alive(stream_pid(&mut rig, "emulator-5554")));
+}
+
 #[gpui_kit::test]
 fn pause_holds_lines_back_clear_empties_and_the_buffer_keeps_the_newest(cx: &mut TestAppContext) {
     let _guard = lock();
@@ -772,7 +798,8 @@ fn the_filter_completes_its_keys_and_the_values_of_the_log(cx: &mut TestAppConte
     // Arrows pick a row, Escape closes the list and keeps the text.
     rig.cx.simulate_input("p");
     rig.cx.run_until_parked();
-    rig.cx.simulate_keystrokes("down down enter");
+    let pid = panel.read_with(&rig.cx, |p, _| p.suggestions().iter().position(|s| s.label == "pid:")).unwrap();
+    rig.cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(pid)));
     rig.cx.run_until_parked();
     assert!(text(&rig).ends_with(" pid:"), "{}", text(&rig));
     rig.cx.simulate_keystrokes("ctrl-space escape");

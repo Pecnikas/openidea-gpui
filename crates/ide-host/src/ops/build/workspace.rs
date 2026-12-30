@@ -49,7 +49,7 @@ pub(super) fn cache_at(window_root: &Path, cache: &Path, root: &Path) -> PathBuf
     if root == window_root { cache.to_owned() } else { cache.join(crate::project::project_key(root)) }
 }
 
-pub(super) fn scopes(project: &Project, config: &Path) -> IdeResult<Vec<Scope>> {
+pub(in crate::ops) fn scopes(project: &Project, config: &Path) -> IdeResult<Vec<Scope>> {
     scopes_in(&project.root, &project.build_cache_dir(), config, project.settings.effective())
 }
 
@@ -122,9 +122,13 @@ fn needs_maven_reload(maven: &ide_build::MavenModel) -> bool {
 }
 
 pub(super) fn load_scopes(root: &Path, scopes: &[Scope]) -> BuildModel {
+    load_scopes_with(root, scopes, |scope| load(&scope.root, &scope.cache, &scope.settings))
+}
+
+fn load_scopes_with(root: &Path, scopes: &[Scope], load: impl Fn(&Scope) -> BuildModel) -> BuildModel {
     let mut combined = BuildModel::default();
     for scope in scopes {
-        let mut model = load(&scope.root, &scope.cache, &scope.settings);
+        let mut model = load(scope);
         if scopes.len() == 1 && scope.root == root {
             return model;
         }
@@ -157,6 +161,7 @@ pub(super) fn load_scopes(root: &Path, scopes: &[Scope]) -> BuildModel {
                         _ => None,
                     };
                     all.stale |= maven.stale;
+                    all.missing_poms.extend(maven.missing_poms);
                     if let Some(error) = maven.sync_error {
                         all.sync_error = Some(match all.sync_error.take() {
                             Some(previous) => format!("{previous}\n{error}"),
@@ -187,6 +192,9 @@ pub(super) fn load_scopes(root: &Path, scopes: &[Scope]) -> BuildModel {
             b.dir = absolute(&scope.root, &b.dir);
         }
         combined.sbt.extend(model.sbt);
+    }
+    if let Some(maven) = &mut combined.maven {
+        ide_build::drop_own_missing_poms(maven);
     }
     combined
 }
@@ -370,6 +378,36 @@ mod tests {
         model.stale = false;
         model.sync_error = Some("failed".into());
         assert!(needs_maven_reload(&model) && !maven_changed(&model));
+    }
+
+    #[test]
+    fn a_missing_pom_does_not_list_its_member_for_reload() {
+        let scopes: Vec<_> = ["/ws/a", "/ws/b"]
+            .map(|root| Scope {
+                root: root.into(),
+                cache: Path::new(root).join("cache"),
+                settings: Settings::default(),
+            })
+            .into();
+        let combined = load_scopes_with(Path::new("/ws"), &scopes, |scope| {
+            let name = scope.root.file_name().unwrap().to_str().unwrap();
+            let project = ide_build::MavenProject {
+                group_id: "g".into(),
+                artifact_id: name.into(),
+                version: "1".into(),
+                ..Default::default()
+            };
+            let missing =
+                |dependency: &str| ide_build::MissingPom { dependency: dependency.into(), modules: vec![name.into()] };
+            // `b` was never installed, so Maven doesn't find it for `a`.
+            let missing_poms = if name == "a" { vec![missing("g:b:1"), missing("x:lib:9")] } else { Vec::new() };
+            let mut maven = ide_build::MavenModel::default();
+            (maven.projects, maven.synced_at, maven.missing_poms) = (vec![project], Some(1.0), missing_poms);
+            BuildModel { maven: Some(maven), ..Default::default() }
+        });
+        let maven = combined.maven.unwrap();
+        assert_eq!(maven.missing_poms.iter().map(|m| &*m.dependency).collect::<Vec<_>>(), ["x:lib:9"]);
+        assert!(maven.sync_error.is_none() && maven.stale_roots.is_none() && maven.changed_roots.is_none());
     }
 
     #[cfg(windows)]

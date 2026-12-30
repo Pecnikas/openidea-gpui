@@ -626,7 +626,9 @@ impl<'a> Jvm<'a> {
         for param in src.split(m.params.clone(), b',') {
             let Some(a) = self.annotations_in(f, param.clone()).into_iter().find(|a| a.name == name) else { continue };
             let text = &src.code[param];
-            if ["Map<", "HttpHeaders", "MultiValueMap"].iter().any(|t| text.contains(t)) {
+            let given = self.argument_strings(f, &a, &["value", "name"]).into_iter().find(|n| !n.trim().is_empty());
+            // A map collects all the parameters, unless the annotation names the one it is bound from.
+            if given.is_none() && ["Map<", "HttpHeaders", "MultiValueMap"].iter().any(|t| text.contains(t)) {
                 continue;
             }
             // `@RequestParam String q` / `@RequestParam q: String`.
@@ -634,7 +636,6 @@ impl<'a> Jvm<'a> {
                 Some((name, _)) => name.split_whitespace().last(),
                 None => text.split(|c: char| !(c.is_alphanumeric() || c == '_')).rfind(|w| !w.is_empty()),
             };
-            let given = self.argument_strings(f, &a, &["value", "name"]).into_iter().next();
             let Some(name) = given.or_else(|| own.map(str::to_owned)) else { continue };
             match self.argument_strings(f, &a, &["defaultValue"]).into_iter().next() {
                 Some(value) => out.push(format!("{name}={value}")),
@@ -1025,6 +1026,25 @@ mod tests {
             "@RestController\n@RequestMapping(params = {\"tag=go!\", \"!debug\", \"type!=test\"})\nclass Items {\n  @GetMapping(path = \"/items\", params = {\"mode=live\", \"id\"})\n  String list(@RequestParam(defaultValue = \"false\") boolean debug, @RequestParam(defaultValue = \"brief\") String mode, @RequestParam(defaultValue = \"no\") String Debug) { return \"\"; }\n}",
         )]);
         assert_eq!(Jvm::new(&files).spring()[0].query, ["mode=live", "Debug=no", "tag=go!", "id"]);
+    }
+
+    #[test]
+    fn a_map_parameter_with_a_name_is_in_the_query() {
+        let files = sources(&[(
+            "/p/Search.java",
+            "@RestController\nclass Search {\n  @GetMapping(\"/search\")\n  String search(@RequestParam(\"filter\") Map<String, String> filters, @RequestParam(name = \"sort\", defaultValue = \"id\") java.util.Map<String, String> order, @RequestParam Map<String, String> all) { return \"\"; }\n}",
+        )]);
+        assert_eq!(Jvm::new(&files).spring()[0].query, ["filter", "sort=id"]);
+    }
+
+    #[test]
+    fn a_constant_read_twice_in_a_mapping_is_no_cycle() {
+        let files = sources(&[(
+            "/p/Users.java",
+            "@RestController\nclass Users {\n  static final String SEP = \"/\";\n  static final String ROOT = SEP + \"users\";\n  static final String CYCLE = Users.CYCLE;\n  @GetMapping(ROOT + SEP + \"me\") String profile() { return \"\"; }\n  @GetMapping(CYCLE) String cyclic() { return \"\"; }\n}",
+        )]);
+        let urls: Vec<_> = Jvm::new(&files).spring().into_iter().map(|e| e.url).collect();
+        assert_eq!(urls, ["/users/me", "/"]);
     }
 
     #[test]

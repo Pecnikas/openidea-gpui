@@ -123,3 +123,23 @@ fn a_name_leads_to_what_the_file_imports_under_it(cx: &mut TestAppContext) {
         .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
     assert!(said.iter().any(|s| s == "Based on syntax (language server not ready)"), "{said:?}");
 }
+
+/// Of the methods of one name, the one of the class the receiver is declared with.
+#[gpui_kit::test]
+fn a_method_leads_to_the_class_its_receiver_is_declared_with(cx: &mut TestAppContext) {
+    let using = "class Use(private val service: LineService) {\n    fun f() = service.capLine()\n}\n";
+    let class = |name: &str| format!("class {name} {{\n    fun capLine() = 1\n}}\n");
+    let texts = ["LineController", "LineService", "LineServiceImpl"].map(|n| (format!("src/{n}.kt"), class(n)));
+    let mut files: Vec<(&str, &[u8])> = texts.iter().map(|(n, t)| (n.as_str(), t.as_bytes())).collect();
+    files.push(("src/Use.kt", using.as_bytes()));
+    let mut rig = rig_with(cx, &files);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let (ws, window) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.backend().window.clone()));
+    rig.until_clocked("the index", |cx| {
+        let host = ws.read_with(cx, |w, _| w.backend().host.clone());
+        host.project(&window).is_ok_and(|p| p.index.symbols_named("capLine", None, 9).len() == 3)
+    });
+    open_at(&mut rig, "src/Use.kt", "service.capL");
+    rig.cx.simulate_keystrokes("cmd-b");
+    arrived(&mut rig, "src/LineService.kt", Some(1));
+}

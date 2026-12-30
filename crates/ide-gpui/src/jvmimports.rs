@@ -144,6 +144,84 @@ pub fn matching(text: &str, name: &str, qualified: &[Option<String>], imported: 
     pick(&open.map(|i| join(&i.package)).collect::<Vec<_>>())
 }
 
+/// The variable before a `.` at the end of the text: `service.`, `this.service.`, `service?.`.
+static RECEIVER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|[^\p{L}\p{N}_$.\s]|\bthis\s*\.)\s*([\p{L}_$][\p{L}\p{N}_$]*)\s*(?:\?|!!)?\.\s*$").unwrap()
+});
+/// Words that stand where a type would: `return service;`.
+const NOT_TYPES: [&str; 17] = [
+    "return",
+    "throw",
+    "new",
+    "else",
+    "case",
+    "assert",
+    "yield",
+    "in",
+    "is",
+    "as",
+    "do",
+    "package",
+    "import",
+    "instanceof",
+    "goto",
+    "extends",
+    "implements",
+];
+const INFERRED: [&str; 6] = ["var", "val", "def", "final", "lateinit", "lazy"];
+/// Bytes read before the name for its receiver.
+const RECEIVER_BYTES: usize = 300;
+
+/// Simple names of the classes that the variable before the `.` at byte `offset` is declared with anywhere in the file
+/// (`service.` is a `Service`), or the class itself (`Service.`). `None` when the file doesn't tell.
+pub fn receiver_types(language: &str, text: &str, offset: usize) -> Option<Vec<String>> {
+    let near = &text[text.floor_char_boundary(offset.saturating_sub(RECEIVER_BYTES))..offset];
+    let receiver = RECEIVER.captures(near)?.get(1)?.as_str();
+    if matches!(receiver, "this" | "super") {
+        return None;
+    }
+    let code = COMMENT_OR_STRING.replace_all(text, |m: &regex::Captures| -> String {
+        m[0].bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect()
+    });
+    let name = regex::escape(receiver);
+    let mut types: Vec<String> = Vec::new();
+    let mut add = |ty: &str| {
+        if !types.iter().any(|t| t == ty) {
+            types.push(ty.to_owned());
+        }
+    };
+    let before = Regex::new(&format!(
+        r"(?:^|[^\p{{L}}\p{{N}}_$.])((?:[\p{{L}}_$][\p{{L}}\p{{N}}_$]*\.)*[\p{{L}}_$][\p{{L}}\p{{N}}_$]*)(?:<[^;(){{}}=]*>)?\s+({name})\s*([;=,):])"
+    ))
+    .ok()?;
+    let mut at = 0;
+    while let Some(m) = before.captures_at(&code, at) {
+        at = m.get(2)?.end();
+        let ty = simple_name(m.get(1)?.as_str());
+        if NOT_TYPES.contains(&ty) {
+            continue;
+        }
+        if INFERRED.contains(&ty) {
+            // `val service: Service` says it below; `var service = …` doesn't.
+            if &m[3] == ":" {
+                continue;
+            }
+            return None;
+        }
+        add(ty);
+    }
+    // Java's `for (Order o : orders)` names no type there.
+    if language != "java" {
+        let after =
+            Regex::new(&format!(r"(?:^|[^\p{{L}}\p{{N}}_$.]){name}\s*:\s*([\p{{L}}_$][\p{{L}}\p{{N}}_$.]*)")).ok()?;
+        after.captures_iter(&code).for_each(|m| add(simple_name(m.get(1).map_or("", |t| t.as_str()))));
+    }
+    if types.is_empty() {
+        return receiver.starts_with(char::is_uppercase).then(|| vec![receiver.to_owned()]);
+    }
+    Some(types)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,6 +269,32 @@ mod tests {
         ] {
             assert_eq!(user(text), expected, "{text}");
         }
+    }
+
+    #[test]
+    fn a_receiver_has_the_types_the_file_declares_it_with() {
+        let types = |marked: &str, language: &str| {
+            receiver_types(language, &marked.replace('|', ""), marked.find('|').unwrap()).map(|t| t.join(" "))
+        };
+        for (text, expected) in [
+            ("class C { @Autowired private LineService service; void f() { service.|run(); } }", Some("LineService")),
+            ("class C { LineService service; void f() { return this.service\n  .|run(); } }", Some("LineService")),
+            ("void f(final a.b.Repo<User, Long> repo) { repo.|find(); }", Some("Repo")),
+            ("for (Order o : orders) o.|pay();", Some("Order")),
+            ("void f() { LineService.|run(); }", Some("LineService")),
+            ("class C { A x; void f(B x,C x) {} void g() { x.|run(); } }", Some("A B C")),
+            // The file doesn't tell.
+            ("var service = find(); service.|run();", None),
+            ("A x; void f() { var x = find(); x.|run(); }", None),
+            ("// LineService service;\nreturn service; service.|run();", None),
+            ("LineService service; other().service.|run();", None),
+            ("this.|run();", None),
+            ("find().|run();", None),
+        ] {
+            assert_eq!(types(text, "java").as_deref(), expected, "{text}");
+        }
+        let kotlin = "class C(private val service: LineService) { fun f() = service?.|run() }";
+        assert_eq!(types(kotlin, "kotlin").as_deref(), Some("LineService"));
     }
 
     #[test]

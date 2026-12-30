@@ -34,6 +34,7 @@ mod kotlin_refactor;
 mod kotlin_replace;
 mod launch;
 mod library_source;
+mod linked_maven;
 mod loading;
 mod maven_placeholder;
 mod message_requests;
@@ -413,10 +414,12 @@ pub struct LspManager {
     me: Weak<LspManager>,
     project_root: PathBuf,
     content_roots: RwLock<Vec<PathBuf>>,
-    /// Maven projects linked from outside `project_root`. jdtls scans them as extra
-    /// workspace folders; `projectConfigurations` stays unset so the opened root is
-    /// still discovered automatically.
+    /// Maven projects linked from outside `project_root`. Both Java analyzers
+    /// import them as workspace folders; jdtls keeps `projectConfigurations`
+    /// unset so the opened root is still discovered automatically.
     jdtls_import_roots: RwLock<Vec<PathBuf>>,
+    /// The ones of these the POM of `project_root` lists as modules (`<module>../core</module>`).
+    own_maven_modules: RwLock<Vec<PathBuf>>,
     /// Folders of Maven or Gradle builds inside `project_root` (canonical). Two or more
     /// independent builds share one java-analyzer at the opened
     /// root, so navigation between them reaches workspace sources, not library copies.
@@ -867,6 +870,7 @@ impl LspManager {
             project_root,
             content_roots: RwLock::new(Vec::new()),
             jdtls_import_roots: RwLock::new(Vec::new()),
+            own_maven_modules: RwLock::new(Vec::new()),
             linked_build_roots: RwLock::new(Vec::new()),
             next_linked_build_roots: Mutex::new(None),
             java_build_exclusions: RwLock::new(ide_vfs::ExcludeMatcher::new(&[])),
@@ -955,7 +959,17 @@ impl LspManager {
         };
         if changed && let Some(me) = self.me.upgrade() {
             me.reconfigure_soon();
+            // java-analyzer imports its workspace folders on initialization.
+            // Link/unlink also changes which server owns an external file.
+            if self.servers.lock().iter().any(|s| s.name == "java-analyzer") {
+                self.runtime.spawn(async move { me.restart_java_analyzer().await });
+            }
         }
+    }
+
+    /// Which of the next [`Self::set_jdtls_import_roots`] the project's own POM lists as modules.
+    pub fn set_own_maven_modules(&self, modules: Vec<PathBuf>) {
+        *self.own_maven_modules.write() = modules;
     }
 
     /// Folders whose build markers must not start a separate Java server.
@@ -1196,7 +1210,12 @@ impl LspManager {
             }
         }
         let linked = self.linked_build_roots.read();
-        (if shared_builds(&linked).contains(&marked) { project.to_path_buf() } else { root }, None)
+        // A single in-window Maven reactor plus an explicit external reactor
+        // is also a shared workspace, even if the opened folder has no POM.
+        let external = project == self.project_root
+            && !self.jdtls_import_roots.read().is_empty()
+            && (marked == project || linked.contains(&marked));
+        (if shared_builds(&linked).contains(&marked) || external { project.to_path_buf() } else { root }, None)
     }
 
     pub fn jdtls_import_roots(&self) -> Vec<PathBuf> {
@@ -1271,7 +1290,7 @@ impl LspManager {
         // workspace's opened project is one of the members.
         let mut roots = server.java_workspace_folders.clone().unwrap_or_else(|| vec![server.root.clone()]);
         if server.name == "java-analyzer" {
-            roots.extend(server.nested_java_builds());
+            self.extend_analyzer_roots(server, &mut roots);
         }
         roots
     }
@@ -1287,7 +1306,8 @@ impl LspManager {
     }
 
     fn imports_external_java(&self, config: &LanguageServerConfig, path: &Path) -> bool {
-        is_local_jdtls(config) && self.jdtls_import_roots.read().iter().any(|root| path.starts_with(root))
+        (is_local_jdtls(config) || config.name == "java-analyzer")
+            && self.jdtls_import_roots.read().iter().any(|root| path.starts_with(root))
     }
 
     fn project_root_for(&self, path: &Path) -> PathBuf {
@@ -1319,9 +1339,17 @@ impl LspManager {
         let sketch = (cfg.name == arduino::SERVER).then(|| arduino::sketch_root(&project, path)).flatten();
         let (root, java_workspace_folders) =
             if shared.as_ref().is_some_and(|state| state.shared) || self.imports_external_java(cfg, path) {
-                // One server for the opened root and a linked external Maven project, so
-                // Java completion and navigation see the import jdtls made of both.
-                (self.project_root.clone(), None)
+                // One server for the opened root and an explicitly linked Maven
+                // project, so completion and navigation see the live source graph.
+                // Preserve the shared Maven workspace route rather than creating
+                // a second analyzer at the same root for external source files.
+                let folders = if cfg.name == "java-analyzer" {
+                    let members = self.java_workspace_members.read();
+                    (!members.is_empty()).then(|| members.clone())
+                } else {
+                    None
+                };
+                (self.project_root.clone(), folders)
             } else {
                 sketch
                     .or_else(|| launch::find_root(&project, path, &cfg.root_markers))
@@ -3158,8 +3186,10 @@ impl LspManager {
     }
 
     pub async fn goto(&self, doc: DocId, pos: Pos, kind: GotoKind) -> IdeResult<Vec<Location>> {
+        let mut asked_at = None;
         if matches!(kind, GotoKind::Definition) {
             let snap = self.snapshot(doc)?;
+            asked_at = Some(snap.version);
             if let Some(found) = unity::guid_navigation(
                 self.project_root.clone(),
                 &snap.path,
@@ -3193,7 +3223,8 @@ impl LspManager {
         }
         let (method, cap, feature) = goto_method(kind);
         let (snap, targets) = self.doc_targets(doc, feature, |c| c.has(cap)).await?;
-        let result = self.goto_in(&snap, &targets, method, pos, None, None).await;
+        let mut found_none = Vec::new();
+        let result = self.goto_noting(&snap, &targets, method, pos, None, None, &mut found_none).await;
         // JDT's selection-based definition can name the functional interface method for an
         // inherited method reference. Ask the Java binding command when that is what came back,
         // when the caret is on a method reference, or when the server found no target at all.
@@ -3216,6 +3247,12 @@ impl LspManager {
             && !found.is_empty()
         {
             return Ok(found);
+        }
+        if let Some(version) = asked_at
+            && result.as_ref().is_ok_and(Vec::is_empty)
+            && let Some(readers) = self.open_configuration_readers(doc, version, &snap, &found_none, pos).await
+        {
+            return Ok(readers);
         }
         result
     }
@@ -3522,6 +3559,22 @@ impl LspManager {
         cancel: Option<&CancellationToken>,
         partial: Partial<'_>,
     ) -> IdeResult<Vec<Location>> {
+        self.goto_noting(snap, targets, method, pos, cancel, partial, &mut Vec::new()).await
+    }
+
+    /// [`Self::goto_in`]; `found_none` receives the servers that answered with no location, unlike
+    /// those that failed.
+    #[allow(clippy::too_many_arguments)]
+    async fn goto_noting<'t>(
+        &self,
+        snap: &DocSnap,
+        targets: &'t [Target],
+        method: &str,
+        pos: Pos,
+        cancel: Option<&CancellationToken>,
+        partial: Partial<'_>,
+        found_none: &mut Vec<&'t Target>,
+    ) -> IdeResult<Vec<Location>> {
         let mut out = Outcome::new();
         for t in targets.iter().filter(|t| snap.asks(t, pos)) {
             // Found in the sources before the standard request searches the dependencies too.
@@ -3568,10 +3621,14 @@ impl LspManager {
                     if !locs.is_empty() {
                         return Ok(locs);
                     }
+                    found_none.push(t);
                     out.value = Some(Vec::new());
                 }
                 Ok(None) if !first.is_empty() => return Ok(first),
-                Ok(None) => out.value = Some(Vec::new()),
+                Ok(None) => {
+                    found_none.push(t);
+                    out.value = Some(Vec::new());
+                }
                 // Those shown stay valid when the rest can't be found.
                 Err(e) if !first.is_empty() && e.kind != ErrorKind::Cancelled => {
                     tracing::debug!("go to implementation in the dependencies: {}", e.message);

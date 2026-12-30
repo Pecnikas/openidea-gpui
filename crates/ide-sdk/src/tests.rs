@@ -571,6 +571,8 @@ fn python_configurations_run_on_the_interpreters_target() {
 pub(crate) fn folder_without_maven_options() -> tempfile::TempDir {
     let tmp = tempfile::tempdir().unwrap();
     ide_core::project_env::set(tmp.path(), vec![("MAVEN_OPTS".into(), None), ("MAVEN_ARGS".into(), None)]);
+    // With a wrapper the settings of this machine's `mvn` don't count.
+    std::fs::write(tmp.path().join("mvnw"), "").unwrap();
     tmp
 }
 
@@ -658,6 +660,37 @@ fn java_analyzer_settings_that_are_no_object_stay_as_they_are() {
     cfg.settings = Some(serde_json::json!([]));
     crate::apply::configure_java_analyzer_exclusions(&mut cfg, vec!["/copies".into()]);
     assert_eq!(cfg.settings, Some(serde_json::json!([])));
+}
+
+#[test]
+fn java_analyzer_gets_the_java_hard_wrap_unless_its_own_options_name_one() {
+    let configured = |name: &str, own: Option<serde_json::Value>, init: Option<serde_json::Value>, columns| {
+        let mut s = Settings::default();
+        let own = ide_core::settings::LanguageServerSettings {
+            settings: own,
+            initialization_options: init,
+            ..Default::default()
+        };
+        s.language_servers.insert(name.into(), own);
+        let mut cfg = server(name);
+        server_protocol_overrides(&mut cfg, &s);
+        crate::apply::configure_java_analyzer_hard_wrap(&mut cfg, columns);
+        cfg.settings
+    };
+    let sent = |columns: u32| Some(serde_json::json!({ "format": { "max_line_length": columns } }));
+    assert_eq!(configured("java-analyzer", None, None, Some(100)), sent(100));
+    assert_eq!(configured("java-analyzer", None, None, None), None);
+    assert_eq!(configured("jdtls", None, None, Some(100)), None);
+    // A width in the server's own settings or initialization options wins; its other options stay.
+    assert_eq!(configured("java-analyzer", sent(140), None, Some(100)), sent(140));
+    assert_eq!(configured("java-analyzer", None, sent(140), Some(100)), None);
+    let upper = Some(serde_json::json!({ "format": { " MAX_LINE_LENGTH ": 140 } }));
+    assert_eq!(configured("java-analyzer", upper.clone(), None, Some(100)), upper);
+    assert_eq!(
+        configured("java-analyzer", Some(serde_json::json!({ "format": { "indent_size": 2 } })), None, Some(100)),
+        Some(serde_json::json!({ "format": { "indent_size": 2, "max_line_length": 100 } }))
+    );
+    assert_eq!(configured("java-analyzer", Some(serde_json::json!([])), None, Some(100)), Some(serde_json::json!([])));
 }
 
 #[test]
@@ -988,6 +1021,49 @@ fn jdtls_m2e_reads_the_global_settings_of_the_maven_home() {
     std::fs::write(&conf, "<settings><mirrors/></settings>").unwrap();
     let expected = dunce::canonicalize(&conf).unwrap();
     assert_eq!(configured(&s).map(std::path::PathBuf::from), Some(expected));
+}
+
+#[test]
+fn the_repository_of_the_maven_installation_reaches_libraries_and_java_servers() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("project");
+    std::fs::create_dir_all(&root).unwrap();
+    ide_core::project_env::set(&root, vec![("MAVEN_OPTS".into(), None), ("MAVEN_ARGS".into(), None)]);
+    std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
+    let home = tmp.path().join("apache-maven-3.9.9");
+    let mvn = home.join("bin").join(if cfg!(windows) { "mvn.cmd" } else { "mvn" });
+    std::fs::create_dir_all(mvn.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(home.join("conf")).unwrap();
+    std::fs::write(&mvn, "").unwrap();
+    let repo = tmp.path().join("installed-repo");
+    let named = |repo: &std::path::Path| {
+        format!("<settings><localRepository>{}</localRepository></settings>", repo.to_string_lossy())
+    };
+    std::fs::write(home.join("conf/settings.xml"), named(&repo)).unwrap();
+    let mut s = Settings::default();
+    s.languages.java.maven.home = home.to_string_lossy().into_owned();
+    let user_home = tmp.path().join("home");
+    let repository = |s: &Settings| crate::apply::settings_repository(&root, &root, s, &user_home);
+
+    // No user settings: Maven reads the installation's.
+    assert_eq!(repository(&s), Some(repo.clone()));
+    // User settings that name no repository leave it to the installation too.
+    let mut own = s.clone();
+    own.languages.java.maven.user_settings = root.join("mine.xml").to_string_lossy().into_owned();
+    std::fs::write(root.join("mine.xml"), "<settings/>").unwrap();
+    assert_eq!(repository(&own), Some(repo));
+    // The ones that name one win: configured, or `~/.m2/settings.xml` (`None`: the default the callers read).
+    let mine = tmp.path().join("my-repo");
+    std::fs::write(root.join("mine.xml"), named(&mine)).unwrap();
+    assert_eq!(repository(&own), Some(mine.clone()));
+    std::fs::create_dir_all(user_home.join(".m2")).unwrap();
+    std::fs::write(user_home.join(".m2/settings.xml"), named(&mine)).unwrap();
+    assert_eq!(repository(&s), None);
+    std::fs::remove_file(user_home.join(".m2/settings.xml")).unwrap();
+    // Gradle doesn't run this Maven.
+    std::fs::rename(root.join("pom.xml"), root.join("build.gradle")).unwrap();
+    assert_eq!(repository(&s), None);
+    ide_core::project_env::remove(&root);
 }
 
 #[test]
@@ -1786,6 +1862,8 @@ fn maven_launch_refreshes_legacy_defaults_but_keeps_user_overrides() {
     for args in [
         vec!["-s", "own-settings.xml", "-Dmaven.repo.local=own-repo", "test"],
         vec!["--settings=own-settings.xml", "-D", "maven.repo.local=own-repo", "test"],
+        vec!["--settings=own-settings.xml", "--define", "maven.repo.local=own-repo", "test"],
+        vec!["--settings=own-settings.xml", "--define=maven.repo.local=own-repo", "test"],
     ] {
         let mut config = run("maven", "mvn", &args);
         config.detected = false;

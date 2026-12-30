@@ -331,11 +331,19 @@ pub fn maven_jdk(root: &Path, s: &Settings, release: Option<u32>) -> Option<crat
     }
 }
 
-/// Default environment shared by Maven sync, builds and run configurations.
+/// Default environment shared by Maven sync, builds and run configurations: the runner
+/// JRE as `JAVA_HOME`, and the settings' VM options as `MAVEN_OPTS` (or `MVND_OPTS` under
+/// the Maven Daemon, which reads no `MAVEN_OPTS`; a plain `mvn` ignores the extra variable).
 pub fn maven_build_env(root: &Path, s: &Settings, release: Option<u32>) -> std::collections::BTreeMap<String, String> {
-    maven_jdk(root, s, release)
+    let mut env = maven_jdk(root, s, release)
         .map(|jdk| std::collections::BTreeMap::from([("JAVA_HOME".into(), jdk.home.to_string_lossy().into_owned())]))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    let vm = s.languages.java.maven.vm_options.trim();
+    if !vm.is_empty() {
+        env.insert("MAVEN_OPTS".into(), vm.to_owned());
+        env.insert("MVND_OPTS".into(), vm.to_owned());
+    }
+    env
 }
 
 /// `mvn` of the configured Maven home (`languages.java.maven.home`): the
@@ -1039,12 +1047,13 @@ fn maven_user_settings_in(root: &Path, dir: &Path, m: &ide_core::settings::Maven
 ///
 /// [`MavenConfig::local_repository_in`]: ide_core::maven_config::MavenConfig::local_repository_in
 pub fn project_maven_repository(root: &Path) -> Option<PathBuf> {
+    if is_gradle_build(root) { None } else { maven_options_repository(root) }
+}
+
+fn is_gradle_build(root: &Path) -> bool {
     // `pom.xml` is the first of them.
     let manifest = crate::libraries::JAVA_MANIFESTS.iter().find(|name| root.join(name).is_file());
-    if manifest.is_some_and(|name| *name != "pom.xml") {
-        return None;
-    }
-    maven_options_repository(root)
+    manifest.is_some_and(|name| *name != "pom.xml")
 }
 
 /// The local repository the options of a Maven run in `root` name.
@@ -1054,8 +1063,8 @@ fn maven_options_repository(root: &Path) -> Option<PathBuf> {
 }
 
 /// The Maven local repository: the one configured in Settings, else the one the project's Maven
-/// options name, else `<localRepository>` of the user `settings.xml` ([`maven_user_settings`]),
-/// else `~/.m2/repository` (Maven reads no other user settings then); `None` = Maven's default.
+/// options name, else the one the `settings.xml` files name ([`settings_repository`]);
+/// `None` = the default of the user ([`default_maven_repository`]).
 pub fn maven_local_repository(root: &Path, s: &Settings) -> Option<PathBuf> {
     maven_local_repository_in(root, root, s)
 }
@@ -1065,11 +1074,28 @@ pub fn maven_local_repository_in(root: &Path, dir: &Path, s: &Settings) -> Optio
     let m = &s.languages.java.maven;
     // Another folder than `root` is known to be a Maven project's, also with a `pom-*.xml` beside a Gradle build.
     let own = || if dir == root { project_maven_repository(root) } else { maven_options_repository(dir) };
-    setting_path(root, &m.local_repository).or_else(own).or_else(|| {
-        let file = maven_user_settings_in(root, dir, m)?;
-        let home = crate::home_dir()?;
-        Some(settings_local_repository(&file, &home).unwrap_or_else(|| home.join(".m2").join("repository")))
-    })
+    setting_path(root, &m.local_repository)
+        .or_else(own)
+        .or_else(|| settings_repository(root, dir, s, &crate::home_dir()?))
+}
+
+/// `<localRepository>` as Maven merges its settings: the user `settings.xml`
+/// ([`maven_user_settings`], else `~/.m2/settings.xml`) wins over the installation's
+/// ([`maven_global_settings`]), which Gradle doesn't read. When neither names one, `~/.m2/repository`
+/// for the former user settings (Maven reads no others then) and `None` for the latter.
+pub(crate) fn settings_repository(root: &Path, dir: &Path, s: &Settings, home: &Path) -> Option<PathBuf> {
+    let installed = || {
+        let maven = dir != root || !is_gradle_build(root);
+        maven.then(|| maven_global_settings(root, s))?.and_then(|file| settings_local_repository(&file, home))
+    };
+    let m2 = home.join(".m2");
+    match maven_user_settings_in(root, dir, &s.languages.java.maven) {
+        Some(file) => {
+            Some(settings_local_repository(&file, home).or_else(installed).unwrap_or_else(|| m2.join("repository")))
+        }
+        None if settings_local_repository(&m2.join("settings.xml"), home).is_some() => None,
+        None => installed(),
+    }
 }
 
 /// The local repository a plain `mvn` uses when nothing is configured: `<localRepository>` of
@@ -1770,6 +1796,26 @@ pub fn configure_java_analyzer_exclusions(cfg: &mut LanguageServerConfig, folder
     all.extend(folders.into_iter().map(|folder| json!(folder)));
     let settings = cfg.settings.get_or_insert_with(|| json!({}));
     settings[KEY] = Value::Array(all);
+}
+
+/// Has java-analyzer wrap lines at `columns`, the Hard wrap at set for Java, where neither the server's
+/// own options nor the file's `.editorconfig` name a width. Unset, it wraps nothing, so the general
+/// Hard wrap at isn't passed.
+pub fn configure_java_analyzer_hard_wrap(cfg: &mut LanguageServerConfig, columns: Option<u32>) {
+    if cfg.name != "java-analyzer" || cfg.settings.as_ref().is_some_and(|s| !s.is_object()) {
+        return;
+    }
+    let Some(columns) = columns else { return };
+    let options = cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok());
+    // It trims the names and reads them in any case, as in `.editorconfig`.
+    let names_width = |own: &Value| {
+        let format = own.get("format").and_then(Value::as_object);
+        format.is_some_and(|format| format.keys().any(|key| key.trim().eq_ignore_ascii_case("max_line_length")))
+    };
+    if cfg.settings.as_ref().is_some_and(names_width) || options.as_ref().is_some_and(names_width) {
+        return;
+    }
+    merge(cfg.settings.get_or_insert_with(|| json!({})), json!({ "format": { "max_line_length": columns } }));
 }
 
 /// Folders below `root` with a Maven or Gradle build file. java-analyzer gives a library only to
@@ -2718,9 +2764,10 @@ fn maven_option_groups(options: &[String]) -> Vec<&[String]> {
 /// Whether the configuration sets the same option, including attached and long forms.
 fn sets_maven_option(args: &[String], group: &[String]) -> bool {
     let Some(flag) = group.first().and_then(|a| maven_option_flag(a)) else { return true };
+    if flag == "-Dmaven.repo.local" {
+        return ide_core::maven_config::local_repository_option(args).is_some();
+    }
     args.iter().any(|a| maven_option_flag(a) == Some(flag))
-        || (flag == "-Dmaven.repo.local"
-            && args.windows(2).any(|a| a[0] == "-D" && a[1].starts_with("maven.repo.local=")))
 }
 
 /// Settings options precede the goals. Tool-window checkbox profiles are additive;
@@ -4013,6 +4060,37 @@ mod maven_linkage_tests {
         let mut other = custom_server("kotlin", &LanguageServerSettings::default());
         configure_maven_sources(&mut other, &settings);
         assert_eq!(other.settings, None);
+    }
+
+    #[test]
+    fn maven_vm_options_reach_both_maven_and_the_daemon() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (root, mut s) = (tmp.path(), Settings::default());
+        // Empty keeps the environment's own MAVEN_OPTS: the variables stay unset.
+        assert!(maven_build_env(root, &s, None).keys().all(|k| k != "MAVEN_OPTS" && k != "MVND_OPTS"));
+        s.languages.java.maven.vm_options = "  -Xmx2g -Dfile.encoding=UTF-8  ".into();
+        let env = maven_build_env(root, &s, None);
+        // mvnd reads MVND_OPTS instead of MAVEN_OPTS; a plain mvn ignores the extra variable.
+        assert_eq!(env["MAVEN_OPTS"], "-Xmx2g -Dfile.encoding=UTF-8");
+        assert_eq!(env["MVND_OPTS"], "-Xmx2g -Dfile.encoding=UTF-8");
+        // A run configuration's own MAVEN_OPTS wins over the settings default.
+        let mut config = RunConfig {
+            id: "maven:goal:x".into(),
+            name: "x".into(),
+            kind: "maven".into(),
+            command: "mvn".into(),
+            args: vec!["compile".into()],
+            cwd: None,
+            env: std::collections::BTreeMap::from([("MAVEN_OPTS".into(), "-Xmx512m".into())]),
+            detected: true,
+            is_test: false,
+            debug_adapter: None,
+            allow_parallel: false,
+            extras: Default::default(),
+        };
+        apply_maven_env(&mut config, root, &s);
+        assert_eq!(config.env["MAVEN_OPTS"], "-Xmx512m");
+        assert_eq!(config.env["MVND_OPTS"], "-Xmx2g -Dfile.encoding=UTF-8");
     }
 
     #[test]

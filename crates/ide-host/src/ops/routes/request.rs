@@ -4,7 +4,7 @@
 use super::source::resolved;
 use super::{Endpoint, module_dir};
 use ide_http::env::Environments;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// The addresses the development servers listen on by default.
@@ -22,7 +22,8 @@ fn default_address(framework: &str) -> &'static str {
 pub(super) fn address(endpoint: &Endpoint, root: &Path) -> String {
     let path = &endpoint.path.0;
     let configured = match endpoint.framework.as_str() {
-        "Spring" | "JAX-RS" | "Micronaut" => jvm_address(path),
+        "Spring" => jvm_address(path, true),
+        "JAX-RS" | "Micronaut" => jvm_address(path, false),
         "ASP.NET Core" => path
             .ancestors()
             .skip(1)
@@ -33,8 +34,9 @@ pub(super) fn address(endpoint: &Endpoint, root: &Path) -> String {
     configured.unwrap_or_else(|| default_address(&endpoint.framework).to_owned())
 }
 
-/// The settings of a JVM module, dotted keys: its `application` files, the active profile's first.
-fn jvm_settings(source: &Path) -> Vec<HashMap<String, String>> {
+/// The settings of a JVM module, dotted keys: its `application` files, the active profile's first. Spring takes the
+/// default profiles when none is active.
+fn jvm_settings(source: &Path, spring: bool) -> Vec<HashMap<String, String>> {
     let resources = Path::new(&module_dir(source)).join("src/main/resources");
     let read = |stem: &str| {
         let dirs = [resources.join("config"), resources.clone()];
@@ -43,17 +45,33 @@ fn jvm_settings(source: &Path) -> Vec<HashMap<String, String>> {
         texts.map(|(plain, text)| if plain { properties(&text) } else { yaml(&text) }).collect::<Vec<_>>()
     };
     let base: Vec<_> = ["application", "bootstrap"].into_iter().flat_map(read).collect();
-    let active = base.iter().find_map(|c| c.get("spring.profiles.active")).cloned().unwrap_or_default();
-    let profiles = active.split(',').map(str::trim).filter(|p| !p.is_empty() && !p.contains(['/', '\\', '$'])).rev();
+    let given = |key: &str| base.iter().filter_map(|c| resolved(c.get(key)?)).find(|v| !v.is_empty());
+    let default =
+        || if spring { given("spring.profiles.default").unwrap_or_else(|| "default".into()) } else { String::new() };
+    let profiles = given("spring.profiles.active").unwrap_or_else(default);
+    let profiles = profiles.split(',').map(str::trim).filter(|p| !p.is_empty() && !p.contains(['/', '\\', '$'])).rev();
     profiles.flat_map(|p| read(&format!("application-{p}"))).chain(base).collect()
 }
 
-fn setting(settings: &[HashMap<String, String>], keys: &[&str]) -> Option<String> {
-    settings.iter().find_map(|c| keys.iter().find_map(|k| c.get(*k))).and_then(|v| resolved(v))
+/// The first file's value; an empty one counts, as a profile clears a setting with it.
+fn setting<K: AsRef<str>>(settings: &[HashMap<String, String>], keys: &[K]) -> Option<String> {
+    settings.iter().find_map(|c| keys.iter().find_map(|k| resolved(c.get(k.as_ref())?)))
 }
 
-fn jvm_address(source: &Path) -> Option<String> {
-    let settings = jvm_settings(source);
+/// The spellings of `key` Spring Boot binds: `context-path`, `contextPath`, `context_path` and `contextpath`.
+fn relaxed(key: &str) -> [String; 4] {
+    let mut words = key.split('-');
+    let mut camel = words.next().unwrap_or_default().to_owned();
+    for word in words {
+        let mut rest = word.chars();
+        camel.extend(rest.next().map(|c| c.to_ascii_uppercase()));
+        camel.push_str(rest.as_str());
+    }
+    [key.to_owned(), camel, key.replace('-', "_"), key.replace('-', "")]
+}
+
+fn jvm_address(source: &Path, spring: bool) -> Option<String> {
+    let settings = jvm_settings(source, spring);
     let yes = |keys: &[&str]| setting(&settings, keys).is_some_and(|v| v.eq_ignore_ascii_case("true"));
     let micronaut_https = yes(&["micronaut.server.ssl.enabled", "micronaut.ssl.enabled"]);
     let port = if micronaut_https {
@@ -62,36 +80,92 @@ fn jvm_address(source: &Path) -> Option<String> {
     } else {
         setting(&settings, &["server.port", "quarkus.http.port", "micronaut.server.port"])
     };
-    let context = setting(
-        &settings,
-        &[
-            "server.servlet.context-path",
-            "spring.webflux.base-path",
-            "quarkus.http.root-path",
-            "micronaut.server.context-path",
-        ],
-    );
-    if port.is_none() && context.is_none() {
+    let spring_context = ["server.servlet.context-path", "server.context-path", "spring.webflux.base-path"];
+    let mut context: Vec<String> = spring_context.into_iter().flat_map(relaxed).collect();
+    context.extend(["quarkus.http.root-path", "micronaut.server.context-path"].map(str::to_owned));
+    let context = setting(&settings, &context);
+    let https = micronaut_https || spring_https(&settings);
+    if port.is_none() && context.is_none() && !https {
         return None;
     }
     // Port 0 is a random one.
     let port = port.filter(|p| p != "0" && p.parse::<u16>().is_ok()).unwrap_or_else(|| "8080".to_owned());
-    let https = micronaut_https || setting(&settings, &["server.ssl.key-store", "server.ssl.bundle"]).is_some();
     let context = context.unwrap_or_default();
     let context = context.trim_matches('/');
     let slash = if context.is_empty() { "" } else { "/" };
     Some(format!("{}://localhost:{port}{slash}{context}", if https { "https" } else { "http" }))
 }
 
-/// The name a service is known by to its clients.
-pub(super) fn service_name(source: &Path) -> Option<String> {
-    setting(&jvm_settings(source), &["spring.application.name"])
+/// Spring Boot serves HTTPS as soon as there is a key store, a bundle or a certificate, unless it is turned off.
+fn spring_https(settings: &[HashMap<String, String>]) -> bool {
+    let enabled = setting(settings, &["server.ssl.enabled"]).unwrap_or_default().trim().to_ascii_lowercase();
+    let given = |keys: &[String]| setting(settings, keys).is_some_and(|v| !v.is_empty());
+    match enabled.as_str() {
+        "true" | "on" | "yes" | "1" => true,
+        "false" | "off" | "no" | "0" => false,
+        _ => {
+            given(&relaxed("server.ssl.key-store"))
+                || given(&["server.ssl.bundle".to_owned()])
+                || given(&["server.ssl.certificate".to_owned()])
+        }
+    }
 }
 
+/// The name a service is known by to its clients.
+pub(super) fn service_name(source: &Path) -> Option<String> {
+    setting(&jvm_settings(source, true), &["spring.application.name"]).filter(|n| !n.is_empty())
+}
+
+/// The keys of a `.properties` file. The last value of a key counts within a document, and the first document
+/// (`#---` separates them) that has the key.
 fn properties(text: &str) -> HashMap<String, String> {
-    let lines = text.lines().map(str::trim).filter(|l| !l.starts_with(['#', '!']));
-    let pairs = lines.filter_map(|l| l.split_once('=').or_else(|| l.split_once(':')));
-    pairs.map(|(k, v)| (k.trim().to_owned(), v.trim().to_owned())).collect()
+    let comment = |line: Option<&&str>| line.is_some_and(|l| l.trim_start().starts_with(['#', '!']));
+    let lines: Vec<&str> = text.lines().collect();
+    let (mut out, mut earlier) = (HashMap::new(), HashSet::new());
+    let mut i = 0;
+    while i < lines.len() {
+        let at = i;
+        i += 1;
+        if comment(lines.get(at)) {
+            let marker = matches!(lines[at].trim_end(), "#---" | "!---");
+            if marker && !(at > 0 && comment(lines.get(at - 1))) {
+                let next = lines[i..].iter().find(|l| !l.trim().is_empty());
+                if !comment(next) {
+                    earlier = out.keys().cloned().collect();
+                }
+            }
+            continue;
+        }
+        let mut line = lines[at].trim_start().to_owned();
+        // An odd number of backslashes at its end continues a line; the others are escaped ones.
+        while (line.len() - line.trim_end_matches('\\').len()) % 2 == 1 && i < lines.len() {
+            line.pop();
+            line.push_str(lines[i].trim_start());
+            i += 1;
+        }
+        let mut escaped = false;
+        let end = line.find(|c: char| {
+            let ends = !escaped && (c == '=' || c == ':' || c.is_whitespace());
+            escaped = c == '\\' && !escaped;
+            ends
+        });
+        let (key, rest) = line.split_at(end.unwrap_or(line.len()));
+        if key.is_empty() {
+            continue;
+        }
+        let rest = rest.trim_start();
+        let value = rest.strip_prefix(['=', ':']).unwrap_or(rest).trim();
+        let key = unescaped(key);
+        if !earlier.contains(&key) {
+            out.insert(key, value.to_owned());
+        }
+    }
+    out
+}
+
+fn unescaped(key: &str) -> String {
+    let mut chars = key.chars();
+    std::iter::from_fn(|| chars.next().and_then(|c| if c == '\\' { chars.next() } else { Some(c) })).collect()
 }
 
 /// The scalars of a YAML file's first document, by dotted key.
@@ -111,8 +185,9 @@ fn yaml(text: &str) -> HashMap<String, String> {
         above.retain(|a| a.0 < indent);
         let key = key.trim().trim_matches(['"', '\'']);
         let full = above.last().map_or_else(|| key.to_owned(), |a| format!("{}.{key}", a.1));
-        let value = value.split(" #").next().unwrap_or_default().trim().trim_matches(['"', '\'']);
-        if value.is_empty() {
+        let value = value.split(" #").next().unwrap_or_default().trim();
+        let (missing, value) = (value.is_empty(), value.trim_matches(['"', '\'']));
+        if missing {
             above.push((indent, full));
         } else {
             out.insert(full, value.to_owned());
@@ -212,6 +287,100 @@ mod tests {
             block(&e, "http://localhost:9100/shop", &none, None),
             "### Users.save\nPOST http://localhost:9100/shop/users/{{id}}?page=1&q={{q}}\nContent-Type: application/json\n\n{}\n"
         );
+    }
+
+    /// The address of a Spring endpoint whose module has these resource files.
+    fn spring_address(files: &[(&str, &str)]) -> String {
+        address_of("Spring", files)
+    }
+
+    fn address_of(framework: &str, files: &[(&str, &str)]) -> String {
+        let tmp = tempfile::tempdir().unwrap();
+        let resources = tmp.path().join("src/main/resources");
+        std::fs::create_dir_all(&resources).unwrap();
+        for (name, text) in files {
+            std::fs::write(resources.join(name), text).unwrap();
+        }
+        address(&endpoint(&tmp.path().join("src/main/java/a/Users.java"), framework), tmp.path())
+    }
+
+    #[test]
+    fn default_profiles_count_while_none_is_active() {
+        let base = "server.port=7000\nserver.servlet.context-path=/api\n";
+        let own = ("application-default.yml", "server:\n  port: 8000\n");
+        assert_eq!(spring_address(&[("application.properties", base), own]), "http://localhost:8000/api");
+        for other in ["JAX-RS", "Micronaut"] {
+            assert_eq!(address_of(other, &[("application.properties", base), own]), "http://localhost:7000/api");
+        }
+        let named = format!("{base}spring.profiles.default=local,team\n");
+        let local = ("application-local.properties", "server.port=9000");
+        let team = ("application-team.properties", "server.port=9100");
+        let files = [("application.properties", named.as_str()), own, local, team];
+        assert_eq!(spring_address(&files), "http://localhost:9100/api");
+        // An active profile replaces them, even one without a file.
+        let active = format!("{named}spring.profiles.active=prod\n");
+        let files = [("application.properties", active.as_str()), own, local, team];
+        assert_eq!(spring_address(&files), "http://localhost:7000/api");
+    }
+
+    #[test]
+    fn spring_settings_have_relaxed_names_and_an_empty_one_clears_the_base() {
+        let plain = |text: &str| spring_address(&[("application.properties", text)]);
+        assert_eq!(plain("server.servlet.context_path=/api"), "http://localhost:8080/api");
+        assert_eq!(plain("spring.webflux.basepath=/rx"), "http://localhost:8080/rx");
+        assert_eq!(plain("server.servlet.context.path=/extra"), "http://localhost:8080");
+        let base = ("application.properties", "server.port=9090\nserver.servlet.context-path=/base\n");
+        let camel =
+            ("application-default.yml", "server:\n  servlet:\n    contextPath: /shop\n  ssl:\n    key_store: a.p12\n");
+        assert_eq!(spring_address(&[base, camel]), "https://localhost:9090/shop");
+        for (name, text) in [
+            ("application-default.properties", "server.servlet.context-path="),
+            ("application-default.properties", "server.servlet.context-path=${CONTEXT_PATH:}"),
+            ("application-default.yml", "server:\n  servlet:\n    contextPath: \"\"\n"),
+        ] {
+            assert_eq!(spring_address(&[base, (name, text)]), "http://localhost:9090", "{text}");
+        }
+        // One without a value to read leaves the base file's.
+        let unknown = ("application-default.properties", "server.port=${PORT}");
+        assert_eq!(spring_address(&[base, unknown]), "http://localhost:9090/base");
+    }
+
+    #[test]
+    fn spring_serves_https_with_a_key_store_bundle_or_certificate() {
+        for given in ["key-store=a.p12", "keyStore=a.p12", "bundle=web", "certificate=classpath:server.crt"] {
+            let text = format!("server.port=8443\nserver.ssl.{given}\n");
+            for (enabled, scheme) in [("", "https"), ("off", "http"), ("No", "http"), ("0", "http"), ("ON", "https")] {
+                let text = format!("{text}server.ssl.enabled={enabled}\n");
+                let found = spring_address(&[("application.properties", &text)]);
+                assert_eq!(found, format!("{scheme}://localhost:8443"), "{text}");
+            }
+        }
+        assert_eq!(
+            spring_address(&[("application.yml", "server:\n  ssl:\n    enabled: \"yes\"\n")]),
+            "https://localhost:8080"
+        );
+        let unused = "spring.ssl.bundle.pem.web.keystore.certificate=classpath:server.crt";
+        assert_eq!(spring_address(&[("application.properties", unused)]), "http://localhost:8080");
+    }
+
+    #[test]
+    fn properties_have_their_last_value_and_continue_after_an_odd_backslash() {
+        let port = |text: &str| properties(text).remove("server.port");
+        for (backslashes, expected) in [(1, None), (2, Some("9191")), (3, None), (4, Some("9191"))] {
+            let text =
+                format!("workspace=cache{}\r\nserver.port=9191\r\npath=/sto\\\r\n  re", "\\".repeat(backslashes));
+            assert_eq!(port(&text).as_deref(), expected, "{text}");
+            assert_eq!(properties(&text).remove("path").as_deref(), Some("/store"));
+        }
+        assert_eq!(port("a=b\\ \nserver.port 1").as_deref(), Some("1"));
+        let file = "server.port=8000\n# changed\nserver.port: 9090\n";
+        assert_eq!(port(file).as_deref(), Some("9090"));
+        for marker in ["#---", "!---"] {
+            assert_eq!(port(&format!("{file}{marker}\nserver.port=7000")).as_deref(), Some("9090"));
+        }
+        // A marker beside a comment separates nothing.
+        assert_eq!(port("server.port=8000\n# note\n#---\nserver.port=9000").as_deref(), Some("9000"));
+        assert_eq!(port("server.port=8000\n#---\n\n! note\nserver.port=9000").as_deref(), Some("9000"));
     }
 
     #[test]
