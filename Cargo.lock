@@ -6272,6 +6272,7 @@ name = "ide-dap"
 version = "0.1.56"
 dependencies = [
  "base64 0.22.1",
+ "dunce",
  "futures",
  "ide-core",
  "ide-heap",
@@ -6346,6 +6347,7 @@ dependencies = [
 name = "ide-docker"
 version = "0.1.56"
 dependencies = [
+ "dunce",
  "ide-core",
  "serde",
  "serde_json",
@@ -6933,6 +6935,7 @@ dependencies = [
 name = "ide-remote"
 version = "0.1.56"
 dependencies = [
+ "blake3",
  "dunce",
  "futures",
  "globset",
@@ -6959,6 +6962,7 @@ dependencies = [
  "encoding_rs",
  "ide-build",
  "ide-core",
+ "ide-jvm-attach",
  "ide-language",
  "ide-vfs",
  "ide-workspace",

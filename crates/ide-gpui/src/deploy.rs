@@ -16,6 +16,7 @@ use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
+use ide_core::event::DeploymentConflict;
 use ide_core::remote_settings::{
     DeploymentGroup, DeploymentMapping, DeploymentServer, DeploymentSettings, DeploymentType, SshAuth, SshConfiguration,
 };
@@ -351,6 +352,7 @@ pub enum ConfigEvent {
         server: String,
         on: bool,
     },
+    WarnOnOverwrite(bool),
     Close,
 }
 
@@ -359,6 +361,7 @@ pub struct ConfigDialog {
     pub groups: Vec<DeploymentGroup>,
     pub group_name: Entity<InputState>,
     pub default_server: String,
+    pub warn_on_overwrite: bool,
     pub name: Entity<InputState>,
     pub host: Entity<InputState>,
     pub port: Entity<InputState>,
@@ -391,6 +394,7 @@ impl ConfigDialog {
             groups: settings.groups.clone(),
             group_name,
             default_server: settings.default_server.clone(),
+            warn_on_overwrite: settings.warn_on_overwrite,
             name,
             host,
             port,
@@ -407,6 +411,7 @@ impl ConfigDialog {
         self.servers = settings.servers.clone();
         self.groups = settings.groups.clone();
         self.default_server = settings.default_server.clone();
+        self.warn_on_overwrite = settings.warn_on_overwrite;
         cx.notify();
     }
 
@@ -601,6 +606,19 @@ impl Render for ConfigDialog {
                             .on_click(cx.listener(|this, _, window, cx| this.add_group(window, cx))),
                     ),
             )
+            .child(dialog::heading("Uploads", cx))
+            .child(
+                Checkbox::new("deploy-warn-overwrite")
+                    .debug_selector(|| "deploy-warn-overwrite".into())
+                    .label(crate::locale::text("Warn before overwriting a modified remote file"))
+                    .checked(self.warn_on_overwrite)
+                    .on_click(cx.listener(|_, on: &bool, _, cx| cx.emit(ConfigEvent::WarnOnOverwrite(*on)))),
+            )
+            .child(dialog::hint(
+                "After the first upload or download, check the remote contents before each upload, including \
+                 automatic uploads.",
+                cx,
+            ))
             .child(dialog::heading("Add SFTP Server", cx))
             .child(row("Name:", &self.name))
             .child(row("Host:", &self.host))
@@ -1597,6 +1615,95 @@ impl Workspace {
             };
             c.show(title, crate::locale::text("Server"), items, false, pick, window, cx)
         });
+    }
+
+    /// Uploads left out because the file on the server is not the one last transferred: each waits for a choice.
+    /// `revision`: the commit whose content was to be uploaded, else what is on disk.
+    pub(crate) fn show_upload_conflicts(
+        &mut self,
+        conflicts: Vec<DeploymentConflict>,
+        revision: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        for conflict in conflicts {
+            let Some(server) = self.deployment_server(&conflict.server) else { continue };
+            let at = format!("{}: {}", server.name, conflict.remote_path);
+            let on_disk = revision.is_none();
+            let text = format!("{}\n{at}", crate::locale::text("Upload paused because the remote file changed"));
+            let (me, revision) = (cx.weak_entity(), revision.clone());
+            let compare: crate::prompt::NoticeAction = std::rc::Rc::new({
+                let (me, server, conflict, revision) = (me.clone(), server.clone(), conflict.clone(), revision.clone());
+                move |window, cx| {
+                    let (server, conflict, revision) = (server.clone(), conflict.clone(), revision.clone());
+                    let (remote, local) = (conflict.remote_path.clone(), conflict.path.to_path_buf());
+                    me.update(cx, |this, cx| {
+                        this.compare_deployed(server, remote, local, window, cx);
+                        // The balloon goes with its action, the choice stays beside the comparison.
+                        this.show_upload_conflicts(vec![conflict], revision, cx);
+                    })
+                    .ok();
+                }
+            });
+            let overwrite: crate::prompt::NoticeAction = std::rc::Rc::new(move |window, cx| {
+                let (server, conflict, revision) = (server.clone(), conflict.clone(), revision.clone());
+                me.update(cx, |this, cx| this.overwrite_deployed(server, conflict, revision, window, cx)).ok();
+            });
+            let skip: crate::prompt::NoticeAction = std::rc::Rc::new(|_, _| {});
+            let mut actions = vec![("Overwrite Remote", overwrite), ("Skip", skip)];
+            // The comparison shows the file on disk.
+            if on_disk {
+                actions.insert(0, ("Compare", compare));
+            }
+            self.overlay().clone().update(cx, |o, cx| o.offer(Level::Warning, text, actions, cx));
+        }
+    }
+
+    fn overwrite_deployed(
+        &mut self,
+        server: DeploymentServer,
+        conflict: DeploymentConflict,
+        revision: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let asked = revision.clone();
+        let task = self.with_ssh(
+            secret_key(&server),
+            move |backend, cx| {
+                let (conflict, revision) = (conflict.clone(), asked.clone());
+                backend.call_trusted(cx, move |host, w| async move {
+                    ops::deploy::deploy_overwrite(&w, &host, conflict, revision, ide_core::RequestId::next()).await
+                })
+            },
+            window,
+            cx,
+        );
+        cx.spawn(async move |this, cx| {
+            let result = task.await;
+            this.update(cx, |this, cx| match result {
+                Ok(report) => this.uploaded(report, &server.name, revision, cx),
+                Err(e) => this.notify(Level::Error, format!("Upload to {} failed: {}", server.name, e.message), cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Tells how an upload went, and asks about the files it left out as changed on the server.
+    pub(crate) fn uploaded(
+        &mut self,
+        report: TransferReport,
+        server: &str,
+        revision: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let only_conflicts =
+            report.files == 0 && report.errors.is_empty() && report.skipped as usize == report.conflicts.len();
+        if report.conflicts.is_empty() || !only_conflicts {
+            let level = if report.errors.is_empty() { Level::Info } else { Level::Warning };
+            self.notify(level, report_text("uploaded to", &report, server), cx);
+        }
+        self.show_upload_conflicts(report.conflicts, revision, cx);
     }
 
     fn compare_on(&mut self, server: DeploymentServer, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {

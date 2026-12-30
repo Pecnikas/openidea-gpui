@@ -1,4 +1,4 @@
-//! Bookmarks and breakpoints of files that no tab shows. Their lines are in the text the file had when it was last read;
+//! Bookmarks, breakpoints and inline watches of files that no tab shows. Their lines are in the text the file had when it was last read;
 //! when it changes on disk, they move to their lines in the new text as those of an open file do on a reload.
 
 use crate::backend::{Backend, BackendEvent};
@@ -57,6 +57,7 @@ impl MarkedFiles {
     fn look(&mut self, cx: &mut Context<Self>) {
         let mut closed: HashSet<PathBuf> = self.breakpoints.read(cx).all().map(|(path, _)| path.to_owned()).collect();
         closed.extend(self.breakpoints.read(cx).lost_paths());
+        closed.extend(self.breakpoints.read(cx).inline_watches().iter().map(|w| w.path.clone()));
         closed.extend(self.bookmarks.read(cx).items().iter().map(|b| b.path.clone()));
         closed.retain(|path| !self.is_open(path, cx));
         self.texts.retain(|path, _| closed.contains(path));

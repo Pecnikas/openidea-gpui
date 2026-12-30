@@ -318,7 +318,7 @@ fn stop_in_debug_while_waiting_ends_the_run_and_nothing_else(cx: &mut TestAppCon
     choose(&mut rig, "Debug");
     rig.until("the run", |_| fake.calls().len() == 1);
     let run = running_run(&rig);
-    assert!(dbg.read_with(&rig.cx, |d, _| d.can_stop() && !d.is_live()), "Stop is enabled while waiting");
+    assert!(dbg.read_with(&rig.cx, |d, cx| d.can_stop(cx) && !d.is_live()), "Stop is enabled while waiting");
     rig.cx.run_until_parked();
     rig.cx.dispatch_action(ide_gpui::debug::StopDebug);
     let r = run.clone();
@@ -327,7 +327,7 @@ fn stop_in_debug_while_waiting_ends_the_run_and_nothing_else(cx: &mut TestAppCon
     let params = run.read_with(&rig.cx, |r, _| r.tab_config(0).map(|c| c.extras.params.clone()).unwrap_or_default());
     assert!(!params.contains_key("targetDebug") && !params.contains_key("targetDebugInstall"), "{params:?}");
     let d = dbg.clone();
-    rig.until("nothing waiting", |cx| d.read_with(cx, |d, _| !d.can_stop()));
+    rig.until("nothing waiting", |cx| d.read_with(cx, |d, cx| !d.can_stop(cx)));
 
     // Debug works again, and does not ask again.
     fake.mode("ended");
@@ -392,10 +392,10 @@ fn stop_right_after_debug_is_chosen_starts_nothing(cx: &mut TestAppContext) {
     debug(&mut rig, &dbg, &config);
     asked(&mut rig, "Debug on Go box");
     choose(&mut rig, "Debug");
-    assert!(dbg.read_with(&rig.cx, |d, _| d.can_stop()), "the start is waiting");
+    assert!(dbg.read_with(&rig.cx, |d, cx| d.can_stop(cx)), "the start is waiting");
     rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
     let d = dbg.clone();
-    rig.until("the end of the start", |cx| d.read_with(cx, |d, _| !d.can_stop()));
+    rig.until("the end of the start", |cx| d.read_with(cx, |d, cx| !d.can_stop(cx)));
     rig.cx.run_until_parked();
     std::thread::sleep(std::time::Duration::from_millis(300));
     rig.cx.run_until_parked();

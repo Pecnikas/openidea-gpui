@@ -25,8 +25,8 @@ enum End {
 
 impl Debugger {
     /// Stop in Debug can end this: a session is live, or a start on a run target is waiting.
-    pub fn can_stop(&self) -> bool {
-        self.is_live() || self.go_target.is_waiting()
+    pub fn can_stop(&self, cx: &App) -> bool {
+        self.is_live() || self.go_target.is_waiting() || self.stopping_process(cx).is_some()
     }
 
     pub(super) fn start_go_target(

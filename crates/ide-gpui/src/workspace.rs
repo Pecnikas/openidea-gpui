@@ -2768,7 +2768,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (id, name, files) = (server.id.clone(), server.name.clone(), crate::deploy::ipc(&paths));
-        let shown = id.clone();
+        let (shown, of) = (id.clone(), revision.clone());
         let task = self.with_ssh(
             crate::deploy::secret_key(&server),
             move |backend, cx| {
@@ -2790,8 +2790,7 @@ impl Workspace {
             let result = task.await.and_then(|r| crate::deploy::failure(&r).map_or(Ok(r), Err));
             this.update(cx, |this, cx| match result {
                 Ok(report) => {
-                    let level = if report.errors.is_empty() { Level::Info } else { Level::Warning };
-                    this.notify(level, crate::deploy::report_text("uploaded to", &report, &name), cx);
+                    this.uploaded(report, &name, of, cx);
                     this.remote_host_panel().update(cx, |p, cx| {
                         if p.server.as_deref() == Some(shown.as_str()) {
                             p.refresh(cx)
@@ -2963,6 +2962,7 @@ impl Workspace {
                         }
                     }
                 }),
+                E::WarnOnOverwrite(on) => this.set_deployment("deployment.warnOnOverwrite", on),
                 E::Close => return this.close_deploy_dialog(window, cx),
             };
             this.deployment_changed(view, result, cx);
@@ -2978,35 +2978,19 @@ impl Workspace {
     ) -> ide_core::IdeResult<()> {
         let mut deployment = self.deployment_settings();
         change(&mut deployment);
+        self.set_deployment("deployment.servers", &deployment.servers)?;
+        self.set_deployment("deployment.groups", &deployment.groups)?;
+        self.set_deployment("deployment.defaultServer", &deployment.default_server)
+    }
+
+    fn set_deployment(&self, key: &str, value: &impl serde::Serialize) -> ide_core::IdeResult<()> {
         let scope = if self.project.is_some() {
             ide_workspace::SettingsScope::Project
         } else {
             ide_workspace::SettingsScope::Global
         };
-        let (host, w) = (&self.backend.host, &self.backend.window);
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.servers".into(),
-            serde_json::to_string(&deployment.servers).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.groups".into(),
-            serde_json::to_string(&deployment.groups).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.defaultServer".into(),
-            serde_json::to_string(&deployment.default_server)
-                .map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        Ok(())
+        let value = serde_json::to_string(value).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+        ops::project::settings_set(&self.backend.host, &self.backend.window, scope, key.into(), value).map(drop)
     }
 
     /// Shows the servers after a change, or why it failed.
@@ -4885,6 +4869,9 @@ impl Workspace {
                     self.mcp_next(window, cx);
                 }
                 cx.notify();
+            }
+            BackendEvent::Ide(IdeEvent::DeploymentConflicts { conflicts }) => {
+                self.show_upload_conflicts(conflicts.clone(), None, cx)
             }
             BackendEvent::Ide(IdeEvent::Notify { level, title, body }) => {
                 let level = match format!("{level:?}").as_str() {

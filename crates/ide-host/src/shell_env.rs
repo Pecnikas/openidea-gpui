@@ -182,6 +182,16 @@ pub(crate) fn read_login_env(shell: &str, timeout: std::time::Duration) -> Optio
     for (k, _) in ide_core::process::shell_env() {
         cmd.env_remove(k);
     }
+    // What it prints is kept as the user's own environment, so it gets the proxies this process
+    // started with, not the manual one of the settings.
+    for name in ide_core::proxy_settings::PROXY_ENV.iter().chain(&["NO_PROXY", "no_proxy"]) {
+        if !cmd.get_envs().any(|(k, _)| k == *name) {
+            match std::env::var_os(name) {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            };
+        }
+    }
     ide_core::process::prepare(&mut cmd);
     // An interactive shell takes job control from its inherited terminal. A new session leaves it
     // without a controlling terminal, so it cannot stop its parent's process group with SIGTTIN.

@@ -914,7 +914,8 @@ fn junit_line(q: &Params) -> Line {
     let (class, method, package) = (p(q, "className").trim(), p(q, "methodName").trim(), p(q, "packageName").trim());
     let filters: Vec<String> = match test_kind(q) {
         "package" if !package.is_empty() => {
-            vec![if maven { format!("{package}.**.*") } else { format!("{package}.*") }]
+            // With slashes: Surefire 2.22 and later don't look into subpackages for `a.b.**.*`, nor 2.12 for `a.b.**`.
+            vec![if maven { format!("{}/**/*", package.replace('.', "/")) } else { format!("{package}.*") }]
         }
         "class" if !class.is_empty() => vec![class.to_owned()],
         "method" if !class.is_empty() && !method.is_empty() => {

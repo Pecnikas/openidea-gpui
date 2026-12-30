@@ -223,3 +223,56 @@ async fn global_settings_stay_here_and_project_settings_go_there() {
     ops::project::settings_set(&rig.here, "w7", Project, "editor.softWrap".into(), "false".into()).unwrap();
     assert!(!rig.there.project("main").unwrap().settings.effective().editor.soft_wrap);
 }
+
+/// A server that greets and then goes silent, as one behind a dead link does.
+async fn silent_server(io: tokio::io::DuplexStream) {
+    use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};
+    let (read, mut write) = tokio::io::split(io);
+    let mut read = BufReader::new(read);
+    let mut greeted = false;
+    loop {
+        let mut size = 0;
+        loop {
+            let mut line = String::new();
+            if read.read_line(&mut line).await.unwrap_or(0) == 0 {
+                return;
+            }
+            if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                size = n.trim().parse().unwrap();
+            }
+            if line.trim().is_empty() {
+                break;
+            }
+        }
+        let mut body = vec![0; size];
+        read.read_exact(&mut body).await.unwrap();
+        if !std::mem::replace(&mut greeted, true) {
+            let id = serde_json::from_slice::<serde_json::Value>(&body).unwrap()["id"].clone();
+            let info = serde_json::json!({
+                "protocol": rpc::PROTOCOL_VERSION, "version": "", "os": "linux", "arch": "", "home": "/"
+            });
+            let reply = serde_json::json!({"jsonrpc": "2.0", "id": id, "result": info}).to_string();
+            write.write_all(format!("Content-Length: {}\r\n\r\n{reply}", reply.len()).as_bytes()).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_silent_host_ends_reads_the_user_waits_on_but_no_save() {
+    let rig = Rig::new().await;
+    let (client, server) = tokio::io::duplex(1 << 20);
+    tokio::spawn(silent_server(server));
+    let (cr, cw) = tokio::io::split(client);
+    rig.link.attach(|handler| Ok(ide_jsonrpc::Peer::connect(cr, cw, handler))).await.unwrap();
+
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    let doc = ide_core::DocId(1);
+    let hover = ops::lsp::lsp_hover(&rig.here, "w7", ide_core::RequestId::next(), doc, ide_core::Pos::new(0, 0))
+        .await
+        .unwrap_err();
+    assert_eq!(hover.kind, ErrorKind::TimedOut, "{hover}");
+    assert!(started.elapsed() > Duration::from_secs(40), "a language server that starts gets its time");
+    let save = tokio::time::timeout(Duration::from_secs(3600), ops::doc::doc_save(&rig.here, "w7", doc)).await;
+    assert!(save.is_err(), "a save is never given up on");
+}
