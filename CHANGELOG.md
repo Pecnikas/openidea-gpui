@@ -192,7 +192,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - The commit buttons stay in reach in a low window, and the panes of a diff or merge no longer jump back when one side is shorter.
 - Inline watches follow their lines in files that are not open. Java exception breakpoints work with java-analyzer. Maven package tests include subpackages.
 - Proxy variables set for a program replace the manual proxy. Terminal links that wrap over several rows open.
-- Windows: Ctrl+C reaches programs run in the terminal, Git Bash shows when it is busy, and PowerShell text is readable on Windows 10.
+- Windows: Ctrl+C reaches programs run in the terminal, Git Bash shows when it is busy, and PowerShell text is readable on Windows 10. Stop in the debugger reaches console programs also when the IDE was started with Ctrl+C disabled.
 - Faster Git Log colours, file lists of Subversion commits, TODO updates and reviews of an agent's edits.
 - Agents: rolling back keeps files you saved in the IDE meanwhile and warns before it discards another task's edits. Lines of a refactoring you undo are no longer shown as the agent's.
 - Agents: queued messages wait after Stop, and a message that could not be sent returns to its field. A task's notification closes once you read or answer it.
@@ -201,6 +201,8 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
 - YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
 - A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
+- Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
+- Logged classes become links in the run console also while the project is still being indexed.
 - Code Vision rows no longer jump while scrolling. Escape closes Quick Documentation in Vim mode. Turning on one inspection code of a language server no longer turns on the others.
 
 ## [0.3.0] - 2026-12-23
