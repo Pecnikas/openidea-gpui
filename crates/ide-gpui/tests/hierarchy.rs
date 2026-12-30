@@ -172,6 +172,32 @@ fn a_class_of_an_installed_python_package_shows_its_subclasses_and_bases(cx: &mu
     wait(&mut rig, "the supertypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Chat", "ABC"])));
 }
 
+/// The servers without a type hierarchy still know the class a parameter's annotation names.
+#[gpui_kit::test]
+fn an_annotation_shows_the_hierarchy_of_the_class_it_names(cx: &mut TestAppContext) {
+    let source = b"class Base:\n    pass\nclass Child(Base):\n    pass\ndef f(x: Child):  # //def 2:6\n    pass\n";
+    let (mut rig, _) = common::rig_fake_with(cx, &[("app.py", source)], common::fake_python);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    let file = rig.project().join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    wait(&mut rig, "the text", |cx| state.read_with(cx, |s, _| s.text().len() > 0));
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(4, 10), window, cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-h");
+    wait(&mut rig, "the subtypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Child"])));
+    let up = rig.cx.debug_bounds("hierarchy-up").expect("the Supertypes button").center();
+    rig.cx.simulate_click(up, Modifiers::default());
+    wait(&mut rig, "the supertypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Child", "Base"])));
+}
+
 /// On a call, the hierarchy is the called method's, not that of the method around the caret.
 #[gpui_kit::test]
 fn the_method_hierarchy_follows_the_call_at_the_caret(cx: &mut TestAppContext) {

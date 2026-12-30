@@ -555,38 +555,73 @@ mod python {
         direction: HierarchyDirection,
     ) -> IdeResult<(Option<HierarchyItem>, Vec<HierarchyItem>)> {
         let outline = docs::doc_outline(host, w, doc).await?;
-        let Some(decl) = enclosing_class(&outline, at) else { return Ok((None, Vec::new())) };
+        let Some(decl) = enclosing_class(&outline, at) else {
+            return match defined_class(host, w, doc, at).await {
+                Some(class) => {
+                    let found = graph(host, w, &class.path, class_start(&class), &class.name, direction).await?;
+                    Ok(found.map_or((None, Vec::new()), |(class, found)| {
+                        (Some(item(&class)), found.iter().map(item).collect())
+                    }))
+                }
+                None => Ok((None, Vec::new())),
+            };
+        };
         let at = decl.selection_range.start;
-        let classes = nav::nav_inheritance(host, w).await?;
-        let own = classes.iter().find(|c| &*c.path == path && c.line == at.line && c.name == decl.name).cloned();
-        let (class, graph) = match (own, direction) {
-            (Some(class), HierarchyDirection::Outgoing) => {
-                let found = related(&classes, &class, direction);
-                (class, found)
-            }
-            (Some(class), HierarchyDirection::Incoming) => {
-                let found = ancestors(host, w, &classes, &class).await;
-                (class, found)
-            }
-            // A class of an installed package or the standard library, which the project's graph does not hold.
-            (None, HierarchyDirection::Outgoing) => match library_subtypes(host, w, &classes, path, at).await? {
-                Some(found) => found,
-                None => return Ok((None, Vec::new())),
-            },
-            (None, HierarchyDirection::Incoming) => {
-                let declared = nav::nav_python_file_classes(host, w, path.to_path_buf().into()).await?;
-                let Some(class) = declared.into_iter().find(|c| c.line == at.line) else {
-                    return Ok((None, Vec::new()));
-                };
-                let found = ancestors(host, w, &classes, &class).await;
-                (class, found)
-            }
+        let Some((class, graph)) = graph(host, w, path, at, &decl.name, direction).await? else {
+            return Ok((None, Vec::new()));
         };
         let mut items =
             lsp::lsp_type_hierarchy(host, w, ide_core::RequestId::next(), doc, at, direction).await.unwrap_or_default();
         let served: HashSet<_> = items.iter().map(key).collect();
         items.extend(graph.iter().map(item).filter(|i| !served.contains(&key(i))));
         Ok((Some(item(&class)), items))
+    }
+
+    fn class_start(class: &ClassInheritance) -> Pos {
+        Pos { line: class.line, col: class.col }
+    }
+
+    /// The class the name at `at` stands for (an annotation, a call), by its one exact definition.
+    async fn defined_class(host: &Host, w: &str, doc: DocId, at: Pos) -> Option<ClassInheritance> {
+        let found = lsp::lsp_goto(host, w, doc, at, ide_lsp::types::GotoKind::Definition).await.ok()?;
+        let [target] = found.as_slice() else { return None };
+        if !is_python(&target.path) {
+            return None;
+        }
+        let start = target.range.start;
+        let declared = nav::nav_python_file_classes(host, w, target.path.clone()).await.ok()?;
+        declared.into_iter().find(|c| class_start(c) == start)
+    }
+
+    /// The class `name` declared at `at` of `path` with what the inheritance graph relates to it.
+    async fn graph(
+        host: &Host,
+        w: &str,
+        path: &Path,
+        at: Pos,
+        name: &str,
+        direction: HierarchyDirection,
+    ) -> IdeResult<Option<(ClassInheritance, Vec<ClassInheritance>)>> {
+        let classes = nav::nav_inheritance(host, w).await?;
+        let own = classes.iter().find(|c| &*c.path == path && c.line == at.line && c.name == name).cloned();
+        Ok(match (own, direction) {
+            (Some(class), HierarchyDirection::Outgoing) => {
+                let found = related(&classes, &class, direction);
+                Some((class, found))
+            }
+            (Some(class), HierarchyDirection::Incoming) => {
+                let found = ancestors(host, w, &classes, &class).await;
+                Some((class, found))
+            }
+            // A class of an installed package or the standard library, which the project's graph does not hold.
+            (None, HierarchyDirection::Outgoing) => library_subtypes(host, w, &classes, path, at).await?,
+            (None, HierarchyDirection::Incoming) => {
+                let declared = nav::nav_python_file_classes(host, w, path.to_path_buf().into()).await?;
+                let Some(class) = declared.into_iter().find(|c| c.line == at.line) else { return Ok(None) };
+                let found = ancestors(host, w, &classes, &class).await;
+                Some((class, found))
+            }
+        })
     }
 }
 
