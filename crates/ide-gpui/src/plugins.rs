@@ -15,6 +15,7 @@ pub mod merge;
 pub mod navigation;
 pub mod programs;
 pub mod prompts;
+pub mod report;
 pub mod requests;
 pub mod screenshots;
 pub mod settings;
@@ -748,6 +749,8 @@ pub enum PluginsEvent {
     Pick { theme: bool },
     /// Ask whether this plugin, which waits for consent, may run.
     Review(Box<PluginInfo>),
+    /// Show what the author of this plugin, which failed, would be told.
+    Report(Box<PluginInfo>, report::Target),
 }
 
 impl EventEmitter<PluginsEvent> for PluginsPage {}
@@ -778,6 +781,8 @@ pub struct PluginsPage {
     /// Changes and downloads in flight: the plugins they are about.
     pub busy: BTreeSet<String>,
     downloads: BTreeMap<String, downloads::Download>,
+    /// Where a report about a failed plugin goes, by plugin.
+    report_targets: BTreeMap<String, report::Target>,
     /// How often the marketplace is being read again right now, when its list was read, and why the last try failed.
     reading: usize,
     read_at: Option<std::time::SystemTime>,
@@ -800,6 +805,7 @@ impl PluginsPage {
             suggested: BTreeMap::new(),
             busy: BTreeSet::new(),
             downloads: BTreeMap::new(),
+            report_targets: BTreeMap::new(),
             reading: 0,
             read_at: None,
             market_error: None,
@@ -822,11 +828,16 @@ impl PluginsPage {
             return;
         };
         let project = self.backend.plugin_project();
-        let task = cx.background_spawn(async move { plugins.list(project.as_deref()) });
+        let task = cx.background_spawn(async move {
+            let snapshot = plugins.list(project.as_deref());
+            let failed = snapshot.plugins.iter().filter(|p| p.last_failure.is_some());
+            let targets = failed.filter_map(|p| Some((p.id.clone(), report::target_for(&plugins, p)?))).collect();
+            (snapshot, targets)
+        });
         cx.spawn(async move |this, cx| {
-            let snapshot = task.await;
+            let (snapshot, targets) = task.await;
             this.update(cx, |this, cx| {
-                this.snapshot = Some(snapshot);
+                (this.snapshot, this.report_targets) = (Some(snapshot), targets);
                 cx.notify();
             })
             .ok();
@@ -1044,6 +1055,7 @@ impl PluginsPage {
                                 })),
                         )
                     })
+                    .children(self.report_button(plugin, cx))
                     .children(settings.map(|page| {
                         let selector = format!("plugin-settings-{}", plugin.id);
                         Button::new(SharedString::from(selector.clone()))
@@ -1106,6 +1118,19 @@ impl PluginsPage {
                     }),
             )
             .into_any_element()
+    }
+
+    fn report_button(&self, plugin: &PluginInfo, cx: &mut Context<Self>) -> Option<Button> {
+        plugin.last_failure.as_ref().filter(|f| f.reportable)?;
+        let target = self.report_targets.get(&plugin.id)?.clone();
+        let (selector, plugin) = (format!("plugin-report-{}", plugin.id), plugin.clone());
+        let button = Button::new(SharedString::from(selector.clone())).debug_selector(move || selector).small();
+        let button = button.label(crate::locale::text("Report to Author\u{2026}"));
+        Some(button.on_click(
+            cx.listener(move |_, _, _, cx| {
+                cx.emit(PluginsEvent::Report(Box::new(plugin.clone()), target.clone()))
+            }),
+        ))
     }
 
     fn screenshots_button(&self, id: &str, name: &str, source: screenshots::Source, cx: &mut Context<Self>) -> Button {
