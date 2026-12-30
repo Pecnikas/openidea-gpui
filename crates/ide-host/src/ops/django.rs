@@ -13,6 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 /// Files of `templates` and `static` folders kept, and the size of a Python module worth reading.
 const MAX_FILES: usize = 20_000;
@@ -132,6 +133,28 @@ fn read_module(path: &Path) -> Option<String> {
     std::fs::read_to_string(path).ok()
 }
 
+type Folders = HashMap<PathBuf, (Option<SystemTime>, Vec<PathBuf>)>;
+
+/// The template folders the Python file `path` declares, read again when it changed.
+fn template_folders(path: &Path) -> Vec<PathBuf> {
+    static READ: LazyLock<Mutex<Folders>> = LazyLock::new(Default::default);
+    let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+    if let Ok(read) = READ.lock()
+        && let Some((at, folders)) = read.get(path)
+        && *at == modified
+    {
+        return folders.clone();
+    }
+    let found = read_module(path).map(|text| django::template_folders(path, &text)).unwrap_or_default();
+    if let Ok(mut read) = READ.lock() {
+        if read.len() >= MAX_FILES {
+            read.clear();
+        }
+        read.insert(path.to_path_buf(), (modified, found.clone()));
+    }
+    found
+}
+
 fn scan(project: &Project, packages: &[PathBuf]) -> DjangoProject {
     let files: Mutex<Vec<PathBuf>> = Mutex::default();
     for root in std::iter::once(project.root.clone()).chain(project.content_roots()) {
@@ -171,7 +194,9 @@ fn read_files(files: &[PathBuf]) -> DjangoProject {
     let mut static_dirs: Vec<PathBuf> = Vec::new();
     let mut collected: Vec<PathBuf> = Vec::new();
     let mut libraries: Vec<Library> = Vec::new();
+    let mut folders: Vec<PathBuf> = Vec::new();
     for path in files.iter().filter(|p| p.extension().is_some_and(|e| e == "py")) {
+        folders.extend(template_folders(path));
         if let Some(name) = django::library_of(path) {
             let Some(text) = read_module(path) else { continue };
             let mut library = Library { name, ..Library::default() };
@@ -200,9 +225,14 @@ fn read_files(files: &[PathBuf]) -> DjangoProject {
     }
     out.libraries = libraries;
     let named = |name: String, path: &Path| Named { name, place: Place { path: path.into(), line: 0, col: 0 } };
+    let in_folder = |path: &Path| {
+        let folder = folders.iter().filter(|dir| path.starts_with(dir)).max_by_key(|dir| dir.components().count())?;
+        let name = path.strip_prefix(folder).ok()?.iter().filter_map(|p| p.to_str()).collect::<Vec<_>>().join("/");
+        (path.extension().is_some_and(|e| e != "py")).then_some(name)
+    };
     for path in files {
         if out.templates.len() < MAX_FILES
-            && let Some(name) = below(path, "templates")
+            && let Some(name) = in_folder(path).or_else(|| below(path, "templates"))
         {
             out.templates.push(named(name, path));
         }
@@ -410,6 +440,24 @@ mod tests {
         assert_eq!(found.settings[1].place.line, 1);
         assert_eq!(found.libraries.len(), 1);
         assert!(found.libraries[0].name == "prices" && found.libraries[0].filters.contains("euros"));
+    }
+
+    #[test]
+    fn the_template_folder_of_a_flask_app_holds_templates() {
+        let dir = tempfile::tempdir().unwrap();
+        let write = |name: &str, text: &str| {
+            let path = dir.path().join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, text).unwrap();
+            path
+        };
+        let files = [
+            write("app.py", "app = Flask(__name__, template_folder='views')\n"),
+            write("views/shop/a.html", ""),
+            write("other/b.html", ""),
+        ];
+        let names: Vec<String> = read_files(&files).templates.into_iter().map(|t| t.name).collect();
+        assert_eq!(names, ["shop/a.html"]);
     }
 
     #[test]

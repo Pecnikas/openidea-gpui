@@ -1230,6 +1230,28 @@
    ]
   },
   {
+   "abbrev": "route",
+   "description": "Flask route",
+   "body": "@app.route('/$PATH$')\ndef $NAME$($ARGS$):\n\t$END$",
+   "variables": [
+    {
+     "name": "PATH"
+    },
+    {
+     "name": "NAME",
+     "defaultValue": "\"index\""
+    },
+    {
+     "name": "ARGS"
+    }
+   ],
+   "id": "flask.route",
+   "group": "Flask",
+   "contexts": [
+    "python"
+   ]
+  },
+  {
    "abbrev": "iferr",
    "description": "if err != nil { return … }",
    "body": "if err != nil {\n\treturn $RET$err\n}$END$",
