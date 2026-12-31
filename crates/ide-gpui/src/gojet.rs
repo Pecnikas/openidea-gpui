@@ -7,7 +7,7 @@ use crate::chooser::{Item, Picked};
 use crate::db::Node;
 use crate::editor::DocView;
 use crate::prompt::Level;
-use crate::workspace::{ToolId, Workspace};
+use crate::workspace::Workspace;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Pos, Severity};
 use ide_db::{DataSource, DbDriver};
@@ -195,12 +195,11 @@ pub fn show_table(ws: &mut Workspace, cx: &mut Context<Workspace>) {
         let found = found.await;
         this.update(cx, |ws, cx| match found {
             Ok(Some((_, Some(source), table, column))) => {
-                ws.show_tool(ToolId::Database, cx);
                 let node = match column {
                     Some(column) => Node::Column(source, table.schema, table.name, column),
                     None => Node::Table(source, table.schema, table.name),
                 };
-                ws.database_panel().update(cx, |d, cx| d.show_node(node, cx));
+                ws.show_in_database(node, cx);
             }
             Ok(Some((database, None, ..))) => {
                 let text = format!("Connect a data source of the database '{database}' in the Database tool window");

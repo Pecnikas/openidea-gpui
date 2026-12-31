@@ -24,9 +24,11 @@ mod matching;
 mod node;
 mod php;
 mod python;
+pub(crate) mod reach;
 mod request;
 mod source;
 
+pub(crate) use ktor::{config, module_of};
 pub(crate) use python::FlaskEndpoint;
 
 /// Files handed out at most, and bytes in total: the controllers and HTTP clients of a
@@ -261,6 +263,27 @@ const KTOR: RouteFiles = RouteFiles {
     constants: &["const val ", "= \"/", "= \"$"],
 };
 
+/// Kotlin that names something in its strings: the files of [`KTOR`], those that read a configuration and WireMock's
+/// stubs, with the constants.
+const KOTLIN_STRINGS: RouteFiles =
+    RouteFiles { rules: &[RouteRule { words: &["io.ktor.", "com.typesafe.config", "wiremock"], owners: &[] }], ..KTOR };
+/// Java and Kotlin with the calls of Spring's clients or WireMock's stubs, and the constants of their URLs.
+const JVM_STRINGS: RouteFiles = RouteFiles {
+    extensions: &["java", "kt"],
+    rules: &[RouteRule { words: &["FeignClient", "RestTemplate", "WebClient", "RestClient", "wiremock"], owners: &[] }],
+    skipped: PACKAGES,
+    generated: &[],
+    constants: &["static final String ", "const val "],
+};
+/// The configurations of applications.
+const CONFIGS: RouteFiles = RouteFiles {
+    extensions: &["conf"],
+    rules: &[RouteRule { words: &[""], owners: &[] }],
+    skipped: &["build", "target", "node_modules"],
+    generated: &[],
+    constants: &[],
+};
+
 /// Axum routes: Rust sources that name a router or what one is made of (constants with a path, `pub use` of a
 /// function that makes one), and the manifests, which say what a crate is called and which Axum it uses. Not the
 /// tests, whose routers serve nobody.
@@ -472,6 +495,88 @@ async fn kinds_of_sources(
     .await
 }
 
+/// What navigation from strings in Kotlin and Java reads.
+pub(crate) struct Code {
+    pub kotlin: Vec<RouteSource>,
+    /// The files of [`JVM_STRINGS`].
+    pub jvm: Vec<RouteSource>,
+    /// Folders with an `application.conf`, not those of tests.
+    pub configs: Vec<PathBuf>,
+}
+
+type CodeCache = Mutex<std::collections::HashMap<PathBuf, Arc<Code>>>;
+
+fn code_cache() -> &'static CodeCache {
+    static CODE: std::sync::OnceLock<CodeCache> = std::sync::OnceLock::new();
+    CODE.get_or_init(Default::default)
+}
+
+/// Whether the strings of a file may name what [`Code`] knows.
+pub(crate) fn names_places(text: &str) -> bool {
+    KOTLIN_STRINGS.rules.iter().chain(JVM_STRINGS.rules).any(|rule| rule.matches(text))
+}
+
+/// The project's code as it is saved, read once until a source changes.
+pub(crate) async fn code(host: &Host, window: &str) -> IdeResult<Arc<Code>> {
+    let project = host.project(window)?;
+    let root = project.root.clone();
+    if let Some(code) = code_cache().lock().ok().and_then(|c| c.get(&root).cloned()) {
+        return Ok(code);
+    }
+    let epoch = EPOCH.load(Ordering::SeqCst);
+    let read = move || {
+        let mut code = Code { kotlin: Vec::new(), jvm: Vec::new(), configs: Vec::new() };
+        for root in scan_roots(&project.root, project.content_roots()) {
+            let excludes = project.search_excludes_in(&root);
+            let mut found = sources_of(&root, &excludes, &[KOTLIN_STRINGS, JVM_STRINGS, CONFIGS]).into_iter();
+            code.kotlin.extend(found.next().unwrap_or_default());
+            code.jvm.extend(found.next().unwrap_or_default());
+            let configs = found.next().unwrap_or_default().into_iter().map(|s| s.path.0);
+            code.configs.extend(configs.filter(|p| is_application_config(p)).filter_map(|p| Some(p.parent()?.into())));
+        }
+        for sources in [&mut code.kotlin, &mut code.jvm] {
+            sources.sort_by(|a, b| a.path.cmp(&b.path));
+            sources.dedup_by(|a, b| a.path == b.path);
+        }
+        code.configs.sort();
+        code.configs.dedup();
+        Ok(Arc::new(code))
+    };
+    let code = host.blocking(read).await?;
+    if EPOCH.load(Ordering::SeqCst) == epoch
+        && let Ok(mut cache) = code_cache().lock()
+    {
+        cache.insert(root, code.clone());
+    }
+    Ok(code)
+}
+
+fn is_application_config(path: &Path) -> bool {
+    let set = path.to_string_lossy().replace('\\', "/");
+    path.file_name().is_some_and(|n| n == "application.conf")
+        && !ktor::resource_set(&set).is_some_and(|set| set.to_lowercase().contains("test"))
+}
+
+/// The folders whose resources the code in `source` sees: of its own source set, then of the main one.
+pub(crate) fn resource_dirs(source: &Path) -> Vec<PathBuf> {
+    let module = PathBuf::from(module_of(source));
+    let text = source.to_string_lossy().replace('\\', "/");
+    let own = ktor::source_set(&text).map(|(_, set)| set.to_owned());
+    // `jvmTest` runs with the resources of `jvmMain`.
+    let main = own.as_deref().and_then(|set| set.strip_suffix("Test")).map(|target| format!("{target}Main"));
+    let mut sets: Vec<String> = own.into_iter().chain(main).chain(["main".to_owned()]).collect();
+    sets.dedup();
+    let mut dirs: Vec<PathBuf> = sets.iter().map(|set| module.join("src").join(set).join("resources")).collect();
+    // The flat layout of Amper and older Ktor projects.
+    dirs.push(module.join("resources"));
+    dirs
+}
+
+pub(crate) fn file_names(dir: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.filter_map(|e| e.file_name().into_string().ok()).collect()
+}
+
 async fn route_sources(host: &Host, window: &str, kinds: &'static [RouteFiles]) -> IdeResult<Vec<RouteSource>> {
     Ok(kinds_of_sources(host, window, kinds).await?.1)
 }
@@ -601,8 +706,18 @@ pub fn is_route_source(path: &Path) -> bool {
 
 /// The project's route sources changed on disk: its endpoint list is read again on the next search.
 pub(crate) fn sources_changed<'a>(root: &Path, changed: impl IntoIterator<Item = &'a PathBuf>) {
-    if changed.into_iter().any(|p| is_route_source(p)) {
+    let (mut sources, mut configs) = (false, false);
+    for path in changed {
+        sources |= is_route_source(path);
+        configs |= path.extension().is_some_and(|e| e == "conf");
+    }
+    if sources || configs {
         EPOCH.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut cache) = code_cache().lock() {
+            cache.remove(root);
+        }
+    }
+    if sources {
         if let Ok(mut cache) = rust_cache().lock() {
             cache.remove(root);
         }
@@ -618,7 +733,7 @@ pub(crate) async fn url_names(host: &Host, window: &str) -> IdeResult<(django::U
     host.blocking(move || Ok((python::url_names(&sources), python::flask_endpoints(&sources)))).await
 }
 
-async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpoint>>> {
+pub(crate) async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpoint>>> {
     let root = host.project(window)?.root.clone();
     if let Some(found) = endpoint_cache().lock().ok().and_then(|c| c.get(&root).cloned()) {
         return Ok(found);
