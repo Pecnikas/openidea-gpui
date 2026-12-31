@@ -15,14 +15,14 @@ and [package provenance](crates/ide-core/resources/conpty/README.md).
 
 ## Project Lombok
 
-`java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
+`toolkits/java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
 classloader fix from [projectlombok/lombok#4059](https://github.com/projectlombok/lombok/pull/4059),
-the [compact record constructor builder fix](java/lombok/patches/builder-compact-constructor.patch),
-the [`@SneakyThrows` interface method fix](java/lombok/patches/sneaky-throws-interface-method.patch)
+the [compact record constructor builder fix](toolkits/java/lombok/patches/builder-compact-constructor.patch),
+the [`@SneakyThrows` interface method fix](toolkits/java/lombok/patches/sneaky-throws-interface-method.patch)
 and the ECJ constructor-call fix from [projectlombok/lombok#4089](https://github.com/projectlombok/lombok/pull/4089).
 Copyright (C) 2009-2021 The Project Lombok Authors. MIT license and bundled component
-notices are retained in [java/lombok/LICENSE](java/lombok/LICENSE) and inside the jar.
-Source tag, patch commits and build instructions: [java/lombok/README.md](java/lombok/README.md).
+notices are retained in [toolkits/java/lombok/LICENSE](toolkits/java/lombok/LICENSE) and inside the jar.
+Source tag, patch commits and build instructions: [toolkits/java/lombok/README.md](toolkits/java/lombok/README.md).
 
 ## JetBrains IntelliJ Platform icons
 
