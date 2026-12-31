@@ -248,7 +248,7 @@ mod tests {
     fn columns_complete_in_a_go_string() {
         let book = catalog("book", &["id", "Title"]);
         let raw = "package a\n\nconst q = `SELECT b.i| FROM book b`\n";
-        assert_eq!(names(raw, &[book.clone()]), ["i>id", "i>\"Title\""]);
+        assert_eq!(names(raw, std::slice::from_ref(&book)), ["i>id", "i>\"Title\""]);
         // The quotes of a name are escaped in a string of theirs.
         let quoted = "package a\n\nconst q = \"SELECT \" + x + \", b.| FROM book b\"\n";
         assert_eq!(names(quoted, &[catalog("author", &["name"]), book]), [">id", ">\\\"Title\\\""]);
