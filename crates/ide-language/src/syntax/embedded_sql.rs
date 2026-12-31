@@ -45,7 +45,15 @@ enum Joint {
 
 const SPACES: [&str; 3] = ["\\n", "\\t", "\\r"];
 
+/// Kotlin's calls on a raw string that leave its SQL as it is.
+const TRIMS: [&str; 2] = [".trimIndent()", ".trimMargin()"];
+
 fn joint(gap: &str) -> Joint {
+    // The margin of a line, in a string that `trimMargin()` takes it off.
+    if gap.trim_start() == "|" {
+        return Joint::Space;
+    }
+    let gap = &TRIMS.iter().fold(gap.to_owned(), |code, call| code.replace(call, ""));
     let code = SPACES.iter().fold(gap.to_owned(), |code, escape| code.replace(escape, ""));
     if !code.chars().all(|c| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | '+' | '(' | ')')) {
         Joint::Value
@@ -71,7 +79,10 @@ fn joined(text: &str, whole: &Range<usize>) -> bool {
         return true;
     }
     let before = before.trim_end_matches(quote).trim_end_matches(|c: char| c.is_whitespace() || c == '(');
-    let after = after.trim_start_matches(quote).trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    let mut after = after.trim_start_matches(quote).trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    while let Some(rest) = TRIMS.iter().find_map(|call| after.strip_prefix(call)) {
+        after = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ')');
+    }
     before.ends_with('+') || before.ends_with("+=") || after.starts_with('+')
 }
 
@@ -174,6 +185,32 @@ mod tests {
         assert_eq!(sql.offset(text.find("+ x").unwrap() + 2), None);
         assert_eq!(sql.in_file(0..own + 4), None);
         assert_eq!(sql.quote, Some(('"', true)));
+    }
+
+    #[test]
+    fn kotlin_calls_take_one_text() {
+        for (value, expected, open) in [
+            ("\"select id from orders\"", "select id from orders", false),
+            ("\"select id from $table\"", "select id from ", true),
+            (
+                "\"select id from orders where id = ${id + 1} and x\"",
+                "select id from orders where id = \u{FFFC} and x",
+                false,
+            ),
+            ("\"select id\\nfrom orders\"", "select id from orders", false),
+            ("\"select id \" +\n        \"from orders\"", "select id from orders", false),
+            ("\"select id \" + from", "select id ", true),
+            ("\"\"\"select id\n  from orders\"\"\".trimIndent()", "select id\n  from orders", false),
+            ("\"\"\"select id \"\"\".trimIndent() + \"from orders\"", "select id from orders", false),
+            ("\"\"\"select id \"\"\".trimIndent() + from", "select id ", true),
+            ("(\"select id \" + \"from orders\").trimIndent() + where", "select id from orders", true),
+            ("\"\"\"\n  |select id\n  |from orders\n\"\"\".trimMargin()", "\n select id\n from orders\n", false),
+        ] {
+            let text = format!("val rows = db.resultQuery({value})\n");
+            let found = read("kotlin", &text);
+            assert_eq!(found.len(), 1, "{value}");
+            assert_eq!((found[0].text.as_str(), found[0].open), (expected, open), "{value}");
+        }
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub mod host_metrics;
 pub mod http;
 pub mod ios;
 pub mod java;
+pub mod jooq;
 pub mod jvm_icons;
 pub(crate) mod library_classes;
 pub(crate) mod library_files;
@@ -132,6 +133,7 @@ ide_command::domains!(
     http: crate::ops::http,
     ios: crate::ops::ios,
     java: crate::ops::java,
+    jooq: crate::ops::jooq,
     jvm_icons: crate::ops::jvm_icons,
     lsp: crate::ops::lsp,
     mcp: crate::mcp::service,
