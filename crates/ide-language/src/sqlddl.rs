@@ -1,6 +1,10 @@
 //! What an SQL statement does to tables and their columns: CREATE, ALTER, RENAME and DROP, in PostgreSQL's and MySQL's
 //! spelling. For finding the migrations of a table: a statement the grammar can't read has no changes.
 
+mod whole;
+
+pub use whole::{Reading, reading};
+
 use std::cell::RefCell;
 use std::ops::Range;
 use std::sync::LazyLock;
