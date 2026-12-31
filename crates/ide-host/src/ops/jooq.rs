@@ -248,7 +248,7 @@ fn called<'a, T>(all: &'a [T], names: impl Fn(&T) -> &[String], name: &str) -> V
 }
 
 /// Those still there; the last of those dropped when none is.
-fn kept<'a, T>(all: Vec<&'a T>, dropped: impl Fn(&T) -> bool) -> Vec<&'a T> {
+fn kept<T>(all: Vec<&T>, dropped: impl Fn(&T) -> bool) -> Vec<&T> {
     if all.iter().any(|t| !dropped(t)) {
         return all.into_iter().filter(|t| !dropped(t)).collect();
     }
