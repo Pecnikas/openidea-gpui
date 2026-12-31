@@ -51,7 +51,7 @@ impl Folder {
     /// The marked text of each problem, with its code after `markdown-`. The same with either line break.
     fn problems(&self, path: &str, text: &str) -> Vec<(String, String)> {
         let found = |text: &str| {
-            let problems = self.with(path, text, |f, c| check(f, c));
+            let problems = self.with(path, text, check);
             let of = |p: Problem| (text[p.span].to_owned(), p.code.trim_start_matches("markdown-").to_owned());
             problems.into_iter().map(of).collect::<Vec<_>>()
         };
@@ -121,7 +121,7 @@ impl Folder {
 
     /// The titles of the fixes and the text after the first.
     fn fixed(&self, path: &str, text: &str) -> Option<String> {
-        let fix = self.with(path, text, |f, c| fixes(f, c)).into_iter().next()?;
+        let fix = self.with(path, text, fixes).into_iter().next()?;
         Some(format!("{}{}{}", &text[..fix.span.start], fix.text, &text[fix.span.end..]))
     }
 }
@@ -157,7 +157,7 @@ fn files_and_folders_that_do_not_exist_are_reported() {
         f.problems("docs/new.md", "[a](guide.md) [b](../LICENSE) [c](img) [d](../src/main.rs#L10) [e](.)\n"),
         []
     );
-    let message = f.with("a.md", "[x](no/)[y](b.md)", |file, c| check(file, c));
+    let message = f.with("a.md", "[x](no/)[y](b.md)", check);
     let message: Vec<String> = message.into_iter().map(|p| p.message).collect();
     assert_eq!(message, ["Folder \"no/\" does not exist", "File \"b.md\" does not exist"]);
 }
@@ -216,7 +216,10 @@ fn names_in_other_alphabets_are_read_whole() {
     // Every place of such a text can be asked about.
     f.with("Начало.md", bad, |file, c| {
         for at in (0..=bad.len()).filter(|i| bad.is_char_boundary(*i)) {
-            (complete(file, at, c), hover(file, at, c), definition(file, at, c), references(file, at, c));
+            complete(file, at, c);
+            hover(file, at, c);
+            definition(file, at, c);
+            references(file, at, c);
             Markdown.renamed(file, at, "Новый 名", c);
         }
     });
