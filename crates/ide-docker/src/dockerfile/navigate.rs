@@ -73,8 +73,9 @@ pub fn definition(doc: &Document, model: &Model, at: usize, project: Option<&Pro
     let sources = context::sources(doc, model);
     let source = sources.iter().find(|s| holds(&s.at, at))?;
     let context = project.context(&sources);
-    let path = project.target(&context, source)?;
-    Some((source.at.clone(), vec![Target { path: Some(path), at: 0..0 }]))
+    let mut targets: Vec<Target> = project.target(&context, source).into_iter().collect();
+    targets.extend(project.ignored_by(&context, source).map(|(file, rule)| Target { path: Some(file), at: rule }));
+    (!targets.is_empty()).then(|| (source.at.clone(), targets))
 }
 
 /// Every place the name at `at` stands for the same thing, the declarations included.
@@ -87,15 +88,12 @@ pub fn occurrences(doc: &Document, model: &Model, at: usize) -> Option<(Span, Ve
             uses.map(|u| u.at.clone()).chain(model.stages[i].name_at.clone()).collect()
         }
         Symbol::Var(i) => {
-            let group = |decl: usize| -> usize { root(doc, model, decl) };
-            let own = group(i);
-            let decls = (0..model.decls.len()).filter(|d| model.decls[*d].name == model.decls[i].name);
-            let decls = decls.filter(|d| group(*d) == own).map(|d| model.decls[d].at.clone());
-            let uses = model.uses.iter().filter(|u| {
-                u.name == model.decls[i].name
-                    && !u.trigger
-                    && model.find(doc, &u.name, u.instruction, u.pair).is_some_and(|d| group(d) == own)
-            });
+            let groups = groups(doc, model);
+            let named = model.named(&model.decls[i].name).iter();
+            let decls = named.filter(|d| groups[**d] == groups[i]).map(|d| model.decls[*d].at.clone());
+            let uses = model.uses.iter().filter(|u| u.name == model.decls[i].name && !u.trigger);
+            let uses = uses
+                .filter(|u| model.find(doc, &u.name, u.instruction, u.pair).is_some_and(|d| groups[d] == groups[i]));
             decls.chain(uses.map(|u| u.at.clone())).collect()
         }
     };
@@ -104,19 +102,49 @@ pub fn occurrences(doc: &Document, model: &Model, at: usize) -> Option<(Span, Ve
     Some((name, places))
 }
 
-/// The first declaration of the variable `decl` sets again: `ENV A` after `ARG A`, `ARG A` after the one above `FROM`.
-fn root(doc: &Document, model: &Model, decl: usize) -> usize {
-    let mut at = decl;
-    for _ in 0..model.decls.len() {
-        let d = &model.decls[at];
-        let earlier = model.visible(doc, d.instruction, None).find(|(i, o)| *i != at && o.name == d.name);
-        let global = || model.global(&d.name).filter(|_| d.stage.is_some() && d.kind == VarKind::Arg);
-        match earlier.map(|(i, _)| i).or_else(global) {
-            Some(next) if next < at => at = next,
-            _ => break,
+/// A stage or a variable, with all its places.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Name {
+    pub name: String,
+    pub kind: &'static str,
+    pub declared: Vec<Span>,
+    pub used: Vec<Span>,
+}
+
+pub fn names(doc: &Document, model: &Model) -> Vec<Name> {
+    let mut found: Vec<Name> = Vec::new();
+    for (i, stage) in model.stages.iter().enumerate() {
+        let Some(at) = &stage.name_at else { continue };
+        let named = |u: &&super::model::StageUse| u.stage == Some(i) && !u.text.bytes().all(|c| c.is_ascii_digit());
+        let used = model.stage_uses.iter().filter(named).map(|u| u.at.clone()).collect();
+        found.push(Name { name: doc.source[at.clone()].to_owned(), kind: "stage", declared: vec![at.clone()], used });
+    }
+    let groups = groups(doc, model);
+    let mut place: Vec<Option<usize>> = vec![None; model.decls.len()];
+    for (i, decl) in model.decls.iter().enumerate() {
+        let n = *place[groups[i]].get_or_insert_with(|| {
+            found.push(Name { name: decl.name.clone(), kind: "variable", declared: Vec::new(), used: Vec::new() });
+            found.len() - 1
+        });
+        found[n].declared.push(decl.at.clone());
+    }
+    for used in model.uses.iter().filter(|u| !u.trigger) {
+        if let Some(n) = model.find(doc, &used.name, used.instruction, used.pair).and_then(|d| place[groups[d]]) {
+            found[n].used.push(used.at.clone());
         }
     }
-    at
+    found
+}
+
+/// For each declaration, the first one of its variable: `ENV A` after `ARG A`, `ARG A` after the one above `FROM`.
+fn groups(doc: &Document, model: &Model) -> Vec<usize> {
+    let mut groups = Vec::with_capacity(model.decls.len());
+    for (i, d) in model.decls.iter().enumerate() {
+        let global = || model.global(&d.name).filter(|_| d.stage.is_some() && d.kind == VarKind::Arg);
+        let earlier = model.find(doc, &d.name, d.instruction, None).or_else(global).filter(|e| *e < i);
+        groups.push(earlier.map_or(i, |e| groups[e]));
+    }
+    groups
 }
 
 /// The description of what is at `at`, in Markdown.

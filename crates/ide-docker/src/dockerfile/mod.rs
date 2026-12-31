@@ -15,10 +15,19 @@ mod spec;
 
 pub use check::{Fix, Problem, Severity};
 pub use complete::{Completion, Item, ItemKind};
-pub use context::{Entry, Files, Project};
+pub use context::{Entry, Files, Project, join, parent};
 pub use disk::DiskFiles;
-pub use navigate::Target;
+pub use navigate::{Name, Target};
 pub use parse::{Kind, Span};
+pub use spec::closest;
+
+/// Whether the build takes the argument without an `ARG`.
+pub fn is_known_arg(name: &str) -> bool {
+    spec::is_proxy_arg(name)
+        || spec::platform_arg(name).is_some()
+        || name.starts_with("BUILDKIT_")
+        || name == "SOURCE_DATE_EPOCH"
+}
 
 /// A parsed Dockerfile.
 pub struct Dockerfile {
@@ -66,13 +75,28 @@ impl Dockerfile {
         navigate::occurrences(&self.doc, &self.model, at)
     }
 
+    /// Every stage and variable the file names.
+    pub fn names(&self) -> Vec<Name> {
+        navigate::names(&self.doc, &self.model)
+    }
+
     /// Whether the stage or variable at byte `at` can be called `name`.
     pub fn can_rename(&self, at: usize, name: &str) -> bool {
         navigate::can_rename(&self.doc, &self.model, at, name)
     }
 
+    pub fn stage_count(&self) -> usize {
+        self.model.stages.len()
+    }
+
     /// The names of the stages, with their places.
     pub fn stages(&self) -> impl Iterator<Item = (&str, &Span)> {
         self.model.stages.iter().filter_map(|s| Some((s.name.as_deref()?, s.name_at.as_ref()?)))
+    }
+
+    /// The arguments a build can set, with their places.
+    pub fn args(&self) -> impl Iterator<Item = (&str, &Span)> {
+        let args = self.model.decls.iter().filter(|d| d.kind == model::VarKind::Arg);
+        args.map(|d| (d.name.as_str(), &d.at))
     }
 }

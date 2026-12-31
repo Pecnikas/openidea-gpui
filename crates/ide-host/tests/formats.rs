@@ -43,6 +43,7 @@ impl Fixture {
             Arc::new(move |event: IdeEvent| {
                 if let IdeEvent::Diagnostics { path, source, items } = event
                     && source.starts_with("openidea-")
+                    && source != ide_host::formats::DOCKERFILE_ADVICE
                 {
                     seen.lock().push((path.to_path_buf(), items));
                 }
@@ -252,6 +253,85 @@ async fn names_of_a_file_are_found_and_renamed() {
     let renamed = ops::lsp::lsp_rename(&f.host, "main", RequestId::next(), doc, at, "stage".into()).await.unwrap();
     let ide_core::FileEdit::Edit { edits, .. } = &renamed.edit.files[0] else { panic!("{renamed:?}") };
     assert_eq!(edits.len(), 2);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dockerfile_sees_the_project() {
+    let text = "FROM a:1 AS build\r\nCOPY src/main.rs gone.txt /x/\r\nCOPY out /x\r\n";
+    let f = Fixture::new(&[
+        ("docker/Dockerfile", text),
+        ("src/main.rs", ""),
+        ("out/a", ""),
+        (".dockerignore", "# none\nout\n"),
+        (".gitignore", "*.tmp\n"),
+    ]);
+    let doc = f.show("docker/Dockerfile").await;
+    let ignored = "`out` is kept out of the build by `out` in `.dockerignore`";
+    f.problems("docker/Dockerfile", &["There is no `gone.txt` in the build context, the project folder", ignored])
+        .await;
+    // A file that comes and the unsaved text of the ignore file count at once.
+    std::fs::write(f.root.join("gone.txt"), "").unwrap();
+    f.problems("docker/Dockerfile", &[ignored]).await;
+    let rules = f.open(".dockerignore").await;
+    edit(&f.host.project("main").unwrap(), rules, "# none\n");
+    f.problems("docker/Dockerfile", &[]).await;
+
+    let labels = f.completion(doc, 1, 9).await;
+    assert_eq!(labels, ["main.rs"]);
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(1, 12), goto).await.unwrap();
+    assert_eq!(found.iter().map(|l| l.path.to_path_buf()).collect::<Vec<_>>(), [f.root.join("src/main.rs")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compose_and_its_dockerfile_know_each_other() {
+    let compose = "services:\n  web:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n      target: biuld\n    \
+                   depends_on: [db]\n";
+    let f = Fixture::new(&[
+        ("compose.yaml", compose),
+        ("docker/Dockerfile", "FROM a:1 AS build\nCOPY run.sh /x\n"),
+        // Not in the context Compose gives.
+        ("docker/run.sh", ""),
+    ]);
+    let doc = f.show("compose.yaml").await;
+    let stage = "There is no stage `biuld` in `docker/Dockerfile`. Did you mean `build`?";
+    f.problems("compose.yaml", &[stage, "There is no service `db`"]).await;
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(4, 20), goto).await.unwrap();
+    assert_eq!(found[0].path.to_path_buf(), f.root.join("docker/Dockerfile"));
+    f.show("docker/Dockerfile").await;
+    let missing = "There is no `run.sh` in the build context, the project folder";
+    f.problems("docker/Dockerfile", &[missing]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_misspelt_instruction_has_a_fix() {
+    let f = Fixture::new(&[("Dockerfile", "FROM a:1\nRUM é && x\n")]);
+    let doc = f.show("Dockerfile").await;
+    f.problems("Dockerfile", &["Unknown instruction `RUM`. Did you mean `RUN`?"]).await;
+    let at = ide_core::Range::point(Pos::new(1, 1));
+    let actions = ops::lsp::lsp_code_actions(&f.host, "main", doc, at, Vec::new()).await.unwrap();
+    assert_eq!(actions.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Change to `RUN`"]);
+    ops::lsp::lsp_apply_code_action(&f.host, "main", doc, actions[0].clone()).await.unwrap();
+    let text = f.host.project("main").unwrap().documents.text_snapshot(doc).unwrap().text;
+    assert_eq!(text, "FROM a:1\nRUN é && x\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owners_and_ignore_rules_are_checked() {
+    let f = Fixture::new(&[
+        (".github/CODEOWNERS", "* @all\n/src/ @dev\n/old/ @dev\n"),
+        (".gitignore", "build/\n!build/keep\n"),
+        ("src/main.rs", ""),
+    ]);
+    let owners = f.show(".github/CODEOWNERS").await;
+    f.problems(".github/CODEOWNERS", &["No file matches this path"]).await;
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", owners, Pos::new(1, 2), goto).await.unwrap();
+    assert_eq!(found[0].path.to_path_buf(), f.root.join("src/main.rs"));
+    f.show(".gitignore").await;
+    let closed = "Git does not look into `build/`, which `build/` on line 1 ignores. Ignore `build/*` instead";
+    f.problems(".gitignore", &[closed]).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

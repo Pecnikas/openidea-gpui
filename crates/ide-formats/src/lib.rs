@@ -4,12 +4,15 @@
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
 mod complete;
+pub mod compose;
 mod docker;
 pub mod json;
 mod make;
 pub mod names;
+pub mod path_rules;
 mod plain;
 pub mod proto;
+mod rules;
 pub mod schema;
 pub mod toml;
 pub mod value;
@@ -17,6 +20,7 @@ mod xml;
 pub mod yaml;
 
 pub use complete::{Item, ItemKind};
+pub use ide_docker::dockerfile::{DiskFiles, Entry, Files, Project};
 use schema::Schema;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -58,6 +62,10 @@ pub enum Format {
     Jsonc,
     Yaml,
     Dockerfile,
+    Dockerignore,
+    /// `.gitignore` and the ignore files of tools that follow Git's rules.
+    Ignore,
+    CodeOwners,
     Makefile,
     Dotenv,
     Ini,
@@ -85,6 +93,8 @@ impl Format {
             "jsonc" => Self::Jsonc,
             "yaml" => Self::Yaml,
             "dockerfile" => Self::Dockerfile,
+            "ignore" => rules::format(path)?,
+            "codeowners" => Self::CodeOwners,
             "makefile" => Self::Makefile,
             "dotenv" => Self::Dotenv,
             "ini" => Self::Ini,
@@ -101,6 +111,9 @@ impl Format {
             Self::Json | Self::Jsonc => "JSON",
             Self::Yaml => "YAML",
             Self::Dockerfile => "Dockerfile",
+            Self::Dockerignore => ".dockerignore",
+            Self::Ignore => "Ignore",
+            Self::CodeOwners => "CODEOWNERS",
             Self::Makefile => "Makefile",
             Self::Dotenv => "dotenv",
             Self::Ini => "INI",
@@ -134,7 +147,9 @@ impl Format {
             Self::Toml => &[".", "=", "[", "\"", "{", ","],
             Self::Json | Self::Jsonc => &["\"", ":"],
             Self::Yaml => &[":", "-"],
-            Self::Dockerfile => &["$", "{", "-", "="],
+            Self::Dockerfile => &["$", "{", "-", "=", "/", ","],
+            Self::Dockerignore | Self::Ignore => &["/"],
+            Self::CodeOwners => &["/", "@"],
             Self::Dotenv => &["$", "{"],
             Self::Ini | Self::Properties => &["=", "["],
             Self::Proto => &[".", "\"", "(", "<"],
@@ -233,19 +248,35 @@ pub struct Context<'a> {
     pub imports: &'a dyn Fn() -> Vec<String>,
     /// One level of indentation.
     pub indent: &'a str,
+    /// The files of the project and the file's place among them.
+    pub project: Option<Project<'a>>,
+    /// Every file of the project the index knows, sorted, as [`Project`] writes paths; `None` while it is not ready.
+    pub indexed: &'a dyn Fn() -> Option<Vec<String>>,
+    /// Whether nobody waits for the answer any more.
+    pub cancelled: &'a dyn Fn() -> bool,
 }
 
 impl Context<'static> {
     /// A file on its own.
-    pub const NONE: Self =
-        Self { schema: &|_| None, siblings: &Vec::new, import: &|_| None, imports: &Vec::new, indent: "  " };
+    pub const NONE: Self = Self {
+        schema: &|_| None,
+        siblings: &Vec::new,
+        import: &|_| None,
+        imports: &Vec::new,
+        indent: "  ",
+        project: None,
+        indexed: &|| None,
+        cancelled: &|| false,
+    };
 }
 
 /// Every problem of a file; those of a schema only where the syntax is sound.
 pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
     let File { format, path, text } = file;
     match format {
-        Format::Dockerfile => return docker::check(text),
+        Format::Dockerfile => return docker::check(text, context),
+        Format::Dockerignore => return docker::check_ignore(text, context),
+        Format::Ignore | Format::CodeOwners => return rules::check(format, text, context),
         Format::Makefile => return make::check(text),
         Format::Proto => return proto::check(text, context),
         Format::Xml => return xml::check(text),
@@ -263,10 +294,21 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
             if let Some(schema) = (context.schema)(document) {
                 problems.extend(schema.validate(document, format.schema_severity()));
             }
+            if format == Format::Yaml && compose::applies(path, document) {
+                problems.extend(compose::check(text, document, context));
+            }
         }
     }
     problems.sort_by_key(|p| (p.span.start, p.span.end));
     problems
+}
+
+/// What could be better in a file without mistakes: apart from [`check`], so that it can be turned off as a whole.
+pub fn advice(file: File<'_>) -> Vec<Problem> {
+    match file.format {
+        Format::Dockerfile => docker::advice(file.text),
+        _ => Vec::new(),
+    }
 }
 
 /// `text` formatted with `indent` per level; `None` when it has syntax errors or the format has no formatter here.
@@ -282,14 +324,21 @@ pub fn format(format: Format, text: &str, indent: &str, config: Option<&str>) ->
 /// What the caret can become.
 pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
     match file.format {
-        Format::Dockerfile => docker::complete(file.text, offset),
+        Format::Dockerfile => docker::complete(file.text, offset, context),
+        Format::Dockerignore | Format::Ignore | Format::CodeOwners => {
+            rules::complete(file.format, file.text, offset, context)
+        }
         Format::Makefile => Vec::new(),
         Format::Proto => proto::complete(file.text, offset, context),
         Format::Xml => xml::complete(file.text, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
         }
-        format => complete::complete(format, file.text, offset, context.schema, context.indent),
+        format => {
+            let mut items = in_compose(file, |d| compose::complete(file.text, d, offset, context)).unwrap_or_default();
+            items.extend(complete::complete(format, file.text, offset, context.schema, context.indent));
+            items
+        }
     }
 }
 
@@ -297,11 +346,16 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
 pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
     match file.format {
         Format::Dockerfile => docker::hover(file.text, offset),
+        Format::Dockerignore | Format::Ignore | Format::CodeOwners => {
+            rules::hover(file.format, file.text, offset, context)
+        }
         Format::Makefile => None,
         Format::Proto => proto::hover(file.text, offset, context),
         Format::Xml => xml::hover(file.text, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
-        format => complete::hover(format, file.text, offset, context.schema),
+        format => in_compose(file, |d| compose::hover(file.text, d, offset, context))
+            .flatten()
+            .or_else(|| complete::hover(format, file.text, offset, context.schema)),
     }
 }
 
@@ -365,4 +419,57 @@ pub fn names(file: File<'_>) -> Vec<names::Names> {
         Format::Dotenv => plain::names(file.format, file.path, file.text),
         _ => Vec::new(),
     }
+}
+
+/// An edit that settles a problem.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Fix {
+    pub title: String,
+    /// Of the problem.
+    pub problem: Span,
+    /// The problem's code.
+    pub code: &'static str,
+    /// What `text` replaces.
+    pub span: Span,
+    pub text: String,
+}
+
+/// The fixes of the problems [`check`] finds.
+pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
+    match file.format {
+        Format::Dockerfile => docker::fixes(file.text, context),
+        Format::Dockerignore => docker::ignore_fixes(file.text, context),
+        Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text),
+        _ => Vec::new(),
+    }
+}
+
+/// A place to go to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    /// From the root of the [`Project`]; `None` in the same file.
+    pub path: Option<String>,
+    pub span: Span,
+}
+
+/// Where what is at `offset` is declared, or the files it names, for formats that reach into other files. An empty
+/// list: it is a declaration itself.
+pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    match file.format {
+        Format::Dockerfile => docker::definition(file.text, offset, context),
+        Format::Dockerignore | Format::Ignore | Format::CodeOwners => {
+            rules::definition(file.format, file.text, offset, context)
+        }
+        Format::Yaml => in_compose(file, |d| compose::definition(file.text, d, offset, context)).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// Runs `ask` on the document of a Compose file.
+fn in_compose<T>(file: File<'_>, ask: impl FnOnce(&Node) -> T) -> Option<T> {
+    if file.format != Format::Yaml || !file.text.contains("services") {
+        return None;
+    }
+    let documents = documents(Format::Yaml, file.text).0;
+    documents.first().filter(|d| compose::applies(file.path, d)).map(ask)
 }

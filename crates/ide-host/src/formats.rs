@@ -4,6 +4,7 @@
 //! it or restoring a hidden tab creates no [`Service`]. Schemas load when a shown file needs them, each on its own,
 //! and go a while after the last file that uses them is closed.
 
+mod files;
 mod imports;
 mod names;
 mod schemas;
@@ -17,6 +18,7 @@ use ide_core::{
 use ide_formats::schema::Schema;
 use ide_formats::value::Node;
 use ide_formats::{Context, Format, Item, ItemKind, Problem, Severity};
+use ide_index::ProjectIndex;
 use ide_lsp::types::{CompletionItem, CompletionKind, CompletionList, Hover, Markup};
 use ide_text::{AppliedChange, Document};
 use ide_workspace::Documents;
@@ -37,6 +39,12 @@ const RELEASE_AFTER: Duration = Duration::from_secs(60);
 const MAX_BYTES: usize = 4 << 20;
 /// How long a completion waits for a schema that is still being downloaded.
 const SCHEMA_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long a check waits for the index of the project.
+const INDEX_WAIT: Duration = Duration::from_secs(60);
+
+/// The source of the advice on Dockerfiles.
+pub const DOCKERFILE_ADVICE: &str = "openidea-dockerfile-advice";
 
 struct Open {
     path: PathBuf,
@@ -61,6 +69,7 @@ pub struct Formats {
     seen: Mutex<HashSet<DocId>>,
     closed: AtomicBool,
     documents: Arc<Documents>,
+    index: Arc<ProjectIndex>,
     languages: Arc<ide_language::LanguageRegistry>,
     settings: Arc<SettingsStore>,
     root: PathBuf,
@@ -114,6 +123,7 @@ impl Formats {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         documents: &Arc<Documents>,
+        index: Arc<ProjectIndex>,
         languages: Arc<ide_language::LanguageRegistry>,
         settings: Arc<SettingsStore>,
         root: PathBuf,
@@ -127,6 +137,7 @@ impl Formats {
             seen: Mutex::default(),
             closed: AtomicBool::new(false),
             documents: documents.clone(),
+            index,
             languages,
             settings,
             root,
@@ -255,7 +266,8 @@ impl Formats {
         // Syntax problems do not wait for a download.
         let known = schemas.settled(&self.sources(&snapshot));
         if !known {
-            let quick = self.with_context(&snapshot, &|_| None, |c| ide_formats::check(snapshot.file(), c));
+            let quick =
+                self.with_context(&snapshot, &|_| None, Some(cancel), |c| ide_formats::check(snapshot.file(), c));
             self.publish(doc, &snapshot, quick, Vec::new(), cancel);
         }
         let uses = Mutex::new(Vec::new());
@@ -267,7 +279,7 @@ impl Formats {
             uses.lock().push(schema.url().to_owned());
             Some(schema)
         };
-        let found = self.with_context(&snapshot, &pick, |c| ide_formats::check(snapshot.file(), c));
+        let found = self.with_context(&snapshot, &pick, Some(cancel), |c| ide_formats::check(snapshot.file(), c));
         self.publish(doc, &snapshot, found, uses.into_inner(), cancel);
     }
 
@@ -281,6 +293,7 @@ impl Formats {
     ) {
         let document = Document::new(&of.text);
         let items = problems.into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
+        let advice = ide_formats::advice(of.file()).into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
         let mut service = self.service.lock();
         let Some(open) = service.as_mut().and_then(|s| s.documents.get_mut(&doc)) else { return };
         if cancel.is_cancelled() || !self.documents.version(doc).is_ok_and(|v| v == of.version) {
@@ -290,10 +303,19 @@ impl Formats {
             open.uses = uses;
         }
         if open.path != of.path {
+            self.emit_advice(&open.path, open.format, Vec::new());
             self.emit(&open.path, open.format, Vec::new());
             open.path = of.path.clone();
         }
+        self.emit_advice(&of.path, of.format, advice);
         self.emit(&of.path, of.format, items);
+    }
+
+    /// An inspection of its own, `DOCKERFILE_ADVICE`.
+    fn emit_advice(&self, path: &Path, format: Format, items: Vec<Diagnostic>) {
+        if format == Format::Dockerfile {
+            self.sink.emit(IdeEvent::Diagnostics { path: path.into(), source: DOCKERFILE_ADVICE.into(), items });
+        }
     }
 
     fn emit(&self, path: &Path, format: Format, items: Vec<Diagnostic>) {
@@ -306,6 +328,7 @@ impl Formats {
         let Some(service) = guard.as_mut() else { return };
         let Some(open) = service.documents.remove(&doc) else { return };
         open.cancel.cancel();
+        self.emit_advice(&open.path, open.format, Vec::new());
         self.emit(&open.path, open.format, Vec::new());
         let generation = service.generation;
         drop(guard);
@@ -352,15 +375,31 @@ impl Formats {
         schemas.schema(&source.for_document(node)?, &self.sources(of), node)
     }
 
-    fn with_context<T>(&self, of: &Snapshot, schema: ide_formats::Pick<'_>, run: impl FnOnce(&Context<'_>) -> T) -> T {
-        let files = imports::Imports::new(self, &of.path);
+    /// `cancel`: of a check, which can wait for the index; an answer to the user cannot.
+    fn with_context<T>(
+        &self,
+        of: &Snapshot,
+        schema: ide_formats::Pick<'_>,
+        cancel: Option<&CancellationToken>,
+        run: impl FnOnce(&Context<'_>) -> T,
+    ) -> T {
+        let imports = imports::Imports::new(self, &of.path);
         let xml = of.format == Format::Xml;
+        let project = files::ProjectFiles::new(self, &of.path);
+        let project = project.as_ref();
+        let contexts = match project {
+            Some((files, path)) if of.format == Format::Dockerfile => files::contexts(files, path),
+            _ => Vec::new(),
+        };
         run(&Context {
             schema,
             siblings: &|| siblings(of),
-            import: &|name| if xml { files.schema(name) } else { files.open(name) },
-            imports: &|| files.all(),
+            import: &|name| if xml { imports.schema(name) } else { imports.open(name) },
+            imports: &|| imports.all(),
             indent: "  ",
+            project: project.map(|(files, path)| ide_formats::Project { files, path, contexts: &contexts }),
+            indexed: &|| self.indexed(if cancel.is_some() { INDEX_WAIT } else { Duration::ZERO }),
+            cancelled: &|| cancel.is_some_and(CancellationToken::is_cancelled),
         })
     }
 
@@ -374,7 +413,7 @@ impl Formats {
         self.shown(doc);
         let (this, schemas) = (self.clone(), self.schemas()?);
         let answer = tokio::task::spawn_blocking(move || {
-            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), |c| ask(&snapshot, c))
+            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), None, |c| ask(&snapshot, c))
         });
         match tokio::time::timeout(SCHEMA_WAIT, answer).await {
             Ok(Ok(answer)) => Some(answer),
@@ -470,6 +509,7 @@ impl Formats {
         if let Some(service) = self.service.lock().take() {
             for open in service.documents.into_values() {
                 open.cancel.cancel();
+                self.emit_advice(&open.path, open.format, Vec::new());
                 self.emit(&open.path, open.format, Vec::new());
             }
         }
@@ -550,10 +590,15 @@ fn completion(document: &Document, text: &str, n: usize, item: Item) -> Completi
 pub(crate) struct FormatsObserver(pub std::sync::Weak<Formats>);
 
 impl DocumentObserver for FormatsObserver {
-    fn changed(&self, id: DocId, _: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
+    fn changed(&self, id: DocId, path: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
         let Some(formats) = self.0.upgrade() else { return };
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
+        }
+        // Files on screen follow the ones they use as they are typed in.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with(".dockerignore") || name == ".env" {
+            formats.look_again();
         }
     }
 

@@ -36,11 +36,16 @@ struct Lexer<'a> {
     lookup: Lookup<'a>,
     uses: Vec<Use>,
     exact: bool,
+    /// `${…}` open at once.
+    depth: usize,
 }
+
+/// Nobody writes more by hand, and the build's own lexer would run out of stack.
+const MAX_DEPTH: usize = 100;
 
 /// Expands `text` with the values of `lookup`.
 pub fn expand(text: &str, escape: char, lookup: Lookup) -> Result<Expanded, Error> {
-    let mut lexer = Lexer { text, at: 0, escape, lookup, uses: Vec::new(), exact: true };
+    let mut lexer = Lexer { text, at: 0, escape, lookup, uses: Vec::new(), exact: true, depth: 0 };
     let out = lexer.until(None)?;
     Ok(Expanded { text: out, uses: lexer.uses, exact: lexer.exact })
 }
@@ -150,6 +155,16 @@ impl Lexer<'_> {
     }
 
     fn dollar(&mut self) -> Result<String, Error> {
+        if self.depth == MAX_DEPTH {
+            return self.error(self.at, "Too many `${…}` inside each other");
+        }
+        self.depth += 1;
+        let value = self.variable();
+        self.depth -= 1;
+        value
+    }
+
+    fn variable(&mut self) -> Result<String, Error> {
         let start = self.at;
         self.next();
         if self.peek() != Some('{') {
@@ -227,7 +242,7 @@ impl Lexer<'_> {
 /// The words of a shell line, quotes kept, with `<< EOF` as one word. Empty for a line BuildKit cannot read, which then
 /// opens no heredoc.
 pub fn shell_words(text: &str) -> Vec<Span> {
-    let mut lexer = Lexer { text, at: 0, escape: '\\', lookup: &|_| None, uses: Vec::new(), exact: true };
+    let mut lexer = Lexer { text, at: 0, escape: '\\', lookup: &|_| None, uses: Vec::new(), exact: true, depth: 0 };
     let mut words = Vec::new();
     let mut start = None;
     while let Some(c) = lexer.peek() {

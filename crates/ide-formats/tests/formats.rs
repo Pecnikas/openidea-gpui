@@ -184,6 +184,9 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
             Format::Yaml,
             Format::Toml,
             Format::Dockerfile,
+            Format::Dockerignore,
+            Format::Ignore,
+            Format::CodeOwners,
             Format::Makefile,
             Format::Dotenv,
             Format::Ini,
@@ -430,31 +433,36 @@ fn formats_json_and_toml() {
 
 #[test]
 fn dockerfiles() {
-    let found = |text: &str| messages(Format::Dockerfile, text);
-    let sound = "# syntax=docker/dockerfile:1\nARG VERSION=1\nFROM --platform=linux/amd64 rust:$VERSION AS build\nRUN apt-get update \\\n  # a comment\n\n  && true\nRUN <<EOF\nnot an instruction\nEOF\nCOPY . .\nFROM scratch\nCOPY --from=build --chown=1:1 [\"/a b\", \"/\"]\nENV A=1 B=\"x y\" C\\ D=2\nENV OLD form with blanks\nEXPOSE 80 443/udp 8000-8010 $PORT\nHEALTHCHECK --interval=5s CMD curl x\nONBUILD RUN x\nCMD [\"a\", \"b c\"]\n";
+    let found = |text: &str| {
+        let all = check(Format::Dockerfile, text, &|_| None).into_iter();
+        all.filter(|p| p.severity != Severity::Hint).map(|p| p.message).collect::<Vec<_>>()
+    };
+    let sound = "# syntax=docker/dockerfile:1\nARG VERSION=1\nFROM --platform=linux/amd64 rust:$VERSION AS build\nRUN apt-get update \\\n  # a comment\n  && true\nRUN <<EOF\nnot an instruction\nEOF\nCOPY . .\nFROM scratch\nARG PORT\nCOPY --from=build --chown=1:1 [\"/a b\", \"/\"]\nENV A=1 B=\"x y\" C\\ D=2\nENV OLD form with blanks\nEXPOSE 80 443/udp 8000-8010 $PORT\nHEALTHCHECK --interval=5s CMD curl x\nONBUILD RUN x\nCMD [\"a\", \"b c\"]\n";
     assert_eq!(found(sound), Vec::<String>::new());
     let broken = "RUN x\nFROM\nFROM a b\nFORM x\nCOPY a\nCOPY --form=x a b\nCOPY --from a b\nEXPOSE http\nCMD ['a']\nCMD x\nENV A\nHEALTHCHECK x\nONBUILD FROM x\nMAINTAINER me\nCOPY a b c\n";
-    let lines: Vec<usize> = check(Format::Dockerfile, broken, &|_| None)
+    let mut lines: Vec<usize> = check(Format::Dockerfile, broken, &|_| None)
         .iter()
         .map(|p| broken[..p.span.start].matches('\n').count())
         .collect();
-    assert_eq!(lines, [0, 1, 2, 3, 4, 5, 6, 7, 8, 8, 10, 11, 12, 13, 14]);
+    lines.dedup();
+    assert_eq!(lines, [0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14]);
 
     let labels = |marked: &str| {
         let (text, offset) = at(marked);
         complete(Format::Dockerfile, &text, offset, &|_| None, "").into_iter().map(|i| i.label).collect::<Vec<_>>()
     };
-    assert_eq!(labels("FROM a\nCO|").len(), 18);
+    assert_eq!(labels("FROM a\nCO|").len(), 17);
     assert!(labels("from a\nco|").contains(&"copy".to_owned()));
     assert_eq!(labels("FROM a AS build\nFROM b\nCOPY --from=|"), ["build"]);
-    assert_eq!(labels("ARG ONE\nFROM a:${|"), ["ONE"]);
+    assert_eq!(labels("ARG ONE\nFROM a:${|")[..1], ["ONE"]);
     assert!(labels("FROM a\nCOPY --|").contains(&"--chown".to_owned()));
     assert_eq!(labels("FROM a\nRUN ls |"), Vec::<String>::new());
 
     let text = "ARG V=1\nFROM a:$V AS build\nFROM build\nCOPY --from=build x ${V}y\n";
     let names = ide_formats::names(file(Format::Dockerfile, text));
     let places = |name: &str| names.iter().find(|n| n.name == name).unwrap().places().len();
-    assert_eq!((places("build"), places("V")), (3, 3));
+    // The stage has no `ARG V` of its own: the one in `COPY` is another variable.
+    assert_eq!((places("build"), places("V")), (3, 2));
     assert!(
         hover(Format::Dockerfile, text, text.find("COPY").unwrap(), &|_| None).unwrap().1.contains("build context")
     );

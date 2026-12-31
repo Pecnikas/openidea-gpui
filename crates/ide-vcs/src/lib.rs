@@ -1076,7 +1076,6 @@ mod metadata_watch;
 pub use metadata_watch::MetadataWatch;
 mod ops;
 mod patch;
-pub mod path_rules;
 mod preserve;
 mod push_preview;
 mod push_report;

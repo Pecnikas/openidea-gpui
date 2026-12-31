@@ -1,0 +1,13 @@
+services:
+  web:
+    build:
+      context: .
+      target: build
+    depends_on: [db, cahce]
+    ports: ["8080:80"]
+    env_file: gone.env
+  cache:
+    image: "redis:${VERSION"
+    depends_on: [web]
+    ports: ["8080:6379"]
+    volumes: ["data:/data"]

@@ -286,3 +286,19 @@ fn unfinished_text_does_not_panic() {
         file.occurrences(at);
     }
 }
+
+/// No step takes the square of the file's size, and nesting does not run out of stack.
+#[test]
+fn big_files_stay_fast() {
+    let started = std::time::Instant::now();
+    let nested = format!("FROM a\nENV A={}", "${A:-".repeat(20_000));
+    let same = format!("FROM a\n{}", "ENV A=$A\nRUN echo $A\n".repeat(3_000));
+    let long = format!("ARG A\nFROM a\nRUN x{}", " \\\n  y $A".repeat(10_000));
+    for text in [nested, same, long] {
+        let file = Dockerfile::new(&text);
+        file.problems(None);
+        file.names();
+        file.occurrences(text.len() - 1);
+    }
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}

@@ -4,7 +4,7 @@
 //! dockerfile-language-server-nodejs, buf (without its lint rules) and LemMinX 0.29 report.
 
 use ide_formats::schema::Schema;
-use ide_formats::{Context, File, Format, check, own_schema};
+use ide_formats::{Context, File, Format, Severity, check, own_schema};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +17,7 @@ fn corpus() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus")
 }
 
-fn problems(file: &str) -> Vec<(usize, String)> {
+fn problems(file: &str) -> Vec<(usize, String, Severity)> {
     let path = corpus().join(file);
     let text = std::fs::read_to_string(&path).unwrap();
     let extension = path.extension().unwrap().to_str().unwrap();
@@ -29,7 +29,7 @@ fn problems(file: &str) -> Vec<(usize, String)> {
     });
     let found =
         check(File { format, path: &path, text: &text }, &Context { schema: &|_| schema.clone(), ..Context::NONE });
-    found.into_iter().map(|p| (text[..p.span.start].matches('\n').count(), p.message)).collect()
+    found.into_iter().map(|p| (text[..p.span.start].matches('\n').count(), p.message, p.severity)).collect()
 }
 
 #[test]
@@ -39,13 +39,15 @@ fn finds_no_less_than_the_servers() {
     let mut missed = Vec::new();
     for (file, lines) in &servers {
         let found = problems(file);
-        if file.starts_with("valid/") && !found.is_empty() {
+        // Advice is no mistake.
+        if file.starts_with("valid/") && found.iter().any(|(.., s)| *s != Severity::Hint) {
             missed.push(format!("{file}: {found:?} in a valid file"));
         }
         // A bracket never closed is reported where it opens or where that shows.
         let near = if file.contains("unclosed") { 2 } else { 1 };
         for line in lines {
-            if !ELSEWHERE.contains(&(file.as_str(), *line)) && !found.iter().any(|(at, _)| at.abs_diff(*line) <= near) {
+            if !ELSEWHERE.contains(&(file.as_str(), *line)) && !found.iter().any(|(at, ..)| at.abs_diff(*line) <= near)
+            {
                 missed.push(format!("{file}:{}: the server reports it, here {found:?}", line + 1));
             }
         }
