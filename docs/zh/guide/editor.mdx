@@ -105,6 +105,8 @@ description: "多光标与选区、行编辑、剪贴板历史、代码折叠、
 
 其他 Go 字符串也会显示其组成部分：格式动词（`%s`、`%w`）、内容为 JSON 的原始字符串、传给 `regexp` 的模式、结构体标签的键和选项，以及 `"GET /books/{id}"` 这类路由的方法和 `{参数}`。在 SQL 迁移中，goose（`-- +goose Up`）和 dbmate（`-- migrate:up`）的命令会与注释区分开来。
 
+在 Kotlin 中，jOOQ 和 JDBC 接受 SQL 的调用同样不需要注释，参见 [jOOQ](/zh/languages/java#jooq)。
+
 在 **Database** 工具窗口中连接数据源后，上述各语言的 SQL 字符串会补全表、列和别名，无论 SQL 是由注释还是由代码识别的。数据库中不存在的表或列会标记为 **Unresolved table** 或 **Unresolved column**；只有运行时才知道的部分不检查。OpenIDEA 不会为此自动连接数据源。该检查位于 **Settings › Editor › Inspections › SQL**。
 
 在中间含有 `\n` 的 Java 字符串字面量上，**显示上下文操作**（`⌥↵` / `Alt+Enter`）› **Break string on '\n'** 会在每个 `\n` 之后将其拆开，得到用 `+` 连接、每行一个的字面量。

@@ -123,7 +123,7 @@ def handle(req):
             "colorProvider": True,
             "codeLensProvider": {"resolveProvider": True},
             "completionProvider": {"resolveProvider": True, "triggerCharacters": [".", "%"]},
-            "semanticTokensProvider": {"legend": {"tokenTypes": os.environ.get("FAKE_LS_LEGEND", "keyword").split(","), "tokenModifiers": []}, "full": True, "range": True},
+            "semanticTokensProvider": {"legend": {"tokenTypes": os.environ.get("FAKE_LS_LEGEND", "keyword").split(","), "tokenModifiers": ["declaration", "async"]}, "full": True, "range": True},
             "hoverProvider": True,
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
             "definitionProvider": True,
@@ -197,6 +197,11 @@ def handle(req):
         lines = params["range"] if "range" in params else None
         data, prev = [], 0
         for n, line in enumerate(lines_of(params["textDocument"]["uri"])):
+            # As kotlin-lsp marks a suspend function wherever it is named.
+            for i, load in enumerate(re.finditer(r"\bload\b", line)):
+                start = load.start() - (last if i else 0)
+                data += [0 if i else n - prev, start, 4, 0, 3 if line[: load.start()].endswith("fun ") else 2]
+                last, prev = load.start(), n
             m = re.search(r"\blet\b", line)
             if m and (not lines or lines["start"]["line"] <= n <= lines["end"]["line"]):
                 data += [n - prev, m.start(), 3, 0, 0]

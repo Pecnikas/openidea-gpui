@@ -385,6 +385,16 @@ mod tests {
     }
 
     #[test]
+    fn sql_in_kotlin_calls_is_coloured_without_a_comment() {
+        let text = "import org.jooq.impl.DSL\n\nval q = dsl.fetch(\"SELECT id FROM t WHERE a = $a\\nORDER BY 1\")\n";
+        for word in ["SELECT", "WHERE", "ORDER"] {
+            assert_eq!(name_of("kotlin", text, word).as_deref(), Some("keyword"), "{word}");
+        }
+        let other = text.replacen("dsl.", "api.", 1);
+        assert_ne!(name_of("kotlin", &other, "SELECT").as_deref(), Some("keyword"));
+    }
+
+    #[test]
     fn a_components_script_has_the_colours_of_its_language() {
         let theme = HighlightTheme::default_light();
         let script = "export default { methods: { save() { this.load(1) } } }";
