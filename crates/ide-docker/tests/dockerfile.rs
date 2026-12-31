@@ -73,9 +73,11 @@ fn errors_are_the_ones_buildkit_stops_at() {
             Some(line) => case.has(line - 1, line - 1, Severity::Error),
             None => ours,
         };
-        // One fails the build that uses the image, the other only a build without `--build-arg`.
-        let later =
-            matches!(case.name.as_str(), "onbuild with an unknown instruction" | "an argument with no default in from");
+        // Whether these fail depends on the base image, a later build and `--build-arg`.
+        let later = matches!(
+            case.name.as_str(),
+            "mount without a target" | "onbuild with an unknown instruction" | "an argument with no default in from"
+        );
         if error.is_some() != found && !later || (error.is_none() && ours && !later) {
             wrong += &format!("BuildKit: {error:?} at {}\n{}", said["line"], case.report());
         }

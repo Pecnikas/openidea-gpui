@@ -6,6 +6,7 @@
 "ok: backtick escape": [],
 "ok: platforms": [],
 "ok: run mounts": [],
+"ok: a mount over the working folder": [],
 "ok: shell tests are not json": [],
 "ok: onbuild": [],
 "ok: healthcheck off": [],

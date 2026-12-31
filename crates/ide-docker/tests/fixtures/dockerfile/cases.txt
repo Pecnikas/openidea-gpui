@@ -74,6 +74,11 @@ RUN --mount=type=secret,id=netrc,target=/root/.netrc,mode=0400 true
 RUN --mount=type=ssh --network=none --security=sandbox true
 RUN --mount=type=tmpfs,target=/tmp,size=64m true
 RUN --mount=type=cache,id=apt,target=/var/cache/apt,sharing=locked true
+=== ok: a mount over the working folder
+FROM alpine
+WORKDIR /src
+RUN --mount=type=bind ls
+RUN --mount=from=busybox ls
 === ok: shell tests are not json
 FROM alpine
 ARG A=1
