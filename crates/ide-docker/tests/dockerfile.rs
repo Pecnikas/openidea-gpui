@@ -56,7 +56,7 @@ fn good_files_have_no_problems() {
 }
 
 /// Its rules that are advice about style, not about what the file does.
-const ADVICE: [&str; 3] = ["JSONArgsRecommended", "FromAsCasing", "InvalidDefaultArgInFrom"];
+const ADVICE: [&str; 4] = ["JSONArgsRecommended", "SecretsUsedInArgOrEnv", "FromAsCasing", "InvalidDefaultArgInFrom"];
 
 #[test]
 fn errors_are_the_ones_buildkit_stops_at() {
@@ -124,4 +124,24 @@ fn everything_the_language_server_finds_is_found() {
     }
     assert_eq!(missed, "");
     assert!(ours > theirs, "files with problems: {ours} here, {theirs} by the server");
+}
+
+/// The advice BuildKit gives too is given for the same lines.
+#[test]
+fn shared_advice_is_the_same_as_buildkits() {
+    let recorded: Value = serde_json::from_str(&fixture("buildkit.json")).unwrap();
+    for case in cases() {
+        let said = &recorded[&case.name];
+        // It stops at an error, before the advice; and it gives some on an empty `CMD`, which runs nothing.
+        if said["error"].is_string() || case.name == "ok: shell tests are not json" {
+            continue;
+        }
+        for (code, rule) in [("shell-form", "JSONArgsRecommended"), ("secret-in-image", "SecretsUsedInArgOrEnv")] {
+            let advice = Dockerfile::new(&case.text).advice();
+            let ours: Vec<u64> = advice.iter().filter(|p| p.code == code).map(|p| case.line(p.at.start) + 1).collect();
+            let lint = said["lint"].as_array().into_iter().flatten().filter_map(|l| l.as_str()?.split_once(':'));
+            let theirs: Vec<u64> = lint.filter(|(r, _)| *r == rule).map(|(_, line)| line.parse().unwrap()).collect();
+            assert_eq!(ours, theirs, "{code} in {:?}", case.name);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 //! Code intelligence for Dockerfiles, without a language server: problems, completion, descriptions and navigation.
 //! Pure functions of the text; the build context is read through [`Files`].
 
+mod advice;
 mod check;
 mod complete;
 mod context;
@@ -9,6 +10,7 @@ mod expand;
 mod model;
 mod navigate;
 mod parse;
+mod skip;
 mod spec;
 
 pub use check::{Fix, Problem, Severity};
@@ -32,7 +34,16 @@ impl Dockerfile {
     }
 
     pub fn problems(&self, project: Option<&Project>) -> Vec<Problem> {
-        check::check(&self.doc, &self.model, project)
+        let mut found = check::check(&self.doc, &self.model, project);
+        skip::apply(&self.doc, &mut found, false);
+        found
+    }
+
+    /// Advice on what builds, but could be better.
+    pub fn advice(&self) -> Vec<Problem> {
+        let mut found = advice::advise(&self.doc, &self.model);
+        skip::apply(&self.doc, &mut found, true);
+        found
     }
 
     /// What can be written at byte `at`.

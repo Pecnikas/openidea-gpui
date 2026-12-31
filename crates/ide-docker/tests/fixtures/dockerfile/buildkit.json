@@ -129,5 +129,7 @@
 "network that does not exist": {"error":"dockerfile parse error on line 2: invalid network mode \"bridge\"","line":2},
 "arguments before from are not visible in a stage": {"lint":["UndefinedVar:3"]},
 "a variable that is not declared": {"lint":["UndefinedVar:3","WorkdirRelativePath:3"]},
-"a platform argument that is not declared": {"lint":["UndefinedVar:2"]}
+"a platform argument that is not declared": {"lint":["UndefinedVar:2"]},
+"secrets and commands in shell form": {"lint":["JSONArgsRecommended:5","SecretsUsedInArgOrEnv:2","SecretsUsedInArgOrEnv:3"]},
+"shell form with a shell of its own": {}
 }
