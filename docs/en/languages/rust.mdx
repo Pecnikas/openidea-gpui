@@ -104,6 +104,14 @@ The **GPUI Actions** plugin ([`plugins/official/gpui`](https://github.com/l0ng-a
 
 GPUI's inspector shows where an element was created as `path:line:column`. Paste it into **Go to File** (`⌘⇧O` / `Ctrl+Shift+N`) to open it.
 
+A package that depends on `console-subscriber` has two more run configurations: **cargo run … for tokio-console**, which builds with `--cfg tokio_unstable`, and **tokio-console**, which shows the tasks of the running program in a console. The second needs `cargo install tokio-console`.
+
+## SQL and sqlx
+
+- SQL is highlighted in strings without a comment: a statement (`SELECT … FROM`), or what the `query…` functions and macros of sqlx, `diesel::sql_query`, `QueryBuilder` and the `query…` and `execute` methods of a connection take. The values of `format!` stay outside it.
+- With a data source connected in the **Database** tool window, tables and columns complete in these strings, and those the database doesn't have are marked. See [the editor guide](/en/guide/editor).
+- A struct given to `query_as` is marked when the query returns no column for one of its fields, without a database. `rename`, `rename_all`, `default`, `skip` and `flatten` are followed; a query with `*` or an expression without a name is left alone.
+
 ## Diesel
 
 - `diesel::table!` macros are compared with the connected database: tables and columns it doesn't have are marked, and so is a table whose macro leaves out columns. Run **diesel migration run** or `diesel print-schema` to bring them together.

@@ -171,7 +171,6 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
         cx,
         &[("Cargo.toml", manifest.as_bytes()), ("src/lib.rs", AXUM.as_bytes()), ("src/users.rs", users.as_bytes())],
     );
-    rig.trust();
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let ws = rig.ws.clone();
     let open = |rig: &mut Rig, name: &str| {
@@ -193,7 +192,9 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
         });
     };
     let captures = "Axum 0.8 panics at startup: parameters are written '{name}' and '{*rest}'";
+    // A file that was open before the project was trusted gets its marks too.
     let view = open(&mut rig, "src/lib.rs");
+    rig.trust();
     marked(&mut rig, &[(7, captures)]);
     rig.until("the icons", |cx| {
         let rows = view.read_with(cx, |v, _| v.decor.marks.endpoints()).into_iter().map(|(row, _)| row);
