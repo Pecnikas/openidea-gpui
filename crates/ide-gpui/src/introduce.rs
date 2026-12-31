@@ -4,6 +4,7 @@
 
 use crate::editor::DocView;
 use gpui_kit::*;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -158,6 +159,18 @@ fn tokens(text: &str, offset: usize) -> Vec<Token<'_>> {
     TOKEN.find_iter(text).map(|m| Token { text: m.as_str(), from: offset + m.start() }).collect()
 }
 
+/// Whether the name at `from` is a member of what stands before it.
+fn member(text: &str, from: usize) -> bool {
+    let lead = text[..from].trim_end();
+    lead.ends_with('.') || lead.ends_with("->") || lead.ends_with("::")
+}
+
+/// Whether the line of `from` imports names.
+fn imported(text: &str, from: usize) -> bool {
+    let line = text[..from].rsplit('\n').next().unwrap_or_default().trim_start();
+    ["import ", "use ", "using ", "from "].iter().any(|word| line.starts_with(word))
+}
+
 /// Tokens of `after` outside the longest common token subsequence with `before`.
 fn inserted<'a>(before: &[Token<'_>], after: &'a [Token<'a>]) -> Vec<&'a Token<'a>> {
     let (n, m) = (before.len(), after.len());
@@ -217,7 +230,7 @@ pub fn introduced_name(language: &str, before: &str, after: &str) -> Option<(Str
     let new = tokens(&after[start..after_to], start);
     let mut by_name: Vec<(&str, Vec<usize>)> = Vec::new();
     for t in inserted(&old, &new) {
-        if !identifier(t.text) || keyword(t.text, language) {
+        if !identifier(t.text) || keyword(t.text, language) || imported(after, t.from) {
             continue;
         }
         match by_name.iter_mut().find(|(n, _)| *n == t.text) {
@@ -225,16 +238,15 @@ pub fn introduced_name(language: &str, before: &str, after: &str) -> Option<(Str
             None => by_name.push((t.text, vec![t.from])),
         }
     }
-    let score = |(name, at): &(&str, Vec<usize>)| (SERVER_DEFAULT.is_match(name) as usize) * 1000 + at.len();
+    let known: HashSet<&str> = tokens(before, 0).iter().filter(|t| !member(before, t.from)).map(|t| t.text).collect();
+    // A name the code used already, such as a parameter's type, is hardly the new one.
+    let score = |(name, at): &(&str, Vec<usize>)| (SERVER_DEFAULT.is_match(name), !known.contains(name), at.len());
     let (name, found) = by_name.iter().filter(|(_, at)| at.len() >= 2).max_by_key(|e| score(e))?.clone();
     // The server picked a name free in scope: every plain (non-member) use in the changed region is the new one.
     let spans = new
         .iter()
         .filter(|t| t.text == name)
-        .filter(|t| {
-            let lead = after[..t.from].trim_end();
-            !(lead.ends_with('.') || lead.ends_with("->") || lead.ends_with("::")) || found.contains(&t.from)
-        })
+        .filter(|t| !member(after, t.from) || found.contains(&t.from))
         .map(|t| t.from..t.from + name.len())
         .collect();
     Some((name.to_owned(), spans))
@@ -284,6 +296,26 @@ mod tests {
         assert!(found.iter().all(|s| !kt_after[..s.start].ends_with('.')));
 
         assert!(introduced_name("go", "a + b", "a - b").is_none());
+    }
+
+    #[test]
+    fn a_new_method_is_named_not_a_type_of_its_parameters() {
+        let before = "class Book {\n    Order place(String customer, String product) {\n        \
+            Order order = new Order(customer, product);\n        orders.add(order);\n        return order;\n    }\n}\n";
+        let after = "class Book {\n    Order place(String customer, String product) {\n        \
+            Order order = getOrder(customer, product);\n        return order;\n    }\n\n    \
+            private Order getOrder(String customer, String product) {\n        \
+            Order order = new Order(customer, product);\n        orders.add(order);\n        return order;\n    }\n}\n";
+        let (name, spans) = introduced_name("java", before, after).unwrap();
+        assert_eq!((name.as_str(), spans.len()), ("getOrder", 2));
+
+        // The import of its type is new too, and the name is one another method has.
+        let before = "import java.util.List;\n\nclass Book {\n    int size(int stream) {\n        return stream;\n    }\n\n    \
+            List<Order> all() {\n        return orders.stream().toList();\n    }\n}\n";
+        let after = "import java.util.List;\nimport java.util.stream.Stream;\n\nclass Book {\n    int size(int stream) {\n        \
+            return stream;\n    }\n\n    List<Order> all() {\n        Stream<Order> stream = orders.stream();\n        \
+            return stream.toList();\n    }\n}\n";
+        assert_eq!(introduced_name("java", before, after).unwrap().0, "stream");
     }
 
     #[test]
