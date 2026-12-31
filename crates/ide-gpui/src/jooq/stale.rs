@@ -69,6 +69,8 @@ impl Stale {
                     this.check(true, cx)
                 }
             }
+            // The build tells where the classes are generated.
+            BackendEvent::BuildLoaded => this.check(false, cx),
             _ => {}
         });
         let mut this = Self { backend, path, found: None, task: None, _events: events };
