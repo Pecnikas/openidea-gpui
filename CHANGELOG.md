@@ -4,6 +4,47 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+Configuration files without language servers, and toolkits for the libraries Go and Rust projects are built on.
+
+### Configuration files
+
+- JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server. The IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. Nothing of this is loaded before the first such file is opened.
+- Dockerfiles: errors by BuildKit's rules, completion of instructions, flags, stages, variables and paths, rename and quick fixes. `COPY` and `ADD` warn about a file that is missing or left out by `.dockerignore`, with a jump to the rule. Advice is an inspection of its own and follows `# check=skip=`.
+- Docker Compose: unknown services, networks and volumes, cycles, taken ports and missing files, links to the stages and arguments of the Dockerfile, variables from `.env`.
+- `.gitignore`, `.dockerignore` and CODEOWNERS: rules that have no effect, completion of paths, and the files a rule matches.
+- HOCON: `application.conf`, its variants for environments, `reference.conf` and includes are read as one configuration. `${path}` leads to the key in every layer, unknown substitutions are marked, and the hover shows the value of each layer with passwords and tokens hidden.
+- nginx and systemd: misplaced and misspelled directives and keys, descriptions, and links from `proxy_pass` to its `upstream`, through includes and between units.
+- justfiles: highlighting, Structure, errors, completion and navigation with `import` and `mod`. A recipe runs from its icon in the editor.
+- GraphQL: the schema is built from all files of the project, and operations are checked against it. GraphQL Config files are read.
+- `requirements.txt`: errors in package lines, repeated packages, and versions that conflict with the files of `-r` and `-c`.
+
+### Go
+
+- SQL in strings is highlighted without a `language=` comment, also when it is joined from constants, for `database/sql`, pgx, sqlx, go-jet and squirrel. Tables, columns and aliases complete from the connected data source; an unresolved one is a warning.
+- go-jet: Regenerate go-jet Code… runs the module's generator on a PostgreSQL data source, and the password stays out of the command. Generated code that no longer fits the connected database is a warning. Show Table in Database opens the table or column of `table.Book.Title`.
+
+### Rust
+
+- Axum: routes in Endpoints and Search Everywhere with their whole paths, across modules and crates, and an icon that makes a request. Routes that would stop the program at its start are errors while you type.
+- Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
+- Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
+- GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
+- Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
+
+### Changed
+
+- These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server and graphql-lsp. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
+- Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
+- `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
+- gopls no longer colours strings in Go. `// language=text` keeps a string plain.
+
+### Fixed
+
+- Remote development: a file with unsaved text can be saved after the connection was lost and restored.
+- Extract Method in Java renames the new method, not the type of a parameter.
+- Go to File closes Search Everywhere, and the other way round.
+- `go run`, `go generate` and `go mod` no longer open an empty test tree.
+
 ## [0.4.0] - 2026-12-31
 
 Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
