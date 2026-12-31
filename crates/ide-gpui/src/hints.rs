@@ -286,6 +286,8 @@ pub(crate) fn embedded_name(kind: ide_language::SyntaxHighlightKind) -> &'static
         K::Property => "property",
         K::FunctionCall => "function.call",
         K::Attribute => "attribute",
+        K::Escape => "string.escape",
+        K::Regexp => "string.regex",
         _ => "variable",
     }
 }
