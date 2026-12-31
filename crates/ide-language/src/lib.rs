@@ -49,7 +49,8 @@ pub use syntax::{
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{
-    EmbeddedSql, INJECTED_LANGUAGES, OutdatedToc, SQL_VALUE, heading_anchor, string_injections, takes_language_comments,
+    EmbeddedSql, INJECTED_LANGUAGES, OutdatedToc, SQL_VALUE, comment_injections, heading_anchor, sql_tokens,
+    takes_language_comments,
 };
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,

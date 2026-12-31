@@ -1,14 +1,19 @@
 //! IntelliJ IDEA's language injection comments: `// language=SQL`, `/* language=JSON */` or `# language=sql` right
 //! before a declaration, statement or argument names the language of the string that follows. Strings joined with `+`
-//! are one fragment. [`string_injections`] finds them for the editor's colours, with the SQL in Go strings that needs no
+//! are one fragment. [`comment_injections`] finds them for the editor's colours and [`sql_tokens`] the SQL that needs no
 //! comment (`gosql.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
+use super::highlight::SyntaxHighlightKind;
+use super::java_embedded::sql_pieces;
 use super::{Change, LanguageId, Syntax};
 use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::Node;
 
 mod gosql;
+
+/// A grammar, and the text in it.
+type Named = (Cow<'static, str>, Vec<Range<usize>>);
 
 /// Longer texts have no injected languages: they are looked for on every parse.
 const MAX_TEXT: usize = 1_000_000;
@@ -563,7 +568,7 @@ pub fn takes_language_comments(language: &str) -> bool {
 
 /// The strings in a tree of the grammar `language` that a comment gives a language: that language's grammar and the
 /// text in it.
-fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
+pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let Some(host) = Host::of(language).filter(|_| text.len() <= MAX_TEXT) else { return Vec::new() };
     let mut found = Vec::new();
     for (at, _) in text.match_indices("language") {
@@ -583,12 +588,33 @@ fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'stati
 
 /// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go
 /// code gives to a database. The comment decides where both say something.
-pub fn string_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
+pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let mut found = comment_injections(language, root, text);
-    if language == "go" && text.len() <= MAX_TEXT {
-        let named: Vec<_> = found.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
-        found.extend(gosql::find(root, text, &named).into_iter().map(|ranges| ("sql".into(), ranges)));
+    let detected = detected_sql(language, root, text, &found);
+    found.extend(detected.into_iter().map(|ranges| ("sql".into(), ranges)));
+    found
+}
+
+/// The SQL of [`string_injections`] that no comment names. A language that knows its SQL by the code has its place here.
+fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> Vec<Vec<Range<usize>>> {
+    if text.len() > MAX_TEXT {
+        return Vec::new();
     }
+    let named: Vec<_> = commented.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
+    match language {
+        "go" => gosql::find(root, text, &named),
+        _ => Vec::new(),
+    }
+}
+
+/// The tokens of the SQL that no comment names, in order. They are read one by one: such strings are often pieces of a
+/// statement, in which the grammar finds no keywords.
+pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, SyntaxHighlightKind)> {
+    let mut found = Vec::new();
+    for parts in detected_sql(language, root, text, &comment_injections(language, root, text)) {
+        sql_pieces(&parts, text, &mut found);
+    }
+    found.sort_by_key(|(range, _)| range.start);
     found
 }
 
