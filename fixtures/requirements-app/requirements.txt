@@ -1,0 +1,4 @@
+# What the app needs to run.
+flask>=3.0,<4
+requests>=2.31 ; python_version >= "3.9"
+python-dateutil==2.9.0

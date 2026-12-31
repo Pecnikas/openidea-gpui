@@ -7,14 +7,18 @@ mod complete;
 pub mod compose;
 mod conf;
 mod docker;
+pub mod graphql;
 pub mod json;
+pub mod just;
 mod make;
 pub mod names;
 pub mod path_rules;
 mod plain;
 pub mod proto;
+pub mod requirements;
 mod rules;
 pub mod schema;
+mod suggest;
 pub mod support;
 pub mod toml;
 pub mod value;
@@ -265,6 +269,9 @@ fn too_deep(text: &str) -> Option<usize> {
 /// The schema of one document of a file: every object of a Kubernetes manifest has its own.
 pub type Pick<'a> = &'a dyn Fn(&Node) -> Option<Arc<Schema>>;
 
+/// The files whose path a test accepts.
+pub type ProjectFiles<'a> = &'a dyn Fn(&dyn Fn(&Path) -> bool) -> Vec<PathBuf>;
+
 /// What a file is seen with.
 #[derive(Clone, Copy)]
 pub struct Context<'a> {
@@ -283,6 +290,8 @@ pub struct Context<'a> {
     pub list: &'a dyn Fn(&Path) -> Vec<String>,
     /// Whether the answer is no longer wanted.
     pub cancelled: &'a dyn Fn() -> bool,
+    /// The files of the project that a test of their path accepts; those Git ignores are left out.
+    pub files: ProjectFiles<'a>,
     /// One level of indentation.
     pub indent: &'a str,
     /// The files of the project and the file's place among them.
@@ -301,6 +310,7 @@ impl Context<'static> {
         root: None,
         read: &|_| None,
         list: &|_| Vec::new(),
+        files: &|_| Vec::new(),
         cancelled: &|| false,
         indent: "  ",
         project: None,
