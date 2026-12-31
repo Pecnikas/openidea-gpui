@@ -369,17 +369,16 @@ impl<'t> Reader<'t> {
         let mut names: Vec<(Node, Range<usize>)> = Vec::new();
         let mut cursor = tokens.walk();
         for token in tokens.children(&mut cursor) {
-            match (token.kind(), names.last_mut()) {
-                ("identifier" | "crate" | "self" | "super", last) => match last {
-                    // `users :: list`
-                    Some((_, range))
-                        if self.program.file(value.at.file).text[range.end..token.start_byte()].trim() == "::" =>
-                    {
-                        range.end = token.end_byte();
-                    }
-                    _ => names.push((token, token.byte_range())),
-                },
-                _ => {}
+            if !matches!(token.kind(), "identifier" | "crate" | "self" | "super") {
+                continue;
+            }
+            let text = self.program.file(value.at.file).text;
+            match names.last_mut() {
+                // `users :: list`
+                Some((_, range)) if text[range.end..token.start_byte()].trim() == "::" => {
+                    range.end = token.end_byte();
+                }
+                _ => names.push((token, token.byte_range())),
             }
         }
         let mut out = Vec::new();
