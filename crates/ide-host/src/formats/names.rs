@@ -49,7 +49,8 @@ impl Formats {
         if !targets.is_empty() {
             // On a declaration the usages are asked for.
             let own = found.filter(|f| f.declared.contains(&f.here));
-            return Some(own.map_or(targets, |found| usages(&found)));
+            let used = own.map(|found| usages(&found)).filter(|u| !u.is_empty());
+            return Some(used.unwrap_or(targets));
         }
         let found = found?;
         if found.declared.contains(&found.here) {
