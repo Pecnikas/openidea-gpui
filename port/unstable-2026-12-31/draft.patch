@@ -1,0 +1,102 @@
+diff --git a/crates/ide-gpui/tests/diff2.rs b/crates/ide-gpui/tests/diff2.rs
+index f31bc027a5..e60ff6439e 100644
+--- a/crates/ide-gpui/tests/diff2.rs
++++ b/crates/ide-gpui/tests/diff2.rs
+@@ -802,16 +802,14 @@ fn the_strip_follows_folded_imports_and_wrapped_lines(cx: &mut TestAppContext) {
+     let state = doc.read_with(&rig.cx, |d, _| d.state.clone());
+     let line = 21;
+     let lh = gpui_kit::px(22.);
+-    rig.until("the button level with its row", |cx| {
++    // The imports fold a moment after the editors open; until then line times height is the right place.
++    rig.until("the button level with a row that is not where line times height puts it", |cx| {
+         let Some(button) = cx.debug_bounds("diff-stage-0") else { return false };
+-        let Some(row) = state.read_with(cx, |s, _| s.row_bounds(line)) else { return false };
+-        (button.center().y - row.center().y).abs() < gpui_kit::px(8.)
++        let (row, input) = state.read_with(cx, |s, _| (s.row_bounds(line), s.input_bounds()));
++        let Some(row) = row else { return false };
++        (row.origin.y - (input.origin.y + lh * line as f32)).abs() > lh
++            && (button.center().y - row.center().y).abs() < gpui_kit::px(8.)
+     });
+-    let (row, input) = state.read_with(&rig.cx, |s, _| (s.row_bounds(line).unwrap(), s.input_bounds()));
+-    assert!(
+-        (row.origin.y - (input.origin.y + lh * line as f32)).abs() > lh,
+-        "the line is not where line times height puts it: {row:?} in {input:?}"
+-    );
+ }
+ 
+ #[gpui_kit::test]
+diff --git a/crates/ide-gpui/tests/save_clean.rs b/crates/ide-gpui/tests/save_clean.rs
+index ee204aa8bc..fbd0301731 100644
+--- a/crates/ide-gpui/tests/save_clean.rs
++++ b/crates/ide-gpui/tests/save_clean.rs
+@@ -3,8 +3,10 @@
+ mod common;
+ 
+ use common::{Rig, UNDO, rig_fake_with, rig_prepared, rig_with};
+-use gpui_kit::{Entity, TestAppContext};
+-use ide_gpui::editor::DocView;
++use gpui_kit::{App, Entity, TestAppContext};
++use ide_gpui::editor::{DocEvent, DocView};
++use std::cell::Cell;
++use std::rc::Rc;
+ use std::time::Duration;
+ 
+ type View = Entity<DocView>;
+@@ -49,21 +51,35 @@ fn disk(rig: &Rig, name: &str) -> String {
+     String::from_utf8(std::fs::read(rig.project().join(name)).unwrap()).unwrap()
+ }
+ 
+-fn written(rig: &mut Rig, view: &View) {
+-    let v = view.clone();
+-    rig.until("the save", |cx| v.read_with(cx, |v, _| !v.is_dirty()));
++/// Starts a save of `views` and waits for its end. Right after an edit has reached the host a document does not count
++/// as unsaved for a moment, so that alone does not show it.
++fn saved(rig: &mut Rig, views: &[View], start: impl FnOnce(&mut App)) {
++    let done = Rc::new(Cell::new(0));
++    let count = |view: &View| {
++        let done = done.clone();
++        rig.cx.update(|_, cx| {
++            cx.subscribe(view, move |_, event, _| {
++                if matches!(event, DocEvent::Saved) {
++                    done.set(done.get() + 1);
++                }
++            })
++        })
++    };
++    let _subscriptions: Vec<_> = views.iter().map(count).collect();
++    rig.cx.update(|_, cx| start(cx));
++    rig.until("the save", |_| done.get() == views.len());
+     rig.settle(Duration::from_millis(200));
+-    assert!(!view.read_with(&rig.cx, |v, _| v.is_dirty()), "nothing is unsaved again after the save");
++    for view in views {
++        assert!(!view.read_with(&rig.cx, |v, _| v.is_dirty()), "nothing is unsaved again after the save");
++    }
+ }
+ 
+ fn save(rig: &mut Rig, view: &View) {
+-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.save(cx)));
+-    written(rig, view);
++    saved(rig, std::slice::from_ref(view), |cx| view.update(cx, |v, cx| v.save(cx)));
+ }
+ 
+ fn autosave(rig: &mut Rig, view: &View) {
+-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.autosave(cx)));
+-    written(rig, view);
++    saved(rig, std::slice::from_ref(view), |cx| view.update(cx, |v, cx| v.autosave(cx)));
+ }
+ 
+ fn with_project_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], name: &'static str, body: &'static str) -> Rig {
+@@ -296,10 +312,9 @@ fn save_all_cleans_every_unsaved_file(cx: &mut TestAppContext) {
+         view
+     });
+     let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+-    rig.cx.update(|_, cx| editors.update(cx, |e, cx| e.save_all(cx)));
+-    for view in &views {
+-        written(&mut rig, view);
+-    }
++    saved(&mut rig, &views, |cx| {
++        editors.update(cx, |e, cx| e.save_all(cx));
++    });
+     assert_eq!(disk(&rig, "a.txt"), "one\nx\n");
+     assert_eq!(disk(&rig, "b.txt"), "two\nx\n");
+ }
