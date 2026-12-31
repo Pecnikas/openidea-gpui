@@ -805,7 +805,11 @@ fn the_strip_follows_folded_imports_and_wrapped_lines(cx: &mut TestAppContext) {
     let state = doc.read_with(&rig.cx, |d, _| d.state.clone());
     let line = 21;
     let lh = gpui_kit::px(22.);
-    rig.until("the button level with its row", |cx| {
+    // A first parse that takes too long goes on in the background, behind a timer.
+    rig.until_clocked("the folded imports and the button level with its row", |cx| {
+        if !state.read_with(cx, |s, _| s.display_map().is_folded_at(0)) {
+            return false;
+        }
         let Some(button) = cx.debug_bounds("diff-stage-0") else { return false };
         let Some(row) = state.read_with(cx, |s, _| s.row_bounds(line)) else { return false };
         (button.center().y - row.center().y).abs() < gpui_kit::px(8.)
