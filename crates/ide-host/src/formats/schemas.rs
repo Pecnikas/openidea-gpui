@@ -92,7 +92,6 @@ pub struct Lookup {
     /// The file relative to its project, with `/`.
     relative: String,
     path: String,
-    format: Format,
     trusted: bool,
     root: PathBuf,
     /// The choice of the status bar.
@@ -138,7 +137,6 @@ impl Lookup {
             relative,
             path: slashes(path),
             compose,
-            format,
             trusted,
             mappings: effective.json_schemas.clone(),
             builtin: builtin(languages, format),
@@ -460,7 +458,20 @@ impl Schemas {
     }
 
     /// The schema at `url`, loaded once however many ask for it at the same time.
-    pub fn schema(&self, url: &str, lookup: &Lookup) -> Option<Arc<Schema>> {
+    /// `node` decides which of the schemas it refers to are needed.
+    pub fn schema(&self, url: &str, lookup: &Lookup, node: &Node) -> Option<Arc<Schema>> {
+        let schema = self.with(url, lookup, node, &[])?;
+        if !schema.lacks(node) {
+            return Some(schema);
+        }
+        // Another file, or a key added since, needs more of it: the old one goes once nobody uses it.
+        self.kept
+            .lock()
+            .retain(|kept, k| kept != url || !matches!(k.slot.schema.get(), Some(Some(s)) if s.lacks(node)));
+        self.with(url, lookup, node, &schema.loaded())
+    }
+
+    fn with(&self, url: &str, lookup: &Lookup, node: &Node, keep: &[String]) -> Option<Arc<Schema>> {
         if !lookup.allows(url) {
             return None;
         }
@@ -477,7 +488,7 @@ impl Schemas {
             kept.entry(url.to_owned()).or_insert_with(entry).slot.clone()
         };
         let schema = slot.schema.get_or_init(|| {
-            let loaded = Schema::load(url, &mut |url| {
+            let loaded = Schema::load_for(url, node, keep, &mut |url| {
                 if !lookup.allows(url) && file_path(url).is_some() {
                     return None;
                 }

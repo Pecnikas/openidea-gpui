@@ -11,7 +11,9 @@ mod schemas;
 #[doc(hidden)]
 pub use schemas::copy_of;
 
-use ide_core::{CancellationToken, Diagnostic, DocId, IdeEvent, Pos, Range, ServerId, SharedSink};
+use ide_core::{
+    CancellationToken, Diagnostic, DocId, IdeEvent, OutlineItem, Pos, Range, ServerId, SharedSink, SymbolKind,
+};
 use ide_formats::schema::Schema;
 use ide_formats::value::Node;
 use ide_formats::{Context, Format, Item, ItemKind, Problem, Severity};
@@ -166,6 +168,10 @@ impl Formats {
     fn snapshot(&self, doc: DocId) -> Option<Snapshot> {
         let (path, _) = self.documents.identity(doc).ok()?;
         let language = self.documents.language(doc).ok()?;
+        // A file in an archive or of a server is nobody's to fix.
+        if path.to_str().is_some_and(ide_core::is_virtual_uri) {
+            return None;
+        }
         // Before the text is copied: most documents are none of ours.
         Format::of(language.as_str(), &path)?;
         let format = self.serves(&path, &language)?;
@@ -343,7 +349,7 @@ impl Formats {
     /// The schema of one document of the file; blocks while it loads.
     fn pick(&self, schemas: &Schemas, of: &Snapshot, node: &Node) -> Option<Arc<Schema>> {
         let source = schemas.find(&self.sources(of))?;
-        schemas.schema(&source.for_document(node)?, &self.sources(of))
+        schemas.schema(&source.for_document(node)?, &self.sources(of), node)
     }
 
     fn with_context<T>(&self, of: &Snapshot, schema: ide_formats::Pick<'_>, run: impl FnOnce(&Context<'_>) -> T) -> T {
@@ -425,6 +431,26 @@ impl Formats {
             out
         });
         list.await.ok()
+    }
+
+    /// The Structure view of a file with keys and values; asking for it wakes nothing.
+    pub fn outline(&self, path: &Path, language: &ide_core::LanguageId, text: &str) -> Option<Vec<OutlineItem>> {
+        fn item(document: &Document, of: ide_formats::Outline) -> OutlineItem {
+            OutlineItem {
+                name: of.name,
+                detail: of.detail,
+                kind: SymbolKind::Key,
+                range: range(document, &of.span),
+                selection_range: range(document, &of.name_span),
+                children: of.children.into_iter().map(|c| item(document, c)).collect(),
+                visibility: None,
+                implements: None,
+                self_type: None,
+            }
+        }
+        let format = self.serves(path, language).filter(|f| f.has_schemas() && text.len() <= MAX_BYTES)?;
+        let document = Document::new(text);
+        Some(ide_formats::outline(format, text).into_iter().map(|o| item(&document, o)).collect())
     }
 
     /// The edits' result of formatting the document; `None` when it is not formatted here.

@@ -328,7 +328,14 @@ impl<'t> Reader<'t> {
                     });
                 }
             }
-            Body::Message | Body::Fields => self.field(scope, owner),
+            Body::Message | Body::Fields => {
+                let before = self.at;
+                self.field(scope, owner);
+                // A group was read with its body.
+                if self.at > before + 1 {
+                    return;
+                }
+            }
             _ => {}
         }
         self.finish();
@@ -340,6 +347,16 @@ impl<'t> Reader<'t> {
             && self.kind(1) == Some(TokenKind::Word)
         {
             self.at += 1;
+        }
+        // A group is a field and a message at once.
+        if self.word(0) == "group" && self.word(2) == "=" && self.word(4) == "{" {
+            let (name, span) = (self.word(1), self.span(1));
+            let whole = self.span(0).start..self.span(4).end;
+            let full = joined(scope, name);
+            self.out.declarations.push(Declaration { kind: Kind::Message, full: full.clone(), name: span, whole });
+            self.at += 5;
+            self.bodies += 1;
+            return self.body(Body::Message, &full, self.bodies);
         }
         let name = if self.word(0) == "map" && self.word(1) == "<" {
             self.used(4, scope);
