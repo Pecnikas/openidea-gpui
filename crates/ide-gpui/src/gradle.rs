@@ -806,6 +806,8 @@ impl GradlePanel {
                             let models = this.models.clone();
                             run.update(cx, |r, cx| r.set_kotlin(&models, cx));
                         }
+                        let events = this.backend.events.clone();
+                        events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::BuildLoaded));
                     }
                     Err(_) if cancelled => {}
                     Err(e) => this.error = Some(e.message),

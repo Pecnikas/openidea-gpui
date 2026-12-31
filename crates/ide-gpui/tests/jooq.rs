@@ -269,6 +269,23 @@ fn a_banner_offers_to_regenerate_classes_behind_the_migrations(cx: &mut TestAppC
     });
 }
 
+/// The source folder of the classes is only known from the build.
+#[gpui_kit::test]
+fn the_banner_comes_to_an_open_file_when_the_build_is_loaded(cx: &mut TestAppContext) {
+    let mut rig = shop(cx, "");
+    let migration = rig.project().join("src/main/resources/db/migration/V4__add_note.sql");
+    put_caret(&mut rig, &migration, "", "alter");
+    idle(&mut rig);
+    assert_eq!(active_banner(&rig), None);
+    load_build(&mut rig);
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    until(&mut rig, "the banner", move |cx| {
+        let stale = view.read_with(cx, |v, _| v.jooq_stale.clone()).unwrap();
+        stale.read_with(cx, |s, _| s.found().is_some())
+    });
+    assert_eq!(active_banner(&rig), Some(vec!["orders.note".to_owned()]));
+}
+
 #[gpui_kit::test]
 fn an_ignored_difference_is_not_shown_again(cx: &mut TestAppContext) {
     let mut rig = shop(cx, "");
