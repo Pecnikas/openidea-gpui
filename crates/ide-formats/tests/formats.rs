@@ -583,7 +583,7 @@ fn protocol_buffers() {
     assert!(labels("mes|").contains(&"message".to_owned()));
 
     let (text, offset) = at(&format!("{head}message A {{ common.Mo|ney m = 1; A next = 2; }}\n"));
-    let target = ide_formats::proto::definition(&text, offset, &context).unwrap();
+    let target = ide_formats::definition(file(Format::Proto, &text), offset, &context).remove(0);
     assert_eq!((&target.file.unwrap().1[target.span.clone()], target.span.start > 0), ("Money", true));
     let about = ide_formats::hover(file(Format::Proto, &text), offset, &context).unwrap().1;
     assert!(about.contains("An amount of money.") && about.contains("int64 units = 1;"), "{about}");

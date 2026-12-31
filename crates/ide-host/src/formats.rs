@@ -255,7 +255,7 @@ impl Formats {
         // Syntax problems do not wait for a download.
         let known = schemas.settled(&self.sources(&snapshot));
         if !known {
-            let quick = self.with_context(&snapshot, &|_| None, |c| ide_formats::check(snapshot.file(), c));
+            let quick = self.with_context(&snapshot, &|_| None, cancel, |c| ide_formats::check(snapshot.file(), c));
             self.publish(doc, &snapshot, quick, Vec::new(), cancel);
         }
         let uses = Mutex::new(Vec::new());
@@ -267,7 +267,7 @@ impl Formats {
             uses.lock().push(schema.url().to_owned());
             Some(schema)
         };
-        let found = self.with_context(&snapshot, &pick, |c| ide_formats::check(snapshot.file(), c));
+        let found = self.with_context(&snapshot, &pick, cancel, |c| ide_formats::check(snapshot.file(), c));
         self.publish(doc, &snapshot, found, uses.into_inner(), cancel);
     }
 
@@ -307,20 +307,23 @@ impl Formats {
         let Some(open) = service.documents.remove(&doc) else { return };
         open.cancel.cancel();
         self.emit(&open.path, open.format, Vec::new());
-        let generation = service.generation;
+        let (generation, format) = (service.generation, open.format);
         drop(guard);
         let (weak, after) = (Arc::downgrade(self), *self.release_after.lock());
         self.runtime.spawn(async move {
             tokio::time::sleep(after).await;
             if let Some(formats) = weak.upgrade() {
-                formats.release(generation);
+                formats.release(generation, format);
             }
         });
     }
 
-    fn release(&self, generation: u64) {
+    fn release(&self, generation: u64, format: Format) {
         let mut guard = self.service.lock();
         let Some(service) = guard.as_mut() else { return };
+        if let Some(support) = format.support().filter(|_| service.documents.values().all(|d| d.format != format)) {
+            support.release();
+        }
         if service.documents.is_empty() {
             if service.generation == generation {
                 *guard = None;
@@ -356,7 +359,13 @@ impl Formats {
         Some(schema)
     }
 
-    fn with_context<T>(&self, of: &Snapshot, schema: ide_formats::Pick<'_>, run: impl FnOnce(&Context<'_>) -> T) -> T {
+    fn with_context<T>(
+        &self,
+        of: &Snapshot,
+        schema: ide_formats::Pick<'_>,
+        cancel: &CancellationToken,
+        run: impl FnOnce(&Context<'_>) -> T,
+    ) -> T {
         let files = imports::Imports::new(self, &of.path);
         let xml = of.format == Format::Xml;
         run(&Context {
@@ -364,6 +373,10 @@ impl Formats {
             siblings: &|| siblings(of),
             import: &|name| if xml { files.schema(name) } else { files.open(name) },
             imports: &|| files.all(),
+            root: of.path.starts_with(&self.root).then_some(self.root.as_path()),
+            read: &|path| files.read(path),
+            list: &|folder| files.list(folder),
+            cancelled: &|| cancel.is_cancelled(),
             indent: "  ",
         })
     }
@@ -377,8 +390,11 @@ impl Formats {
         let snapshot = self.snapshot(doc)?;
         self.shown(doc);
         let (this, schemas) = (self.clone(), self.schemas()?);
+        let cancel = CancellationToken::new();
+        // Whoever stops waiting, by a timeout or by dropping the request, stops the work.
+        let _stop = cancel.clone().drop_guard();
         let answer = tokio::task::spawn_blocking(move || {
-            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), |c| ask(&snapshot, c))
+            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), &cancel, |c| ask(&snapshot, c))
         });
         match tokio::time::timeout(SCHEMA_WAIT, answer).await {
             Ok(Ok(answer)) => Some(answer),
@@ -461,6 +477,9 @@ impl Formats {
     pub fn formatted(&self, path: &Path, language: &ide_core::LanguageId, text: &str, indent: &str) -> Option<String> {
         let format = self.serves(path, language)?;
         let config = (format == Format::Toml).then(|| taplo_config(path, &self.root)).flatten();
+        if let Some(support) = format.support() {
+            return support.format(ide_formats::File { format, path, text }, indent);
+        }
         ide_formats::format(format, text, indent, config.as_deref())
     }
 
@@ -490,7 +509,7 @@ fn taplo_config(path: &Path, root: &Path) -> Option<String> {
 }
 
 fn source(format: Format) -> String {
-    format!("openidea-{}", format.name().to_lowercase())
+    format!("openidea-{}", format.name().to_lowercase().replace(' ', "-"))
 }
 
 fn range(document: &Document, span: &std::ops::Range<usize>) -> Range {
@@ -554,10 +573,18 @@ fn completion(document: &Document, text: &str, n: usize, item: Item) -> Completi
 pub(crate) struct FormatsObserver(pub std::sync::Weak<Formats>);
 
 impl DocumentObserver for FormatsObserver {
-    fn changed(&self, id: DocId, _: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
+    fn changed(&self, id: DocId, path: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
         let Some(formats) = self.0.upgrade() else { return };
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
+            // Those that read other files may read this one; code typed elsewhere is not their business.
+            let ours = service.documents.contains_key(&id);
+            let may_read = |d: &Open| d.format.reads_others() && (ours || d.path.extension() == path.extension());
+            let others: Vec<DocId> =
+                service.documents.iter().filter(|(o, d)| **o != id && may_read(d)).map(|(o, _)| *o).collect();
+            for other in others {
+                formats.schedule(other, service, DEBOUNCE * 2);
+            }
         }
     }
 
