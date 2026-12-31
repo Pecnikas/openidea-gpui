@@ -1107,7 +1107,7 @@ impl DatabasePanel {
     pub fn new(backend: Backend, overlay: Entity<Overlay>, cx: &mut Context<Self>) -> Self {
         Self {
             tree: tree::Tree::load(&backend),
-            view: viewopts::ViewOptions::load(&backend),
+            view: viewopts::ViewOptions::load(&backend.dirs.data),
             script: None,
             backend,
             overlay,

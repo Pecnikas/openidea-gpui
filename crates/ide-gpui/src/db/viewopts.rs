@@ -14,9 +14,10 @@ pub(super) struct ViewOptions {
 }
 
 impl ViewOptions {
-    pub(super) fn load(backend: &Backend) -> Self {
-        let on = |key: &str| crate::session::ui_load(&backend.dirs.data, key).unwrap_or(false);
-        Self { natural: on(NATURAL_KEY), by_prefix: on(PREFIX_KEY), menu: None }
+    /// What was picked last, else natural order and no groups.
+    pub(super) fn load(data: &Path) -> Self {
+        let on = |key: &str, default: bool| crate::session::ui_load(data, key).unwrap_or(default);
+        Self { natural: on(NATURAL_KEY, true), by_prefix: on(PREFIX_KEY, false), menu: None }
     }
 }
 
@@ -224,9 +225,25 @@ mod tests {
     }
 
     #[test]
+    fn natural_order_is_on_until_it_is_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let natural = || ViewOptions::load(dir.path()).natural;
+        assert!(natural(), "nothing stored");
+        crate::session::ui_store(dir.path(), "db-table-sizes", &true);
+        assert!(natural(), "stored by a version without the option");
+        for picked in [false, true] {
+            crate::session::ui_store(dir.path(), NATURAL_KEY, &picked);
+            assert_eq!(natural(), picked);
+        }
+    }
+
+    #[test]
     fn natural_order_counts_numbers_and_ignores_case() {
         let mut names = ["t10", "T2", "t1", "b", "A", "t02", "t", "t2x"];
         names.sort_by(|a, b| natural(a, b));
         assert_eq!(names, ["A", "b", "t", "t1", "T2", "t02", "t2x", "t10"]);
+        let mut names = ["Zebra", "item10", "apple", "item2", "Banana", "item1"];
+        names.sort_by(|a, b| natural(a, b));
+        assert_eq!(names, ["apple", "Banana", "item1", "item2", "item10", "Zebra"]);
     }
 }

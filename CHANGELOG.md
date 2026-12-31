@@ -128,7 +128,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Services: pull an image, Exec, Scale and Create Container.
 - Ctrl+Enter (Cmd+Enter on macOS) runs the HTTP request at the caret.
 - Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
-- Database: export a table or a result to an Excel workbook, Go to DDL (Ctrl+B, Cmd+B on macOS), and View Options that group tables by prefix, sort names in natural order and show table sizes. Diagrams and related rows follow foreign keys declared in the project.
+- Database: export a table or a result to an Excel workbook, Go to DDL (Ctrl+B, Cmd+B on macOS), and View Options that group tables by prefix and show table sizes. Diagrams and related rows follow foreign keys declared in the project.
 - Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page. `.sql` files are formatted by the IDE and no longer through sqls.
 
 ### AI agents and plugins
@@ -158,6 +158,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
 - Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
 - Export… of a database table opens a menu with CSV and Excel.
+- The Database tree lists tables in natural order, `item2` before `item10`, ignoring case. View Options › Use Natural Order When Sorting turns it off.
 - The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder, without those that seem to hold a password or a token.
 - Maven: a dependency on a module that is open in the same workspace uses that module, compiled together with your project, instead of the installed JAR. Folders tracked by Git are neither written nor read.
 

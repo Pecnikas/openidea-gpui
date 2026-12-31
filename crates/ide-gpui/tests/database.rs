@@ -884,15 +884,17 @@ fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppCo
     rig.until("the drop", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t == ["a"])));
 }
 
-/// View Options: names that start the same share a group, which opens around what is selected, and `t2` is before `t10`.
+/// `t2` is before `t10` until View Options turns that off. Names that start the same share a group there, which opens
+/// around what is selected.
 #[gpui_kit::test]
 fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppContext) {
     use ide_gpui::db::Node;
     let (mut rig, panel, _) = prepared(
         cx,
         &[
-            "create table t10(id)",
+            "create table T10(id)",
             "create table t2(id)",
+            "create table t1(id)",
             "create table order_items(id)",
             "create table order_notes(id)",
         ],
@@ -902,14 +904,11 @@ fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppCon
     panel.update(&mut rig.cx, |p, cx| p.toggle(Node::Source(id.clone()), cx));
     let p = panel.clone();
     let names = |rig: &common::Rig| panel.read_with(&rig.cx, |p, _| p.tables(&id, "main"));
-    rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t.len() == 4)));
-    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t10", "t2"], "as the database lists them");
+    rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t.len() == 5)));
+    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t1", "t2", "T10"]);
     let notes = Node::Table(id.clone(), "main".into(), "order_notes".into());
     panel.update(&mut rig.cx, |p, cx| p.pick(notes.clone(), false, false, cx));
 
-    click(&mut rig, "db-view-options", 1);
-    click(&mut rig, "db-view-1", 1);
-    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t2", "t10"]);
     click(&mut rig, "db-view-options", 1);
     click(&mut rig, "db-view-0", 1);
     assert!(
@@ -926,7 +925,12 @@ fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppCon
     assert!(!on_screen(&mut rig, "db-prefix-app.db/main/order_"));
     click(&mut rig, "db-view-options", 1);
     click(&mut rig, "db-view-1", 1);
-    rig.until("the database's order", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").unwrap()[2] == "t10"));
+    rig.until("the database's order", |cx| {
+        p.read_with(cx, |p, _| p.tables(&id, "main").unwrap() == ["T10", "order_items", "order_notes", "t1", "t2"])
+    });
+    click(&mut rig, "db-view-options", 1);
+    click(&mut rig, "db-view-1", 1);
+    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t1", "t2", "T10"]);
 }
 
 #[gpui_kit::test]
