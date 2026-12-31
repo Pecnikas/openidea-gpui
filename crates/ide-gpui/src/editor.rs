@@ -1299,6 +1299,7 @@ impl DocView {
                 self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
             }
             self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+            decor::suspend_calls(self, cx);
         }
         self.refresh_diags(cx);
         cx.notify();
