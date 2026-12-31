@@ -18,6 +18,24 @@ struct Found {
     places: Vec<Range>,
 }
 
+/// [`ide_formats::conf::Links`] with positions.
+struct Linked {
+    path: PathBuf,
+    pos: Pos,
+    targets: Vec<Location>,
+    mentions: Vec<Location>,
+}
+
+impl Linked {
+    fn is_in_file(&self, place: &Location) -> bool {
+        &*place.path == self.path.as_path()
+    }
+
+    fn is_here(&self, place: &Location) -> bool {
+        self.is_in_file(place) && place.range.start <= self.pos && self.pos <= place.range.end
+    }
+}
+
 impl Formats {
     async fn name_at(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Found> {
         self.ask(doc, move |of, _| {
@@ -36,8 +54,41 @@ impl Formats {
         .await?
     }
 
+    /// The places a name of a configuration of several files is set in and mentioned at, and where the caret is.
+    async fn links(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Linked> {
+        self.format_of(doc).filter(|f| f.has_neighbours())?;
+        self.ask(doc, move |of, context| {
+            let offset = Document::new(&of.text).pos_to_byte(pos);
+            let links = ide_formats::conf::links(of.file(), offset, context)?;
+            let locate = |places: Vec<ide_language::conf::Location>| -> Vec<Location> {
+                let locate = |place: ide_language::conf::Location| {
+                    let text =
+                        if place.path == of.path { of.text.as_str().into() } else { (context.read)(&place.path)? };
+                    let range = range(&Document::new(&text), &place.span.into());
+                    Some(Location::file(place.path, range))
+                };
+                places.into_iter().filter_map(locate).collect()
+            };
+            Some(Linked {
+                path: of.path.clone(),
+                pos,
+                targets: locate(links.targets),
+                mentions: locate(links.mentions),
+            })
+        })
+        .await?
+    }
+
     /// Where the name at `pos` is declared; on the declaration itself, its usages.
     pub async fn definition(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
+        if let Some(linked) = self.links(doc, pos).await {
+            // On one of the places that set it: the others, and what uses it.
+            let found = match linked.targets.iter().any(|t| linked.is_here(t)) {
+                true => linked.mentions.iter().filter(|m| !linked.is_here(m)).cloned().collect(),
+                false => linked.targets,
+            };
+            return Some(found).filter(|f: &Vec<Location>| !f.is_empty());
+        }
         if self.format_of(doc) == Some(Format::Proto) {
             let target = self
                 .ask(doc, move |of, context| {
@@ -64,6 +115,11 @@ impl Formats {
     }
 
     pub async fn references(self: &Arc<Self>, doc: DocId, pos: Pos, declaration: bool) -> Option<References> {
+        if let Some(linked) = self.links(doc, pos).await {
+            let kept = |m: &Location| declaration || !linked.targets.contains(m);
+            let locations = linked.mentions.iter().filter(|m| kept(m)).cloned().collect();
+            return Some(References { classified: Vec::new(), locations, incomplete: None, libraries_skipped: false });
+        }
         // Other files use the types of a proto too: the word search finds those.
         let found = self.name_at(doc, pos).await.filter(|f| f.format != Format::Proto)?;
         let places = found.places.iter().filter(|p| declaration || !found.declared.contains(p));
@@ -72,6 +128,12 @@ impl Formats {
     }
 
     pub async fn highlights(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Vec<Highlight>> {
+        if let Some(linked) = self.links(doc, pos).await {
+            let kind =
+                |m: &Location| if linked.targets.contains(m) { HighlightKind::Write } else { HighlightKind::Read };
+            let here = linked.mentions.iter().filter(|m| linked.is_in_file(m));
+            return Some(here.map(|m| Highlight { range: m.range, kind: kind(m) }).collect());
+        }
         let found = self.name_at(doc, pos).await?;
         let kind = |p: &Range| if found.declared.contains(p) { HighlightKind::Write } else { HighlightKind::Read };
         Some(found.places.iter().map(|p| Highlight { range: *p, kind: kind(p) }).collect())

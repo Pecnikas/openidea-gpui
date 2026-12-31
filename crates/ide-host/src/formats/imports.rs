@@ -52,6 +52,26 @@ impl<'f> Imports<'f> {
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
     }
 
+    /// A file next to the document or named by it. A project that is not trusted reads its own files only.
+    pub fn file(&self, path: &Path) -> Option<String> {
+        let path = lexical(path);
+        let trusted = self.formats.trusted.load(std::sync::atomic::Ordering::Acquire);
+        let near = self.from.parent().is_some_and(|dir| path.starts_with(dir));
+        (trusted || near || path.starts_with(&self.formats.root)).then(|| self.read(&path))?
+    }
+
+    /// The names of the files and folders of a folder, by the same rule.
+    pub fn list(&self, dir: &Path) -> Vec<String> {
+        let dir = lexical(dir);
+        let trusted = self.formats.trusted.load(std::sync::atomic::Ordering::Acquire);
+        let near = self.from.parent().is_some_and(|own| dir.starts_with(own));
+        if !(trusted || near || dir.starts_with(&self.formats.root)) {
+            return Vec::new();
+        }
+        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten().take(MAX_FILES);
+        entries.filter_map(|e| e.file_name().into_string().ok()).collect()
+    }
+
     /// A schema location: a URL, a file beside the document, or a schema that comes with the IDE.
     pub fn schema(&self, location: &str) -> Option<(PathBuf, String)> {
         if let Some(text) = ide_lsp::bundled_xml_schema(location) {

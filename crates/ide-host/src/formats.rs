@@ -267,7 +267,9 @@ impl Formats {
             uses.lock().push(schema.url().to_owned());
             Some(schema)
         };
-        let found = self.with_context(&snapshot, &pick, |c| ide_formats::check(snapshot.file(), c));
+        let found = self.with_context(&snapshot, &pick, |c| {
+            ide_formats::check(snapshot.file(), &Context { cancelled: &|| cancel.is_cancelled(), ..*c })
+        });
         self.publish(doc, &snapshot, found, uses.into_inner(), cancel);
     }
 
@@ -361,6 +363,9 @@ impl Formats {
             import: &|name| if xml { files.schema(name) } else { files.open(name) },
             imports: &|| files.all(),
             indent: "  ",
+            read: &|path| files.file(path).map(Into::into),
+            list: &|dir| files.list(dir),
+            cancelled: &|| false,
         })
     }
 
@@ -554,6 +559,12 @@ impl DocumentObserver for FormatsObserver {
         let Some(formats) = self.0.upgrade() else { return };
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
+            // Shown files of the same configuration may say something else about it now.
+            let of = service.documents.get(&id).map(|d| d.format).filter(|f| f.has_neighbours());
+            let others = service.documents.iter().filter(|(other, d)| **other != id && Some(d.format) == of);
+            for other in others.map(|(other, _)| *other).collect::<Vec<_>>() {
+                formats.schedule(other, service, DEBOUNCE);
+            }
         }
     }
 
