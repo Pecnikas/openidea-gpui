@@ -873,6 +873,10 @@ async fn plugin_visibility_filters_listing_and_dispatch_per_window_and_refreshes
         )
         .unwrap();
         assert!(changes.has_changed().unwrap());
+        for window in ["main", "second"] {
+            let settings = f.host.project(window).unwrap().settings.effective();
+            assert_eq!(settings.plugins[PLUGIN]["mode"], mode, "{window}: the plugin may read either window's");
+        }
         assert_eq!(list(&other), other_list);
         let tools = list(&f.root);
         match mode {

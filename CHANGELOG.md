@@ -163,6 +163,7 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 
 ### Fixed
 
+- A project setting changed in one window reaches the project's other windows at once, and the plugins that read it.
 - Saving a `.properties` file no longer loses escaped spaces, `=`, `:`, `#`, `!` and backslashes. This changed values when the native-to-ascii option was on.
 - Strip trailing spaces on save and Ensure every saved file ends with a line break (Settings › System Settings › Files) did nothing. They now work, on by default: only lines you changed lose their trailing spaces, and `.editorconfig` wins.
 - The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.

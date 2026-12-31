@@ -633,17 +633,16 @@ fn apply_written(
     labels: bool,
 ) -> Option<ide_core::IpcPath> {
     let is_proxy = key == "proxy" || key.starts_with("proxy.");
-    // A global value reaches every other open project too.
-    if !project_scope {
-        for project in host.projects() {
-            if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &project)) {
-                continue;
-            }
-            let effective = project.settings.reload();
-            project
-                .documents
-                .set_settings_defaults(ide_workspace::FileDefaults::from_settings(&effective, Some(&project.root)));
+    // A global value reaches every other open project too, a project's own value the other windows
+    // that have the project open: what reads the settings of a folder may ask any of them.
+    for project in host.projects() {
+        if current.as_ref().is_some_and(|c| Arc::ptr_eq(c, &project) || (project_scope && c.root != project.root)) {
+            continue;
         }
+        let effective = project.settings.reload();
+        project
+            .documents
+            .set_settings_defaults(ide_workspace::FileDefaults::from_settings(&effective, Some(&project.root)));
     }
     let affected = || if project_scope { current.iter().cloned().collect() } else { host.projects() };
     for project in affected() {
