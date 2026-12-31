@@ -48,7 +48,8 @@ impl<'t> Imports<'t> {
         let mut imports = Imports { names: Vec::new(), stars: Vec::new() };
         for import in all_children(root).into_iter().filter(|n| n.kind() == "import") {
             let line = text[import.byte_range()].lines().next().unwrap_or_default();
-            let line = line.split("//").next().unwrap_or_default().trim_start_matches("import").trim().trim_end_matches(';');
+            let line =
+                line.split("//").next().unwrap_or_default().trim_start_matches("import").trim().trim_end_matches(';');
             if let Some(package) = line.strip_suffix(".*") {
                 imports.stars.push(package);
             } else if let Some((full, alias)) = line.split_once(" as ") {
@@ -174,8 +175,8 @@ impl<'t> Checked<'t> {
                 "try_expression" if inner.kind() == "block" && child_of_kind(outer, "catch_block").is_some() => {
                     return None;
                 }
-                "catch_block" | "anonymous_function" | "class_body" | "enum_class_body" | "object_literal" | "getter"
-                | "setter" | "ERROR" => return None,
+                "catch_block" | "anonymous_function" | "class_body" | "enum_class_body" | "object_literal"
+                | "getter" | "setter" | "ERROR" => return None,
                 _ => {}
             }
             inner = outer;
@@ -239,7 +240,8 @@ impl<'t> Checked<'t> {
         }
         // Before the first import that sorts behind it, else below the last one.
         let start = |full: &str| full.as_ptr() as usize - self.text.as_ptr() as usize;
-        let mut lines: Vec<&str> = self.imports.names.iter().map(|(_, f)| *f).chain(self.imports.stars.iter().copied()).collect();
+        let mut lines: Vec<&str> =
+            self.imports.names.iter().map(|(_, f)| *f).chain(self.imports.stars.iter().copied()).collect();
         lines.sort_by_key(|l| start(l));
         let line_of = |full: &str| self.text[..start(full)].rfind('\n').map_or(0, |i| i + 1);
         Some(Some(match lines.iter().find(|l| **l > full) {
@@ -342,7 +344,12 @@ mod tests {
 
     #[test]
     fn exceptions_in_the_blocks_of_the_builders() {
-        assert_eq!(marked("fun f(a: Int) = either {\n    require(a > 0) { \"no\" }\n    check(a < 9)\n    if (a == 3) throw OrderError()\n    error(\"x\")\n}\n"), ["require", "check", "throw", "error"]);
+        assert_eq!(
+            marked(
+                "fun f(a: Int) = either {\n    require(a > 0) { \"no\" }\n    check(a < 9)\n    if (a == 3) throw OrderError()\n    error(\"x\")\n}\n"
+            ),
+            ["require", "check", "throw", "error"]
+        );
         assert_eq!(marked("val e = effect<Problem, Int> { throw OrderError() }\n"), ["throw"]);
         assert_eq!(marked("val i = ior(::merge) { error(\"x\") }\n"), ["error"]);
         assert_eq!(marked("val r = recover({ error(\"x\") }) { e: Problem -> 0 }\n"), ["error"]);
@@ -353,10 +360,20 @@ mod tests {
 
     #[test]
     fn exceptions_in_functions_that_can_raise() {
-        assert_eq!(marked("fun Raise<Problem>.f() {\n    when (a) {\n        1 -> throw OrderError()\n        else -> Unit\n    }\n}\n"), ["throw"]);
+        assert_eq!(
+            marked(
+                "fun Raise<Problem>.f() {\n    when (a) {\n        1 -> throw OrderError()\n        else -> Unit\n    }\n}\n"
+            ),
+            ["throw"]
+        );
         assert_eq!(marked("suspend fun <T : Any> Raise<Problem>.f(): T = error(\"x\")\n"), ["error"]);
         assert_eq!(marked("context(raise: Raise<Problem>)\nfun f() {\n    throw OrderError()\n}\n"), ["throw"]);
-        assert_eq!(marked("context(_: Clock, _: Raise<Map<Int, Problem>>) private suspend fun f() {\n    throw OrderError()\n}\n"), ["throw"]);
+        assert_eq!(
+            marked(
+                "context(_: Clock, _: Raise<Map<Int, Problem>>) private suspend fun f() {\n    throw OrderError()\n}\n"
+            ),
+            ["throw"]
+        );
         let both = "context(raise: Raise<é>)\nfun f() {}\nfun g() = either { throw OrderError() }\n";
         assert_eq!(marked(both), ["throw"], "the rest of the file is read as well");
         assert_eq!(marked("class A {\n    context(Raise<Problem>)\n    fun f() = error(\"x\")\n}\n"), ["error"]);
@@ -398,7 +415,10 @@ mod tests {
         assert_eq!(in_file(&format!("import arrow.coreless.either\n\n{body}")), [""; 0]);
         assert_eq!(in_file(&format!("import arrow.core.raise.*\n\n{body}")), ["throw"]);
         assert_eq!(in_file(&format!("import com.example.either\nimport arrow.core.raise.*\n\n{body}")), [""; 0]);
-        assert_eq!(in_file("import arrow.core.raise.either as attempt\n\nval e = attempt { throw OrderError() }\n"), ["throw"]);
+        assert_eq!(
+            in_file("import arrow.core.raise.either as attempt\n\nval e = attempt { throw OrderError() }\n"),
+            ["throw"]
+        );
         assert_eq!(marked("fun check(a: Int) {}\nval e = either { check(1) }\n"), [""; 0], "the file's own");
         assert_eq!(in_file(&format!("import com.example.require\n{HEAD}val e = either {{ require(1) }}\n")), [""; 0]);
     }
@@ -420,7 +440,10 @@ mod tests {
             fixed("fun Raise<String>.f() { require(a > 0) { \"no $a\" } }\n"),
             [format!("{with_ensure}fun Raise<String>.f() {{ ensure(a > 0) {{ \"no $a\" }} }}\n")]
         );
-        assert!(fixed("val e = either<String, Int> { error(\"no\") }\n")[0].ends_with("either<String, Int> { raise(\"no\") }\n"));
+        assert!(
+            fixed("val e = either<String, Int> { error(\"no\") }\n")[0]
+                .ends_with("either<String, Int> { raise(\"no\") }\n")
+        );
         for code in [
             "fun Raise<Problem>.f() { error(\"no\") }\n",
             "val e = either { error(\"no\") }\n",
