@@ -155,12 +155,13 @@ impl Reader<'_> {
         let tables = || children(node).into_iter().filter(|c| c.kind() == "object_reference");
         if kind == "statement" {
             let names: Vec<_> = tables().filter_map(|n| self.table(n)).collect();
-            let pairs = names.chunks_exact(2);
+            let (pairs, _) = names.as_chunks::<2>();
             return pairs
-                .map(|pair| TableDdl {
-                    table: pair[0].0.clone(),
-                    at: pair[0].1,
-                    change: TableChange::Rename(pair[1].0.clone()),
+                .iter()
+                .map(|[(table, at), (to, _)]| TableDdl {
+                    table: table.clone(),
+                    at: *at,
+                    change: TableChange::Rename(to.clone()),
                 })
                 .collect();
         }

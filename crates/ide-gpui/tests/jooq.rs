@@ -43,6 +43,7 @@ fn shop(cx: &mut TestAppContext, tasks: &str) -> Rig {
         std::fs::write(project.join("gradlew"), GRADLEW).unwrap();
         ide_core::script::make_executable(&project.join("gradlew"));
     });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     rig.trust();
     rig
 }
