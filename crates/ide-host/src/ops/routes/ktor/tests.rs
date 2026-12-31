@@ -453,3 +453,82 @@ fn files_with_constants_are_read_only_next_to_ktor() {
     write("App.kt", "import io.ktor.server.routing.*\n");
     assert_eq!(names(), ["App.kt", "Paths.kt"]);
 }
+
+/// The Ktor fixture, copied to where a test may change it.
+fn fixture() -> (tempfile::TempDir, PathBuf) {
+    fn copy(from: &std::path::Path, to: &std::path::Path) {
+        std::fs::create_dir_all(to).unwrap();
+        for entry in std::fs::read_dir(from).unwrap().flatten() {
+            let (path, to) = (entry.path(), to.join(entry.file_name()));
+            if path.is_dir() {
+                copy(&path, &to);
+            } else {
+                std::fs::copy(&path, &to).unwrap();
+            }
+        }
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
+    let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/ktor-app");
+    std::fs::create_dir_all(&root).unwrap();
+    copy(&from.join("src"), &root.join("src"));
+    (tmp, root)
+}
+
+#[test]
+fn the_fixture_has_its_routes_and_their_callers() {
+    let (_tmp, root) = fixture();
+    let files = sources_in(&root, &[], KTOR);
+    let all = endpoints(&files);
+    let mut listed: Vec<_> = all.iter().map(|e| format!("{} {} {}", e.method, e.url, e.target())).collect();
+    listed.sort();
+    assert_eq!(
+        listed,
+        [
+            "DELETE /api/v1/orders/{id} OrderRoutes.configureOrderRouting",
+            "GET /api/v1/orders OrderRoutes.configureOrderRouting",
+            "GET /api/v1/orders/{id} OrderRoutes.orderById",
+            "GET /api/v1/stock/{sku} SiteRoutes.configureSiteRouting",
+            "GET /assets/{...} SiteRoutes.configureSiteRouting",
+            "GET /echo SiteRoutes.configureSiteRouting",
+            "GET /events SiteRoutes.configureSiteRouting",
+            "GET /greeting/{name?} SiteRoutes.configureSiteRouting",
+            "GET /health SiteRoutes.configureSiteRouting",
+            "GET /legacy/orders/{id} OrderRoutes.orderById",
+            "GET /swagger SiteRoutes.configureSiteRouting",
+            "POST /api/v1/orders OrderRoutes.configureOrderRouting",
+        ]
+    );
+    let of = |method: &str, url: &str| -> Vec<(String, bool)> {
+        let endpoint = all.iter().find(|e| e.method == method && e.url == url).unwrap();
+        callers(&files, endpoint, &all).into_iter().map(|c| (c.name, c.possible)).collect()
+    };
+    let test = "OrderRoutesTest.an added order is listed".to_owned();
+    assert_eq!(of("GET", "/health"), [("OrdersClient.health".into(), true), (test.clone(), false)]);
+    assert_eq!(of("GET", "/api/v1/orders"), [("OrdersClient.all".into(), true), (test.clone(), false)]);
+    assert_eq!(of("GET", "/api/v1/orders/{id}"), [("OrdersClient.one".into(), true)]);
+    assert_eq!(of("GET", "/legacy/orders/{id}"), [(test.clone(), false)]);
+    assert_eq!(
+        of("POST", "/api/v1/orders"),
+        [("OrdersClient.add".into(), true), (test, false), ("OrderRoutesTest.adding needs a password".into(), false)]
+    );
+    assert_eq!(of("DELETE", "/api/v1/orders/{id}"), []);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_edited_constant_changes_the_listed_urls() {
+    let (tmp, root) = fixture();
+    let host = crate::Host::new(crate::HostConfig::for_test(tmp.path()));
+    host.open_project("main", &root).unwrap();
+    let paths = root.join("src/main/kotlin/com/example/orders/Paths.kt");
+    let urls = async || -> Vec<String> {
+        let found = super::super::project_endpoints(&host, "main").await.unwrap();
+        found.iter().filter(|e| e.method == "POST").map(|e| e.url.clone()).collect()
+    };
+    assert_eq!(urls().await, ["/api/v1/orders"]);
+    let text = std::fs::read_to_string(&paths).unwrap();
+    assert!(!text.contains("io.ktor"));
+    std::fs::write(&paths, text.replace("$API/v1", "$API/v2")).unwrap();
+    super::super::sources_changed(&root, [&paths]);
+    assert_eq!(urls().await, ["/api/v2/orders"]);
+}
