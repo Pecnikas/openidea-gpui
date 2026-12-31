@@ -176,7 +176,7 @@ fn the_address_of_a_markdown_link_completes_while_it_is_typed(cx: &mut TestAppCo
     // The live templates come after them.
     let lists = |s: &gpui_kit::component::input::EditorState, first: &[&str]| {
         let menu = s.completion_menu_state();
-        menu.open && menu.items.len() > first.len() && first.iter().zip(menu.items).all(|(l, i)| *l == i.label)
+        menu.open && menu.items.len() > first.len() && first.iter().zip(&menu.items).all(|(l, i)| *l == i.label)
     };
     rig.cx.simulate_keystrokes("# space x enter");
     stays_closed(&mut rig, &state);
