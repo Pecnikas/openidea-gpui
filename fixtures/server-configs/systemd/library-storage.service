@@ -1,0 +1,8 @@
+[Unit]
+Description=Storage of the library
+
+[Service]
+ExecStart=/usr/bin/library storage
+
+[Install]
+WantedBy=multi-user.target

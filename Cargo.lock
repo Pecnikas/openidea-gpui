@@ -6564,6 +6564,7 @@ dependencies = [
  "fancy-regex 0.21.0",
  "globset",
  "ide-docker",
+ "ide-language",
  "ignore",
  "jsonschema",
  "miette",

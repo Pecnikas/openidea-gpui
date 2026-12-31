@@ -10,8 +10,11 @@ use std::path::{Path, PathBuf};
 /// A line per format, nothing else: branches that each add one do not collide. Keep them in alphabetical order.
 pub static SUPPORTED: &[(&str, &dyn Support)] = &[
     ("graphql", &crate::graphql::Graphql),
+    ("hocon", &crate::conf::Hocon),
     ("just", &crate::just::Just),
+    ("nginx", &crate::conf::Nginx),
     ("plaintext", &crate::requirements::Requirements),
+    ("systemd", &crate::conf::Systemd),
 ];
 
 /// What the IDE asks a format. Everything but [`Support::name`] and [`Support::check`] has an empty default.
