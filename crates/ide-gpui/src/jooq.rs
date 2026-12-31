@@ -224,8 +224,8 @@ mod tests {
         };
         let catalog = |source: &str, tables: Vec<CompletionTable>| {
             let model = CompletionModel { default_schema: "public".into(), tables, foreign_keys: Vec::new() };
-            let (source, database) = (source.to_owned(), "shop".to_owned());
-            Arc::new(Catalog { source, database, driver: DbDriver::Postgres, model })
+            let (source, name, database) = (source.to_owned(), source.to_owned(), "shop".to_owned());
+            Arc::new(Catalog { source, name, database, driver: DbDriver::Postgres, model })
         };
         let all = [
             catalog("a", vec![table("public", "orders"), table("audit", "orders"), table("audit", "log")]),
