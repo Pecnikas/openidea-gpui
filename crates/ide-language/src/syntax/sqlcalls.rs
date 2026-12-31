@@ -1,8 +1,7 @@
 //! SQL in the calls that take it as text: jOOQ's plain SQL methods and JDBC's `prepareStatement` in Kotlin. Known by
 //! the names alone, without the types: names that other libraries use too count only on what looks like jOOQ.
 
-use super::langcomment::{Host, MAX_TEXT, children, comment_injections};
-use std::borrow::Cow;
+use super::langcomment::{Host, children, minus, parted};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -14,19 +13,12 @@ const JOOQ_METHODS: &[&str] = &["query", "fetch", "execute", "field", "condition
 
 const JOOQ_IMPORT: &str = "import org.jooq";
 
-/// The SQL in a Kotlin tree that a call gives its language, in the shape of [`comment_injections`]. A string that a
-/// `language=` comment names is left to it.
-pub fn sql_call_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
-    if language != "kotlin" || text.len() > MAX_TEXT {
-        return Vec::new();
-    }
+/// The SQL that calls in a Kotlin file take as text, outside `named`, the strings that have a language already.
+pub(super) fn find(root: Node, text: &str, named: &[Range<usize>]) -> Vec<Vec<Range<usize>>> {
     let mut calls: Vec<(usize, bool)> =
         SQL_METHODS.iter().flat_map(|name| called(text, name)).map(|at| (at, false)).collect();
     if text.contains(JOOQ_IMPORT) {
         calls.extend(JOOQ_METHODS.iter().flat_map(|name| called(text, name)).map(|at| (at, true)));
-    }
-    if calls.is_empty() {
-        return Vec::new();
     }
     calls.sort_unstable();
     let mut found = Vec::new();
@@ -37,17 +29,12 @@ pub fn sql_call_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'
             continue;
         }
         let Some(argument) = first_argument(call) else { continue };
-        let mut literals = Vec::new();
-        collect(argument, text, &mut literals);
-        let ranges: Vec<_> = literals.iter().flat_map(|l| Host::Kotlin.content(*l, text)).collect();
-        if !ranges.is_empty() && !(jooq && is_identifier(&ranges, text)) {
-            found.push((Cow::Borrowed("sql"), ranges));
+        let mut ranges = Vec::new();
+        collect(argument, text, false, &mut ranges);
+        let has_language = ranges.iter().any(|r| named.iter().any(|n| n.start < r.end && r.start < n.end));
+        if !has_language && !ranges.is_empty() && !(jooq && is_identifier(&ranges, text)) {
+            found.extend(parted(ranges, text));
         }
-    }
-    if !found.is_empty() && text.contains("language") {
-        let named = comment_injections(language, root, text);
-        let named: Vec<&Range<usize>> = named.iter().flat_map(|(_, ranges)| ranges).collect();
-        found.retain(|(_, ranges)| !ranges.iter().any(|r| named.iter().any(|n| n.start < r.end && r.start < n.end)));
     }
     found
 }
@@ -111,20 +98,39 @@ fn first_argument(call: Node) -> Option<Node> {
     children(first).filter(|c| c.is_named() && !c.is_extra()).last()
 }
 
-/// The strings of `node` when it is one text: a string, strings joined with `+`, and `trimIndent()` of them.
-fn collect<'t>(node: Node<'t>, text: &str, out: &mut Vec<Node<'t>>) {
+/// The text of `node` when it is one: a string, strings joined with `+`, and `trimIndent()` or `trimMargin()` of them.
+/// The holes of templates and, with `margin`, what `trimMargin()` takes off the lines are left out.
+fn collect(node: Node, text: &str, margin: bool, out: &mut Vec<Range<usize>>) {
     if Host::Kotlin.literal(node) {
-        out.push(node);
+        let own = Host::Kotlin.content(node, text);
+        out.extend(if margin { minus(own, &margins(node, text)) } else { own });
     } else if node.kind() == "call_expression" {
         let Some(callee) = node.child(0).filter(|c| c.kind() == "navigation_expression") else { return };
-        if text[callee.byte_range()].ends_with(".trimIndent")
+        let called = &text[callee.start_byte()..node.end_byte()];
+        let margin = margin || called.ends_with(".trimMargin()");
+        if (margin || called.ends_with(".trimIndent()"))
             && let Some(inner) = callee.named_child(0)
         {
-            collect(inner, text, out);
+            collect(inner, text, margin, out);
         }
     } else if Host::Kotlin.join(node, text) {
-        children(node).for_each(|c| collect(c, text, out));
+        children(node).for_each(|c| collect(c, text, margin, out));
     }
+}
+
+/// The indentation and `|` at the start of the lines of `literal`.
+fn margins(literal: Node, text: &str) -> Vec<Range<usize>> {
+    let mut at = literal.start_byte();
+    let lines = text[literal.byte_range()].split_inclusive('\n').enumerate().filter_map(|(i, line)| {
+        let start = at;
+        at += line.len();
+        // The first line begins behind the quotes.
+        let quotes = if i == 0 { line.len() - line.trim_start_matches('"').len() } else { 0 };
+        let own = &line[quotes..];
+        let indent = own.len() - own.trim_start().len();
+        own[indent..].starts_with('|').then_some(start + quotes..start + quotes + indent + 1)
+    });
+    lines.collect()
 }
 
 /// Whether the text is the name of a column or table rather than SQL: `status`, `shop.orders`.

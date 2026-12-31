@@ -4,7 +4,7 @@
 use crate::{CompletionModel, CompletionTable, DbDriver, SortKey, sql};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Word,
     Quoted,
     Number,
@@ -13,25 +13,25 @@ enum Kind {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct Token<'a> {
-    kind: Kind,
-    from: usize,
-    to: usize,
-    text: &'a str,
+pub(crate) struct Token<'a> {
+    pub(crate) kind: Kind,
+    pub(crate) from: usize,
+    pub(crate) to: usize,
+    pub(crate) text: &'a str,
     /// The `(` this token is inside, by token index.
-    parent: Option<usize>,
+    pub(crate) parent: Option<usize>,
 }
 
 impl Token<'_> {
-    fn is(&self, words: &[&str]) -> bool {
+    pub(crate) fn is(&self, words: &[&str]) -> bool {
         self.kind == Kind::Word && words.iter().any(|w| self.text.eq_ignore_ascii_case(w))
     }
 
-    fn punct(&self, c: &str) -> bool {
+    pub(crate) fn punct(&self, c: &str) -> bool {
         self.kind == Kind::Punct && self.text == c
     }
 
-    fn is_name(&self) -> bool {
+    pub(crate) fn is_name(&self) -> bool {
         self.kind == Kind::Quoted || self.kind == Kind::Word && !self.is(KEYWORDS)
     }
 }
@@ -201,7 +201,7 @@ pub fn unescape_string(text: &str, driver: DbDriver) -> String {
     out
 }
 
-fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
+pub(crate) fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
     let mysql = driver == DbDriver::Mysql;
     let mut out: Vec<Token> = Vec::new();
     let mut open: Vec<usize> = Vec::new();
@@ -257,7 +257,7 @@ fn lex(text: &str, driver: DbDriver) -> Vec<Token<'_>> {
 }
 
 /// The name a token stands for, folded as the server folds an unquoted one.
-fn name_of(token: &Token, driver: DbDriver) -> String {
+pub(crate) fn name_of(token: &Token, driver: DbDriver) -> String {
     if token.kind == Kind::Quoted {
         let close = token.text.chars().next().map_or('"', |c| if c == '[' { ']' } else { c });
         let inner = &token.text[1..];
@@ -271,7 +271,7 @@ fn name_of(token: &Token, driver: DbDriver) -> String {
     }
 }
 
-fn same(a: &str, b: &str, driver: DbDriver) -> bool {
+pub(crate) fn same(a: &str, b: &str, driver: DbDriver) -> bool {
     match driver {
         DbDriver::Sqlite | DbDriver::Mysql | DbDriver::SqlServer => a.eq_ignore_ascii_case(b),
         _ => a == b,
@@ -317,7 +317,7 @@ struct TableRef {
 }
 
 /// The tokens of the statement around `at`, as a range of indexes.
-fn statement(tokens: &[Token], at: usize) -> (usize, usize) {
+pub(crate) fn statement(tokens: &[Token], at: usize) -> (usize, usize) {
     let start = tokens[..at].iter().rposition(|t| t.punct(";")).map_or(0, |i| i + 1);
     let end = tokens[at..].iter().position(|t| t.punct(";")).map_or(tokens.len(), |i| at + i);
     (start, end)
@@ -435,7 +435,7 @@ fn table_refs(tokens: &[Token], level: &[usize], qualified: bool, driver: DbDriv
 }
 
 /// The names `WITH` defines in the statement `tokens`.
-fn ctes(tokens: &[Token], driver: DbDriver) -> Vec<String> {
+pub(crate) fn ctes(tokens: &[Token], driver: DbDriver) -> Vec<String> {
     if !tokens.iter().any(|t| t.is(&["with"])) {
         return Vec::new();
     }

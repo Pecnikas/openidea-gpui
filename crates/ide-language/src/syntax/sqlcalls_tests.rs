@@ -1,4 +1,5 @@
 use super::*;
+use crate::syntax::langcomment::comment_injections;
 use crate::{LanguageId, Syntax};
 
 const JOOQ: &str = "import org.jooq.DSLContext\nimport org.jooq.impl.DSL\n";
@@ -6,11 +7,15 @@ const JOOQ: &str = "import org.jooq.DSLContext\nimport org.jooq.impl.DSL\n";
 /// The SQL in the body of a function, its parts divided by `|`.
 fn sql_in(imports: &str, body: &str) -> Vec<String> {
     let text = format!("package com.example\n\n{imports}\nfun find(dsl: DSLContext, id: Long) {{\n    {body}\n}}\n");
-    let read = |p: crate::ParsedTree<'_>| sql_call_injections(p.grammar, p.tree.root_node(), &text);
+    // What a comment names is not found again.
+    let named = |root| comment_injections("kotlin", root, &text).into_iter().flat_map(|(_, ranges)| ranges).collect();
+    let read = |p: crate::ParsedTree<'_>| {
+        let named: Vec<_> = named(p.tree.root_node());
+        find(p.tree.root_node(), &text, &named)
+    };
     let found = Syntax::new().with_parsed(&LanguageId::new("kotlin"), &text, &|| false, read).unwrap();
-    assert!(found.iter().all(|(grammar, _)| grammar == "sql"));
     let parts = |ranges: &[Range<usize>]| ranges.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>().join("|");
-    found.iter().map(|(_, ranges)| parts(ranges)).collect()
+    found.iter().map(|ranges| parts(ranges)).collect()
 }
 
 #[test]
@@ -55,6 +60,17 @@ fn raw_joined_and_trimmed_strings_are_one_text_with_holes() {
         sql_in(JOOQ, "dsl.fetch(\n        \"select * \" +\n            \"from orders\",\n    )"),
         ["select * |from orders"]
     );
+}
+
+#[test]
+fn margins_and_escapes_are_no_text() {
+    let raw = "dsl.fetch(\"\"\"\n      |select a || b\n      |from $table\n      \"\"\".trimMargin())";
+    assert_eq!(sql_in(JOOQ, raw), ["\n|select a || b\n|from |\n      "]);
+    let first = "dsl.fetch(\"\"\"|select 1\"\"\".trimMargin())";
+    assert_eq!(sql_in(JOOQ, first), ["select 1"]);
+    // Two words that only a line break keeps apart are read on their own.
+    assert_eq!(sql_in(JOOQ, r#"dsl.fetch("select 1\nfrom a \n where b")"#), ["select 1", "from a | where b"]);
+    assert_eq!(sql_in(JOOQ, r#"dsl.fetch("""select 1""".trimMargin("#"))"#), Vec::<String>::new());
 }
 
 #[test]
