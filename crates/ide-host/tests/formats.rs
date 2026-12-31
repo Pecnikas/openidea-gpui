@@ -213,6 +213,21 @@ async fn the_choice_of_the_status_bar_and_the_mappings_decide() {
     f.problems("app.yaml", &[]).await;
 }
 
+/// The address with `..` used to be one that the schema itself did not know: nothing was checked then.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schema_in_a_folder_above_is_used() {
+    let f = Fixture::new(&[
+        ("own.json", r#"{"properties": {"port": {"type": "integer"}}}"#),
+        ("deploy/a.yaml", "# yaml-language-server: $schema=../own.json\nport: x\n"),
+        ("deploy/b.json", r#"{"$schema": "../own.json", "port": "x"}"#),
+        ("deploy/c.toml", "#:schema ../own.json\nport = \"x\"\n"),
+    ]);
+    for name in ["deploy/a.yaml", "deploy/b.json", "deploy/c.toml"] {
+        f.show(name).await;
+        f.problems(name, &["Incorrect type. Expected \"integer\"."]).await;
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_server_turned_on_in_settings_takes_over() {
     let f = Fixture::new(&[("app.toml", "a = \n")]);
