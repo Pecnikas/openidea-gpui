@@ -153,7 +153,7 @@ impl Fragment<'_> {
                 for piece in pieces {
                     let last = parts.last_mut().expect("starts with one");
                     let glued = last.last().is_some_and(|before| {
-                        text[before.end..piece.start].starts_with('\\')
+                        text[before.end..piece.start].contains('\\')
                             && word(text[..before.end].chars().next_back())
                             && word(text[piece.start..].chars().next())
                     });

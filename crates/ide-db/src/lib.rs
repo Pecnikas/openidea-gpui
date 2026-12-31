@@ -18,6 +18,7 @@ pub mod conn;
 pub mod format;
 pub mod history;
 mod mongo;
+pub mod names;
 mod oracle;
 pub mod params;
 pub mod plan;
