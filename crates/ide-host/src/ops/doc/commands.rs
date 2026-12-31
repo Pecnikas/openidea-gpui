@@ -152,6 +152,11 @@ pub async fn doc_outline(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
             Ok(snap) => snap,
             Err(e) => return lsp.ok_or(e),
         };
+        let own = || {
+            let (path, _) = project.documents.identity(doc).ok()?;
+            project.formats.outline(&path, &snap.language, &snap.text).filter(|items| !items.is_empty())
+        };
+        let lsp = lsp.or_else(|| own().filter(|_| !snap.large));
         let syntax = || project.syntax.outline(doc, &snap.language, snap.version, &snap.text);
         let items = match lsp {
             // Server symbols carry no visibility, nor a kind for type aliases; borrow them from

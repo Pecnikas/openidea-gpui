@@ -4,6 +4,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+- JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server: the IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. The servers can be turned back on in Settings › Languages & Frameworks › Language Servers.
+
 ## [0.4.0] - 2026-12-31
 
 Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
