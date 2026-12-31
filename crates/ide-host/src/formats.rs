@@ -5,7 +5,6 @@
 //! and go a while after the last file that uses them is closed.
 
 mod imports;
-mod linked;
 mod names;
 mod schemas;
 
@@ -16,6 +15,7 @@ use ide_core::{
     CancellationToken, Diagnostic, DocId, IdeEvent, OutlineItem, Pos, Range, ServerId, SharedSink, SymbolKind,
 };
 use ide_formats::schema::Schema;
+use ide_formats::support::SUPPORTED;
 use ide_formats::value::Node;
 use ide_formats::{Context, Format, Item, ItemKind, Problem, Severity};
 use ide_lsp::types::{CompletionItem, CompletionKind, CompletionList, Hover, Markup};
@@ -57,12 +57,13 @@ struct Service {
 
 /// What a project does for its configuration files.
 pub struct Formats {
+    /// Never ask `documents` anything while holding it: an edit takes them in the other order.
     service: Mutex<Option<Service>>,
     /// Files of our formats that were shown, also those a server serves: settings may change that.
     seen: Mutex<HashSet<DocId>>,
     closed: AtomicBool,
     documents: Arc<Documents>,
-    linked: linked::Linked,
+    index: Arc<ide_index::ProjectIndex>,
     languages: Arc<ide_language::LanguageRegistry>,
     settings: Arc<SettingsStore>,
     root: PathBuf,
@@ -81,8 +82,6 @@ pub struct FormatsState {
     pub documents: usize,
     pub schemas: Vec<String>,
     pub catalog: bool,
-    /// Whether the GraphQL documents of the project are in memory.
-    pub graphql: bool,
 }
 
 /// One document as it is now, with everything a background task needs.
@@ -132,7 +131,7 @@ impl Formats {
             seen: Mutex::default(),
             closed: AtomicBool::new(false),
             documents: documents.clone(),
-            linked: linked::Linked::new(root.clone(), documents.clone(), index.clone()),
+            index: index.clone(),
             languages,
             settings,
             root,
@@ -152,7 +151,6 @@ impl Formats {
             documents: service.documents.len(),
             schemas: service.schemas.loaded(),
             catalog: service.schemas.has_catalog(),
-            graphql: self.linked.has_graphql(),
         }
     }
 
@@ -259,16 +257,10 @@ impl Formats {
     fn check(self: &Arc<Self>, doc: DocId, cancel: &CancellationToken) {
         let Some(snapshot) = self.snapshot(doc) else { return self.forget(doc) };
         let Some(schemas) = self.schemas() else { return };
-        if snapshot.format.is_linked() {
-            let found = self.linked.check(snapshot.file(), &|| cancel.is_cancelled());
-            self.publish(doc, &snapshot, found, Vec::new(), cancel);
-            // The last one may have been closed meanwhile.
-            return self.release_linked();
-        }
         // Syntax problems do not wait for a download.
         let known = schemas.settled(&self.sources(&snapshot));
         if !known {
-            let quick = self.with_context(&snapshot, &|_| None, |c| ide_formats::check(snapshot.file(), c));
+            let quick = self.with_context(&snapshot, &|_| None, cancel, |c| ide_formats::check(snapshot.file(), c));
             self.publish(doc, &snapshot, quick, Vec::new(), cancel);
         }
         let uses = Mutex::new(Vec::new());
@@ -280,7 +272,7 @@ impl Formats {
             uses.lock().push(schema.url().to_owned());
             Some(schema)
         };
-        let found = self.with_context(&snapshot, &pick, |c| ide_formats::check(snapshot.file(), c));
+        let found = self.with_context(&snapshot, &pick, cancel, |c| ide_formats::check(snapshot.file(), c));
         self.publish(doc, &snapshot, found, uses.into_inner(), cancel);
     }
 
@@ -294,9 +286,12 @@ impl Formats {
     ) {
         let document = Document::new(&of.text);
         let items = problems.into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
+        // Asked before the lock: an edit holds the documents while it takes this lock. One that comes in between
+        // cancels this check.
+        let current = self.documents.version(doc).is_ok_and(|v| v == of.version);
         let mut service = self.service.lock();
         let Some(open) = service.as_mut().and_then(|s| s.documents.get_mut(&doc)) else { return };
-        if cancel.is_cancelled() || !self.documents.version(doc).is_ok_and(|v| v == of.version) {
+        if cancel.is_cancelled() || !current {
             return;
         }
         if !uses.is_empty() {
@@ -320,43 +315,41 @@ impl Formats {
         let Some(open) = service.documents.remove(&doc) else { return };
         open.cancel.cancel();
         self.emit(&open.path, open.format, Vec::new());
-        let generation = service.generation;
+        let (generation, format) = (service.generation, open.format);
         drop(guard);
         let (weak, after) = (Arc::downgrade(self), *self.release_after.lock());
         self.runtime.spawn(async move {
             tokio::time::sleep(after).await;
             if let Some(formats) = weak.upgrade() {
-                formats.release(generation);
+                formats.release(generation, format);
             }
         });
     }
 
-    /// A file of the project was changed, made or deleted, on disk or in an editor: the shown files that are read
-    /// together with it are looked at again.
+    /// A file of the project was changed, made or deleted, in an editor or on disk: the shown files that may read it are
+    /// looked at again.
     pub(crate) fn file_changed(self: &Arc<Self>, path: &Path) {
-        self.linked.changed(path);
+        // Every format hears of it, also one whose files are being read right now.
+        let concerned: Vec<&str> =
+            SUPPORTED.iter().map(|(_, s)| s).filter(|s| s.changed(path)).map(|s| s.name()).collect();
+        if concerned.is_empty() {
+            return;
+        }
         let mut guard = self.service.lock();
         let Some(service) = guard.as_mut() else { return };
-        let touched = |open: &Open| open.path != path && linked::concerns(open.format, path);
-        let docs: Vec<DocId> = service.documents.iter().filter(|(_, o)| touched(o)).map(|(id, _)| *id).collect();
+        let reads = |open: &Open| open.path != path && concerned.contains(&open.format.name());
+        let docs: Vec<DocId> = service.documents.iter().filter(|(_, o)| reads(o)).map(|(id, _)| *id).collect();
         for doc in docs {
-            self.schedule(doc, service, DEBOUNCE);
+            self.schedule(doc, service, DEBOUNCE * 2);
         }
     }
 
-    /// Lets the GraphQL documents go when none of them is open.
-    fn release_linked(&self) {
-        let service = self.service.lock();
-        let used = service.as_ref().is_some_and(|s| s.documents.values().any(|d| d.format == Format::Graphql));
-        if !used && self.linked.has_graphql() && self.linked.release_graphql() {
-            ide_core::memory::release_free_pages_soon();
-        }
-    }
-
-    fn release(&self, generation: u64) {
-        self.release_linked();
+    fn release(&self, generation: u64, format: Format) {
         let mut guard = self.service.lock();
         let Some(service) = guard.as_mut() else { return };
+        if let Some(support) = format.support().filter(|_| service.documents.values().all(|d| d.format != format)) {
+            support.release();
+        }
         if service.documents.is_empty() {
             if service.generation == generation {
                 *guard = None;
@@ -385,10 +378,20 @@ impl Formats {
     /// The schema of one document of the file; blocks while it loads.
     fn pick(&self, schemas: &Schemas, of: &Snapshot, node: &Node) -> Option<Arc<Schema>> {
         let source = schemas.find(&self.sources(of))?;
-        schemas.schema(&source.for_document(node)?, &self.sources(of), node)
+        let schema = schemas.schema(&source.for_document(node)?, &self.sources(of), node)?;
+        if let Some(name) = source.name {
+            schema.name.get_or_init(|| name);
+        }
+        Some(schema)
     }
 
-    fn with_context<T>(&self, of: &Snapshot, schema: ide_formats::Pick<'_>, run: impl FnOnce(&Context<'_>) -> T) -> T {
+    fn with_context<T>(
+        &self,
+        of: &Snapshot,
+        schema: ide_formats::Pick<'_>,
+        cancel: &CancellationToken,
+        run: impl FnOnce(&Context<'_>) -> T,
+    ) -> T {
         let files = imports::Imports::new(self, &of.path);
         let xml = of.format == Format::Xml;
         run(&Context {
@@ -396,6 +399,11 @@ impl Formats {
             siblings: &|| siblings(of),
             import: &|name| if xml { files.schema(name) } else { files.open(name) },
             imports: &|| files.all(),
+            root: of.path.starts_with(&self.root).then_some(self.root.as_path()),
+            read: &|path| files.read(path),
+            list: &|folder| files.list(folder),
+            files: &|accepts| files.of_project(accepts, cancel),
+            cancelled: &|| cancel.is_cancelled(),
             indent: "  ",
         })
     }
@@ -409,8 +417,11 @@ impl Formats {
         let snapshot = self.snapshot(doc)?;
         self.shown(doc);
         let (this, schemas) = (self.clone(), self.schemas()?);
+        let cancel = CancellationToken::new();
+        // Whoever stops waiting, by a timeout or by dropping the request, stops the work.
+        let _stop = cancel.clone().drop_guard();
         let answer = tokio::task::spawn_blocking(move || {
-            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), |c| ask(&snapshot, c))
+            this.with_context(&snapshot, &|node| this.pick(&schemas, &snapshot, node), &cancel, |c| ask(&snapshot, c))
         });
         match tokio::time::timeout(SCHEMA_WAIT, answer).await {
             Ok(Ok(answer)) => Some(answer),
@@ -423,16 +434,11 @@ impl Formats {
     }
 
     pub async fn completion(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<CompletionList> {
-        let this = self.clone();
         let items = self
             .ask(doc, move |of, context| {
                 let document = Document::new(&of.text);
                 let offset = document.pos_to_byte(pos);
-                let items = if of.format.is_linked() {
-                    this.linked.complete(of.file(), offset)
-                } else {
-                    ide_formats::complete(of.file(), offset, context)
-                };
+                let items = ide_formats::complete(of.file(), offset, context);
                 let items = items.into_iter().enumerate().map(|(n, item)| completion(&document, &of.text, n, item));
                 items.collect::<Vec<_>>()
             })
@@ -441,15 +447,10 @@ impl Formats {
     }
 
     pub async fn hover(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Hover> {
-        let this = self.clone();
         self.ask(doc, move |of, context| {
             let document = Document::new(&of.text);
             let offset = document.pos_to_byte(pos);
-            let (span, value) = if of.format.is_linked() {
-                this.linked.hover(of.file(), offset)?
-            } else {
-                ide_formats::hover(of.file(), offset, context)?
-            };
+            let (span, value) = ide_formats::hover(of.file(), offset, context)?;
             let contents = Markup { kind: "markdown".into(), value };
             Some(Hover { contents, range: Some(range(&document, &span)) })
         })
@@ -467,7 +468,7 @@ impl Formats {
         let (this, schemas) = (self.clone(), self.schemas()?);
         let list = tokio::task::spawn_blocking(move || {
             let lookup = this.sources(&snapshot);
-            let own = schemas.find(&lookup).map(|s: Source| s.describe());
+            let own = schemas.find(&lookup).filter(|s| s.url != ide_lsp::NO_SCHEMA_URL).map(|s: Source| s.describe());
             let mut out: Vec<_> = own.into_iter().collect();
             if all {
                 out.extend(schemas.all(&lookup));
@@ -503,6 +504,9 @@ impl Formats {
     pub fn formatted(&self, path: &Path, language: &ide_core::LanguageId, text: &str, indent: &str) -> Option<String> {
         let format = self.serves(path, language)?;
         let config = (format == Format::Toml).then(|| taplo_config(path, &self.root)).flatten();
+        if let Some(support) = format.support() {
+            return support.format(ide_formats::File { format, path, text }, indent);
+        }
         ide_formats::format(format, text, indent, config.as_deref())
     }
 
@@ -517,9 +521,11 @@ impl Formats {
             for open in service.documents.into_values() {
                 open.cancel.cancel();
                 self.emit(&open.path, open.format, Vec::new());
+                if let Some(support) = open.format.support() {
+                    support.release();
+                }
             }
         }
-        self.linked.release_graphql();
     }
 }
 
@@ -533,7 +539,7 @@ fn taplo_config(path: &Path, root: &Path) -> Option<String> {
 }
 
 fn source(format: Format) -> String {
-    format!("openidea-{}", format.name().to_lowercase())
+    format!("openidea-{}", format.name().to_lowercase().replace(' ', "-"))
 }
 
 fn range(document: &Document, span: &std::ops::Range<usize>) -> Range {
@@ -602,6 +608,14 @@ impl DocumentObserver for FormatsObserver {
         formats.file_changed(path);
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
+            // Those that read other files may read this one; code typed elsewhere is not their business.
+            let ours = service.documents.contains_key(&id);
+            let may_read = |d: &Open| d.format.reads_others() && (ours || d.path.extension() == path.extension());
+            let others: Vec<DocId> =
+                service.documents.iter().filter(|(o, d)| **o != id && may_read(d)).map(|(o, _)| *o).collect();
+            for other in others {
+                formats.schedule(other, service, DEBOUNCE * 2);
+            }
         }
     }
 
