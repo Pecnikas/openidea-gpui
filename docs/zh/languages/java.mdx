@@ -235,6 +235,15 @@ MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件�
 - 在生成的表或列（`ORDERS`、`ORDERS.STATUS`、`Tables.ORDERS`），或 `DSL.table("…")`、`DSL.name("…")` 中的名称上使用 **导航 › 相关符号…**，会跳到对应的 Flyway 迁移：先是创建它的迁移，然后是修改它的迁移。迁移从 `db/migration` 文件夹读取，优先使用当前文件所在模块的迁移。会跟踪重命名，并忽略撤销迁移。
 - “运行”菜单中的 **Regenerate jOOQ Sources** 会在“运行”工具窗口中执行构建的代码生成任务（`jooqCodegen`、`generateJooq` 等），有多个任务时可以选择。IDE 不会自动运行它。
 
+### Koin
+
+在 Kotlin 中，**导航 › 相关符号…** 连接 [Koin](https://insert-koin.io) 依赖的两端：
+
+- 在请求处（`by inject()`、`get<T>()`、`getAll()`、`koinInject()`、`koinViewModel()`、`by viewModel()`，或定义中作为参数的 `get()`），跳到该类型且限定符相同的定义。
+- 在定义处（`single`、`factory`、`scoped`、`viewModel`、`worker`、`singleOf` 等，或带有 `@Single`、`@Factory`、`@Scoped`、`@KoinViewModel` 注解的类或函数），跳到请求它的位置，也包括通过 `bind` 和 `binds` 绑定的类型。
+
+有多个目标时显示选择列表，测试模块中的定义排在最后。类型按包名和导入区分。无法确定类型时不会给出结果；缺少定义时不会报告。不比较 Koin 的作用域（scope）。
+
 ## 已知限制
 
 - 每个项目窗口运行一个 jdtls，同时打开多个大项目时内存会叠加。可以在 **JVM 选项** 中调低 `-Xmx`，或关闭暂时不用的窗口。**在构建间共享 JDT LS** 只在单个窗口内有效。

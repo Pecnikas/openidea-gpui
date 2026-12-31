@@ -237,6 +237,15 @@ Navigation between MyBatis mapper interfaces and their XML statements is availab
 - **Navigate › Related Symbol…** on a generated table or column (`ORDERS`, `ORDERS.STATUS`, `Tables.ORDERS`), or on a name in `DSL.table("…")` or `DSL.name("…")`, goes to the Flyway migrations behind it: the one that created it, then those that changed it. Migrations are read from `db/migration` folders, those of the file's own module first. Renames are followed, and undo migrations are left out.
 - **Regenerate jOOQ Sources** in the Run menu runs the build's code generation task (`jooqCodegen`, `generateJooq`, …) in the Run tool window, with a chooser when there are several. The IDE never runs it on its own.
 
+### Koin
+
+**Navigate › Related Symbol…** connects both sides of a [Koin](https://insert-koin.io) dependency in Kotlin:
+
+- On a request (`by inject()`, `get<T>()`, `getAll()`, `koinInject()`, `koinViewModel()`, `by viewModel()`, or `get()` as an argument in a definition) it goes to the definitions of that type with the same qualifier.
+- On a definition (`single`, `factory`, `scoped`, `viewModel`, `worker`, `singleOf` and its siblings, or a class or function annotated with `@Single`, `@Factory`, `@Scoped` or `@KoinViewModel`) it goes to the requests for it, also by the types of `bind` and `binds`.
+
+With several targets it shows a chooser, definitions of test modules last. Types are told apart by package and imports. When a type can't be told, nothing is found; a missing definition is not reported. Koin scopes are not compared.
+
 ## Resource bundles
 
 **New › Resource Bundle** in the Project tool window creates the `.properties` files of a bundle together. Enter the **Base name** (`i18n/messages` puts them in a subfolder) and the locales, for example `en, de, pt_BR`. This creates `messages.properties` for the default locale and one `messages_<locale>.properties` for each of the others. Locales that other bundles in the project use are offered below the field. **Use XML-based properties files** creates `.xml` files instead.
