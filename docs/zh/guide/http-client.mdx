@@ -278,8 +278,16 @@ Kotlin 中的 Ktor 路由也会建立索引，来源是项目里的 `routing { �
 - `get` / `post` / `put` / `patch` / `delete` / `head` / `options` / `query`、`method` 和 `handle`，加上外层各个 `route` 的路径；还包括 `sse`、`webSocket`、`staticResources`、`staticFiles`、`swaggerUI` 和 `openAPI`。`authenticate` 等包在路由外面的代码块不会改变路径。
 - `fun Route.orders()` 这样的函数会带着调用处的前缀跟踪到其他文件，自定义的包装函数（`fun Route.admin(build: Route.() -> Unit)`）也一样。挂载两次的函数会列出两次，没有任何地方挂载的函数不会列出。
 - 路径可以是字符串字面量，文件、对象或伴生对象中的 `const val` 或 `val`，由调用处传入上述值的函数参数，或用 `+` 和字符串模板拼成的组合。路径、方法或前缀只有运行时才能确定，或名称可能对应多个声明的路由不会列出，以免显示错误的 URL。
-- 路径按 Ktor 的写法显示：`{id?}`、`{path...}`、`*` 和 `Regex(…)`，在生成的请求中会变成变量。不读取 `ktor.deployment.rootPath`、`application.conf` 中的端口和类型安全的 `@Resource` 路由；请求发往 `http://localhost:8080`。
+- 路径按 Ktor 的写法显示：`{id?}`、`{path...}`、`*` 和 `Regex(…)`，在生成的请求中会变成变量。请求发往该模块 `application.conf` 中的 `ktor.deployment.port` 和 `ktor.deployment.rootPath`（取 `${?PORT}` 之前写出的值，不看各环境的文件），没有时发往 `http://localhost:8080`。不读取 `application.yaml`、传给 `embeddedServer` 的端口和类型安全的 `@Resource` 路由。
+- 每个路由都有边栏图标，提供 **在 HTTP 客户端中生成请求**、**查找客户端** 和 **复制完整 URL**。可在 **设置 › 编辑器** 的 **边栏图标** 中关闭。
 - **端点** 工具窗口右键菜单中的 **查找客户端** 除 Feign、`RestTemplate`、`WebClient` 和 `RestClient` 之外，还会列出 Ktor HTTP 客户端的调用，并计入客户端 `defaultRequest` 中的基础 URL。只有同一模块的 `testApplication` 测试中，方法和路径都完整写出且只对应一个路由的调用才算确定，其余都标为 **可能的匹配**。
+- 在客户端调用的 URL 上使用 **转到声明** 会打开它到达的路由（`testApplication` 测试中也可以），以及响应它的 [WireMock](https://wiremock.org) 桩：Java 和 Kotlin 中的 `urlEqualTo`、`urlPathEqualTo`、`urlPathMatching` 和 `urlPathTemplate`。在桩的 URL 上则打开它所响应的 Ktor 客户端、Feign、`RestTemplate`、`WebClient` 和 `RestClient` 调用。有多个位置时会显示列表。公共主机的 URL 在这里没有路由。
+
+`application.conf` 与 Kotlin 代码可以互相跳转：
+
+- 在 `environment.config.property("a.b")`、`propertyOrNull`、`config("a")`、`configList`，或 `ConfigFactory.load().getString("a.b")` 等 Typesafe Config 读取方法的键上使用 **转到声明** 会打开该键。`application.conf` 和某个环境的文件都设置了它时，会显示列表。所用配置属于代码所在的 Gradle 模块；库的代码在只有一个应用时使用该应用的配置。
+- 在键上使用 **查找用法** 会列出读取它的 Kotlin 代码。运行时拼出的键找不到。
+- 在 `ktor.application.modules` 的元素上使用 **转到声明** 会打开对应的函数，除非有两个同名函数。
 
 ### Flask 和 FastAPI
 

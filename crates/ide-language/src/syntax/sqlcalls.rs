@@ -9,7 +9,25 @@ use tree_sitter::Node;
 const SQL_METHODS: &[&str] = &["resultQuery", "prepareStatement"];
 
 /// Methods of jOOQ's `DSL` and `DSLContext` that take SQL as text. Not `name`: its argument is an identifier.
-const JOOQ_METHODS: &[&str] = &["query", "fetch", "execute", "field", "condition", "table", "sql"];
+const JOOQ_METHODS: &[&str] = &[
+    "query",
+    "fetch",
+    "fetchAsync",
+    "fetchLazy",
+    "fetchMany",
+    "fetchOne",
+    "fetchOptional",
+    "fetchOptionalValue",
+    "fetchSingle",
+    "fetchStream",
+    "fetchValue",
+    "fetchValues",
+    "execute",
+    "field",
+    "condition",
+    "table",
+    "sql",
+];
 
 const JOOQ_IMPORT: &str = "import org.jooq";
 
