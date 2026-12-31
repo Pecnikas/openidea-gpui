@@ -1,7 +1,7 @@
 //! IntelliJ IDEA's language injection comments: `// language=SQL`, `/* language=JSON */` or `# language=sql` right
 //! before a declaration, statement or argument names the language of the string that follows. Strings joined with `+`
 //! are one fragment. [`comment_injections`] finds them for the editor's colours and [`sql_tokens`] the SQL that needs no
-//! comment (`gosql.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
+//! comment (`gosql.rs`, `sqlcalls.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
 use super::highlight::SyntaxHighlightKind;
 use super::java_embedded::sql_pieces;
@@ -16,7 +16,7 @@ mod gosql;
 type Named = (Cow<'static, str>, Vec<Range<usize>>);
 
 /// Longer texts have no injected languages: they are looked for on every parse.
-const MAX_TEXT: usize = 1_000_000;
+pub(super) const MAX_TEXT: usize = 1_000_000;
 
 /// The ids offered after `language=`, all of them languages with a bundled grammar.
 pub const INJECTED_LANGUAGES: &[&str] = &[
@@ -72,7 +72,7 @@ fn grammar_name(id: &str) -> Cow<'static, str> {
 
 /// How a language writes strings and what a comment can stand before.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Host {
+pub(super) enum Host {
     Java,
     Kotlin,
     Script,
@@ -188,7 +188,7 @@ impl Host {
         }
     }
 
-    fn literal(self, node: Node) -> bool {
+    pub(super) fn literal(self, node: Node) -> bool {
         let kind = node.kind();
         match self {
             Self::Java => kind == "string_literal",
@@ -205,7 +205,7 @@ impl Host {
     }
 
     /// Whether the strings in `node` are parts of one text.
-    fn join(self, node: Node, text: &str) -> bool {
+    pub(super) fn join(self, node: Node, text: &str) -> bool {
         match node.kind() {
             "concatenated_string" | "user_defined_literal" => true,
             "parenthesized_expression" => self != Self::Yaml,
@@ -354,7 +354,7 @@ impl Host {
     }
 
     /// The text of `literal` without its quotes, substitutions and escapes.
-    fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
+    pub(super) fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
         let source = &text[literal.byte_range()];
         let start = literal.start_byte();
         match literal.kind() {
@@ -391,7 +391,7 @@ impl Host {
     }
 }
 
-fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+pub(super) fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut cursor = node.walk();
     let mut more = cursor.goto_first_child();
     std::iter::from_fn(move || {
@@ -502,7 +502,7 @@ fn kotlin_holes(literal: Node, text: &str, body: Range<usize>) -> Vec<Range<usiz
     found
 }
 
-fn minus(ranges: Vec<Range<usize>>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
+pub(super) fn minus(ranges: Vec<Range<usize>>, holes: &[Range<usize>]) -> Vec<Range<usize>> {
     let mut out = Vec::new();
     for range in ranges {
         let mut from = range.start;
@@ -587,7 +587,7 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> 
 }
 
 /// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go
-/// code gives to a database. The comment decides where both say something.
+/// or Kotlin code gives to a database. The comment decides where both say something.
 pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let mut found = comment_injections(language, root, text);
     let detected = detected_sql(language, root, text, &found);
@@ -603,8 +603,29 @@ fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> 
     let named: Vec<_> = commented.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
     match language {
         "go" => gosql::find(root, text, &named),
+        "kotlin" => super::sqlcalls::find(root, text, &named),
         _ => Vec::new(),
     }
+}
+
+/// The pieces of one text, in several parts where a line break written as `\n` is all that keeps two words apart.
+pub(super) fn parted(pieces: impl IntoIterator<Item = Range<usize>>, text: &str) -> Vec<Vec<Range<usize>>> {
+    let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut parts: Vec<Vec<Range<usize>>> = Vec::new();
+    for piece in pieces {
+        let last = parts.last_mut().filter(|part| {
+            let end = part.last().map_or(0, |before| before.end);
+            let glued = text[end..piece.start].contains('\\')
+                && word(text[..end].chars().next_back())
+                && word(text[piece.start..].chars().next());
+            !glued
+        });
+        match last {
+            Some(part) => part.push(piece),
+            None => parts.push(vec![piece]),
+        }
+    }
+    parts
 }
 
 /// The tokens of the SQL that no comment names, in order. They are read one by one: such strings are often pieces of a
