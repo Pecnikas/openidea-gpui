@@ -13,6 +13,13 @@ ConPTY runtime 1.25.260930003, embedded in Windows builds. Copyright (c) Microso
 Corporation. Licensed under MIT; see its [license](crates/ide-core/resources/conpty/LICENSE)
 and [package provenance](crates/ide-core/resources/conpty/README.md).
 
+## nginx documentation
+
+`crates/ide-language/src/conf/nginx/reference.tsv` lists nginx's directives and variables with the first sentence of
+their descriptions, extracted from the [nginx documentation](https://github.com/nginx/nginx.org) at `a13e0c8ca39d`.
+Copyright (C) 2002-2021 Igor Sysoev, Copyright (C) 2011-2026 Nginx, Inc. 2-clause BSD license, see
+[crates/ide-language/src/conf/nginx/LICENSE](crates/ide-language/src/conf/nginx/LICENSE).
+
 ## Project Lombok
 
 `toolkits/java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox

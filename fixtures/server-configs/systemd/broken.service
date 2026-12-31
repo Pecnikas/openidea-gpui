@@ -1,0 +1,19 @@
+[Unit]
+Description=Mistakes to look at
+# problem: a typo
+Requries=library.service
+
+[Service]
+# problem: no such type
+Type=notfy
+ExecStart=/usr/bin/one
+# problem: a second command without Type=oneshot
+ExecStart=/usr/bin/two
+# problem: yes or no
+RemainAfterExit=maybe
+# problem: a key of [Unit]
+After=network.target
+
+# problem: a section of timers
+[Timer]
+OnCalendar=daily
