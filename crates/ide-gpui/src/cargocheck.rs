@@ -75,8 +75,26 @@ fn manifests(root: &Path) -> Vec<Manifest> {
     [own].into_iter().chain(others).collect()
 }
 
-/// `Cargo.lock`: each package with its version and what it depends on.
-struct Lock(Vec<(String, String, Vec<String>)>);
+/// A package of `Cargo.lock`.
+struct Locked {
+    name: String,
+    version: String,
+    /// It is a package of the workspace itself.
+    own: bool,
+    needs: Vec<String>,
+}
+
+impl Locked {
+    /// A dependency has its version only where the lock has several.
+    fn needs(&self, other: &Locked) -> bool {
+        self.needs.iter().any(|need| {
+            let mut words = need.split(' ');
+            words.next() == Some(&other.name) && words.next().is_none_or(|version| version == other.version)
+        })
+    }
+}
+
+struct Lock(Vec<Locked>);
 
 impl Lock {
     fn read(text: &str) -> Self {
@@ -84,19 +102,16 @@ impl Lock {
         let package = |p: &toml::Value| {
             let text = |key: &str| Some(p.get(key)?.as_str()?.to_owned());
             let needs = p.get("dependencies").and_then(toml::Value::as_array).into_iter().flatten();
-            Some((text("name")?, text("version")?, needs.filter_map(|d| d.as_str().map(str::to_owned)).collect()))
+            let needs = needs.filter_map(|d| d.as_str().map(str::to_owned)).collect();
+            Some(Locked { name: text("name")?, version: text("version")?, own: p.get("source").is_none(), needs })
         };
         Lock(table.get("package").and_then(toml::Value::as_array).into_iter().flatten().filter_map(package).collect())
     }
 
-    /// The dependencies in `direct` that bring in `name`, the nearest ones: itself, when it is one.
+    /// The dependencies in `direct` that bring in `name`, the nearest ones: itself, when the workspace uses that
+    /// version.
     fn brought_by(&self, name: &str, version: &str, direct: &HashSet<&str>) -> Vec<String> {
-        // A dependency has its version only where the lock has several.
-        let is = |need: &str, (n, v, _): &(String, String, Vec<String>)| {
-            let mut words = need.split(' ');
-            words.next() == Some(n) && words.next().is_none_or(|w| w == v)
-        };
-        let Some(start) = self.0.iter().position(|(n, v, _)| n == name && v == version) else {
+        let Some(start) = self.0.iter().position(|p| p.name == name && p.version == version) else {
             return direct.get(name).map(|n| (*n).to_owned()).into_iter().collect();
         };
         let (mut seen, mut next) = (HashSet::from([start]), VecDeque::from([(start, 0)]));
@@ -105,13 +120,14 @@ impl Lock {
             if steps > depth {
                 break;
             }
-            if direct.contains(self.0[at].0.as_str()) {
+            let package = &self.0[at];
+            if direct.contains(package.name.as_str()) && self.0.iter().any(|p| p.own && p.needs(package)) {
                 depth = steps;
-                found.push(self.0[at].0.clone());
+                found.push(package.name.clone());
                 continue;
             }
-            for (i, package) in self.0.iter().enumerate() {
-                if package.2.iter().any(|need| is(need, &self.0[at])) && seen.insert(i) {
+            for (i, user) in self.0.iter().enumerate() {
+                if !user.own && user.needs(package) && seen.insert(i) {
                     next.push_back((i, steps + 1));
                 }
             }
@@ -398,7 +414,7 @@ mod tests {
         write("web/Cargo.toml", "[package]\nname = \"web\"\n\n[target.'cfg(unix)'.dependencies]\ntime = \"0.1\"\n");
         write(
             "Cargo.lock",
-            "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"chrono\", \"serde_json\"]\n\n[[package]]\nname = \"chrono\"\nversion = \"0.4.0\"\ndependencies = [\"time 0.2.1\"]\n\n[[package]]\nname = \"time\"\nversion = \"0.1.43\"\n\n[[package]]\nname = \"time\"\nversion = \"0.2.1\"\n\n[[package]]\nname = \"web\"\nversion = \"0.1.0\"\ndependencies = [\"time 0.1.43\"]\n",
+            "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"chrono\", \"serde_json\"]\n\n[[package]]\nname = \"chrono\"\nsource = \"registry\"\nversion = \"0.4.0\"\ndependencies = [\"time 0.2.1\"]\n\n[[package]]\nname = \"time\"\nsource = \"registry\"\nversion = \"0.1.43\"\n\n[[package]]\nname = \"time\"\nsource = \"registry\"\nversion = \"0.2.1\"\n\n[[package]]\nname = \"web\"\nversion = \"0.1.0\"\ndependencies = [\"time 0.1.43\"]\n",
         );
         dir
     }
