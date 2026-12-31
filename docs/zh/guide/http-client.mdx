@@ -279,6 +279,7 @@ Kotlin 中的 Ktor 路由也会建立索引，来源是项目里的 `routing { �
 - `fun Route.orders()` 这样的函数会带着调用处的前缀跟踪到其他文件，自定义的包装函数（`fun Route.admin(build: Route.() -> Unit)`）也一样。挂载两次的函数会列出两次，没有任何地方挂载的函数不会列出。
 - 路径可以是字符串字面量，文件、对象或伴生对象中的 `const val` 或 `val`，由调用处传入上述值的函数参数，或用 `+` 和字符串模板拼成的组合。路径、方法或前缀只有运行时才能确定，或名称可能对应多个声明的路由不会列出，以免显示错误的 URL。
 - 路径按 Ktor 的写法显示：`{id?}`、`{path...}`、`*` 和 `Regex(…)`，在生成的请求中会变成变量。不读取 `ktor.deployment.rootPath`、`application.conf` 中的端口和类型安全的 `@Resource` 路由；请求发往 `http://localhost:8080`。
+- **端点** 工具窗口右键菜单中的 **查找客户端** 除 Feign、`RestTemplate`、`WebClient` 和 `RestClient` 之外，还会列出 Ktor HTTP 客户端的调用，并计入客户端 `defaultRequest` 中的基础 URL。只有同一模块的 `testApplication` 测试中，方法和路径都完整写出且只对应一个路由的调用才算确定，其余都标为 **可能的匹配**。
 
 ### Flask 和 FastAPI
 

@@ -525,7 +525,7 @@ impl EndpointsPanel {
                 Some(ctxpop::menu("endpoints-filter", *at, &rows, pick, close, cx).into_any_element())
             }
             Menu::Row(endpoint, at) => {
-                let clients = matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS");
+                let clients = matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS" | "Ktor");
                 let rows = [
                     MenuRow::item(0, "Jump to Source"),
                     MenuRow::item(1, "Generate Request in HTTP Client"),

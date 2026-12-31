@@ -649,15 +649,13 @@ pub async fn routes_list(host: &Host, window: &str) -> IdeResult<Vec<Endpoint>> 
     Ok(project_endpoints(host, window).await?.to_vec())
 }
 
-/// The Feign, `RestTemplate`, `WebClient` and `RestClient` calls of a Java or Kotlin endpoint. Those that name
-/// another service than the endpoint's (`spring.application.name`) are left out.
+/// The Feign, `RestTemplate`, `WebClient`, `RestClient` and Ktor client calls of a Java or Kotlin endpoint. Those that
+/// name another service than the endpoint's (`spring.application.name`) are left out.
 #[command(trust = trusted)]
 pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
-    let mut sources = route_sources(host, window, &[CLIENTS]).await?;
-    let known: std::collections::HashSet<_> = sources.iter().map(|s| s.path.clone()).collect();
-    // The other route sources hold the constants the clients' paths may be written with.
-    let others = route_sources(host, window, &[SPRING]).await?;
-    sources.extend(others.into_iter().filter(|s| !known.contains(&s.path)));
+    // The route sources hold the constants the clients' paths may be written with.
+    let (ktor, sources) = kinds_of_sources(host, window, &[CLIENTS, SPRING, KTOR]).await?;
+    let all = project_endpoints(host, window).await?;
     host.blocking(move || {
         let service = request::service_name(&endpoint.path.0);
         let mut out: Vec<EndpointClient> = jvm::Jvm::new(&sources)
@@ -674,6 +672,7 @@ pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> Id
                 col: c.col,
             })
             .collect();
+        out.extend(ktor::callers(&ktor, &endpoint, &all));
         out.sort_by_key(|c| c.possible);
         Ok(out)
     })
