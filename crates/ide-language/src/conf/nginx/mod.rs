@@ -18,6 +18,11 @@ pub fn parse(text: &str) -> Nginx {
     parse_with(text, &Reference::get())
 }
 
+/// Reads a text without knowing any directive.
+pub(crate) fn parse_plain(text: &str) -> Nginx {
+    parse::parse(text, &|_, _| false)
+}
+
 fn parse_with(text: &str, reference: &Reference) -> Nginx {
     parse::parse(text, &|directive, word| {
         let known = |name: &str| reference.named(name).next().is_some();

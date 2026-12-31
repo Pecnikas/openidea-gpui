@@ -305,6 +305,9 @@ impl Syntax {
             return None;
         }
         match lang.as_str() {
+            "hocon" => Some(crate::conf::hocon::outline(text)),
+            "nginx" => Some(crate::conf::nginx::outline(text)),
+            "systemd" => Some(crate::conf::systemd::outline(text)),
             "restructuredtext" => Some(rst::outline(text)),
             "shaderlab" | "hlsl" => Some(shader_languages::outline(lang.as_str(), text)),
             "uss" => Some(ui_toolkit::outline("uss", text)),
@@ -384,6 +387,12 @@ impl Syntax {
     fn custom_folding(&self, lang: &LanguageId, text: &str) -> Vec<FoldRange> {
         if text.len() > MAX_PARSE_BYTES {
             return Vec::new();
+        }
+        match lang.as_str() {
+            "hocon" => return crate::conf::hocon::folding(text),
+            "nginx" => return crate::conf::nginx::folding(text),
+            "systemd" => return crate::conf::systemd::folding(text),
+            _ => {}
         }
         folding::custom_folding(text, self.comment_tokens(lang))
     }

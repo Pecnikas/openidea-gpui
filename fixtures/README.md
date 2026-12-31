@@ -44,6 +44,7 @@ something to show.
 | `dprint-app/`    | Node 22+, `dprint` (`npm install`)                              | `npm start`                         | —                    | —                                     | unformatted `src/index.ts` / `src/data.json` (dprint); `README.md` keeps Prettier |
 | `stylelint-app/` | Node 22+, `stylelint` (`npm install`)                           | —                                   | —                    | —                                     | long hex colour, unknown property, empty block, duplicate selector (Stylelint) |
 | `fish-app/`      | fish 4+ (fish-lsp for code intelligence)                        | `fish --no-config -c 'source config.fish; note shopping milk; note shopping'` | — | — | unused variable in `functions/notes_path.fish` |
+| `server-configs/` | none (HOCON, nginx, systemd units, other `.conf`)                     | —                                   | —                    | —                                     | marked `problem:` in `hocon/broken/` `nginx/broken.conf` and `systemd/broken.service` |
 | `polyglot/`      | Go, TS, Python, C, shell, SQL, TOML/YAML/JSON, proto, Terraform | `make`                              | `make test`          | —                                     | unused variable in `native/hash.c`                       |
 
 `python-app/notebooks/summary.ipynb` is a Jupyter notebook for the notebook editor (running it needs
