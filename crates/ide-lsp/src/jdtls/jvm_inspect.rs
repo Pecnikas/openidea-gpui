@@ -1,5 +1,5 @@
 //! [`JvmInspector`] over the `openidea.jvm.*` commands of the JVM inspector bundle that runs inside
-//! jdtls next to java-debug (`java/jvm-inspect`).
+//! jdtls next to java-debug (`toolkits/java/jvm-inspect`).
 
 use super::missing_bundle;
 use crate::LspManager;
