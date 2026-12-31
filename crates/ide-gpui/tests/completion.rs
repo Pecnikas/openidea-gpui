@@ -160,6 +160,36 @@ fn a_character_the_server_declares_opens_the_list(cx: &mut TestAppContext) {
     rig.until_clocked("the menu", move |cx| s.read_with(cx, |s, _| s.completion_menu_state().open));
 }
 
+/// Without a language server: the files, then the headings of the one that was chosen.
+#[gpui_kit::test]
+fn the_address_of_a_markdown_link_completes_while_it_is_typed(cx: &mut TestAppContext) {
+    let guide = "# Guide\n\n## Set up\n".as_bytes();
+    let (mut rig, _) = rig_fake(cx, &[("a.md", b""), ("guide.md", guide)]);
+    let file = rig.project().join("a.md");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", move |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.settle(Duration::from_millis(500));
+    let listed = |s: &gpui_kit::component::input::EditorState| {
+        let menu = s.completion_menu_state();
+        menu.open.then(|| menu.items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()).unwrap_or_default()
+    };
+    rig.cx.simulate_keystrokes("# space x enter");
+    stays_closed(&mut rig, &state);
+    rig.cx.simulate_keystrokes("[ a ] (");
+    let s = state.clone();
+    rig.until_clocked("the files", move |cx| s.read_with(cx, |s, _| listed(s) == ["guide.md"]));
+    rig.cx.simulate_keystrokes("g u enter");
+    rig.settle(Duration::from_millis(300));
+    assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "# x\n[a](guide.md)");
+    rig.cx.simulate_keystrokes("#");
+    let s = state.clone();
+    rig.until_clocked("the headings", move |cx| s.read_with(cx, |s, _| listed(s) == ["guide", "set-up"]));
+}
+
 #[gpui_kit::test]
 fn backspace_inside_the_typed_word_keeps_the_menu_open_and_leaving_it_closes_it(cx: &mut TestAppContext) {
     let (mut rig, state) = typing_rig(cx);

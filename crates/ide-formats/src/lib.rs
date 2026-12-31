@@ -11,6 +11,7 @@ pub mod graphql;
 pub mod json;
 pub mod just;
 mod make;
+pub mod markdown;
 pub mod names;
 pub mod path_rules;
 mod plain;
@@ -30,7 +31,7 @@ pub use ide_docker::dockerfile::{DiskFiles, Entry, Files, Project};
 use schema::Schema;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-pub use support::{Support, Target};
+pub use support::{Change, Support, Target};
 use value::Node;
 pub use value::Span;
 
@@ -516,7 +517,7 @@ pub fn fixes(file: File<'_>, context: &Context<'_>) -> Vec<Fix> {
         Format::Dockerfile => docker::fixes(file.text, context),
         Format::Dockerignore => docker::ignore_fixes(file.text, context),
         Format::Ignore | Format::CodeOwners => rules::fixes(file.format, file.text),
-        _ => Vec::new(),
+        format => format.support().map(|s| s.fixes(file, context)).unwrap_or_default(),
     }
 }
 

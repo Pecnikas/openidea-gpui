@@ -16,6 +16,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - nginx and systemd: misplaced and misspelled directives and keys, descriptions, and links from `proxy_pass` to its `upstream`, through includes and between units.
 - justfiles: highlighting, Structure, errors, completion and navigation with `import` and `mod`. A recipe runs from its icon in the editor.
 - GraphQL: the schema is built from all files of the project, and operations are checked against it. GraphQL Config files are read.
+- Markdown: links to files, folders, pictures, headings and labels are checked and completed, a link shows what it leads to, and renaming a heading changes the links to it across the project. `[[…]]` work in folders with an Obsidian, marksman or markdown-oxide configuration.
 - `requirements.txt`: errors in package lines, repeated packages, and versions that conflict with the files of `-r` and `-c`.
 
 ### Kotlin
@@ -42,7 +43,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 
 ### Changed
 
-- These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server and graphql-lsp. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
+- These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
 - Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
 - `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
 - A full check with detekt 2 takes about twice as long and may find what an older baseline lacks. `@TestInstance` alone no longer makes a class a test.
