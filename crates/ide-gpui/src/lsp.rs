@@ -1997,6 +1997,10 @@ impl CompletionProvider for Provider {
         if c == '>' && matches!(language.as_str(), "c" | "cpp" | "objective-c" | "objective-cpp" | "php") {
             return self.view.upgrade().is_some_and(|v| v.read(cx).typed_after(at, '-'));
         }
+        // The address, the heading and the label of a link; elsewhere nothing is offered.
+        if language == "markdown" && matches!(c, '(' | '[' | '#' | '/') {
+            return true;
+        }
         if has_own_triggers(&language) || c.is_whitespace() {
             return false;
         }
@@ -2891,7 +2895,9 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                return self.publish(path.to_path_buf(), source, items.clone(), cx);
+                let mut items = items.clone();
+                crate::mdproblems::translate(source, &mut items);
+                return self.publish(path.to_path_buf(), source, items, cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {

@@ -162,8 +162,9 @@ fn fence(source: &str) -> Option<&str> {
 }
 
 /// MDX as Markdown with the same lines: Markdown under a JSX tag, indented or not, is still Markdown, while Markdown
-/// alone takes it for part of the tag's HTML block or for a code block. The front matter stays as it is.
-fn without_jsx(text: &str) -> String {
+/// alone takes it for part of the tag's HTML block or for a code block. The front matter stays as it is. A line is empty
+/// or the end of the line it was.
+pub fn without_jsx(text: &str) -> String {
     let front = front_matter(text);
     let mut open: Option<(String, usize)> = None;
     let line = |(n, line): (usize, &str)| {

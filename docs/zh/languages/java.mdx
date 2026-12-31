@@ -165,6 +165,12 @@ detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`Sleep
 
 检查 **Exception thrown in an Arrow Raise scope** 会标记直接位于 Arrow 的 `either`、`effect`、`ior` 或 `recover` 代码块中，以及带有 `Raise` 接收者或上下文参数的函数中的 `throw`、`require`、`check` 和 `error`；在这些位置，`raise` 或 `ensure` 可以把错误作为返回值。其中的 lambda 和函数、`catch` 块以及带 `catch` 的 `try` 块不受影响。当错误类型明确写为 `String`（`Raise<String>`、`either<String, Int>`）时，`error("…")` 和 `require(…) { "…" }` 提供快速修复，把消息保留为错误。
 
+**Unused Either in an Arrow Raise scope** 会标记此类作用域中返回的 `Either` 未被使用的调用，这时其中的错误会丢失；快速修复会加上 `.bind()`。只识别在同一文件中声明、并明确写出返回类型 `Either<…>` 的函数。
+
+**Blocking call in a coroutine** 以弱警告标记在 `suspend` 函数或 `launch`、`async` 代码块中占用线程的调用：`Thread.sleep`、`runBlocking`、JDBC 的 `executeQuery` 和 `executeUpdate`、`Files.read…`、`File` 的读写、`InputStream` 的读取，以及 `Future` 的 `get()`；后几种仅在文件中能看出类型时标记。对于 `Thread.sleep`，`Alt+Enter` 可将其替换为 `delay`。`withContext(Dispatchers.IO)`、使用未知调度器的 `withContext`、`runInterruptible` 和其他 lambda 中的代码以及 `main` 不受影响。
+
+**Secret in a string literal** 会标记赋给以 `password`、`secret`、`token`、`apiKey` 等结尾的名称的字符串字面量。该检查默认关闭，可在 **设置 › 编辑器 › 检查** 中开启。占位符、字符串模板和测试源码不会被标记。
+
 ## 文档注释
 
 在方法、构造函数、record 或泛型类型上方输入 `/**`（或用于 Java 23 Markdown 文档注释的 `///`）后按回车，会按声明列出 `@param`、`@return` 和 `@throws`，光标停在摘要行。可用 **Settings › Editor › General › Smart Keys** 中的 **Insert documentation comment stub** 关闭。在注释中按回车会以 `*` 或 `///` 续行。标签、`@param` 的参数名、HTML 以及 Markdown 注释中的 `[链接]` 会高亮显示。
@@ -234,6 +240,15 @@ MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件�
 - Kotlin 中 jOOQ 纯 SQL 方法里的 SQL 会高亮显示：`resultQuery`，以及 `DSL` 或 `DSLContext`（按 `dsl`、`ctx`、`create` 等名称识别）的 `query`、`fetch`、`execute`、`field`、`condition`、`table` 和 `sql`。JDBC 的 `prepareStatement` 中的 SQL 也一样。`// language=` 注释优先。
 - 在生成的表或列（`ORDERS`、`ORDERS.STATUS`、`Tables.ORDERS`），或 `DSL.table("…")`、`DSL.name("…")` 中的名称上使用 **导航 › 相关符号…**，会跳到对应的 Flyway 迁移：先是创建它的迁移，然后是修改它的迁移。迁移从 `db/migration` 文件夹读取，优先使用当前文件所在模块的迁移。会跟踪重命名，并忽略撤销迁移。
 - “运行”菜单中的 **Regenerate jOOQ Sources** 会在“运行”工具窗口中执行构建的代码生成任务（`jooqCodegen`、`generateJooq` 等），有多个任务时可以选择。IDE 不会自动运行它。
+
+### Koin
+
+在 Kotlin 中，**导航 › 相关符号…** 连接 [Koin](https://insert-koin.io) 依赖的两端：
+
+- 在请求处（`by inject()`、`get<T>()`、`getAll()`、`koinInject()`、`koinViewModel()`、`by viewModel()`，或定义中作为参数的 `get()`），跳到该类型且限定符相同的定义。
+- 在定义处（`single`、`factory`、`scoped`、`viewModel`、`worker`、`singleOf` 等，或带有 `@Single`、`@Factory`、`@Scoped`、`@KoinViewModel` 注解的类或函数），跳到请求它的位置，也包括通过 `bind` 和 `binds` 绑定的类型。
+
+有多个目标时显示选择列表，测试模块中的定义排在最后。类型按包名和导入区分。无法确定类型时不会给出结果；缺少定义时不会报告。不比较 Koin 的作用域（scope）。
 
 ## 已知限制
 

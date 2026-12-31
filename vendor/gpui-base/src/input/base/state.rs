@@ -1371,6 +1371,15 @@ impl<M: InputModeKind> InputBaseState<M> {
         cx.notify();
     }
 
+    /// OpenIDEA: adds a fold candidate the highlighter does not know. It stays when a later parse
+    /// replaces the highlighter's own, and goes when an edit touches its lines.
+    pub fn add_fold_candidate(&mut self, candidate: crate::input::FoldRange, cx: &mut Context<Self>) {
+        if self.mode.is_folding() {
+            self.display_map.add_fold_candidate(candidate);
+        }
+        cx.notify();
+    }
+
     #[inline]
     pub fn diagnostics(&self) -> Option<&DiagnosticSet> {
         self.mode.diagnostics()
