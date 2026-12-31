@@ -176,6 +176,60 @@ impl DependencyVersionSource for MavenCentralVersions {
     }
 }
 
+/// Every version of a Gradle plugin, by its marker artifact, in the repositories the build takes plugins from.
+struct GradlePlugins {
+    repositories: Vec<String>,
+}
+
+impl GradlePlugins {
+    /// Of the build with the version catalog or script `path`.
+    fn of(path: &Path, root: &Path) -> Self {
+        let dirs = path.ancestors().skip(1).take_while(|dir| dir.starts_with(root));
+        let mut settings = dirs.flat_map(|dir| ["settings.gradle.kts", "settings.gradle"].map(|name| dir.join(name)));
+        let settings = settings.find_map(|file| std::fs::read_to_string(file).ok()).unwrap_or_default();
+        Self { repositories: gradle::plugin_repositories(&settings) }
+    }
+}
+
+impl DependencyVersionSource for GradlePlugins {
+    fn id(&self) -> &'static str {
+        "gradle-plugins"
+    }
+
+    fn cache_key(&self, marker: &str) -> Option<String> {
+        Some(hashed_key(self.id(), &format!("{}\u{1}{marker}", self.repositories.join("\u{1}"))))
+    }
+
+    fn fetch(&self, marker: &str, cancel: &CancellationToken) -> IdeResult<Vec<String>> {
+        let (group, artifact) = marker.split_once(':').ok_or_else(|| IdeError::internal("invalid plugin id"))?;
+        let search_path = std::env::var_os("PATH").unwrap_or_default();
+        let mut found: Vec<String> = Vec::new();
+        let mut failed = None;
+        // One repository without the plugin says nothing about the others.
+        for repository in &self.repositories {
+            let url = maven::metadata_url_in(repository, group, artifact)
+                .ok_or_else(|| IdeError::internal("invalid plugin id"))?;
+            match ide_tools::Http::new(&search_path)?.https_only().get_text_limited(&url, Some(2 * 1024 * 1024), cancel)
+            {
+                Ok(text) => {
+                    for version in maven::parse_metadata_versions(&text) {
+                        if !found.contains(&version) {
+                            found.push(version);
+                        }
+                    }
+                }
+                Err(_) if cancel.is_cancelled() => return Err(IdeError::cancelled()),
+                Err(e) => failed = Some(e),
+            }
+        }
+        found.sort_by(|a, b| gradle::compare_versions(b, a));
+        match failed {
+            Some(e) if found.is_empty() => Err(e),
+            _ => Ok(found),
+        }
+    }
+}
+
 /// Upgrades `group_id:artifact_id` to the latest published version, editing the POM that
 /// declares its version (or adding a `<dependencyManagement>` entry for a transitive dependency).
 /// Returns the new version, or `None` when no newer version is available.
@@ -401,8 +455,10 @@ pub async fn dependency_versions(
                 return Ok(out);
             }
             if gradle::is_gradle_file(name) {
-                // Gradle scripts and version catalogs: Maven Central's versions of each plain coordinate.
+                // Gradle scripts and version catalogs: Maven Central's versions of each plain coordinate, and those of
+                // the plugins.
                 let mut out = Vec::new();
+                let plugins = std::cell::LazyCell::new(|| GradlePlugins::of(snap.path.as_ref(), &project.root));
                 for dependency in gradle::dependencies(name, &snap.text) {
                     if offset.is_some_and(|pos| pos < dependency.from || pos > dependency.to) {
                         continue;
@@ -410,9 +466,12 @@ pub async fn dependency_versions(
                     if cancel.is_cancelled() {
                         return Err(IdeError::cancelled());
                     }
-                    let Ok(versions) = cache.versions(&MavenCentralVersions, &dependency.package, &cancel) else {
-                        continue;
+                    let found = if gradle::is_plugin_marker(&dependency.package) {
+                        cache.versions(&*plugins, &dependency.package, &cancel)
+                    } else {
+                        cache.versions(&MavenCentralVersions, &dependency.package, &cancel)
                     };
+                    let Ok(versions) = found else { continue };
                     let update = gradle::update(&dependency.requirement, &versions);
                     out.push(DependencyVersions { dependency, versions, update });
                 }
