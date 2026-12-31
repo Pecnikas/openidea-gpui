@@ -11,6 +11,7 @@ tree-sitter = "json"
 
 [[language-servers]]
 name = "vscode-json-language-server"
+native = true
 command = "vscode-json-language-server"
 args = ["--stdio"]
 initialization-options = { provideFormatter = true }

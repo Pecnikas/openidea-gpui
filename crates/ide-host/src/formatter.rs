@@ -1457,10 +1457,11 @@ async fn provider_edits(
             Tools::new(&host.local_data_dir).formatter_command(tool.name(), &snap.path, custom.as_deref()).is_ok()
         });
         if !takes_over
-            && match doc {
-                Some(doc) => project.lsp.can_format(doc).await?,
-                None => project.lsp.can_format_text(&snap.path, &snap.language).await,
-            }
+            && (project.formats.can_format(&snap.path, &snap.language)
+                || match doc {
+                    Some(doc) => project.lsp.can_format(doc).await?,
+                    None => project.lsp.can_format_text(&snap.path, &snap.language).await,
+                })
         {
             replaced = Some(tool);
             selected = None;
@@ -1469,6 +1470,26 @@ async fn provider_edits(
     let Some(selected) = selected else {
         if options.on_save && !lsp_runs_on_save(replaced, &settings.languages, settings.editor.format_on_save) {
             return Ok(None);
+        }
+        if project.formats.can_format(&snap.path, &snap.language) {
+            if snap.read_only {
+                return Err(IdeError::invalid("The file is read-only"));
+            }
+            let (formats, on_save) = (project.formats.clone(), options.on_save);
+            let indent = if options.insert_spaces { " ".repeat(options.tab_size as usize) } else { "\t".to_owned() };
+            return tokio::task::spawn_blocking(move || {
+                let Some(formatted) = formats.formatted(&snap.path, &snap.language, &snap.text, &indent) else {
+                    let broken = IdeError::invalid("The file has syntax errors");
+                    return if on_save { Ok(None) } else { Err(broken) };
+                };
+                let edits = diff_edits(&ide_text::Document::new(&snap.text), &formatted);
+                Ok(Some(match range {
+                    Some(range) => within_lines(&snap.text, edits, range),
+                    None => edits,
+                }))
+            })
+            .await
+            .map_err(|e| IdeError::internal(e.to_string()))?;
         }
         let edits = match doc {
             Some(doc) => project.lsp.format(doc, range, options).await?,
