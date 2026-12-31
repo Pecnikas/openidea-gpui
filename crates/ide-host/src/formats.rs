@@ -377,6 +377,7 @@ impl Formats {
         let Some(service) = guard.as_mut() else { return };
         if let Some(support) = format.support().filter(|_| service.documents.values().all(|d| d.format != format)) {
             support.release();
+            ide_core::memory::release_free_pages_soon();
         }
         if service.documents.is_empty() {
             if service.generation == generation {

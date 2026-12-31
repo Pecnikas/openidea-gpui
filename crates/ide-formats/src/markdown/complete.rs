@@ -49,7 +49,11 @@ pub fn complete(around: &mut Around<'_>, offset: usize) -> Vec<Item> {
         let angle = typed.starts_with('<');
         let open = |c: char| typed.matches(c).count();
         let closed = if angle { typed.contains('>') } else { open(')') > open('(') || typed.contains([' ', '\t']) };
-        return if closed { Vec::new() } else { self::address(around, line + from + usize::from(angle), offset, angle) };
+        return if closed {
+            Vec::new()
+        } else {
+            self::address(around, line + from + usize::from(angle), offset, angle)
+        };
     }
     if let Some(from) = label.filter(|l| !before[*l..].contains([']', '['])) {
         let replace = line + from..end_of(text, offset, &[']', '[', '(']);
@@ -101,7 +105,13 @@ fn address(around: &mut Around<'_>, from: usize, offset: usize, angle: bool) -> 
         let shown = text[..from].rfind("](").and_then(|close| {
             let mut depth = 0usize;
             text[..=close].char_indices().rev().find(|(_, c)| {
-                depth = if *c == ']' { depth + 1 } else if *c == '[' { depth.saturating_sub(1) } else { depth };
+                depth = if *c == ']' {
+                    depth + 1
+                } else if *c == '[' {
+                    depth.saturating_sub(1)
+                } else {
+                    depth
+                };
                 depth == 0
             })
         });

@@ -157,9 +157,8 @@ impl<'a> Around<'a> {
     pub fn new(file: File<'a>, context: &'a Context<'a>, pages: &'a mut Pages) -> Option<Self> {
         let project = context.project.as_ref()?;
         let root = file.path.ancestors().nth(Path::new(project.path).components().count())?.to_owned();
-        let vault = above(project.path).any(|folder| {
-            VAULTS.iter().any(|m| join(folder, m).is_some_and(|p| project.files.entry(&p).is_some()))
-        });
+        let vault = above(project.path)
+            .any(|folder| VAULTS.iter().any(|m| join(folder, m).is_some_and(|p| project.files.entry(&p).is_some())));
         if pages.vault != vault {
             *pages = Pages { vault, ..Pages::default() };
         }
@@ -296,7 +295,8 @@ impl<'a> Around<'a> {
 
     fn is_site(&self) -> bool {
         *self.site.get_or_init(|| {
-            above(self.path).any(|folder| SITES.iter().any(|s| join(folder, s).is_some_and(|p| self.entry(&p).is_some())))
+            above(self.path)
+                .any(|folder| SITES.iter().any(|s| join(folder, s).is_some_and(|p| self.entry(&p).is_some())))
         })
     }
 

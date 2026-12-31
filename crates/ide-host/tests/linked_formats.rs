@@ -94,7 +94,9 @@ impl Fixture {
             of.flat_map(|((_, source), all)| all.iter().map(|m| (source.clone(), m.clone()))).collect::<Vec<_>>()
         };
         let checked = || self.links.lock().keys().any(|(p, _)| *p == path);
-        let same = |found: Vec<(String, String)>| found.iter().map(|(a, b)| (a.as_str(), b.as_str())).eq(wanted.iter().copied());
+        let same = |found: Vec<(String, String)>| {
+            found.iter().map(|(a, b)| (a.as_str(), b.as_str())).eq(wanted.iter().copied())
+        };
         eventually(|| checked() && same(last()), || format!("{name}: {:?}, wanted {wanted:?}", last())).await;
     }
 
