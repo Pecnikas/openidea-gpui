@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::rig_fake;
+use common::{rig_fake, rig_fake_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
 use ide_gpui::editor::DocView;
@@ -345,4 +345,53 @@ fn a_spring_query_is_coloured_as_jpql(cx: &mut TestAppContext) {
             is("select", "keyword") && is("from", "keyword") && is("User", "variable")
         })
     });
+}
+
+/// A `suspend` call has an icon on its line, one however many there are, which moves with an edit and goes with the call.
+#[gpui_kit::test]
+fn suspend_calls_have_a_gutter_icon_that_follows_the_text(cx: &mut TestAppContext) {
+    use ide_gpui::decor::MarkKind;
+    const KOTLIN: &[u8] = b"import shop.load\n\nsuspend fun load() = 1\nsuspend fun main() {\n    load() + load()\n    val f = ::load\n    println()\n    load()\n}\n";
+    let (mut rig, _) = rig_fake_with(cx, &[("src/Main.kt", KOTLIN)], |project| {
+        let languages = project.parent().unwrap().join("config/languages");
+        let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
+        let kotlin = fake.replace("id = \"fake\"", "id = \"kotlin\"").replace("[\"fk\"]", "[\"kt\"]");
+        std::fs::write(languages.join("kotlin.toml"), format!("{kotlin}\n")).unwrap();
+    });
+    let view = open_file(&mut rig, "src/Main.kt", 1);
+    let rows = |cx: &gpui_kit::VisualTestContext| view.read_with(cx, |v, _| v.decor.marks.suspend_rows());
+    rig.until_clocked("the icons", |cx| rows(cx) == [4, 7]);
+    // The program's own icon and a breakpoint keep their places.
+    let kinds = |cx: &gpui_kit::VisualTestContext, row| {
+        view.read_with(cx, |v, _| {
+            let marks = (0..4).filter_map(|n| v.decor.marks.nth(row, n));
+            marks.map(|m| std::mem::discriminant(&m.kind)).collect::<Vec<_>>()
+        })
+    };
+    let suspend = std::mem::discriminant(&MarkKind::Suspend);
+    assert_eq!(kinds(&rig.cx, 4), [suspend], "one icon for two calls");
+
+    caret(&mut rig, &view, 3, 0);
+    rig.cx.simulate_keystrokes("enter");
+    assert_eq!(rows(&rig.cx), [5, 8], "the icons move at once");
+    rig.until_clocked("the new tokens", |cx| view.read_with(cx, |v, cx| !matches!(v.token_outcome(cx), Outcome::Waiting)));
+    assert_eq!(rows(&rig.cx), [5, 8]);
+
+    // The call is commented away as far as the server is concerned.
+    caret(&mut rig, &view, 8, 6);
+    rig.cx.simulate_keystrokes("x");
+    rig.until_clocked("one icon less", |cx| rows(cx) == [5]);
+
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let mut set = |rig: &mut common::Rig, value: &str| {
+        let scope = ide_workspace::settings::SettingsScope::Global;
+        let key = "editor.gutterIconsDisabled";
+        ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), value.into()).unwrap();
+        backend.emit(ide_core::IdeEvent::SettingsChanged { key: key.into() });
+        rig.cx.run_until_parked();
+    };
+    set(&mut rig, "[\"kotlinSuspendCalls\"]");
+    rig.until("no icons", |cx| rows(cx).is_empty());
+    set(&mut rig, "[]");
+    rig.until("the icons again", |cx| rows(cx) == [5]);
 }
