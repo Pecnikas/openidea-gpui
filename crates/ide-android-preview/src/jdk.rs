@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 /// Minimum JDK feature version able to run `layoutlib:17.1.1` (bytecode v65 / Java 21).
 pub const MIN_PREVIEW_JAVA: u32 = 21;
 
-/// Locked JVM startup flags verified on JDK 21 LTS and JDK 25 LTS (`java/android-preview/README.md`).
+/// Locked JVM startup flags verified on JDK 21 LTS and JDK 25 LTS (`toolkits/java/android-preview/README.md`).
 pub const PREVIEW_JVM_ARGS: &[&str] = &[
     "-Dfile.encoding=UTF-8",
     "-Dstdout.encoding=UTF-8",

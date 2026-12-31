@@ -233,7 +233,7 @@ the codes above, `error` can be `noSession` or `failed` (a file that can't be re
 ## Rebuild
 
 Build dependency: [JDT LS 1.63.0 build 202610191322](https://download.eclipse.org/jdtls/milestones/1.63.0/jdt-language-server-1.63.0-202610191322.tar.gz),
-the same as `java/java-usages`. Check the extracted distribution from its root
+the same as `toolkits/java/java-usages`. Check the extracted distribution from its root
 (`sha256sum -c /path/to/build-dependencies.sha256`), then with Java 25 on `PATH`:
 
 ```sh
