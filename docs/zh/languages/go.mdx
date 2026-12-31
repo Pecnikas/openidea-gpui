@@ -44,6 +44,8 @@ GOROOT 列表会显示 IDE 找到的 SDK：`PATH` 上的 `go`、`/usr/local/go`�
 
 连接该数据库的数据源后，会将生成的表和视图与数据库进行比较。数据库中已不存在的表或列，以及代码中缺少的新列，会在生成的文件和 **Problems** 中显示警告（**Settings › Editor › Inspections › Go**）。在 `table.Book` 或 `table.Book.Title` 上，右键菜单中的 **Show Table in Database** 会在 **Database** 工具窗口中选中该表或列。
 
+用 `.AS("…")` 指定的名称会与查询结果所读入的结构体进行核对：如果其字段的 `db` 标签中没有该名称，则显示警告。前提是语句的 `Sql()` 与 `Get` 或 `Select` 调用在同一个函数中，并且结构体位于同一模块；列可以由该文件中的辅助函数列出。
+
 GOROOT 和模块缓存会出现在项目视图的 **外部库** 下。
 
 ## JSON to Go Struct
