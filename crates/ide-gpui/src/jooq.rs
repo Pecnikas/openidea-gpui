@@ -1,10 +1,13 @@
-//! jOOQ: Regenerate jOOQ Sources runs the build's code generation task.
+//! jOOQ: Regenerate jOOQ Sources runs the build's code generation task, and Navigate › Related Symbol on a generated
+//! table or column lists the Flyway migrations behind it.
 
+use crate::editor::DocView;
 use crate::prompt::Level;
 use crate::quick::{Item, ItemRun};
 use crate::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_build::{GradleModel, GradleTask};
+use ide_host::ops::jooq::{JooqMigration, jooq_migrations};
 use std::path::PathBuf;
 
 actions!(jooq, [RegenerateJooqSources]);
@@ -82,6 +85,37 @@ pub fn regenerate(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
         })
         .collect();
     ws.quick().update(cx, |q, cx| q.pick("Regenerate jOOQ Sources".into(), items, window, cx));
+}
+
+/// Navigate › Related Symbol in a Kotlin file: the migrations of the jOOQ table or column at the caret.
+pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
+    let (path, text) = (view.path.clone(), view.state.read(cx).text().to_string());
+    view.ask(
+        move |host, w, _, _, pos| async move { jooq_migrations(&host, &w, path.into(), text, pos).await },
+        |view, found: Vec<JooqMigration>, _, cx| match found.as_slice() {
+            [] => view.say(Level::Info, "No related symbols found".into(), cx),
+            [one] => view.intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.pos), cx)),
+            _ => {
+                let items = found.iter().map(item).collect();
+                view.intel.update(cx, |i, cx| i.pick_items("Related Symbol", items, cx));
+            }
+        },
+        window,
+        cx,
+    );
+}
+
+fn item(migration: &JooqMigration) -> Item {
+    let path = migration.path.to_path_buf();
+    Item {
+        label: path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+        detail: migration.text.clone(),
+        path,
+        pos: Some(migration.pos),
+        find: None,
+        run: None,
+        pinned: false,
+    }
 }
 
 #[cfg(test)]
