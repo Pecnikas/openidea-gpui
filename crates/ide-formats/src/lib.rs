@@ -1,16 +1,20 @@
 //! Configuration formats without a language server: syntax problems, completion and hover computed in the IDE itself.
 //!
 //! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
-//! worth keeping is a [`schema::Schema`], which the caller owns.
+//! worth keeping is a [`schema::Schema`] and the documents of a [`graphql::Project`], which the caller owns.
 
 mod complete;
 mod docker;
+pub mod graphql;
 pub mod json;
+pub mod just;
 mod make;
 pub mod names;
 mod plain;
 pub mod proto;
+pub mod requirements;
 pub mod schema;
+mod suggest;
 pub mod toml;
 pub mod value;
 mod xml;
@@ -64,6 +68,10 @@ pub enum Format {
     Properties,
     Proto,
     Xml,
+    Just,
+    Graphql,
+    /// pip's requirements and constraints.
+    Requirements,
 }
 
 /// A text with what tells its dialect.
@@ -91,6 +99,9 @@ impl Format {
             "properties" => Self::Properties,
             "proto" => Self::Proto,
             "xml" => Self::Xml,
+            "just" => Self::Just,
+            "graphql" => Self::Graphql,
+            "plaintext" if requirements::is_requirements(path) => Self::Requirements,
             _ => return None,
         })
     }
@@ -107,7 +118,16 @@ impl Format {
             Self::Properties => "Properties",
             Self::Proto => "Protobuf",
             Self::Xml => "XML",
+            Self::Just => "just",
+            Self::Graphql => "GraphQL",
+            Self::Requirements => "pip",
         }
+    }
+
+    /// Whether its files make up a whole (a justfile and its imports, a GraphQL schema and the operations): the module of
+    /// the format answers about them, not [`check`], [`complete`] and [`hover`].
+    pub fn is_linked(self) -> bool {
+        matches!(self, Self::Just | Self::Graphql | Self::Requirements)
     }
 
     /// Whether a JSON Schema can describe it.
@@ -139,6 +159,9 @@ impl Format {
             Self::Ini | Self::Properties => &["=", "["],
             Self::Proto => &[".", "\"", "(", "<"],
             Self::Xml => &["<", "/", " ", "\""],
+            Self::Just => &["{", "[", ":", "("],
+            Self::Graphql => &["{", "(", "$", "@", ".", ":", "&", "|"],
+            Self::Requirements => &["-", ";"],
             Self::Makefile => &[],
         }
     }

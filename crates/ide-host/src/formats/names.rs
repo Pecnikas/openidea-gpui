@@ -54,6 +54,17 @@ impl Formats {
                 None => vec![target],
             });
         }
+        if self.format_of(doc).is_some_and(Format::is_linked) {
+            let this = self.clone();
+            let found = self
+                .ask(doc, move |of, _| {
+                    let offset = Document::new(&of.text).pos_to_byte(pos);
+                    let targets = this.linked.definitions(of.file(), offset).into_iter();
+                    targets.map(|t| Location::file(t.path, range(&Document::new(&t.text), &t.span))).collect::<Vec<_>>()
+                })
+                .await?;
+            return Some(found).filter(|f| !f.is_empty());
+        }
         let found = self.name_at(doc, pos).await?;
         if found.declared.contains(&found.here) {
             return Some(usages(&found)).filter(|u| !u.is_empty());

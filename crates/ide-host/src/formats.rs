@@ -5,6 +5,7 @@
 //! and go a while after the last file that uses them is closed.
 
 mod imports;
+mod linked;
 mod names;
 mod schemas;
 
@@ -61,6 +62,7 @@ pub struct Formats {
     seen: Mutex<HashSet<DocId>>,
     closed: AtomicBool,
     documents: Arc<Documents>,
+    linked: linked::Linked,
     languages: Arc<ide_language::LanguageRegistry>,
     settings: Arc<SettingsStore>,
     root: PathBuf,
@@ -79,6 +81,8 @@ pub struct FormatsState {
     pub documents: usize,
     pub schemas: Vec<String>,
     pub catalog: bool,
+    /// Whether the GraphQL documents of the project are in memory.
+    pub graphql: bool,
 }
 
 /// One document as it is now, with everything a background task needs.
@@ -114,6 +118,7 @@ impl Formats {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         documents: &Arc<Documents>,
+        index: &Arc<ide_index::ProjectIndex>,
         languages: Arc<ide_language::LanguageRegistry>,
         settings: Arc<SettingsStore>,
         root: PathBuf,
@@ -127,6 +132,7 @@ impl Formats {
             seen: Mutex::default(),
             closed: AtomicBool::new(false),
             documents: documents.clone(),
+            linked: linked::Linked::new(root.clone(), documents.clone(), index.clone()),
             languages,
             settings,
             root,
@@ -146,6 +152,7 @@ impl Formats {
             documents: service.documents.len(),
             schemas: service.schemas.loaded(),
             catalog: service.schemas.has_catalog(),
+            graphql: self.linked.has_graphql(),
         }
     }
 
@@ -252,6 +259,12 @@ impl Formats {
     fn check(self: &Arc<Self>, doc: DocId, cancel: &CancellationToken) {
         let Some(snapshot) = self.snapshot(doc) else { return self.forget(doc) };
         let Some(schemas) = self.schemas() else { return };
+        if snapshot.format.is_linked() {
+            let found = self.linked.check(snapshot.file(), &|| cancel.is_cancelled());
+            self.publish(doc, &snapshot, found, Vec::new(), cancel);
+            // The last one may have been closed meanwhile.
+            return self.release_linked();
+        }
         // Syntax problems do not wait for a download.
         let known = schemas.settled(&self.sources(&snapshot));
         if !known {
@@ -318,7 +331,30 @@ impl Formats {
         });
     }
 
+    /// A file of the project was changed, made or deleted, on disk or in an editor: the shown files that are read
+    /// together with it are looked at again.
+    pub(crate) fn file_changed(self: &Arc<Self>, path: &Path) {
+        self.linked.changed(path);
+        let mut guard = self.service.lock();
+        let Some(service) = guard.as_mut() else { return };
+        let touched = |open: &Open| open.path != path && linked::concerns(open.format, path);
+        let docs: Vec<DocId> = service.documents.iter().filter(|(_, o)| touched(o)).map(|(id, _)| *id).collect();
+        for doc in docs {
+            self.schedule(doc, service, DEBOUNCE);
+        }
+    }
+
+    /// Lets the GraphQL documents go when none of them is open.
+    fn release_linked(&self) {
+        let service = self.service.lock();
+        let used = service.as_ref().is_some_and(|s| s.documents.values().any(|d| d.format == Format::Graphql));
+        if !used && self.linked.has_graphql() && self.linked.release_graphql() {
+            ide_core::memory::release_free_pages_soon();
+        }
+    }
+
     fn release(&self, generation: u64) {
+        self.release_linked();
         let mut guard = self.service.lock();
         let Some(service) = guard.as_mut() else { return };
         if service.documents.is_empty() {
@@ -387,11 +423,16 @@ impl Formats {
     }
 
     pub async fn completion(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<CompletionList> {
+        let this = self.clone();
         let items = self
             .ask(doc, move |of, context| {
                 let document = Document::new(&of.text);
                 let offset = document.pos_to_byte(pos);
-                let items = ide_formats::complete(of.file(), offset, context);
+                let items = if of.format.is_linked() {
+                    this.linked.complete(of.file(), offset)
+                } else {
+                    ide_formats::complete(of.file(), offset, context)
+                };
                 let items = items.into_iter().enumerate().map(|(n, item)| completion(&document, &of.text, n, item));
                 items.collect::<Vec<_>>()
             })
@@ -400,10 +441,15 @@ impl Formats {
     }
 
     pub async fn hover(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Hover> {
+        let this = self.clone();
         self.ask(doc, move |of, context| {
             let document = Document::new(&of.text);
             let offset = document.pos_to_byte(pos);
-            let (span, value) = ide_formats::hover(of.file(), offset, context)?;
+            let (span, value) = if of.format.is_linked() {
+                this.linked.hover(of.file(), offset)?
+            } else {
+                ide_formats::hover(of.file(), offset, context)?
+            };
             let contents = Markup { kind: "markdown".into(), value };
             Some(Hover { contents, range: Some(range(&document, &span)) })
         })
@@ -473,6 +519,7 @@ impl Formats {
                 self.emit(&open.path, open.format, Vec::new());
             }
         }
+        self.linked.release_graphql();
     }
 }
 
@@ -550,17 +597,20 @@ fn completion(document: &Document, text: &str, n: usize, item: Item) -> Completi
 pub(crate) struct FormatsObserver(pub std::sync::Weak<Formats>);
 
 impl DocumentObserver for FormatsObserver {
-    fn changed(&self, id: DocId, _: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
+    fn changed(&self, id: DocId, path: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
         let Some(formats) = self.0.upgrade() else { return };
+        formats.file_changed(path);
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
         }
     }
 
-    fn closed(&self, id: DocId, _: &Path) {
+    fn closed(&self, id: DocId, path: &Path) {
         if let Some(formats) = self.0.upgrade() {
             formats.seen.lock().remove(&id);
             formats.forget(id);
+            // What was typed and not saved is gone.
+            formats.file_changed(path);
         }
     }
 }
