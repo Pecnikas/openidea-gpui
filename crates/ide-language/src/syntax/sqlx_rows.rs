@@ -119,7 +119,12 @@ fn query(call: Node, text: &str) -> Option<SqlxQuery> {
     let (open, close) = (source.find('"')?, source.rfind('"')?);
     let mut sql = source.get(open + 1..close)?.to_owned();
     if query.kind() == "string_literal" {
-        sql = sql.replace("\\\r\n", " ").replace("\\\n", " ").replace("\\n", " ").replace("\\t", " ").replace("\\\"", "\"");
+        sql = sql
+            .replace("\\\r\n", " ")
+            .replace("\\\n", " ")
+            .replace("\\n", " ")
+            .replace("\\t", " ")
+            .replace("\\\"", "\"");
     }
     Some(SqlxQuery { name: text[name.byte_range()].to_owned(), range: name.byte_range(), sql })
 }
@@ -178,5 +183,7 @@ mod tests {
         let found = Syntax::new().sqlx_queries(text);
         let shown: Vec<_> = found.iter().map(|q| (q.name.as_str(), &text[q.range.clone()], q.sql.as_str())).collect();
         assert_eq!(shown, [("User", "User", "SELECT id, \"n\"    FROM users"), ("Page", "Page", "SELECT \"a\"")]);
+        let windows = text.replace('\n', "\r\n");
+        assert_eq!(Syntax::new().sqlx_queries(&windows)[0].sql, "SELECT id, \"n\"    FROM users");
     }
 }
