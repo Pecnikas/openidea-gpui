@@ -101,7 +101,11 @@ fn related_symbol_goes_from_generated_names_to_their_migrations(cx: &mut TestApp
     });
     let source = rig.project().join("src/main/kotlin/com/example/orders/OrderRepository.kt");
     for (before, name, expected) in [
-        (".from(", "ORDERS", &["V1__create_orders.sql", "V2__add_status.sql", "V3__rename.sql"][..]),
+        (
+            ".from(",
+            "ORDERS",
+            &["V1__create_orders.sql", "V2__add_status.sql", "V3__rename.sql", "V4__add_note.sql"][..],
+        ),
         ("tx.insertInto(", "ORDER_ITEMS", &["V1__create_orders.sql", "V3__rename.sql"]),
         ("ORDERS.CUSTOMER, ORDERS.", "TOTAL", &["V1__create_orders.sql", "V3__rename.sql"]),
     ] {
@@ -201,4 +205,85 @@ fn regenerate_asks_which_of_several_tasks_and_says_when_there_is_none(cx: &mut T
     let marks: PathBuf = rig.project().join("ran");
     until(&mut rig, "the chosen task", move |_| marks.exists());
     assert_eq!(ran(&rig), [":jooqCodegenMain"]);
+}
+
+fn active_banner(rig: &Rig) -> Option<Vec<String>> {
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let stale = view.read_with(&rig.cx, |v, _| v.jooq_stale.clone())?;
+    stale.read_with(&rig.cx, |s, _| s.found().map(<[String]>::to_vec))
+}
+
+fn click(rig: &mut Rig, selector: &'static str) {
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let at = rig.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen")).center();
+    rig.cx.simulate_click(at, gpui_kit::Modifiers::none());
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_banner_offers_to_regenerate_classes_behind_the_migrations(cx: &mut TestAppContext) {
+    let mut rig = shop(cx, "Jooq tasks\n----------\njooqCodegen - jOOQ code generation for all executions\n\n");
+    load_build(&mut rig);
+    let migrations = rig.project().join("src/main/resources/db/migration");
+    let class = rig.project().join("src/generated/kotlin/com/example/orders/db/tables/Orders.kt");
+    let shown = |rig: &mut Rig, file: &Path, word: &str| {
+        put_caret(rig, file, "", word);
+        let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+        until(rig, "the banner", move |cx| {
+            let stale = view.read_with(cx, |v, _| v.jooq_stale.clone()).unwrap();
+            stale.read_with(cx, |s, _| s.found().is_some())
+        });
+        assert_eq!(active_banner(rig), Some(vec!["orders.note".to_owned()]), "{word}");
+    };
+    shown(&mut rig, &migrations.join("V4__add_note.sql"), "alter");
+    shown(&mut rig, &class, "Orders");
+    // Nothing is behind the first migration.
+    put_caret(&mut rig, &migrations.join("V1__create_orders.sql"), "", "create");
+    idle(&mut rig);
+    assert_eq!(active_banner(&rig), None);
+
+    put_caret(&mut rig, &class, "", "Orders");
+    click(&mut rig, "jooq-stale-regenerate");
+    let marks = rig.project().join("ran");
+    until(&mut rig, "the task", move |_| marks.exists());
+    assert_eq!(ran(&rig), [":jooqCodegen"]);
+
+    // The banner goes once the classes have the column.
+    let text = std::fs::read_to_string(&class).unwrap();
+    let note = "    val NOTE: TableField<OrdersRecord, String?> = createField(DSL.name(\"note\"), SQLDataType.VARCHAR(500), this, \"\")\n";
+    let at = text.find("    constructor()").unwrap();
+    std::fs::write(&class, format!("{}{note}{}", &text[..at], &text[at..])).unwrap();
+    let files = vec![class.clone().into()];
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    backend.emit(ide_core::IdeEvent::FsChanged {
+        created: Vec::new(),
+        modified: files,
+        removed: Vec::new(),
+        ignore_rules: Vec::new(),
+    });
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    until(&mut rig, "the banner to go", move |cx| {
+        let stale = view.read_with(cx, |v, _| v.jooq_stale.clone()).unwrap();
+        stale.read_with(cx, |s, _| s.found().is_none())
+    });
+}
+
+#[gpui_kit::test]
+fn an_ignored_difference_is_not_shown_again(cx: &mut TestAppContext) {
+    let mut rig = shop(cx, "");
+    load_build(&mut rig);
+    let migration = rig.project().join("src/main/resources/db/migration/V4__add_note.sql");
+    let class = rig.project().join("src/generated/kotlin/com/example/orders/db/tables/Orders.kt");
+    put_caret(&mut rig, &migration, "", "alter");
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    until(&mut rig, "the banner", move |cx| {
+        let stale = view.read_with(cx, |v, _| v.jooq_stale.clone()).unwrap();
+        stale.read_with(cx, |s, _| s.found().is_some())
+    });
+    click(&mut rig, "jooq-stale-ignore");
+    assert_eq!(active_banner(&rig), None);
+    put_caret(&mut rig, &class, "", "Orders");
+    idle(&mut rig);
+    assert_eq!(active_banner(&rig), None);
 }

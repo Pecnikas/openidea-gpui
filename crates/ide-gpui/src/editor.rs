@@ -234,6 +234,8 @@ pub struct DocView {
     pub send: crate::agent::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
+    /// A migration or a class of jOOQ's generator: how they differ (`jooq/stale.rs`).
+    pub jooq_stale: Option<Entity<crate::jooq::stale::Stale>>,
     /// The build file of a project that is not loaded (`unlinked.rs`).
     pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
@@ -781,6 +783,8 @@ impl DocView {
             .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
         let unlinked = crate::unlinked::applies(&info.path)
             .then(|| cx.new(|cx| crate::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx)));
+        let jooq_stale = crate::jooq::stale::applies(&info.path)
+            .then(|| cx.new(|cx| crate::jooq::stale::Stale::new(backend.clone(), info.path.to_path_buf(), cx)));
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -869,6 +873,9 @@ impl DocView {
         if let Some(u) = &unlinked {
             subscriptions.push(cx.observe(u, |_, _, cx| cx.notify()));
         }
+        if let Some(s) = &jooq_stale {
+            subscriptions.push(cx.observe(s, |_, _, cx| cx.notify()));
+        }
         if let Some(b) = &bundle {
             subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
             subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
@@ -903,6 +910,7 @@ impl DocView {
             review,
             send: crate::agent::sendto::Button::new(agent_button),
             bundle,
+            jooq_stale,
             unlinked,
             edits: 0,
             edited_at: Vec::new(),
@@ -5532,6 +5540,7 @@ impl Render for DocView {
             .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::bundler::banner(&b, cx)))
             .children(crate::blame::banner(&self.blame.clone(), cx))
             .children(self.unlinked.clone().filter(|_| !preview).and_then(|u| crate::unlinked::banner(&u, cx)))
+            .children(self.jooq_stale.clone().filter(|_| !preview).and_then(|s| crate::jooq::stale::banner(&s, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)
