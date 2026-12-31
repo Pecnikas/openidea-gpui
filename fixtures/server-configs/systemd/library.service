@@ -1,0 +1,24 @@
+[Unit]
+Description=City library
+After=network-online.target library-storage.service
+Wants=network-online.target
+Requires=library-storage.service
+
+[Service]
+Type=notify
+User=library
+Environment=PORT=8080
+EnvironmentFile=-/etc/library/env
+ExecStartPre=/usr/bin/library check
+ExecStart=/usr/bin/library serve \
+    # the folder with the covers
+    --covers /var/lib/library/covers \
+    --port ${PORT}
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+ProtectSystem=strict
+StateDirectory=library
+
+[Install]
+WantedBy=multi-user.target

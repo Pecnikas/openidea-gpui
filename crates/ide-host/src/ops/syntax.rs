@@ -140,8 +140,7 @@ pub async fn syntax_identifiers_in_files(
                 return (!snap.large).then_some((snap.language, Some((doc, snap.version)), snap.text));
             }
             let text = project.text_of(path).ok()?;
-            let first_line = text.lines().next();
-            Some((languages.detect(path, first_line), None, text))
+            Some((languages.detect(path, Some(&text)), None, text))
         };
         Ok(project.structure.identifiers_in_files(&paths, &name, load, &cancel)?)
     })
@@ -194,7 +193,7 @@ pub async fn syntax_functions(host: &Host, window: &str, path: PathBuf) -> IdeRe
             return Ok(cached.clone());
         }
         let text = project.text_of(&path)?;
-        let language = project.languages.detect(&path, text.lines().next());
+        let language = project.languages.detect(&path, Some(&text));
         push_functions(&syntax.outline(&language, &text), &mut found);
         if let Some(key) = key {
             let mut cache = FUNCTION_FILES.lock().unwrap_or_else(|e| e.into_inner());

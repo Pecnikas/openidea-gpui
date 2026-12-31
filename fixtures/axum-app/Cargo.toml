@@ -1,0 +1,27 @@
+[package]
+name = "library"
+version = "0.1.0"
+edition = "2024"
+description = "OpenIDEA QA fixture: a small lending library over HTTP"
+
+# Standalone workspace: not part of the OpenIDEA workspace.
+[workspace]
+members = ["catalog"]
+
+[workspace.dependencies]
+axum = "0.8"
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread"] }
+
+[features]
+# `cargo run --features broken-routes` panics at startup: the IDE marks the routes in `src/broken.rs`.
+broken-routes = []
+
+[dependencies]
+axum.workspace = true
+library-catalog = { path = "catalog" }
+serde.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

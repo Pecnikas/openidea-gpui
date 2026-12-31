@@ -1,0 +1,5 @@
+id = "codeowners"
+name = "CODEOWNERS"
+filenames = ["CODEOWNERS"]
+line-comment = "#"
+indent = { tab-size = 2, insert-spaces = true }
