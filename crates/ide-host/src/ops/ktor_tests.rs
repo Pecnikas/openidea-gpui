@@ -135,11 +135,26 @@ async fn the_code_of_a_library_reads_the_only_configuration_there_is() {
         ("app/src/test/kotlin/Db.kt", code),
     ];
     let one = shop(&files);
-    let main = "app/src/main/resources/application.conf:0:3-6".to_owned();
-    assert_eq!(one.definition("lib/src/main/kotlin/Db.kt", "getString(\"db").await, [main.clone()]);
+    let main = "app/src/main/resources/application.conf:0:3-6";
+    assert_eq!(one.definition("lib/src/main/kotlin/Db.kt", "getString(\"db").await, [main]);
     let tests = one.definition("app/src/test/kotlin/Db.kt", "getString(\"db").await;
-    assert_eq!(tests, ["app/src/test/resources/application.conf:0:3-6".to_owned(), main]);
+    assert_eq!(tests, ["app/src/test/resources/application.conf:0:3-6", main]);
     files.push(("web/src/main/resources/application.conf", "db.url = b\n"));
     let two = shop(&files);
     assert_eq!(two.definition("lib/src/main/kotlin/Db.kt", "getString(\"db").await, Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn files_with_windows_line_ends_and_cyrillic_names_are_read() {
+    let app = format!(
+        "{IMPORTS}import io.ktor.client.*\nimport io.ktor.client.request.*\nimport io.ktor.server.routing.*\n\nfun Application.модуль() {{\n    environment.config.property(\"база.адрес\")\n    routing {{\n        get(\"/заказы/{{id}}\") {{ }}\n    }}\n}}\nsuspend fun HttpClient.заказ() = get(\"/заказы/1\")\n"
+    )
+    .replace('\n', "\r\n");
+    let conf = "база {\r\n  адрес = \"a\"\r\n}\r\nktor.application.modules = [ \"com.example.ЗаказыKt.модуль\" ]\r\n";
+    let shop = shop(&[("src/main/kotlin/заказы.kt", &app), ("src/main/resources/application.conf", conf)]);
+    let (source, conf) = ("src/main/kotlin/заказы.kt", "src/main/resources/application.conf");
+    assert_eq!(shop.definition(source, "property(\"ба").await, [format!("{conf}:1:2-7")]);
+    assert_eq!(shop.definition(conf, "  адр").await, [format!("{source}:7:32-44")]);
+    assert_eq!(shop.definition(conf, "example.Зак").await, [format!("{source}:6:16-22")]);
+    assert_eq!(shop.definition(source, "= get(\"/зак").await, [format!("{source}:9:8-8")]);
 }

@@ -100,7 +100,7 @@ fn ktor_routes_have_icons_with_the_actions_of_a_url(cx: &mut TestAppContext) {
         view.update(cx, |v, cx| {
             let mark = |n: &usize| v.decor.marks.nth(wanted[0], *n).map(|m| m.kind);
             let slot = (0..9).find(|n| matches!(mark(n), Some(MarkKind::Endpoint(_)))).expect("the icon");
-            assert!(decor::icon_click(v, wanted[0], slot, cx));
+            assert!(decor::icon_click(v, wanted[0] as usize, slot, cx));
         })
     });
     let chooser = ws.read_with(&rig.cx, |w, _| w.chooser().clone());

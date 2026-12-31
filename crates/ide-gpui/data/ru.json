@@ -2135,6 +2135,7 @@
   "Ktor routes": "Маршруты Ktor",
   "sqlx query without a column its struct needs": "Запрос sqlx без колонки, нужной структуре",
   "The query returns no column '{name}', which '{struct}' needs": "Запрос не возвращает колонку «{name}», нужную для «{struct}»",
+  "Ktor routes": "Маршруты Ktor",
   "Axum routes": "Маршруты Axum",
   "Axum route that panics at startup": "Маршрут Axum, на котором программа падает при запуске",
   "Axum panics at startup: a path must start with '/'": "Axum упадёт при запуске: путь должен начинаться с «/»",

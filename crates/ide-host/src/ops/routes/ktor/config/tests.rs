@@ -37,6 +37,10 @@ fn keys_of_ktors_configuration_are_read() {
         ("class Db(private val config: ApplicationConfig) { val url = config.property(\"db.u|rl\") }", "db.url"),
         ("const val DB = \"db\"\nfun Application.m() { environment.config.property(\"$DB.u|rl\") }", "db.url"),
         ("fun Application.m() { environment.config.property(\"\\\"a.b\\\".|c\") }", "a.b.c"),
+        (
+            "fun Application.m() { val база = environment.config.config(\"база\")\n база.property(\"адр|ес\") }",
+            "база.адрес",
+        ),
     ] {
         assert_eq!(key_in(body).as_deref(), Some(key), "{body}");
     }
@@ -71,6 +75,7 @@ fn a_string_of_something_else_is_no_key() {
         // Only known at run time.
         "fun m(config: ApplicationConfig) { config.property(\"u|rl\") }",
         "fun Application.m(name: String) { environment.config.property(\"a.|$name\") }",
+        "fun Application.m(имя: String) { environment.config.property(\"a.$им|я\") }",
         "fun Application.m(name: String) { environment.config.config(name).property(\"u|rl\") }",
         "fun Application.m() { environment.config.configList(\"a\").forEach { it.property(\"u|rl\") } }",
         "fun Application.m() { var c = environment.config\n c.property(\"u|rl\") }",
@@ -136,7 +141,10 @@ fn a_module_is_found_by_the_name_of_its_class() {
     ] {
         assert_eq!(at(none), None, "{none}");
     }
-    assert_eq!(facade(Path::new("a/order-routes.kt")), "Order_routesKt");
+    for (file, class) in [("order-routes.kt", "Order_routesKt"), ("заказы.kt", "ЗаказыKt"), ("1a.kt", "_1aKt")]
+    {
+        assert_eq!(facade(Path::new(file)), class);
+    }
 }
 
 #[test]

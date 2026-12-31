@@ -374,7 +374,10 @@ fn class_of(file: &KotlinFile, owner: &[&str]) -> String {
 fn facade(path: &Path) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let mut chars = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' });
-    let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+    let first = match chars.next() {
+        Some(c) if c.is_numeric() => format!("_{c}"),
+        first => first.into_iter().flat_map(char::to_uppercase).collect(),
+    };
     format!("{first}{}Kt", chars.collect::<String>())
 }
 

@@ -49,6 +49,7 @@ const ORDERS: &[(&str, &str, &str)] = &[
     ("app", "GET", "/orders/recent"),
     ("app", "GET", "/files/{path...}"),
     ("app", "GET", "/files/{name}"),
+    ("app", "GET", "/заказы/{id}"),
 ];
 
 #[test]
@@ -65,6 +66,7 @@ fn a_url_leads_to_its_route() {
         ("client.get { url { path(\"orders\", \"|1\") } }", "GET /orders/{id}"),
         ("client.get { url(\"/orders/|1\") }", "GET /orders/{id}"),
         ("client.get(\"/orders\") { url { appendPathSegments(\"1|\") } }", "GET /orders/{id}"),
+        ("client.get(\"/зак|азы/1\")", "GET /заказы/{id}"),
         ("val a = client.get(\"/ord\" + \"ers|\").bodyAsText()", "GET /orders"),
     ] {
         assert_eq!(tested(call, ORDERS), [expected], "{call}");
@@ -171,6 +173,8 @@ fn a_stub_leads_to_the_requests_it_answers() {
     assert_eq!(of("stubFor(get(urlPathEqualTo(\"/ord|ers/2\")))"), ["Api.kt:9", "Orders.java:3"]);
     for none in [
         "stubFor(post(urlEqualTo(\"/ord|ers\")))",
+        "stubFor(получить(urlEqualTo(\"/ord|ers\")))",
+        "stubFor(«post(urlEqualTo(\"/ord|ers\")))",
         "stubFor(get(urlEqualTo(\"/ord|er\")))",
         "stubFor(get(urlEqualTo(\"/ord|ers/$id\")))",
         "verify(getRequestedFor(urlEqualTo(\"/ord|ers\")))",

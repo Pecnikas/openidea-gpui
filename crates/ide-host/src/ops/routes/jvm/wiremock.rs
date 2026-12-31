@@ -23,8 +23,7 @@ fn span(src: &Source, range: &std::ops::Range<usize>) -> Range {
 fn method(src: &Source, at: usize) -> Option<Option<String>> {
     let before = src.code[..at].trim_end().trim_end_matches("WireMock.").trim_end();
     let name = |before: &str| {
-        let start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-        before[start..].to_owned()
+        before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default().to_owned()
     };
     if let Some(before) = before.strip_suffix('(') {
         let verb = name(before.trim_end());

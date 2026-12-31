@@ -891,8 +891,7 @@ impl<'a> Jvm<'a> {
 /// Whether the receiver of the `put` at `at` is declared in this file as a map.
 fn writes_map(src: &Source, at: usize) -> bool {
     let before = &src.code[..at - 1];
-    let start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
-    let receiver = &before[start..];
+    let receiver = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
     src.words(receiver).any(|i| {
         let line = &src.code[src.code[..i].rfind('\n').map_or(0, |n| n + 1)..i];
         let java = line.contains("Map<") || line.trim_end().ends_with("Properties");

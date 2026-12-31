@@ -217,6 +217,7 @@ mod tests {
         let text = "val a = 1\nclient.get(\"/orders/é\") + f(\"a\\\"b\", \"$x/y\", \"\")";
         let found = |s: &str| literal_at(text, text.find(s).unwrap() + 1).map(|r| &text[r]);
         assert_eq!(found("/orders"), Some("/orders/é"));
+        assert_eq!(literal_at("f(\"/заказы\")\r\n", 6), Some(3..16));
         assert_eq!(found("b\","), Some("a\\\"b"));
         for none in ["val", "client", "$x", ") +", "\"\")"] {
             assert_eq!(found(none), None, "{none}");
