@@ -5,7 +5,7 @@ use super::layers::{Entry, Found, Layer, Layers, Outcome, Reference, ValueKind};
 use super::lex::{Tok, Token, tokens};
 use super::parse::{IncludeKind, Member, Object, Part, Root, Value, render_path, render_segment};
 use super::{secret, units};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// First path elements that libraries define in a `reference.conf` of their own, which is not read.
@@ -78,6 +78,9 @@ impl Layers {
     }
 
     fn substitution_problems(&self, file: usize, out: &mut Vec<Problem>) {
+        let mut known: Vec<String> = Vec::new();
+        // A name used many times is looked for once.
+        let mut hints: HashMap<String, String> = HashMap::new();
         for reference in self.references.iter().filter(|r| r.file == file && !r.optional && !r.path.is_empty()) {
             let written = render_path(&reference.path);
             let target = self.resolved(reference, reference.path.len() - 1);
@@ -91,9 +94,14 @@ impl Layers {
                 let message = format!("`{written}` refers to itself and has no earlier value");
                 out.push(Problem::error(reference.path_span, "hocon-self-reference", message));
             } else if self.is_unknown(reference, &target) {
-                let known: Vec<String> = self.entries.iter().map(|e| render_path(&e.path)).collect();
-                let hint = nearest(&written, known.iter().map(String::as_str));
-                let hint = hint.map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+                let hint = hints.entry(written.clone()).or_insert_with(|| {
+                    if known.is_empty() {
+                        known = self.by_path.keys().map(|p| render_path(p)).collect();
+                        known.sort();
+                    }
+                    let hint = nearest(&written, known.iter().map(String::as_str));
+                    hint.map_or(String::new(), |k| format!("; did you mean `{k}`?"))
+                });
                 let message = format!("No key `{written}` in this configuration{hint}");
                 out.push(Problem::warning(reference.path_span, "hocon-unknown-key", message));
             }
