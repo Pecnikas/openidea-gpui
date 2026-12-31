@@ -2,7 +2,7 @@
 //! their unsaved text, and the index of all of them.
 
 use super::{Formats, range};
-use ide_core::{FileEdit, Location, Range, TextEdit, WorkspaceEdit};
+use ide_core::{FileEdit, Range, TextEdit, WorkspaceEdit};
 use ide_formats::{DiskFiles, Entry, Files, Format};
 use ide_lsp::types::CodeAction;
 use ide_text::Document;
@@ -74,6 +74,13 @@ pub(super) fn contexts(files: &ProjectFiles, path: &str) -> Vec<String> {
     found
 }
 
+/// Whether other files are checked against this one.
+pub(super) fn is_read_by_others(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    [".dockerignore", ".gitignore", ".env"].iter().any(|n| name.ends_with(n))
+        || ["ockerfile", "ontainerfile", "compose"].iter().any(|n| name.contains(n))
+}
+
 /// Whether the problems of the format depend on which files there are.
 fn looks_around(format: Format, path: &Path) -> bool {
     let compose = || path.file_name().and_then(|n| n.to_str()).is_some_and(ide_formats::compose::is_compose_name);
@@ -95,13 +102,7 @@ impl Formats {
 
     /// Files came, went or were saved: what a shown file says about them may no longer be so.
     pub(crate) fn files_changed(self: &Arc<Self>, moved: bool, changed: &[PathBuf]) {
-        let ignores = |p: &PathBuf| p.extension().is_some_and(|e| e == "dockerignore" || e == "gitignore");
-        let used = |p: &PathBuf| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            name.contains("ockerfile") || name.contains("ontainerfile") || name.contains("compose") || name == ".env"
-        };
-        let hidden = |p: &PathBuf| p.file_name().is_some_and(|n| n == ".dockerignore" || n == ".gitignore");
-        if moved || changed.iter().any(|p| ignores(p) || hidden(p) || used(p)) {
+        if moved || changed.iter().any(|p| is_read_by_others(p)) {
             self.look_again();
         }
     }
@@ -114,27 +115,6 @@ impl Formats {
         for doc in of.map(|(doc, _)| *doc).collect::<Vec<_>>() {
             self.schedule(doc, service, super::DEBOUNCE);
         }
-    }
-
-    /// Where the path, stage, variable or rule at `pos` leads.
-    pub(super) async fn targets(self: &Arc<Self>, doc: ide_core::DocId, pos: ide_core::Pos) -> Option<Vec<Location>> {
-        let this = self.clone();
-        self.ask(doc, move |of, context| {
-            let own = Document::new(&of.text);
-            let targets = ide_formats::definition(of.file(), own.pos_to_byte(pos), context);
-            let project = context.project?;
-            let (files, _) = ProjectFiles::new(&this, &of.path)?;
-            let locations = targets.into_iter().map(|target| match target.path {
-                None => Location::file(of.path.clone(), range(&own, &target.span)),
-                Some(path) if target.span.is_empty() => Location::file(files.path(&path), Range::default()),
-                Some(path) => {
-                    let text = project.files.read(&path).unwrap_or_default();
-                    Location::file(files.path(&path), range(&Document::new(&text), &target.span))
-                }
-            });
-            Some(locations.collect())
-        })
-        .await?
     }
 
     /// The fixes of the problems in `at`.

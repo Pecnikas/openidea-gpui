@@ -4,7 +4,7 @@
 use crate::complete::escape;
 use crate::path_rules::{self, Kind, Rules};
 use crate::value::Span;
-use crate::{Context, Entry, Fix, Format, Item, ItemKind, Problem, Severity, Target};
+use crate::{Context, Entry, File, Fix, Format, Item, ItemKind, Problem, Severity, Target, target_in};
 use ide_docker::dockerfile::{join, parent};
 use ide_docker::dockerignore;
 use std::path::Path;
@@ -213,8 +213,9 @@ pub fn hover(format: Format, text: &str, offset: usize, context: &Context<'_>) -
 }
 
 /// The files the rule at `offset` takes.
-pub fn definition(format: Format, text: &str, offset: usize, context: &Context<'_>) -> Vec<Target> {
-    let Some((_, found)) = taken(format, text, offset, context, MAX_TARGETS) else { return Vec::new() };
+pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    let Some(project) = &context.project else { return Vec::new() };
+    let Some((_, found)) = taken(file.format, file.text, offset, context, MAX_TARGETS) else { return Vec::new() };
     let files = found.entries.into_iter().filter(|(_, e)| *e == Entry::File);
-    files.map(|(path, _)| Target { path: Some(path), span: 0..0 }).collect()
+    files.map(|(path, _)| target_in(file, project, &path, 0..0)).collect()
 }

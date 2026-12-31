@@ -109,9 +109,9 @@ fn definition(marked: &str) -> String {
     let (at, text) = (marked.find('|').unwrap(), marked.replace('|', ""));
     with(&text, |file, context| {
         let Some(target) = ide_formats::definition(file, at, context).into_iter().next() else { return String::new() };
-        let path = target.path.unwrap();
-        let there = context.project.unwrap().files.read(&path).unwrap();
-        format!("{path}:{}:{}", there[..target.span.start].matches('\n').count() + 1, &there[target.span])
+        let (path, there) = target.file.unwrap();
+        let line = there[..target.span.start].matches('\n').count() + 1;
+        format!("{}:{line}:{}", path.display(), &there[target.span])
     })
 }
 
