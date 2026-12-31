@@ -13,7 +13,48 @@ mod tests;
 pub use check::check;
 pub use names::{Definition, complete, definitions, hover, owner, recipes};
 
+use crate::support::{Support, Target};
+use crate::{Context, File, Item, Problem, Span};
 use std::path::Path;
+
+/// justfiles, each read with what it imports and its modules.
+pub struct Just;
+
+impl Support for Just {
+    fn name(&self) -> &'static str {
+        "just"
+    }
+
+    fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+        check(file.path, file.text, context.root, context.read)
+    }
+
+    fn complete(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+        complete(file.path, file.text, offset, context.root, context.read)
+    }
+
+    fn triggers(&self) -> &'static [&'static str] {
+        &["{", "[", ":", "("]
+    }
+
+    fn hover(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+        hover(file.path, file.text, offset, context.root, context.read)
+    }
+
+    fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let found = definitions(file.path, file.text, offset, context.root, context.read);
+        let target = |d: Definition| Target { file: Some((d.path, d.text)), span: d.span };
+        found.map(|(_, all)| all.into_iter().map(target).collect()).unwrap_or_default()
+    }
+
+    fn reads_others(&self) -> bool {
+        true
+    }
+
+    fn changed(&self, path: &Path) -> bool {
+        is_justfile(path)
+    }
+}
 
 /// `justfile` and `.justfile` in any case, and `*.just`.
 pub fn is_justfile(path: &Path) -> bool {

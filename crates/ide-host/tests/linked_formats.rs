@@ -13,6 +13,9 @@ use std::time::Duration;
 /// What was reported, for which file.
 type Reports = Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>;
 
+/// The GraphQL documents of all projects go together when one is closed: one test at a time.
+static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Fixture {
     host: Arc<Host>,
     root: PathBuf,
@@ -110,6 +113,7 @@ const SCHEMA: &str = "type Query {\n  \"Every film.\"\n  films: [Film!]!\n}\ntyp
 
 #[tokio::test(flavor = "multi_thread")]
 async fn nothing_is_read_until_a_file_is_shown_and_all_of_it_goes_with_the_last_one() {
+    let _one = ONE.lock().await;
     let f = Fixture::new(&[
         ("schema.graphql", SCHEMA),
         ("q.graphql", "{ films { id } }\n"),
@@ -123,19 +127,19 @@ async fn nothing_is_read_until_a_file_is_shown_and_all_of_it_goes_with_the_last_
     // Opened, but not on screen.
     let open = ops::doc::doc_open(&f.host, "main", f.root.join("q.graphql")).await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!formats.state().started && !formats.state().graphql);
+    assert!(!formats.state().started && !ide_formats::graphql::is_held(&f.root));
 
     // Another format doesn't wake GraphQL.
     let just = f.show("justfile").await;
     f.problems("justfile", &[]).await;
-    assert!(formats.state().started && !formats.state().graphql);
+    assert!(formats.state().started && !ide_formats::graphql::is_held(&f.root));
 
     ops::doc::doc_shown(&f.host, "main", open.id).await.unwrap();
     f.problems("q.graphql", &[]).await;
-    assert!(formats.state().graphql);
+    assert!(ide_formats::graphql::is_held(&f.root));
 
     project.documents.close(open.id);
-    eventually(|| !formats.state().graphql, || format!("{:?}", formats.state())).await;
+    eventually(|| !ide_formats::graphql::is_held(&f.root), || format!("{:?}", formats.state())).await;
     assert!(formats.state().started);
     project.documents.close(just);
     eventually(|| !formats.state().started, || format!("{:?}", formats.state())).await;
@@ -143,6 +147,7 @@ async fn nothing_is_read_until_a_file_is_shown_and_all_of_it_goes_with_the_last_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_change_of_the_schema_reaches_the_operations() {
+    let _one = ONE.lock().await;
     let f = Fixture::new(&[("schema.graphql", SCHEMA), ("q.graphql", "{ films { id title } }\n")]);
     let unknown = "Cannot query field \"title\" on type \"Film\".";
     let doc = f.show("q.graphql").await;
@@ -168,6 +173,7 @@ async fn a_change_of_the_schema_reaches_the_operations() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_justfile_is_read_with_its_imports() {
+    let _one = ONE.lock().await;
     let f = Fixture::new(&[
         ("justfile", "import 'more.just'\n\n# Everything.\nall target: lint tset\n    echo {{ target }}\n"),
         ("more.just", "lint:\n"),
@@ -189,6 +195,7 @@ async fn a_justfile_is_read_with_its_imports() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn requirements_are_read_with_what_they_include() {
+    let _one = ONE.lock().await;
     let f = Fixture::new(&[
         ("requirements.txt", "-c limits.txt\r\nflask=3\r\nurllib3>=2\r\n"),
         ("limits.txt", "urllib3<2\r\n"),
@@ -207,6 +214,7 @@ async fn requirements_are_read_with_what_they_include() {
 /// Turned on in the settings, graphql-lsp takes the IDE's place.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_server_can_be_had_instead() {
+    let _one = ONE.lock().await;
     let f = Fixture::new(&[("q.graphql", "{ films \n")]);
     f.show("q.graphql").await;
     f.problems("q.graphql", &["Expected `}`, got end of file."]).await;

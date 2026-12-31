@@ -7,7 +7,8 @@ mod lines;
 mod tests;
 
 use crate::suggest::closest;
-use crate::{Item, ItemKind, Problem, Span};
+use crate::support::{Support, Target};
+use crate::{Context, File, Item, ItemKind, Problem, Span};
 use lines::{Entry, Requirement, entries};
 use pep440_rs::release_specifiers_to_ranges;
 use pep508_rs::VersionOrUrl;
@@ -32,6 +33,48 @@ fn in_name(stem: &str) -> bool {
             (at == 0 || stem[..at].ends_with(['-', '_', '.'])) && !after.starts_with(char::is_alphanumeric)
         })
     })
+}
+
+/// Requirements and constraints files, which are plain text to the editor.
+pub struct Requirements;
+
+impl Support for Requirements {
+    fn name(&self) -> &'static str {
+        "pip"
+    }
+
+    fn applies(&self, path: &Path) -> bool {
+        is_requirements(path)
+    }
+
+    fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+        check(file.path, file.text, context.read)
+    }
+
+    fn complete(&self, file: File<'_>, offset: usize, _: &Context<'_>) -> Vec<Item> {
+        complete(file.text, offset)
+    }
+
+    fn triggers(&self) -> &'static [&'static str] {
+        &["-", ";"]
+    }
+
+    fn hover(&self, file: File<'_>, offset: usize, _: &Context<'_>) -> Option<(Span, String)> {
+        hover(file.text, offset)
+    }
+
+    fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let found = definition(file.path, file.text, offset, context.read);
+        found.map(|(_, path)| Target { file: Some((path, String::new())), span: 0..0 }).into_iter().collect()
+    }
+
+    fn reads_others(&self) -> bool {
+        true
+    }
+
+    fn changed(&self, path: &Path) -> bool {
+        path.extension().is_some_and(|e| e == "txt" || e == "in")
+    }
 }
 
 /// More included files are not read.
