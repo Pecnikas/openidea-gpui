@@ -274,6 +274,12 @@ impl DisplayMap {
         self.rebuild_fold_projection();
     }
 
+    /// OpenIDEA: add a fold candidate the highlighter does not report.
+    pub(crate) fn add_fold_candidate(&mut self, candidate: FoldRange) {
+        self.fold_map.add_candidate(candidate);
+        self.rebuild_fold_projection();
+    }
+
     /// Set a fold at the given start_line (must be in candidates)
     pub fn set_folded(&mut self, start_line: usize, folded: bool) {
         self.fold_map.set_folded(start_line, folded);
