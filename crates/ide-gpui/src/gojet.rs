@@ -118,7 +118,7 @@ fn problems(file: &GoJetFile, model: &ide_db::CompletionModel) -> Vec<Diagnostic
 
 /// Shows the table or column at the caret, `table.Book.Title`, in the Database tool window; on another place of a
 /// generated file, its table.
-pub fn show_table(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Workspace>) {
+pub fn show_table(ws: &mut Workspace, cx: &mut Context<Workspace>) {
     let Some(view) = ws.active_editor(cx).filter(|v| v.read(cx).language == "go") else { return };
     let (text, caret) = {
         let view = view.read(cx);
@@ -132,9 +132,9 @@ pub fn show_table(ws: &mut Workspace, window: &mut Window, cx: &mut Context<Work
         let source = crate::sqlstrings::catalogs(&host, &w).await.iter().find(|c| c.database == file.database).cloned();
         Ok(table.map(|t| (file.database.clone(), source.map(|c| c.source.clone()), t, column)))
     });
-    cx.spawn_in(window, async move |this, cx| {
+    cx.spawn(async move |this, cx| {
         let found = found.await;
-        this.update_in(cx, |ws, window, cx| match found {
+        this.update(cx, |ws, cx| match found {
             Ok(Some((_, Some(source), table, column))) => {
                 ws.show_tool(ToolId::Database, cx);
                 let node = match column {
