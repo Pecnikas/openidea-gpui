@@ -1335,7 +1335,8 @@ impl DatabasePanel {
                             this.expanded.insert(Node::Schema(id.clone(), only.clone()));
                             this.load_tables(id.clone(), only.clone(), cx);
                         }
-                        this.schemas.insert(id, schemas);
+                        this.schemas.insert(id.clone(), schemas);
+                        this.listed(&Node::Source(id), cx);
                         this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
                     }
                     Err(e) => {
@@ -1382,8 +1383,11 @@ impl DatabasePanel {
 
     /// Selects a table or column of a connected data source, first reading what the tree has not listed yet.
     pub fn show_node(&mut self, node: Node, cx: &mut Context<Self>) {
-        for listed in std::iter::successors(node.parent(), Node::parent) {
+        // From the data source inwards: it may be connected without the tree, by a console.
+        let around: Vec<Node> = std::iter::successors(node.parent(), Node::parent).collect();
+        for listed in around.into_iter().rev() {
             match &listed {
+                Node::Source(id) if !self.schemas.contains_key(id) => self.load_schemas(id.clone(), cx).detach(),
                 Node::Schema(id, schema) if !self.tables.contains_key(&(id.clone(), schema.clone())) => {
                     self.load_tables(id.clone(), schema.clone(), cx);
                 }
