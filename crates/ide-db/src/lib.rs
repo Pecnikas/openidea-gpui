@@ -12,6 +12,7 @@ mod jdbc;
 mod local_settings;
 mod manual_session;
 mod route;
+pub mod tool_connection;
 mod tunnel_approval;
 pub use jdbc::{DbJdbcDriver, jdbc_driver_classes};
 pub mod conn;

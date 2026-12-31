@@ -29,9 +29,12 @@ pub fn applies(language: &str) -> bool {
     ide_language::takes_language_comments(language)
 }
 
-struct Catalog {
-    driver: DbDriver,
-    model: CompletionModel,
+/// The tables of a connected data source.
+pub(crate) struct Catalog {
+    pub(crate) source: String,
+    pub(crate) database: String,
+    pub(crate) driver: DbDriver,
+    pub(crate) model: CompletionModel,
 }
 
 type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
@@ -39,7 +42,7 @@ type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
 static CATALOGS: LazyLock<tokio::sync::Mutex<Catalogs>> = LazyLock::new(Default::default);
 
 /// The catalogs of the connected data sources, in the order of the Database view.
-async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
+pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
     use ide_host::ops::db;
     let connected = db::db_connected(host, window).unwrap_or_default();
     if connected.is_empty() {
@@ -55,9 +58,12 @@ async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
             found.push(catalog.clone());
             continue;
         }
-        match db::db_completion(host, window, source.id).await {
+        let id = source.id.clone();
+        match db::db_completion(host, window, source.id.clone()).await {
             Ok(model) => {
-                let catalog = Arc::new(Catalog { driver: source.driver, model });
+                // Of a data source given by its URL, the database is in the URL.
+                let database = source.resolved().map(|s| s.database).unwrap_or_default();
+                let catalog = Arc::new(Catalog { source: id, database, driver: source.driver, model });
                 known.insert(key, (Instant::now(), catalog.clone()));
                 found.push(catalog);
             }
@@ -228,7 +234,7 @@ mod tests {
             columns: columns.iter().map(column).collect(),
         };
         let model = CompletionModel { default_schema: "public".into(), tables: vec![table], foreign_keys: Vec::new() };
-        Arc::new(Catalog { driver: DbDriver::Postgres, model })
+        Arc::new(Catalog { source: "a".into(), database: "a".into(), driver: DbDriver::Postgres, model })
     }
 
     fn found(text: &str) -> Vec<EmbeddedSql> {

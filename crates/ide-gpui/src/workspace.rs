@@ -495,6 +495,7 @@ pub struct Workspace {
     large_table_pending: Option<PathBuf>,
     /// Ids of the script configurations whose start waits for their Node.js version.
     scripts_waiting: HashSet<String>,
+    pub(crate) go_jet: crate::gojet::Check,
     /// The pick list of New Scratch File, Run Anything and New from Template.
     pub(crate) chooser: Entity<crate::chooser::Chooser>,
     pub(crate) plugin_prompts: crate::plugins::prompts::Prompts,
@@ -1480,6 +1481,7 @@ impl Workspace {
             assembly_pending: None,
             large_table_pending: None,
             scripts_waiting: HashSet::new(),
+            go_jet: Default::default(),
             search_panel: search_panel.clone(),
             double_shift: Default::default(),
             double_ctrl: Default::default(),
@@ -4221,6 +4223,11 @@ impl Workspace {
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let libraries = self.tree.read(cx).library_folders();
         let selected = self.selected_line(window, cx);
+        self.quick.update(cx, |q, cx| {
+            if q.is_open() {
+                q.close(window, cx);
+            }
+        });
         self.everywhere.update(cx, |e, cx| {
             e.set_libraries(libraries);
             e.show(tab, active, window, cx);
@@ -4234,6 +4241,11 @@ impl Workspace {
         if self.overlay.read(cx).title().is_some() {
             return;
         }
+        self.everywhere.update(cx, |e, cx| {
+            if e.is_open() {
+                e.close(window, cx);
+            }
+        });
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
     }
@@ -4975,6 +4987,7 @@ impl Workspace {
 
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_navigation.update(cx, |n, cx| n.on_backend(event, cx));
+        crate::gojet::on_event(self, event, cx);
         match event {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { .. }) | BackendEvent::Refactored { .. } => {
                 self.editors.update(cx, |a, cx| a.refactoring_event(event, window, cx));
