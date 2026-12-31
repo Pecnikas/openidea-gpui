@@ -394,6 +394,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         });
         on!(listed.1, unit::StopTestDiscovery, |this, _, cx| this.unit_tests().update(cx, |p, cx| p.stop(cx)));
     }
+    on!(project == Some(true), crate::jooq::RegenerateJooqSources, |this, window, cx| {
+        crate::jooq::regenerate(this, window, cx)
+    });
     on!(project == Some(true), crate::reqsync::SyncRequirements, |this, window, cx| {
         crate::reqsync::start(this, None, window, cx)
     });
@@ -1282,6 +1285,7 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
+        MenuItem::action("Regenerate jOOQ Sources", crate::jooq::RegenerateJooqSources),
         MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
         MenuItem::Submenu(Menu {
             name: "Android Build".into(),
