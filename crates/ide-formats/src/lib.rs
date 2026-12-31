@@ -269,7 +269,7 @@ fn too_deep(text: &str) -> Option<usize> {
 pub type Pick<'a> = &'a dyn Fn(&Node) -> Option<Arc<Schema>>;
 
 /// The files whose path a test accepts.
-pub type Files<'a> = &'a dyn Fn(&dyn Fn(&Path) -> bool) -> Vec<PathBuf>;
+pub type ProjectFiles<'a> = &'a dyn Fn(&dyn Fn(&Path) -> bool) -> Vec<PathBuf>;
 
 /// What a file is seen with.
 #[derive(Clone, Copy)]
@@ -290,7 +290,7 @@ pub struct Context<'a> {
     /// Whether the answer is no longer wanted.
     pub cancelled: &'a dyn Fn() -> bool,
     /// The files of the project that a test of their path accepts; those Git ignores are left out.
-    pub files: Files<'a>,
+    pub files: ProjectFiles<'a>,
     /// One level of indentation.
     pub indent: &'a str,
     /// The files of the project and the file's place among them.
