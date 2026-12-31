@@ -66,10 +66,10 @@ git fetch https://github.com/chagong/lombok.git fix-equinox-bundle-wiring
 git fetch https://github.com/Rawi01/lombok.git eclipse-constructor-call-statement
 git cherry-pick 2d535482a913de46c27d06c5b0b294918ede3f9c 3098f4dd78b5349c2f382e7310e64db810dd380b
 git cherry-pick 7832faa49b35c839088866daf865384c82cd555f 3f3a80b857a969839ab1baba12767aec4965ac32
-git apply /path/to/openidea/java/lombok/patches/builder-compact-constructor.patch
-git apply /path/to/openidea/java/lombok/patches/sneaky-throws-interface-method.patch
+git apply /path/to/openidea/toolkits/java/lombok/patches/builder-compact-constructor.patch
+git apply /path/to/openidea/toolkits/java/lombok/patches/sneaky-throws-interface-method.patch
 ant dist
-cp dist/lombok.jar /path/to/openidea/java/lombok/lombok-1.18.48-openidea.4.jar
+cp dist/lombok.jar /path/to/openidea/toolkits/java/lombok/lombok-1.18.48-openidea.4.jar
 ```
 
 The changelog context conflicts because the first commit adds a release-note line under the
@@ -117,7 +117,7 @@ On macOS arm64 with JDT LS 1.63.0 / Equinox 3.25.0, server OpenJDK 25 and projec
   programs ran with identical output, and `@NonNull` checks run after the constructor call again.
 - Real JDT LS `java/buildWorkspace(true)` of the same sources with the agent: `openidea.1` reported
   Failed with three internal errors and wrote no classes; `openidea.2` Succeeded with all classes.
-- `java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.2`.
+- `toolkits/java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.2`.
 
 `openidea.3` (compact-constructor builders) on macOS arm64, JDT LS ECJ
 `compiler.batch_3.46.200.v20261008-1115`, Temurin 25:
@@ -128,7 +128,7 @@ On macOS arm64 with JDT LS 1.63.0 / Equinox 3.25.0, server OpenJDK 25 and projec
   generics, `@Singular`, `@NonNull`, empty records), a long-form canonical constructor, a
   non-canonical record constructor, type-level record builders, and the #4089 constructor cases.
   Both passed with `openidea.3`; with `openidea.2`, ECJ failed on every compact-constructor builder.
-- `java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.3`.
+- `toolkits/java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.3`.
 
 `openidea.4` (`@SneakyThrows` on interface methods, #7190) on macOS arm64, JDT LS ECJ
 `compiler.batch_3.46.200.v20261008-1115`, Temurin 21:
@@ -141,7 +141,7 @@ On macOS arm64 with JDT LS 1.63.0 / Equinox 3.25.0, server OpenJDK 25 and projec
   methods" on the interface method, which javac only warns about.
 - ECJ with the agent and Lombok 1.16.20, 1.18.4 or 1.18.48 on the class path gave the same single
   warning; without Lombok on the class path only the unresolved `lombok` errors remain.
-- `java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.4` (JDT LS on Temurin 25).
+- `toolkits/java/java-usages/tests/verify.py` and `read-write.py` passed with `openidea.4` (JDT LS on Temurin 25).
 - In the app with JDT LS 1.64.0, the interface method shows the warning in Problems; with an explicit
   `-javaagent` of `openidea.3` it showed the error.
 

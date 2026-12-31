@@ -1,5 +1,5 @@
 //! [`ExceptionClassBreakpoints`] over `openidea.jvm.exceptions.set` of the JVM inspector bundle that
-//! runs inside jdtls (`java/jvm-inspect`).
+//! runs inside jdtls (`toolkits/java/jvm-inspect`).
 
 use super::jvm_inspect::{command_error, decode, target_json};
 use crate::LspManager;
