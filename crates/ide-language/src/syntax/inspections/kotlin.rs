@@ -24,7 +24,7 @@ static CLAUSES: LazyLock<regex::Regex> = LazyLock::new(|| {
 });
 
 /// `text` with blanks for its context parameters: the grammar does not know them and reads nothing of such a file.
-fn without_contexts(text: &str) -> Option<String> {
+pub(in crate::syntax) fn without_contexts(text: &str) -> Option<String> {
     let mut out: Option<String> = None;
     for clause in CLAUSES.captures_iter(text).filter_map(|c| c.get(1)) {
         let blank: String = clause.as_str().bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
