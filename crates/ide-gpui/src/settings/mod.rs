@@ -410,6 +410,11 @@ impl Draft {
             .filter(|(scope, _, _)| *scope == SettingsScope::Global)
             .filter_map(|(_, key, _)| {
                 let name = key.strip_prefix("languageServers.")?.split_once('.')?.0;
+                // Turning on a server of the language definitions makes its entry.
+                let defined = |l: ide_language::LanguageConfig| l.language_servers.iter().any(|s| s.name == name);
+                if key.ends_with(".enabled") && backend.host.languages.all().into_iter().any(defined) {
+                    return None;
+                }
                 let exists = stored.pointer(&pointer(&format!("languageServers.{name}"))).is_some_and(|v| !v.is_null());
                 (!exists).then(|| (key.clone(), crate::locale::message("`{name}` no longer exists", "name", name)))
             })
