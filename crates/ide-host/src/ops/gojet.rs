@@ -221,6 +221,60 @@ pub async fn go_jet_files(host: &Host, window: &str) -> IdeResult<Vec<GoJetFile>
     .await
 }
 
+/// The name of a column that the struct it is read into has no field for; `from..to` are bytes of the file.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "GoJetAlias")]
+pub struct GoJetAlias {
+    pub from: u32,
+    pub to: u32,
+    pub name: String,
+    /// The struct.
+    pub into: String,
+}
+
+/// The folder of the package `import`, or of `file` without one; none for a package of another module.
+fn package_dir(file: &Path, import: Option<&str>) -> Option<PathBuf> {
+    let Some(import) = import else { return file.parent().map(Path::to_path_buf) };
+    let module = file.ancestors().skip(1).find(|dir| dir.join("go.mod").is_file())?;
+    let go_mod = read(&module.join("go.mod"))?;
+    let name = go_mod.lines().find_map(|l| l.trim().strip_prefix("module "))?.trim().trim_matches('"');
+    let within = import.strip_prefix(name)?;
+    (within.is_empty() || within.starts_with('/')).then(|| module.join(within.trim_start_matches('/')))
+}
+
+/// The names given with `.AS("…")` in the go-jet queries of a file that the structs they are read into do not have.
+#[command(trust = trusted)]
+pub async fn go_jet_aliases(host: &Host, window: &str, path: IpcPath, text: String) -> IdeResult<Vec<GoJetAlias>> {
+    let documents = host.project(window)?.documents.clone();
+    let syntax = host.syntax();
+    host.blocking(move || {
+        let mut found = Vec::new();
+        for result in syntax.go_jet_results(&text) {
+            let Some(dir) = package_dir(&path, result.package.as_deref()) else { continue };
+            let own = result.package.is_none().then(|| syntax.go_db_columns(&text, &result.name)).flatten();
+            let columns = own.or_else(|| {
+                let files = std::fs::read_dir(&dir).ok()?.flatten().map(|e| e.path());
+                let mut files = files.filter(|p| p.extension().is_some_and(|e| e == "go"));
+                files.find_map(|p| {
+                    let text = documents.text_of(&p).or_else(|| read(&p))?;
+                    syntax.go_db_columns(&text, &result.name)
+                })
+            });
+            let Some(columns) = columns else { continue };
+            let missing = result.aliases.into_iter().filter(|(name, _)| !columns.contains(name));
+            found.extend(missing.map(|(name, at)| GoJetAlias {
+                from: at.start as u32,
+                to: at.end as u32,
+                name,
+                into: result.name.clone(),
+            }));
+        }
+        Ok(found)
+    })
+    .await
+}
+
 /// The run that generates the go-jet code of the module of `file` again, from the data source `source`.
 #[command(trust = trusted)]
 pub async fn go_jet_run(host: &Host, window: &str, file: IpcPath, source: String) -> IdeResult<RunConfig> {
@@ -287,7 +341,7 @@ pub(super) async fn secret_environment(project: &Project, config: &RunConfig) ->
     }
 }
 
-ide_command::domain!(gojet: go_jet_files, go_jet_run);
+ide_command::domain!(gojet: go_jet_aliases, go_jet_files, go_jet_run);
 
 #[cfg(test)]
 mod tests {
@@ -370,6 +424,17 @@ func main() {
     fn another_database_is_refused() {
         let error = arguments(Path::new("/p"), None, "", &into(), &from("other")).unwrap_err();
         assert!(error.message.contains("'library'") && error.message.contains("'other'"), "{}", error.message);
+    }
+
+    #[test]
+    fn a_package_of_the_module_has_its_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("go.mod"), "module example.com/a\n\ngo 1.25\n").unwrap();
+        let file = dir.path().join("store/store.go");
+        assert_eq!(package_dir(&file, None), Some(dir.path().join("store")));
+        assert_eq!(package_dir(&file, Some("example.com/a/books")), Some(dir.path().join("books")));
+        assert_eq!(package_dir(&file, Some("example.com/abc")), None);
+        assert_eq!(package_dir(&file, Some("example.com/other/books")), None);
     }
 
     #[test]

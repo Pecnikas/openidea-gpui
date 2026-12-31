@@ -803,6 +803,17 @@ pub static TOOLS: &[ToolSpec] = &[
         needs: &[],
     },
     ToolSpec {
+        name: "templ",
+        display: "templ",
+        kind: LanguageServer,
+        commands: &["templ"],
+        method: Method::Go { module: "github.com/a-h/templ/cmd/templ@latest" },
+        fallback: None,
+        version: Some(("templ", &["version"])),
+        homepage: "https://templ.guide",
+        needs: &[],
+    },
+    ToolSpec {
         name: "sqls",
         display: "sqls",
         kind: LanguageServer,
