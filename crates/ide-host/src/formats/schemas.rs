@@ -1,5 +1,6 @@
 //! Which schema describes a file, and where it comes from: the network, kept on disk, or a file of the project.
 
+use super::imports::lexical;
 use globset::GlobBuilder;
 use ide_core::settings::{ComposeFileOverride, JsonSchemaMapping};
 use ide_formats::Format;
@@ -220,7 +221,8 @@ fn located(schema: &str, base: &Path) -> Option<String> {
         return None;
     }
     let (file, fragment) = schema.split_once('#').map_or((schema, None), |(f, r)| (f, Some(r)));
-    let mut url = url::Url::from_file_path(dunce::simplified(&base.join(file))).ok()?;
+    // Without `..`: a schema is looked up by its address, and the address tells whether it is in the project.
+    let mut url = url::Url::from_file_path(dunce::simplified(&lexical(&base.join(file)))).ok()?;
     url.set_fragment(fragment);
     Some(url.into())
 }
@@ -621,6 +623,15 @@ mod tests {
         assert!(matches(".github/dependabot.yml", "/w/.github/dependabot.yml"));
         assert!(!matches(".github/dependabot.yml", "/w/dependabot.yml"));
         assert!(matches("*.{yml,yaml}", "/w/a.yaml"));
+    }
+
+    #[test]
+    fn the_address_of_a_file_has_no_steps_up() {
+        let base = if cfg!(windows) { r"C:\w\my app\deploy" } else { "/w/my app/deploy" };
+        let of = |schema: &str| located(schema, Path::new(base)).unwrap();
+        assert!(of("../schemas/app.json").ends_with("/w/my%20app/schemas/app.json"), "{}", of("../schemas/app.json"));
+        assert_eq!(of("./own.json"), of("own.json"));
+        assert!(of("../app.json#/definitions/a").ends_with("/w/my%20app/app.json#/definitions/a"));
     }
 
     #[test]
