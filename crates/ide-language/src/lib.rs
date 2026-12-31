@@ -48,15 +48,13 @@ pub use syntax::{
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
-pub use syntax::{
-    EmbeddedSql, INJECTED_LANGUAGES, OutdatedToc, SQL_VALUE, comment_injections, heading_anchor, sql_tokens,
-    takes_language_comments,
-};
+pub use syntax::{EmbeddedSql, SQL_VALUE, sql_tokens};
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
+pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
