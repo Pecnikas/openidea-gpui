@@ -7,7 +7,7 @@ use jsonschema::paths::LocationSegment;
 use jsonschema::{PatternOptions, Retrieve, Uri, ValidationError, Validator};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// Schemas one schema may pull in.
 const MAX_DOCUMENTS: usize = 60;
@@ -26,6 +26,8 @@ pub struct Schema {
     validator: Option<Validator>,
     /// Schemas that were not loaded: they describe the value at a path the document did not have.
     deferred: Vec<(Vec<String>, String)>,
+    /// What the catalog or the settings call it.
+    pub name: OnceLock<String>,
     /// Why nothing is validated with it.
     pub problem: Option<String>,
 }
@@ -194,7 +196,10 @@ impl Schema {
         if let Some(node) = node {
             let document = documents[&main].clone();
             let mut by_path = Vec::new();
-            references_by_path(&document, &main, &mut Vec::new(), &mut by_path);
+            // Its references are relative to the name it gives itself.
+            let id = document.get("$id").and_then(Value::as_str).filter(|id| !id.starts_with('#'));
+            let base = id.map_or_else(|| main.clone(), |id| join(&main, id));
+            references_by_path(&document, &base, &mut Vec::new(), &mut by_path);
             // The deepest path of each reference is the one that tells most.
             let mut deepest: HashMap<String, Vec<Vec<String>>> = HashMap::new();
             for (path, url) in by_path {
@@ -257,7 +262,7 @@ impl Schema {
         for (at, document) in &documents {
             collect_ids(document, at, at, "", &mut ids);
         }
-        let mut schema = Self { url, documents, ids, validator: None, deferred, problem: None };
+        let mut schema = Self { url, documents, ids, validator: None, deferred, name: OnceLock::new(), problem: None };
         match schema.build() {
             Ok(validator) => schema.validator = Some(validator),
             Err(e) => schema.problem = Some(e),
@@ -269,8 +274,11 @@ impl Schema {
         &self.url
     }
 
-    /// Its own title.
+    /// The name it is known by, or its own title.
     pub fn title(&self) -> Option<&str> {
+        if let Some(name) = self.name.get() {
+            return Some(name);
+        }
         self.root()?.value.get("title")?.as_str()
     }
 

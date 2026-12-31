@@ -1,11 +1,13 @@
 //! What the editor offers in a file: problems across files, hints, navigation and completion.
 
-use super::super::{ConfFiles, Location, Problem, Span, Suggestion, SuggestionKind, TextIndex, nearest, normalized};
+use super::super::{
+    ConfFiles, Location, NameUse, Problem, Span, Suggestion, SuggestionKind, TextIndex, nearest, normalized,
+};
 use super::layers::{Entry, Found, Layer, Layers, Outcome, Reference, ValueKind};
 use super::lex::{Tok, Token, tokens};
 use super::parse::{IncludeKind, Member, Object, Part, Root, Value, render_path, render_segment};
 use super::{secret, units};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 /// First path elements that libraries define in a `reference.conf` of their own, which is not read.
@@ -362,6 +364,20 @@ impl Layers {
         };
         let set = self.mentions(&key).map(|e| self.location(e.file, e.span));
         self.unique(set.chain(self.uses(&key).map(|r| self.location(r.file, r.path_span))))
+    }
+
+    /// The keys of the file with their places in it.
+    pub fn names(&self, path: &Path) -> Vec<NameUse> {
+        let Some(file) = self.file(path) else { return Vec::new() };
+        let mut out: BTreeMap<Vec<String>, NameUse> = BTreeMap::new();
+        for entry in self.entries.iter().filter(|e| e.file == file) {
+            out.entry(entry.path.clone()).or_default().set.push(entry.span);
+        }
+        for reference in self.references.iter().filter(|r| r.file == file && !r.path.is_empty()) {
+            let key = self.resolved(reference, reference.path.len() - 1);
+            out.entry(key).or_default().used.push(reference.path_span);
+        }
+        out.into_iter().map(|(path, names)| NameUse { name: render_path(&path), ..names }).collect()
     }
 
     fn unique(&self, all: impl Iterator<Item = Location>) -> Vec<Location> {
