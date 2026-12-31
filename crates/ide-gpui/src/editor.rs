@@ -2279,7 +2279,7 @@ impl DocView {
         crate::scala::retain_runnable(&mut found, &self.path, &rel, &text);
         let row = state.cursor_position().line;
         use crate::targets::Kind;
-        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make];
+        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make, Kind::Just];
         let found_at = |kind| found.iter().find(|t| t.kind == kind);
         let target = found
             .iter()

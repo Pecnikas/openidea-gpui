@@ -169,6 +169,7 @@ pub mod jsontypes;
 pub mod jsrecords;
 pub mod jstargets;
 pub mod jsxtags;
+pub mod justfile;
 pub mod jvmagent;
 pub mod jvmfield;
 pub mod jvmimports;

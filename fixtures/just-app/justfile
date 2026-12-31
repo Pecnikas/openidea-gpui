@@ -1,0 +1,34 @@
+# Sample recipes: imports, a module, parameters, and one recipe per system.
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set dotenv-load
+
+import 'just/common.just'
+mod ci
+
+name := "sample"
+export LOG_LEVEL := if env('CI', '') == '' { "debug" } else { "info" }
+
+alias t := test
+
+# Lists the recipes.
+default:
+    @just --list
+
+# Builds the app for a target.
+[group('build')]
+build target='debug' *flags: (announce "building " + target)
+    @mkdir -p {{ out_dir }}
+    echo "{{ name }} {{ target }} {{ flags }}" > {{ out_dir / name }}
+
+# Runs the tests after a build.
+[group('build')]
+test: build && ci::report
+    test -f {{ out_dir / name }}
+
+[linux]
+open: build
+    xdg-open {{ out_dir }}
+
+[macos]
+open: build
+    open {{ out_dir }}
