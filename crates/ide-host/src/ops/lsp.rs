@@ -352,7 +352,7 @@ fn merge_language_highlights(
 
 /// Items from plugins (and the host's own Ruff Optimize Imports) carry no server: commands don't apply, and a code
 /// action is resolved by the plugin named in its `data` ([`PluginActionRef`]).
-pub(super) const PLUGIN_SERVER: ServerId = ServerId(0);
+pub(crate) const PLUGIN_SERVER: ServerId = ServerId(0);
 
 /// `data` of a plugin's code action whose edits it computes when picked.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -1609,6 +1609,8 @@ pub async fn lsp_code_actions(
     let project = host.project(window)?;
     let documents = project.documents.clone();
     let version = blocking(move || documents.version(doc)).await?;
+    let quick = only.is_empty() || only.iter().any(|k| k == "quickfix");
+    let own = if quick { project.formats.fixes(doc, range).await } else { Vec::new() };
     let target = position_document(host, window, doc, range.start).await?;
     let range = project.lsp.injected_request_range(target, range);
     let result = project.lsp.code_actions(target, range, only.clone()).await;
@@ -1624,6 +1626,7 @@ pub async fn lsp_code_actions(
             only.is_empty()
                 || a.kind.as_ref().is_some_and(|k| only.iter().any(|o| k == o || k.starts_with(&format!("{o}."))))
         })
+        .chain(own)
         .collect();
     let actions = if plugin_actions.is_empty() {
         result?
@@ -1999,7 +2002,7 @@ pub async fn lsp_rename_policy(
                 } else {
                     let loaded =
                         project.documents.load_file_bounded(path, crate::plugins::navigation::MAX_DOCUMENT_BYTES)?;
-                    let language = project.languages.detect(path, loaded.text.lines().next());
+                    let language = project.languages.detect(path, Some(&loaded.text));
                     (loaded.text, language, None, loaded.large || loaded.binary)
                 };
                 let target = ProviderDocument {
@@ -2879,7 +2882,7 @@ pub async fn lsp_source_action_text(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.source_action_text(&path, &language, &text, &kind, &cancel).await;
     host.end_request(request);
@@ -2901,7 +2904,7 @@ pub async fn lsp_snapshot_diagnostics(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_diagnostics(&path, &language, &text, &cancel).await;
     host.end_request(request);
@@ -2924,7 +2927,7 @@ pub async fn lsp_snapshot_completion(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_completion(&path, &language, &text, pos, &cancel).await;
     host.end_request(request);

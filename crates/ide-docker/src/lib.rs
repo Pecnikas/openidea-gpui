@@ -5,6 +5,8 @@
 //! Every function blocks; callers run them off the UI / command threads.
 
 mod connection;
+pub mod dockerfile;
+pub mod dockerignore;
 mod engine;
 mod model;
 mod podman;
