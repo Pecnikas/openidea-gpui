@@ -47,9 +47,11 @@ impl Formats {
             .await?;
         let found = self.name_at(doc, pos).await;
         if !targets.is_empty() {
-            // On a declaration the usages are asked for.
-            let own = found.filter(|f| f.declared.contains(&f.here));
-            return Some(own.map_or(targets, |found| usages(&found)));
+            // On a declaration the usages are asked for, unless it leads to others: a key of another layer.
+            let leads_here = |f: &Found| targets.iter().any(|t| *t.path == *f.path && t.range == f.here);
+            let own = found.filter(|f| f.declared.contains(&f.here) && leads_here(f));
+            let used = own.map(|found| usages(&found)).filter(|u| !u.is_empty());
+            return Some(used.unwrap_or(targets));
         }
         let found = found?;
         if found.declared.contains(&found.here) {

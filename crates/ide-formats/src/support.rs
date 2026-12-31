@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 /// formats built into [`crate::Format`]: `ini` can be served by nginx for some paths and as INI for the others.
 ///
 /// A line per format, nothing else: branches that each add one do not collide. Keep them in alphabetical order.
-pub static SUPPORTED: &[(&str, &dyn Support)] = &[];
+pub static SUPPORTED: &[(&str, &dyn Support)] =
+    &[("hocon", &crate::conf::Hocon), ("nginx", &crate::conf::Nginx), ("systemd", &crate::conf::Systemd)];
 
 /// What the IDE asks a format. Everything but [`Support::name`] and [`Support::check`] has an empty default.
 ///

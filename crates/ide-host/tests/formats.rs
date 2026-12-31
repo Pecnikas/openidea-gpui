@@ -46,6 +46,7 @@ impl Fixture {
             Arc::new(move |event: IdeEvent| {
                 if let IdeEvent::Diagnostics { path, source, items } = event
                     && source.starts_with("openidea-")
+                    && source != ide_host::formats::DOCKERFILE_ADVICE
                 {
                     seen.lock().push((path.to_path_buf(), items));
                 }
@@ -258,6 +259,85 @@ async fn names_of_a_file_are_found_and_renamed() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_dockerfile_sees_the_project() {
+    let text = "FROM a:1 AS build\r\nCOPY src/main.rs gone.txt /x/\r\nCOPY out /x\r\n";
+    let f = Fixture::new(&[
+        ("docker/Dockerfile", text),
+        ("src/main.rs", ""),
+        ("out/a", ""),
+        (".dockerignore", "# none\nout\n"),
+        (".gitignore", "*.tmp\n"),
+    ]);
+    let doc = f.show("docker/Dockerfile").await;
+    let ignored = "`out` is kept out of the build by `out` in `.dockerignore`";
+    f.problems("docker/Dockerfile", &["There is no `gone.txt` in the build context, the project folder", ignored])
+        .await;
+    // A file that comes and the unsaved text of the ignore file count at once.
+    std::fs::write(f.root.join("gone.txt"), "").unwrap();
+    f.problems("docker/Dockerfile", &[ignored]).await;
+    let rules = f.open(".dockerignore").await;
+    edit(&f.host.project("main").unwrap(), rules, "# none\n");
+    f.problems("docker/Dockerfile", &[]).await;
+
+    let labels = f.completion(doc, 1, 9).await;
+    assert_eq!(labels, ["main.rs"]);
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(1, 12), goto).await.unwrap();
+    assert_eq!(found.iter().map(|l| l.path.to_path_buf()).collect::<Vec<_>>(), [f.root.join("src/main.rs")]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn compose_and_its_dockerfile_know_each_other() {
+    let compose = "services:\n  web:\n    build:\n      context: .\n      dockerfile: docker/Dockerfile\n      target: biuld\n    \
+                   depends_on: [db]\n";
+    let f = Fixture::new(&[
+        ("compose.yaml", compose),
+        ("docker/Dockerfile", "FROM a:1 AS build\nCOPY run.sh /x\n"),
+        // Not in the context Compose gives.
+        ("docker/run.sh", ""),
+    ]);
+    let doc = f.show("compose.yaml").await;
+    let stage = "There is no stage `biuld` in `docker/Dockerfile`. Did you mean `build`?";
+    f.problems("compose.yaml", &[stage, "There is no service `db`"]).await;
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(4, 20), goto).await.unwrap();
+    assert_eq!(found[0].path.to_path_buf(), f.root.join("docker/Dockerfile"));
+    f.show("docker/Dockerfile").await;
+    let missing = "There is no `run.sh` in the build context, the project folder";
+    f.problems("docker/Dockerfile", &[missing]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_misspelt_instruction_has_a_fix() {
+    let f = Fixture::new(&[("Dockerfile", "FROM a:1\nRUM é && x\n")]);
+    let doc = f.show("Dockerfile").await;
+    f.problems("Dockerfile", &["Unknown instruction `RUM`. Did you mean `RUN`?"]).await;
+    let at = ide_core::Range::point(Pos::new(1, 1));
+    let actions = ops::lsp::lsp_code_actions(&f.host, "main", doc, at, Vec::new()).await.unwrap();
+    assert_eq!(actions.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), ["Change to `RUN`"]);
+    ops::lsp::lsp_apply_code_action(&f.host, "main", doc, actions[0].clone()).await.unwrap();
+    let text = f.host.project("main").unwrap().documents.text_snapshot(doc).unwrap().text;
+    assert_eq!(text, "FROM a:1\nRUN é && x\n");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owners_and_ignore_rules_are_checked() {
+    let f = Fixture::new(&[
+        (".github/CODEOWNERS", "* @all\n/src/ @dev\n/old/ @dev\n"),
+        (".gitignore", "build/\n!build/keep\n"),
+        ("src/main.rs", ""),
+    ]);
+    let owners = f.show(".github/CODEOWNERS").await;
+    f.problems(".github/CODEOWNERS", &["No file matches this path"]).await;
+    let goto = ide_lsp::types::GotoKind::Definition;
+    let found = ops::lsp::lsp_goto(&f.host, "main", owners, Pos::new(1, 2), goto).await.unwrap();
+    assert_eq!(found[0].path.to_path_buf(), f.root.join("src/main.rs"));
+    f.show(".gitignore").await;
+    let closed = "Git does not look into `build/`, which `build/` on line 1 ignores. Ignore `build/*` instead";
+    f.problems(".gitignore", &[closed]).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_proto_sees_the_files_it_imports() {
     let common = "syntax = \"proto3\";\npackage common;\nmessage Money { int64 units = 1; }\n";
     let order = "syntax = \"proto3\";\nimport \"shop/common.proto\";\nmessage Order {\n  common.Money price = 1;\n  common.Many x = 2;\n}\n";
@@ -331,6 +411,62 @@ async fn memory_before_while_open_and_after() {
     eventually(|| f.state() == FormatsState::default(), || format!("{:?}", f.state())).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     println!("all closed: {} KB more than at the start", resident_kb().saturating_sub(start));
+}
+
+/// HOCON, nginx and systemd units are read with the files around them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configuration_of_several_files_is_one() {
+    let f = Fixture::new(&[
+        ("conf/application.conf", "db.host = a\nurl = ${db.host}\n"),
+        ("conf/application.dev.conf", "db.hots = b\nurl = ${db.hosst}\n"),
+        ("nginx/nginx.conf", "http {\n  include conf.d/*.conf;\n}\n"),
+        ("nginx/conf.d/a.conf", "upstream shop { server a:1; }\n"),
+        ("nginx/conf.d/b.conf", "server {\n  listen 80\n  location / { proxy_pass http://shop; }\n}\n"),
+        ("units/a.service", "[Unit]\nAfter=b.service\n[Service]\nRestart=allways\n"),
+        ("units/b.service", "[Unit]\nDescription=B\n"),
+        ("plain.conf", "[a]\nb = 1\n"),
+    ]);
+    let dev = f.show("conf/application.dev.conf").await;
+    let unknown = "No key `db.hosst` in this configuration; did you mean `db.host`?";
+    f.problems("conf/application.dev.conf", &["`db.hots` is not in application.conf", unknown]).await;
+    // The unsaved text of the other layer counts, and the problems follow it.
+    let main = f.show("conf/application.conf").await;
+    f.problems("conf/application.conf", &[]).await;
+    let project = f.host.project("main").unwrap();
+    edit(&project, main, "db.host = a\ndb.hots = c\ndb.hosst = d\nurl = ${db.host}\n");
+    f.problems("conf/application.dev.conf", &[]).await;
+
+    let line = |l: &ide_core::Location| (l.path.file_name().unwrap().to_str().unwrap().to_owned(), l.range.start.line);
+    let goto = async |doc, line, col| {
+        ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(line, col), ide_lsp::types::GotoKind::Definition).await
+    };
+    let found = goto(dev, 1, 12).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 2)]);
+    assert!(f.completion(dev, 1, 8).await.contains(&"db.host".to_owned()));
+
+    // On a key that several layers set: the other ones.
+    let found = goto(dev, 0, 4).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 1)]);
+    let marks = ops::lsp::lsp_document_highlights(&f.host, "main", main, Pos::new(0, 4)).await.unwrap();
+    assert_eq!(marks.iter().map(|m| m.range.start.line).collect::<Vec<_>>(), [0, 3]);
+
+    let site = f.show("nginx/conf.d/b.conf").await;
+    f.problems("nginx/conf.d/b.conf", &["`;` is missing after `listen 80`"]).await;
+    let found = goto(site, 2, 35).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("a.conf".to_owned(), 0)]);
+    assert_eq!(f.completion(site, 2, 33).await, ["shop"]);
+
+    let unit = f.show("units/a.service").await;
+    f.problems("units/a.service", &["Unknown value `allways` of `Restart`; did you mean `always`?"]).await;
+    let found = goto(unit, 1, 8).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("b.service".to_owned(), 0)]);
+
+    let formats = project.formats.clone();
+    formats.set_release_after(Duration::from_millis(50));
+    for doc in [dev, main, site, unit] {
+        ops::doc::doc_close(&f.host, "main", doc).await.unwrap();
+    }
+    eventually(|| f.state() == FormatsState::default(), || format!("{:?}", f.state())).await;
 }
 
 /// Checks publish while edits come in: neither may wait for the other for ever.
