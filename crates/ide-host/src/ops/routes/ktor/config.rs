@@ -252,7 +252,7 @@ impl<'a> Config<'a> {
     }
 }
 
-fn range(file: &KotlinFile, node: Node) -> Range {
+pub(super) fn range(file: &KotlinFile, node: Node) -> Range {
     let at = |byte| {
         let (line, col) = file.position(byte);
         Pos::new(line, col)
@@ -260,8 +260,12 @@ fn range(file: &KotlinFile, node: Node) -> Range {
     Range::new(at(node.start_byte()), at(node.end_byte()))
 }
 
-/// The string literal at an offset, unless the offset is in a `${…}` of it.
+/// The string literal at an offset, unless the offset is on a `$name` or in a `${…}` of it.
 pub(super) fn literal_at<'t>(file: &'t KotlinFile, offset: usize) -> Option<Node<'t>> {
+    let before = file.text.get(..offset)?.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    if before.ends_with('$') && !before.ends_with("\\$") {
+        return None;
+    }
     let mut at = file.root().descendant_for_byte_range(offset, offset)?;
     loop {
         match at.kind() {
@@ -370,7 +374,10 @@ fn class_of(file: &KotlinFile, owner: &[&str]) -> String {
 fn facade(path: &Path) -> String {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let mut chars = stem.chars().map(|c| if c.is_alphanumeric() || c == '_' { c } else { '_' });
-    let first = chars.next().map(|c| c.to_uppercase().collect::<String>()).unwrap_or_default();
+    let first = match chars.next() {
+        Some(c) if c.is_numeric() => format!("_{c}"),
+        first => first.into_iter().flat_map(char::to_uppercase).collect(),
+    };
     format!("{first}{}Kt", chars.collect::<String>())
 }
 

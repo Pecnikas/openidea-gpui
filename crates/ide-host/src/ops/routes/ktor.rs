@@ -13,7 +13,7 @@ mod client;
 pub(crate) mod config;
 mod source;
 
-pub(super) use client::callers;
+pub(super) use client::{asked, asked_at, callers};
 pub(crate) use source::module_of;
 pub(super) use source::{resource_set, source_set};
 
