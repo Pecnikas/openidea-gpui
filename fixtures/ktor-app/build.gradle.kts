@@ -20,6 +20,7 @@ dependencies {
     implementation("io.ktor:ktor-client-cio")
     implementation("ch.qos.logback:logback-classic:1.5.18")
     testImplementation("io.ktor:ktor-server-test-host")
+    testImplementation("org.wiremock:wiremock:3.13.1")
     testImplementation(kotlin("test"))
 }
 

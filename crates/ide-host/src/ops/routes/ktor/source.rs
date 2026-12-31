@@ -262,11 +262,18 @@ fn blank_comments(b: &[u8], out: &mut [u8]) {
 }
 
 /// The source set of a file, `main` in `app/src/main/kotlin/a/B.kt`, and what is before its `src`.
-fn source_set(path: &str) -> Option<(&str, &str)> {
+pub fn source_set(path: &str) -> Option<(&str, &str)> {
     let at = if path.starts_with("src/") { path.rfind("/src/").map_or(0, |i| i + 1) } else { path.rfind("/src/")? + 1 };
     let mut parts = path[at..].split('/').skip(1);
     let set = parts.next()?;
     matches!(parts.next()?, "kotlin" | "java").then(|| (path[..at].trim_end_matches('/'), set))
+}
+
+/// `main` in `app/src/main/resources/application.conf`.
+pub fn resource_set(path: &str) -> Option<&str> {
+    let (before, _) = path.rsplit_once("/resources/")?;
+    let (above, set) = before.rsplit_once('/')?;
+    (above == "src" || above.ends_with("/src")).then_some(set)
 }
 
 /// The folder of the module a file belongs to.

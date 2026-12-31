@@ -22,7 +22,8 @@ fun Application.module() {
             validate { given -> UserIdPrincipal(given.name).takeIf { given.name == "admin" } }
         }
     }
-    val orders = Orders()
-    configureOrderRouting(orders)
-    configureSiteRouting()
+    val settings = environment.config.config("orders")
+    val limit = settings.config("storage").propertyOrNull("limit")?.getString()?.toInt() ?: 100
+    configureOrderRouting(Orders(limit))
+    configureSiteRouting(greeting = environment.config.propertyOrNull("orders.greeting")?.getString() ?: "Hello")
 }

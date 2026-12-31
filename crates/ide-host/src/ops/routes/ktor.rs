@@ -10,9 +10,12 @@ use std::rc::Rc;
 use tree_sitter::Node;
 
 mod client;
+pub(crate) mod config;
 mod source;
 
 pub(super) use client::callers;
+pub(crate) use source::module_of;
+pub(super) use source::{resource_set, source_set};
 
 /// The packages of the routing DSL, those of Ktor 1 last.
 const ROUTING: &[&str] = &["io.ktor.server.routing", "io.ktor.routing"];
@@ -212,9 +215,13 @@ pub(super) fn endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     if !sources.iter().any(|s| s.text.contains("io.ktor")) {
         return Vec::new();
     }
+    on_deep_stack(|| Some(read_routes(sources))).unwrap_or_default()
+}
+
+fn on_deep_stack<T: Send>(read: impl FnOnce() -> Option<T> + Send) -> Option<T> {
     std::thread::scope(|scope| {
-        let read = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, || read_routes(sources));
-        read.ok().and_then(|thread| thread.join().ok()).unwrap_or_default()
+        let thread = std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, read);
+        thread.ok().and_then(|thread| thread.join().ok()).flatten()
     })
 }
 
