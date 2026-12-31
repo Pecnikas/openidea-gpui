@@ -34,8 +34,12 @@ pub fn register_grammars() {
         set_injection_finder(InjectionFinder {
             applies: ide_language::takes_language_comments,
             find: |language, root, text| {
-                let found = ide_language::string_injections(language, root, text).into_iter();
+                let found = ide_language::comment_injections(language, root, text).into_iter();
                 found.map(|(name, ranges)| (name.into(), ranges)).collect()
+            },
+            spans: |language, root, text| {
+                let found = ide_language::sql_tokens(language, root, text).into_iter();
+                found.map(|(range, kind)| (range, crate::hints::embedded_name(kind).into())).collect()
             },
         });
     });
@@ -353,6 +357,10 @@ mod tests {
         ] {
             let text = format!("{before}{sql}{after}");
             assert_eq!(name_of(lang, &text, "SELECT").as_deref(), Some("keyword"), "{text}");
+            if lang == "go" {
+                // Go's SQL needs no comment.
+                continue;
+            }
             let plain = text.replacen("language=SQL", "language:SQL", 1);
             assert_ne!(name_of(lang, &plain, "SELECT").as_deref(), Some("keyword"), "{plain}");
         }
@@ -361,8 +369,16 @@ mod tests {
     #[test]
     fn sql_in_go_strings_is_coloured_without_a_comment() {
         let text = "package a\n\nconst columns = `id, count(*) AS n`\n\nfunc f() {\n\tq := `SELECT ` + columns + ` FROM book`\n\
-                    \ts := \"update failed\"\n}\n";
-        for (word, expected) in [("SELECT", "keyword"), ("FROM", "keyword"), ("AS", "keyword"), ("func", "keyword")] {
+                    \tq += \" AND year = $2\"\n\ts := \"update failed\"\n}\n";
+        for (word, expected) in [
+            ("SELECT", "keyword"),
+            ("FROM", "keyword"),
+            ("AS", "keyword"),
+            ("id", "variable"),
+            ("AND", "keyword"),
+            ("$2", "attribute"),
+            ("func", "keyword"),
+        ] {
             assert_eq!(name_of("go", text, word).as_deref(), Some(expected), "{word}");
         }
         assert_eq!(name_of("go", text, "\"update failed\"").as_deref(), Some("string"));

@@ -147,3 +147,25 @@ fn a_comment_decides_the_language() {
                 // language=SQL\nconst c = `SELECT 2`\n";
     assert_eq!(found(text), ["json:SELECT * FROM book", "text:SELECT 1", "sql:SELECT 2"]);
 }
+
+#[test]
+fn pieces_of_a_statement_have_their_keywords() {
+    use crate::SyntaxHighlightKind as K;
+    let text = "package a\n\nfunc f() {\n\tq := `SELECT ` + columns + `\n\tFROM book` + \"\\nWHERE id = $1\"\n\
+                \t// language=SQL\n\tr := `SELECT 2`\n}\n";
+    let read = |p: crate::ParsedTree<'_>| sql_tokens(p.grammar, p.tree.root_node(), text);
+    let found = SYNTAX.with_parsed(&LanguageId::new("go"), text, &|| false, read).unwrap();
+    let found: Vec<_> = found.iter().map(|(r, kind)| (&text[r.clone()], *kind)).collect();
+    assert_eq!(
+        found,
+        [
+            ("SELECT", K::Keyword),
+            ("FROM", K::Keyword),
+            ("book", K::Variable),
+            ("WHERE", K::Keyword),
+            ("id", K::Variable),
+            ("=", K::Operator),
+            ("$1", K::Attribute),
+        ]
+    );
+}
