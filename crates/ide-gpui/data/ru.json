@@ -3336,6 +3336,7 @@
   "Applies the safe fixes of the language servers (source.fixAll).": "Применяет безопасные исправления языковых серверов (source.fixAll).",
   "Baseline file": "Файл baseline",
   "Rule jars": "JAR-файлы с правилами",
+  "detekt ran without type information, so the rules that need it, such as UnusedVariable and SleepInsteadOfDelay, found nothing. The classpath comes from the Java language server: run Detekt again when it has imported the project.": "detekt работал без информации о типах, поэтому правила, которым она нужна (например, UnusedVariable и SleepInsteadOfDelay), ничего не нашли. Classpath берётся у языкового сервера Java: запустите Detekt ещё раз, когда он импортирует проект.",
   "Comma-separated jars with more rules, for example detekt-rules-ktlint-wrapper.jar.": "JAR-файлы с дополнительными правилами через запятую, например detekt-rules-ktlint-wrapper.jar.",
   "Check a Kotlin file when it is saved": "Проверять файл Kotlin при сохранении",
   "Cannot open the folder dialog: {error}": "Не удалось открыть диалог выбора папки: {error}",
