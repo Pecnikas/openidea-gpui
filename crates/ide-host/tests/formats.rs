@@ -413,6 +413,62 @@ async fn memory_before_while_open_and_after() {
     println!("all closed: {} KB more than at the start", resident_kb().saturating_sub(start));
 }
 
+/// HOCON, nginx and systemd units are read with the files around them.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_configuration_of_several_files_is_one() {
+    let f = Fixture::new(&[
+        ("conf/application.conf", "db.host = a\nurl = ${db.host}\n"),
+        ("conf/application.dev.conf", "db.hots = b\nurl = ${db.hosst}\n"),
+        ("nginx/nginx.conf", "http {\n  include conf.d/*.conf;\n}\n"),
+        ("nginx/conf.d/a.conf", "upstream shop { server a:1; }\n"),
+        ("nginx/conf.d/b.conf", "server {\n  listen 80\n  location / { proxy_pass http://shop; }\n}\n"),
+        ("units/a.service", "[Unit]\nAfter=b.service\n[Service]\nRestart=allways\n"),
+        ("units/b.service", "[Unit]\nDescription=B\n"),
+        ("plain.conf", "[a]\nb = 1\n"),
+    ]);
+    let dev = f.show("conf/application.dev.conf").await;
+    let unknown = "No key `db.hosst` in this configuration; did you mean `db.host`?";
+    f.problems("conf/application.dev.conf", &["`db.hots` is not in application.conf", unknown]).await;
+    // The unsaved text of the other layer counts, and the problems follow it.
+    let main = f.show("conf/application.conf").await;
+    f.problems("conf/application.conf", &[]).await;
+    let project = f.host.project("main").unwrap();
+    edit(&project, main, "db.host = a\ndb.hots = c\ndb.hosst = d\nurl = ${db.host}\n");
+    f.problems("conf/application.dev.conf", &[]).await;
+
+    let line = |l: &ide_core::Location| (l.path.file_name().unwrap().to_str().unwrap().to_owned(), l.range.start.line);
+    let goto = async |doc, line, col| {
+        ops::lsp::lsp_goto(&f.host, "main", doc, Pos::new(line, col), ide_lsp::types::GotoKind::Definition).await
+    };
+    let found = goto(dev, 1, 12).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 2)]);
+    assert!(f.completion(dev, 1, 8).await.contains(&"db.host".to_owned()));
+
+    // On a key that several layers set: the other ones.
+    let found = goto(dev, 0, 4).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 1)]);
+    let marks = ops::lsp::lsp_document_highlights(&f.host, "main", main, Pos::new(0, 4)).await.unwrap();
+    assert_eq!(marks.iter().map(|m| m.range.start.line).collect::<Vec<_>>(), [0, 3]);
+
+    let site = f.show("nginx/conf.d/b.conf").await;
+    f.problems("nginx/conf.d/b.conf", &["`;` is missing after `listen 80`"]).await;
+    let found = goto(site, 2, 35).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("a.conf".to_owned(), 0)]);
+    assert_eq!(f.completion(site, 2, 33).await, ["shop"]);
+
+    let unit = f.show("units/a.service").await;
+    f.problems("units/a.service", &["Unknown value `allways` of `Restart`; did you mean `always`?"]).await;
+    let found = goto(unit, 1, 8).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("b.service".to_owned(), 0)]);
+
+    let formats = project.formats.clone();
+    formats.set_release_after(Duration::from_millis(50));
+    for doc in [dev, main, site, unit] {
+        ops::doc::doc_close(&f.host, "main", doc).await.unwrap();
+    }
+    eventually(|| f.state() == FormatsState::default(), || format!("{:?}", f.state())).await;
+}
+
 /// Checks publish while edits come in: neither may wait for the other for ever.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn edits_and_checks_do_not_block_each_other() {

@@ -50,6 +50,7 @@ something to show.
 | `stylelint-app/` | Node 22+, `stylelint` (`npm install`)                           | —                                   | —                    | —                                     | long hex colour, unknown property, empty block, duplicate selector (Stylelint) |
 | `fish-app/`      | fish 4+ (fish-lsp for code intelligence)                        | `fish --no-config -c 'source config.fish; note shopping milk; note shopping'` | — | — | unused variable in `functions/notes_path.fish` |
 | `docker-app/`    | Docker with Compose                                             | `docker compose up`                 | —                    | —                                     | `TARGETARCH` without its `ARG` in `Dockerfile`; `broken/` is wrong on purpose |
+| `server-configs/` | none (HOCON, nginx, systemd units, other `.conf`)                     | —                                   | —                    | —                                     | marked `problem:` in `hocon/broken/` `nginx/broken.conf` and `systemd/broken.service` |
 | `polyglot/`      | Go, TS, Python, C, shell, SQL, TOML/YAML/JSON, proto, Terraform | `make`                              | `make test`          | —                                     | unused variable in `native/hash.c`                       |
 
 `python-app/notebooks/summary.ipynb` is a Jupyter notebook for the notebook editor (running it needs

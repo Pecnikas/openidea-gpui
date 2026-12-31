@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+ide-language.workspace = true
 jsonschema = { version = "0.68", default-features = false }
 serde_json.workspace = true
 saphyr-parser = "0.5"
