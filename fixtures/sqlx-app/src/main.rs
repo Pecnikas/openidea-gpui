@@ -37,7 +37,7 @@ async fn balances(pool: &SqlitePool) -> sqlx::Result<Vec<Balance>> {
 
 /// Wrong on purpose. Connect `ledger.db` in the Database tool window: the IDE marks the column and the table.
 async fn outdated(pool: &SqlitePool) -> bool {
-    let column = sqlx::query("SELECT id, holder FROM accounts").fetch_all(pool).await;
+    let column = sqlx::query("SELECT a.id, a.holder FROM accounts a").fetch_all(pool).await;
     let table = sqlx::query("DELETE FROM entry WHERE id = 1").execute(pool).await;
     column.is_err() && table.is_err()
 }
