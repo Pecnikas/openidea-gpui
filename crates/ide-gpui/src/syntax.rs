@@ -30,11 +30,12 @@ pub fn register_grammars() {
             php.highlights = format!("{PHP_ROLES}\n{}", php.highlights).into();
             registry.register("php", &php);
         }
-        // The strings after `language=` comments.
+        // The strings after `language=` comments and in the calls that take SQL.
         set_injection_finder(InjectionFinder {
             applies: ide_language::takes_language_comments,
             find: |language, root, text| {
                 let found = ide_language::comment_injections(language, root, text).into_iter();
+                let found = found.chain(ide_language::sql_call_injections(language, root, text));
                 found.map(|(name, ranges)| (name.into(), ranges)).collect()
             },
         });
@@ -356,6 +357,15 @@ mod tests {
             let plain = text.replacen("language=SQL", "language:SQL", 1);
             assert_ne!(name_of(lang, &plain, "SELECT").as_deref(), Some("keyword"), "{plain}");
         }
+    }
+
+    #[test]
+    fn sql_in_the_calls_that_take_it_is_coloured() {
+        let text = "import org.jooq.impl.DSL\n\nval q = dsl.fetch(\"SELECT id FROM t WHERE a = $a\")\n";
+        assert_eq!(name_of("kotlin", text, "SELECT").as_deref(), Some("keyword"));
+        assert_eq!(name_of("kotlin", text, "WHERE").as_deref(), Some("keyword"));
+        let other = text.replacen("dsl.", "api.", 1);
+        assert_ne!(name_of("kotlin", &other, "SELECT").as_deref(), Some("keyword"));
     }
 
     #[test]

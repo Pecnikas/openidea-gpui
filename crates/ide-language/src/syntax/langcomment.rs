@@ -9,7 +9,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 /// Longer texts have no injected languages: they are looked for on every parse.
-const MAX_TEXT: usize = 1_000_000;
+pub(super) const MAX_TEXT: usize = 1_000_000;
 
 /// The ids offered after `language=`, all of them languages with a bundled grammar.
 pub const INJECTED_LANGUAGES: &[&str] = &[
@@ -65,7 +65,7 @@ fn grammar_name(id: &str) -> Cow<'static, str> {
 
 /// How a language writes strings and what a comment can stand before.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Host {
+pub(super) enum Host {
     Java,
     Kotlin,
     Script,
@@ -181,7 +181,7 @@ impl Host {
         }
     }
 
-    fn literal(self, node: Node) -> bool {
+    pub(super) fn literal(self, node: Node) -> bool {
         let kind = node.kind();
         match self {
             Self::Java => kind == "string_literal",
@@ -198,7 +198,7 @@ impl Host {
     }
 
     /// Whether the strings in `node` are parts of one text.
-    fn join(self, node: Node, text: &str) -> bool {
+    pub(super) fn join(self, node: Node, text: &str) -> bool {
         match node.kind() {
             "concatenated_string" | "user_defined_literal" => true,
             "parenthesized_expression" => self != Self::Yaml,
@@ -347,7 +347,7 @@ impl Host {
     }
 
     /// The text of `literal` without its quotes, substitutions and escapes.
-    fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
+    pub(super) fn content(self, literal: Node, text: &str) -> Vec<Range<usize>> {
         let source = &text[literal.byte_range()];
         let start = literal.start_byte();
         match literal.kind() {
@@ -384,7 +384,7 @@ impl Host {
     }
 }
 
-fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
+pub(super) fn children<'t>(node: Node<'t>) -> impl Iterator<Item = Node<'t>> {
     let mut cursor = node.walk();
     let mut more = cursor.goto_first_child();
     std::iter::from_fn(move || {
