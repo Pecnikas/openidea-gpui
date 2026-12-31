@@ -794,7 +794,7 @@ fn is_secret(name: &str, value: &str) -> bool {
         && !PLACEHOLDERS.iter().any(|word| plain.contains(word))
         // `spring.datasource.password`, `X-Api-Key`, `refresh_token`
         && (digits || !names_one && !(value.contains(['.', '-', '_', '/']) && value == value.to_lowercase()))
-        && (password || digits || value.len() >= 16)
+        && (password || digits || value.chars().count() >= 16)
 }
 
 #[cfg(test)]
@@ -1133,6 +1133,26 @@ mod tests {
             assert!(!found[0].0.contains(value), "the message has the secret");
         }
         assert_eq!(found("val dbPassword = \"hunter42\"\n")[0].0, "The value of 'dbPassword' is written in the code");
+    }
+
+    #[test]
+    fn cyrillic_names_and_values() {
+        assert_eq!(words("kotlin-hardcoded-secret", "val парольPassword = \"секрет42\"\n"), ["\"секрет42\""]);
+        for code in ["val пароль = \"секрет42\"\n", "val токенToken = \"предъявитель\"\n", "val яToken = \"я\"\n"]
+        {
+            assert_eq!(words("kotlin-hardcoded-secret", code), [""; 0], "{code}");
+        }
+        let suspend =
+            "package магазин\n\nsuspend fun ждать(файл: Файл) { /* ж */ файл.readText(); Thread.sleep(пауза) }\n";
+        assert_eq!(words("kotlin-blocking-in-coroutine", suspend), ["Thread.sleep"]);
+        assert_eq!(
+            fixes("kotlin", "kotlin-blocking-in-coroutine", suspend),
+            [suspend
+                .replace("магазин\n", "магазин\n\nimport kotlinx.coroutines.delay\n")
+                .replace("Thread.sleep", "delay")]
+        );
+        let save = "fun сохранить(): Either<Ошибка, Unit> = TODO()\nval итог = either { сохранить(); 2 }\n";
+        assert_eq!(dropped(save), ["сохранить"]);
     }
 
     #[test]
