@@ -206,6 +206,8 @@ impl Highlighting {
 }
 
 pub struct DocView {
+    /// Whether it was on screen: a restored tab behind another one has not been.
+    seen: bool,
     delimited: delimited::State,
     pub blame: Entity<crate::blame::Blame>,
     pub path: PathBuf,
@@ -876,6 +878,7 @@ impl DocView {
             plugin_marks,
             tab_title: Default::default(),
             marker_tip: None,
+            seen: false,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
             root: None,
@@ -4930,6 +4933,10 @@ impl DocView {
 
 impl Render for DocView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !std::mem::replace(&mut self.seen, true) {
+            let doc = self.doc;
+            self.backend.call(cx, move |host, w| async move { ops::doc::doc_shown(&host, &w, doc).await }).detach();
+        }
         let (delimited_bar, delimited_grid) = self.delimited_views(window, cx);
         let show_text = delimited_grid.is_none();
         self.list_open = self.state.read(cx).completion_menu_state().open;
