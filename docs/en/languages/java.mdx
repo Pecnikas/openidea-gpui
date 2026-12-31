@@ -155,6 +155,16 @@ Install it first (for example `brew install detekt`) or set its path in the same
 
 For a finding of a detekt 1.x project that has a baseline, right-click it in **Problems** and choose **Add to Detekt Baseline…**. The preview shows the one `<ID>` line that is added to `CurrentIssues`; **Add** writes it as an undoable edit and checks the file again. Nothing is written when the file or the baseline changed since the check, or when the baseline is not a detekt 1.x baseline.
 
+**Rule jars** in the same settings page adds rule sets: comma-separated jars, absolute or relative to the project (detekt's `--plugins`).
+
+detekt 2 has rules that need type information, such as `UnusedVariable`, `SleepInsteadOfDelay` and `SuspendFunSwallowedCancellation`. They run (`--analysis-mode full`) when the IDE knows the classpath of every module with Kotlin code, which it takes from the Java language server once that has imported the project. Until then, and for Kotlin Multiplatform and Android modules, detekt runs in its light mode, those rules find nothing, and the first **Run Detekt** of a project says so. A file checked on save also needs its module to be compiled; if names in it don't resolve, it is checked in light mode. The full analysis takes about twice as long and can report findings a baseline created in light mode does not have. detekt 1.x runs as before.
+
+### Coroutines and Arrow in Kotlin
+
+A line that calls a `suspend` function has an icon in the gutter. The Kotlin language server tells which calls suspend: calls of values with a `suspend` function type, such as a `suspend` lambda parameter, and implicit ones (`for` over a suspending iterator, destructuring) have no icon. Turn the icons off in **Settings › Editor › General › Gutter Icons › Kotlin suspend calls**.
+
+The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `require`, `check` and `error` directly in the block of Arrow's `either`, `effect`, `ior` or `recover`, and in functions with a `Raise` receiver or context parameter, where `raise` or `ensure` would return the error instead. Lambdas and functions inside, `catch` blocks and `try` blocks with a `catch` are left alone. Where the error type is written out as `String` (`Raise<String>`, `either<String, Int>`), `error("…")` and `require(…) { "…" }` have a quick fix that keeps the message as the error.
+
 ## Documentation comments
 
 Enter after `/**`, or after `///` for a Markdown documentation comment (Java 23), above a method, constructor, record or generic type lists the `@param`, `@return` and `@throws` lines the declaration calls for, with the caret on the summary line. Turn this off with **Insert documentation comment stub** in **Settings › Editor › General › Smart Keys**. Inside the comment, Enter continues it with `*` or `///`. Tags, `@param` names, HTML and the `[links]` of a Markdown comment are highlighted.
