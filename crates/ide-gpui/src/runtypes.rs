@@ -2179,6 +2179,24 @@ static MAKE: Type = Type {
     },
 };
 
+/// A recipe of a justfile, with the arguments for its parameters.
+static JUST: Type = Type {
+    id: "just",
+    label: "Just",
+    owns_cwd: true,
+    defaults: &[],
+    fields: &[req("recipe", "Recipe"), f("arguments", "Arguments"), f("justfileDir", "Justfile directory")],
+    line: |q| {
+        let args = [words(q, "recipe"), words(q, "arguments")].concat();
+        let dir = p(q, "justfileDir").trim();
+        Line { command: "just".into(), args, cwd: (!dir.is_empty()).then(|| dir.to_owned()) }
+    },
+    from: |c| {
+        let recipe = c.args.first().filter(|a| c.command == "just" && !a.starts_with('-') && !a.contains('='))?;
+        Some(params(&[("recipe", recipe.clone()), ("arguments", join_args(&c.args[1..])), ("justfileDir", dir(c))]))
+    },
+};
+
 #[cfg(any(target_os = "macos", test))]
 static XCODE: Type = Type {
     id: "xcode",
@@ -2263,6 +2281,7 @@ pub static TYPES: [&Type; 32 + cfg!(target_os = "macos") as usize] = [
     &CMAKE_APPLICATION,
     &MESON_APPLICATION,
     &MAKE,
+    &JUST,
     &REMOTE_DEBUG,
     &CORE_DUMP,
     &NODE_ATTACH,
@@ -2514,6 +2533,13 @@ mod tests {
         assert_eq!((p(&q, "target"), p(&q, "makefileDir"), p(&q, "arguments")), ("test", "/p/sub", "-j4"));
         let again = MAKE.apply(make.clone(), q);
         assert_eq!((&again.command, &again.args, &again.cwd), (&make.command, &make.args, &make.cwd));
+
+        // Just: recipe, its arguments and directory.
+        let just = config("just", "just", &["build", "release", "a b"]);
+        let q = JUST.form_params(&just).unwrap();
+        assert_eq!((p(&q, "recipe"), p(&q, "arguments")), ("build", "release \"a b\""));
+        assert_eq!(JUST.apply(just.clone(), q).args, just.args);
+        assert!(JUST.form_params(&config("just", "just", &["--justfile", "a.just", "build"])).is_none());
 
         // C/C++ Single File: the binary runs, a before launch step compiles it, and follows the flags.
         let file = "/p/hello.c";
