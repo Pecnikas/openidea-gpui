@@ -374,7 +374,9 @@ fn suspend_calls_have_a_gutter_icon_that_follows_the_text(cx: &mut TestAppContex
     caret(&mut rig, &view, 3, 0);
     rig.cx.simulate_keystrokes("enter");
     assert_eq!(rows(&rig.cx), [5, 8], "the icons move at once");
-    rig.until_clocked("the new tokens", |cx| view.read_with(cx, |v, cx| !matches!(v.token_outcome(cx), Outcome::Waiting)));
+    rig.until_clocked("the new tokens", |cx| {
+        view.read_with(cx, |v, cx| !matches!(v.token_outcome(cx), Outcome::Waiting))
+    });
     assert_eq!(rows(&rig.cx), [5, 8]);
 
     // The call is commented away as far as the server is concerned.
