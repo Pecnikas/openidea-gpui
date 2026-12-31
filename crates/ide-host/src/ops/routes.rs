@@ -1,11 +1,12 @@
 //! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring, Micronaut and
-//! JAX-RS, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go) and their list, which Search
-//! Everywhere, the Endpoints tool window and the editor's endpoint icons show. Each framework has its parser in a
-//! module of its own.
+//! JAX-RS, Ktor, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go) and their list, which
+//! Search Everywhere, the Endpoints tool window and the editor's endpoint icons show. Each framework has its parser in
+//! a module of its own.
 
 use crate::Host;
 use ide_command::command;
 use ide_core::IdeResult;
+use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::path::{Path, PathBuf};
@@ -17,6 +18,8 @@ mod django;
 mod drf;
 mod go;
 mod jvm;
+mod ktor;
+mod matching;
 mod node;
 mod php;
 mod python;
@@ -63,6 +66,8 @@ pub(crate) struct RouteFiles {
     /// Generated-source folders of a build, relative to the folder of its build file (`pom.xml`,
     /// `build.gradle(.kts)`): ignored by the project's VCS rules, but sources all the same.
     generated: &'static [&'static str],
+    /// Words of the files with the constants that paths are made of; read only when there are files of `rules`.
+    constants: &'static [&'static str],
 }
 
 /// Installed packages (a virtualenv the ignore rules don't cover) declare their own examples.
@@ -96,6 +101,7 @@ pub(crate) const SPRING: RouteFiles = RouteFiles {
     ],
     skipped: PACKAGES,
     generated: &["target/generated-sources", "build/generated"],
+    constants: &[],
 };
 /// Flask, FastAPI and Django routes: Python sources that import either of the first two (blueprints, routers and
 /// the modules registering them all do), Django's URLconfs and the settings that name the root one, and the view sets
@@ -118,6 +124,7 @@ pub(crate) const PYTHON: RouteFiles = RouteFiles {
     }],
     skipped: PACKAGES,
     generated: &[],
+    constants: &[],
 };
 /// Laravel and Symfony routes: PHP sources that call the `Route` facade or carry a `Route`
 /// attribute or annotation, and the YAML files that give a route its controller. Not the
@@ -127,6 +134,7 @@ pub(crate) const PHP: RouteFiles = RouteFiles {
     rules: &[RouteRule { words: &["Route::", "#[Route", "@Route", "controller:"], owners: &[] }],
     skipped: &["vendor", "node_modules", "var", "storage"],
     generated: &[],
+    constants: &[],
 };
 
 /// ASP.NET Core routes: C# sources that name a controller (conventionally routed ones carry no
@@ -161,6 +169,7 @@ pub(crate) const ASPNET: RouteFiles = RouteFiles {
     }],
     skipped: &["bin", "obj", "node_modules"],
     generated: &[],
+    constants: &[],
 };
 
 /// Node.js routes (Express, Fastify, NestJS, Koa, Hono): JS/TS sources that import or require
@@ -197,6 +206,7 @@ pub(crate) const NODE: RouteFiles = RouteFiles {
     }],
     skipped: &["node_modules", "dist", "build"],
     generated: &[],
+    constants: &[],
 };
 
 /// Go routes (`net/http`, Gin, Chi, Gorilla mux): sources that import a router or register a
@@ -237,6 +247,17 @@ const GO: RouteFiles = RouteFiles {
     }],
     skipped: &["vendor", "node_modules", "testdata"],
     generated: &[],
+    constants: &[],
+};
+
+/// Ktor's routes and client calls (Kotlin): a function with a part of the routes names a type of Ktor, only the
+/// constants may be in files that don't.
+const KTOR: RouteFiles = RouteFiles {
+    extensions: &["kt"],
+    rules: &[RouteRule { words: &["io.ktor."], owners: &[] }],
+    skipped: PACKAGES,
+    generated: &[],
+    constants: &["const val ", "= \"/", "= \"$"],
 };
 
 impl RouteFiles {
@@ -252,28 +273,47 @@ impl RouteFiles {
 
 const BUILD_FILES: &[&str] = &["pom.xml", "build.gradle", "build.gradle.kts"];
 
-/// What the scan has gathered: the route sources and their size, within the budgets.
+/// What the scan has gathered of one kind: the route sources and their size, within the budgets.
 struct Found {
+    kind: RouteFiles,
     files: Mutex<Vec<RouteSource>>,
     bytes: AtomicUsize,
     truncated: AtomicBool,
+    constants: Mutex<Vec<PathBuf>>,
 }
 
 impl Found {
-    /// Keeps `path` when its text names a route of `kind`.
-    fn consider(&self, kind: RouteFiles, path: &Path) {
-        if self.bytes.load(Ordering::Relaxed) >= MAX_BYTES {
+    fn new(kind: &RouteFiles) -> Self {
+        Found {
+            kind: *kind,
+            files: Mutex::default(),
+            bytes: AtomicUsize::new(0),
+            truncated: AtomicBool::new(false),
+            constants: Mutex::default(),
+        }
+    }
+
+    fn is_full(&self) -> bool {
+        let full = self.bytes.load(Ordering::Relaxed) >= MAX_BYTES;
+        if full {
             self.truncated.store(true, Ordering::Relaxed);
-            return;
         }
-        if std::fs::metadata(path).map_or(true, |m| m.len() > MAX_FILE_BYTES) {
-            return;
-        }
-        let Ok(text) = std::fs::read_to_string(path) else { return };
+        full
+    }
+
+    /// Keeps a file when its text names a route.
+    fn consider(&self, path: &Path, text: &str) {
         // Only a file that names a mapping annotation (or imports the framework) is worth parsing.
-        if !kind.rules.iter().any(|rule| rule.matches(&text)) {
-            return;
+        if self.kind.rules.iter().any(|rule| rule.matches(text)) {
+            self.keep(path, text.to_owned());
+        } else if self.kind.constants.iter().any(|w| text.contains(w))
+            && let Ok(mut constants) = self.constants.lock()
+        {
+            constants.push(path.to_path_buf());
         }
+    }
+
+    fn keep(&self, path: &Path, text: String) {
         let Ok(mut files) = self.files.lock() else { return };
         if files.len() >= MAX_FILES {
             self.truncated.store(true, Ordering::Relaxed);
@@ -282,56 +322,89 @@ impl Found {
         self.bytes.fetch_add(text.len(), Ordering::Relaxed);
         files.push(RouteSource { path: path.to_path_buf().into(), text });
     }
+
+    /// Reads the files put aside for their constants, now that it is known whether anything can use them.
+    fn read_constants(&self) {
+        let paths = self.constants.lock().map(|mut c| std::mem::take(&mut *c)).unwrap_or_default();
+        if self.files.lock().is_ok_and(|files| files.is_empty()) {
+            return;
+        }
+        paths.par_iter().filter(|_| !self.is_full()).for_each(|path| {
+            if let Some(text) = read_source(path) {
+                self.keep(path, text);
+            }
+        });
+    }
 }
 
-/// Files under `root` whose text names a route: `ignore` rules and `excludes`
+fn read_source(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).map_or(true, |m| m.len() > MAX_FILE_BYTES) {
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+/// Offers a file, `relative` to the scanned folder, to each kind; it is read once.
+fn consider(found: &[Found], relative: &Path, path: &Path) {
+    let mut text = None;
+    for found in found.iter().filter(|f| f.kind.declares_routes(relative) && !f.is_full()) {
+        let Some(text) = text.get_or_insert_with(|| read_source(path)) else { return };
+        found.consider(path, text);
+    }
+}
+
+#[cfg(test)]
+fn sources_in(root: &Path, excludes: &[String], kind: RouteFiles) -> Vec<RouteSource> {
+    sources_of(root, excludes, &[kind]).remove(0)
+}
+
+/// Files under `root` whose text names a route, for each of `kinds`: `ignore` rules and `excludes`
 /// decide what counts. A build's generated sources
 /// (`kind.generated`, next to a build file the walk met) are read although the VCS ignores them.
-pub(crate) fn sources_in(root: &Path, excludes: &[String], kind: RouteFiles) -> Vec<RouteSource> {
-    let found = Found { files: Mutex::new(Vec::new()), bytes: AtomicUsize::new(0), truncated: AtomicBool::new(false) };
+fn sources_of(root: &Path, excludes: &[String], kinds: &[RouteFiles]) -> Vec<Vec<RouteSource>> {
+    let found: Vec<Found> = kinds.iter().map(Found::new).collect();
     let builds: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
     ide_vfs::walk_files(root, excludes, |path| {
-        if !kind.generated.is_empty()
-            && path.file_name().and_then(|n| n.to_str()).is_some_and(|n| BUILD_FILES.contains(&n))
+        if path.file_name().and_then(|n| n.to_str()).is_some_and(|n| BUILD_FILES.contains(&n))
             && let (Some(dir), Ok(mut builds)) = (path.parent(), builds.lock())
         {
             builds.push(dir.to_path_buf());
         }
-        if kind.declares_routes(path.strip_prefix(root).unwrap_or(path)) {
-            found.consider(kind, path);
-        }
+        consider(&found, path.strip_prefix(root).unwrap_or(path), path);
     });
     let mut builds = builds.into_inner().unwrap_or_default();
     builds.sort();
     builds.dedup();
-    for dir in builds {
-        for generated in kind.generated {
-            walk_generated(&dir.join(generated), kind, &found, 0);
+    let gathered = found.into_iter().map(|found| {
+        for (dir, generated) in builds.iter().flat_map(|dir| found.kind.generated.iter().map(move |g| (dir, g))) {
+            walk_generated(&dir.join(generated), &found, 0);
         }
-    }
-    let mut files = found.files.into_inner().unwrap_or_default();
-    if found.truncated.into_inner() {
-        tracing::warn!(
-            "routes: more than {MAX_FILES} files or {MAX_BYTES} bytes of route sources under {root:?}; the rest is left out"
-        );
-    }
-    files.sort_by(|a, b| a.path.cmp(&b.path));
-    // A generated folder the VCS doesn't ignore was walked already.
-    files.dedup_by(|a, b| a.path == b.path);
-    files
+        found.read_constants();
+        let mut files = found.files.into_inner().unwrap_or_default();
+        if found.truncated.into_inner() {
+            tracing::warn!(
+                "routes: more than {MAX_FILES} files or {MAX_BYTES} bytes of route sources under {root:?}; the rest is left out"
+            );
+        }
+        files.sort_by(|a, b| a.path.cmp(&b.path));
+        // A generated folder the VCS doesn't ignore was walked already.
+        files.dedup_by(|a, b| a.path == b.path);
+        files
+    });
+    gathered.collect()
 }
 
 /// The sources under a generated-source folder. Generators write a shallow tree (`openapi/src/
 /// main/java/<package>`), so the depth is bounded instead of following VCS rules.
-fn walk_generated(dir: &Path, kind: RouteFiles, found: &Found, depth: usize) {
+fn walk_generated(dir: &Path, found: &Found, depth: usize) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let Ok(file_type) = entry.file_type() else { continue };
         let path = entry.path();
         if file_type.is_dir() && depth < 16 {
-            walk_generated(&path, kind, found, depth + 1);
-        } else if file_type.is_file() && kind.declares_routes(&path) {
-            found.consider(kind, &path);
+            walk_generated(&path, found, depth + 1);
+        } else if file_type.is_file() {
+            consider(std::slice::from_ref(found), &path, &path);
         }
     }
 }
@@ -345,33 +418,47 @@ fn scan_roots(root: &Path, content_roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots
 }
 
-const KINDS: &[RouteFiles] = &[SPRING, PYTHON, PHP, ASPNET, NODE, GO];
+/// Ktor's files stay apart: the other JVM parsers would take the constants for theirs.
+const KINDS: &[RouteFiles] = &[KTOR, SPRING, PYTHON, PHP, ASPNET, NODE, GO];
 /// Java and Kotlin sources that call an endpoint: the clients Find Clients lists.
 const CLIENTS: RouteFiles = RouteFiles {
     extensions: &["java", "kt"],
     rules: &[RouteRule { words: &["FeignClient", "RestTemplate", "WebClient", "RestClient"], owners: &[] }],
     skipped: PACKAGES,
     generated: &[],
+    constants: &[],
 };
 
-/// The project's files of `kinds`. Walks the whole tree, so it runs on the blocking pool.
-async fn route_sources(host: &Host, window: &str, kinds: &'static [RouteFiles]) -> IdeResult<Vec<RouteSource>> {
+/// The project's files of `kinds`, those of Ktor and all others. Walks the whole tree, so it runs on the blocking pool.
+async fn kinds_of_sources(
+    host: &Host,
+    window: &str,
+    kinds: &'static [RouteFiles],
+) -> IdeResult<(Vec<RouteSource>, Vec<RouteSource>)> {
     let project = host.project(window)?;
     host.blocking(move || {
-        let mut out = Vec::new();
+        let (mut ktor, mut out) = (Vec::new(), Vec::new());
         let roots = scan_roots(&project.root, project.content_roots());
         for root in &roots {
             let excludes = project.search_excludes_in(root);
-            kinds.iter().for_each(|kind| out.extend(sources_in(root, &excludes, *kind)));
+            for (kind, files) in kinds.iter().zip(sources_of(root, &excludes, kinds)) {
+                if kind.constants.is_empty() { &mut out } else { &mut ktor }.extend(files);
+            }
         }
         let named = python::named_modules(&out, &roots);
         out.extend(named);
-        out.sort_by(|a, b| a.path.cmp(&b.path));
-        out.dedup_by(|a, b| a.path == b.path);
-        tracing::debug!("routes: {} route sources under {:?}", out.len(), project.root);
-        Ok(out)
+        for files in [&mut ktor, &mut out] {
+            files.sort_by(|a: &RouteSource, b| a.path.cmp(&b.path));
+            files.dedup_by(|a, b| a.path == b.path);
+        }
+        tracing::debug!("routes: {} route sources under {:?}", ktor.len() + out.len(), project.root);
+        Ok((ktor, out))
     })
     .await
+}
+
+async fn route_sources(host: &Host, window: &str, kinds: &'static [RouteFiles]) -> IdeResult<Vec<RouteSource>> {
+    Ok(kinds_of_sources(host, window, kinds).await?.1)
 }
 
 /// One HTTP endpoint found in a route source.
@@ -511,8 +598,13 @@ async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpo
         return Ok(found);
     }
     let epoch = EPOCH.load(Ordering::SeqCst);
-    let sources = route_sources(host, window, KINDS).await?;
-    let found = Arc::new(host.blocking(move || Ok(index_endpoints(&sources))).await?);
+    let (ktor, sources) = kinds_of_sources(host, window, KINDS).await?;
+    let index = move || {
+        let mut found = index_endpoints(&sources);
+        found.extend(ktor::endpoints(&ktor));
+        Ok(by_url(found))
+    };
+    let found = Arc::new(host.blocking(index).await?);
     if EPOCH.load(Ordering::SeqCst) == epoch
         && let Ok(mut cache) = endpoint_cache().lock()
     {
@@ -531,6 +623,10 @@ fn index_endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     found.extend(aspnet::endpoints(sources));
     found.extend(node::endpoints(sources));
     found.extend(go::endpoints(sources));
+    by_url(found)
+}
+
+fn by_url(mut found: Vec<Endpoint>) -> Vec<Endpoint> {
     found.sort_by(|a, b| {
         let key = |e: &Endpoint| (e.url.len(), e.url.clone(), e.method.clone(), e.path.clone(), e.line);
         key(a).cmp(&key(b))
@@ -553,15 +649,13 @@ pub async fn routes_list(host: &Host, window: &str) -> IdeResult<Vec<Endpoint>> 
     Ok(project_endpoints(host, window).await?.to_vec())
 }
 
-/// The Feign, `RestTemplate`, `WebClient` and `RestClient` calls of a Java or Kotlin endpoint. Those that name
-/// another service than the endpoint's (`spring.application.name`) are left out.
+/// The Feign, `RestTemplate`, `WebClient`, `RestClient` and Ktor client calls of a Java or Kotlin endpoint. Those that
+/// name another service than the endpoint's (`spring.application.name`) are left out.
 #[command(trust = trusted)]
 pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> IdeResult<Vec<EndpointClient>> {
-    let mut sources = route_sources(host, window, &[CLIENTS]).await?;
-    let known: std::collections::HashSet<_> = sources.iter().map(|s| s.path.clone()).collect();
-    // The other route sources hold the constants the clients' paths may be written with.
-    let others = route_sources(host, window, &[SPRING]).await?;
-    sources.extend(others.into_iter().filter(|s| !known.contains(&s.path)));
+    // The route sources hold the constants the clients' paths may be written with.
+    let (ktor, sources) = kinds_of_sources(host, window, &[CLIENTS, SPRING, KTOR]).await?;
+    let all = project_endpoints(host, window).await?;
     host.blocking(move || {
         let service = request::service_name(&endpoint.path.0);
         let mut out: Vec<EndpointClient> = jvm::Jvm::new(&sources)
@@ -578,6 +672,7 @@ pub async fn routes_clients(host: &Host, window: &str, endpoint: Endpoint) -> Id
                 col: c.col,
             })
             .collect();
+        out.extend(ktor::callers(&ktor, &endpoint, &all));
         out.sort_by_key(|c| c.possible);
         Ok(out)
     })
