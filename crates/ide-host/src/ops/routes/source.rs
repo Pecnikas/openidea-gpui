@@ -263,6 +263,13 @@ impl<'a> Source<'a> {
         (!out.is_empty() && self.code[at..r.end].trim().is_empty()).then_some(out)
     }
 
+    /// The literal around an offset, with its quotes.
+    pub fn literal_around(&self, offset: usize) -> Option<Range<usize>> {
+        let after = self.literals.partition_point(|l| l.outer.start < offset);
+        let found = self.literals.get(after.checked_sub(1)?)?;
+        (offset < found.outer.end).then(|| found.outer.clone())
+    }
+
     /// What is between the quotes of every literal.
     pub fn literal_texts(&self) -> impl Iterator<Item = &str> {
         self.literals.iter().map(|l| &self.text[l.inner.clone()])

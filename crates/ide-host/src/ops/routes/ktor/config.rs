@@ -252,7 +252,7 @@ impl<'a> Config<'a> {
     }
 }
 
-fn range(file: &KotlinFile, node: Node) -> Range {
+pub(super) fn range(file: &KotlinFile, node: Node) -> Range {
     let at = |byte| {
         let (line, col) = file.position(byte);
         Pos::new(line, col)
@@ -260,8 +260,12 @@ fn range(file: &KotlinFile, node: Node) -> Range {
     Range::new(at(node.start_byte()), at(node.end_byte()))
 }
 
-/// The string literal at an offset, unless the offset is in a `${…}` of it.
+/// The string literal at an offset, unless the offset is on a `$name` or in a `${…}` of it.
 pub(super) fn literal_at<'t>(file: &'t KotlinFile, offset: usize) -> Option<Node<'t>> {
+    let before = file.text.get(..offset)?.trim_end_matches(|c: char| c.is_alphanumeric() || c == '_');
+    if before.ends_with('$') && !before.ends_with("\\$") {
+        return None;
+    }
     let mut at = file.root().descendant_for_byte_range(offset, offset)?;
     loop {
         match at.kind() {

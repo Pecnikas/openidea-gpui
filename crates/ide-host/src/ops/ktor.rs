@@ -99,11 +99,16 @@ async fn in_code(
     offset: usize,
 ) -> IdeResult<Vec<Location>> {
     let code = routes::code(host, window).await?;
+    let endpoints = routes::project_endpoints(host, window).await?;
     host.blocking(move || {
         let kotlin = with_text(&code.kotlin, &path, &text);
-        let Some(key) = routes::config::key_at(&kotlin, &path, offset) else { return Ok(Vec::new()) };
-        let found = places_from(&project, &code, &path, &render_path(&key));
-        Ok(found.into_iter().map(|(_, p)| Location::file(p.path, p.range)).collect())
+        if let Some(key) = routes::config::key_at(&kotlin, &path, offset) {
+            let found = places_from(&project, &code, &path, &render_path(&key));
+            return Ok(found.into_iter().map(|(_, p)| Location::file(p.path, p.range)).collect());
+        }
+        let jvm = with_text(&code.jvm, &path, &text);
+        let found = routes::reach::targets(&kotlin, &jvm, &endpoints, &path, offset);
+        Ok(found.into_iter().map(|(path, range)| Location::file(path, range)).collect())
     })
     .await
 }
