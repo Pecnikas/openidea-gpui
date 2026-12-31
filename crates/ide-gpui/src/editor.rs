@@ -1912,6 +1912,9 @@ impl DocView {
         if crate::headersource::applies(&self.path) {
             return self.related_symbol(window, cx);
         }
+        if matches!(self.language.as_str(), "go" | "proto") {
+            return self.go_related(window, cx);
+        }
         let state = self.state.read(cx);
         let (text, offset) = (state.text().clone(), state.cursor());
         let (path, edits) = (self.path.clone(), self.edits);
@@ -2003,6 +2006,23 @@ impl DocView {
         );
     }
 
+    /// The Go method of an `rpc`, the mock of an interface, and back.
+    fn go_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, text, intel) = (self.path.clone(), self.text(cx), self.intel.clone());
+        self.ask(
+            move |host, w, _, _, pos| async move {
+                ide_host::ops::go_related::go_related(&host, &w, path.into(), text, pos.line).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No related symbols found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Related Symbol", hints::goto_items(&found), cx)),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn goto_kind(
         &mut self,
         kind: ide_lsp::types::GotoKind,
@@ -2010,6 +2030,10 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // buf's server has no implementations.
+        if self.language == "proto" && kind == ide_lsp::types::GotoKind::Implementation {
+            return self.go_related(window, cx);
+        }
         let intel = self.intel.clone();
         self.ask(
             move |host, w, _, doc, pos| async move { ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, kind).await },
