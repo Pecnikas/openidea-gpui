@@ -3,6 +3,7 @@
 //! Read from the files themselves, no Gradle run.
 
 use regex::Regex;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -261,10 +262,73 @@ fn version_text(value: &toml::Value, versions: Option<&toml::Value>) -> Option<S
     }
 }
 
+/// An accessor after the catalog's name and what it stands for.
+pub type Accessor = (String, String);
+
+/// The accessors that complete the chain at byte `pos` of `text` in the build script `script`, and the bytes they
+/// replace: all of `libs.`, its libraries and the names of its other tables, or those of the table that is written.
+pub fn complete(script: &Path, root: &Path, text: &str, pos: usize) -> Option<(Range<usize>, Vec<Accessor>)> {
+    if !has_accessors(script, root) {
+        return None;
+    }
+    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+    let line = &text[start..end];
+    let before = &line[..pos - start];
+    if before.contains("//") || before.matches('"').count() % 2 == 1 || before.matches('\'').count() % 2 == 1 {
+        return None;
+    }
+    let (from, to, segments) = chain_at(line, pos - start)?;
+    let name = segments[0];
+    let mut at = from + name.len() + 1;
+    if pos - start < at {
+        return None;
+    }
+    let catalog = file_catalogs(script, root).0.into_iter().find(|c| c.name == name)?;
+    let mut section = Section::Libraries;
+    for (word, other) in TABLES {
+        if line[at..pos - start].strip_prefix(word).is_some_and(|rest| rest.starts_with('.')) {
+            section = other;
+            at += word.len() + 1;
+        }
+    }
+    let doc = std::fs::read_to_string(&catalog.path).ok().and_then(|t| toml::from_str::<toml::Table>(&t).ok());
+    let mut found: Vec<Accessor> = Vec::new();
+    for entry in catalog.entries.iter().filter(|e| e.section == section) {
+        let accessor = accessor_segments(&entry.alias).join(".");
+        if !accessor.is_empty() && !found.iter().any(|(known, _)| *known == accessor) {
+            let detail = doc.as_ref().and_then(|d| resolved_in(d, entry)).unwrap_or_default().join(", ");
+            found.push((accessor, detail));
+        }
+    }
+    if section == Section::Libraries {
+        let file = catalog.path.file_name().unwrap_or_default().to_string_lossy();
+        for (word, _) in TABLES.iter().filter(|(_, other)| catalog.entries.iter().any(|e| e.section == *other)) {
+            found.push(((*word).to_owned(), file.clone().into_owned()));
+        }
+    }
+    (!found.is_empty()).then_some((start + at..start + to, found))
+}
+
+/// The tables of a catalog that its accessors name.
+const TABLES: [(&str, Section); 3] =
+    [("versions", Section::Versions), ("bundles", Section::Bundles), ("plugins", Section::Plugins)];
+
+/// Whether Gradle generates accessors for `script`: for a project's build script, not for settings and the scripts of
+/// convention plugins.
+fn has_accessors(script: &Path, root: &Path) -> bool {
+    let name = script.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let source = script.strip_prefix(root).unwrap_or(script).components().any(|c| c.as_os_str() == "src");
+    is_script(script) && !source && !["settings.gradle", "init.gradle"].iter().any(|n| name.starts_with(n))
+}
+
 /// What `entry` stands for in the catalog file `text`, one line per dependency: `group:artifact:version` of a library
 /// or of each library of a bundle, `id:version` of a plugin, the version itself.
 pub fn resolved(text: &str, entry: &Entry) -> Option<Vec<String>> {
-    let doc: toml::Table = toml::from_str(text).ok()?;
+    resolved_in(&toml::from_str(text).ok()?, entry)
+}
+
+fn resolved_in(doc: &toml::Table, entry: &Entry) -> Option<Vec<String>> {
     let versions = doc.get("versions");
     let with_version =
         |name: String, value: &toml::Value| match value.get("version").and_then(|v| version_text(v, versions)) {
@@ -347,6 +411,51 @@ mod tests {
         assert_eq!(lookup(std::slice::from_ref(&c), line, 22).unwrap().1.section, Section::Bundles);
         assert_eq!(lookup(std::slice::from_ref(&c), "implementation(other.ktor)", 18), None);
         assert_eq!(chain_at("val x = 1", 4), None);
+    }
+
+    /// The accessors at `|` in the script `name` of a build with two catalogs, and the text they replace.
+    fn accessors(name: &str, line: &str) -> Option<(String, Vec<String>)> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("gradle")).unwrap();
+        let settings = "versionCatalogs { create(\"tools\") { from(files(\"gradle/tools.versions.toml\")) } }";
+        std::fs::write(dir.path().join("settings.gradle.kts"), settings).unwrap();
+        std::fs::write(dir.path().join("gradle/libs.versions.toml"), TOML).unwrap();
+        std::fs::write(dir.path().join("gradle/tools.versions.toml"), "[libraries]\nlint_core = \"g:lint:1\"\n")
+            .unwrap();
+        let text = format!("dependencies {{\n    {line}\n}}\n");
+        let (at, text) = (text.find('|').unwrap(), text.replacen('|', "", 1));
+        let (range, found) = complete(&dir.path().join(name), dir.path(), &text, at)?;
+        Some((text[range].to_owned(), found.into_iter().map(|(a, detail)| format!("{a} {detail}")).collect()))
+    }
+
+    #[test]
+    fn accessors_complete_from_the_catalogs_of_the_build() {
+        let of = |line: &str| accessors("app/build.gradle.kts", line).unwrap_or_else(|| panic!("{line}"));
+        let all = [
+            "ktor.client io.ktor:ktor-client-core:2.3.4",
+            "ktor.client.cio io.ktor:ktor-client-cio:2.3.4",
+            "spring.boot.starter org.springframework.boot:spring-boot-starter:3.2.0",
+            "versions libs.versions.toml",
+            "bundles libs.versions.toml",
+            "plugins libs.versions.toml",
+        ];
+        assert_eq!(of("implementation(libs.|)"), (String::new(), all.map(str::to_owned).to_vec()));
+        assert_eq!(of("implementation(libs.ktor.cl|)").0, "ktor.cl");
+        assert_eq!(of("implementation(libs.kt|or.client)").0, "ktor.client");
+        assert_eq!(of("version = libs.versions.|"), (String::new(), vec!["ktor 2.3.4".to_owned()]));
+        assert_eq!(of("alias(libs.plugins.ko|)").1, ["kotlin.jvm org.jetbrains.kotlin.jvm:1.9.22"]);
+        assert_eq!(of("implementation(libs.bundles.k|)").0, "k");
+        assert_eq!(of("implementation(tools.|)").1, ["lint.core g:lint:1"]);
+        assert!(accessors("build.gradle", "implementation libs.|").is_some());
+        assert_eq!(of("/* ё */ implementation(libs.kt|ё)").0, "kt");
+        for line in
+            ["ё.|", "libs.ё|", "li|bs.ktor", "other.|", "my.libs.|", "// libs.|", "println(\"libs.|\")", "val x = |"]
+        {
+            assert_eq!(accessors("build.gradle.kts", line), None, "{line}");
+        }
+        for name in ["settings.gradle.kts", "buildSrc/src/main/kotlin/conv.gradle.kts", "src/main/kotlin/App.kt"] {
+            assert_eq!(accessors(name, "libs.|"), None, "{name}");
+        }
     }
 
     #[test]
