@@ -44,6 +44,10 @@ pub use syntax::{
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
 pub use syntax::{
+    DieselColumn, DieselModel, DieselTable, INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor,
+    takes_language_comments,
+};
+pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
@@ -53,7 +57,6 @@ pub use syntax::{
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
