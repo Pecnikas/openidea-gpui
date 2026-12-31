@@ -915,6 +915,8 @@ fn django_item(option: &ide_language::django::Completion, text: &Rope, range: Ra
 fn sql_item(name: &ide_db::names::Name, text: &Rope, range: Range<usize>) -> CompletionItem {
     CompletionItem {
         kind: Some(crate::sqlstrings::kind(name.kind)),
+        // The list shows this one.
+        detail: Some(name.detail.clone()).filter(|d| !d.is_empty()),
         replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
         ..named_item(&name.name, &name.detail, text, range.end)
     }
