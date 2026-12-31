@@ -1227,16 +1227,21 @@ fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 
 /// The gutter icon group of `editor.gutterIconsDisabled` for request mappings.
 pub const SPRING_REQUESTS: &str = "springRequests";
+/// The group for Axum routes.
+pub const AXUM_ROUTES: &str = "axumRoutes";
 
-/// The request mappings of a Spring source, as the project's endpoint list has them: that list follows the saved
+/// The request mappings of a Spring source or the routes of an Axum one, as the project's endpoint list has them: that list follows the saved
 /// files, so a mapping being typed gets its icon when the file is saved.
 fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    if !view.path.extension().is_some_and(|e| e == "java" || e == "kt") {
-        return;
-    }
+    let (framework, group, words): (_, _, &[&str]) = match view.path.extension().and_then(|e| e.to_str()) {
+        Some("java" | "kt") => ("Spring", SPRING_REQUESTS, &["Mapping"]),
+        Some("rs") => ("Axum", AXUM_ROUTES, &["route", "nest"]),
+        _ => return,
+    };
     let editor = view.backend.effective().editor;
-    let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == SPRING_REQUESTS);
-    if !on || !view.state.read(cx).text().to_string().contains("Mapping") {
+    let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == group);
+    let text = view.state.read(cx).text().to_string();
+    if !on || !words.iter().any(|w| text.contains(w)) {
         view.decor.tasks[Slot::Endpoints as usize] = None;
         if !view.decor.marks.endpoints.borrow().is_empty() {
             view.decor.marks.most.take();
@@ -1254,7 +1259,7 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
         |host, w, _, ()| async move { ide_host::ops::routes::routes_list(&host, &w).await },
         move |v, found, cx| {
             let Some(mut found) = found else { return };
-            found.retain(|e| e.framework == "Spring");
+            found.retain(|e| e.framework == framework);
             let mut marks: Vec<Mark> = Vec::new();
             for (row, endpoint) in crate::endpoints::of_file(found, &path) {
                 // One mapping of several methods or paths is one icon.

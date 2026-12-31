@@ -93,7 +93,15 @@ const EARLY_COMPLETION: std::time::Duration = std::time::Duration::from_millis(1
 /// what a server declares (for example Lua's `:`), not only the editor's fixed set.
 #[command(trust = trusted)]
 pub async fn lsp_completion_triggers(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<String>> {
-    host.project(window)?.lsp.completion_triggers(doc).await
+    let project = host.project(window)?;
+    let own = project.formats.completion_triggers(doc);
+    let servers = project.lsp.completion_triggers(doc).await;
+    if own.is_empty() {
+        return servers;
+    }
+    let mut triggers: Vec<String> = own.iter().map(|t| (*t).to_owned()).collect();
+    triggers.extend(servers.unwrap_or_default().into_iter().filter(|t| !own.contains(&t.as_str())));
+    Ok(triggers)
 }
 
 /// `on_early` receives the plugins' items when the language server is slower than they are; the
@@ -168,7 +176,11 @@ async fn completion_answer(
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
-    let jobs = super::yaml::completion(host, window, doc, pos).await;
+    let mut jobs = super::yaml::completion(host, window, doc, pos).await;
+    // Configuration files the IDE itself knows.
+    if target == doc {
+        jobs.extend(project.formats.completion(doc, pos).await.into_iter().flat_map(|list| list.items));
+    }
     // Ask the language server and plugin providers (`[[contributes.providers]]`) concurrently. A cold language
     // server takes seconds; what the plugins already know doesn't wait for it.
     let (result, answer) = if let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) {
@@ -340,7 +352,7 @@ fn merge_language_highlights(
 
 /// Items from plugins (and the host's own Ruff Optimize Imports) carry no server: commands don't apply, and a code
 /// action is resolved by the plugin named in its `data` ([`PluginActionRef`]).
-pub(super) const PLUGIN_SERVER: ServerId = ServerId(0);
+pub(crate) const PLUGIN_SERVER: ServerId = ServerId(0);
 
 /// `data` of a plugin's code action whose edits it computes when picked.
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -629,6 +641,14 @@ async fn hover_at(
         (lsp.hover(target, pos, cancel).await, None)
     };
     host.end_request(request);
+    let result = match result {
+        Ok(Some(hover)) => Ok(Some(hover)),
+        other if target != doc => other,
+        other => match project.formats.hover(doc, pos).await {
+            Some(hover) => Ok(Some(hover)),
+            None => other,
+        },
+    };
     let hovers = hovers.unwrap_or_default();
     let server = match result {
         Ok(server) => server,
@@ -749,6 +769,12 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
         && let Some(anchor) = super::yaml::definition(host, window, doc, pos).await
     {
         return Ok(anchor);
+    }
+    if target == doc
+        && kind == GotoKind::Definition
+        && let Some(found) = host.project(window)?.formats.definition(doc, pos).await
+    {
+        return Ok(found);
     }
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
@@ -1388,6 +1414,9 @@ pub async fn lsp_references(
         return Ok(anchor);
     }
     let project = host.project(window)?;
+    if let Some(found) = project.formats.references(doc, pos, include_declaration).await {
+        return Ok(found);
+    }
     let lsp = project.lsp.clone();
     let (target, cancel) = begin_position_request(host, window, request, doc, pos).await?;
     let result = async {
@@ -1542,6 +1571,11 @@ pub async fn lsp_document_highlights(host: &Host, window: &str, doc: DocId, pos:
     {
         return Ok(anchor);
     }
+    if target == doc
+        && let Some(found) = host.project(window)?.formats.highlights(doc, pos).await
+    {
+        return Ok(found);
+    }
     let server = host.project(window)?.lsp.document_highlights(target, pos).await;
     let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::DocumentHighlights) else {
         return server;
@@ -1575,6 +1609,8 @@ pub async fn lsp_code_actions(
     let project = host.project(window)?;
     let documents = project.documents.clone();
     let version = blocking(move || documents.version(doc)).await?;
+    let quick = only.is_empty() || only.iter().any(|k| k == "quickfix");
+    let own = if quick { project.formats.fixes(doc, range).await } else { Vec::new() };
     let target = position_document(host, window, doc, range.start).await?;
     let range = project.lsp.injected_request_range(target, range);
     let result = project.lsp.code_actions(target, range, only.clone()).await;
@@ -1590,6 +1626,7 @@ pub async fn lsp_code_actions(
             only.is_empty()
                 || a.kind.as_ref().is_some_and(|k| only.iter().any(|o| k == o || k.starts_with(&format!("{o}."))))
         })
+        .chain(own)
         .collect();
     let actions = if plugin_actions.is_empty() {
         result?
@@ -1965,7 +2002,7 @@ pub async fn lsp_rename_policy(
                 } else {
                     let loaded =
                         project.documents.load_file_bounded(path, crate::plugins::navigation::MAX_DOCUMENT_BYTES)?;
-                    let language = project.languages.detect(path, loaded.text.lines().next());
+                    let language = project.languages.detect(path, Some(&loaded.text));
                     (loaded.text, language, None, loaded.large || loaded.binary)
                 };
                 let target = ProviderDocument {
@@ -2048,6 +2085,9 @@ pub async fn lsp_prepare_rename(host: &Host, window: &str, doc: DocId, pos: Pos)
             Ok(Some(symbol.range))
         })
         .await;
+    }
+    if let Some(range) = host.project(window)?.formats.renamable(doc, pos).await {
+        return Ok(Some(range));
     }
     let result = host.project(window)?.lsp.prepare_rename(doc, pos).await;
     let should_query_plugin = matches!(&result, Ok(None))
@@ -2469,6 +2509,9 @@ pub async fn lsp_rename(
     let cancel = host.begin_request(request);
     let result = async {
         require_rename_policy(host, window, doc, pos, Some(new_name.clone())).await?;
+        if let Some(edit) = project.formats.renamed(doc, pos, &new_name).await {
+            return Ok(Renamed { preview: false, edit, incomplete: None });
+        }
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
@@ -2839,7 +2882,7 @@ pub async fn lsp_source_action_text(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.source_action_text(&path, &language, &text, &kind, &cancel).await;
     host.end_request(request);
@@ -2861,7 +2904,7 @@ pub async fn lsp_snapshot_diagnostics(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_diagnostics(&path, &language, &text, &cancel).await;
     host.end_request(request);
@@ -2884,7 +2927,7 @@ pub async fn lsp_snapshot_completion(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_completion(&path, &language, &text, pos, &cancel).await;
     host.end_request(request);

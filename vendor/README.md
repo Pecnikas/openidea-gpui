@@ -15,6 +15,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `Cargo.toml`, `src/highlighter/languages.rs`, `languages/kotlin/highlights.scm` | Kotlin uses tree-sitter-kotlin-ng and a query written for it | both Kotlin crates export `tree_sitter_kotlin`; the linker picked ng, so the sg query did not compile and Kotlin had no colours |
 | `src/highlighter/highlighter.rs` | `SyntaxHighlighter::try_new` | a test sees a query that does not compile (it fell back to plain text silently) |
 | `src/highlighter/highlighter.rs` | `set_injection_finder`, `InjectionFinder`: the application names parts of a text in other languages, also for grammars without an injections query | the string after a `language=` comment is coloured as that language |
+| `src/highlighter/highlighter.rs` | `InjectionFinder::spans`: parts the application colours itself, moved along with edits | pieces of SQL joined with `+` in Go have no keywords in the SQL grammar |
 | `src/highlighter/highlighter.rs` | an injected language that is not found under its name is looked for in lower case | the text of `<<SQL` in Perl, and a Markdown fence with "SQL" |
 | `src/highlighter/languages.rs`, `languages/java/injections.scm` | Java has an injections query | SQL in MyBatis, Spring Data and JPA query annotations is highlighted |
 | `src/highlighter/registry.rs` | `ThemeStyle.background` | the markup of documentation comments has a background in Islands Light |
@@ -66,6 +67,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/mod.rs` | `LanguageConfig` is `pub` | `set_language_config` could not be called from outside the kit: YAML indent rule (B24) |
 | `src/input/base/{state,element}.rs` | `set_overview_lane_width` / `overview_lane_width`; overview mark minimum height 3 px (was 6) | 12 px lane with the web's own 6 px thumb and 3 px marks (B9) |
 | `gpui-base/src/input/editor/highlighting.rs`, `gpui-component/src/highlighter/input_adapter.rs`, `src/input/base/state.rs` | `InputHighlighter::{is_string_or_comment, tag_names_at}` (default no), `EditorState::{in_string_or_comment, tag_names_at}` read from the syntax tree | brackets in strings and comments do not pair, HTML / JSX tag names pair (B16) |
+| `src/input/base/element.rs` | `highlight_lines` goes on without a highlighter when there are diagnostics | problems of files without a grammar (`.gitignore`, `CODEOWNERS`) were counted and not underlined |
 | `src/input/base/state.rs` | `gutter_column_span(column)`: x and width of a gutter column as last painted | the 6 px triangle of deleted lines is painted at the change lane (B2) |
 | `src/input/base/{element,state}.rs` | a row with a decoration background gets no active-line fill (text and gutter); `active_fill_row()` | the line a debugger stands at keeps its band under the caret |
 | `src/input/editor/highlighting.rs`, `base/element.rs` | `InputEditorStyle::editor_gutter_border`: 1 px line at the gutter's right edge | gutter border (B8) |
