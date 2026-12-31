@@ -284,6 +284,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Error),
     ),
     builtin(
+        "builtin:sqlx-rows",
+        crate::diesel::ROWS,
+        "sqlx query without a column its struct needs",
+        "Rust",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
         "builtin:rust-blocking-in-async",
         "rust-blocking-in-async",
         "Blocking call in async code",
