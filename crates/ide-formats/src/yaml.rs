@@ -128,8 +128,8 @@ fn brackets_joined(text: &str) -> Cow<'_, str> {
         let code = line.match_indices('#').map(|(i, _)| i).find(|i| {
             let before = &line[..*i];
             before.chars().next_back().is_none_or(char::is_whitespace)
-                && before.matches('"').count() % 2 == 0
-                && before.matches('\'').count() % 2 == 0
+                && before.matches('"').count().is_multiple_of(2)
+                && before.matches('\'').count().is_multiple_of(2)
         });
         let code = line[..code.unwrap_or(line.len())].trim_end();
         if !code.trim().is_empty() {

@@ -64,6 +64,7 @@ struct Service {
 
 /// What a project does for its configuration files.
 pub struct Formats {
+    /// Never ask `documents` anything while holding it: an edit takes them in the other order.
     service: Mutex<Option<Service>>,
     /// Files of our formats that were shown, also those a server serves: settings may change that.
     seen: Mutex<HashSet<DocId>>,
@@ -294,9 +295,12 @@ impl Formats {
         let document = Document::new(&of.text);
         let items = problems.into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
         let advice = ide_formats::advice(of.file()).into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
+        // Asked before the lock: an edit holds the documents while it takes this lock. One that comes in between
+        // cancels this check.
+        let current = self.documents.version(doc).is_ok_and(|v| v == of.version);
         let mut service = self.service.lock();
         let Some(open) = service.as_mut().and_then(|s| s.documents.get_mut(&doc)) else { return };
-        if cancel.is_cancelled() || !self.documents.version(doc).is_ok_and(|v| v == of.version) {
+        if cancel.is_cancelled() || !current {
             return;
         }
         if !uses.is_empty() {
@@ -475,7 +479,7 @@ impl Formats {
         let (this, schemas) = (self.clone(), self.schemas()?);
         let list = tokio::task::spawn_blocking(move || {
             let lookup = this.sources(&snapshot);
-            let own = schemas.find(&lookup).map(|s: Source| s.describe());
+            let own = schemas.find(&lookup).filter(|s| s.url != ide_lsp::NO_SCHEMA_URL).map(|s: Source| s.describe());
             let mut out: Vec<_> = own.into_iter().collect();
             if all {
                 out.extend(schemas.all(&lookup));

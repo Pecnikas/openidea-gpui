@@ -17,13 +17,13 @@ const APP: &str = r#"{"type": "object", "required": ["name"], "additionalPropert
     "name": {"type": "string", "description": "The name of the app"},
     "level": {"enum": ["debug", "info"]}}}"#;
 
-/// A file, and the problems reported for it.
-type Reported = (PathBuf, Vec<Diagnostic>);
+/// The diagnostics reported so far, a file at a time.
+type Events = Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>;
 
 struct Fixture {
     host: Arc<Host>,
     root: PathBuf,
-    events: Arc<Mutex<Vec<Reported>>>,
+    events: Events,
     _dir: tempfile::TempDir,
 }
 
@@ -38,7 +38,7 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let events: Arc<Mutex<Vec<_>>> = Arc::default();
+        let events: Events = Arc::default();
         let mut config = common::host_config(&base);
         let seen = events.clone();
         config.sink_for = Box::new(move |_| {
@@ -411,4 +411,19 @@ async fn memory_before_while_open_and_after() {
     eventually(|| f.state() == FormatsState::default(), || format!("{:?}", f.state())).await;
     tokio::time::sleep(Duration::from_secs(1)).await;
     println!("all closed: {} KB more than at the start", resident_kb().saturating_sub(start));
+}
+
+/// Checks publish while edits come in: neither may wait for the other for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edits_and_checks_do_not_block_each_other() {
+    let f = Fixture::new(&[("app.yaml", "name: x\n")]);
+    let doc = f.show("app.yaml").await;
+    let project = f.host.project("main").unwrap();
+    let edits = tokio::task::spawn_blocking(move || {
+        for i in 0..2000 {
+            edit(&project, doc, &format!("name: x{i}\n"));
+            project.formats.reconfigure();
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(60), edits).await.expect("a deadlock").unwrap();
 }
