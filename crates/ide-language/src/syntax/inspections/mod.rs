@@ -19,6 +19,7 @@ mod regexp;
 mod rust;
 mod yaml;
 
+pub(super) use kotlin::without_contexts;
 pub(super) use php::has_comment;
 pub(super) use php_modern::is_pure;
 
@@ -98,7 +99,12 @@ const HTML: &[Rule] = &[
 const YAML: &[Rule] =
     &[rule("yaml-recursive-alias", yaml::recursive_alias), rule("yaml-incompatible-types", yaml::incompatible_types)];
 
-const KOTLIN: &[Rule] = &[rule("kotlin-throw-in-raise", kotlin::throw_in_raise)];
+const KOTLIN: &[Rule] = &[
+    rule("kotlin-throw-in-raise", kotlin::throw_in_raise),
+    rule("kotlin-unused-either", kotlin::unused_either),
+    rule("kotlin-blocking-in-coroutine", kotlin::blocking),
+    rule("kotlin-hardcoded-secret", kotlin::secret),
+];
 
 const RUST: &[Rule] =
     &[rule("rust-blocking-in-async", rust::blocking), rule("rust-blocking-files-in-async", rust::blocking_files)];
