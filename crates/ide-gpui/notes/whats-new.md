@@ -1,3 +1,14 @@
+## 0.5.0
+
+### Configuration files without language servers, and toolkits for Kotlin, Go and Rust
+
+- JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Compose, Makefiles, HOCON, nginx, systemd, justfiles, GraphQL, `.gitignore` and `requirements.txt`: errors, completion and navigation come from the IDE itself. It loads them with the first such file.
+- Markdown: links and headings are checked, complete and follow a rename.
+- Kotlin: Ktor routes and `application.conf`, jOOQ classes and their migrations, Koin, coroutines, version catalogs.
+- Go: SQL in strings, go-jet, templ, and Related Symbol between `.proto` files, services and mocks.
+- Rust: Axum routes, Tokio, Diesel, sqlx and GPUI with hot reload.
+- The language servers these files needed are off by default. Turn them back on in Settings > Languages & Frameworks > Language Servers.
+
 ## 0.4.0
 
 ### Quick fixes without a server, new debugging targets and steadier dialogs

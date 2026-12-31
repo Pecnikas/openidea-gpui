@@ -1014,7 +1014,7 @@ settled}` with 0-based UTF-16 positions when the caret moves in the focused
   sessions while the plugin is enabled; workspace and user skills take
   precedence on a name clash, and invalid entries report a plugin load warning
   rather than failing the plugin.
-- [Forking agent sessions](#forking-agent-sessions-api-115):
+- [Forking agent sessions](#forking-agent-sessions-api-118):
   `host::fork_agent_session` (`agents.fork-session`) continues a recorded native
   agent session (`claude`, `codex`, or `copilot`) as a new task in the invoking window's
   project, returning the task id. Requires the `agents` capability; the host
