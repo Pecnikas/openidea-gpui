@@ -165,6 +165,12 @@ detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`Sleep
 
 检查 **Exception thrown in an Arrow Raise scope** 会标记直接位于 Arrow 的 `either`、`effect`、`ior` 或 `recover` 代码块中，以及带有 `Raise` 接收者或上下文参数的函数中的 `throw`、`require`、`check` 和 `error`；在这些位置，`raise` 或 `ensure` 可以把错误作为返回值。其中的 lambda 和函数、`catch` 块以及带 `catch` 的 `try` 块不受影响。当错误类型明确写为 `String`（`Raise<String>`、`either<String, Int>`）时，`error("…")` 和 `require(…) { "…" }` 提供快速修复，把消息保留为错误。
 
+**Unused Either in an Arrow Raise scope** 会标记此类作用域中返回的 `Either` 未被使用的调用，这时其中的错误会丢失；快速修复会加上 `.bind()`。只识别在同一文件中声明、并明确写出返回类型 `Either<…>` 的函数。
+
+**Blocking call in a coroutine** 以弱警告标记在 `suspend` 函数或 `launch`、`async` 代码块中占用线程的调用：`Thread.sleep`、`runBlocking`、JDBC 的 `executeQuery` 和 `executeUpdate`、`Files.read…`、`File` 的读写、`InputStream` 的读取，以及 `Future` 的 `get()`；后几种仅在文件中能看出类型时标记。对于 `Thread.sleep`，`Alt+Enter` 可将其替换为 `delay`。`withContext(Dispatchers.IO)`、使用未知调度器的 `withContext`、`runInterruptible` 和其他 lambda 中的代码以及 `main` 不受影响。
+
+**Secret in a string literal** 会标记赋给以 `password`、`secret`、`token`、`apiKey` 等结尾的名称的字符串字面量。该检查默认关闭，可在 **设置 › 编辑器 › 检查** 中开启。占位符、字符串模板和测试源码不会被标记。
+
 ## 文档注释
 
 在方法、构造函数、record 或泛型类型上方输入 `/**`（或用于 Java 23 Markdown 文档注释的 `///`）后按回车，会按声明列出 `@param`、`@return` 和 `@throws`，光标停在摘要行。可用 **Settings › Editor › General › Smart Keys** 中的 **Insert documentation comment stub** 关闭。在注释中按回车会以 `*` 或 `///` 续行。标签、`@param` 的参数名、HTML 以及 Markdown 注释中的 `[链接]` 会高亮显示。

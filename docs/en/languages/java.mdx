@@ -165,6 +165,12 @@ A line that calls a `suspend` function has an icon in the gutter. The Kotlin lan
 
 The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `require`, `check` and `error` directly in the block of Arrow's `either`, `effect`, `ior` or `recover`, and in functions with a `Raise` receiver or context parameter, where `raise` or `ensure` would return the error instead. Lambdas and functions inside, `catch` blocks and `try` blocks with a `catch` are left alone. Where the error type is written out as `String` (`Raise<String>`, `either<String, Int>`), `error("…")` and `require(…) { "…" }` have a quick fix that keeps the message as the error.
 
+**Unused Either in an Arrow Raise scope** marks a call in such a scope whose `Either` nothing uses, so that its error is lost; the quick fix adds `.bind()`. Only functions declared in the same file with `Either<…>` written out as their return type are known.
+
+**Blocking call in a coroutine** marks calls that hold the thread in a `suspend` function or in the block of `launch` or `async`, as a weak warning: `Thread.sleep`, `runBlocking`, JDBC's `executeQuery` and `executeUpdate`, `Files.read…`, reading and writing a `File`, reading an `InputStream`, and `get()` of a `Future`, the last ones only where the file shows the type. For `Thread.sleep`, `Alt+Enter` replaces it with `delay`. Code in `withContext(Dispatchers.IO)`, `withContext` of a dispatcher that isn't known, `runInterruptible` and other lambdas is left alone, and so is `main`.
+
+**Secret in a string literal** marks a literal given to a name that ends with `password`, `secret`, `token`, `apiKey` and the like. It is off by default; turn it on in **Settings › Editor › Inspections**. Placeholders, templates and the sources of tests are left out.
+
 ## Documentation comments
 
 Enter after `/**`, or after `///` for a Markdown documentation comment (Java 23), above a method, constructor, record or generic type lists the `@param`, `@return` and `@throws` lines the declaration calls for, with the caret on the summary line. Turn this off with **Insert documentation comment stub** in **Settings › Editor › General › Smart Keys**. Inside the comment, Enter continues it with `*` or `///`. Tags, `@param` names, HTML and the `[links]` of a Markdown comment are highlighted.
