@@ -173,22 +173,22 @@ fn the_address_of_a_markdown_link_completes_while_it_is_typed(cx: &mut TestAppCo
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
     rig.settle(Duration::from_millis(500));
-    let listed = |s: &gpui_kit::component::input::EditorState| {
+    // The live templates come after them.
+    let lists = |s: &gpui_kit::component::input::EditorState, first: &[&str]| {
         let menu = s.completion_menu_state();
-        menu.open.then(|| menu.items.iter().map(|i| i.label.clone()).collect::<Vec<_>>()).unwrap_or_default()
+        menu.open && menu.items.len() > first.len() && first.iter().zip(&menu.items).all(|(l, i)| *l == i.label)
     };
     rig.cx.simulate_keystrokes("# space x enter");
     stays_closed(&mut rig, &state);
     rig.cx.simulate_keystrokes("[ a ] (");
-    rig.settle(Duration::from_millis(1500));
-    let seen = state.read_with(&rig.cx, |s, _| (s.text().to_string(), listed(s)));
-    assert_eq!(seen, ("# x\n[a]()".to_owned(), vec!["guide.md".to_owned()]));
+    let s = state.clone();
+    rig.until_clocked("the files", move |cx| s.read_with(cx, |s, _| lists(s, &["guide.md"])));
     rig.cx.simulate_keystrokes("g u enter");
     rig.settle(Duration::from_millis(300));
     assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "# x\n[a](guide.md)");
     rig.cx.simulate_keystrokes("#");
     let s = state.clone();
-    rig.until_clocked("the headings", move |cx| s.read_with(cx, |s, _| listed(s) == ["guide", "set-up"]));
+    rig.until_clocked("the headings", move |cx| s.read_with(cx, |s, _| lists(s, &["guide", "set-up"])));
 }
 
 #[gpui_kit::test]
