@@ -72,7 +72,10 @@ mod xml_catalog;
 mod xml_comment;
 mod yaml_schema;
 
-pub use compose::{is_compose_content, is_named_compose_file};
+pub use compose::{
+    KUBERNETES as KUBERNETES_SCHEMA, detected_schema_with, helm_values_schema, is_compose_content,
+    is_named_compose_file,
+};
 pub use external_project::{LIBRARY_SCRIPT_BYTES_LIMIT, ScriptLibraries, script_lib_file};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
@@ -92,6 +95,7 @@ pub use scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
 pub use server::NotificationHold;
 pub use server_log::set_server_log_dir;
 pub use uri::{path_to_uri_string, uri_target, uri_to_path};
+pub use xml_catalog::bundled as bundled_xml_schema;
 pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
 
 use angular_rename::Templates;

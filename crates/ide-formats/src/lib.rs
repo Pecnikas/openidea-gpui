@@ -1,0 +1,318 @@
+//! Configuration formats without a language server: syntax problems, completion and hover computed in the IDE itself.
+//!
+//! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
+//! worth keeping is a [`schema::Schema`], which the caller owns.
+
+mod complete;
+mod docker;
+pub mod json;
+mod make;
+pub mod names;
+mod plain;
+pub mod proto;
+pub mod schema;
+pub mod toml;
+pub mod value;
+mod xml;
+pub mod yaml;
+
+pub use complete::{Item, ItemKind};
+use schema::Schema;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use value::Node;
+pub use value::Span;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Severity {
+    Error,
+    Warning,
+    Hint,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    /// Bytes of the text.
+    pub span: Span,
+    pub severity: Severity,
+    pub message: String,
+    pub code: &'static str,
+    pub deprecated: bool,
+}
+
+impl Problem {
+    pub fn error(span: Span, message: impl Into<String>, code: &'static str) -> Self {
+        Self { span, severity: Severity::Error, message: message.into(), code, deprecated: false }
+    }
+
+    pub fn warning(span: Span, message: impl Into<String>, code: &'static str) -> Self {
+        Self { severity: Severity::Warning, ..Self::error(span, message, code) }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Format {
+    Toml,
+    Json,
+    /// With comments and trailing commas.
+    Jsonc,
+    Yaml,
+    Dockerfile,
+    Makefile,
+    Dotenv,
+    Ini,
+    Properties,
+    Proto,
+    Xml,
+}
+
+/// A text with what tells its dialect.
+#[derive(Clone, Copy, Debug)]
+pub struct File<'a> {
+    pub format: Format,
+    pub path: &'a Path,
+    pub text: &'a str,
+}
+
+impl Format {
+    /// The format of a language of the IDE, by its id.
+    pub fn of(language: &str, path: &Path) -> Option<Self> {
+        Some(match language {
+            "toml" => Self::Toml,
+            // Tools read these with comments, whatever the extension says.
+            "json" if json_with_comments(path) => Self::Jsonc,
+            "json" => Self::Json,
+            "jsonc" => Self::Jsonc,
+            "yaml" => Self::Yaml,
+            "dockerfile" => Self::Dockerfile,
+            "makefile" => Self::Makefile,
+            "dotenv" => Self::Dotenv,
+            "ini" => Self::Ini,
+            "properties" => Self::Properties,
+            "proto" => Self::Proto,
+            "xml" => Self::Xml,
+            _ => return None,
+        })
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Toml => "TOML",
+            Self::Json | Self::Jsonc => "JSON",
+            Self::Yaml => "YAML",
+            Self::Dockerfile => "Dockerfile",
+            Self::Makefile => "Makefile",
+            Self::Dotenv => "dotenv",
+            Self::Ini => "INI",
+            Self::Properties => "Properties",
+            Self::Proto => "Protobuf",
+            Self::Xml => "XML",
+        }
+    }
+
+    /// Whether a JSON Schema can describe it.
+    pub fn has_schemas(self) -> bool {
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Yaml)
+    }
+
+    /// Whether [`format`] lays it out.
+    pub fn can_format(self) -> bool {
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Xml)
+    }
+
+    /// How serious a value the schema does not accept is: what the format's server says.
+    fn schema_severity(self) -> Severity {
+        match self {
+            Self::Json | Self::Jsonc => Severity::Warning,
+            _ => Severity::Error,
+        }
+    }
+
+    /// The characters that open the list of completions while typing.
+    pub fn triggers(self) -> &'static [&'static str] {
+        match self {
+            Self::Toml => &[".", "=", "[", "\"", "{", ","],
+            Self::Json | Self::Jsonc => &["\"", ":"],
+            Self::Yaml => &[":", "-"],
+            Self::Dockerfile => &["$", "{", "-", "="],
+            Self::Dotenv => &["$", "{"],
+            Self::Ini | Self::Properties => &["=", "["],
+            Self::Proto => &[".", "\"", "(", "<"],
+            Self::Xml => &["<", "/", " ", "\""],
+            Self::Makefile => &[],
+        }
+    }
+}
+
+fn json_with_comments(path: &Path) -> bool {
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    let in_folder = |folder: &str| path.parent().and_then(Path::file_name).is_some_and(|f| f == folder);
+    let config = |stem: &str| {
+        name.strip_prefix(stem).is_some_and(|rest| rest == ".json" || rest.starts_with('.') && rest.ends_with(".json"))
+    };
+    config("tsconfig")
+        || config("jsconfig")
+        || in_folder(".vscode")
+        || in_folder(".devcontainer")
+        || matches!(
+            &*name,
+            ".eslintrc.json" | ".eslintrc" | ".swcrc" | ".babelrc" | "devcontainer.json" | "api-extractor.json"
+        )
+}
+
+/// A document of a format with schemas, parsed.
+fn documents(format: Format, text: &str) -> (Vec<Node>, Vec<Problem>) {
+    if let Some(at) = too_deep(text) {
+        let problem = Problem::error(at..at + 1, "The document is nested too deeply to be checked.", "depth");
+        return (Vec::new(), vec![problem]);
+    }
+    let one = |(node, problems): (Option<Node>, Vec<Problem>)| (node.into_iter().collect(), problems);
+    match format {
+        Format::Toml => one(toml::parse(text)),
+        Format::Json => one(json::parse(text, false)),
+        Format::Jsonc => one(json::parse(text, true)),
+        Format::Yaml => yaml::parse(text),
+        _ => (Vec::new(), Vec::new()),
+    }
+}
+
+/// The schema a document names itself: `"$schema": "…"`, `#:schema …` or `# yaml-language-server: $schema=…`.
+pub fn own_schema(format: Format, text: &str) -> Option<String> {
+    let comment = |marker: &str| {
+        let lines = text.lines().take_while(|l| l.trim().is_empty() || l.trim_start().starts_with('#'));
+        lines.filter_map(|l| l.trim_start().strip_prefix('#')).find_map(|l| {
+            let url = l.trim_start().strip_prefix(marker)?.trim();
+            (!url.is_empty()).then(|| url.split_whitespace().next().unwrap_or(url).to_owned())
+        })
+    };
+    match format {
+        Format::Json | Format::Jsonc => {
+            // Cheap enough to ask on every edit: only what is before the first nested value is read.
+            let head = &text[..text.find("\"$schema\"")? + 9];
+            if head.matches(['{', '[']).count() != 1 {
+                return None;
+            }
+            let rest = text[head.len()..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('"')?;
+            let url = &rest[..rest.find(['"', '\n'])?];
+            (!url.is_empty()).then(|| url.to_owned())
+        }
+        Format::Toml => comment(":schema"),
+        Format::Yaml => comment("yaml-language-server: $schema="),
+        _ => None,
+    }
+}
+
+/// Brackets open at once before a document is no longer read: the parsers recurse or take quadratic time.
+const MAX_BRACKETS: usize = 400;
+
+/// The bracket that is one too many. Counts those in strings too, which only ever come in pairs in sane files.
+fn too_deep(text: &str) -> Option<usize> {
+    let mut depth = 0usize;
+    text.bytes().position(|b| {
+        match b {
+            b'[' | b'{' => depth += 1,
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        depth > MAX_BRACKETS
+    })
+}
+
+/// The schema of one document of a file: every object of a Kubernetes manifest has its own.
+pub type Pick<'a> = &'a dyn Fn(&Node) -> Option<Arc<Schema>>;
+
+/// What a file is seen with.
+#[derive(Clone, Copy)]
+pub struct Context<'a> {
+    pub schema: Pick<'a>,
+    /// Other files whose names are worth offering (`.env.example` for `.env`).
+    pub siblings: &'a dyn Fn() -> Vec<String>,
+    /// The file an `import`, a DTD or a schema location names: its path and text.
+    pub import: &'a dyn Fn(&str) -> Option<(PathBuf, String)>,
+    /// Every name that can be imported.
+    pub imports: &'a dyn Fn() -> Vec<String>,
+    /// One level of indentation.
+    pub indent: &'a str,
+}
+
+impl Context<'static> {
+    /// A file on its own.
+    pub const NONE: Self =
+        Self { schema: &|_| None, siblings: &Vec::new, import: &|_| None, imports: &Vec::new, indent: "  " };
+}
+
+/// Every problem of a file; those of a schema only where the syntax is sound.
+pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+    let File { format, path, text } = file;
+    match format {
+        Format::Dockerfile => return docker::check(text),
+        Format::Makefile => return make::check(text),
+        Format::Proto => return proto::check(text, context),
+        Format::Xml => return xml::check(text),
+        Format::Dotenv | Format::Ini | Format::Properties => return plain::check(format, path, text),
+        _ => {}
+    }
+    let (documents, mut problems) = documents(format, text);
+    let broken = |p: &Problem| p.severity == Severity::Error && p.code != "duplicate-key";
+    if format == Format::Yaml || !problems.iter().any(broken) {
+        for document in &documents {
+            // A YAML file that only has comments, or a document left empty between two `---`.
+            if format == Format::Yaml && matches!(document.data, value::Data::Null) {
+                continue;
+            }
+            if let Some(schema) = (context.schema)(document) {
+                problems.extend(schema.validate(document, format.schema_severity()));
+            }
+        }
+    }
+    problems.sort_by_key(|p| (p.span.start, p.span.end));
+    problems
+}
+
+/// `text` formatted with `indent` per level; `None` when it has syntax errors or the format has no formatter here.
+pub fn format(format: Format, text: &str, indent: &str, config: Option<&str>) -> Option<String> {
+    match format {
+        Format::Toml => toml::format(text, indent, config),
+        Format::Json | Format::Jsonc => json::format(text, indent),
+        Format::Xml => xml::format(text, indent),
+        _ => None,
+    }
+}
+
+/// What the caret can become.
+pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+    match file.format {
+        Format::Dockerfile => docker::complete(file.text, offset),
+        Format::Makefile => Vec::new(),
+        Format::Proto => proto::complete(file.text, offset, context),
+        Format::Xml => xml::complete(file.text, offset, context),
+        Format::Dotenv | Format::Ini | Format::Properties => {
+            plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
+        }
+        format => complete::complete(format, file.text, offset, context.schema, context.indent),
+    }
+}
+
+/// Markdown about what is at `offset`, and the text it is about.
+pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+    match file.format {
+        Format::Dockerfile => docker::hover(file.text, offset),
+        Format::Makefile => None,
+        Format::Proto => proto::hover(file.text, offset, context),
+        Format::Xml => xml::hover(file.text, offset, context),
+        Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
+        format => complete::hover(format, file.text, offset, context.schema),
+    }
+}
+
+/// The names the file declares and uses itself.
+pub fn names(file: File<'_>) -> Vec<names::Names> {
+    match file.format {
+        Format::Dockerfile => docker::names(file.text),
+        Format::Proto => proto::names(file.text),
+        Format::Xml => xml::names(file.text),
+        Format::Yaml if too_deep(file.text).is_none() => yaml::names(file.text),
+        Format::Dotenv => plain::names(file.format, file.path, file.text),
+        _ => Vec::new(),
+    }
+}
