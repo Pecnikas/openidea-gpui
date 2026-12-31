@@ -52,6 +52,7 @@ something to show.
 | `graphql-app/`   | — (a schema of two files, operations in `queries/`)             | —                                   | —                    | —                                     | deprecated field in `queries/film-card.graphql`          |
 | `requirements-app/` | Python 3.9+, pip                                             | `pip install -r requirements.txt`   | —                    | —                                     | `urllib3` conflicts with a constraint in `requirements/dev.txt` |
 | `docker-app/`    | Docker with Compose                                             | `docker compose up`                 | —                    | —                                     | `TARGETARCH` without its `ARG` in `Dockerfile`; `broken/` is wrong on purpose |
+| `server-configs/` | none (HOCON, nginx, systemd units, other `.conf`)                     | —                                   | —                    | —                                     | marked `problem:` in `hocon/broken/` `nginx/broken.conf` and `systemd/broken.service` |
 | `polyglot/`      | Go, TS, Python, C, shell, SQL, TOML/YAML/JSON, proto, Terraform | `make`                              | `make test`          | —                                     | unused variable in `native/hash.c`                       |
 
 `python-app/notebooks/summary.ipynb` is a Jupyter notebook for the notebook editor (running it needs
