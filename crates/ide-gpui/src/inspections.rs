@@ -598,6 +598,27 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::WeakWarning),
     ),
     builtin(
+        "builtin:kotlin-unused-either",
+        "kotlin-unused-either",
+        "Unused Either in an Arrow Raise scope",
+        "Kotlin",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
+        "builtin:kotlin-blocking-in-coroutine",
+        "kotlin-blocking-in-coroutine",
+        "Blocking call in a coroutine",
+        "Kotlin",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
+        "builtin:kotlin-hardcoded-secret",
+        crate::textinspect::KOTLIN_SECRET,
+        "Secret in a string literal",
+        "Kotlin",
+        Some(InspectionLevel::None),
+    ),
+    builtin(
         "builtin:yaml-recursive-alias",
         "yaml-recursive-alias",
         "Recursive alias",

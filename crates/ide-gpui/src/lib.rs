@@ -180,6 +180,7 @@ pub mod jvmtargets;
 pub mod keymap;
 pub mod kmp;
 pub mod kmpactuals;
+pub mod koin;
 pub mod kotlin_replace;
 pub mod kotlinfill;
 pub mod kotlinnative;
