@@ -129,5 +129,7 @@
 "network that does not exist": [],
 "arguments before from are not visible in a stage": [],
 "a variable that is not declared": [],
-"a platform argument that is not declared": []
+"a platform argument that is not declared": [],
+"secrets and commands in shell form": [],
+"shell form with a shell of its own": []
 }

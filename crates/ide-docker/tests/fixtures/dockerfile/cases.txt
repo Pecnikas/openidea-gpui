@@ -473,3 +473,14 @@ WORKDIR $HOME_DRI
 === a platform argument that is not declared
 FROM alpine
 ADD app-$TARGETARCH /app
+=== secrets and commands in shell form
+FROM alpine AS base
+ARG NPM_TOKEN
+ENV DB_PASSWORD=x
+ENV PUBLIC_KEY=x KEYBOARD=y TOKEN_FILE=/t
+CMD echo hi
+=== shell form with a shell of its own
+FROM alpine AS base
+SHELL ["/bin/ash", "-c"]
+FROM base
+ENTRYPOINT echo hi
