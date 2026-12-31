@@ -25,6 +25,8 @@ pub enum Kind {
     Script,
     /// A Makefile rule; `name` holds its goals, separated by spaces when the rule has several.
     Make,
+    /// A recipe of a justfile.
+    Just,
     /// The first block of a Terraform or OpenTofu file; `name` is the command to run in its folder.
     Terraform,
 }
@@ -692,72 +694,6 @@ fn declares_rake_test(line: &str) -> bool {
     name == "test"
 }
 
-/// Java and Kotlin: `@Test` methods, `main`, and their class as the suite; the class name carries the package.
-fn jvm(text: &str, kotlin: bool) -> Vec<Target> {
-    let package =
-        text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_owned());
-    let qualify = |c: &str| package.as_ref().map_or_else(|| c.to_owned(), |p| format!("{p}.{c}"));
-    let (mut out, mut class, mut pending) = (Vec::new(), None::<(String, u32)>, false);
-    let mut suites: Vec<(String, u32)> = Vec::new();
-    for (row, raw) in text.lines().enumerate() {
-        let line = code_only(raw);
-        let t = line.trim();
-        let row = row as u32;
-        if ["@Test", "@ParameterizedTest", "@RepeatedTest", "@TestFactory", "@org.junit.Test"]
-            .iter()
-            .any(|a| t.starts_with(a))
-        {
-            pending = true;
-            if !(t.contains("void ") || t.contains("fun ")) {
-                continue;
-            }
-        }
-        let decl = strip(
-            t,
-            &["public", "private", "protected", "internal", "abstract", "final", "open", "static", "data", "sealed"],
-        );
-        if let Some(name) = decl.strip_prefix("class ").or_else(|| decl.strip_prefix("object ")).and_then(ident) {
-            // A nested class takes the name of its outer one; the next top-level class starts over.
-            if class.is_none() || !raw.starts_with([' ', '\t']) {
-                class = Some((qualify(name), row));
-            }
-            continue;
-        }
-        let method = if kotlin {
-            t.split_once("fun ").and_then(|(_, r)| ident(r.trim_start_matches('`')))
-        } else {
-            t.split_once("void ").and_then(|(_, r)| ident(r))
-        };
-        if let Some(m) = method {
-            if pending {
-                let (c, at) = class.clone().unwrap_or_default();
-                if suites.last().is_none_or(|(last, _)| *last != c) {
-                    suites.push((c.clone(), at));
-                }
-                let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
-                out.push(Target { row, kind: Kind::Test, name: format!("{simple}.{m}"), path: vec![c, m.into()] });
-            } else if m == "main" && (kotlin && t.starts_with("fun main") || t.contains("static void main")) {
-                let c = class.clone().map_or_else(String::new, |c| c.0);
-                // A Kotlin `main` outside a class belongs to the file's `<File>Kt` class.
-                let top_level = kotlin && !raw.starts_with([' ', '\t']);
-                let path =
-                    if top_level { vec![package.clone().unwrap_or_default(), "top-level".into()] } else { vec![c] };
-                out.push(Target { row, kind: Kind::Main, name: "main".into(), path });
-            }
-            pending = false;
-        } else if !t.is_empty() && !t.starts_with('@') && !t.starts_with("//") {
-            pending = false;
-        }
-    }
-    let suites = suites.into_iter().map(|(c, at)| {
-        let simple = c.rsplit('.').next().unwrap_or(&c).to_owned();
-        Target { row: at, kind: Kind::Suite, name: simple, path: vec![c] }
-    });
-    out.splice(0..0, suites);
-    out.sort_by_key(|t| t.row);
-    out
-}
-
 const KOTEST_STYLES: [&str; 4] = ["FunSpec", "StringSpec", "DescribeSpec", "BehaviorSpec"];
 
 /// The builder calls that name a test or a container in a Kotest spec style.
@@ -1154,6 +1090,7 @@ pub fn has_language(path: &Path) -> bool {
     if is_rake_file(&name)
         || is_package_json(&name)
         || crate::makefile::is_makefile(&name)
+        || crate::justfile::is_justfile(&name)
         || is_native(path)
         || is_gleam(path)
         || crate::compose::is_yaml(path)
@@ -1279,6 +1216,9 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
             .map(|(row, name)| Target { row, kind: Kind::Make, name, path: Vec::new() })
             .collect();
     }
+    if crate::justfile::is_justfile(rel) {
+        return crate::justfile::targets(text);
+    }
     if crate::compose::is_yaml(Path::new(rel)) {
         return compose(rel, text);
     }
@@ -1307,12 +1247,14 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("rb") | None if ruby_shebang(text) => {
             vec![Target { row: 0, kind: Kind::Main, name: "main".into(), path: Vec::new() }]
         }
-        Some("java") => jvm(text, false),
+        Some("java") => crate::jvmtargets::targets(text, false),
         Some("scala") => crate::scala::targets(text),
         Some("groovy") => {
             let mut found = crate::spock::targets(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
-            let junit = jvm(text, false).into_iter().filter(|t| t.kind != Kind::Main && !rows.contains(&t.row));
+            let junit = crate::jvmtargets::targets(text, false)
+                .into_iter()
+                .filter(|t| t.kind != Kind::Main && !rows.contains(&t.row));
             found.extend(junit);
             found.sort_by_key(|t| t.row);
             found
@@ -1320,7 +1262,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("kt") if text.contains("io.kotest") => {
             let mut found = kotest(text);
             let rows: Vec<u32> = found.iter().map(|t| t.row).collect();
-            found.extend(jvm(text, true).into_iter().filter(|t| !rows.contains(&t.row)));
+            found.extend(crate::jvmtargets::targets(text, true).into_iter().filter(|t| !rows.contains(&t.row)));
             found.sort_by_key(|t| t.row);
             found
         }
@@ -1329,9 +1271,11 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("kts") => {
             let name = rel.rsplit('/').next().unwrap_or(rel).to_owned();
             let main = Target { row: 0, kind: Kind::Main, name, path: Vec::new() };
-            std::iter::once(main).chain(jvm(text, true).into_iter().filter(|t| t.kind != Kind::Main)).collect()
+            std::iter::once(main)
+                .chain(crate::jvmtargets::targets(text, true).into_iter().filter(|t| t.kind != Kind::Main))
+                .collect()
         }
-        Some("kt") => jvm(text, true),
+        Some("kt") => crate::jvmtargets::targets(text, true),
         Some("cs") => crate::csharptargets::targets(text),
         Some("http" | "rest") => http(text),
         Some("gleam") => gleam(text, rel),
@@ -1360,7 +1304,9 @@ pub fn title(t: &Target) -> String {
         Kind::Main => "Run 'main'".into(),
         Kind::Generate => "Run 'go generate'".into(),
         Kind::Suite => format!("Run tests of '{}'", t.name),
-        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Terraform => format!("Run '{}'", t.name),
+        Kind::Test | Kind::Http | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+            format!("Run '{}'", t.name)
+        }
         Kind::Bench if t.path.is_empty() => format!("Run benchmarks of '{}'", t.name),
         Kind::Bench => format!("Run benchmark '{}'", t.name),
         Kind::Doctest => format!("Run doctest '{}'", t.name),
@@ -1890,7 +1836,7 @@ fn npm_script_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfi
 /// Whether the target can be debugged: rustdoc builds and runs a doctest itself, and `go generate` runs commands, without
 /// an executable to debug.
 pub fn debuggable(t: &Target) -> bool {
-    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make | Kind::Terraform)
+    !matches!(t.kind, Kind::Doctest | Kind::Generate | Kind::Compose | Kind::Make | Kind::Just | Kind::Terraform)
 }
 
 /// Whether the gutter offers Debug: the target has an executable and `config` names a debugger or runs on the JVM agent.
@@ -2375,6 +2321,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     if target.kind == Kind::Make {
         return crate::makefile::config(target.name.split(' ').next()?, file, rel);
     }
+    if target.kind == Kind::Just {
+        return crate::justfile::config(&target.name, file, rel);
+    }
     if target.kind == Kind::Terraform {
         return crate::terraform::config(target, file, rel);
     }
@@ -2421,7 +2370,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     true,
                     None,
                 ),
-                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Terraform => return None,
+                Kind::Http | Kind::Compose | Kind::Script | Kind::Make | Kind::Just | Kind::Terraform => {
+                    return None;
+                }
                 Kind::Bench => {
                     let mut args = vec!["bench".to_owned()];
                     if let Some(bench) = bench_target(rel) {
@@ -3738,6 +3689,39 @@ class OrderSpec : BehaviorSpec({
         // The JUnit class below is another one.
         let junit: Vec<_> = find(rel, text).into_iter().skip(2).map(|t| (t.row, t.path.join("#"))).collect();
         assert_eq!(junit, [(6, "com.acme.CalcTest".to_owned()), (8, "com.acme.CalcTest#adds".to_owned())]);
+    }
+
+    #[test]
+    fn a_kotlin_test_in_words_and_a_nested_one_run_alone_with_gradle_and_maven() {
+        let text = "package shop\n\nclass CartTest {\n    @Test\n    fun `overdue loans, twice`() {}\n\n    @Nested\n    inner class Paid {\n        @Test\n        fun `is sent`() {}\n    }\n\n    @Test\n    fun last() {}\n}\n";
+        let rel = "src/test/kotlin/shop/CartTest.kt";
+        let args = |build: &str| {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), build, "");
+            let file = write(dir.path(), rel, text);
+            let found = find(rel, text);
+            found.iter().map(|t| config(t, &file, rel).unwrap().args.pop().unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            args("build.gradle.kts"),
+            [
+                "shop.CartTest",
+                "shop.CartTest.overdue loans, twice",
+                "shop.CartTest$Paid",
+                "shop.CartTest$Paid.is sent",
+                "shop.CartTest.last",
+            ]
+        );
+        assert_eq!(
+            args("pom.xml"),
+            [
+                "-Dtest=shop.CartTest",
+                "-Dtest=shop.CartTest#overdue loans? twice",
+                "-Dtest=shop.CartTest$Paid",
+                "-Dtest=shop.CartTest$Paid#is sent",
+                "-Dtest=shop.CartTest#last",
+            ]
+        );
     }
 
     #[test]

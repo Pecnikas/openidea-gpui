@@ -3,7 +3,7 @@
 //! squirrel's builders, and the package's constants joined into such a string. A message that only begins like SQL
 //! ("update failed") is left alone: colours that are missing are better than wrong ones.
 
-use super::{Host, children};
+use super::{Host, children, parted};
 use std::collections::HashSet;
 use std::ops::Range;
 use tree_sitter::Node;
@@ -141,32 +141,12 @@ impl Fragment<'_> {
         begins_sql(begin, Hints { joined: self.joined || self.literals.len() > 1, raw, database })
     }
 
-    /// The text without quotes and escapes, and without the verbs of a format. In several parts where a line break
-    /// written as `\n` is all that keeps two words apart.
+    /// The text without quotes and escapes, and without the verbs of a format, as [`parted`].
     fn content(&self, text: &str) -> Vec<Vec<Range<usize>>> {
         let format = call(self.top, text).is_some_and(|(name, first)| first && name.ends_with('f'));
-        let mut parts: Vec<Vec<Range<usize>>> = vec![Vec::new()];
-        let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-        for literal in &self.literals {
-            for piece in HOST.content(*literal, text) {
-                let pieces = if format { without_verbs(text, piece) } else { vec![piece] };
-                for piece in pieces {
-                    let last = parts.last_mut().expect("starts with one");
-                    let glued = last.last().is_some_and(|before| {
-                        text[before.end..piece.start].contains('\\')
-                            && word(text[..before.end].chars().next_back())
-                            && word(text[piece.start..].chars().next())
-                    });
-                    if glued {
-                        parts.push(vec![piece]);
-                    } else {
-                        last.push(piece);
-                    }
-                }
-            }
-        }
-        parts.retain(|p| !p.is_empty());
-        parts
+        let pieces = self.literals.iter().flat_map(|literal| HOST.content(*literal, text));
+        let pieces = pieces.flat_map(|piece| if format { without_verbs(text, piece) } else { vec![piece] });
+        parted(pieces, text)
     }
 }
 
