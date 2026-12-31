@@ -111,7 +111,7 @@ struct Listed {
     line: usize,
     /// In a file included by `-c`: it limits a version and installs nothing.
     limits: bool,
-    requirement: Requirement,
+    requirement: Box<Requirement>,
 }
 
 pub fn check(path: &Path, text: &str, read: &Read<'_>) -> Vec<Problem> {

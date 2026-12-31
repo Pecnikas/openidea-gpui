@@ -2251,7 +2251,7 @@ static UNITY_CONSOLE: Type = Type {
     from: |_| Some(Params::new()),
 };
 
-pub static TYPES: [&Type; 32 + cfg!(target_os = "macos") as usize] = [
+pub static TYPES: [&Type; 33 + cfg!(target_os = "macos") as usize] = [
     #[cfg(target_os = "macos")]
     &XCODE,
     &SHELL,
