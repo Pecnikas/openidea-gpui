@@ -6475,6 +6475,7 @@ version = "0.1.56"
 dependencies = [
  "fancy-regex 0.21.0",
  "globset",
+ "ide-language",
  "jsonschema",
  "miette",
  "protox",

@@ -223,7 +223,7 @@ fn completion_of_keys_comes_from_the_other_layers() {
     assert_eq!(complete(&[("application.prod.conf", "server.|"), main]), ["port", "host"]);
     assert_eq!(complete(&[("application.prod.conf", "server.po| = 1"), main]), ["port", "host"]);
     assert_eq!(complete(&[("application.prod.conf", "|"), main]), ["server", "db", "log"]);
-    for text in ["server = |", "x = [ | ]", "x = [ { | } ]", "# |", "server.host = lo|", "x = \"|\""] {
+    for text in ["server {|}", "server = |", "x = [ | ]", "x = [ { | } ]", "# |", "server.host = lo|", "x = \"|\""] {
         assert!(complete(&[("application.prod.conf", text), main]).is_empty(), "{text}");
     }
 }

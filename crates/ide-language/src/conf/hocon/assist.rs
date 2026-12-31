@@ -520,6 +520,10 @@ fn context(text: &str, offset: usize) -> Option<Context> {
         return None;
     }
     let typed = &text[start..offset];
+    // Right after the brace Enter is the next key, which must not take a suggestion.
+    if typed.is_empty() && text[..offset].ends_with('{') {
+        return None;
+    }
     let cut = last_dot(typed);
     let elements = match cut {
         Some(cut) => super::parse::parse_path(&typed[..cut])?,

@@ -4,6 +4,7 @@
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
 mod complete;
+pub mod conf;
 mod docker;
 pub mod json;
 mod make;
@@ -64,6 +65,9 @@ pub enum Format {
     Properties,
     Proto,
     Xml,
+    Hocon,
+    Nginx,
+    Systemd,
 }
 
 /// A text with what tells its dialect.
@@ -91,6 +95,9 @@ impl Format {
             "properties" => Self::Properties,
             "proto" => Self::Proto,
             "xml" => Self::Xml,
+            "hocon" => Self::Hocon,
+            "nginx" => Self::Nginx,
+            "systemd" => Self::Systemd,
             _ => return None,
         })
     }
@@ -107,12 +114,20 @@ impl Format {
             Self::Properties => "Properties",
             Self::Proto => "Protobuf",
             Self::Xml => "XML",
+            Self::Hocon => "HOCON",
+            Self::Nginx => "nginx",
+            Self::Systemd => "systemd",
         }
     }
 
     /// Whether a JSON Schema can describe it.
     pub fn has_schemas(self) -> bool {
         matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Yaml)
+    }
+
+    /// Whether the files around a document are a part of what it means: a change of one can change the problems of another.
+    pub fn has_neighbours(self) -> bool {
+        matches!(self, Self::Hocon | Self::Nginx | Self::Systemd)
     }
 
     /// Whether [`format`] lays it out.
@@ -140,6 +155,9 @@ impl Format {
             Self::Proto => &[".", "\"", "(", "<"],
             Self::Xml => &["<", "/", " ", "\""],
             Self::Makefile => &[],
+            Self::Hocon => &[".", "{", "\""],
+            Self::Nginx => &["$", "/"],
+            Self::Systemd => &["[", "="],
         }
     }
 }
@@ -233,12 +251,25 @@ pub struct Context<'a> {
     pub imports: &'a dyn Fn() -> Vec<String>,
     /// One level of indentation.
     pub indent: &'a str,
+    /// Any file by its path, as it is in the editor or on disk.
+    pub read: &'a dyn Fn(&Path) -> Option<Arc<str>>,
+    /// The names of the files and folders of a folder.
+    pub list: &'a dyn Fn(&Path) -> Vec<String>,
+    pub cancelled: &'a dyn Fn() -> bool,
 }
 
 impl Context<'static> {
     /// A file on its own.
-    pub const NONE: Self =
-        Self { schema: &|_| None, siblings: &Vec::new, import: &|_| None, imports: &Vec::new, indent: "  " };
+    pub const NONE: Self = Self {
+        schema: &|_| None,
+        siblings: &Vec::new,
+        import: &|_| None,
+        imports: &Vec::new,
+        indent: "  ",
+        read: &|_| None,
+        list: &|_| Vec::new(),
+        cancelled: &|| false,
+    };
 }
 
 /// Every problem of a file; those of a schema only where the syntax is sound.
@@ -249,6 +280,7 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
         Format::Makefile => return make::check(text),
         Format::Proto => return proto::check(text, context),
         Format::Xml => return xml::check(text),
+        Format::Hocon | Format::Nginx | Format::Systemd => return conf::check(file, context),
         Format::Dotenv | Format::Ini | Format::Properties => return plain::check(format, path, text),
         _ => {}
     }
@@ -286,6 +318,7 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
         Format::Makefile => Vec::new(),
         Format::Proto => proto::complete(file.text, offset, context),
         Format::Xml => xml::complete(file.text, offset, context),
+        Format::Hocon | Format::Nginx | Format::Systemd => conf::complete(file, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
         }
@@ -300,6 +333,7 @@ pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Sp
         Format::Makefile => None,
         Format::Proto => proto::hover(file.text, offset, context),
         Format::Xml => xml::hover(file.text, offset, context),
+        Format::Hocon | Format::Nginx | Format::Systemd => conf::hover(file, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
         format => complete::hover(format, file.text, offset, context.schema),
     }
