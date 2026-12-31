@@ -30,15 +30,15 @@ pub fn register_grammars() {
             php.highlights = format!("{PHP_ROLES}\n{}", php.highlights).into();
             registry.register("php", &php);
         }
-        // The strings after `language=` comments and the SQL in Go strings and Kotlin calls.
+        // The strings after `language=` comments, and what the code tells of other strings.
         set_injection_finder(InjectionFinder {
-            applies: ide_language::takes_language_comments,
+            applies: ide_language::has_string_tokens,
             find: |language, root, text| {
                 let found = ide_language::comment_injections(language, root, text).into_iter();
                 found.map(|(name, ranges)| (name.into(), ranges)).collect()
             },
             spans: |language, root, text| {
-                let found = ide_language::sql_tokens(language, root, text).into_iter();
+                let found = ide_language::string_tokens(language, root, text).into_iter();
                 found.map(|(range, kind)| (range, crate::hints::embedded_name(kind).into())).collect()
             },
         });
