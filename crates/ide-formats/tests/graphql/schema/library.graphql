@@ -1,0 +1,59 @@
+"""
+The books of a library and who reads them.
+"""
+type Query {
+  "Finds one book."
+  book(id: ID!): Book
+  books(filter: BookFilter, first: Int = 20, after: String): [Book!]!
+  search(text: String!): [SearchResult!]!
+  node(id: ID!): Node
+  oldest: Book @deprecated(reason: "Use `books` sorted by year.")
+}
+
+interface Node {
+  id: ID!
+}
+
+type Book implements Node {
+  id: ID!
+  title: String!
+  year: Int
+  genre: Genre!
+  authors: [Author!]!
+  cover(size: CoverSize = SMALL): String
+  isbn: String @deprecated(reason: "Use `id`.")
+}
+
+type Author implements Node {
+  id: ID!
+  name: String!
+  born: Int
+  books: [Book!]!
+}
+
+union SearchResult = Book | Author
+
+enum Genre {
+  NOVEL
+  POETRY
+  ESSAY
+  PULP @deprecated(reason: "Use NOVEL.")
+}
+
+enum CoverSize {
+  SMALL
+  LARGE
+}
+
+input BookFilter {
+  genre: Genre
+  years: YearRange
+  titles: [String!]
+}
+
+input YearRange {
+  from: Int!
+  to: Int
+}
+
+directive @cached(seconds: Int!) on FIELD | QUERY

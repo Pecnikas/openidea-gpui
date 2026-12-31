@@ -1,0 +1,320 @@
+# Documents checked by graphql-lsp and by the IDE itself: `server.mjs` writes what the server says to `server.json`,
+# and a test compares. A document starts at its `### name`; `### name +` marks one where the IDE says more
+# than the server, `### name -` one where it has reason to say less.
+
+### everything is fine
+query Shelf($first: Int = 10, $filter: BookFilter) @cached(seconds: 5) {
+  books(first: $first, filter: $filter) {
+    ...BookLine
+    cover(size: LARGE)
+    loans { due }
+    writers: authors { name }
+  }
+  search(text: "sea") {
+    __typename
+    ... on Book { title }
+    ... on Author { name }
+  }
+  node(id: 4) { ... on Loan { book { title } } }
+}
+
+mutation Lend($input: LendInput!) {
+  lend(input: $input) { id }
+}
+
+subscription Ended {
+  loanEnded(book: "1") { id }
+}
+
+### input written in place
+{
+  books(filter: { genre: POETRY, years: { from: 1900 }, titles: ["a", "b"] }) { id }
+}
+
+### an unfinished selection
+query A {
+  books {
+    id
+
+### a missing name
+query A {
+  books(first: ) { id }
+}
+
+### a stray character
+query A {
+  books { id ? }
+}
+
+### an unterminated string
+query A {
+  search(text: "sea) { __typename }
+}
+
+### an empty selection +
+query A {
+  books { }
+}
+
+### an unknown field
+query A {
+  books { id pages }
+}
+
+### an unknown field with a selection
+query A {
+  readers { id }
+}
+
+### an unknown field on a union
+query A {
+  search(text: "x") { title }
+}
+
+### an unknown argument
+query A {
+  books(limit: 3) { id }
+}
+
+### a missing argument
+query A {
+  book { id }
+}
+
+### a wrong value
+query A {
+  books(first: "ten") { id }
+}
+
+### a wrong value in a list
+query A {
+  books(filter: { titles: ["a", 3] }) { id }
+}
+
+### an unknown enum value
+query A {
+  books(filter: { genre: COMEDY }) { id }
+}
+
+### an enum value as a string
+query A {
+  books(filter: { genre: "NOVEL" }) { id }
+}
+
+### an unknown input field
+query A {
+  books(filter: { language: "en" }) { id }
+}
+
+### a missing input field
+query A {
+  books(filter: { years: { to: 3 } }) { id }
+}
+
+### null where a value is needed
+query A {
+  book(id: null) { id }
+}
+
+### an unknown type of a variable
+query A($filter: Filter) {
+  books(filter: $filter) { id }
+}
+
+### an output type of a variable
+query A($book: Book) {
+  books(first: $book) { id }
+}
+
+### a variable of another type
+query A($first: String) {
+  books(first: $first) { id }
+}
+
+### a nullable variable for a required argument
+query A($id: ID) {
+  book(id: $id) { id }
+}
+
+### an undefined variable
+query A {
+  book(id: $id) { id }
+}
+
+### an undefined variable in a fragment
+query A {
+  book(id: 1) { ...Cover }
+}
+
+fragment Cover on Book {
+  cover(size: $size)
+}
+
+### an unused variable
+query A($id: ID!, $first: Int) {
+  book(id: $id) { id }
+}
+
+### a variable twice
+query A($id: ID!, $id: ID!) {
+  book(id: $id) { id }
+}
+
+### a wrong default
+query A($first: Int = "a") {
+  books(first: $first) { id }
+}
+
+### an unknown fragment
+query A {
+  books { ...BookPage }
+}
+
+### an unused fragment
+query A {
+  books { id }
+}
+
+fragment Title on Book { title }
+
+### an unknown type of a fragment
+fragment A on Volume { id }
+
+### an unknown type of an inline fragment
+query A {
+  node(id: 1) { ... on Volume { id } }
+}
+
+### a fragment on a scalar
+fragment A on Date { id }
+
+### a fragment that never fits
+query A {
+  books { ... on Author { name } }
+}
+
+### a spread that never fits
+query A {
+  book(id: 1) { authors { ...BookLine } }
+}
+
+### a fragment in itself
+query A {
+  book(id: 1) { ...Deep }
+}
+
+fragment Deep on Book {
+  authors { books { ...Deep } }
+}
+
+### a fragment twice
+query A {
+  books { ...Title }
+}
+
+fragment Title on Book { title }
+fragment Title on Book { id }
+
+### an operation twice
+query A { books { id } }
+query A { books { title } }
+
+### an operation without a name beside another
+{ books { id } }
+query A { books { title } }
+
+### a missing selection
+query A {
+  books
+}
+
+### a selection of a scalar
+query A {
+  books { title { length } }
+}
+
+### a selection of an enum
+query A {
+  books { genre { name } }
+}
+
+### fields that can't be merged
+query A {
+  book(id: 1) { title title: year }
+}
+
+### arguments that can't be merged
+query A {
+  book(id: 1) { cover(size: SMALL) cover(size: LARGE) }
+}
+
+### an unknown directive
+query A {
+  books { id @cache }
+}
+
+### a directive in the wrong place
+query A @skip(if: true) {
+  books { id }
+}
+
+### a directive twice
+query A {
+  books { id @skip(if: true) @skip(if: false) }
+}
+
+### a directive without its argument
+query A {
+  books { id @include }
+}
+
+### an unknown argument of a directive
+query A {
+  books { id @include(if: true, unless: false) }
+}
+
+### a wrong argument of a directive
+query A {
+  books { id @cached(seconds: "a") }
+}
+
+### an argument twice
+query A {
+  book(id: 1, id: 2) { id }
+}
+
+### an input field twice
+query A {
+  books(filter: { genre: NOVEL, genre: ESSAY }) { id }
+}
+
+### two fields of a subscription
+subscription A {
+  loanAdded { id }
+  loanEnded { id }
+}
+
+### deprecated things
+query A {
+  oldest { isbn }
+  books(filter: { genre: PULP }) { id }
+}
+
+### several mistakes
+query A($x: Int) {
+  books(first: "a") { pages }
+  readers
+}
+
+### Relay's own directives
+fragment A on Book @argumentDefinitions(size: { type: "CoverSize" }) {
+  title
+}
+
+### a comment alone -
+# nothing here
+
+### types in a document
+type Shelf {
+  books: [Volume]
+}

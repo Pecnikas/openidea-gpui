@@ -82,7 +82,8 @@ const NGINX_WORDS: &[&str] = &[
 pub(crate) fn language(path: &Path, text: Option<&str>) -> Option<&'static str> {
     let name = path.file_name()?.to_str()?;
     let folder = |n: usize| path.ancestors().nth(n).and_then(|d| d.file_name()).and_then(|n| n.to_str()).unwrap_or("");
-    let conf = name.len() > 5 && name[name.len().saturating_sub(5)..].eq_ignore_ascii_case(".conf");
+    // By bytes: the fifth from the end may be inside a letter of a name that is not ASCII.
+    let conf = name.len() > 5 && name.as_bytes()[name.len() - 5..].eq_ignore_ascii_case(b".conf");
     let site = matches!(folder(1), "sites-available" | "sites-enabled") && !name.contains('.');
     if let Some(id) = unit(name, folder(1), text.map(head)) {
         return Some(id);
@@ -212,6 +213,16 @@ mod tests {
 
     fn detect(path: &str, text: &str) -> Option<&'static str> {
         language(Path::new(path), Some(text))
+    }
+
+    #[test]
+    fn names_in_other_alphabets_are_read_whole() {
+        // The fifth byte from the end is inside a letter of each.
+        for name in ["ьфшт.txt", "заметки.md", "図書館.rs", "книги"] {
+            assert_eq!(detect(name, "x\n"), None, "{name}");
+        }
+        assert_eq!(detect("книги.conf", "app {\n  port = 8080\n  port = ${?PORT}\n}\n"), Some("hocon"));
+        assert_eq!(detect("книги.CONF", "[a]\nb = 1\n"), None);
     }
 
     #[test]

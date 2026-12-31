@@ -278,6 +278,16 @@ Micronaut controllers in Java and Kotlin are indexed next to Spring:
 
 The `HEAD` route Micronaut adds for each `@Get`, management endpoints (`@Endpoint`), routes built in code and Groovy controllers aren't listed. An inherited method is missed when a class between it and the controller doesn't import `io.micronaut.http.annotation`.
 
+### Ktor
+
+Ktor routes in Kotlin are indexed too, from the `routing { … }` blocks of the project (test source sets and excluded folders are skipped):
+
+- `get` / `post` / `put` / `patch` / `delete` / `head` / `options` / `query`, `method` and `handle`, under the paths of the `route`s around them, plus `sse`, `webSocket`, `staticResources`, `staticFiles`, `swaggerUI` and `openAPI`. `authenticate` and other blocks around routes don't change their path.
+- Functions such as `fun Route.orders()` are followed into other files with the prefix they are called under, and so are your own wrappers (`fun Route.admin(build: Route.() -> Unit)`). A function mounted twice is listed twice; one that nothing mounts isn't listed.
+- A path may be a string literal, a `const val` or `val` of a file, object or companion object, a function parameter that callers give one of these, or a `+` or template of them. A route whose path, method or prefix is only known at runtime, or whose name could mean several declarations, is left out rather than shown under a wrong URL.
+- Paths are written the way Ktor writes them: `{id?}`, `{path...}`, `*` and `Regex(…)`. In a generated request they become variables. `ktor.deployment.rootPath`, the port in `application.conf` and type-safe `@Resource` routes aren't read; requests go to `http://localhost:8080`.
+- **Find Clients** in the context menu of the **Endpoints** tool window lists the calls of Ktor's HTTP client next to Feign, `RestTemplate`, `WebClient` and `RestClient` ones, with the base URL of the client's `defaultRequest`. A call is certain only in a `testApplication` test of the same module, when its method and path are written out and one route takes them; any other is a **Possible match**.
+
 ### Flask and FastAPI
 
 Flask and FastAPI routes are indexed too, from the Python files that import either framework (virtualenvs and excluded folders are skipped):

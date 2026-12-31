@@ -561,6 +561,16 @@ pub(crate) static SPECS: &[Spec] = &[
         constructors: NONE,
     },
     Spec {
+        name: "just",
+        language: codebook_tree_sitter_just::LANGUAGE,
+        outline: outline!("just"),
+        highlights: Some(Highlights { query: highlights!("just"), first_wins: false }),
+        fold_nodes: &["recipe", "string", "format_string"],
+        fold_bodies: NONE,
+        imports: &["import", "module"],
+        constructors: NONE,
+    },
+    Spec {
         name: "cmake",
         language: tree_sitter_cmake::LANGUAGE,
         outline: outline!("cmake"),

@@ -563,6 +563,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Warning),
     ),
     builtin(
+        "builtin:kotlin-throw-in-raise",
+        "kotlin-throw-in-raise",
+        "Exception thrown in an Arrow Raise scope",
+        "Kotlin",
+        Some(InspectionLevel::WeakWarning),
+    ),
+    builtin(
         "builtin:yaml-recursive-alias",
         "yaml-recursive-alias",
         "Recursive alias",
