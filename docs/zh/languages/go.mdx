@@ -42,6 +42,8 @@ GOROOT 列表会显示 IDE 找到的 SDK：`PATH` 上的 `go`、`/usr/local/go`�
 
 代码写入它当前所在的目录，因此请先手动生成一次。如果数据源连接的数据库名称不同，则会拒绝执行，因为 go-jet 会写入第二个目录。通过隧道访问的数据源无法使用。
 
+连接该数据库的数据源后，会将生成的表和视图与数据库进行比较。数据库中已不存在的表或列，以及代码中缺少的新列，会在生成的文件和 **Problems** 中显示警告（**Settings › Editor › Inspections › Go**）。在 `table.Book` 或 `table.Book.Title` 上，右键菜单中的 **Show Table in Database** 会在 **Database** 工具窗口中选中该表或列。
+
 GOROOT 和模块缓存会出现在项目视图的 **外部库** 下。
 
 ## JSON to Go Struct
