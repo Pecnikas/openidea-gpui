@@ -113,7 +113,7 @@ fn table(tokens: Node, text: &str) -> Option<DieselTable> {
     let own: Vec<&Node> = names.into_iter().filter(|n| n.start_byte() >= from && n.end_byte() <= end).collect();
     let name = own.last()?;
     let attributes = parts[..body].iter().filter(|n| n.kind() == "token_tree" && of(n).starts_with('['));
-    let sql_name = attributes.filter_map(|n| attribute_value(of(n), "sql_name")).last();
+    let sql_name = attributes.filter_map(|n| attribute_value(of(n), "sql_name")).next_back();
     let schema =
         own.len().checked_sub(2).map(|i| own[i]).filter(|s| text[s.end_byte()..name.start_byte()].trim() == ".");
     Some(DieselTable {
