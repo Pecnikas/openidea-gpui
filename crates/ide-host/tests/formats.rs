@@ -329,3 +329,18 @@ async fn memory_before_while_open_and_after() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     println!("all closed: {} KB more than at the start", resident_kb().saturating_sub(start));
 }
+
+/// Checks publish while edits come in: neither may wait for the other for ever.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn edits_and_checks_do_not_block_each_other() {
+    let f = Fixture::new(&[("app.yaml", "name: x\n")]);
+    let doc = f.show("app.yaml").await;
+    let project = f.host.project("main").unwrap();
+    let edits = tokio::task::spawn_blocking(move || {
+        for i in 0..2000 {
+            edit(&project, doc, &format!("name: x{i}\n"));
+            project.formats.reconfigure();
+        }
+    });
+    tokio::time::timeout(Duration::from_secs(60), edits).await.expect("a deadlock").unwrap();
+}
