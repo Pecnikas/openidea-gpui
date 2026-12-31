@@ -15,6 +15,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `Cargo.toml`, `src/highlighter/languages.rs`, `languages/kotlin/highlights.scm` | Kotlin uses tree-sitter-kotlin-ng and a query written for it | both Kotlin crates export `tree_sitter_kotlin`; the linker picked ng, so the sg query did not compile and Kotlin had no colours |
 | `src/highlighter/highlighter.rs` | `SyntaxHighlighter::try_new` | a test sees a query that does not compile (it fell back to plain text silently) |
 | `src/highlighter/highlighter.rs` | `set_injection_finder`, `InjectionFinder`: the application names parts of a text in other languages, also for grammars without an injections query | the string after a `language=` comment is coloured as that language |
+| `src/highlighter/highlighter.rs` | `InjectionFinder::spans`: parts the application colours itself, moved along with edits | pieces of SQL joined with `+` in Go have no keywords in the SQL grammar |
 | `src/highlighter/highlighter.rs` | an injected language that is not found under its name is looked for in lower case | the text of `<<SQL` in Perl, and a Markdown fence with "SQL" |
 | `src/highlighter/languages.rs`, `languages/java/injections.scm` | Java has an injections query | SQL in MyBatis, Spring Data and JPA query annotations is highlighted |
 | `src/highlighter/registry.rs` | `ThemeStyle.background` | the markup of documentation comments has a background in Islands Light |
