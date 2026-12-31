@@ -52,6 +52,9 @@ class OrderRepository(private val dsl: DSLContext) {
     fun close(id: Long): Int =
         dsl.execute("update orders set status = 'CLOSED' " + "where id = ?", id)
 
+    fun largest(): BigDecimal? =
+        dsl.fetchValue("select max(total) from orders where status <> 'CLOSED'") as BigDecimal?
+
     // Names written out: Navigate › Related Symbol works on them too.
     fun statuses(): List<String> =
         dsl.select(DSL.field(DSL.name("order_totals", "status"), String::class.java))
