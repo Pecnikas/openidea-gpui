@@ -15,6 +15,7 @@ mod php;
 mod php_modern;
 mod php_statements;
 mod regexp;
+mod rust;
 mod yaml;
 
 pub(super) use php::has_comment;
@@ -96,12 +97,16 @@ const HTML: &[Rule] = &[
 const YAML: &[Rule] =
     &[rule("yaml-recursive-alias", yaml::recursive_alias), rule("yaml-incompatible-types", yaml::incompatible_types)];
 
+const RUST: &[Rule] =
+    &[rule("rust-blocking-in-async", rust::blocking), rule("rust-blocking-files-in-async", rust::blocking_files)];
+
 fn rules(lang: &str) -> &'static [Rule] {
     match lang {
         "javascript" | "javascriptreact" | "typescript" | "typescriptreact" | "vue" | "svelte" => JAVASCRIPT,
         "php" => PHP,
         "html" => HTML,
         "yaml" => YAML,
+        "rust" => RUST,
         _ => &[],
     }
 }

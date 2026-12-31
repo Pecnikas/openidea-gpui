@@ -13,7 +13,7 @@ fn default_address(framework: &str) -> &'static str {
         "Flask" => "http://127.0.0.1:5000",
         "FastAPI" | "Django" | "Laravel" | "Symfony" => "http://127.0.0.1:8000",
         "ASP.NET Core" => "http://localhost:5000",
-        "Express" | "Fastify" | "NestJS" | "Koa" | "Hono" => "http://localhost:3000",
+        "Express" | "Fastify" | "NestJS" | "Koa" | "Hono" | "Axum" => "http://localhost:3000",
         _ => "http://localhost:8080",
     }
 }

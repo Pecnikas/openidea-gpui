@@ -80,6 +80,47 @@ A single test runs as `cargo test -- <path> --exact`. Results appear in the test
 
 A `.rs` file with no `Cargo.toml` that has a `[package]` in any folder above it runs on its own, with no Cargo project and nothing written beside it. Its `fn main` gets a gutter icon, and so does the file's context menu in the project tree; a file with only tests runs as a whole with `rustc --test`, and its single tests and `mod tests` run by name. The configuration is **Rust Single File**: source file, compiler, compiler flags (`--edition 2024` by default), program arguments and whether to build the tests. The compiler is the `rustc` of the toolchain chosen in **Settings › Languages › Rust**, else the one on `PATH`; with none, nothing starts and nothing is downloaded. The binary is built with debug information into a folder of its own in the run cache, which is deleted when the run or the debug session ends. Compiler messages link to the file and line. Files of a Cargo package, its examples, integration tests, benchmarks and doctests keep running with Cargo.
 
+## Axum routes
+
+The routes of [Axum](/en/guide/http-client#axum) applications are listed in the **Endpoints** tool window and Search Everywhere with their whole paths, and routes that would make the program panic at startup are marked while you type.
+
+## Blocking calls in async code
+
+In files that use Tokio, calls that block a thread of the runtime are marked inside `async fn` and `tokio::spawn(async { … })`: `std::thread::sleep`, `futures::executor::block_on`, `reqwest::blocking::get` and `std::net::TcpStream::connect` as warnings, functions of `std::fs` as weak warnings. `Alt+Enter` replaces those that `tokio::time` or `tokio::fs` has, with `.await`. Tests, closures (as given to `spawn_blocking`) and file access in `main` are left alone. A lock held across `.await` is reported by Clippy, which you can choose as the external linter.
+
+Both inspections are under **Rust** in **Settings › Editor › Inspections**.
+
+## GPUI hot reload
+
+For a package that depends on `gpui` 0.3 or later (or `gpui-pre`), the run configurations have a **hot reload** entry per binary, of the type **GPUI Hot Reload**. It starts the application with `dx serve --hot-patch`: an edit of a `render` function shows in the running window about when the crate has been compiled, and the window keeps its state. Save the file to apply it.
+
+- It needs the Dioxus CLI in the version your GPUI expects. When `dx` is missing, the message has the `cargo install` command for it; the IDE installs nothing by itself.
+- GPUI's `hot-reload` feature is switched on for the run only; `Cargo.toml` stays as it is. The build goes to a folder of its own, so the first one takes as long as a clean build.
+- `dx` patches the binary and the other crates of the workspace, but not a `src/lib.rs` beside `src/main.rs` in the same package. The IDE says so when such a package is started; put the views or the binary in a package of their own.
+- A change of a struct's fields needs a restart.
+- The telemetry of `dx` is off (`DX_TELEMETRY_ENABLED=false` in the configuration's environment).
+
+The **GPUI Actions** plugin ([`plugins/official/gpui`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/gpui)) adds gutter arrows from an action to its key bindings, handlers and menu items, from a key binding to the handlers and from a handler to the keys, live templates (`gpuiview`, `gpuicomp`, `gpuiactions`, `gpuikey`, `gpuion`, `gpuispawn`, `gpuitest`) and the file template **GPUI View**.
+
+GPUI's inspector shows where an element was created as `path:line:column`. Paste it into **Go to File** (`⌘⇧O` / `Ctrl+Shift+N`) to open it.
+
+## Diesel
+
+- `diesel::table!` macros are compared with the connected database: tables and columns it doesn't have are marked, and so is a table whose macro leaves out columns. Run **diesel migration run** or `diesel print-schema` to bring them together.
+- The fields of a struct with `#[diesel(table_name = …)]` that derives `Selectable`, `Insertable`, `AsChangeset` or `Identifiable` are checked against the columns of its `table!` macro, also in another file, without a database.
+- A package with a `diesel.toml` has the run configurations **diesel migration run**, **redo**, **revert** and **list**. They need the Diesel CLI, which takes `DATABASE_URL` from the environment or `.env`.
+- **Tools › New Diesel Migration…** makes a migration folder with an empty `up.sql` and `down.sql` where `diesel.toml` says, without the CLI.
+
+## Checking dependencies
+
+**Tools › Check Cargo Dependencies** runs those of these tools that are installed on the workspace and lists what they find in **Problems**:
+
+- `cargo-audit`: crates with a security advisory, unmaintained and yanked ones,
+- `cargo-deny`, when the project folder has a `deny.toml`: its errors and warnings,
+- `cargo-machete`: dependencies that a package doesn't use.
+
+A problem is shown at the entry of the `Cargo.toml` that has the crate; for one that another crate brings in, at the entry that leads to it. Nothing is installed or changed; cargo-audit and cargo-deny download the RustSec advisory database.
+
 ## Publish order
 
 Select a workspace member in the **Cargo** tool window and click **Show Publish Order** (also in **Tools**) to preview what publishing it takes. The dialog lists the local crates it needs, dependencies first and the member last, each once; dev-only dependencies are left out. Each step shows why it is there and what blocks it: `publish = false`, a path dependency without a version, a dependency cycle, or a crate that is expected on crates.io but publishes only to other registries are blockers; an unreachable path dependency outside the workspace or an alternate registry that cannot be matched offline is marked unknown. Whether a version is already on the registry is never checked. Enter opens a step's `Cargo.toml`. It is a preview only: nothing is published and no manifest changes.

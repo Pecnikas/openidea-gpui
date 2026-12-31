@@ -1,5 +1,5 @@
 //! The HTTP endpoints a project declares: a scan for the files that could declare a route (Spring, Micronaut and
-//! JAX-RS, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go) and their list, which Search
+//! JAX-RS, Flask, FastAPI and Django, Laravel and Symfony, ASP.NET Core, Node.js, Go, Axum) and their list, which Search
 //! Everywhere, the Endpoints tool window and the editor's endpoint icons show. Each framework has its parser in a
 //! module of its own.
 
@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 mod aspnet;
+mod axum;
 mod django;
 mod drf;
 mod go;
@@ -239,6 +240,19 @@ const GO: RouteFiles = RouteFiles {
     generated: &[],
 };
 
+/// Axum routes: Rust sources that name a router or what one is made of (constants with a path, `pub use` of a
+/// function that makes one), and the manifests, which say what a crate is called and which Axum it uses. Not the
+/// tests, whose routers serve nobody.
+const RUST: RouteFiles = RouteFiles {
+    extensions: &["rs", "toml"],
+    rules: &[RouteRule {
+        words: &["axum", "Router", "::router", "::routes", "utoipa", "&str = \"/", "[package]", "[workspace"],
+        owners: &[],
+    }],
+    skipped: &["target", "tests", "benches", "node_modules"],
+    generated: &[],
+};
+
 impl RouteFiles {
     fn declares_routes(&self, path: &Path) -> bool {
         path.extension()
@@ -345,7 +359,7 @@ fn scan_roots(root: &Path, content_roots: Vec<PathBuf>) -> Vec<PathBuf> {
     roots
 }
 
-const KINDS: &[RouteFiles] = &[SPRING, PYTHON, PHP, ASPNET, NODE, GO];
+const KINDS: &[RouteFiles] = &[SPRING, PYTHON, PHP, ASPNET, NODE, GO, RUST];
 /// Java and Kotlin sources that call an endpoint: the clients Find Clients lists.
 const CLIENTS: RouteFiles = RouteFiles {
     extensions: &["java", "kt"],
@@ -481,6 +495,14 @@ fn endpoint_cache() -> &'static EndpointCache {
     ENDPOINTS.get_or_init(Default::default)
 }
 
+type SourceCache = Mutex<std::collections::HashMap<PathBuf, Arc<Vec<RouteSource>>>>;
+
+/// The Rust route sources of a project as they are saved: checking one that is being edited needs the others.
+fn rust_cache() -> &'static SourceCache {
+    static SOURCES: std::sync::OnceLock<SourceCache> = std::sync::OnceLock::new();
+    SOURCES.get_or_init(Default::default)
+}
+
 /// Whether a change of this file can change the endpoint list.
 pub fn is_route_source(path: &Path) -> bool {
     path.extension()
@@ -493,6 +515,9 @@ pub fn is_route_source(path: &Path) -> bool {
 pub(crate) fn sources_changed<'a>(root: &Path, changed: impl IntoIterator<Item = &'a PathBuf>) {
     if changed.into_iter().any(|p| is_route_source(p)) {
         EPOCH.fetch_add(1, Ordering::SeqCst);
+        if let Ok(mut cache) = rust_cache().lock() {
+            cache.remove(root);
+        }
         if let Ok(mut cache) = endpoint_cache().lock() {
             cache.remove(root);
         }
@@ -531,6 +556,7 @@ fn index_endpoints(sources: &[RouteSource]) -> Vec<Endpoint> {
     found.extend(aspnet::endpoints(sources));
     found.extend(node::endpoints(sources));
     found.extend(go::endpoints(sources));
+    found.extend(axum::read(sources).endpoints);
     found.sort_by(|a, b| {
         let key = |e: &Endpoint| (e.url.len(), e.url.clone(), e.method.clone(), e.path.clone(), e.line);
         key(a).cmp(&key(b))
@@ -612,7 +638,84 @@ pub async fn routes_url(host: &Host, window: &str, endpoint: Endpoint) -> IdeRes
     host.blocking(move || Ok(format!("{}{}", request::address(&endpoint, &root), endpoint.url))).await
 }
 
-ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url);
+/// What Axum refuses about a path when it builds the router.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum RouteMistake {
+    /// The path doesn't start with `/`.
+    NoSlash,
+    /// `/:id` and `/*rest`: Axum 0.8 writes them `/{id}` and `/{*rest}`.
+    OldCapture,
+    /// `nest` at `/`.
+    NestAtRoot,
+    /// Another route has the path: `GET /users`, and where it is registered.
+    Overlap { route: String, path: ide_core::IpcPath, line: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RouteProblem {
+    /// The path as it is written, with its quotes.
+    pub range: ide_core::Range,
+    pub mistake: RouteMistake,
+    /// The path that is meant.
+    pub fix: Option<String>,
+}
+
+/// The mistakes in the Axum routes of the file `path`, whose text is `text`: ones that compile and panic when the
+/// program starts.
+#[command(trust = trusted)]
+pub async fn routes_problems(
+    host: &Host,
+    window: &str,
+    path: ide_core::IpcPath,
+    text: String,
+) -> IdeResult<Vec<RouteProblem>> {
+    let root = host.project(window)?.root.clone();
+    let cached = rust_cache().lock().ok().and_then(|c| c.get(&root).cloned());
+    let sources = match cached {
+        Some(sources) => sources,
+        None => {
+            let epoch = EPOCH.load(Ordering::SeqCst);
+            let sources = Arc::new(route_sources(host, window, &[RUST]).await?);
+            if EPOCH.load(Ordering::SeqCst) == epoch
+                && let Ok(mut cache) = rust_cache().lock()
+            {
+                cache.insert(root, sources.clone());
+            }
+            sources
+        }
+    };
+    host.blocking(move || Ok(problems_in(&sources, path, text))).await
+}
+
+fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -> Vec<RouteProblem> {
+    let others = sources.iter().filter(|s| s.path != path).cloned();
+    let edited = RouteSource { path: path.clone(), text };
+    let sources: Vec<RouteSource> = others.chain([edited.clone()]).collect();
+    let source = source::Source::new(&edited.text, source::Lang::Jvm);
+    let at = |byte| {
+        let (line, col) = source.position(byte);
+        ide_core::Pos::new(line, col)
+    };
+    let found = axum::read(&sources).problems.into_iter().filter(|p| p.path == path.0);
+    found
+        .map(|p| RouteProblem {
+            range: ide_core::Range::new(at(p.range.start), at(p.range.end)),
+            mistake: match p.mistake {
+                axum::Mistake::NoSlash => RouteMistake::NoSlash,
+                axum::Mistake::OldCapture => RouteMistake::OldCapture,
+                axum::Mistake::NestAtRoot => RouteMistake::NestAtRoot,
+                axum::Mistake::Overlap { route, file, line } => {
+                    RouteMistake::Overlap { route, path: file.into(), line }
+                }
+            },
+            fix: p.fix,
+        })
+        .collect()
+}
+
+ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems);
 
 #[cfg(test)]
 mod tests {
@@ -766,6 +869,21 @@ mod tests {
         let found = endpoints_in(Path::new("Menu.java"), java);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].controller, "Menu");
+    }
+
+    #[test]
+    fn the_text_being_edited_is_checked_against_the_saved_routes() {
+        let source = |path: &str, text: &str| RouteSource { path: PathBuf::from(path).into(), text: text.to_owned() };
+        let main = "use axum::{Router, routing::get};\nfn app() -> Router { users::router().route(\"/😀\", get(a)).route(\"/me\", get(b)) }\n";
+        let users =
+            "use axum::{Router, routing::get};\npub fn router() -> Router { Router::new().route(\"/me\", get(me)) }\n";
+        let saved = [source("/p/src/main.rs", "fn main() {}"), source("/p/src/users.rs", users)];
+        let found = problems_in(&saved, PathBuf::from("/p/src/main.rs").into(), main.to_owned());
+        let mistake =
+            RouteMistake::Overlap { route: "GET /me".into(), path: PathBuf::from("/p/src/users.rs").into(), line: 1 };
+        let range = ide_core::Range::new(ide_core::Pos::new(1, 64), ide_core::Pos::new(1, 69));
+        assert_eq!(found, [RouteProblem { range, mistake, fix: None }]);
+        assert_eq!(problems_in(&saved, PathBuf::from("/p/src/users.rs").into(), users.to_owned()), []);
     }
 
     #[test]

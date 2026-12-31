@@ -6713,6 +6713,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-go 0.25.0",
+ "tree-sitter-rust",
  "url",
  "uuid",
  "windows-sys 0.61.2",
