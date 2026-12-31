@@ -1,6 +1,6 @@
 //! The inspections of Markdown files: a generated table of contents that no longer lists the headings, a heading without
 //! a space after its marker, and link definitions that nothing uses or that repeat an earlier label. Alt+Enter updates
-//! the table and adds the space.
+//! the table and adds the space. Links that lead nowhere are the host's to find; they are only worded here.
 
 use crate::backend::Backend;
 use crate::editor::DocView;
@@ -10,6 +10,7 @@ use crate::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::{Diagnostic, Pos, Severity};
+use ide_host::formats::markdown as links;
 use markdown::mdast::Node;
 use regex::Regex;
 use std::collections::HashSet;
@@ -22,6 +23,9 @@ pub const HEADER_SPACE: &str = "markdown-header-space";
 pub const UNUSED_DEFINITION: &str = "markdown-unused-link-definition";
 pub const DUPLICATE_DEFINITION: &str = "markdown-duplicate-link-definition";
 pub const PRODUCERS: [&str; 4] = [OUTDATED_TOC, HEADER_SPACE, UNUSED_DEFINITION, DUPLICATE_DEFINITION];
+/// Those the host reports, `ide_formats::markdown`.
+const LINKS: [&str; 4] =
+    [links::MISSING_FILE, links::MISSING_HEADING, links::UNDEFINED_LABEL, links::MISSING_NOTE];
 const DELAY: Duration = Duration::from_millis(300);
 const MAX_TEXT: usize = 100_000;
 
@@ -45,6 +49,48 @@ fn message(producer: &str) -> &'static str {
         HEADER_SPACE => "A heading needs a space after the '#' marker",
         UNUSED_DEFINITION => "Unused link definition",
         _ => "Duplicate link definition",
+    }
+}
+
+/// What the host says of links, in the language of the app: its messages quote one or two names.
+fn worded(message: &str) -> Option<String> {
+    const FORMS: [&str; 7] = [
+        "File \"{name}\" does not exist",
+        "Folder \"{name}\" does not exist",
+        "There is no note \"{name}\"",
+        "There is no heading \"{name}\" in \"{file}\"",
+        "There is no heading \"{name}\"",
+        "Link label \"{name}\" is not defined",
+        "Change to \"{name}\"",
+    ];
+    FORMS.iter().find_map(|form| {
+        let (before, after) = form.split_once("{name}")?;
+        let rest = message.strip_prefix(before)?;
+        let Some((between, end)) = after.split_once("{file}") else {
+            return Some(crate::locale::message(form, "name", rest.strip_suffix(after)?));
+        };
+        let (name, file) = rest.strip_suffix(end)?.rsplit_once(between)?;
+        Some(crate::locale::messages(form, &[("name", name), ("file", file)]))
+    })
+}
+
+pub fn translate(source: &str, items: &mut [Diagnostic]) {
+    if LINKS.contains(&source) {
+        for item in items {
+            item.message = worded(&item.message).unwrap_or_else(|| item.message.clone());
+        }
+    }
+}
+
+/// Leaves out the fixes of inspections that are off, and words the others.
+pub fn tidy(backend: &Backend, actions: &mut Vec<ide_lsp::types::CodeAction>) {
+    let of = |a: &ide_lsp::types::CodeAction| {
+        let code = a.diagnostics.first()?.server.as_deref()?;
+        LINKS.into_iter().find(|l| *l == code)
+    };
+    actions.retain(|a| of(a).is_none_or(|producer| crate::inspections::is_on_in(backend, producer)));
+    for action in actions.iter_mut().filter(|a| of(a).is_some()) {
+        action.title = worded(&action.title).unwrap_or_else(|| action.title.clone());
     }
 }
 
@@ -237,6 +283,29 @@ mod tests {
         let mut out = crate::actions::splice(&text, &edits);
         out.insert(carried.select.0, '¦');
         Some(out)
+    }
+
+    #[test]
+    fn what_the_host_says_of_links_is_translated() {
+        crate::locale::set("ru");
+        let shown = [
+            "File \"a \"b\".md\" does not exist",
+            "There is no heading \"x\" in \"план.md\"",
+            "There is no heading \"x\"",
+            "Change to \"docs/{name}.md\"",
+        ]
+        .map(|m| worded(m).unwrap());
+        crate::locale::set("en");
+        assert_eq!(
+            shown,
+            [
+                "Файл «a \"b\".md» не существует",
+                "В «план.md» нет заголовка «x»",
+                "Нет заголовка «x»",
+                "Заменить на «docs/{name}.md»"
+            ]
+        );
+        assert_eq!(worded("Something else"), None);
     }
 
     #[test]

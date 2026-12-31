@@ -2013,7 +2013,7 @@ impl CompletionProvider for Provider {
 fn has_own_triggers(language: &str) -> bool {
     const LANGUAGES: &str = "c cpp objective-c objective-cpp csharp fsharp razor java kotlin scala groovy gsp jsp go \
         gohtml rust python ruby erb php blade twig javascript javascriptreact typescript typescriptreact vue svelte \
-        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart markdown mdx";
+        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart mdx";
     LANGUAGES.split_whitespace().any(|own| own == language)
 }
 
@@ -2891,7 +2891,9 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                return self.publish(path.to_path_buf(), source, items.clone(), cx);
+                let mut items = items.clone();
+                crate::mdproblems::translate(source, &mut items);
+                return self.publish(path.to_path_buf(), source, items, cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {

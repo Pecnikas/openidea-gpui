@@ -80,6 +80,7 @@ JSON、YAML、TOML、XML、Protocol Buffers、Dockerfile、Makefile、HOCON、ng
 
 - **justfile** — 语法、未知的配方和变量、参数个数以及循环依赖，包括通过 `import` 和 `mod` 引入的内容。“转到声明”可跳转到配方、变量和文件，每个配方旁都有运行图标。只有运行配方时才需要 `just` 本身。
 - **GraphQL** — 按由所有 schema 文件组成的同一个 schema 检查操作和 schema 文件，包括 `extend type`。由 `.graphqlrc`、`graphql.config.*` 和 `package.json` 的 `graphql` 键指定文件（脚本只读取字面量形式的 `schema` 和 `documents`）；没有配置时，使用文件所在的、类型不冲突的最大文件夹。位于 URL 或由脚本生成的 schema 不会加载，此时只检查操作自身的内容。TypeScript 等语言中的查询不会检查。
+- **Markdown** — 按项目检查链接：不存在的文件、文件夹或图片，不存在的标题（锚点规则与 GitHub 相同），以及未定义的链接标签。每一项都是单独的检查，只有一个可能的名称时，**Alt+Enter** 会给出修正。可以补全路径、标题和标签；悬停在链接上会显示目标的开头；标题支持查找用法，重命名标题时会一并修改指向它的所有链接。在带有 `.obsidian`、`.marksman.toml` 或 `.moxide.toml` 的文件夹中，`[[…]]` 也是链接。不检查网址、`/docs/x` 这类站点路径和模板。`.mdx` 文件只作为链接的目标读取。
 - **requirements.txt** — 依赖或选项中的错误、重复列出的包，以及与 `-r` 和 `-c` 引入的文件无法同时满足的版本；“转到声明”可打开这些文件。
 
 如果想改用语言服务器，请在 **设置 › 语言与框架 › Language Servers › Instead of the built-in support** 中打开并安装它。LemMinX 还会按 XSD 校验 XML 文档，内置支持不做这项校验。
@@ -151,7 +152,7 @@ JSON、YAML、TOML、XML、Protocol Buffers、Dockerfile、Makefile、HOCON、ng
 | Log                 | `log`              | `.log`                                                      | 是   | —           | —                                                                                                 | —                        |
 | Lua                 | `lua`              | `.lua`, `.luau`, `.rockspec`                                | 是   | 是          | **lua-language-server**                                                                           | —                        |
 | Makefile            | `makefile`         | `.mk`, `.mak`, `.make`                                      | 是   | 是          | 内置                                                                                                 | —                        |
-| Markdown          | `markdown`         | `.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, …          | 是  | 是           | **marksman** → markdown-oxide                                                                | —                     |
+| Markdown          | `markdown`         | `.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, …          | 是  | 是           | 内置（可选 **marksman** → markdown-oxide）                                                                | —                     |
 | MDX                 | `mdx`              | `.mdx`                                                      | 是   | 是          | **mdx-language-server**                                                                           | —                        |
 | nginx               | `nginx`            | `nginx.conf`, `.nginx`, …                                   | 是            | —           | 内置                                                                                                | —                        |
 | Nix                 | `nix`              | `.nix`                                                      | 是   | 是          | nil → nixd                                                                                        | —                        |
