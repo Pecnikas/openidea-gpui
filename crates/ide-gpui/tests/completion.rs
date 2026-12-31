@@ -176,14 +176,17 @@ fn the_address_of_a_markdown_link_completes_while_it_is_typed(cx: &mut TestAppCo
     // The live templates come after them.
     let lists = |s: &gpui_kit::component::input::EditorState, first: &[&str]| {
         let menu = s.completion_menu_state();
-        menu.open && menu.items.len() > first.len() && first.iter().zip(&menu.items).all(|(l, i)| *l == i.label)
+        menu.open && menu.items.len() >= first.len() && first.iter().zip(&menu.items).all(|(l, i)| *l == i.label)
     };
     rig.cx.simulate_keystrokes("# space x enter");
     stays_closed(&mut rig, &state);
     rig.cx.simulate_keystrokes("[ a ] (");
     let s = state.clone();
     rig.until_clocked("the files", move |cx| s.read_with(cx, |s, _| lists(s, &["guide.md"])));
-    rig.cx.simulate_keystrokes("g u enter");
+    rig.cx.simulate_keystrokes("g u");
+    rig.settle(Duration::from_millis(500));
+    assert!(state.read_with(&rig.cx, |s, _| lists(s, &["guide.md"])), "what is typed narrows the list");
+    rig.cx.simulate_keystrokes("enter");
     rig.settle(Duration::from_millis(300));
     assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "# x\n[a](guide.md)");
     rig.cx.simulate_keystrokes("#");
