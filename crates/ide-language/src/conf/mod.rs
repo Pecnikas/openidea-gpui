@@ -5,6 +5,9 @@
 
 pub mod detect;
 pub mod hocon;
+pub mod nginx;
+#[cfg(test)]
+mod test_files;
 
 use crate::syntax::lines::LineIndex;
 use ide_core::{OutlineItem, Pos, Range, SymbolKind};
@@ -115,7 +118,7 @@ pub struct Suggestion {
 /// Implementations answer `None` for a missing, binary or too large file.
 pub trait ConfFiles {
     fn read(&self, path: &std::path::Path) -> Option<std::sync::Arc<str>>;
-    /// The names of the files directly in `dir`.
+    /// The names of the files and folders directly in `dir`.
     fn list(&self, dir: &std::path::Path) -> Vec<String>;
 }
 
