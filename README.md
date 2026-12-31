@@ -52,6 +52,8 @@ tar xzf OpenIDEA-GPUI-*-linux-x86_64.tar.gz
 cd openidea-gpui-*/ && ./install.sh
 ```
 
+**Windows** (x86_64, new in 0.4.0): unpack the `.zip` and start `openidea-gpui.exe`. The build is not signed: if SmartScreen stops it, choose **More info → Run anyway**.
+
 ## Build from source
 
 You need Rust 1.100 and, on macOS, the Xcode command line tools. Linux packages are listed in [packaging](packaging/README.md).

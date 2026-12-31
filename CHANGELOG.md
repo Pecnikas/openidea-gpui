@@ -4,7 +4,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-## [0.4.0] - Unreleased
+## [0.4.0] - 2026-12-31
 
 Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
 
@@ -228,6 +228,16 @@ Inspections and quick fixes that work without a language server, Emmet and inlin
 - Database: connections to OceanBase, Manual mode after a typed COMMIT, rollback after a failed ALTER, SQL Server triggers and routines, and details missing from the DDL of PostgreSQL. Long ClickHouse rows load faster. Quotes are escaped when you paste into a string.
 - A slow marketplace no longer delays the plugins.
 - Code Vision rows no longer jump while scrolling. Escape closes Quick Documentation in Vim mode. Turning on one inspection code of a language server no longer turns on the others.
+
+### Known issues
+
+- This is the first release for Windows. It was tried mostly by automatic tests, so expect rough edges and please report them.
+- Windows: characters typed with AltGr may start shortcuts.
+- Windows: opening the app a second time starts a second process.
+- The builds are not signed by Apple or Microsoft, so macOS and Windows warn at the first start. The notes under Install say what to do.
+- Agent tasks saved by 0.4.0 may not be read correctly by 0.3.0 if you go back to it.
+- Apply Patch: a file that Git ignores and that a patch overwrites is not kept in Local History.
+- Maven: before a launch cleans by itself, only `target` is checked for files tracked by Git. A build folder with another name, and files in `target` that Git does not track, are not protected.
 
 ## [0.3.0] - 2026-12-23
 
