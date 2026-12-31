@@ -353,7 +353,7 @@ pub fn check(format: Format, path: &Path, text: &str) -> Vec<Problem> {
                         let at = line.whole.start + i;
                         let slashes = text[..at].len() - text[..at].trim_end_matches('\\').len();
                         let digits = text.get(at + 2..at + 6).is_some_and(|h| h.bytes().all(|b| b.is_ascii_hexdigit()));
-                        if slashes % 2 == 0 && !digits {
+                        if slashes.is_multiple_of(2) && !digits {
                             out.push(Problem::error(at..at + 2, "`\\u` takes four hexadecimal digits.", "unicode"));
                         }
                     }
