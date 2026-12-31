@@ -914,6 +914,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::kotlinfill::FillMissingArguments>("Code", "code.fillMissingArguments", "Fill Missing Arguments"),
         a::<crate::kotlinfill::FillAllArguments>("Code", "code.fillAllArguments", "Fill All Arguments"),
         a::<crate::golang::GoModGet>("Code", "go.addModule", "Add Go Module\u{2026}"),
+        a::<crate::gojet::RegenerateGoJetCode>("Code", "go.regenerateJet", crate::gojet::TITLE),
+        a::<crate::gojet::ShowGoJetTable>("Code", "go.showJetTable", crate::gojet::SHOW),
         a::<crate::templates::InsertLiveTemplate>("Code", "code.insertLiveTemplate", "Insert Live Template\u{2026}"),
         a::<crate::templates::SurroundWith>("Code", "code.surroundWith", "Surround With\u{2026}"),
         a::<crate::actions::Unwrap>("Code", "code.unwrap", "Unwrap/Remove\u{2026}"),
