@@ -2632,7 +2632,7 @@ pub struct MavenSettings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MavenRunTestsUsing {
-    /// OpenIDEA's JUnit Platform runner on the language server's test classpath (`java/junit-runner`).
+    /// OpenIDEA's JUnit Platform runner on the language server's test classpath (`toolkits/java/junit-runner`).
     #[default]
     Ide,
     /// Surefire (`mvn test -Dtest=…`).
