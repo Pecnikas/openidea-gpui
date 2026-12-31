@@ -8,6 +8,7 @@ mod configuration;
 mod csharp_types;
 mod diesel;
 mod editor;
+mod embedded_sql;
 mod external;
 mod folding;
 mod go_errors;
@@ -102,6 +103,7 @@ pub use configuration::{ConfigurationKey, maven_placeholders};
 pub use csharp_types::CsharpType;
 pub use diesel::{DieselColumn, DieselModel, DieselTable};
 pub use editor::{EditorGrammar, editor_grammars};
+pub use embedded_sql::{EmbeddedSql, VALUE as SQL_VALUE};
 pub use external::{ExternalFold, ExternalSymbol, ExternalSyntax, ExternalToken, set_external_syntax};
 pub use go_layout::{FieldOrder, FieldOrderUse, StructLayout};
 pub use go_signature::GoFunction;
@@ -129,6 +131,7 @@ pub use kotlin_ts::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
 };
+pub use langcomment::sql_tokens;
 pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};

@@ -303,6 +303,7 @@ pub mod smartkeys;
 pub mod snippet;
 pub mod solutionfolders;
 pub mod spock;
+pub mod sqlstrings;
 pub mod startup;
 pub mod statusbar;
 pub mod strclip;

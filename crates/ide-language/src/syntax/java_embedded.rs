@@ -50,7 +50,7 @@ fn embedded(class: &str, attribute: &str) -> Option<Embedded> {
 
 const PACKAGES: &[&str] = &["org.springframework.", "org.apache.ibatis."];
 
-type Tokens = Vec<(Range<usize>, K)>;
+pub(super) type Tokens = Vec<(Range<usize>, K)>;
 
 impl Syntax {
     /// The pieces of the languages inside the annotation strings of a Java file, by bytes, in order; none spans lines.
@@ -176,6 +176,12 @@ fn literals(value: Node, out: &mut Vec<Range<usize>>) {
     }
 }
 
+/// The tokens of the SQL that `parts` of `text` are joined into.
+pub(super) fn sql_pieces(parts: &[Range<usize>], text: &str, out: &mut Tokens) {
+    let joined: String = parts.iter().map(|r| &text[r.clone()]).collect();
+    place(&sql(&joined, SQL_KEYWORDS), parts, text, out);
+}
+
 /// `tokens` of the joined `parts` at their places in `text`, cut where a part or a line ends.
 fn place(tokens: &Tokens, parts: &[Range<usize>], text: &str, out: &mut Tokens) {
     let mut start = 0;
@@ -205,7 +211,8 @@ const SQL_KEYWORDS: &str = " add all alter and any as asc between by case cast c
     procedure range recursive references replace returning revoke right rollback row rows select set some table then \
     to trigger true truncate unbounded union unique update user using values view when where window with bigint binary \
     bit blob boolean char character clob date decimal double float int integer json numeric real smallint text time \
-    timestamp tinyint uuid varchar ";
+    timestamp tinyint uuid varchar bigserial bytea concurrently conflict do explain extension jsonb nothing schema \
+    sequence serial temp temporary timestamptz ";
 
 /// JPQL and HQL: names of entities such as `User` are no keywords, unlike in SQL.
 const JPQL_KEYWORDS: &str = " select from where and or not as join left right inner outer full cross fetch on with \
@@ -286,6 +293,8 @@ fn sql(text: &str, keywords: &str) -> Tokens {
             (s.quoted(c), Some(K::Variable))
         } else if c.is_ascii_digit() {
             (s.number(), Some(K::Number))
+        } else if c == '$' && rest[1..].starts_with(|c: char| c.is_ascii_digit()) {
+            (s.run(1, |c| c.is_ascii_digit()), Some(K::Attribute))
         } else if matches!(c, ':' | '?') && s.run(1, is_word) > 1 {
             (s.run(1, is_word), Some(K::Attribute))
         } else if is_word(c) {

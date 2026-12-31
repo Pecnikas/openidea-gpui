@@ -911,6 +911,17 @@ fn django_item(option: &ide_language::django::Completion, text: &Rope, range: Ra
     }
 }
 
+/// A table or column in the SQL of a string.
+fn sql_item(name: &ide_db::names::Name, text: &Rope, range: Range<usize>) -> CompletionItem {
+    CompletionItem {
+        kind: Some(crate::sqlstrings::kind(name.kind)),
+        // The list shows this one.
+        detail: Some(name.detail.clone()).filter(|d| !d.is_empty()),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(&name.name, &name.detail, text, range.end)
+    }
+}
+
 /// A method that starts a request, or a name of the script API.
 fn http_item(item: &crate::httpedit::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     use ide_lsp::types::CompletionKind as K;
@@ -1471,6 +1482,11 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|v| !only_templates && crate::django::applies(&v.read(cx).language))
             .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
+        let sql = self
+            .view
+            .upgrade()
+            .filter(|v| !only_templates && crate::sqlstrings::applies(&v.read(cx).language))
+            .map(|v| (text.clone(), v.read(cx).language.clone()));
         let requirements = self
             .view
             .upgrade()
@@ -1533,6 +1549,13 @@ impl CompletionProvider for Provider {
                         crate::django::complete(&host, &w, path, rope.to_string(), offset, &language).await
                 {
                     let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((rope, language)) = sql
+                    && let Some((range, names)) =
+                        crate::sqlstrings::complete(&host, &w, &language, &rope.to_string(), offset).await
+                {
+                    let items = names.iter().map(|n| sql_item(n, &rope, range.clone())).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
                 if let Some((path, range)) = requirements
