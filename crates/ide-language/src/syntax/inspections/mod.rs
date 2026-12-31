@@ -19,6 +19,7 @@ mod regexp;
 mod rust;
 mod yaml;
 
+pub(super) use kotlin::without_contexts;
 pub(super) use php::has_comment;
 pub(super) use php_modern::is_pure;
 
