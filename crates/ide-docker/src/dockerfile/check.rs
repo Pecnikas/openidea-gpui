@@ -46,14 +46,17 @@ pub(super) struct Checker<'a> {
     pub doc: &'a Document,
     pub model: &'a Model,
     pub found: Vec<Problem>,
+    /// The instruction being checked.
+    index: usize,
 }
 
 /// The problems of `doc`, in file order. Paths are checked when there is a `project` to look in.
 pub fn check(doc: &Document, model: &Model, project: Option<&Project>) -> Vec<Problem> {
-    let mut checker = Checker { doc, model, found: Vec::new() };
+    let mut checker = Checker { doc, model, found: Vec::new(), index: 0 };
     checker.directives();
     checker.structure();
     for (i, ins) in doc.instructions.iter().enumerate() {
+        checker.index = i;
         checker.instruction(ins, i);
     }
     checker.stage_uses();
@@ -473,9 +476,22 @@ impl Checker<'_> {
         let target = value(&["target", "dst", "destination"]);
         if kind == "secret" && target.is_none() && value(&["id"]).is_none() && value(&["source", "src"]).is_none() {
             self.error(whole, "mount-option", "A `secret` mount needs an `id`");
-        } else if matches!(kind.as_str(), "bind" | "cache" | "tmpfs") && target.is_none_or(str::is_empty) {
-            self.error(whole, "mount-option", format!("A `{kind}` mount needs a `target`"));
+        } else if matches!(kind.as_str(), "bind" | "cache" | "tmpfs")
+            && target.is_none_or(str::is_empty)
+            && !self.has_workdir()
+        {
+            // It goes over the working folder, which cannot be `/`.
+            self.add(whole, Severity::Warning, "mount-option", format!("A `{kind}` mount needs a `target`"));
         }
+    }
+
+    /// Whether a `WORKDIR` counts at the instruction being checked.
+    fn has_workdir(&self) -> bool {
+        let Some(stage) = self.model.stage_at(self.index) else { return false };
+        self.model.chain(stage).any(|s| {
+            let range = self.model.stages[s].instructions.clone();
+            range.filter(|i| *i < self.index).any(|i| self.doc.instructions[i].is(Kind::Workdir))
+        })
     }
 
     /// `['a']`, `["a" "b"]`, `["a",]`: meant as JSON, run as a shell command.

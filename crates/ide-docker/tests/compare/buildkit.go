@@ -18,6 +18,7 @@ import (
 	"github.com/moby/buildkit/client/llb/sourceresolver"
 	"github.com/moby/buildkit/frontend/dockerfile/dockerfile2llb"
 	"github.com/moby/buildkit/frontend/dockerfile/parser"
+	"github.com/moby/buildkit/solver/pb"
 	digest "github.com/opencontainers/go-digest"
 )
 
@@ -37,7 +38,9 @@ func (resolver) ResolveImageConfig(_ context.Context, ref string, _ sourceresolv
 }
 
 func check(text []byte) (out found) {
+	caps := pb.Caps.CapSet(pb.Caps.All())
 	opt := dockerfile2llb.ConvertOpt{
+		LLBCaps:      &caps,
 		MetaResolver: resolver{},
 		AllStages:    true,
 		SourceMap:    llb.NewSourceMap(nil, "Dockerfile", "", text),
