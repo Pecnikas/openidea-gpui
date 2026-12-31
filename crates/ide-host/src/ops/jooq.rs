@@ -343,7 +343,7 @@ fn read_index(roots: &[(PathBuf, Vec<String>)], modules: &[PathBuf]) -> Index {
             migrations.push((module, order, path, root, tests));
         } else if is_code_migration(&path) {
             index.entry(module).or_default().partial |= !tests;
-        } else if let Some(own) = Some(&path).filter(|_| !tests).and_then(|p| config::locations(name, &read(p)?)) {
+        } else if let Some(own) = (!tests).then_some(&path).and_then(|p| config::locations(name, &read(p)?)) {
             let all = places.by_module.entry(module).or_default();
             all.known.extend(own.known);
             all.partial |= own.partial;
