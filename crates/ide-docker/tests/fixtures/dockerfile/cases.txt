@@ -1,0 +1,486 @@
+=== ok: a build in stages
+# syntax=docker/dockerfile:1
+ARG NODE_IMAGE=node:22-alpine
+FROM ${NODE_IMAGE} AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci
+
+FROM deps AS build
+ARG API_URL=http://localhost
+ENV API_URL=$API_URL
+COPY . .
+RUN npm run build
+
+FROM nginx:1.27-alpine
+COPY --from=build --chown=101:101 /app/dist/ /usr/share/nginx/html
+COPY --from=0 /app/package.json /usr/share/
+EXPOSE 8080/tcp 9000-9002 53/udp
+HEALTHCHECK --interval=30s --timeout=1m30s --retries=3 CMD wget -q localhost:8080 || exit 1
+STOPSIGNAL SIGQUIT
+CMD ["nginx", "-g", "daemon off;"]
+=== ok: copy everything
+FROM alpine
+WORKDIR /src
+COPY . .
+COPY a b .
+COPY a b ..
+ADD a b c/
+=== ok: heredocs
+FROM python:3
+RUN <<EOF
+apt-get update
+FORM is not an instruction here
+EOF
+COPY <<-"CONF" /etc/app.conf
+	key = "$value"
+	CONF
+RUN python3 - <<'PY' && echo done
+print("${")
+PY
+COPY <<one.txt <<two.txt /dst/
+1
+one.txt
+2
+two.txt
+=== ok: comments and blanks around continuations
+FROM alpine
+RUN apk add \
+    # the tools
+    curl \
+    git
+USER 1000
+=== ok: backtick escape
+# escape=`
+FROM mcr.microsoft.com/windows/servercore:ltsc2022
+WORKDIR C:\app
+COPY src C:\app\src\
+RUN dir C:\ `
+  && echo ok
+SHELL ["powershell", "-Command"]
+=== ok: platforms
+FROM --platform=$BUILDPLATFORM golang:1.24 AS build
+ARG TARGETOS TARGETARCH
+RUN GOOS=$TARGETOS GOARCH=$TARGETARCH go build -o /out/app .
+FROM scratch
+COPY --from=build /out/app /app
+ENTRYPOINT ["/app"]
+=== ok: run mounts
+FROM alpine AS base
+FROM alpine
+RUN --mount=type=bind,from=base,source=/etc,target=/mnt,ro ls /mnt
+RUN --mount=type=secret,id=token,env=TOKEN,required sh -c 'echo "$TOKEN"'
+RUN --mount=type=secret,id=netrc,target=/root/.netrc,mode=0400 true
+RUN --mount=type=ssh --network=none --security=sandbox true
+RUN --mount=type=tmpfs,target=/tmp,size=64m true
+RUN --mount=type=cache,id=apt,target=/var/cache/apt,sharing=locked true
+=== ok: a mount over the working folder
+FROM alpine
+WORKDIR /src
+RUN --mount=type=bind ls
+RUN --mount=from=busybox ls
+=== ok: shell tests are not json
+FROM alpine
+ARG A=1
+RUN [ "$A" = "1" ] || exit 1
+RUN [ -f /etc/passwd ] && echo yes
+RUN [ "$A" ] && echo set
+CMD
+ENTRYPOINT []
+=== ok: onbuild
+FROM alpine
+ONBUILD COPY . /app
+ONBUILD RUN echo $LATER
+ONBUILD ARG VERSION
+=== ok: healthcheck off
+FROM alpine
+HEALTHCHECK NONE
+=== ok: env forms
+FROM alpine
+ENV A=1 B="two words" C=three\ words D='x' \
+    E=${A:-none}
+LABEL "com.example.name"="value" other=thing
+ARG X Y=2 Z="a b"
+ENV PATH=/opt/bin:$PATH
+WORKDIR /srv/${A}
+=== ok: lower case throughout
+from alpine as base
+run echo hi
+cmd ["sh"]
+=== a stage used before it is declared
+FROM alpine
+COPY --from=later /x /x
+FROM alpine AS later
+RUN touch /x
+=== ok: add from the network
+FROM alpine
+ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d1dc68d https://example.com/a.tar.gz /src/
+ADD --keep-git-dir=true https://github.com/moby/buildkit.git#v0.10.1 /buildkit
+ADD --unpack=false a.tar.gz b.tar /src/
+COPY --link --exclude=*.md --parents ./a/./b /x/
+=== ok: signals by number and variable
+FROM alpine
+ARG SIG=SIGINT
+STOPSIGNAL 9
+STOPSIGNAL $SIG
+STOPSIGNAL SIGRTMIN+3
+=== ok: a digest
+FROM alpine:3.20@sha256:0123456789012345678901234567890123456789012345678901234567890123
+FROM localhost:5000/team/app
+=== ok: a check comment above an instruction
+FROM alpine
+# check=skip=JSONArgsRecommended
+CMD echo hi
+=== unknown instruction
+FROM alpine
+RUM echo hi
+=== an instruction that is only text
+FROM alpine
+this is not a dockerfile
+=== forgotten continuation
+FROM alpine
+RUN apk add curl
+    git
+=== nothing before from
+RUN echo hi
+FROM alpine
+=== no from at all
+ARG A=1
+=== from without an image
+FROM
+=== from with too many words
+FROM alpine as a b
+=== from with a wrong keyword
+FROM alpine is base
+=== from without a stage name
+FROM alpine AS
+=== a stage name that starts with a digit
+FROM alpine AS 1st
+=== a stage name with a symbol
+FROM alpine AS my@stage
+=== two stages with one name
+FROM alpine AS a
+FROM alpine AS a
+=== a reserved stage name
+FROM alpine AS scratch
+=== an empty tag
+FROM alpine:
+=== a wrong tag
+FROM alpine:a!b
+=== a capital in the image
+FROM Alpine
+=== a short digest
+FROM alpine@sha256:1234
+=== a base that is empty
+FROM $NOPE
+=== a tag that is empty
+FROM alpine:$NOPE
+=== a base from a misspelt argument
+ARG VERSION=3
+FROM alpine:${VERSOIN}
+=== an argument with no default in from
+ARG IMAGE
+FROM $IMAGE
+=== a wrong name from an argument
+ARG IMAGE=Alpine
+FROM $IMAGE:3
+=== unknown from flag
+FROM --plaform=linux/amd64 alpine
+=== from flag without a value
+FROM --platform alpine
+=== unknown copy flag
+FROM alpine
+COPY --form=build a /b
+=== unknown add flag
+FROM alpine
+ADD --from=build a /b
+=== copy flag twice
+FROM alpine
+COPY --chown=1 --chown=2 a /b
+=== a flag on an instruction that has none
+FROM alpine
+WORKDIR --create /app
+=== copy link that is not a boolean
+FROM alpine
+COPY --link=maybe a /b
+=== copy without a destination
+FROM alpine
+COPY a
+=== copy without anything
+FROM alpine
+COPY
+=== add without a destination
+FROM alpine
+ADD a
+=== several sources into a file
+FROM alpine
+COPY a b /c
+=== copy from a url
+FROM alpine
+COPY https://example.com/a /a
+=== copy from a number that is not there
+FROM alpine
+COPY --from=3 /a /a
+=== copy from itself
+FROM alpine AS a
+COPY --from=a /a /a
+=== stages in a circle
+FROM alpine AS a
+COPY --from=b /a /a
+FROM alpine AS b
+COPY --from=a /b /b
+=== mount from a later stage
+FROM alpine
+RUN --mount=from=later,target=/x true
+FROM alpine AS later
+=== copy from a later number
+FROM alpine
+COPY --from=1 /a /a
+FROM alpine
+=== copy from a variable
+ARG V=1
+FROM alpine
+ARG V
+COPY --from=nginx:$V /a /a
+=== copy from an invalid image
+FROM alpine
+COPY --from=Bad:: /a /a
+=== copy with a wrong mode
+FROM alpine
+COPY --chmod=999 a /a
+=== link with a named owner
+FROM alpine
+COPY --link --chown=node:node a /a
+=== checksum of a local file
+FROM alpine
+ADD --checksum=sha256:24454f830cdb571e2c4ad15481119c43b3cafd48dd869a9b2945d1036d1dc68d a /a
+=== heredoc as a destination
+FROM alpine
+COPY a <<EOF
+EOF
+=== heredoc that is not closed
+FROM alpine
+RUN <<EOF
+echo hi
+=== array with a number
+FROM alpine
+CMD ["a", 1]
+=== single quotes in an array
+FROM alpine
+CMD ['nginx', '-g']
+=== a missing comma in an array
+FROM alpine
+ENTRYPOINT ["nginx" "-g"]
+=== a comma at the end of an array
+FROM alpine
+CMD ["nginx", "-g",]
+=== env without a value
+FROM alpine
+ENV A
+=== env with a word without equals
+FROM alpine
+ENV A=1 B
+=== env without a name
+FROM alpine
+ENV =1
+=== env alone
+FROM alpine
+ENV
+=== label alone
+FROM alpine
+LABEL
+=== label with a word without equals
+FROM alpine
+LABEL a=1 b c=2
+=== env in the old form
+FROM alpine
+ENV GREETING hello there
+=== arg alone
+FROM alpine
+ARG
+=== arg without a name
+FROM alpine
+ARG =1
+=== a quote that is not closed
+FROM alpine
+ENV A="one
+=== a single quote that is not closed
+FROM alpine
+LABEL a='one
+=== a brace that is not closed
+FROM alpine
+ENV A=${B
+=== a modifier that does not exist
+FROM alpine
+WORKDIR /a/${B:=x}
+=== an empty substitution
+FROM alpine
+USER ${}
+=== expose alone
+FROM alpine
+EXPOSE
+=== expose a word
+FROM alpine
+EXPOSE http
+=== expose a wrong protocol
+FROM alpine
+EXPOSE 80/http
+=== expose a range backwards
+FROM alpine
+EXPOSE 9000-8000
+=== expose a mapping
+FROM alpine
+EXPOSE 8080:80
+=== expose too large
+FROM alpine
+EXPOSE 70000
+=== user alone
+FROM alpine
+USER
+=== workdir alone
+FROM alpine
+WORKDIR
+=== workdir that is relative
+FROM alpine
+WORKDIR app
+=== volume alone
+FROM alpine
+VOLUME
+=== stopsignal alone
+FROM alpine
+STOPSIGNAL
+=== stopsignal unknown
+FROM alpine
+STOPSIGNAL SIGNOPE
+=== shell that is not an array
+FROM alpine
+SHELL /bin/bash -c
+=== shell that is empty
+FROM alpine
+SHELL []
+=== shell alone
+FROM alpine
+SHELL
+=== healthcheck alone
+FROM alpine
+HEALTHCHECK
+=== healthcheck of an unknown type
+FROM alpine
+HEALTHCHECK curl localhost
+=== healthcheck without a command
+FROM alpine
+HEALTHCHECK CMD
+=== healthcheck none with more
+FROM alpine
+HEALTHCHECK NONE please
+=== healthcheck with an unknown flag
+FROM alpine
+HEALTHCHECK --intreval=5s CMD true
+=== healthcheck without a unit
+FROM alpine
+HEALTHCHECK --interval=30 CMD true
+=== healthcheck with an unknown unit
+FROM alpine
+HEALTHCHECK --timeout=30x CMD true
+=== healthcheck too often
+FROM alpine
+HEALTHCHECK --interval=1us CMD true
+=== healthcheck with negative retries
+FROM alpine
+HEALTHCHECK --retries=-1 CMD true
+=== healthcheck with a word for retries
+FROM alpine
+HEALTHCHECK --retries=many CMD true
+=== healthcheck flag without a value
+FROM alpine
+HEALTHCHECK --interval= CMD true
+=== two healthchecks
+FROM alpine
+HEALTHCHECK CMD a
+HEALTHCHECK CMD b
+=== two commands
+FROM alpine
+CMD ["a"]
+CMD ["b"]
+=== two entrypoints
+FROM alpine
+ENTRYPOINT ["a"]
+ENTRYPOINT ["b"]
+=== maintainer
+FROM alpine
+MAINTAINER someone
+=== onbuild alone
+FROM alpine
+ONBUILD
+=== onbuild onbuild
+FROM alpine
+ONBUILD ONBUILD RUN a
+=== onbuild from
+FROM alpine
+ONBUILD FROM a
+=== onbuild with an unknown instruction
+FROM alpine
+ONBUILD COPPY a /b
+=== escape that is not allowed
+# escape=x
+FROM alpine
+=== escape twice
+# escape=`
+# escape=`
+FROM alpine
+=== blank line inside an instruction
+FROM alpine
+RUN echo a \
+
+  && echo b
+=== mixed case
+FROM alpine
+run echo a
+RUN echo b
+=== mount of an unknown type
+FROM alpine
+RUN --mount=type=cahce,target=/x true
+=== mount with an unknown option
+FROM alpine
+RUN --mount=type=cache,taget=/x true
+=== mount from a variable
+FROM alpine
+ARG V=1
+RUN --mount=from=nginx:$V,target=/x true
+=== mount sharing that does not exist
+FROM alpine
+RUN --mount=type=cache,target=/x,sharing=all true
+=== mount without a target
+FROM alpine
+RUN --mount=type=cache true
+=== secret without an id
+FROM alpine
+RUN --mount=type=secret true
+=== run flag that does not exist
+FROM alpine
+RUN --mounts=type=cache,target=/x true
+=== network that does not exist
+FROM alpine
+RUN --network=bridge true
+=== arguments before from are not visible in a stage
+ARG VERSION=1
+FROM scratch
+LABEL version=$VERSION
+=== a variable that is not declared
+FROM scratch
+ENV HOME_DIR=/x
+WORKDIR $HOME_DRI
+=== a platform argument that is not declared
+FROM alpine
+ADD app-$TARGETARCH /app
+=== secrets and commands in shell form
+FROM alpine AS base
+ARG NPM_TOKEN
+ENV DB_PASSWORD=x
+ENV PUBLIC_KEY=x KEYBOARD=y TOKEN_FILE=/t
+CMD echo hi
+=== shell form with a shell of its own
+FROM alpine AS base
+SHELL ["/bin/ash", "-c"]
+FROM base
+ENTRYPOINT echo hi

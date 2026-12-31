@@ -15,6 +15,7 @@ use std::sync::{Arc, LazyLock};
 /// Files of these languages remain fully searchable after source-code files stream.
 const NON_CODE_LANGUAGES: &[&str] = &[
     "asciidoc",
+    "codeowners",
     "diff",
     "dotenv",
     "gitattributes",
