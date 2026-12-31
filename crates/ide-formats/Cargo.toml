@@ -23,6 +23,8 @@ ide-docker = { path = "../ide-docker" }
 url = "2"
 roxmltree = "0.21"
 fancy-regex = "0.21"
+regex.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [dev-dependencies]
 ignore.workspace = true

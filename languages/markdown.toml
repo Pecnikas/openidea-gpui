@@ -10,6 +10,7 @@ tree-sitter = "markdown"
 [[language-servers]]
 name = "marksman"
 command = "marksman"
+native = true
 args = ["server"]
 root-markers = [".marksman.toml"]
 install-hint = "brew install marksman (https://github.com/artempyanykh/marksman/releases)"
@@ -19,6 +20,7 @@ install-hint = "brew install marksman (https://github.com/artempyanykh/marksman/
 # file creation, so marksman stays the default when both are installed.
 [[language-servers]]
 name = "markdown-oxide"
+native = true
 fallback = true
 command = "markdown-oxide"
 root-markers = [".obsidian", ".moxide.toml"]
