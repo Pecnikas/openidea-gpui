@@ -43,6 +43,10 @@ pub(super) struct FoldMap {
     /// Sorted by start_line, unique start_line
     candidates: Vec<FoldRange>,
 
+    /// OpenIDEA: candidates the application added. The highlighter does not know them, so they
+    /// stay when it replaces its own, and move with the edits like those.
+    added: Vec<FoldRange>,
+
     /// Currently folded ranges
     /// Subset of candidates, sorted by start_line
     folded: Vec<FoldRange>,
@@ -66,6 +70,7 @@ impl FoldMap {
             total_hidden: 0,
             projected_wrap_row_count: 0,
             candidates: Vec::new(),
+            added: Vec::new(),
             folded: Vec::new(),
             needs_rebuild: true,
             cached_wrap_row_count: 0,
@@ -143,6 +148,8 @@ impl FoldMap {
 
     /// Set fold candidates (from tree-sitter/LSP), full replacement.
     pub(super) fn set_candidates(&mut self, mut candidates: Vec<FoldRange>) {
+        // OpenIDEA: behind the highlighter's own, which win their start line.
+        candidates.extend_from_slice(&self.added);
         // Sort and deduplicate by start_line
         candidates.sort_by_key(|r| r.start_line);
         candidates.dedup_by_key(|r| r.start_line);
@@ -153,6 +160,16 @@ impl FoldMap {
         self.folded.retain(|fold| self.candidates.iter().any(|c| c.start_line == fold.start_line));
         if self.folded.len() != folded {
             self.version = self.version.wrapping_add(1);
+        }
+    }
+
+    /// OpenIDEA: adds a candidate that stays until an edit touches its lines. A start line that
+    /// already has one keeps it.
+    pub(super) fn add_candidate(&mut self, candidate: FoldRange) {
+        if !self.is_fold_candidate(candidate.start_line) {
+            self.added.push(candidate);
+            let candidates = std::mem::take(&mut self.candidates);
+            self.set_candidates(candidates);
         }
     }
 
@@ -269,11 +286,11 @@ impl FoldMap {
         }
 
         // Adjust candidates the same way
-        if !self.candidates.is_empty() {
-            self.candidates.retain(|c| !(c.start_line <= edit_end_line && c.end_line >= edit_start_line));
+        for candidates in [&mut self.candidates, &mut self.added] {
+            candidates.retain(|c| !(c.start_line <= edit_end_line && c.end_line >= edit_start_line));
 
             if line_delta != 0 {
-                for c in &mut self.candidates {
+                for c in candidates {
                     if c.start_line > edit_end_line {
                         c.start_line = (c.start_line as isize + line_delta).max(0) as usize;
                         c.end_line = (c.end_line as isize + line_delta).max(0) as usize;
@@ -419,6 +436,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn an_added_candidate_survives_a_new_parse_and_moves_with_edits() {
+        let folds = |map: &FoldMap| map.folded_ranges().to_vec();
+        let mut fold_map = FoldMap::new();
+        fold_map.set_candidates(vec![FoldRange::new(4, 9)]);
+        fold_map.add_candidate(FoldRange::new(0, 3));
+        assert_eq!(fold_map.fold_candidates(), &[FoldRange::new(0, 3), FoldRange::new(4, 9)]);
+        fold_map.set_folded(0, true);
+
+        fold_map.set_candidates(vec![FoldRange::new(4, 9)]);
+        assert_eq!(folds(&fold_map), [FoldRange::new(0, 3)]);
+
+        // Unfolded, it is still a candidate after a parse, and still open.
+        fold_map.set_folded(0, false);
+        fold_map.set_candidates(vec![FoldRange::new(4, 9)]);
+        assert!(fold_map.is_fold_candidate(0) && folds(&fold_map).is_empty());
+
+        // Two lines more above it, then an edit inside.
+        let mut fold_map = FoldMap::new();
+        fold_map.set_candidates(vec![FoldRange::new(6, 9)]);
+        fold_map.add_candidate(FoldRange::new(2, 5));
+        fold_map.adjust_folds_for_edit(0, 0, 2);
+        fold_map.set_candidates(vec![FoldRange::new(8, 11)]);
+        assert_eq!(fold_map.fold_candidates(), &[FoldRange::new(4, 7), FoldRange::new(8, 11)]);
+        fold_map.adjust_folds_for_edit(5, 5, 0);
+        fold_map.set_candidates(vec![FoldRange::new(8, 11)]);
+        assert_eq!(fold_map.fold_candidates(), &[FoldRange::new(8, 11)]);
     }
 
     #[test]
