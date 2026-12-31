@@ -182,7 +182,8 @@ mod tests {
         assert_eq!(folder_of(error, None).as_deref(), Some(""));
         // A line none of them has: the folder is not known yet.
         assert_eq!(folder_of(error, Some("    2 | int third = 1;")), None);
-        assert_eq!(folder_of("/p/util.c:2:5: error: bad", Some("    2 | int third = 1;")).as_deref(), Some(""));
+        let absolute = if cfg!(windows) { r"C:\p\util.c:2:5: error: bad" } else { "/p/util.c:2:5: error: bad" };
+        assert_eq!(folder_of(absolute, Some("    2 | int third = 1;")).as_deref(), Some(""));
     }
 
     #[test]

@@ -331,7 +331,7 @@ mod tests {
         git(&["add", "-f", "lib/target/classes/A.class"]);
         assert!(!may_clean("lib"));
         assert!(!may_clean("app"), "its build takes lib along");
-        assert!(said.lock().unwrap().contains(&root.join("lib/target").display().to_string()));
+        assert!(said.lock().unwrap().contains(&root.join("lib").join("target").display().to_string()));
         git(&["rm", "-q", "--cached", "lib/target/classes/A.class"]);
         assert!(may_clean("app"));
         #[cfg(unix)]

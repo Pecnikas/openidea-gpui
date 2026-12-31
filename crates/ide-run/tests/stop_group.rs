@@ -213,6 +213,24 @@ fn a_second_stop_kills_a_program_that_ignores_the_first() {
     assert_eq!(code, Some(137), "the second Stop SIGKILLs");
 }
 
+/// What the tests ask of the shell they use as `java`: `-c <script> java <token> <release> <started>` creates `started`
+/// and ends once `release` exists, anything else sleeps for a minute.
+#[cfg(target_os = "macos")]
+const JAVA: &str = r#"
+#include <fcntl.h>
+#include <string.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+    if (argc == 7 && !strcmp(argv[3], "java")) {
+        close(open(argv[6], O_CREAT | O_WRONLY, 0600));
+        while (access(argv[5], F_OK)) usleep(50000);
+        return 0;
+    }
+    sleep(60);
+    return 0;
+}
+"#;
+
 /// The shape of a run delegated to Gradle: the run's process is only the client, and the
 /// application is a JVM the daemon started outside the run's process group.
 struct DelegatedRun {
@@ -231,10 +249,15 @@ impl DelegatedRun {
         let java = tmp.path().join("jdk/bin/java");
         std::fs::create_dir_all(java.parent().unwrap()).unwrap();
         // Not `fs::copy`: a test forking meanwhile would inherit the open file, and starting it would fail.
+        #[cfg(not(target_os = "macos"))]
         assert!(Command::new("cp").arg("/bin/bash").arg(&java).status().unwrap().success());
-        // macOS kills a copy of a system program that still has Apple's signature.
+        // macOS on Apple silicon ends a copy of a system program, also with another signature.
         #[cfg(target_os = "macos")]
-        assert!(Command::new("codesign").args(["-f", "-s", "-"]).arg(&java).output().unwrap().status.success());
+        {
+            let source = tmp.path().join("java.c");
+            std::fs::write(&source, JAVA).unwrap();
+            assert!(Command::new("cc").arg("-o").arg(&java).arg(&source).status().unwrap().success());
+        }
         let token = format!("-Dopenidea.run.token={}", tmp.path().display());
         Self { tmp, java, token, stop_command: None, apps: Vec::new() }
     }

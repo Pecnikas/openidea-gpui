@@ -117,5 +117,10 @@ fn a_listening_socket_takes_precedence_without_an_http_probe() {
     let (mut conn, _) = listener.accept().unwrap();
     assert_eq!(std::io::Read::read(&mut conn, &mut [0]).unwrap(), 0);
     drop(listener);
-    assert!(!docker_socket(&path));
+    // A program another test starts right now can hold a copy of the socket until it runs.
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while docker_socket(&path) {
+        assert!(std::time::Instant::now() < until, "the socket still answers");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
 }

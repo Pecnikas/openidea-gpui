@@ -2115,7 +2115,7 @@ mod tests {
             }
         }
         let tmp = tempfile::tempdir().unwrap();
-        let root = tmp.path().canonicalize().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
         let (a, b) = (root.join("a.txt"), root.join("b.txt"));
         for path in [&a, &b] {
             fs::write(path, "old\n").unwrap();
