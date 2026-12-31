@@ -560,10 +560,6 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             }
         }
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
-        // The endpoints of a restricted project are not read.
-        BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. }) => {
-            endpoints_later(view, STUBS_AFTER_EDIT, cx)
-        }
         BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
             crate::lens::recount(view, cx);
             implemented_later(view, cx);
@@ -599,7 +595,13 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             crate::cargofeatures::refresh(view, cx);
             cx.notify();
         }
-        BackendEvent::Ide(IdeEvent::ProjectTrustChanged { .. }) => commands_later(view, Duration::ZERO, cx),
+        BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted, .. }) => {
+            commands_later(view, Duration::ZERO, cx);
+            // The endpoints of a restricted project are not read.
+            if *trusted {
+                endpoints_later(view, STUBS_AFTER_EDIT, cx);
+            }
+        }
         _ => {}
     }
 }
