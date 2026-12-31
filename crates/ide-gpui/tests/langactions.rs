@@ -344,6 +344,12 @@ fn python_documentation_has_the_import_and_the_web_page(cx: &mut TestAppContext)
     });
     let state = open(&mut rig, "shop.py", text.find("total(1)").unwrap() + 2);
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    // A request gives up on a server that needs longer than ten seconds to start, as on a busy Windows runner.
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    rig.until("the server", |_| {
+        let project = backend.host.project(&backend.window).unwrap();
+        project.lsp.servers().iter().any(|s| s.status == ide_core::event::ServerStatus::Ready)
+    });
     rig.cx.simulate_keystrokes("f1");
     let v = view.clone();
     rig.until("the import", |cx| v.read_with(cx, |v, _| v.quick_doc_import().is_some()));
