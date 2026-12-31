@@ -289,6 +289,55 @@ pub fn created(text: &str, driver: DbDriver) -> Vec<String> {
     found
 }
 
+/// The names of the columns that the statement `text` returns; `None` when one cannot be told, as of `*`, an expression
+/// without a name or a value joined in at run time.
+pub fn returned(text: &str, driver: DbDriver) -> Option<Vec<String>> {
+    if text.contains([VALUE, '{']) {
+        return None;
+    }
+    let tokens = lex(text, driver);
+    let (_, end) = statement(&tokens, 0);
+    let top: Vec<&Token> = tokens[..end].iter().filter(|t| t.parent.is_none()).collect();
+    let from = top.iter().position(|t| t.is(&["select", "returning"]))? + 1;
+    let ends = [
+        "from",
+        "where",
+        "group",
+        "having",
+        "order",
+        "limit",
+        "offset",
+        "union",
+        "intersect",
+        "except",
+        "into",
+        "fetch",
+    ];
+    let list = &top[from..from + top[from..].iter().position(|t| t.is(&ends)).unwrap_or(top.len() - from)];
+    let list = if list.first().is_some_and(|t| t.is(&["distinct", "all"])) { &list[1..] } else { list };
+    if list.first().is_none_or(|t| t.is(&["on", "top"])) {
+        return None;
+    }
+    let name = |item: &[&Token]| {
+        // `id::text` keeps the name of the column.
+        let cast = item.iter().position(|t| t.punct(":")).filter(|at| *at + 3 == item.len() && item[at + 1].punct(":"));
+        let item = &item[..cast.unwrap_or(item.len())];
+        let (last, before) = item.split_last()?;
+        let own = match before.last() {
+            None => named(Some(last)) && !last.is(UNNAMED),
+            Some(t) if t.is(&["as"]) => matches!(last.kind, Kind::Word | Kind::Quoted),
+            Some(t) if t.punct(".") => named(Some(last)) && before.len() < 4,
+            // `sum(a) total`
+            Some(t) => cast.is_none() && named(Some(last)) && (t.punct(")") || t.is_name()),
+        };
+        own.then(|| name_of(last, driver))
+    };
+    list.split(|t| t.punct(",")).map(name).collect()
+}
+
+/// Words that stand alone in a list of columns and are none.
+const UNNAMED: &[&str] = &["true", "false", "current_date", "current_time", "current_timestamp", "current_user"];
+
 /// The tables and columns that `text` names and no `model` has. `open`: something is joined to the text at run time, so
 /// a table it does not know may be a name defined there. `defined`: tables other statements of the program create.
 pub fn unresolved(

@@ -1,6 +1,6 @@
 //! Diesel: `table!` macros against the connected database, structs against those macros, and New Diesel Migration
 //! (Tools), which makes the folder of `diesel migration generate` without the Diesel CLI. Running migrations is a run
-//! configuration (`ide_run`).
+//! configuration (`ide_run`). For sqlx, the columns of a query against the struct its rows are read into.
 
 use crate::backend::BackendEvent;
 use crate::editor::DocView;
@@ -13,7 +13,7 @@ use ide_core::{Diagnostic, IdeEvent, IdeResult, IpcPath, Severity};
 use ide_db::{CompletionModel, CompletionTable};
 use ide_host::Host;
 use ide_host::ops::{self, diesel::DieselTableNames};
-use ide_language::{DieselModel, DieselTable};
+use ide_language::{DieselModel, DieselTable, SqlxQuery};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -25,6 +25,7 @@ const DELAY: Duration = Duration::from_millis(500);
 /// The producers of the problems, as the inspection profile names them.
 pub const SCHEMA: &str = "diesel-schema";
 pub const MODEL: &str = "diesel-models";
+pub const ROWS: &str = "sqlx-rows";
 
 #[derive(Default)]
 pub struct Check {
@@ -57,14 +58,14 @@ fn model_problems(models: &[DieselModel], tables: &[DieselTableNames]) -> Vec<Pr
 }
 
 /// What the `table!` macros of a file say otherwise than the database that has most of their tables.
-fn schema_problems(tables: &[DieselTable], databases: &[(String, CompletionModel)]) -> Vec<Problem> {
+fn schema_problems(tables: &[DieselTable], databases: &[(&str, &CompletionModel)]) -> Vec<Problem> {
     fn find<'m>(model: &'m CompletionModel, table: &DieselTable) -> Option<&'m CompletionTable> {
         let schema = table.schema.as_deref().unwrap_or(&model.default_schema);
         model.tables.iter().find(|t| t.name == table.sql_name && t.schema == schema)
     }
     let count = |model: &CompletionModel| tables.iter().filter(|t| find(model, t).is_some()).count();
     let best = databases.iter().max_by_key(|(_, m)| count(m)).filter(|(_, m)| count(m) > 0);
-    let Some((source, model)) = best else { return Vec::new() };
+    let Some(&(source, model)) = best else { return Vec::new() };
     let mut out = Vec::new();
     for table in tables {
         let mut add = |range: &Range<usize>, message: &str, name: &str| {
@@ -90,34 +91,53 @@ fn schema_problems(tables: &[DieselTable], databases: &[(String, CompletionModel
     out
 }
 
-/// The tables of the connected data sources, by their names. Connects none.
-async fn databases(host: &Host, window: &str) -> IdeResult<Vec<(String, CompletionModel)>> {
-    let connected = ops::db::db_connected(host, window)?;
+/// The queries that return no column of the name a field of their struct needs: sqlx finds out when it reads the first
+/// row. A struct whose name several have, and columns that cannot be told, are left alone.
+fn row_problems(queries: &[SqlxQuery], structs: &[DieselTableNames]) -> Vec<Problem> {
     let mut out = Vec::new();
-    for source in ops::db::db_sources(host, window)?.into_iter().filter(|s| connected.contains(&s.id)) {
-        match ops::db::db_completion(host, window, source.id).await {
-            Ok(model) => out.push((source.name, model)),
-            Err(e) => tracing::debug!("reading the tables of {} for Diesel: {}", source.name, e.message),
+    for query in queries {
+        let mut named = structs.iter().filter(|s| s.name == query.name);
+        let (Some(row), None) = (named.next(), named.next()) else { continue };
+        let Some(returned) = ide_db::names::returned(&query.sql, ide_db::DbDriver::Postgres) else { continue };
+        let missing = row.columns.iter().filter(|c| !returned.iter().any(|r| r.eq_ignore_ascii_case(c)));
+        let missing: Vec<&str> = missing.map(String::as_str).collect();
+        if !missing.is_empty() {
+            let values = [("struct", row.name.as_str()), ("name", &missing.join(", "))];
+            let message = messages("The query returns no column '{name}', which '{struct}' needs", &values);
+            out.push(Problem { producer: ROWS, range: query.range.clone(), message });
         }
     }
-    Ok(out)
+    out
 }
 
 async fn problems(host: &Host, window: &str, path: IpcPath, text: String) -> IdeResult<Vec<Problem>> {
     let syntax = host.syntax();
-    let read = tokio::task::spawn_blocking(move || (syntax.diesel_tables(&text), syntax.diesel_models(&text)));
-    let (tables, models) = read.await.unwrap_or_default();
+    let read = tokio::task::spawn_blocking(move || {
+        let (tables, models) = (syntax.diesel_tables(&text), syntax.diesel_models(&text));
+        (tables, models, syntax.sqlx_queries(&text), syntax.sqlx_structs(&text))
+    });
+    let (tables, models, queries, rows) = read.await.unwrap_or_default();
     let mut out = Vec::new();
+    if !queries.is_empty() {
+        // A struct of the file itself comes before one of the same name elsewhere.
+        let mut all: Vec<_> = rows.into_iter().map(|s| DieselTableNames { name: s.name, columns: s.columns }).collect();
+        let others = ops::diesel::sqlx_project_structs(host, window, path.clone()).await?;
+        let others: Vec<_> = others.into_iter().filter(|o| !all.iter().any(|s| s.name == o.name)).collect();
+        all.extend(others);
+        out.extend(row_problems(&queries, &all));
+    }
     if !models.is_empty() {
         let mut all = ops::diesel::diesel_project_tables(host, window, path).await?;
         all.extend(tables.iter().map(|t| DieselTableNames {
             name: t.name.clone(),
             columns: t.columns.iter().map(|c| c.name.clone()).collect(),
         }));
-        out = model_problems(&models, &all);
+        out.extend(model_problems(&models, &all));
     }
     if !tables.is_empty() {
-        out.extend(schema_problems(&tables, &databases(host, window).await?));
+        let catalogs = crate::sqlstrings::catalogs(host, window).await;
+        let databases: Vec<_> = catalogs.iter().map(|c| (c.name.as_str(), &c.model)).collect();
+        out.extend(schema_problems(&tables, &databases));
     }
     Ok(out)
 }
@@ -135,7 +155,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
             let (of, path) = (stamp(&text), v.path.clone());
-            let found = (text.contains("table!") || text.contains("table_name")).then(|| {
+            let found = ["table!", "table_name", "query_as"].iter().any(|w| text.contains(w)).then(|| {
                 v.backend.call_trusted(cx, move |host, w| async move { problems(&host, &w, path.into(), text).await })
             });
             (of, found)
@@ -162,27 +182,27 @@ fn publish(view: &mut DocView, found: &[Problem], cx: &mut Context<DocView>) {
         range: ide_core::Range::new(at(p.range.start), at(p.range.end)),
         severity: Severity::Warning,
         message: p.message.clone(),
-        source: Some("Diesel".into()),
+        source: Some(if p.producer == ROWS { "sqlx" } else { "Diesel" }.into()),
         code: None,
         unnecessary: false,
         deprecated: false,
         server: None,
     };
     let of = |producer| found.iter().filter(|p| p.producer == producer).map(diagnostic).collect::<Vec<_>>();
-    let (schema, model, path) = (of(SCHEMA), of(MODEL), view.path.clone());
+    let (found, path) = ([SCHEMA, MODEL, ROWS].map(|p| (p, of(p))), view.path.clone());
     view.intel.clone().update(cx, |i, cx| {
-        i.publish(path.clone(), SCHEMA, schema, cx);
-        i.publish(path, MODEL, model, cx);
+        found.into_iter().for_each(|(producer, problems)| i.publish(path.clone(), producer, problems, cx));
     });
 }
 
-/// Another file may have the tables of this one's structs, or the data sources are others.
+/// Another file may have the tables or structs that this one names, or the data sources are others or were read again.
 pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocView>) {
     let rust = |p: &Path| p.extension().is_some_and(|e| e == "rs");
     let stale = match event {
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
             [created, modified, removed].into_iter().flatten().any(|p| rust(p))
         }
+        BackendEvent::DatabaseRead => true,
         BackendEvent::Ide(IdeEvent::DbSourcesChanged | IdeEvent::ProjectTrustChanged { trusted: true, .. }) => true,
         _ => false,
     };
@@ -299,6 +319,7 @@ mod tests {
             found.into_iter().map(|p| (text[p.range].to_owned(), p.message)).collect()
         };
         let databases = [database("logs", &[("events", &["at"])]), database("shop", &[("users", &["id", "name"])])];
+        let databases = [(databases[0].0.as_str(), &databases[0].1), (databases[1].0.as_str(), &databases[1].1)];
         let expected = [
             ("nme", "Table 'users' has no column 'nme'"),
             ("users", "Columns of 'users' in shop are missing here: name"),
@@ -315,6 +336,22 @@ mod tests {
         let names: Vec<_> = tables.iter().map(names).collect();
         let found = shown(model_problems(&syntax.diesel_models(text), &names));
         assert_eq!(found, [("title".to_owned(), "Table 'users' has no column 'title'".to_owned())]);
+    }
+
+    #[test]
+    fn queries_that_lack_a_column_of_their_struct() {
+        let row = |name: &str, columns: &[&str]| DieselTableNames {
+            name: name.into(),
+            columns: columns.iter().map(|c| (*c).to_owned()).collect(),
+        };
+        let structs = [row("User", &["id", "name"]), row("Twice", &["a"]), row("Twice", &["b"])];
+        let text = "query_as::<_, User>(\"SELECT id, email FROM users\"); query_as::<_, User>(\"SELECT ID, u.name FROM users u\");\n\
+                    query_as::<_, User>(\"SELECT * FROM users\"); query_as::<_, Twice>(\"SELECT c FROM t\"); query_as::<_, Lost>(\"SELECT c FROM t\");";
+        let text = format!("fn f() {{ {text} }}");
+        let found = row_problems(&ide_language::Syntax::new().sqlx_queries(&text), &structs);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(&text[found[0].range.clone()], "User");
+        assert_eq!(found[0].message, "The query returns no column 'name', which 'User' needs");
     }
 
     #[test]

@@ -29,9 +29,11 @@ pub fn applies(language: &str) -> bool {
     ide_language::takes_language_comments(language)
 }
 
-struct Catalog {
+pub(crate) struct Catalog {
+    /// The data source's name.
+    pub name: String,
     driver: DbDriver,
-    model: CompletionModel,
+    pub model: CompletionModel,
 }
 
 type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
@@ -39,7 +41,7 @@ type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
 static CATALOGS: LazyLock<tokio::sync::Mutex<Catalogs>> = LazyLock::new(Default::default);
 
 /// The catalogs of the connected data sources, in the order of the Database view.
-async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
+pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
     use ide_host::ops::db;
     let connected = db::db_connected(host, window).unwrap_or_default();
     if connected.is_empty() {
@@ -57,7 +59,7 @@ async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
         }
         match db::db_completion(host, window, source.id).await {
             Ok(model) => {
-                let catalog = Arc::new(Catalog { driver: source.driver, model });
+                let catalog = Arc::new(Catalog { name: source.name, driver: source.driver, model });
                 known.insert(key, (Instant::now(), catalog.clone()));
                 found.push(catalog);
             }
@@ -228,7 +230,7 @@ mod tests {
             columns: columns.iter().map(column).collect(),
         };
         let model = CompletionModel { default_schema: "public".into(), tables: vec![table], foreign_keys: Vec::new() };
-        Arc::new(Catalog { driver: DbDriver::Postgres, model })
+        Arc::new(Catalog { name: "db".into(), driver: DbDriver::Postgres, model })
     }
 
     fn found(text: &str) -> Vec<EmbeddedSql> {

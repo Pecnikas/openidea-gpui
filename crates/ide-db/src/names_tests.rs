@@ -154,3 +154,25 @@ fn one_of_several_databases_is_enough() {
     let empty = CompletionModel { tables: Vec::new(), ..model() };
     assert_eq!(unresolved("SELECT id FROM bok", false, &[(DbDriver::Postgres, &empty)], &[]), []);
 }
+
+#[test]
+fn the_columns_a_statement_returns() {
+    for (text, expected) in [
+        ("SELECT id, u.name, \"Full Name\" FROM users u", Some(vec!["id", "name", "Full Name"])),
+        ("SELECT DISTINCT count(*) AS n, sum(a.x) total, id::text FROM a", Some(vec!["n", "total", "id"])),
+        ("WITH a AS (SELECT x FROM b) SELECT y AS z FROM a UNION SELECT 1", Some(vec!["z"])),
+        ("INSERT INTO a (x) VALUES ($1) RETURNING id, x AS type", Some(vec!["id", "type"])),
+        ("SELECT * FROM a", None),
+        ("SELECT id, a.* FROM a", None),
+        ("SELECT count(*) FROM a", None),
+        ("SELECT id, {} FROM a", None),
+        ("SELECT $1, true", None),
+        ("SELECT id + 1 FROM a", None),
+        ("DELETE FROM a", None),
+        ("SELECT", None),
+        ("", None),
+    ] {
+        let expected = expected.map(|names| names.into_iter().map(str::to_owned).collect::<Vec<_>>());
+        assert_eq!(super::returned(text, DbDriver::Postgres), expected, "{text}");
+    }
+}
