@@ -323,6 +323,26 @@ Go routes are indexed too, from the `.go` files that import a router of `net/htt
 - A path may be a string literal, a constant, a function parameter that callers give one of these, an item of a string list written out in the code (`for _, path := range paths`, `paths ...string`), or a `+` of them. Routes registered through functions of your own (`a.Get("/users", h)`) are listed where the path is passed in. A route whose path, method or prefix is only known at runtime (a configuration value, a loop over a list of structs) is left out rather than shown under a wrong URL. So is a route on a Gin group that nothing in the project passes in.
 - Path parameters are written `{name}` (`:id`, `*path`, `{id:[0-9]+}` and `{path...}` become `{id}` and `{path}`). The routes show in the **Endpoints** tool window and Search Everywhere's **Endpoints** tab; requests go to `http://localhost:8080`.
 
+### Axum
+
+Axum routes are indexed too, from the project's Rust files (`tests`, `benches`, `target`, `#[cfg(test)]` code and excluded folders are skipped):
+
+- `route`, `route_service`, `nest`, `nest_service` and `merge`, with `get(…).post(…)`, `any` and `on(MethodFilter::…)`. A handler may be a function or a closure written in place.
+- A router is followed through variables, function parameters and results, methods, modules and the other crates of the workspace, so a route shows its whole path wherever it is registered.
+- utoipa's `routes!(…)` takes the method and path from `#[utoipa::path(…)]`, and aide's `api_route` is read like `route`.
+- A path may be a string literal, a constant, a parameter that callers give one of these, `format!` or `concat!`. A route whose path or prefix is only known at runtime is left out rather than shown under a wrong URL.
+- Path parameters are written `{name}` (`:id`, `*rest` and `{*rest}` become `{id}` and `{rest}`). The fields of the struct in `Query<…>` become query parameters.
+- Each registration gets a gutter icon with **Generate Request in HTTP Client** and **Copy Full URL**; requests go to `http://localhost:3000`. Turn the icons off in **Settings › Editor**, under **Gutter Icons**.
+
+Some mistakes compile and make Axum panic when the program starts. They are marked as errors while you type:
+
+- a path that doesn't start with `/`; `Alt+Enter` adds it,
+- `/:id` and `/*rest` with Axum 0.8 or later, which writes them `/{id}` and `/{*rest}`; `Alt+Enter` rewrites the path,
+- `nest` at `/` with Axum 0.8 or later, which wants `merge`,
+- two routes of one router with the same method and path, or with the same path but other parameter names. The message says where the first one is, also in another file or crate. Routes added under a condition are not compared.
+
+Turn the check off in **Settings › Editor › Inspections**: **Axum route that panics at startup**, under **Rust**.
+
 Plugins can contribute endpoints of other frameworks; they get an **Open in HTTP Client** gutter icon.
 
 ### Feign navigation

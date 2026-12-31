@@ -1,0 +1,23 @@
+use gpui::{Context, FocusHandle, Focusable, IntoElement, Render, Window, div, prelude::*};
+
+pub struct $VIEW$ {
+    focus_handle: FocusHandle,
+}
+
+impl $VIEW$ {
+    pub fn new(_: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self { focus_handle: cx.focus_handle() }
+    }
+}
+
+impl Focusable for $VIEW$ {
+    fn focus_handle(&self, _: &gpui::App) -> FocusHandle {
+        self.focus_handle.clone()
+    }
+}
+
+impl Render for $VIEW$ {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().track_focus(&self.focus_handle).size_full()$END$
+    }
+}

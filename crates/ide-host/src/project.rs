@@ -772,7 +772,9 @@ impl Host {
         let exclusions_epoch: Arc<std::sync::atomic::AtomicU64> = Arc::default();
         let groovy_exclusions = Arc::new(Mutex::new(groovy_exclusions_key(&excludes, &member_excludes.read())));
         let library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>> = Arc::default();
+        let formats_slot: Arc<std::sync::OnceLock<std::sync::Weak<crate::formats::Formats>>> = Arc::default();
         let watcher = {
+            let formats_slot = formats_slot.clone();
             let agents_weak = agents_weak.clone();
             let files_events_active = files_events_active.clone();
             let run_configs_flight = run_configs_flight.clone();
@@ -843,8 +845,12 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
+                    crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
                     crate::ops::jooq::files_changed(&root, changed.iter().chain(&batch.removed));
+                    if let Some(formats) = formats_slot.get().and_then(std::sync::Weak::upgrade) {
+                        formats.files_changed(!batch.created.is_empty() || !batch.removed.is_empty(), &changed);
+                    }
                     phpstan.files_removed(batch.removed.iter());
                     swiftlint.files_removed(batch.removed.iter());
                     lsp.project_files_changed(batch.created.iter().chain(&batch.removed));
@@ -1264,6 +1270,7 @@ impl Host {
         documents.add_observer(plugin_diagnostics.clone());
         let formats = crate::formats::Formats::new(
             &documents,
+            index.clone(),
             languages.clone(),
             settings.clone(),
             root.clone(),
@@ -1272,6 +1279,7 @@ impl Host {
             sink.clone(),
             self.runtime.clone(),
         );
+        formats_slot.set(Arc::downgrade(&formats)).ok();
         documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
         let closed = CancellationToken::new();
         let project = Arc::new(Project {
@@ -1763,6 +1771,7 @@ impl Host {
         let (trusted, closed) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
         let formats = crate::formats::Formats::new(
             &documents,
+            index.clone(),
             languages.clone(),
             settings.clone(),
             dir.clone(),
