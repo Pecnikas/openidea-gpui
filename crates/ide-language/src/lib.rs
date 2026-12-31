@@ -20,6 +20,7 @@ mod markers;
 pub mod plugin_point;
 mod registry;
 pub mod shader_languages;
+pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
@@ -54,7 +55,7 @@ pub use syntax::{
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
 pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
-pub use syntax::sql_call_injections;
+pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table, sql_call_injections};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
