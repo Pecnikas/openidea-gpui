@@ -92,8 +92,8 @@ pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView
     let (path, text) = (view.path.clone(), view.state.read(cx).text().to_string());
     view.ask(
         move |host, w, _, _, pos| async move { jooq_migrations(&host, &w, path.into(), text, pos).await },
-        |view, found: Vec<JooqMigration>, _, cx| match found.as_slice() {
-            [] => view.say(Level::Info, "No related symbols found".into(), cx),
+        |view, found: Vec<JooqMigration>, window, cx| match found.as_slice() {
+            [] => crate::koin::related(view, window, cx),
             [one] => view.intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.pos), cx)),
             _ => {
                 let items = found.iter().map(item).collect();
