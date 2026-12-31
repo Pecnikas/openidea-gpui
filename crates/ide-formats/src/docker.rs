@@ -3,7 +3,7 @@
 use crate::complete::escape;
 use crate::names::Names;
 use crate::value::Span;
-use crate::{Context, Fix, Item, ItemKind, Problem, Severity, Target};
+use crate::{Context, File, Fix, Item, ItemKind, Problem, Severity, Target, target_in};
 use ide_docker::dockerfile::{self, Dockerfile, Files, Project, parent};
 use ide_docker::dockerignore;
 
@@ -65,10 +65,14 @@ pub fn hover(text: &str, offset: usize) -> Option<(Span, String)> {
     Dockerfile::new(text).describe(offset)
 }
 
-pub fn definition(text: &str, offset: usize, context: &Context<'_>) -> Vec<Target> {
-    let found = Dockerfile::new(text).definition(offset, context.project.as_ref());
+pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    let found = Dockerfile::new(file.text).definition(offset, context.project.as_ref());
     let targets = found.into_iter().flat_map(|(_, targets)| targets);
-    targets.map(|t| Target { path: t.path, span: t.at }).collect()
+    let target = |t: dockerfile::Target| match (t.path, &context.project) {
+        (Some(path), Some(project)) => target_in(file, project, &path, t.at),
+        _ => Target { file: None, span: t.at },
+    };
+    targets.map(target).collect()
 }
 
 pub fn names(text: &str) -> Vec<Names> {

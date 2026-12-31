@@ -3,7 +3,7 @@
 
 use crate::complete::escape;
 use crate::value::{Data, Entry, Node, PlaceKind, Span, Step};
-use crate::{Context, File, Format, Item, ItemKind, Problem, Severity, Target, yaml};
+use crate::{Context, File, Format, Item, ItemKind, Problem, Severity, Target, target_in, yaml};
 use ide_docker::dockerfile::{self, Dockerfile, Files, Project, closest, join, parent};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
@@ -752,24 +752,25 @@ fn spot<'n>(text: &str, document: &'n Node, offset: usize, folder: &str) -> Opti
     }
 }
 
-pub fn definition(text: &str, document: &Node, offset: usize, context: &Context<'_>) -> Vec<Target> {
+pub fn definition(of: File<'_>, document: &Node, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    let text = of.text;
     let Some(project) = context.project else { return Vec::new() };
     let folder = parent(project.path);
-    let file = |path: String| -> Option<Target> {
+    let file = |path: String| -> Option<(String, Span)> {
         let entry = project.files.entry(&path)?;
         let path = if entry == dockerfile::Entry::Folder { join(&path, "Dockerfile") } else { path };
-        (project.files.entry(&path) == Some(dockerfile::Entry::File)).then_some(Target { path: Some(path), span: 0..0 })
+        (project.files.entry(&path) == Some(dockerfile::Entry::File)).then_some((path, 0..0))
     };
-    let within = |build: Build<'_>, place: &dyn Fn(&Dockerfile) -> Option<Span>| -> Option<Target> {
+    let within = |build: Build<'_>, place: &dyn Fn(&Dockerfile) -> Option<Span>| -> Option<(String, Span)> {
         let path = build.file?;
         let span = place(&Dockerfile::new(&project.files.read(&path)?))?;
-        Some(Target { path: Some(path), span })
+        Some((path, span))
     };
     let target = spot(text, document, offset, folder).and_then(|spot| match spot {
         Spot::Var(name) => {
             let (path, _, names) = dotenv(project.files, folder)?;
             let span = names.into_iter().find(|n| n.name == name.value)?.declared.pop()?;
-            Some(Target { path: Some(path), span })
+            Some((path, span))
         }
         Spot::Path(path) => file(join(folder, path.value)).filter(|_| path.value == "." || is_local(path.value)),
         Spot::Dockerfile(_, build) => file(build.file?),
@@ -782,10 +783,10 @@ pub fn definition(text: &str, document: &Node, offset: usize, context: &Context<
         Spot::Extends(name, path) => {
             let (_, documents) = load(project.files, &path)?;
             let entry = documents.iter().flat_map(services).find(|e| e.key == name.value)?;
-            Some(Target { path: Some(path), span: entry.key_span.clone() })
+            Some((path, entry.key_span.clone()))
         }
     });
-    target.into_iter().collect()
+    target.into_iter().map(|(path, span)| target_in(of, &project, &path, span)).collect()
 }
 
 /// The value of the variable at `offset`, from `.env`.

@@ -44,12 +44,24 @@ impl<'f> Imports<'f> {
     }
 
     /// The text as it is in the editor, or on disk.
-    fn read(&self, path: &Path) -> Option<String> {
+    pub fn read(&self, path: &Path) -> Option<String> {
         if let Some(text) = self.formats.documents.text_of(path) {
             return Some(text);
         }
         let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
+    }
+
+    pub fn list(&self, folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().take(MAX_FILES);
+        let mut names: Vec<String> = entries
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if e.path().is_dir() { name + "/" } else { name }
+            })
+            .collect();
+        names.sort();
+        names
     }
 
     /// A schema location: a URL, a file beside the document, or a schema that comes with the IDE.
