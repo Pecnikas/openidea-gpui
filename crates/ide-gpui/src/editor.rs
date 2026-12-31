@@ -292,6 +292,8 @@ pub struct DocView {
     pub pyinspect: crate::pyinspect::Check,
     /// The checks of a Django template.
     pub django: crate::django::Check,
+    /// The check of the SQL in strings.
+    pub sql: crate::sqlstrings::Check,
     pub cucumber: crate::cucumber::Check,
     pub text_inspections: crate::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -722,6 +724,9 @@ impl DocView {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
+        if crate::sqlstrings::applies(&language) {
+            crate::pydantic::track(info.path.to_path_buf(), crate::sqlstrings::PRODUCER, intel.clone(), cx);
+        }
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
         }
@@ -927,6 +932,7 @@ impl DocView {
             configinspect: Default::default(),
             pyinspect: Default::default(),
             django: Default::default(),
+            sql: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
             snippet: None,
@@ -1031,6 +1037,7 @@ impl DocView {
         crate::configinspect::schedule(&mut this, true, cx);
         crate::pyinspect::schedule(&mut this, true, cx);
         crate::django::schedule(&mut this, true, cx);
+        crate::sqlstrings::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -3142,6 +3149,7 @@ impl DocView {
         crate::javainspect::schedule(self, false, cx);
         crate::pyinspect::schedule(self, false, cx);
         crate::django::schedule(self, false, cx);
+        crate::sqlstrings::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         crate::textinspect::schedule(self, false, cx);
         let mut last = None;
@@ -4307,6 +4315,7 @@ impl DocView {
         crate::configinspect::on_event(self, event, cx);
         crate::pyinspect::on_event(self, event, cx);
         crate::django::on_event(self, event, cx);
+        crate::sqlstrings::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
