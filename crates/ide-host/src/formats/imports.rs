@@ -1,6 +1,7 @@
 //! The files another file names: `.proto` imports, and the DTD or XSD of an XML document.
 
 use super::Formats;
+use ide_core::CancellationToken;
 use std::cell::OnceCell;
 use std::path::{Component, Path, PathBuf};
 
@@ -50,6 +51,19 @@ impl<'f> Imports<'f> {
         }
         let small = std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= MAX_BYTES);
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
+    }
+
+    /// The files of the project whose path `accepts` takes.
+    pub fn of_project(&self, accepts: &dyn Fn(&Path) -> bool, cancel: &CancellationToken) -> Vec<PathBuf> {
+        const MOST: usize = 20_000;
+        if !self.formats.index.status().indexing {
+            return self.formats.index.files_where(accepts, MOST);
+        }
+        // The first scan of the project isn't over.
+        let skip = |e: &ignore::DirEntry| e.file_name() != "node_modules" && e.file_name() != ".git";
+        let walk = ignore::WalkBuilder::new(&self.formats.root).hidden(false).filter_entry(skip).build();
+        let files = walk.flatten().take_while(|_| !cancel.is_cancelled());
+        files.map(ignore::DirEntry::into_path).filter(|p| accepts(p) && p.is_file()).take(MOST).collect()
     }
 
     pub fn list(&self, folder: &Path) -> Vec<String> {

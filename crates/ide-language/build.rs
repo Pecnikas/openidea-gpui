@@ -46,14 +46,14 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `name version checksum` of every locked `tree-sitter*` package.
+/// `name version checksum` of every locked tree-sitter package.
 fn tree_sitter_packages(lock: &str) -> String {
     let mut out = String::new();
     for package in lock.split("[[package]]") {
         let field = |key: &str| {
             package.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = ")).unwrap_or("").trim_matches('"')
         };
-        if field("name").starts_with("tree-sitter") {
+        if field("name").contains("tree-sitter") {
             out.push_str(&format!("{} {} {}\n", field("name"), field("version"), field("checksum")));
         }
     }
