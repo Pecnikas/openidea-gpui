@@ -296,6 +296,8 @@ pub struct DocView {
     pub pyinspect: crate::pyinspect::Check,
     /// The checks of a Django template.
     pub django: crate::django::Check,
+    /// The check of the names of go-jet's columns.
+    pub go_jet: crate::gojet::AliasCheck,
     /// The check of the SQL in strings.
     pub sql: crate::sqlstrings::Check,
     pub cucumber: crate::cucumber::Check,
@@ -613,7 +615,9 @@ impl DocView {
             }
         }
         if language == "rust" {
-            for producer in [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL] {
+            for producer in
+                [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL, crate::diesel::ROWS]
+            {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
@@ -736,6 +740,9 @@ impl DocView {
             for producer in crate::django::PRODUCERS {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
+        }
+        if language == "go" {
+            crate::pydantic::track(info.path.to_path_buf(), crate::gojet::ALIASES, intel.clone(), cx);
         }
         if crate::sqlstrings::applies(&language) {
             crate::pydantic::track(info.path.to_path_buf(), crate::sqlstrings::PRODUCER, intel.clone(), cx);
@@ -949,6 +956,7 @@ impl DocView {
             pyinspect: Default::default(),
             django: Default::default(),
             sql: Default::default(),
+            go_jet: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
             snippet: None,
@@ -1056,6 +1064,7 @@ impl DocView {
         crate::pyinspect::schedule(&mut this, true, cx);
         crate::django::schedule(&mut this, true, cx);
         crate::sqlstrings::schedule(&mut this, true, cx);
+        crate::gojet::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -1906,6 +1915,9 @@ impl DocView {
         if crate::headersource::applies(&self.path) {
             return self.related_symbol(window, cx);
         }
+        if matches!(self.language.as_str(), "go" | "proto") {
+            return self.go_related(window, cx);
+        }
         if self.language == "kotlin" {
             return crate::jooq::related(self, window, cx);
         }
@@ -2000,6 +2012,23 @@ impl DocView {
         );
     }
 
+    /// The Go method of an `rpc`, the mock of an interface, and back.
+    fn go_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, text, intel) = (self.path.clone(), self.text(cx), self.intel.clone());
+        self.ask(
+            move |host, w, _, _, pos| async move {
+                ide_host::ops::go_related::go_related(&host, &w, path.into(), text, pos.line).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No related symbols found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Related Symbol", hints::goto_items(&found), cx)),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn goto_kind(
         &mut self,
         kind: ide_lsp::types::GotoKind,
@@ -2007,6 +2036,10 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // buf's server has no implementations.
+        if self.language == "proto" && kind == ide_lsp::types::GotoKind::Implementation {
+            return self.go_related(window, cx);
+        }
         let intel = self.intel.clone();
         self.ask(
             move |host, w, _, doc, pos| async move { ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, kind).await },
@@ -3174,6 +3207,7 @@ impl DocView {
         crate::pyinspect::schedule(self, false, cx);
         crate::django::schedule(self, false, cx);
         crate::sqlstrings::schedule(self, false, cx);
+        crate::gojet::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         crate::textinspect::schedule(self, false, cx);
         let mut last = None;
@@ -4342,6 +4376,7 @@ impl DocView {
         crate::pyinspect::on_event(self, event, cx);
         crate::django::on_event(self, event, cx);
         crate::sqlstrings::on_event(self, event, cx);
+        crate::gojet::on_editor_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =

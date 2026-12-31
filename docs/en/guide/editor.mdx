@@ -101,7 +101,9 @@ Brackets and quotes are paired as you type, and typing a quote or bracket over a
 
 A `// language=<id>` or `/* language=<id> */` comment (`# language=<id>` in Python and YAML) right before a declaration, assignment, `return` or argument highlights the string after it as that language. Literals joined with `+`, or written next to each other in Python, count as one string. The id is IntelliJ IDEA's (`SQL`, `PostgreSQL`, `JSON`, `HTML`…) or any language name the editor knows; it is completed after `language=`.
 
-In Go, SQL needs no comment. A string is highlighted as SQL when it is a statement or a clause (`SELECT … FROM`, `LEFT JOIN …`), or is given to a query call of `database/sql`, pgx or sqlx, to a `Raw…` function of go-jet or to a builder of squirrel. Strings joined with `+` and the package's constants among them count as one query, and the `%s` of a format string stays outside it. Error messages, logs and test names are left as they are. A comment still decides: `// language=text` keeps a string plain.
+In Go, SQL needs no comment. A string is highlighted as SQL when it is a statement or a clause (`SELECT … FROM`, `LEFT JOIN …`), or is given to a query call of `database/sql`, pgx or sqlx, to a `Raw…` function of go-jet or to a builder of squirrel. Strings joined with `+` and the package's constants among them count as one query, and the `%s` of a format string stays outside it. Error messages, logs and test names are left as they are. [Rust](/en/languages/rust) needs no comment either. A comment still decides: `// language=text` keeps a string plain.
+
+Other Go strings show their parts too: the verbs of a format (`%s`, `%w`), raw strings that are JSON, the patterns given to `regexp`, the keys and options of struct tags, and the method and `{parameters}` of a route such as `"GET /books/{id}"`. In a SQL migration, the commands of goose (`-- +goose Up`) and dbmate (`-- migrate:up`) stand out from comments.
 
 In Kotlin, the calls of jOOQ and JDBC that take SQL need no comment either, see [jOOQ](/en/languages/java#jooq).
 

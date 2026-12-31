@@ -100,6 +100,14 @@ OpenIDEA 读取 `Cargo.toml`（以及 `[workspace]` 的成员），自动识别�
 
 GPUI 的检查器以 `路径:行:列` 显示元素的创建位置，把它粘贴到 **转到文件** 即可打开。
 
+依赖 `console-subscriber` 的包会多出两个运行配置：**cargo run … for tokio-console** 使用 `--cfg tokio_unstable` 构建；**tokio-console** 在控制台中显示正在运行的程序的任务，需要先执行 `cargo install tokio-console`。
+
+## SQL 与 sqlx
+
+- 字符串中的 SQL 无需注释即可高亮：完整语句（`SELECT … FROM`），或传给 sqlx 的 `query…` 函数和宏、`diesel::sql_query`、`QueryBuilder` 以及连接的 `query…` 和 `execute` 方法的字符串。`format!` 的值不算在内。
+- 在 **Database** 工具窗口连接数据源后，这些字符串可以补全表和列，数据库中不存在的表和列会被标记；`SELECT` 中的列需要带上表名（`a.owner`）才会检查。参见[编辑器指南](/zh/guide/editor)。
+- 如果查询没有返回 `query_as` 所用结构体某个字段对应的列，该结构体会被标记，无需数据库。支持 `rename`、`rename_all`、`default`、`skip` 和 `flatten`；含有 `*` 或未命名表达式的查询不检查。
+
 ## Diesel
 
 - `diesel::table!` 宏会与已连接的数据库比较：数据库中不存在的表和列会被标记，宏中遗漏了列的表也会被标记。运行 **diesel migration run** 或 `diesel print-schema` 可使两者一致。

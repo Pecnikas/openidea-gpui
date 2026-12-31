@@ -284,6 +284,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::Error),
     ),
     builtin(
+        "builtin:sqlx-rows",
+        crate::diesel::ROWS,
+        "sqlx query without a column its struct needs",
+        "Rust",
+        Some(InspectionLevel::Error),
+    ),
+    builtin(
         "builtin:rust-blocking-in-async",
         "rust-blocking-in-async",
         "Blocking call in async code",
@@ -744,6 +751,13 @@ pub const BUILTINS: &[Builtin] = &[
     django("builtin:django-unresolved-partial", "django-unresolved-partial", "Unresolved Django partial name"),
     django("builtin:django-unloaded-tag", "django-unloaded-tag", "Unresolved Django template tag"),
     django("builtin:django-unloaded-filter", "django-unloaded-filter", "Unresolved Django template filter"),
+    builtin(
+        "builtin:go-jet-alias",
+        "go-jet-alias",
+        "go-jet column name without a field in the result struct",
+        "Go",
+        Some(InspectionLevel::Warning),
+    ),
     builtin(
         "builtin:go-jet-stale",
         "go-jet-stale",

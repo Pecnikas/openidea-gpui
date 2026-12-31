@@ -101,7 +101,9 @@ description: "多光标与选区、行编辑、剪贴板历史、代码折叠、
 
 紧挨在声明、赋值、`return` 或参数前的 `// language=<id>` 或 `/* language=<id> */` 注释（Python 和 YAML 为 `# language=<id>`）会让其后的字符串按该语言高亮。用 `+` 连接的字面量（Python 中相邻书写的字面量）视为同一个字符串。id 可以是 IntelliJ IDEA 的 id（`SQL`、`PostgreSQL`、`JSON`、`HTML`…），也可以是编辑器认识的任何语言名；在 `language=` 之后会补全。
 
-在 Go 中，SQL 不需要注释。字符串是一条语句或一个子句（`SELECT … FROM`、`LEFT JOIN …`），或者传给 `database/sql`、pgx、sqlx 的查询调用、go-jet 的 `Raw…` 函数或 squirrel 的构建器时，会按 SQL 高亮。用 `+` 连接的字符串以及其中的包级常量视为同一条查询，格式字符串中的 `%s` 不算在内。错误消息、日志和测试名称保持不变。注释仍然优先：`// language=text` 让字符串保持普通文本。
+在 Go 中，SQL 不需要注释。字符串是一条语句或一个子句（`SELECT … FROM`、`LEFT JOIN …`），或者传给 `database/sql`、pgx、sqlx 的查询调用、go-jet 的 `Raw…` 函数或 squirrel 的构建器时，会按 SQL 高亮。用 `+` 连接的字符串以及其中的包级常量视为同一条查询，格式字符串中的 `%s` 不算在内。错误消息、日志和测试名称保持不变。[Rust](/zh/languages/rust) 同样不需要注释。注释仍然优先：`// language=text` 让字符串保持普通文本。
+
+其他 Go 字符串也会显示其组成部分：格式动词（`%s`、`%w`）、内容为 JSON 的原始字符串、传给 `regexp` 的模式、结构体标签的键和选项，以及 `"GET /books/{id}"` 这类路由的方法和 `{参数}`。在 SQL 迁移中，goose（`-- +goose Up`）和 dbmate（`-- migrate:up`）的命令会与注释区分开来。
 
 在 Kotlin 中，jOOQ 和 JDBC 接受 SQL 的调用同样不需要注释，参见 [jOOQ](/zh/languages/java#jooq)。
 

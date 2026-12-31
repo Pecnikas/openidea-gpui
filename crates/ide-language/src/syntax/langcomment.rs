@@ -11,6 +11,8 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 mod gosql;
+mod gostrings;
+mod rustsql;
 
 /// A grammar, and the text in it.
 type Named = (Cow<'static, str>, Vec<Range<usize>>);
@@ -586,8 +588,8 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> 
     found
 }
 
-/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go
-/// or Kotlin code gives to a database. The comment decides where both say something.
+/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go,
+/// Rust or Kotlin code gives to a database. The comment decides where both say something.
 pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let mut found = comment_injections(language, root, text);
     let detected = detected_sql(language, root, text, &found);
@@ -603,6 +605,7 @@ fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> 
     let named: Vec<_> = commented.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
     match language {
         "go" => gosql::find(root, text, &named),
+        "rust" => rustsql::find(root, text, &named),
         "kotlin" => super::sqlcalls::find(root, text, &named),
         _ => Vec::new(),
     }
@@ -636,6 +639,30 @@ pub fn sql_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, 
         sql_pieces(&parts, text, &mut found);
     }
     found.sort_by_key(|(range, _)| range.start);
+    found
+}
+
+/// Whether [`string_tokens`] finds anything in the language or grammar `language`.
+pub fn has_string_tokens(language: &str) -> bool {
+    takes_language_comments(language) || language == "sql"
+}
+
+/// Everything the editor colours by itself in strings and comments, in order: [`sql_tokens`], and in Go formats, JSON,
+/// regular expressions, tags and routes; in SQL the commands of a migration.
+pub fn string_tokens(language: &str, root: Node, text: &str) -> Vec<(Range<usize>, SyntaxHighlightKind)> {
+    if text.len() > MAX_TEXT {
+        return Vec::new();
+    }
+    if language == "sql" {
+        return gostrings::migration(text);
+    }
+    let mut found = sql_tokens(language, root, text);
+    if language == "go" {
+        let taken: Vec<_> =
+            string_injections(language, root, text).into_iter().flat_map(|(_, ranges)| ranges).collect();
+        found.extend(gostrings::find(root, text, &taken));
+        found.sort_by_key(|(range, _)| range.start);
+    }
     found
 }
 
@@ -853,3 +880,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gosql_tests.rs"]
 mod gosql_tests;
+
+#[cfg(test)]
+#[path = "rustsql_tests.rs"]
+mod rustsql_tests;

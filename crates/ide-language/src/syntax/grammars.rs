@@ -551,6 +551,16 @@ pub(crate) static SPECS: &[Spec] = &[
         constructors: NONE,
     },
     Spec {
+        name: "templ",
+        language: tree_sitter_templ::LANGUAGE,
+        outline: outline!("templ"),
+        highlights: Some(Highlights { query: highlights!("templ"), first_wins: false }),
+        fold_nodes: &["raw_string_literal"],
+        fold_bodies: NONE,
+        imports: &["import_declaration"],
+        constructors: NONE,
+    },
+    Spec {
         name: "make",
         language: tree_sitter_make::LANGUAGE,
         outline: outline!("make"),

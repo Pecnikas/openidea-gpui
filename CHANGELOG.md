@@ -4,7 +4,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-Configuration files without language servers, and toolkits for the libraries Go and Rust projects are built on.
+Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
 
 ### Configuration files
 
@@ -18,6 +18,15 @@ Configuration files without language servers, and toolkits for the libraries Go 
 - GraphQL: the schema is built from all files of the project, and operations are checked against it. GraphQL Config files are read.
 - `requirements.txt`: errors in package lines, repeated packages, and versions that conflict with the files of `-r` and `-c`.
 
+### Kotlin
+
+- Ktor: routes in Endpoints and Search Everywhere, also those declared in `Route` extension functions, in wrappers of your own and with constants. Find Clients lists the calls of Ktor's HTTP client.
+- jOOQ: SQL in jOOQ and JDBC calls is highlighted, completed and checked against the database schema. Regenerate jOOQ Sources runs the Gradle task. Related Symbol on a table or column opens the Flyway migrations that made or changed it.
+- Coroutines: lines that call `suspend` functions have an icon. Exceptions thrown inside an Arrow `either` or `Raise` scope are marked.
+- detekt 2 runs the rules that need types once the project's classpath is known, and loads rule jars of your own.
+- Tests named in backticks and tests in nested classes, Java's `@Nested` too, run from the editor, and Rerun Failed Tests runs them one by one.
+- JSON to Kotlin Data Class… makes `@Serializable` classes from a sample. New live templates: `runt`, `coev`, `cover`, `scls`, `kser`.
+
 ### Go
 
 - SQL in strings is highlighted without a `language=` comment, also when it is joined from constants, for `database/sql`, pgx, sqlx, go-jet and squirrel. Tables, columns and aliases complete from the connected data source; an unresolved one is a warning.
@@ -29,6 +38,9 @@ Configuration files without language servers, and toolkits for the libraries Go 
 - Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
 - Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
 - GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
+- SQL in strings of sqlx, Diesel's `sql_query` and the query calls of database clients is highlighted without a comment. With a connected database, tables and columns complete and unknown ones are marked.
+- sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
+- Packages with `console-subscriber` have run configurations for tokio-console.
 - Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
 
 ### Changed
@@ -36,6 +48,7 @@ Configuration files without language servers, and toolkits for the libraries Go 
 - These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server and graphql-lsp. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
 - Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
 - `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
+- A full check with detekt 2 takes about twice as long and may find what an older baseline lacks. `@TestInstance` alone no longer makes a class a test.
 - gopls no longer colours strings in Go. `// language=text` keeps a string plain.
 
 ### Fixed

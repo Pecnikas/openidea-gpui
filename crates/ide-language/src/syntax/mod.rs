@@ -12,6 +12,7 @@ mod embedded_sql;
 mod external;
 mod folding;
 mod go_errors;
+mod go_jet;
 mod go_layout;
 mod go_signature;
 mod go_tags;
@@ -90,6 +91,7 @@ mod selection;
 mod sfc;
 mod shell_command;
 mod sqlcalls;
+mod sqlx_rows;
 mod toc;
 mod unity_yaml;
 mod variable_roles;
@@ -108,6 +110,7 @@ pub use diesel::{DieselColumn, DieselModel, DieselTable};
 pub use editor::{EditorGrammar, editor_grammars};
 pub use embedded_sql::{EmbeddedSql, VALUE as SQL_VALUE};
 pub use external::{ExternalFold, ExternalSymbol, ExternalSyntax, ExternalToken, set_external_syntax};
+pub use go_jet::JetResult;
 pub use go_layout::{FieldOrder, FieldOrderUse, StructLayout};
 pub use go_signature::GoFunction;
 use grammars::{SPECS, Spec};
@@ -139,8 +142,8 @@ pub use kotlin_ts::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
 };
-pub use langcomment::sql_tokens;
 pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
+pub use langcomment::{has_string_tokens, sql_tokens, string_tokens};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
@@ -164,6 +167,7 @@ pub use python_models::{
 pub use python_property::PythonMethod;
 pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
+pub use sqlx_rows::{SqlxQuery, SqlxStruct};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;

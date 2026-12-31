@@ -2133,6 +2133,8 @@
   "No problems in the dependencies": "В зависимостях проблем нет",
   "There is no Cargo.toml in the project folder": "В папке проекта нет Cargo.toml",
   "Ktor routes": "Маршруты Ktor",
+  "sqlx query without a column its struct needs": "Запрос sqlx без колонки, нужной структуре",
+  "The query returns no column '{name}', which '{struct}' needs": "Запрос не возвращает колонку «{name}», нужную для «{struct}»",
   "Axum routes": "Маршруты Axum",
   "Axum route that panics at startup": "Маршрут Axum, на котором программа падает при запуске",
   "Axum panics at startup: a path must start with '/'": "Axum упадёт при запуске: путь должен начинаться с «/»",

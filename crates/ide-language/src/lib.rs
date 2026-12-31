@@ -51,7 +51,7 @@ pub use syntax::{
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
-pub use syntax::{EmbeddedSql, SQL_VALUE, sql_tokens};
+pub use syntax::{EmbeddedSql, JetResult, SQL_VALUE, has_string_tokens, sql_tokens, string_tokens};
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
@@ -75,6 +75,7 @@ pub use syntax::{
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use syntax::{SqlxQuery, SqlxStruct};
 pub use syntax::{
     YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
 };
