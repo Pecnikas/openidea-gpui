@@ -169,3 +169,80 @@ fn pieces_of_a_statement_have_their_keywords() {
         ]
     );
 }
+
+/// The tokens of a file in `language` that have the colour of no string.
+fn coloured(language: &str, text: &str) -> Vec<(String, crate::SyntaxHighlightKind)> {
+    let read = |p: crate::ParsedTree<'_>| string_tokens(p.grammar, p.tree.root_node(), text);
+    let found = SYNTAX.with_parsed(&LanguageId::new(language), text, &|| false, read).unwrap();
+    assert!(found.windows(2).all(|w| w[0].0.end <= w[1].0.start), "{text}: {found:?}");
+    found.into_iter().map(|(range, kind)| (text[range].to_owned(), kind)).collect()
+}
+
+#[test]
+fn parts_of_go_strings_have_colours_of_their_own() {
+    use crate::SyntaxHighlightKind as K;
+    for (statement, expected) in [
+        (
+            "fmt.Printf(\"%-5s: %[1]d %% of %v\\n\", a)",
+            &[("%-5s", K::Escape), ("%[1]d", K::Escape), ("%%", K::Escape), ("%v", K::Escape)][..],
+        ),
+        ("return fmt.Errorf(\"read: \"+\"%w\", err)", &[("%w", K::Escape)]),
+        ("t.Logf(name, \"100%s\")", &[("%s", K::Escape)]),
+        ("fmt.Println(\"100%s\")", &[]),
+        ("fmt.Printf(\"a\", \"%s\")", &[]),
+        ("buf(\"%s\")", &[("%s", K::Escape)]),
+        (
+            "s := `{\"id\": 1, \"ok\": true, \"tags\": [\"a\", null]}`",
+            &[
+                ("\"id\"", K::Property),
+                ("1", K::Number),
+                ("\"ok\"", K::Property),
+                ("true", K::Keyword),
+                ("\"tags\"", K::Property),
+                ("null", K::Keyword),
+            ],
+        ),
+        (
+            "s := fmt.Sprintf(`{\"id\": %d, \"name\": \"%s\"}`, 1, n)",
+            &[("\"id\"", K::Property), ("%d", K::Escape), ("\"name\"", K::Property), ("%s", K::Escape)],
+        ),
+        ("s := `{{ .Name }}`", &[]),
+        ("s := `[section]`", &[]),
+        ("s := `{\"id\": }`", &[]),
+        (
+            "re := regexp.MustCompile(`^(?P<id>\\d+)[a-z\\]]*$`)",
+            &[
+                ("^", K::Operator),
+                ("(?P<id>", K::Keyword),
+                ("\\d", K::Escape),
+                ("+", K::Operator),
+                (")", K::Keyword),
+                ("[a-z\\]]", K::Regexp),
+                ("*", K::Operator),
+                ("$", K::Operator),
+            ],
+        ),
+        ("re := other.MustCompile(`^a$`)", &[]),
+        (
+            "mux.Handle(\"GET /books/{id}/{$}\", h)",
+            &[("GET", K::Keyword), ("{id}", K::Attribute), ("{$}", K::Attribute)],
+        ),
+        ("s := \"GET a book\"", &[]),
+        (
+            "q := fmt.Sprintf(`SELECT %s FROM a`, b)",
+            &[("SELECT", K::Keyword), ("%s", K::Escape), ("FROM", K::Keyword), ("a", K::Variable)],
+        ),
+        ("s := \"\"", &[]),
+    ] {
+        let expected: Vec<_> = expected.iter().map(|(word, kind)| ((*word).to_owned(), *kind)).collect();
+        assert_eq!(coloured("go", &in_function(statement)), expected, "{statement}");
+    }
+}
+
+#[test]
+fn tags_have_keys_and_options() {
+    use crate::SyntaxHighlightKind as K;
+    let text = "package a\n\ntype A struct {\n\tID int `json:\"id,omitempty\" db:\"id\"`\n\tB  int \"plain\"\n}\n";
+    let expected = [("json", K::Attribute), ("omitempty", K::Keyword), ("db", K::Attribute)];
+    assert_eq!(coloured("go", text), expected.map(|(word, kind)| (word.to_owned(), kind)));
+}

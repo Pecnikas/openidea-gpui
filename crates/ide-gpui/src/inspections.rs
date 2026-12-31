@@ -780,6 +780,13 @@ pub const BUILTINS: &[Builtin] = &[
     django("builtin:django-unloaded-tag", "django-unloaded-tag", "Unresolved Django template tag"),
     django("builtin:django-unloaded-filter", "django-unloaded-filter", "Unresolved Django template filter"),
     builtin(
+        "builtin:go-jet-alias",
+        "go-jet-alias",
+        "go-jet column name without a field in the result struct",
+        "Go",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:go-jet-stale",
         "go-jet-stale",
         "go-jet code does not fit the database",

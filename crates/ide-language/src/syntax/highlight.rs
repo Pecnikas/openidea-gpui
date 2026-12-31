@@ -627,6 +627,27 @@ mod tests {
                 ],
             ),
             (
+                "templ",
+                "package web\n\nimport \"strconv\"\n\n// Page lists the books.\ntempl Page(title string, books []Book) {\n\t<!-- the heading -->\n\t<h1 class=\"big\" id={ strconv.Itoa(1) }>{ title }</h1>\n\tif len(books) > 0 {\n\t\t@Row(books[0])\n\t}\n}\n\ncss box() {\n\tcolor: red;\n}\n\nfunc helper() int { return 1 }\n",
+                &[
+                    ("package", K::Keyword),
+                    ("// Page lists the books.", K::Comment),
+                    ("templ", K::Keyword),
+                    ("Page", K::FunctionCall),
+                    ("string", K::Type),
+                    ("<!-- the heading -->", K::Comment),
+                    ("h1", K::Tag),
+                    ("class", K::Attribute),
+                    ("\"big\"", K::String),
+                    ("Itoa", K::FunctionCall),
+                    ("if", K::Keyword),
+                    ("Row", K::FunctionCall),
+                    ("css", K::Keyword),
+                    ("color", K::Property),
+                    ("func", K::Keyword),
+                ],
+            ),
+            (
                 "prisma",
                 "// hi\n/// Doc\nmodel User {\n  id    Int     @id @default(autoincrement())\n  email String? @db.VarChar(255)\n  role  Role\n  @@index([email])\n}\nenum Role { ADMIN }\ndatasource db {\n  provider = \"postgresql\"\n}\n",
                 &[

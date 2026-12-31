@@ -863,6 +863,7 @@ pub static EXTS: &[(&str, &str)] = &[
     ("tar", "file-archive"),
     ("target", "file-config"),
     ("targets", "file-xml"),
+    ("templ", "file-go"),
     ("tex", "file-latex"),
     ("text", "file-text"),
     ("textpb", "file-proto"),

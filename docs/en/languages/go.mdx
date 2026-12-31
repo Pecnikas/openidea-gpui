@@ -44,7 +44,22 @@ The code goes to the folder it is in now, so generate it once by hand first. A d
 
 While a data source of that database is connected, the generated tables and views are compared with it. A table or column the database no longer has, and a new column the code lacks, is a warning in the generated file and in **Problems** (**Settings › Editor › Inspections › Go**). **Show Table in Database** in the context menu, on `table.Book` or `table.Book.Title`, selects that table or column in the **Database** tool window.
 
+A name given with `.AS("…")` is checked against the struct the query is read into: a name no `db` tag of its fields has is a warning. This works where the statement's `Sql()` and the `Get` or `Select` call are in one function and the struct is in the same module; columns may be listed in helper functions of the file.
+
 GOROOT and the module cache appear under **External Libraries** in the Project view.
+
+## gRPC and mocks
+
+**Navigate › Related Symbol…** (`⌃⌘↑` / `Ctrl+Alt+Home`) follows the code that is generated in between:
+
+- On an `rpc` or a `service` of a `.proto` file it goes to the Go method or type that serves it, a type that embeds the generated `Unimplemented…Server`; **Go to Implementation(s)** does the same there. On that method or type it goes back to the `.proto` file.
+- On an interface or one of its methods it goes to the mock gomock or mockery generated for it, and from the mock back to the interface.
+
+To generate a mock again, run its `//go:generate` line from the icon beside it.
+
+## templ
+
+`.templ` files are highlighted without a server: the Go code, the markup, and the CSS and JavaScript in `<style>` and `<script>`. The Structure view lists components, `css` and `script` blocks and Go declarations. Completion, navigation, errors and formatting come from **templ**, which starts gopls itself. Install it with `go install github.com/a-h/templ/cmd/templ@latest` or under **Settings › Languages & Frameworks › Language Servers**.
 
 ## JSON to Go Struct
 

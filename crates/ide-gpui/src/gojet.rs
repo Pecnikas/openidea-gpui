@@ -5,6 +5,7 @@
 use crate::backend::BackendEvent;
 use crate::chooser::{Item, Picked};
 use crate::db::Node;
+use crate::editor::DocView;
 use crate::prompt::Level;
 use crate::workspace::{ToolId, Workspace};
 use gpui_kit::*;
@@ -22,6 +23,8 @@ actions!(gojet, [RegenerateGoJetCode, ShowGoJetTable]);
 
 pub const SHOW: &str = "Show Table in Database";
 pub const PRODUCER: &str = "go-jet-stale";
+/// The producer of the names that no field of the result struct takes.
+pub const ALIASES: &str = "go-jet-alias";
 /// The generator writes its files one after the other.
 const DELAY: Duration = Duration::from_millis(800);
 
@@ -30,6 +33,75 @@ pub const TITLE: &str = "Regenerate go-jet Code\u{2026}";
 /// Whether the command belongs in the menu of a Go file with this text.
 pub fn applies(text: &str) -> bool {
     is_generated(text) || gojet::is_generator(text)
+}
+
+#[derive(Default)]
+pub struct AliasCheck {
+    task: Option<Task<()>>,
+    published: bool,
+}
+
+/// Checks the names of the columns again once the text has rested (`now`: at once).
+pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
+    if view.language != "go" || view.read_only {
+        return;
+    }
+    view.go_jet.task = Some(cx.spawn(async move |this, cx| {
+        if !now {
+            cx.background_executor().timer(Duration::from_millis(500)).await;
+        }
+        let asked = this.update(cx, |v, cx| {
+            let (of, path) = (v.text(cx), v.path.clone());
+            if !of.contains("go-jet/jet") && !v.go_jet.published {
+                return None;
+            }
+            let text = of.clone();
+            let task = v.backend.call_trusted(cx, move |host, w| async move {
+                gojet::go_jet_aliases(&host, &w, path.into(), text).await
+            });
+            Some((of, task))
+        });
+        let Ok(Some((of, task))) = asked else { return };
+        let found = task.await.unwrap_or_default();
+        this.update(cx, |v, cx| {
+            if v.text(cx) != of || found.is_empty() && !v.go_jet.published {
+                return;
+            }
+            v.go_jet.published = !found.is_empty();
+            let message = |name: &str, into: &str| format!("'{into}' has no field with the tag db:\"{name}\"");
+            let found = found.iter().map(|a| warning(&of, a.from as usize..a.to as usize, message(&a.name, &a.into)));
+            let (path, found) = (v.path.clone(), found.collect());
+            v.intel.clone().update(cx, |i, cx| i.publish(path, ALIASES, found, cx));
+        })
+        .ok();
+    }));
+}
+
+/// The struct may be in another file, which changed.
+pub fn on_editor_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocView>) {
+    let go = |p: &ide_core::IpcPath| p.extension().is_some_and(|e| e == "go");
+    if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event
+        && [created, modified, removed].iter().any(|all| all.iter().any(go))
+    {
+        schedule(view, false, cx);
+    }
+}
+
+fn warning(text: &str, range: std::ops::Range<usize>, message: String) -> Diagnostic {
+    let at = |byte: usize| {
+        let (line, col) = ide_language::django::line_col(text, byte);
+        Pos { line, col }
+    };
+    Diagnostic {
+        range: ide_core::Range { start: at(range.start), end: at(range.end) },
+        severity: Severity::Warning,
+        message,
+        source: Some("go-jet".into()),
+        code: None,
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    }
 }
 
 /// Whether a Go file with this text can name go-jet's tables.
@@ -99,20 +171,7 @@ pub fn on_event(ws: &mut Workspace, event: &BackendEvent, cx: &mut Context<Works
 
 fn problems(file: &GoJetFile, model: &ide_db::CompletionModel) -> Vec<Diagnostic> {
     let Some(table) = stale::table(&file.text) else { return Vec::new() };
-    let at = |byte: usize| {
-        let (line, col) = ide_language::django::line_col(&file.text, byte);
-        Pos { line, col }
-    };
-    let found = stale::problems(&table, model).into_iter().map(|p| Diagnostic {
-        range: ide_core::Range { start: at(p.range.start), end: at(p.range.end) },
-        severity: Severity::Warning,
-        message: p.message,
-        source: Some("go-jet".into()),
-        code: None,
-        unnecessary: false,
-        deprecated: false,
-        server: None,
-    });
+    let found = stale::problems(&table, model).into_iter().map(|p| warning(&file.text, p.range, p.message));
     found.collect()
 }
 

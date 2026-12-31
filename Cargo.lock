@@ -6616,7 +6616,7 @@ dependencies = [
 
 [[package]]
 name = "ide-gpui"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -7002,6 +7002,7 @@ dependencies = [
  "tree-sitter-scala",
  "tree-sitter-sequel",
  "tree-sitter-swift",
+ "tree-sitter-templ",
  "tree-sitter-toml-ng",
  "tree-sitter-typescript",
  "tree-sitter-wgsl-bevy",
@@ -14595,6 +14596,16 @@ name = "tree-sitter-swift"
 version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2688c06564afa397313e0db17d140a73e2c6a47f3884794614246167c9dd5dfd"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
+name = "tree-sitter-templ"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86206f76eb2af238a5a7cc53a3d2c750a57a7e7311dc7f86da121264606d8619"
 dependencies = [
  "cc",
  "tree-sitter-language",

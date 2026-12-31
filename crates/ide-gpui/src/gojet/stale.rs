@@ -44,7 +44,7 @@ pub fn table(text: &str) -> Option<Table> {
 /// and the column. Anywhere else in one of the files it is that file's table.
 pub fn named_at<'a>(text: &str, caret: usize, files: impl Iterator<Item = &'a str>) -> Option<(usize, Option<String>)> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^var (\w+) = new\w+\(").unwrap());
-    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(\w+):\s*(\w+Column),$").unwrap());
+    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(\w+):\s*(\w+Column),\r?$").unwrap());
     let files: Vec<&str> = files.collect();
     let part = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     let start = text[..caret].rfind(|c| !part(c)).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));
@@ -185,6 +185,8 @@ func newBookTableImpl(schemaName, tableName, alias string) bookTable {
         assert_eq!(at("SELECT(table.Book.Ti|tle)"), title);
         assert_eq!(at("SELECT(Book.Title|, x)"), title);
         assert_eq!(at("FROM(table.Bo|ok)"), Some((1, None)));
+        let windows = BOOK.replace('\n', "\r\n");
+        assert_eq!(named_at("Book.Title", 7, [windows.as_str()].into_iter()), Some((0, Some("title".to_owned()))));
         assert_eq!(at("SELECT(table.Book|.Title)"), Some((1, None)));
         assert_eq!(at("table.Book.AllCol|umns"), Some((1, None)));
         assert_eq!(at("é.Boo|k"), Some((1, None)));
