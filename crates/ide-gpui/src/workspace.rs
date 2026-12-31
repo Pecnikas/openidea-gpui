@@ -4221,6 +4221,11 @@ impl Workspace {
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         let libraries = self.tree.read(cx).library_folders();
         let selected = self.selected_line(window, cx);
+        self.quick.update(cx, |q, cx| {
+            if q.is_open() {
+                q.close(window, cx);
+            }
+        });
         self.everywhere.update(cx, |e, cx| {
             e.set_libraries(libraries);
             e.show(tab, active, window, cx);
@@ -4234,6 +4239,11 @@ impl Workspace {
         if self.overlay.read(cx).title().is_some() {
             return;
         }
+        self.everywhere.update(cx, |e, cx| {
+            if e.is_open() {
+                e.close(window, cx);
+            }
+        });
         let active = self.active_editor(cx).map(|v| v.read(cx).path.clone());
         self.quick.update(cx, |q, cx| q.show(mode, active, window, cx));
     }

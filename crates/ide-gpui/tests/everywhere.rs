@@ -487,3 +487,19 @@ fn a_search_without_results_says_so_once_it_is_over(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("se-nothing").is_some());
 }
+
+/// Two search popups at once: the one below would stay when a file was chosen in the other.
+#[gpui_kit::test]
+fn going_to_a_file_replaces_search_everywhere(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("needle.txt", b"x\n")]);
+    let e = show(&mut rig);
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| w.quick_open(ide_gpui::quick::Mode::Files, window, cx));
+    });
+    rig.cx.run_until_parked();
+    assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));
+    assert!(rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()));
+
+    show(&mut rig);
+    assert!(!rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open()));
+}
