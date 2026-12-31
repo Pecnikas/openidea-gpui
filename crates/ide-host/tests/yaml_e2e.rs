@@ -101,6 +101,12 @@ impl Yaml {
         }));
         host.trust.decide(&root, true, false).unwrap();
         host.open_project(WINDOW, &root).unwrap();
+        // The IDE serves YAML itself unless settings turn the server on. `OPENIDEA_YAML_NATIVE=1` runs these tests
+        // on the IDE's own answers.
+        if std::env::var_os("OPENIDEA_YAML_NATIVE").is_none() {
+            let (scope, key) = (ide_workspace::SettingsScope::Global, "languageServers.yaml-language-server");
+            ops::project::settings_set(&host, WINDOW, scope, key.into(), "{\"enabled\": true}".into()).unwrap();
+        }
         Yaml { host, root, events, _tmp: tmp }
     }
 
@@ -131,6 +137,7 @@ impl Yaml {
 
     async fn doc(&self, file: &str) -> (DocId, String) {
         let info = ops::doc::doc_open(&self.host, WINDOW, self.root.join(file)).await.unwrap();
+        ops::doc::doc_shown(&self.host, WINDOW, info.id).await.unwrap();
         let info = ops::doc::doc_snapshot(&self.host, WINDOW, info.id).await.unwrap();
         (info.id, info.text)
     }
