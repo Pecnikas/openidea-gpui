@@ -9,7 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use tree_sitter::Node;
 
+mod client;
 mod source;
+
+pub(super) use client::callers;
 
 /// The packages of the routing DSL, those of Ktor 1 last.
 const ROUTING: &[&str] = &["io.ktor.server.routing", "io.ktor.routing"];
