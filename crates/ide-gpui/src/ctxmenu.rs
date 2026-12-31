@@ -510,6 +510,10 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                 list.extend([Entry::Sep, Entry::Item(manifest.title().into(), install, false)]);
             }
             list.extend(file_entries(&view.path));
+            if view.language == "go" && crate::gojet::applies(&view.text(cx)) {
+                let regenerate = Box::new(crate::gojet::RegenerateGoJetCode);
+                list.push(Entry::Item(crate::gojet::TITLE.into(), regenerate, false));
+            }
             if view.language == "ruby" {
                 list.push(Entry::Sep);
                 list.push(Entry::Item(

@@ -984,6 +984,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
         this.go_generate(crate::golang::Scope::Package, cx)
     });
+    on!(project == Some(true), crate::gojet::RegenerateGoJetCode, |this, window, cx| {
+        crate::gojet::regenerate(this, window, cx)
+    });
     macro_rules! go_module {
         ($($action:ident $op:ident),*) => {$(
             on!(project == Some(true), crate::golang::$action, |this, window, cx| {

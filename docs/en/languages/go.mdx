@@ -36,6 +36,12 @@ Right-click a `go.mod` (in the Project view, an editor tab or the editor) for **
 
 **Add Go Module…** (on `go.mod` and `go.work`) searches pkg.go.dev for a module, lists its versions, lets you choose the `go.mod` of the workspace to change and shows the exact `go get` before it runs in the Run window. Typing sends nothing: only Enter or **Search** sends the query, and never when `GOPRIVATE`, `GONOPROXY` or `GOPROXY=off` forbids it. A private module path typed in full can still be added. Afterwards the IDE lists anything besides the module itself that changed, and puts the manifests back when the run fails or is stopped.
 
+### go-jet
+
+**Regenerate go-jet Code…**, in the editor's context menu on a file of go-jet's generator or of the code it wrote and in Find Action (`go.regenerateJet`, no default shortcut), generates the module's code again from a PostgreSQL data source you pick. It runs the module's own generator, a `main` package that imports `github.com/go-jet/jet/v2/generator`, with its flags for the DSN, the schema and the destination (`--dsn`, `--schema`, `--dest` or `--path`). A module without one runs the `jet` command of the version in `go.mod`. The exact command is shown in the Run window. The password is not a part of it: the process gets it as `PGPASSWORD`.
+
+The code goes to the folder it is in now, so generate it once by hand first. A data source connected to a database of another name is refused, because go-jet would write a second folder. Data sources reached through a tunnel can't be used.
+
 GOROOT and the module cache appear under **External Libraries** in the Project view.
 
 ## JSON to Go Struct
