@@ -419,6 +419,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.active_editor(cx).is_some(), crate::irb::ExecuteSelectionInIrbConsole, |this, _, cx| {
         crate::irb::execute_selection(this, cx)
     });
+    on!(ws.project().is_some(), crate::diesel::NewDieselMigration, |this, window, cx| {
+        crate::diesel::new_migration(this, window, cx)
+    });
     on!(ws.project().is_some(), crate::evcxr::RunRustConsole, |this, _, cx| crate::evcxr::open(this, cx));
     on!(ws.project().is_some(), crate::evcxr::RestartRustConsole, |this, _, cx| crate::evcxr::restart(this, cx));
     on!(ws.active_editor(cx).is_some(), crate::evcxr::ExecuteSelectionInRustConsole, |this, _, cx| {
@@ -973,6 +976,7 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
         this.go_generate(crate::golang::Scope::File, cx)
     });
+    on!(project == Some(true), crate::cargocheck::CheckDependencies, |this, _, cx| crate::cargocheck::check(this, cx));
     on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
     on!(project == Some(true), crate::detekt::RunDetekt, |this, _, cx| this.run_detekt(cx));
     on!(project == Some(true), crate::detekt::AddToDetektBaseline, |this, window, cx| {
@@ -1199,6 +1203,8 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
         MenuItem::action("HTTP Client: Show Cookies\u{2026}", crate::httpclient::ShowHttpCookies),
         MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
+        MenuItem::action("Check Cargo Dependencies", crate::cargocheck::CheckDependencies),
+        MenuItem::action("New Diesel Migration\u{2026}", crate::diesel::NewDieselMigration),
         MenuItem::action("Generate DTD from XML File", crate::xmldtd::GenerateDtd),
         MenuItem::separator(),
         MenuItem::Submenu(Menu {
