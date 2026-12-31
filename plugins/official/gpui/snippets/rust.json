@@ -1,0 +1,76 @@
+{
+  "GPUI view": {
+    "prefix": "gpuiview",
+    "body": [
+      "pub struct ${1:View} {",
+      "    $2",
+      "}",
+      "",
+      "impl gpui::Render for ${1:View} {",
+      "    fn render(&mut self, window: &mut gpui::Window, cx: &mut gpui::Context<Self>) -> impl gpui::IntoElement {",
+      "        gpui::div()$0",
+      "    }",
+      "}"
+    ],
+    "description": "A GPUI view: a struct with Render"
+  },
+  "GPUI component": {
+    "prefix": "gpuicomp",
+    "body": [
+      "#[derive(gpui::IntoElement)]",
+      "pub struct ${1:Component} {",
+      "    $2",
+      "}",
+      "",
+      "impl gpui::RenderOnce for ${1:Component} {",
+      "    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {",
+      "        gpui::div()$0",
+      "    }",
+      "}"
+    ],
+    "description": "A GPUI component without state: RenderOnce"
+  },
+  "GPUI actions": {
+    "prefix": "gpuiactions",
+    "body": "gpui::actions!(${1:namespace}, [${2:Action}]);$0",
+    "description": "Declares GPUI actions"
+  },
+  "GPUI key binding": {
+    "prefix": "gpuikey",
+    "body": "gpui::KeyBinding::new(\"${1:ctrl-k}\", ${2:Action}, ${3:None})$0",
+    "description": "Binds a key to a GPUI action"
+  },
+  "GPUI action handler": {
+    "prefix": "gpuion",
+    "body": ".on_action(cx.listener(|this, _: &${1:Action}, window, cx| {\n    $0\n}))",
+    "description": "Handles a GPUI action in a view"
+  },
+  "GPUI background task": {
+    "prefix": "gpuispawn",
+    "body": [
+      "let task = cx.background_spawn(async move { $1 });",
+      "cx.spawn(async move |this, cx| {",
+      "    let ${2:result} = task.await;",
+      "    this.update(cx, |this, cx| {",
+      "        $0",
+      "        cx.notify();",
+      "    })",
+      "    .ok();",
+      "})",
+      ".detach();"
+    ],
+    "description": "Works in the background, then updates the view"
+  },
+  "GPUI test": {
+    "prefix": "gpuitest",
+    "body": [
+      "#[gpui::test]",
+      "fn ${1:name}(cx: &mut gpui::TestAppContext) {",
+      "    let (view, cx) = cx.add_window_view(|window, cx| ${2:View::new(window, cx)});",
+      "    $0",
+      "    cx.run_until_parked();",
+      "}"
+    ],
+    "description": "A GPUI test with a window"
+  }
+}
