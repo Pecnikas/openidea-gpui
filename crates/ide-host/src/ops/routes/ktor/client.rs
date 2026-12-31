@@ -2,10 +2,13 @@
 //! method and the whole path are written out, one route takes them and `testApplication` runs this service.
 
 use super::super::matching::{Called, Fit, fit, has_hole, hole, shown};
+use super::super::reach::Asked;
 use super::super::{Endpoint, EndpointClient, RouteSource};
+use super::config::{literal_at, range};
 use super::source::{Arg, Call, Found, Index, KotlinFile, Local, Part, Place, children, read};
-use super::{Method, is_kotlin};
+use super::{Method, is_kotlin, on_deep_stack};
 use std::collections::HashSet;
+use std::path::Path;
 use tree_sitter::Node;
 
 const REQUEST: &[&str] = &["io.ktor.client.request"];
@@ -150,7 +153,7 @@ enum Test {
 }
 
 /// What a local name stands for.
-enum Declared<'a> {
+pub(super) enum Declared<'a> {
     /// Its type, when written, and the value of a `val`.
     Variable(Option<&'a str>, Option<Node<'a>>),
     /// The parameter of a lambda.
@@ -185,6 +188,85 @@ pub(in super::super) fn callers(sources: &[RouteSource], endpoint: &Endpoint, al
         }
     }
     out
+}
+
+/// Every request of a client in `sources`.
+pub(in super::super) fn asked(sources: &[RouteSource]) -> Vec<Asked> {
+    let found = on_deep_stack(|| {
+        let files = read(sources.iter().filter(is_kotlin));
+        let index = Index::new(&files);
+        let reader = Reader { index: &index };
+        let mut out = Vec::new();
+        for (i, file) in files.iter().enumerate().filter(|(_, f)| f.text.contains("io.ktor.client")) {
+            let mut nodes = vec![file.root()];
+            while let Some(node) = nodes.pop() {
+                out.extend(reader.request(i, node).map(|r| asked_by(&index, &r)));
+                nodes.extend(children(node).into_iter().rev());
+            }
+        }
+        Some(out)
+    });
+    found.unwrap_or_default()
+}
+
+/// The request whose URL the string at `offset` of the file `path` is a part of.
+pub(in super::super) fn asked_at(sources: &[RouteSource], path: &Path, offset: usize) -> Option<Asked> {
+    const URL: &[&str] = &["url", "set", "takeFrom", "path", "appendPathSegments", "appendEncodedPathSegments"];
+    on_deep_stack(|| {
+        let files = read(sources.iter().filter(is_kotlin));
+        let i = files.iter().position(|f| f.path == path && f.text.contains("io.ktor.client"))?;
+        let file = &files[i];
+        let literal = literal_at(file, offset)?;
+        let index = Index::new(&files);
+        let reader = Reader { index: &index };
+        // Whether the string is given to something that sets the URL in a request's block.
+        let mut sets = false;
+        let mut nearest = true;
+        let mut at = literal.parent();
+        while let Some(node) = at {
+            at = node.parent();
+            match node.kind() {
+                "assignment" if nearest => {
+                    let left = node.child_by_field_name("left").map(|n| file.text(n)).unwrap_or_default();
+                    sets = left.ends_with("encodedPath");
+                    nearest = false;
+                }
+                "call_expression" => {
+                    if let Some(request) = reader.request(i, node) {
+                        let given = request.at.byte_range();
+                        let within = given.start <= literal.start_byte() && literal.end_byte() <= given.end;
+                        return (within || sets).then(|| asked_by(&index, &request));
+                    }
+                    let name = file.call(node).and_then(|c| c.name).map(|n| file.text(n)).unwrap_or_default();
+                    if nearest && name != "Url" {
+                        sets = URL.contains(&name);
+                        nearest = false;
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    })
+}
+
+fn asked_by(index: &Index, request: &Request) -> Asked {
+    let file = &index.files[request.file];
+    Asked {
+        method: match &request.method {
+            Method::Of(method) => Some(method.clone()),
+            Method::Any | Method::Unknown => None,
+        },
+        called: request.address.called(),
+        host: match &request.address.host {
+            HostName::Known(host) => Some(host.split(':').next().unwrap_or_default().to_owned()),
+            HostName::Unset | HostName::Unknown => None,
+        },
+        module: (request.test == Some(Test::Own)).then(|| file.module.clone()),
+        test: request.test.is_some(),
+        path: file.path.to_path_buf(),
+        range: range(file, request.at),
+    }
 }
 
 /// The caller of `endpoint` that a request is.
@@ -224,12 +306,12 @@ fn answered(index: &Index, request: &Request, endpoint: &Endpoint, all: &[Endpoi
     })
 }
 
-struct Reader<'a> {
-    index: &'a Index<'a>,
+pub(super) struct Reader<'a> {
+    pub index: &'a Index<'a>,
 }
 
 impl<'a> Reader<'a> {
-    fn file(&self, place: &Place) -> &'a KotlinFile<'a> {
+    pub(super) fn file(&self, place: &Place) -> &'a KotlinFile<'a> {
         &self.index.files[place.file]
     }
 
@@ -317,7 +399,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The call that is given a lambda.
-    fn taking(&self, place: &Place<'a>, lambda: Node<'a>) -> Option<(Node<'a>, Call<'a>)> {
+    pub(super) fn taking(&self, place: &Place<'a>, lambda: Node<'a>) -> Option<(Node<'a>, Call<'a>)> {
         let mut at = lambda.parent()?;
         while matches!(at.kind(), "annotated_lambda" | "value_argument" | "value_arguments") {
             at = at.parent()?;
@@ -597,7 +679,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A string with holes for what is only known at run time.
-    fn text(&self, place: &Place<'a>, node: Node<'a>) -> String {
+    pub(super) fn text(&self, place: &Place<'a>, node: Node<'a>) -> String {
         self.text_at(place, node, 0)
     }
 
@@ -623,7 +705,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The variable or parameter that `name` is at a node; none for a property of a class or a file.
-    fn declared(&self, place: &Place<'a>, node: Node<'a>, name: &str) -> Option<Declared<'a>> {
+    pub(super) fn declared(&self, place: &Place<'a>, node: Node<'a>, name: &str) -> Option<Declared<'a>> {
         let file = self.file(place);
         let mut inner = node;
         while let Some(at) = inner.parent() {
