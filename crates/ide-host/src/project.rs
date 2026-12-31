@@ -762,6 +762,7 @@ impl Host {
         // Shared handle: `unwatched_reason` is a live query on the watcher,
         // filled after `start` returns so the on-change callback can reach it.
         let watcher_weak = Arc::new(std::sync::OnceLock::<std::sync::Weak<Watcher>>::new());
+        let formats_weak = Arc::new(std::sync::OnceLock::<std::sync::Weak<crate::formats::Formats>>::new());
         // One-shot latch for the post-start watch-limit warning (#1915): the
         // synchronous startup walk and a later batch can both observe it.
         let notify_watch_exhausted = Arc::new(AtomicBool::new(false));
@@ -805,6 +806,7 @@ impl Host {
             let build_cache = build_cache.clone();
             let notify_watch_exhausted = notify_watch_exhausted.clone();
             let watcher_weak = watcher_weak.clone();
+            let formats_weak = formats_weak.clone();
             let (backends, vcs_providers, backend_scan, unresolved_markers) =
                 (backends.clone(), vcs_providers.clone(), backend_scan.clone(), unresolved_markers.clone());
             let repos_retried = repos_retried.clone();
@@ -842,6 +844,9 @@ impl Host {
                     index.ignore_rules_changed(&batch.ignore_rules);
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
+                    if let Some(formats) = formats_weak.get().and_then(std::sync::Weak::upgrade) {
+                        changed.iter().chain(&batch.removed).for_each(|path| formats.file_changed(path));
+                    }
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
                     phpstan.files_removed(batch.removed.iter());
@@ -1263,6 +1268,7 @@ impl Host {
         documents.add_observer(plugin_diagnostics.clone());
         let formats = crate::formats::Formats::new(
             &documents,
+            &index,
             languages.clone(),
             settings.clone(),
             root.clone(),
@@ -1272,6 +1278,7 @@ impl Host {
             self.runtime.clone(),
         );
         documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
+        let _ = formats_weak.set(Arc::downgrade(&formats));
         let closed = CancellationToken::new();
         let project = Arc::new(Project {
             plugin_diagnostics,
@@ -1762,6 +1769,7 @@ impl Host {
         let (trusted, closed) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
         let formats = crate::formats::Formats::new(
             &documents,
+            &index,
             languages.clone(),
             settings.clone(),
             dir.clone(),

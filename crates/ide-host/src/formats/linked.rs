@@ -9,16 +9,12 @@ use parking_lot::Mutex;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Bigger files next to an open one are not read.
 const MAX_BYTES: u64 = 4 << 20;
 /// More GraphQL documents than this are not looked for.
 const MAX_FILES: usize = 20_000;
-
-/// Whether files of the format are read together with others.
-pub fn is_linked(format: Format) -> bool {
-    matches!(format, Format::Just | Format::Graphql | Format::Requirements)
-}
 
 /// Whether a change of `path` can change what is known of a file of the format.
 pub fn concerns(format: Format, path: &Path) -> bool {
@@ -44,13 +40,22 @@ pub struct Linked {
     documents: Arc<Documents>,
     index: Arc<ProjectIndex>,
     graphql: Mutex<Option<Project>>,
+    /// Whether `graphql` is there or being read.
+    held: AtomicBool,
     /// GraphQL files that changed since they were read.
     stale: Mutex<HashSet<PathBuf>>,
 }
 
 impl Linked {
     pub fn new(root: PathBuf, documents: Arc<Documents>, index: Arc<ProjectIndex>) -> Self {
-        Self { root, documents, index, graphql: Mutex::new(None), stale: Mutex::default() }
+        Self {
+            root,
+            documents,
+            index,
+            graphql: Mutex::new(None),
+            held: AtomicBool::new(false),
+            stale: Mutex::default(),
+        }
     }
 
     fn read(&self, path: &Path) -> Option<String> {
@@ -60,22 +65,24 @@ impl Linked {
         })
     }
 
-    /// GraphQL documents are in memory and `path` is one of the files they depend on, or could be.
+    /// Notes that `path` has another content; never waits for a check that is running.
     pub fn changed(&self, path: &Path) {
-        if self.graphql.lock().is_some() && concerns(Format::Graphql, path) {
+        if self.has_graphql() && concerns(Format::Graphql, path) {
             self.stale.lock().insert(path.to_owned());
         }
     }
 
     /// Whether the documents of the project are held.
     pub fn has_graphql(&self) -> bool {
-        self.graphql.lock().is_some()
+        self.held.load(Ordering::Acquire)
     }
 
     /// Lets the GraphQL documents go: none is shown any more.
     pub fn release_graphql(&self) -> bool {
+        let mut project = self.graphql.lock();
+        self.held.store(false, Ordering::Release);
         self.stale.lock().clear();
-        self.graphql.lock().take().is_some()
+        project.take().is_some()
     }
 
     /// The project's GraphQL files, up to date and with `text` for `path`. `None` when `stop` ended the reading.
@@ -89,12 +96,13 @@ impl Linked {
         let mut project = self.graphql.lock();
         let read = |p: &Path| if p == path { Some(text.to_owned()) } else { self.read(p) };
         if project.is_none() {
+            self.held.store(true, Ordering::Release);
             let files = self.graphql_files(stop);
             let made = Project::new(&self.root, files.into_iter().chain([path.to_owned()]), &read, stop);
             if stop() {
+                self.held.store(false, Ordering::Release);
                 return None;
             }
-            self.stale.lock().clear();
             *project = Some(made);
         }
         let project = project.as_mut()?;
