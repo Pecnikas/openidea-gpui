@@ -1,6 +1,6 @@
 //! Go to Declaration, usages, highlighting and Rename of the names a configuration file declares itself.
 
-use super::{Formats, range};
+use super::{Formats, Snapshot, range};
 use ide_core::{DocId, FileEdit, Location, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_formats::Format;
 use ide_formats::names::{self, Names};
@@ -38,23 +38,20 @@ impl Formats {
 
     /// Where the name at `pos` is declared; on the declaration itself, its usages.
     pub async fn definition(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Vec<Location>> {
-        if self.format_of(doc) == Some(Format::Proto) {
-            let target = self
-                .ask(doc, move |of, context| {
-                    let offset = Document::new(&of.text).pos_to_byte(pos);
-                    let target = ide_formats::proto::definition(&of.text, offset, context)?;
-                    let (path, text) = target.file.unwrap_or_else(|| (of.path.clone(), of.text.clone()));
-                    Some(Location::file(path, range(&Document::new(&text), &target.span)))
-                })
-                .await??;
+        self.format_of(doc)?;
+        let targets = self
+            .ask(doc, move |of, context| {
+                let offset = Document::new(&of.text).pos_to_byte(pos);
+                locations(of, ide_formats::definition(of.file(), offset, context))
+            })
+            .await?;
+        let found = self.name_at(doc, pos).await;
+        if !targets.is_empty() {
             // On a declaration the usages are asked for.
-            let own = self.name_at(doc, pos).await.filter(|f| f.declared.contains(&f.here));
-            return Some(match own {
-                Some(found) => usages(&found),
-                None => vec![target],
-            });
+            let own = found.filter(|f| f.declared.contains(&f.here));
+            return Some(own.map_or(targets, |found| usages(&found)));
         }
-        let found = self.name_at(doc, pos).await?;
+        let found = found?;
         if found.declared.contains(&found.here) {
             return Some(usages(&found)).filter(|u| !u.is_empty());
         }
@@ -64,6 +61,17 @@ impl Formats {
     }
 
     pub async fn references(self: &Arc<Self>, doc: DocId, pos: Pos, declaration: bool) -> Option<References> {
+        self.format_of(doc)?;
+        let locations = self
+            .ask(doc, move |of, context| {
+                let offset = Document::new(&of.text).pos_to_byte(pos);
+                locations(of, ide_formats::references(of.file(), offset, context))
+            })
+            .await
+            .unwrap_or_default();
+        if !locations.is_empty() {
+            return Some(References { classified: Vec::new(), locations, incomplete: None, libraries_skipped: false });
+        }
         // Other files use the types of a proto too: the word search finds those.
         let found = self.name_at(doc, pos).await.filter(|f| f.format != Format::Proto)?;
         let places = found.places.iter().filter(|p| declaration || !found.declared.contains(p));
@@ -79,20 +87,23 @@ impl Formats {
 
     /// The range of a name that is known in this file only, so that Rename can change all of it.
     pub async fn renamable(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Range> {
-        Some(self.name_at(doc, pos).await.filter(|f| own(f.format))?.here)
+        Some(self.name_at(doc, pos).await.filter(|f| f.format.renames())?.here)
     }
 
     pub async fn renamed(self: &Arc<Self>, doc: DocId, pos: Pos, name: &str) -> Option<WorkspaceEdit> {
-        let found = self.name_at(doc, pos).await.filter(|f| own(f.format) && f.names.name != name)?;
+        let found = self.name_at(doc, pos).await.filter(|f| f.format.renames() && f.names.name != name)?;
         let edits = found.places.iter().map(|p| TextEdit { range: *p, new_text: name.to_owned() }).collect();
         let edit = FileEdit::Edit { path: found.path.into(), edits, version: None };
         Some(WorkspaceEdit { files: vec![edit], ..WorkspaceEdit::default() })
     }
 }
 
-/// Whether the names of the format mean nothing outside the file. Programs read the variables of a `.env`.
-fn own(format: Format) -> bool {
-    matches!(format, Format::Dockerfile | Format::Yaml | Format::Xml)
+fn locations(of: &Snapshot, targets: Vec<ide_formats::Target>) -> Vec<Location> {
+    let location = |target: ide_formats::Target| {
+        let (path, text) = target.file.unwrap_or_else(|| (of.path.clone(), of.text.clone()));
+        Location::file(path, range(&Document::new(&text), &target.span))
+    };
+    targets.into_iter().map(location).collect()
 }
 
 fn usages(found: &Found) -> Vec<Location> {
