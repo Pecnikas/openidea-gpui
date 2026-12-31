@@ -393,6 +393,8 @@ mod tests {
         assert_eq!(main("http.port = 7000\nktor.deployment.port = ${http.port}"), "http://localhost:7000");
         assert_eq!(main("ktor.deployment { port = \"70\"${x} }"), "http://localhost:8080");
         assert_eq!(main("ktor.deployment.port = ${ktor.deployment.port}"), "http://localhost:8080");
+        let lines = "ktor {\r\n  deployment {\r\n    port = 9090\r\n    rootPath = заказы\r\n  }\r\n}\r\n";
+        assert_eq!(main(lines), "http://localhost:9090/заказы");
         // The defaults, an included file and an environment's file.
         let files = [
             ("application.conf", "include \"server\"\nktor.deployment.rootPath = api"),

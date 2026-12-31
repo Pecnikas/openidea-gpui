@@ -24,6 +24,7 @@ mod matching;
 mod node;
 mod php;
 mod python;
+pub(crate) mod reach;
 mod request;
 mod source;
 
@@ -266,6 +267,14 @@ const KTOR: RouteFiles = RouteFiles {
 /// stubs, with the constants.
 const KOTLIN_STRINGS: RouteFiles =
     RouteFiles { rules: &[RouteRule { words: &["io.ktor.", "com.typesafe.config", "wiremock"], owners: &[] }], ..KTOR };
+/// Java and Kotlin with the calls of Spring's clients or WireMock's stubs, and the constants of their URLs.
+const JVM_STRINGS: RouteFiles = RouteFiles {
+    extensions: &["java", "kt"],
+    rules: &[RouteRule { words: &["FeignClient", "RestTemplate", "WebClient", "RestClient", "wiremock"], owners: &[] }],
+    skipped: PACKAGES,
+    generated: &[],
+    constants: &["static final String ", "const val "],
+};
 /// The configurations of applications.
 const CONFIGS: RouteFiles = RouteFiles {
     extensions: &["conf"],
@@ -489,6 +498,8 @@ async fn kinds_of_sources(
 /// What navigation from strings in Kotlin and Java reads.
 pub(crate) struct Code {
     pub kotlin: Vec<RouteSource>,
+    /// The files of [`JVM_STRINGS`].
+    pub jvm: Vec<RouteSource>,
     /// Folders with an `application.conf`, not those of tests.
     pub configs: Vec<PathBuf>,
 }
@@ -502,7 +513,7 @@ fn code_cache() -> &'static CodeCache {
 
 /// Whether the strings of a file may name what [`Code`] knows.
 pub(crate) fn names_places(text: &str) -> bool {
-    KOTLIN_STRINGS.rules.iter().any(|rule| rule.matches(text))
+    KOTLIN_STRINGS.rules.iter().chain(JVM_STRINGS.rules).any(|rule| rule.matches(text))
 }
 
 /// The project's code as it is saved, read once until a source changes.
@@ -514,16 +525,19 @@ pub(crate) async fn code(host: &Host, window: &str) -> IdeResult<Arc<Code>> {
     }
     let epoch = EPOCH.load(Ordering::SeqCst);
     let read = move || {
-        let mut code = Code { kotlin: Vec::new(), configs: Vec::new() };
+        let mut code = Code { kotlin: Vec::new(), jvm: Vec::new(), configs: Vec::new() };
         for root in scan_roots(&project.root, project.content_roots()) {
             let excludes = project.search_excludes_in(&root);
-            let mut found = sources_of(&root, &excludes, &[KOTLIN_STRINGS, CONFIGS]).into_iter();
+            let mut found = sources_of(&root, &excludes, &[KOTLIN_STRINGS, JVM_STRINGS, CONFIGS]).into_iter();
             code.kotlin.extend(found.next().unwrap_or_default());
+            code.jvm.extend(found.next().unwrap_or_default());
             let configs = found.next().unwrap_or_default().into_iter().map(|s| s.path.0);
             code.configs.extend(configs.filter(|p| is_application_config(p)).filter_map(|p| Some(p.parent()?.into())));
         }
-        code.kotlin.sort_by(|a, b| a.path.cmp(&b.path));
-        code.kotlin.dedup_by(|a, b| a.path == b.path);
+        for sources in [&mut code.kotlin, &mut code.jvm] {
+            sources.sort_by(|a, b| a.path.cmp(&b.path));
+            sources.dedup_by(|a, b| a.path == b.path);
+        }
         code.configs.sort();
         code.configs.dedup();
         Ok(Arc::new(code))
@@ -719,7 +733,7 @@ pub(crate) async fn url_names(host: &Host, window: &str) -> IdeResult<(django::U
     host.blocking(move || Ok((python::url_names(&sources), python::flask_endpoints(&sources)))).await
 }
 
-async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpoint>>> {
+pub(crate) async fn project_endpoints(host: &Host, window: &str) -> IdeResult<Arc<Vec<Endpoint>>> {
     let root = host.project(window)?.root.clone();
     if let Some(found) = endpoint_cache().lock().ok().and_then(|c| c.get(&root).cloned()) {
         return Ok(found);
