@@ -50,7 +50,7 @@ command = "codelldb"
 - **能力。** 服务器不支持的请求返回 `unavailable`，消息形如 “jdtls doesn't support inline completion”。编辑器按文档、按功能分别退避，一个服务器缺某项能力不会连带关掉其他功能。
 - **信任。** 服务器只在受信任的项目里启动，因为它们会执行项目的构建脚本。
 
-单靠 LSP 不够的地方，IDE 会扩展它自带的服务器。Java 方面，JDT LS 会加载 `java/` 下应用自有的扩展包：`java-usages`（带读/写访问区分的语义用法、配置文件导航）、`kotlin-bridge`（把 Kotlin 库放到 Java classpath 上）以及打过补丁的 Lombok agent，由 `ide-sdk` / `ide-tools` 嵌入。`java-usages` 命令缺失或失败时，查找用法会退回到标准的 LSP references。
+单靠 LSP 不够的地方，IDE 会扩展它自带的服务器。Java 方面，JDT LS 会加载 `toolkits/` 下应用自有的扩展包：`java-usages`（带读/写访问区分的语义用法、配置文件导航）、`kotlin-bridge`（把 Kotlin 库放到 Java classpath 上）以及打过补丁的 Lombok agent，由 `ide-sdk` / `ide-tools` 嵌入。`java-usages` 命令缺失或失败时，查找用法会退回到标准的 LSP references。
 
 ## IDE 自己的索引
 
