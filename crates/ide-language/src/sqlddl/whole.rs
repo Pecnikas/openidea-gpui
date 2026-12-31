@@ -25,16 +25,72 @@ enum Token {
 
 /// Statements that leave the definitions of tables alone.
 const HARMLESS: &[&str] = &[
-    "insert", "update", "delete", "merge", "replace", "truncate", "comment", "grant", "revoke", "analyze", "vacuum",
-    "reindex", "cluster", "begin", "start", "commit", "rollback", "savepoint", "release", "set", "reset", "show", "lock",
-    "unlock", "notify", "refresh", "explain", "use", "values",
+    "insert",
+    "update",
+    "delete",
+    "merge",
+    "replace",
+    "truncate",
+    "comment",
+    "grant",
+    "revoke",
+    "analyze",
+    "vacuum",
+    "reindex",
+    "cluster",
+    "begin",
+    "start",
+    "commit",
+    "rollback",
+    "savepoint",
+    "release",
+    "set",
+    "reset",
+    "show",
+    "lock",
+    "unlock",
+    "notify",
+    "refresh",
+    "explain",
+    "use",
+    "values",
 ];
 /// What else is created, altered and dropped.
 const OTHERS: &[&str] = &[
-    "index", "unique", "fulltext", "spatial", "sequence", "type", "domain", "extension", "function", "procedure",
-    "trigger", "role", "user", "policy", "rule", "publication", "subscription", "aggregate", "cast", "collation",
-    "operator", "statistics", "event", "view", "materialized", "recursive", "default", "constraint", "algorithm",
-    "definer", "sql", "force", "text", "language",
+    "index",
+    "unique",
+    "fulltext",
+    "spatial",
+    "sequence",
+    "type",
+    "domain",
+    "extension",
+    "function",
+    "procedure",
+    "trigger",
+    "role",
+    "user",
+    "policy",
+    "rule",
+    "publication",
+    "subscription",
+    "aggregate",
+    "cast",
+    "collation",
+    "operator",
+    "statistics",
+    "event",
+    "view",
+    "materialized",
+    "recursive",
+    "default",
+    "constraint",
+    "algorithm",
+    "definer",
+    "sql",
+    "force",
+    "text",
+    "language",
 ];
 
 pub fn reading(statement: &str) -> Reading {
@@ -245,11 +301,16 @@ fn dropped(rest: &[Token]) -> Option<Told> {
     }
     if is(rest.first(), OTHERS) {
         // The columns of a dropped type go with it.
-        let columns = is(rest.first(), &["type", "domain", "extension"]) && rest.iter().any(|t| is(Some(t), &["cascade"]));
+        let columns =
+            is(rest.first(), &["type", "domain", "extension"]) && rest.iter().any(|t| is(Some(t), &["cascade"]));
         return (!columns).then_some(Told::Nothing);
     }
     let rest = is(rest.first(), &["table"]).then(|| skip(&rest[1..], &["if", "exists"]))?;
-    items(rest).into_iter().map(|item| Some(format!("drop {}", name(item)?.0))).collect::<Option<_>>().map(Told::Changes)
+    items(rest)
+        .into_iter()
+        .map(|item| Some(format!("drop {}", name(item)?.0)))
+        .collect::<Option<_>>()
+        .map(Told::Changes)
 }
 
 /// The words, names and signs of `text`; one that does not end makes the rest a literal.
