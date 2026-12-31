@@ -82,11 +82,14 @@ fn put_caret(rig: &mut Rig, file: &Path, before: &str, name: &str) {
     });
 }
 
+/// The title of the last chooser and its rows.
+type Picked = Rc<RefCell<Option<(String, Vec<String>)>>>;
+
 #[gpui_kit::test]
 fn related_symbol_goes_from_generated_names_to_their_migrations(cx: &mut TestAppContext) {
     let mut rig = shop(cx, "");
     load_build(&mut rig);
-    let picked: Rc<RefCell<Option<(String, Vec<String>)>>> = Rc::default();
+    let picked: Picked = Rc::default();
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
     let sink = picked.clone();
     let _listen = rig.cx.update(|_, cx| {
