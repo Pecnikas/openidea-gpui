@@ -6430,6 +6430,7 @@ version = "0.1.56"
 dependencies = [
  "dunce",
  "ide-core",
+ "ignore",
  "serde",
  "serde_json",
  "specta",
@@ -6475,7 +6476,9 @@ version = "0.1.56"
 dependencies = [
  "fancy-regex 0.21.0",
  "globset",
+ "ide-docker",
  "ide-language",
+ "ignore",
  "jsonschema",
  "miette",
  "protox",
@@ -6483,6 +6486,7 @@ dependencies = [
  "saphyr-parser",
  "serde_json",
  "taplo",
+ "tempfile",
  "toml 0.9.12+spec-1.1.0",
  "toml_parser",
  "url",

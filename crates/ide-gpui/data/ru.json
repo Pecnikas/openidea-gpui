@@ -61,6 +61,7 @@
   "Show in Files": "Показать в файловом менеджере",
   "Stopping": "Остановка",
   "System Settings › Network": "Система › Сеть",
+  "Advice on Dockerfiles": "Советы по Dockerfile",
   "taplo for TOML": "taplo для TOML",
   "The action already has this abbreviation": "У действия уже есть это сокращение",
   "The remote host did not respond. Try again.": "Удалённый узел не ответил. Повторите попытку.",
