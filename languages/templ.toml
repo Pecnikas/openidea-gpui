@@ -4,7 +4,7 @@ extensions = ["templ"]
 line-comment = "//"
 block-comment = ["<!--", "-->"]
 indent = { tab-size = 4, insert-spaces = false }
-ui-mode = "templ"
+ui-mode = "Go"
 tree-sitter = "templ"
 
 # Runs gopls for the Go code in the templates, which has to be installed too.

@@ -633,7 +633,7 @@ mod tests {
                     ("package", K::Keyword),
                     ("// Page lists the books.", K::Comment),
                     ("templ", K::Keyword),
-                    ("Page", K::Function),
+                    ("Page", K::FunctionCall),
                     ("string", K::Type),
                     ("<!-- the heading -->", K::Comment),
                     ("h1", K::Tag),
