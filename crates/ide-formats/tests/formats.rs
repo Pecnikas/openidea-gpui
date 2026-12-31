@@ -688,8 +688,8 @@ fn the_structure_of_a_file_is_its_keys_and_items() {
 
 #[test]
 fn a_reference_below_a_key_loads_once_the_key_is_there() {
-    let main = json!({ "properties": { "tool": { "type": "object", "properties": {
-        "lint": { "$ref": "https://example.com/lint.json" }, "test": { "$ref": "https://example.com/test.json" }
+    let main = json!({ "$id": "https://example.com/named.json", "properties": { "tool": { "type": "object", "properties": {
+        "lint": { "$ref": "lint.json" }, "test": { "$ref": "https://example.com/test.json" }
     } } } });
     let asked = std::cell::RefCell::new(Vec::new());
     let fetch = |url: &str| {
@@ -715,4 +715,13 @@ fn a_reference_below_a_key_loads_once_the_key_is_there() {
     // What was loaded before stays.
     let both = Schema::load_for("https://example.com/main.json", &other, &schema.loaded(), &mut { fetch }).unwrap();
     assert_eq!(both.loaded(), ["https://example.com/lint.json", "https://example.com/test.json"]);
+}
+
+#[test]
+fn a_word_where_a_number_or_an_expression_belongs_has_the_wrong_type() {
+    let schema = schema(json!({ "properties": { "minutes": { "oneOf": [
+        { "type": "number" }, { "type": "string", "pattern": "^\\$\\{\\{(.|[\r\n])*\\}\\}$" }
+    ] } } }));
+    let found = check(Format::Yaml, "minutes: soon\n", &|_| Some(schema.clone()));
+    assert_eq!(found[0].message, "Incorrect type. Expected \"number\".");
 }

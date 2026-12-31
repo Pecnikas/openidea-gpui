@@ -349,7 +349,11 @@ impl Formats {
     /// The schema of one document of the file; blocks while it loads.
     fn pick(&self, schemas: &Schemas, of: &Snapshot, node: &Node) -> Option<Arc<Schema>> {
         let source = schemas.find(&self.sources(of))?;
-        schemas.schema(&source.for_document(node)?, &self.sources(of), node)
+        let schema = schemas.schema(&source.for_document(node)?, &self.sources(of), node)?;
+        if let Some(name) = source.name {
+            schema.name.get_or_init(|| name);
+        }
+        Some(schema)
     }
 
     fn with_context<T>(&self, of: &Snapshot, schema: ide_formats::Pick<'_>, run: impl FnOnce(&Context<'_>) -> T) -> T {
