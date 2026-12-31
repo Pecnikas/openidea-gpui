@@ -16,6 +16,7 @@ use ide_core::{
     CancellationToken, Diagnostic, DocId, IdeEvent, OutlineItem, Pos, Range, ServerId, SharedSink, SymbolKind,
 };
 use ide_formats::schema::Schema;
+use ide_formats::support::SUPPORTED;
 use ide_formats::value::Node;
 use ide_formats::{Context, Format, Item, ItemKind, Problem, Severity};
 use ide_index::ProjectIndex;
@@ -345,6 +346,24 @@ impl Formats {
         });
     }
 
+    /// A file of the project was changed, made or deleted, in an editor or on disk: the shown files that may read it are
+    /// looked at again.
+    pub(crate) fn file_changed(self: &Arc<Self>, path: &Path) {
+        // Every format hears of it, also one whose files are being read right now.
+        let concerned: Vec<&str> =
+            SUPPORTED.iter().map(|(_, s)| s).filter(|s| s.changed(path)).map(|s| s.name()).collect();
+        if concerned.is_empty() {
+            return;
+        }
+        let mut guard = self.service.lock();
+        let Some(service) = guard.as_mut() else { return };
+        let reads = |open: &Open| open.path != path && concerned.contains(&open.format.name());
+        let docs: Vec<DocId> = service.documents.iter().filter(|(_, o)| reads(o)).map(|(id, _)| *id).collect();
+        for doc in docs {
+            self.schedule(doc, service, DEBOUNCE * 2);
+        }
+    }
+
     fn release(&self, generation: u64, format: Format) {
         let mut guard = self.service.lock();
         let Some(service) = guard.as_mut() else { return };
@@ -411,6 +430,7 @@ impl Formats {
             root: of.path.starts_with(&self.root).then_some(self.root.as_path()),
             read: &|path| imports.read(path),
             list: &|folder| imports.list(folder),
+            files: &|accepts| imports.of_project(accepts, cancel),
             cancelled: &|| cancel.is_cancelled(),
             indent: "  ",
             project: project.map(|(files, path)| ide_formats::Project { files, path, contexts: &contexts }),
@@ -533,6 +553,9 @@ impl Formats {
                 open.cancel.cancel();
                 self.emit_advice(&open.path, open.format, Vec::new());
                 self.emit(&open.path, open.format, Vec::new());
+                if let Some(support) = open.format.support() {
+                    support.release();
+                }
             }
         }
     }
@@ -614,6 +637,7 @@ pub(crate) struct FormatsObserver(pub std::sync::Weak<Formats>);
 impl DocumentObserver for FormatsObserver {
     fn changed(&self, id: DocId, path: &Path, _: u32, _: &[AppliedChange], _: &dyn Fn() -> String) {
         let Some(formats) = self.0.upgrade() else { return };
+        formats.file_changed(path);
         if let Some(service) = formats.service.lock().as_mut() {
             formats.schedule(id, service, DEBOUNCE);
             // Those that read other files may read this one; code typed elsewhere is not their business.
@@ -630,10 +654,12 @@ impl DocumentObserver for FormatsObserver {
         }
     }
 
-    fn closed(&self, id: DocId, _: &Path) {
+    fn closed(&self, id: DocId, path: &Path) {
         if let Some(formats) = self.0.upgrade() {
             formats.seen.lock().remove(&id);
             formats.forget(id);
+            // What was typed and not saved is gone.
+            formats.file_changed(path);
         }
     }
 }

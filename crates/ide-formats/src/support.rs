@@ -8,8 +8,14 @@ use std::path::{Path, PathBuf};
 /// formats built into [`crate::Format`]: `ini` can be served by nginx for some paths and as INI for the others.
 ///
 /// A line per format, nothing else: branches that each add one do not collide. Keep them in alphabetical order.
-pub static SUPPORTED: &[(&str, &dyn Support)] =
-    &[("hocon", &crate::conf::Hocon), ("nginx", &crate::conf::Nginx), ("systemd", &crate::conf::Systemd)];
+pub static SUPPORTED: &[(&str, &dyn Support)] = &[
+    ("graphql", &crate::graphql::Graphql),
+    ("hocon", &crate::conf::Hocon),
+    ("just", &crate::just::Just),
+    ("nginx", &crate::conf::Nginx),
+    ("plaintext", &crate::requirements::Requirements),
+    ("systemd", &crate::conf::Systemd),
+];
 
 /// What the IDE asks a format. Everything but [`Support::name`] and [`Support::check`] has an empty default.
 ///
@@ -71,6 +77,13 @@ pub trait Support: Sync {
 
     /// Whether its answers depend on other files: it is checked again when another shown file changes.
     fn reads_others(&self) -> bool {
+        false
+    }
+
+    /// A file of the project was changed, made or deleted, in an editor or on disk. Whether that can matter to the
+    /// shown files of the format, which are checked again then. Called for every file: only looks at the path, and
+    /// never waits for a check.
+    fn changed(&self, _path: &Path) -> bool {
         false
     }
 

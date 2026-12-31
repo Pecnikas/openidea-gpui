@@ -848,6 +848,7 @@ impl Host {
                     crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
                     if let Some(formats) = formats_slot.get().and_then(std::sync::Weak::upgrade) {
+                        changed.iter().chain(&batch.removed).for_each(|path| formats.file_changed(path));
                         formats.files_changed(!batch.created.is_empty() || !batch.removed.is_empty(), &changed);
                     }
                     phpstan.files_removed(batch.removed.iter());

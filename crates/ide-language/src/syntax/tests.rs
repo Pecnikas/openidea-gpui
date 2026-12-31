@@ -1175,6 +1175,17 @@ fn outline_more_languages() {
         ",
     );
     check_outline(
+        "just",
+        "set export\nout := 'x'\nalias b := build\nmod ci\njoin(a, b) := a + b\n[private]\nbuild target: lint && done\n  echo {{ out }}\n",
+        "
+        Variable out
+        Function b
+        Module ci
+        Function join
+        Function build
+        ",
+    );
+    check_outline(
         "graphql",
         "type Query {\n  user(id: ID!): User\n}\nenum Role { ADMIN }\nquery GetUser { user(id: 1) { id } }\n",
         "
