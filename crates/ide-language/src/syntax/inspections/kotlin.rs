@@ -1,11 +1,13 @@
-//! Exceptions thrown where Arrow's typed errors are at hand: in the block of `either`, `effect`, `ior` or `recover`, and
-//! in a function with a `Raise` receiver or context parameter.
+//! Exceptions thrown and results dropped where Arrow's typed errors are at hand: in the block of `either`, `effect`,
+//! `ior` or `recover`, and in a function with a `Raise` receiver or context parameter. Calls that block the thread of a
+//! coroutine, and secrets in string literals.
 
-use super::{Finding, LanguageId, parse};
+use super::{Finding, LanguageId, fixed, parse};
 use crate::syntax::intentions::{Ask, Intention};
-use crate::syntax::rewrites::{all_children, child_of_kind};
+use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, children, operands};
+use std::collections::HashMap;
 use std::sync::LazyLock;
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 const BUILDERS: [&str; 4] = ["either", "effect", "ior", "recover"];
 
@@ -22,6 +24,9 @@ static CLAUSES: LazyLock<regex::Regex> = LazyLock::new(|| {
     )
     .expect("a valid pattern")
 });
+
+static PACKAGE: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"(?m)^package\s+[\w.`]+").expect("a valid pattern"));
 
 /// `text` with blanks for its context parameters: the grammar does not know them and reads nothing of such a file.
 pub(in crate::syntax) fn without_contexts(text: &str) -> Option<String> {
@@ -247,7 +252,14 @@ impl<'t> Checked<'t> {
         Some(Some(match lines.iter().find(|l| **l > full) {
             Some(next) => (line_of(next)..line_of(next), format!("import {full}\n")),
             None => {
-                let last = start(lines.last()?);
+                let Some(last) = lines.last().map(|l| start(l)) else {
+                    // The first one stands below the package.
+                    let package = PACKAGE.find(self.text);
+                    return Some(Some(match package.map(|p| p.end()) {
+                        Some(end) => (end..end, format!("\n\nimport {full}")),
+                        None => (0..0, format!("import {full}\n\n")),
+                    }));
+                };
                 let end = self.text[last..].find('\n').map_or(self.text.len(), |i| last + i);
                 (end..end, format!("\nimport {full}"))
             }
@@ -268,14 +280,18 @@ fn split_top(list: &str) -> impl Iterator<Item = &str> {
     })
 }
 
+/// The tree of a file with context parameters, read without them.
+fn plain(ask: &Ask) -> Option<Tree> {
+    let text = without_contexts(ask.text)?;
+    let grammar = ask.syntax.grammar(&LanguageId::new(ask.lang))?;
+    parse(&grammar.language, &text, None)
+}
+
 pub(super) fn throw_in_raise(ask: &Ask, out: &mut Vec<Finding>) {
     if !ask.text.contains("arrow.core") {
         return;
     }
-    let plain = without_contexts(ask.text).and_then(|text| {
-        let grammar = ask.syntax.grammar(&LanguageId::new(ask.lang))?;
-        parse(&grammar.language, &text, None)
-    });
+    let plain = plain(ask);
     let Some(root) = plain.as_ref().or(ask.tree).map(|t| t.root_node()) else { return };
     let checked = Checked { text: ask.text, imports: Imports::of(root, ask.text) };
     if !checked.imports.arrow() {
@@ -325,6 +341,460 @@ pub(super) fn throw_in_raise(ask: &Ask, out: &mut Vec<Finding>) {
             fixes: checked.fix(node, name, scope).into_iter().collect(),
         });
     }
+}
+
+/// Results of functions of the file that are an `Either`, dropped where `.bind()` would raise their error.
+pub(super) fn unused_either(ask: &Ask, out: &mut Vec<Finding>) {
+    if !ask.text.contains("arrow.core") || !ask.text.contains("Either<") {
+        return;
+    }
+    let plain = plain(ask);
+    let Some(root) = plain.as_ref().or(ask.tree).map(|t| t.root_node()) else { return };
+    let checked = Checked { text: ask.text, imports: Imports::of(root, ask.text) };
+    let (mut stack, mut statements) = (vec![root], Vec::new());
+    // Where each name is declared, and whether as a function that returns an `Either`.
+    let mut declared: HashMap<&str, Vec<(Node, bool)>> = HashMap::new();
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "function_declaration" => {
+                let name = node.child_by_field_name("name").map(|n| &ask.text[n.byte_range()]);
+                if let (Some(name), Some(around)) = (name, node.parent()) {
+                    declared.entry(name).or_default().push((around, checked.returns_either(node)));
+                }
+            }
+            "variable_declaration" | "parameter" | "class_parameter" => {
+                let name = child_of_kind(node, "identifier").map(|n| &ask.text[n.byte_range()]);
+                declared.entry(name.unwrap_or_default()).or_default().push((node, false));
+            }
+            "call_expression" if is_dropped(node) => statements.push(node),
+            _ => {}
+        }
+        stack.extend(all_children(node));
+    }
+    for call in statements {
+        let Some(name) = checked.called(call) else { continue };
+        let Some(of_name) = declared.get(name) else { continue };
+        let reached = |around: Node| ancestors(call).any(|n| n == around);
+        // Another function of the name may be the one that is called.
+        if !of_name.iter().all(|(around, either)| *either && reached(*around))
+            || checked.imports.names.iter().any(|(used, _)| *used == name)
+        {
+            continue;
+        }
+        let Some(scope) = checked.scope(call) else { continue };
+        let mut word = call;
+        while let Some(first) = word.child(0) {
+            word = first;
+        }
+        let end = call.end_byte();
+        // With a context parameter `bind` has to be imported.
+        let fix = scope.receiver.then(|| fixed("Add '.bind()'", vec![(end..end, ".bind()".to_owned())], end + 7));
+        out.push(Finding {
+            producer: "kotlin-unused-either",
+            range: word.byte_range(),
+            reach: call.byte_range(),
+            message: "The 'Either' that '{name}' returns is dropped, and its error with it".into(),
+            values: vec![("name", name.to_owned())],
+            fixes: fix.unwrap_or_default(),
+        });
+    }
+}
+
+/// Whether the call `node` is a statement whose value nothing takes.
+fn is_dropped(node: Node) -> bool {
+    let Some(parent) = node.parent() else { return false };
+    let last = || children(parent).into_iter().rfind(|n| n.is_named()) == Some(node);
+    match parent.kind() {
+        "block" => parent.parent().is_some_and(|p| p.kind() == "function_body") || !last(),
+        "lambda_literal" => !last(),
+        _ => false,
+    }
+}
+
+impl<'t> Checked<'t> {
+    /// Whether a function without a receiver has `Either<…>` written out as what it returns.
+    fn returns_either(&self, function: Node) -> bool {
+        let parts = children(function);
+        let Some(list) = parts.iter().position(|n| n.kind() == "function_value_parameters") else { return false };
+        let is_type = |n: &&Node| n.kind().ends_with("_type");
+        let returns = parts[list..].iter().find(is_type).filter(|n| n.kind() == "user_type");
+        let name = returns.and_then(|n| self.text[n.byte_range()].split_once('<')).map(|(name, _)| name.trim());
+        !parts[..list].iter().any(|n| is_type(&n))
+            && name.is_some_and(|n| n == "arrow.core.Either" || self.imports.in_arrow(n) == Some("Either"))
+    }
+
+    /// Whether `name` is the one of `package` here.
+    fn is_of(&self, name: &str, package: &str) -> bool {
+        match self.imports.names.iter().find(|(used, _)| *used == name) {
+            Some((_, full)) => full.strip_suffix(name).and_then(|p| p.strip_suffix('.')) == Some(package),
+            None => self.imports.stars.contains(&package),
+        }
+    }
+
+    fn of(&self, node: Node) -> &'t str {
+        &self.text[node.byte_range()]
+    }
+}
+
+/// Whether code runs on a thread that other coroutines wait for.
+#[derive(Clone, Copy, PartialEq)]
+enum Runs {
+    Coroutine,
+    Elsewhere,
+}
+
+/// The types whose calls block, and the package of each.
+const BLOCKING: &[(&str, &str)] = &[
+    ("File", "java.io"),
+    ("Path", "java.nio.file"),
+    ("Path", "kotlin.io.path"),
+    ("InputStream", "java.io"),
+    ("FileInputStream", "java.io"),
+    ("BufferedInputStream", "java.io"),
+    ("BufferedReader", "java.io"),
+    ("FileReader", "java.io"),
+    ("Future", "java.util.concurrent"),
+    ("ScheduledFuture", "java.util.concurrent"),
+    ("CompletableFuture", "java.util.concurrent"),
+];
+const FILE_CALLS: &[&str] = &[
+    "readText",
+    "readLines",
+    "readBytes",
+    "writeText",
+    "writeLines",
+    "writeBytes",
+    "appendText",
+    "appendLines",
+    "appendBytes",
+    "forEachLine",
+    "useLines",
+];
+const READS: &[&str] = &["read", "readAllBytes", "readBytes", "readNBytes", "readLine", "readLines", "readText"];
+
+struct Coroutines<'t> {
+    checked: Checked<'t>,
+    /// The type of each name of the file; none when it has several or one that is not written out.
+    types: HashMap<&'t str, Option<&'t str>>,
+    /// The file has threads for blocking calls: a scope may stand for them.
+    other_threads: bool,
+}
+
+impl<'t> Coroutines<'t> {
+    fn of(checked: Checked<'t>, root: Node<'t>) -> Self {
+        let other_threads = ["Dispatchers.IO", "asCoroutineDispatcher", "limitedParallelism", "ThreadPoolContext"];
+        let other_threads = other_threads.iter().any(|word| checked.text.contains(word));
+        let mut this = Coroutines { checked, types: HashMap::new(), other_threads };
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if matches!(node.kind(), "variable_declaration" | "parameter" | "class_parameter")
+                && let Some(name) = child_of_kind(node, "identifier")
+            {
+                let written = children(node).into_iter().find(|n| n.kind().ends_with("_type"));
+                let ty = match written {
+                    Some(n) => this.known(this.checked.of(n).split(['<', '?']).next().unwrap_or_default().trim()),
+                    None => {
+                        let property = node.parent().filter(|p| p.kind() == "property_declaration");
+                        property.and_then(|p| children(p).into_iter().last()).and_then(|value| this.type_of(value))
+                    }
+                };
+                this.types.entry(this.checked.of(name)).and_modify(|t| *t = t.filter(|t| Some(*t) == ty)).or_insert(ty);
+            }
+            // In the order of the text: a value may be of a name above it.
+            stack.extend(all_children(node).into_iter().rev());
+        }
+        this
+    }
+
+    /// The type of [`BLOCKING`] that `name` is here.
+    fn known(&self, name: &'t str) -> Option<&'t str> {
+        let (package, short) = name.rsplit_once('.').unwrap_or(("", name));
+        let mut of_name = BLOCKING.iter().filter(|(ty, _)| *ty == short);
+        let known =
+            of_name.any(|(ty, of)| if package.is_empty() { self.checked.is_of(ty, of) } else { *of == package });
+        known.then_some(short)
+    }
+
+    /// The type of an expression that shows it.
+    fn type_of(&self, node: Node<'t>) -> Option<&'t str> {
+        match node.kind() {
+            "identifier" => self.types.get(self.checked.of(node)).copied().flatten(),
+            "call_expression" => {
+                let callee = node.child(0)?;
+                let written = self.checked.of(callee);
+                if let Some(ty) = self.known(written) {
+                    return Some(ty);
+                }
+                let (receiver, name) = member(callee, self.checked.text)?;
+                let receiver_type = || self.type_of(receiver);
+                match (self.checked.of(receiver), name) {
+                    ("Path" | "Paths", "of" | "get") => self.checked.is_of("Paths", "java.nio.file").then_some("Path"),
+                    ("CompletableFuture", "supplyAsync" | "runAsync") => self.known("CompletableFuture"),
+                    (_, "inputStream") => matches!(receiver_type()?, "File" | "Path").then_some("InputStream"),
+                    (_, "bufferedReader") => {
+                        matches!(receiver_type()?, "File" | "Path" | "InputStream").then_some("BufferedReader")
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The name of the blocking function that `call` is of, and the text to mark.
+    fn blocks(&self, call: Node<'t>) -> Option<(Node<'t>, String)> {
+        let mut callee = call.child(0)?;
+        if callee.kind() == "call_expression" {
+            callee = callee.child(0)?;
+        }
+        let whole = |callee: Node<'t>| Some((callee, self.checked.of(callee).to_owned()));
+        if callee.kind() == "identifier" {
+            let name = self.checked.of(callee);
+            return (name == "runBlocking" && self.checked.is_of(name, "kotlinx.coroutines")).then(|| whole(callee))?;
+        }
+        let (receiver, name) = member(callee, self.checked.text)?;
+        let on = self.checked.of(receiver);
+        let own = |class: &str| !self.checked.imports.names.iter().any(|(used, _)| *used == class);
+        let word = || whole(children(callee).into_iter().rfind(|n| n.is_named())?);
+        match (on, name) {
+            ("Thread", "sleep") if own("Thread") => whole(callee),
+            ("java.lang.Thread", "sleep") => whole(callee),
+            ("kotlinx.coroutines", "runBlocking") => whole(callee),
+            ("java.nio.file.Files", _) if name.starts_with("read") => whole(callee),
+            ("Files", _) if name.starts_with("read") && self.checked.is_of("Files", "java.nio.file") => whole(callee),
+            (_, "sleep") if on.starts_with("TimeUnit.") && self.checked.is_of("TimeUnit", "java.util.concurrent") => {
+                whole(callee)
+            }
+            (_, "executeQuery" | "executeUpdate") => {
+                let names = self.checked.imports.names.iter().map(|(_, full)| full).chain(&self.checked.imports.stars);
+                names.into_iter().any(|n| n.starts_with("java.sql") || n.starts_with("javax.sql")).then(word)?
+            }
+            _ => {
+                let of = match name {
+                    "get" => &["Future", "ScheduledFuture", "CompletableFuture"][..],
+                    "join" => &["CompletableFuture"],
+                    _ if FILE_CALLS.contains(&name) && !READS.contains(&name) => &["File", "Path"],
+                    "read" | "readAllBytes" | "readNBytes" | "readLine" => READERS,
+                    _ if READS.contains(&name) => ALL_FILES,
+                    _ => return None,
+                };
+                let ty = self.type_of(receiver)?;
+                of.contains(&ty).then(word)?
+            }
+        }
+    }
+
+    /// What runs the code of the lambda `node`; `None`: what runs the code around it.
+    fn lambda(&self, node: Node<'t>) -> Option<Runs> {
+        let call = ancestors(node)
+            .skip(1)
+            .find(|n| !matches!(n.kind(), "annotated_lambda" | "value_argument" | "value_arguments"));
+        let Some(call) = call.filter(|n| n.kind() == "call_expression") else { return Some(Runs::Elsewhere) };
+        let inner = call.child(0).filter(|n| n.kind() == "call_expression").unwrap_or(call);
+        let name = match inner.child(0) {
+            Some(n) if n.kind() == "identifier" => self.checked.of(n),
+            Some(n) => member(n, self.checked.text).map_or("", |(_, name)| name),
+            None => "",
+        };
+        if !self.checked.is_of(name, "kotlinx.coroutines") {
+            return Some(Runs::Elsewhere);
+        }
+        // `Dispatchers.IO + job`, a dispatcher that was handed in.
+        let given = child_of_kind(inner, "value_arguments").map(operands).unwrap_or_default();
+        let given: Vec<&str> = given.into_iter().map(|n| self.checked.of(n)).filter(|t| !t.starts_with('{')).collect();
+        let shared = |text: &&str| {
+            let dispatcher = text.trim_start_matches("context").trim_start_matches([' ', '=']);
+            ["Dispatchers.Default", "Dispatchers.Main"].iter().any(|d| dispatcher.starts_with(d))
+        };
+        match name {
+            "coroutineScope" | "supervisorScope" | "withTimeout" | "withTimeoutOrNull" => None,
+            "withContext" => Some(if given.iter().any(shared) { Runs::Coroutine } else { Runs::Elsewhere }),
+            "launch" | "async" => {
+                let context = given.iter().filter(|t| !t.starts_with("start") && !t.starts_with("CoroutineStart"));
+                match context.collect::<Vec<_>>().as_slice() {
+                    [] if self.other_threads => Some(Runs::Elsewhere),
+                    [] => Some(Runs::Coroutine),
+                    [first, ..] => Some(if shared(first) { Runs::Coroutine } else { Runs::Elsewhere }),
+                }
+            }
+            _ => Some(Runs::Elsewhere),
+        }
+    }
+
+    /// Whether `node` runs directly in a coroutine.
+    fn in_coroutine(&self, node: Node<'t>) -> bool {
+        let mut inner = node;
+        while let Some(outer) = inner.parent() {
+            match outer.kind() {
+                "lambda_literal" => {
+                    if let Some(runs) = self.lambda(outer) {
+                        return runs == Runs::Coroutine;
+                    }
+                }
+                "function_declaration" => {
+                    let words = child_of_kind(outer, "modifiers").map_or("", |n| self.checked.of(n));
+                    let name = outer.child_by_field_name("name").map_or("", |n| self.checked.of(n));
+                    // What a program does before it serves anybody holds up nobody.
+                    return inner.kind() == "function_body"
+                        && name != "main"
+                        && words.split_whitespace().any(|w| w == "suspend");
+                }
+                "anonymous_function" | "class_body" | "enum_class_body" | "object_literal" | "getter" | "setter"
+                | "ERROR" => return false,
+                _ => {}
+            }
+            inner = outer;
+        }
+        false
+    }
+}
+
+const READERS: &[&str] = &["InputStream", "FileInputStream", "BufferedInputStream", "BufferedReader", "FileReader"];
+const ALL_FILES: &[&str] =
+    &["File", "Path", "InputStream", "FileInputStream", "BufferedInputStream", "BufferedReader", "FileReader"];
+
+/// The receiver and the name of `receiver.name`.
+fn member<'t>(callee: Node<'t>, text: &'t str) -> Option<(Node<'t>, &'t str)> {
+    let parts = Some(callee).filter(|n| n.kind() == "navigation_expression").map(operands)?;
+    let [receiver, name] = parts[..] else { return None };
+    Some((receiver, &text[name.byte_range()]))
+}
+
+/// Calls that hold the thread of a coroutine, whose dispatcher has few.
+pub(super) fn blocking(ask: &Ask, out: &mut Vec<Finding>) {
+    if !ask.text.contains("suspend") && !ask.text.contains("kotlinx.coroutines") {
+        return;
+    }
+    let plain = plain(ask);
+    let Some(root) = plain.as_ref().or(ask.tree).map(|t| t.root_node()) else { return };
+    let coroutines = Coroutines::of(Checked { text: ask.text, imports: Imports::of(root, ask.text) }, root);
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        stack.extend(all_children(node));
+        if node.kind() != "call_expression" {
+            continue;
+        }
+        // Of `runBlocking(…) { … }` the whole.
+        let part = node.parent().is_some_and(|p| p.kind() == "call_expression" && p.child(0) == Some(node));
+        let Some((word, name)) = coroutines.blocks(node).filter(|_| !part && coroutines.in_coroutine(node)) else {
+            continue;
+        };
+        out.push(Finding {
+            producer: "kotlin-blocking-in-coroutine",
+            range: word.byte_range(),
+            reach: word.byte_range(),
+            fixes: if name.ends_with("Thread.sleep") { coroutines.delay(node, word) } else { Vec::new() },
+            message: "'{name}' blocks the thread of this coroutine".into(),
+            values: vec![("name", name)],
+        });
+    }
+}
+
+impl Coroutines<'_> {
+    /// `Thread.sleep(ms)` as `delay(ms)`.
+    fn delay(&self, call: Node, word: Node) -> Vec<Intention> {
+        let arguments = child_of_kind(call, "value_arguments").map(operands).unwrap_or_default();
+        let [time] = arguments[..] else { return Vec::new() };
+        // Java's `Duration` is another one than Kotlin's.
+        if self.checked.of(time).contains("uration") || self.checked.text.contains("fun delay(") {
+            return Vec::new();
+        }
+        let Some(import) = self.checked.import("kotlinx.coroutines.delay") else { return Vec::new() };
+        let caret = word.start_byte() + import.as_ref().map_or(0, |(_, line)| line.len());
+        let mut edits: Vec<_> = import.into_iter().collect();
+        edits.push((word.byte_range(), "delay".to_owned()));
+        let mut fix = fixed("Replace with '{name}'", edits, caret);
+        fix[0].values = vec![("name", "delay".to_owned())];
+        fix
+    }
+}
+
+/// String literals given to a name such as `password` or `apiKey`. The text of the literal goes nowhere.
+pub(super) fn secret(ask: &Ask, out: &mut Vec<Finding>) {
+    static TESTS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?m)^import\s+(?:org\.junit|kotlin\.test|io\.kotest|org\.testng)\b")
+            .expect("a valid pattern")
+    });
+    if TESTS.is_match(ask.text) {
+        return;
+    }
+    let plain = plain(ask);
+    let Some(root) = plain.as_ref().or(ask.tree).map(|t| t.root_node()) else { return };
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        stack.extend(all_children(node));
+        if !matches!(node.kind(), "string_literal" | "multiline_string_literal") {
+            continue;
+        }
+        let Some(parent) = node.parent() else { continue };
+        let parts = operands(parent);
+        if parts.last() != Some(&node) {
+            continue;
+        }
+        let name = match parent.kind() {
+            "property_declaration" => {
+                child_of_kind(parent, "variable_declaration").and_then(|n| child_of_kind(n, "identifier"))
+            }
+            "class_parameter" => child_of_kind(parent, "identifier"),
+            "assignment" | "value_argument" if parts.len() == 2 => match parts[0].kind() {
+                "navigation_expression" => operands(parts[0]).last().copied(),
+                "identifier" => Some(parts[0]),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(name) = name.map(|n| &ask.text[n.byte_range()]) else { continue };
+        let value = ask.text[node.byte_range()].trim_matches('"').trim();
+        if !is_secret(name, value) {
+            continue;
+        }
+        out.push(Finding {
+            producer: "kotlin-hardcoded-secret",
+            range: node.byte_range(),
+            reach: node.byte_range(),
+            message: "The value of '{name}' is written in the code".into(),
+            values: vec![("name", name.to_owned())],
+            fixes: Vec::new(),
+        });
+    }
+}
+
+/// Whether the literal `value` of `name` looks like a secret, not like a name, a placeholder or a text.
+fn is_secret(name: &str, value: &str) -> bool {
+    const PASSWORDS: &[&str] = &["password", "passwd", "passphrase", "secret"];
+    const KEYS: &[&str] = &["token", "apikey", "secretkey", "accesskey", "privatekey"];
+    const PLACEHOLDERS: &[&str] = &[
+        "changeme",
+        "changeit",
+        "example",
+        "placeholder",
+        "your",
+        "xxx",
+        "todo",
+        "dummy",
+        "sample",
+        "replace",
+        "redacted",
+    ];
+    let letters =
+        |text: &str| -> String { text.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect() };
+    let (name, plain) = (letters(name), letters(value));
+    let password = PASSWORDS.iter().any(|end| name.ends_with(end));
+    if !password && !KEYS.iter().any(|end| name.ends_with(end)) {
+        return false;
+    }
+    let first = plain.chars().next();
+    let digits = value.chars().any(|c| c.is_ascii_digit());
+    let names_one = PASSWORDS.iter().chain(KEYS).any(|word| plain.contains(word));
+    value.chars().count() >= 6
+        && !plain.chars().all(|c| Some(c) == first)
+        && !value.contains(char::is_whitespace)
+        && !value.contains(['$', '{', '<', '*', '%'])
+        && !["http://", "https://", "file:", "classpath:", "/"].iter().any(|start| value.starts_with(start))
+        && !PLACEHOLDERS.iter().any(|word| plain.contains(word))
+        // `spring.datasource.password`, `X-Api-Key`, `refresh_token`
+        && (digits || !names_one && !(value.contains(['.', '-', '_', '/']) && value == value.to_lowercase()))
+        && (password || digits || value.len() >= 16)
 }
 
 #[cfg(test)]
@@ -427,6 +897,9 @@ mod tests {
     fn broken_code_is_no_reason_to_stop() {
         marked("val e = either { throw }\nval f = either {");
         marked("context(raise: Raise<\nfun f( = error(\"\nval é = either { check(");
+        for producer in ["kotlin-blocking-in-coroutine", "kotlin-unused-either", "kotlin-hardcoded-secret"] {
+            words(producer, &format!("{HEAD}suspend fun f(é: ) {{ save(; Thread.sleep(\nval password = \"é"));
+        }
     }
 
     #[test]
@@ -454,6 +927,240 @@ mod tests {
             "context(raise: Raise<String>)\nfun f() { error(\"no\") }\n",
         ] {
             assert_eq!(fixed(code), [""; 0], "{code}");
+        }
+    }
+
+    /// The words `producer` marks in `code`.
+    fn words(producer: &str, code: &str) -> Vec<String> {
+        check("kotlin", producer, code).into_iter().map(|(_, word, _)| word).collect()
+    }
+
+    const IO: &str = "package shop\n\nimport java.io.File\nimport java.io.InputStream\nimport java.nio.file.Files\nimport java.nio.file.Paths\nimport java.sql.Connection\nimport java.util.concurrent.*\nimport kotlinx.coroutines.*\n\n";
+
+    fn blocked(code: &str) -> Vec<String> {
+        words("kotlin-blocking-in-coroutine", &format!("{IO}{code}"))
+    }
+
+    #[test]
+    fn blocking_calls_in_coroutines() {
+        let suspend = |call: &str| {
+            blocked(&format!("suspend fun f(file: File, input: InputStream, c: Connection) {{\n    {call}\n}}\n"))
+        };
+        assert_eq!(suspend("Thread.sleep(100)"), ["Thread.sleep"]);
+        assert_eq!(suspend("java.lang.Thread.sleep(100)"), ["java.lang.Thread.sleep"]);
+        assert_eq!(suspend("TimeUnit.SECONDS.sleep(1)"), ["TimeUnit.SECONDS.sleep"]);
+        assert_eq!(suspend("runBlocking { load() }"), ["runBlocking"]);
+        assert_eq!(suspend("val rows = c.prepareStatement(sql).executeQuery()"), ["executeQuery"]);
+        assert_eq!(suspend("val text = Files.readString(path)"), ["Files.readString"]);
+        assert_eq!(suspend("val text = File(\"a\").readText()"), ["readText"]);
+        assert_eq!(suspend("file.writeText(\"a\")"), ["writeText"]);
+        assert_eq!(suspend("val path = Paths.get(\"a\")\n    path.readLines()"), ["readLines"]);
+        assert_eq!(suspend("input.readAllBytes()"), ["readAllBytes"]);
+        assert_eq!(suspend("val text = file.inputStream().bufferedReader().readText()"), ["readText"]);
+        assert_eq!(suspend("val job: Future<Int> = submit()\n    job.get()"), ["get"]);
+        assert_eq!(suspend("CompletableFuture.supplyAsync { 1 }.join()"), ["join"]);
+        for around in [
+            "scope.launch { Thread.sleep(1) }",
+            "val a = scope.async(start = CoroutineStart.LAZY) { Thread.sleep(1) }",
+            "scope.launch(Dispatchers.Default) { Thread.sleep(1) }",
+        ] {
+            assert_eq!(blocked(&format!("fun f() {{ {around} }}\n")), ["Thread.sleep"], "{around}");
+        }
+        for around in [
+            "withContext(Dispatchers.Main) { Thread.sleep(1) }",
+            "withContext(Dispatchers.Default + job) { Thread.sleep(1) }",
+            "coroutineScope { Thread.sleep(1) }",
+            "withTimeout(100) { if (a) Thread.sleep(1) }",
+        ] {
+            assert_eq!(blocked(&format!("suspend fun f() {{ {around} }}\n")), ["Thread.sleep"], "{around}");
+        }
+        let message = &check("kotlin", "kotlin-blocking-in-coroutine", "suspend fun f() { Thread.sleep(1) }\n")[0].0;
+        assert_eq!(message, "'Thread.sleep' blocks the thread of this coroutine");
+    }
+
+    #[test]
+    fn code_that_may_block() {
+        for code in [
+            "fun f() { Thread.sleep(1) }\n",
+            "suspend fun main() { Thread.sleep(1) }\n",
+            "suspend fun f() { withContext(Dispatchers.IO) { Thread.sleep(1) } }\n",
+            "suspend fun f() { withContext(Dispatchers.IO + job) { launch { Thread.sleep(1) } } }\n",
+            "suspend fun f() { withContext(io) { Thread.sleep(1) } }\n",
+            "suspend fun f() { withContext(Dispatchers.IO) { coroutineScope { Thread.sleep(1) } } }\n",
+            "suspend fun f() { runInterruptible { Thread.sleep(1) } }\n",
+            "suspend fun f() { items.map { Thread.sleep(1) } }\n",
+            "suspend fun f() { thread { Thread.sleep(1) } }\n",
+            "suspend fun f() { fun g() { Thread.sleep(1) } }\n",
+            "suspend fun f() { val r = object : Runnable { override fun run() { Thread.sleep(1) } } }\n",
+            "suspend fun f() { val g = fun() { Thread.sleep(1) } }\n",
+            "suspend fun f(a: Unit = Thread.sleep(1)) {}\n",
+            "fun f() { runBlocking { Thread.sleep(1) } }\n",
+            "fun f() { scope.launch(io) { Thread.sleep(1) } }\n",
+            "fun f() { scope.launch(Dispatchers.IO) { Thread.sleep(1) } }\n",
+            "val scope = CoroutineScope(Dispatchers.IO)\nfun f() { scope.launch { Thread.sleep(1) } }\n",
+            "fun f() = flow { emit(File(\"a\").readText()) }\n",
+            // Whose type is not to be seen.
+            "suspend fun f() { response.readText() }\n",
+            "suspend fun f() { cache.get() }\n",
+            "suspend fun f(map: Map<String, Int>) { map.get(\"a\") }\n",
+            "suspend fun f(file: Upload) { file.readBytes() }\n",
+            "fun g(file: File) {}\nsuspend fun f(file: Upload) { file.readBytes() }\n",
+            "suspend fun f() { uploads.forEach { file -> file.readBytes() } }\nfun g(file: File) {}\n",
+            "suspend fun f() { job.join() }\n",
+            "suspend fun f() { clock.sleep(1) }\n",
+        ] {
+            assert_eq!(blocked(code), [""; 0], "{code}");
+        }
+        for text in [
+            "import com.example.File\n\nsuspend fun f() { File(\"a\").readText() }\n",
+            "import com.example.Thread\n\nsuspend fun f() { Thread.sleep(1) }\n",
+            "import com.example.runBlocking\n\nsuspend fun f() { runBlocking { } }\n",
+            "suspend fun f() { statement.executeQuery() }\n",
+            "suspend fun f() { Files.readString(path) }\n",
+            "import com.example.launch\n\nfun f() { launch { Thread.sleep(1) } }\n",
+        ] {
+            assert_eq!(words("kotlin-blocking-in-coroutine", text), [""; 0], "{text}");
+        }
+    }
+
+    #[test]
+    fn a_thread_that_sleeps_becomes_a_delay() {
+        let fixed = |code: &str| fixes("kotlin", "kotlin-blocking-in-coroutine", code);
+        assert_eq!(
+            fixed("package shop\n\nimport java.io.File\n\nsuspend fun f() { Thread.sleep(100) }\n"),
+            [
+                "package shop\n\nimport java.io.File\nimport kotlinx.coroutines.delay\n\nsuspend fun f() { delay(100) }\n"
+            ]
+        );
+        assert_eq!(
+            fixed("package shop\n\nsuspend fun f() { Thread.sleep(a * 2) }\n"),
+            ["package shop\n\nimport kotlinx.coroutines.delay\n\nsuspend fun f() { delay(a * 2) }\n"]
+        );
+        assert_eq!(
+            fixed("suspend fun f() { Thread.sleep(1) }\n"),
+            ["import kotlinx.coroutines.delay\n\nsuspend fun f() { delay(1) }\n"]
+        );
+        assert_eq!(
+            fixed("import kotlinx.coroutines.*\n\nsuspend fun f() { Thread.sleep(1) }\n"),
+            ["import kotlinx.coroutines.*\n\nsuspend fun f() { delay(1) }\n"]
+        );
+        for code in [
+            "import com.example.delay\n\nsuspend fun f() { Thread.sleep(1) }\n",
+            "suspend fun f() { Thread.sleep(1, 5) }\n",
+            "suspend fun f() { Thread.sleep(Duration.ofSeconds(1)) }\n",
+            "suspend fun delay(a: Int) {}\nsuspend fun f() { Thread.sleep(1) }\n",
+        ] {
+            assert_eq!(fixed(code), [""; 0], "{code}");
+        }
+    }
+
+    const EITHER: &str = "import arrow.core.Either\nimport arrow.core.raise.Raise\nimport arrow.core.raise.either\n\n";
+
+    fn dropped(code: &str) -> Vec<String> {
+        words("kotlin-unused-either", &format!("{EITHER}{code}"))
+    }
+
+    #[test]
+    fn results_that_are_dropped() {
+        let save = "fun save(a: Int): Either<Problem, Unit> = TODO()\n";
+        let of = |code: &str| dropped(&format!("{save}{code}"));
+        assert_eq!(of("val e = either {\n    save(1)\n    2\n}\n"), ["save"]);
+        assert_eq!(of("fun Raise<Problem>.f() {\n    save(1)\n}\n"), ["save"]);
+        assert_eq!(
+            of("fun Raise<Problem>.f() {\n    if (a) {\n        save(1)\n        save(2)\n    }\n}\n"),
+            ["save"]
+        );
+        assert_eq!(of("context(raise: Raise<Problem>)\nfun f() {\n    save(1)\n}\n"), ["save"]);
+        assert_eq!(
+            dropped(
+                "class Shop {\n    private suspend fun save(): Either<Problem, Unit> = TODO()\n    suspend fun f() = either { save(); 1 }\n}\n"
+            ),
+            ["save"]
+        );
+        let text = format!("{EITHER}{save}val e = either {{ save(1); 2 }}\n");
+        assert_eq!(fixes("kotlin", "kotlin-unused-either", &text), [text.replace("save(1);", "save(1).bind();")]);
+        let context = format!("{EITHER}{save}context(raise: Raise<Problem>)\nfun f() {{\n    save(1)\n}}\n");
+        assert_eq!(fixes("kotlin", "kotlin-unused-either", &context), [""; 0]);
+    }
+
+    #[test]
+    fn results_that_are_used_or_not_known() {
+        let save = "fun save(a: Int): Either<Problem, Unit> = TODO()\n";
+        for code in [
+            "val e = either { save(1).bind(); 2 }\n",
+            "val e = either { val a = save(1); 2 }\n",
+            "val e = either { save(1) }\n",
+            "val e = either { use(save(1)); 2 }\n",
+            "fun f() { save(1) }\n",
+            "val e = either { items.map { save(1); 2 }; 3 }\n",
+            "val e = either { shop.save(1); 2 }\n",
+            "val e = either { val a = if (b) { save(1) } else { save(2) }; 3 }\n",
+            "val e = either { try { save(1); 2 } catch (e: Exception) { 3 }; 4 }\n",
+            "class Shop { fun save(a: Int) {} }\nval e = either { save(1); 2 }\n",
+            "fun save(a: String) {}\nval e = either { save(1); 2 }\n",
+            "fun Raise<Problem>.f(save: (Int) -> Unit) {\n    save(1)\n}\n",
+        ] {
+            assert_eq!(dropped(&format!("{save}{code}")), [""; 0], "{code}");
+        }
+        for code in [
+            "fun save(): Either<Problem, Unit>? = null\nval e = either { save(); 2 }\n",
+            "fun save() = find()\nval e = either { save(); 2 }\n",
+            "fun Shop.save(): Either<Problem, Unit> = TODO()\nval e = either { save(); 2 }\n",
+            "class Shop { fun save(): Either<Problem, Unit> = TODO() }\nval e = either { save(); 2 }\n",
+            "val e = either { save(); 2 }\n",
+        ] {
+            assert_eq!(dropped(code), [""; 0], "{code}");
+        }
+        let own = "import com.example.Either\nimport arrow.core.raise.either\n\nfun save(): Either<A, B> = TODO()\nval e = either { save(); 2 }\n";
+        assert_eq!(words("kotlin-unused-either", own), [""; 0]);
+    }
+
+    #[test]
+    fn secrets_in_literals() {
+        let found = |code: &str| check("kotlin", "kotlin-hardcoded-secret", code);
+        for code in [
+            "val dbPassword = \"hunter42\"\n",
+            "class Config(val password: String = \"s3cr3t!\")\n",
+            "fun f() { config.password = \"Tr0ub4dor\" }\n",
+            "val c = connect(user = \"app\", password = \"postgres\")\n",
+            "const val API_KEY = \"AKfycbx12345\"\n",
+            "val accessToken = \"\"\"eyJhbGciOiJIUzI1NiJ9.e30.abc\"\"\"\n",
+            "val clientSecret = \"QWxhZGRpbjpvcGVu\"\n",
+        ] {
+            let found = found(code);
+            assert_eq!(found.len(), 1, "{code}");
+            let value = found[0].1.trim_matches('"');
+            assert!(!found[0].0.contains(value), "the message has the secret");
+        }
+        assert_eq!(found("val dbPassword = \"hunter42\"\n")[0].0, "The value of 'dbPassword' is written in the code");
+    }
+
+    #[test]
+    fn literals_that_are_no_secret() {
+        for code in [
+            "val password = \"\"\n",
+            "val password = \"$base-42abc\"\n",
+            "val password = \"${env(\"X\")}abc42\"\n",
+            "val password = System.getenv(\"DB_PASSWORD_1\")\n",
+            "val password = props[\"password42\"]\n",
+            "val password = \"changeme1\"\n",
+            "val password = \"<your-password-1>\"\n",
+            "val password = \"xxxxxxxx\"\n",
+            "val password = \"********\"\n",
+            "val password = \"Enter your password 1\"\n",
+            "val password = \"spring.datasource.password\"\n",
+            "val apiKey = \"X-Api-Key\"\n",
+            "val refreshToken = \"refresh_token\"\n",
+            "val token = \"bearer\"\n",
+            "val secret = \"/run/secrets/db1\"\n",
+            "val passwordField = \"hunter42\"\n",
+            "val tokenUrl = \"abc123def\"\n",
+            "val name = \"hunter42\"\n",
+            "fun f() { login(\"hunter42\") }\n",
+            "val password = \"hunter42\" + salt\n",
+            "import org.junit.jupiter.api.Test\n\nval password = \"hunter42\"\n",
+        ] {
+            assert_eq!(words("kotlin-hardcoded-secret", code), [""; 0], "{code}");
         }
     }
 }
