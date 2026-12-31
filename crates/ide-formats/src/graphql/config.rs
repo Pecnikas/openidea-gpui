@@ -65,11 +65,15 @@ impl Files {
                 Some(rest) => (&mut not, rest),
                 None => (&mut globs, pattern.as_str()),
             };
-            let absolute = clean(&folder.join(pattern));
-            if !pattern.contains(['*', '?', '[', '{']) {
-                paths.push(absolute.clone());
+            // `../shared/*.graphql` starts in a folder above. What the folder is called is no pattern.
+            let (mut base, mut rest) = (folder, pattern.trim_start_matches("./"));
+            while let Some(above) = rest.strip_prefix("../") {
+                (base, rest) = (base.parent().unwrap_or(base), above);
             }
-            let text = absolute.to_string_lossy().replace('\\', "/");
+            if !rest.contains(['*', '?', '[', '{']) {
+                paths.push(clean(&folder.join(pattern)));
+            }
+            let text = globset::escape(&base.to_string_lossy().replace('\\', "/")) + "/" + rest;
             if let Ok(glob) = GlobBuilder::new(&text).literal_separator(true).build() {
                 set.add(glob);
             }
@@ -239,6 +243,17 @@ mod tests {
         }
         assert!(Config::parse(Path::new("/p/package.json"), "{}").is_none());
         assert!(Config::parse(Path::new("/p/graphql.config.js"), "module.exports = load()").is_none());
+    }
+
+    #[test]
+    fn patterns_start_at_the_folder_of_the_configuration() {
+        let text = "schema: ['../shared/*.graphql', ./own.graphql]\n";
+        let config = Config::parse(Path::new("/p/[old] {a}/app/.graphqlrc"), text).unwrap();
+        let schema = &config.projects[0].schema;
+        assert!(schema.contains(Path::new("/p/[old] {a}/shared/x.graphql")));
+        assert!(schema.contains(Path::new("/p/[old] {a}/app/own.graphql")));
+        assert!(!schema.contains(Path::new("/p/o a/shared/x.graphql")));
+        assert_eq!(schema.paths, [PathBuf::from("/p/[old] {a}/app/own.graphql")]);
     }
 
     #[test]
