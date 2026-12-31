@@ -74,6 +74,7 @@ tree-sitter-fish = "3.6.0"
 tree-sitter-cfml = "0.26.47"
 tree-sitter-wgsl-bevy = "0.1.4"
 tree-sitter-asm = "0.24.0"
+tree-sitter-sequel = "0.3.13"
 
 [build-dependencies]
 blake3.workspace = true

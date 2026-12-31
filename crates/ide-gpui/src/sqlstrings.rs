@@ -270,6 +270,47 @@ mod tests {
     }
 
     #[test]
+    fn kotlin_calls_are_checked_and_completed() {
+        let kotlin = |text: &str| ide_language::Syntax::new().embedded_sql(&LanguageId::new("kotlin"), text);
+        let book = [catalog("book", &["id", "title"])];
+        let raw = "\"\"\"";
+        let problems = |sql: &str| {
+            let text = format!("import org.jooq.DSLContext\n\nval rows = dsl.fetch({sql})\n");
+            let found = unresolved(&kotlin(&text), &book);
+            found.iter().map(|u| text[u.range.clone()].to_owned()).collect::<Vec<_>>()
+        };
+        for (sql, expected) in [
+            ("\"select b.titel from book b\"".to_owned(), &["titel"][..]),
+            ("\"select id from bok\"".to_owned(), &["bok"]),
+            (format!("{raw}\n    select b.titel\n    from book b\n    {raw}.trimIndent()"), &["titel"]),
+            (format!("{raw}\n    |select b.titel\n    |from book b\n    {raw}.trimMargin()"), &["titel"]),
+            (format!("{raw}select b.titel {raw}.trimIndent() + \"from book b\""), &["titel"]),
+            ("\"select b.titel from book b where b.id = ${id + 1}\"".to_owned(), &["titel"]),
+            // What is joined in may name the table or the rest of the name.
+            ("\"select id from $table\"".to_owned(), &[]),
+            ("\"select id from bok_$year\"".to_owned(), &[]),
+            ("\"select b.${column}_id from book b\"".to_owned(), &[]),
+            ("\"$with select id from recent\"".to_owned(), &[]),
+            (format!("{raw}select id from recent {raw}.trimIndent() + where"), &[]),
+            (format!("with + {raw}select id from recent{raw}.trimIndent()"), &[]),
+            ("\"select id from {0}\", table".to_owned(), &[]),
+            ("\"select b.id from book b where b.title = ?\", title".to_owned(), &[]),
+        ] {
+            assert_eq!(problems(&sql), expected, "{sql}");
+        }
+
+        let marked =
+            format!("val rows = db.resultQuery({raw}\n    select b.t|\n    from book b\n    {raw}.trimIndent())\n");
+        let at = marked.find('|').unwrap();
+        let text = marked.replacen('|', "", 1);
+        let texts = kotlin(&text);
+        let own = texts[0].offset(at).unwrap();
+        let (range, names) = options(&texts[0], own, at, &book).unwrap();
+        assert_eq!(&text[range], "t");
+        assert!(names.iter().any(|n| n.name == "title"));
+    }
+
+    #[test]
     fn the_inspection_is_in_the_settings() {
         let builtin = inspections::BUILTINS.iter().find(|b| b.producer == PRODUCER);
         assert_eq!(builtin.map(|b| b.id), Some("builtin:sql-unresolved"));

@@ -30,7 +30,7 @@ pub fn register_grammars() {
             php.highlights = format!("{PHP_ROLES}\n{}", php.highlights).into();
             registry.register("php", &php);
         }
-        // The strings after `language=` comments and the SQL in Go strings.
+        // The strings after `language=` comments and the SQL in Go strings and Kotlin calls.
         set_injection_finder(InjectionFinder {
             applies: ide_language::takes_language_comments,
             find: |language, root, text| {
@@ -382,6 +382,16 @@ mod tests {
             assert_eq!(name_of("go", text, word).as_deref(), Some(expected), "{word}");
         }
         assert_eq!(name_of("go", text, "\"update failed\"").as_deref(), Some("string"));
+    }
+
+    #[test]
+    fn sql_in_kotlin_calls_is_coloured_without_a_comment() {
+        let text = "import org.jooq.impl.DSL\n\nval q = dsl.fetch(\"SELECT id FROM t WHERE a = $a\\nORDER BY 1\")\n";
+        for word in ["SELECT", "WHERE", "ORDER"] {
+            assert_eq!(name_of("kotlin", text, word).as_deref(), Some("keyword"), "{word}");
+        }
+        let other = text.replacen("dsl.", "api.", 1);
+        assert_ne!(name_of("kotlin", &other, "SELECT").as_deref(), Some("keyword"));
     }
 
     #[test]
