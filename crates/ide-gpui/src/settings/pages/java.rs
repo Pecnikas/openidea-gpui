@@ -160,9 +160,8 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::text("languages.detekt.baseline", "Baseline file").hint(
                         "Empty: detekt-baseline.xml, config/detekt/baseline.xml or config/detekt/detekt-baseline.xml.",
                     ),
-                    Opt::list("languages.detekt.ruleJars", "Rule jars").hint(
-                        "Jars with more rules, one per line, for example detekt-rules-ktlint-wrapper.jar.",
-                    ),
+                    Opt::list("languages.detekt.ruleJars", "Rule jars")
+                        .hint("Comma-separated jars with more rules, for example detekt-rules-ktlint-wrapper.jar."),
                 ],
             )),
     ]

@@ -149,7 +149,7 @@ Install it first (for example `brew install detekt`) or set its path in the same
 
 For a finding of a detekt 1.x project that has a baseline, right-click it in **Problems** and choose **Add to Detekt Baseline…**. The preview shows the one `<ID>` line that is added to `CurrentIssues`; **Add** writes it as an undoable edit and checks the file again. Nothing is written when the file or the baseline changed since the check, or when the baseline is not a detekt 1.x baseline.
 
-**Rule jars** in the same settings page adds rule sets, one jar per line, absolute or relative to the project (detekt's `--plugins`).
+**Rule jars** in the same settings page adds rule sets: comma-separated jars, absolute or relative to the project (detekt's `--plugins`).
 
 detekt 2 has rules that need type information, such as `UnusedVariable`, `SleepInsteadOfDelay` and `SuspendFunSwallowedCancellation`. They run (`--analysis-mode full`) when the IDE knows the classpath of every module with Kotlin code, which it takes from the Java language server once that has imported the project. Until then, and for Kotlin Multiplatform and Android modules, detekt runs in its light mode, those rules find nothing, and the first **Run Detekt** of a project says so. A file checked on save also needs its module to be compiled; if names in it don't resolve, it is checked in light mode. The full analysis takes about twice as long and can report findings a baseline created in light mode does not have. detekt 1.x runs as before.
 

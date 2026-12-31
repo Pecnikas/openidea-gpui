@@ -149,7 +149,7 @@ IDE 内置 `javac` 编译服务的 JVM 选项填在 **设置 › 构建、执行
 
 对于有基线的 detekt 1.x 项目，在 **问题** 中右键某条发现并选择 **Add to Detekt Baseline…**。预览会显示将添加到 `CurrentIssues` 的那一行 `<ID>`；点击 **添加** 后它作为可撤销的编辑写入，并重新检查该文件。如果文件或基线在检查之后发生变化，或基线不是 detekt 1.x 格式，则不会写入任何内容。
 
-同一设置页的 **规则 JAR** 用于添加规则集，每行一个 JAR，可用绝对路径或相对于项目的路径（即 detekt 的 `--plugins`）。
+同一设置页的 **规则 JAR** 用于添加规则集，多个 JAR 用逗号分隔，可用绝对路径或相对于项目的路径（即 detekt 的 `--plugins`）。
 
 detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`SleepInsteadOfDelay` 和 `SuspendFunSwallowedCancellation`。当 IDE 知道每个含 Kotlin 代码的模块的类路径时，这些规则才会运行（`--analysis-mode full`）；类路径来自已导入项目的 Java 语言服务器。在此之前，以及对于 Kotlin Multiplatform 和 Android 模块，detekt 以轻量模式运行，这些规则不会有任何发现，项目的第一次 **Run Detekt** 会给出提示。保存时检查单个文件还要求其模块已编译；如果文件中有无法解析的名称，则以轻量模式检查。完整分析耗时约为两倍，并且可能报告轻量模式下创建的基线中没有的发现。detekt 1.x 的运行方式不变。
 
