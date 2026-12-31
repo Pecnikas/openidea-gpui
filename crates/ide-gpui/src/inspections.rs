@@ -696,6 +696,13 @@ pub const BUILTINS: &[Builtin] = &[
     django("builtin:django-unloaded-tag", "django-unloaded-tag", "Unresolved Django template tag"),
     django("builtin:django-unloaded-filter", "django-unloaded-filter", "Unresolved Django template filter"),
     builtin(
+        "builtin:go-jet-stale",
+        "go-jet-stale",
+        "go-jet code does not fit the database",
+        "Go",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:sql-unresolved",
         "sql-unresolved",
         "Unresolved table or column in a string",

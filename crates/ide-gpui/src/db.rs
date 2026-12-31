@@ -1085,6 +1085,8 @@ pub struct DatabasePanel {
     skipped: String,
     expanded: HashSet<Node>,
     schemas: HashMap<String, Vec<String>>,
+    /// Shown once the tables of its schema are read.
+    awaited: Option<Node>,
     tables: HashMap<(String, String), Vec<TableInfo>>,
     /// The tables unfolded so far, with their columns.
     columns: HashMap<Node, ide_db::TableDetails>,
@@ -1117,6 +1119,7 @@ impl DatabasePanel {
             skipped: String::new(),
             expanded: HashSet::new(),
             schemas: HashMap::new(),
+            awaited: None,
             tables: HashMap::new(),
             columns: HashMap::new(),
             connected: HashSet::new(),
@@ -1364,7 +1367,12 @@ impl DatabasePanel {
                     Ok(tables) => {
                         this.load_sizes(id.clone(), schema.clone(), cx);
                         let tables = this.arrange(tables);
+                        let read = Node::Schema(id.clone(), schema.clone());
                         this.tables.insert((id, schema), tables);
+                        let within = |n: &Node| std::iter::successors(n.parent(), Node::parent).any(|p| p == read);
+                        if let Some(node) = this.awaited.take_if(|n| within(n)) {
+                            this.reveal(node, cx);
+                        }
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -1373,6 +1381,21 @@ impl DatabasePanel {
             .ok();
         })
         .detach();
+    }
+
+    /// Selects a table or column of a connected data source, reading the tables of its schema first when they were not.
+    pub fn show_node(&mut self, node: Node, cx: &mut Context<Self>) {
+        let schema = std::iter::successors(Some(node.clone()), Node::parent).find_map(|n| match n {
+            Node::Schema(id, schema) => Some((id, schema)),
+            _ => None,
+        });
+        match schema.filter(|key| !self.tables.contains_key(key)) {
+            Some((id, schema)) => {
+                self.awaited = Some(node);
+                self.load_tables(id, schema, cx);
+            }
+            None => self.reveal(node, cx),
+        }
     }
 
     /// The table names shown under `schema` of `id`, once read.

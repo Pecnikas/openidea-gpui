@@ -42,6 +42,8 @@ Right-click a `go.mod` (in the Project view, an editor tab or the editor) for **
 
 The code goes to the folder it is in now, so generate it once by hand first. A data source connected to a database of another name is refused, because go-jet would write a second folder. Data sources reached through a tunnel can't be used.
 
+While a data source of that database is connected, the generated tables and views are compared with it. A table or column the database no longer has, and a new column the code lacks, is a warning in the generated file and in **Problems** (**Settings › Editor › Inspections › Go**). **Show Table in Database** in the context menu, on `table.Book` or `table.Book.Title`, selects that table or column in the **Database** tool window.
+
 GOROOT and the module cache appear under **External Libraries** in the Project view.
 
 ## JSON to Go Struct

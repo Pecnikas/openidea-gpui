@@ -191,6 +191,36 @@ fn find(project: &Project, file: &Path) -> IdeResult<Found> {
     Ok(Found { module, go_mod, generator, generated })
 }
 
+/// A file of go-jet's `table` or `view` packages.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "GoJetFile")]
+pub struct GoJetFile {
+    pub path: IpcPath,
+    /// The database it was generated from.
+    pub database: String,
+    pub text: String,
+}
+
+/// The tables and views go-jet generated in the project.
+#[command(trust = trusted)]
+pub async fn go_jet_files(host: &Host, window: &str) -> IdeResult<Vec<GoJetFile>> {
+    let project = host.project(window)?;
+    host.blocking(move || {
+        let builder = |p: &Path| {
+            let kind = p.parent().and_then(|d| d.file_name());
+            p.extension().is_some_and(|e| e == "go") && kind.is_some_and(|k| k == "table" || k == "view")
+        };
+        let files = project.index.files_where(builder, usize::MAX).into_iter().filter_map(|path| {
+            let database = generated_at(&path)?.database;
+            let text = read(&path).filter(|text| is_generated(text))?;
+            Some(GoJetFile { path: path.into(), database, text })
+        });
+        Ok(files.collect())
+    })
+    .await
+}
+
 /// The run that generates the go-jet code of the module of `file` again, from the data source `source`.
 #[command(trust = trusted)]
 pub async fn go_jet_run(host: &Host, window: &str, file: IpcPath, source: String) -> IdeResult<RunConfig> {
@@ -257,7 +287,7 @@ pub(super) async fn secret_environment(project: &Project, config: &RunConfig) ->
     }
 }
 
-ide_command::domain!(gojet: go_jet_run);
+ide_command::domain!(gojet: go_jet_files, go_jet_run);
 
 #[cfg(test)]
 mod tests {
