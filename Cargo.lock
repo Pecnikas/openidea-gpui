@@ -1612,6 +1612,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "codebook-tree-sitter-just"
+version = "0.1.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ff9151900e03e431f2d8339fbb80eae85df292974a772336847114436b410c1"
+dependencies = [
+ "cc",
+ "tree-sitter-language",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6743,6 +6753,7 @@ name = "ide-language"
 version = "0.1.56"
 dependencies = [
  "blake3",
+ "codebook-tree-sitter-just",
  "criterion 0.5.1",
  "dunce",
  "ide-core",
