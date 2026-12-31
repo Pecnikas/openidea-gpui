@@ -1,6 +1,8 @@
 //! jOOQ: Regenerate jOOQ Sources runs the build's code generation task, and Navigate › Related Symbol on a generated
 //! table or column lists the Flyway migrations behind it.
 
+pub mod stale;
+
 use crate::editor::DocView;
 use crate::prompt::Level;
 use crate::quick::{Item, ItemRun};
