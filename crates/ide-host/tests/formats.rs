@@ -17,10 +17,13 @@ const APP: &str = r#"{"type": "object", "required": ["name"], "additionalPropert
     "name": {"type": "string", "description": "The name of the app"},
     "level": {"enum": ["debug", "info"]}}}"#;
 
+/// A file, and the problems reported for it.
+type Reported = (PathBuf, Vec<Diagnostic>);
+
 struct Fixture {
     host: Arc<Host>,
     root: PathBuf,
-    events: Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>,
+    events: Arc<Mutex<Vec<Reported>>>,
     _dir: tempfile::TempDir,
 }
 
