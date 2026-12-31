@@ -1,12 +1,14 @@
 //! IntelliJ IDEA's language injection comments: `// language=SQL`, `/* language=JSON */` or `# language=sql` right
 //! before a declaration, statement or argument names the language of the string that follows. Strings joined with `+`
-//! are one fragment. [`comment_injections`] finds them for the editor's colours; [`Syntax::inject_language`] and
-//! [`Syntax::uninject_language`] write and remove the comment.
+//! are one fragment. [`string_injections`] finds them for the editor's colours, with the SQL in Go strings that needs no
+//! comment (`gosql.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
 use super::{Change, LanguageId, Syntax};
 use std::borrow::Cow;
 use std::ops::Range;
 use tree_sitter::Node;
+
+mod gosql;
 
 /// Longer texts have no injected languages: they are looked for on every parse.
 const MAX_TEXT: usize = 1_000_000;
@@ -554,14 +556,14 @@ fn language_id(host: Host, comment: &str) -> Option<(usize, &str)> {
     Some((comment.len() - rest.len(), &rest[..len.unwrap_or(rest.len())]))
 }
 
-/// Whether [`comment_injections`] finds anything in the language or grammar `language`.
+/// Whether [`string_injections`] finds anything in the language or grammar `language`.
 pub fn takes_language_comments(language: &str) -> bool {
     Host::of(language).is_some()
 }
 
 /// The strings in a tree of the grammar `language` that a comment gives a language: that language's grammar and the
 /// text in it.
-pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
+fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
     let Some(host) = Host::of(language).filter(|_| text.len() <= MAX_TEXT) else { return Vec::new() };
     let mut found = Vec::new();
     for (at, _) in text.match_indices("language") {
@@ -575,6 +577,17 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'s
         if !ranges.is_empty() {
             found.push((grammar_name(id), ranges));
         }
+    }
+    found
+}
+
+/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go
+/// code gives to a database. The comment decides where both say something.
+pub fn string_injections(language: &str, root: Node, text: &str) -> Vec<(Cow<'static, str>, Vec<Range<usize>>)> {
+    let mut found = comment_injections(language, root, text);
+    if language == "go" && text.len() <= MAX_TEXT {
+        let named: Vec<_> = found.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
+        found.extend(gosql::find(root, text, &named).into_iter().map(|ranges| ("sql".into(), ranges)));
     }
     found
 }
@@ -789,3 +802,7 @@ impl Syntax {
 #[cfg(test)]
 #[path = "langcomment_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "gosql_tests.rs"]
+mod gosql_tests;

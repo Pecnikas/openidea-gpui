@@ -30,11 +30,11 @@ pub fn register_grammars() {
             php.highlights = format!("{PHP_ROLES}\n{}", php.highlights).into();
             registry.register("php", &php);
         }
-        // The strings after `language=` comments.
+        // The strings after `language=` comments and the SQL in Go strings.
         set_injection_finder(InjectionFinder {
             applies: ide_language::takes_language_comments,
             find: |language, root, text| {
-                let found = ide_language::comment_injections(language, root, text).into_iter();
+                let found = ide_language::string_injections(language, root, text).into_iter();
                 found.map(|(name, ranges)| (name.into(), ranges)).collect()
             },
         });
@@ -356,6 +356,16 @@ mod tests {
             let plain = text.replacen("language=SQL", "language:SQL", 1);
             assert_ne!(name_of(lang, &plain, "SELECT").as_deref(), Some("keyword"), "{plain}");
         }
+    }
+
+    #[test]
+    fn sql_in_go_strings_is_coloured_without_a_comment() {
+        let text = "package a\n\nconst columns = `id, count(*) AS n`\n\nfunc f() {\n\tq := `SELECT ` + columns + ` FROM book`\n\
+                    \ts := \"update failed\"\n}\n";
+        for (word, expected) in [("SELECT", "keyword"), ("FROM", "keyword"), ("AS", "keyword"), ("func", "keyword")] {
+            assert_eq!(name_of("go", text, word).as_deref(), Some(expected), "{word}");
+        }
+        assert_eq!(name_of("go", text, "\"update failed\"").as_deref(), Some("string"));
     }
 
     #[test]
