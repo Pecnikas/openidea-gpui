@@ -165,6 +165,21 @@ fn migrations_are_where_flyway_is_told_to_look() {
 }
 
 #[test]
+fn names_need_not_be_ascii_and_lines_may_end_as_on_windows() {
+    let build = "jooq {\r\n    excludes = \"времен.*\" // ё\r\n}\r\nflyway {\r\n    locations = arrayOf(\"classpath:база/ё\")\r\n}\r\n";
+    let folder = "src/main/resources/база/ё";
+    let (first, second) = (format!("{folder}/V1__а.sql"), format!("{folder}/V2__ё.sql"));
+    let added =
+        "alter table \"заказы\"\r\n    add column \"имя\" text;\r\ncreate table \"временная\" (\"номер\" int);\r\n";
+    let migrations =
+        [(first.as_str(), "create table \"заказы\" (\r\n    \"номер\" int\r\n);\r\n"), (second.as_str(), added)];
+    let class = class("заказы", "номер").replace('\n', "\r\n");
+    let others =
+        [("build.gradle.kts", build), ("src/generated/kotlin/com/example/db/tables/Заказы.kt", class.as_str())];
+    assert_eq!(found(&migrations, &[], &others), ["+заказы.имя V2__ё"]);
+}
+
+#[test]
 fn the_fixture_is_behind_its_last_migration_only() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-jooq");
     let root = dunce::canonicalize(root).unwrap();

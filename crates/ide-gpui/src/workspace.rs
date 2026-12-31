@@ -1286,6 +1286,7 @@ impl Workspace {
                     );
                 }
                 IntelEvent::Show(tool) => this.show_tool(*tool, cx),
+                IntelEvent::ShowInDatabase(node) => this.show_in_database(node.clone(), cx),
                 IntelEvent::QuickFixes(path, pos) => {
                     this.open_file(path.clone(), Some(*pos), window, cx);
                     if crate::notebook::cell_target(path).is_some() {
@@ -3271,6 +3272,12 @@ impl Workspace {
             window.focus(&focus, cx);
         }
         cx.notify();
+    }
+
+    /// Selects `node` of a connected data source in the Database tool window.
+    pub fn show_in_database(&mut self, node: crate::db::Node, cx: &mut Context<Self>) {
+        self.show_tool(ToolId::Database, cx);
+        self.database_panel().update(cx, |d, cx| d.show_node(node, cx));
     }
 
     /// Opens the rows of `table` in an editor tab.

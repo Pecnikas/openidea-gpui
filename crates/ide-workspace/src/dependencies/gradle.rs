@@ -565,6 +565,8 @@ mod tests {
                 (marker("com.example.short"), "1.2".into(), "1.2".into()),
             ]
         );
+        let windows = text.replace("[plugins]", "# ключ\n[plugins]").replace('\n', "\r\n");
+        assert_eq!(deps("libs.versions.toml", &windows), deps("libs.versions.toml", text));
         assert!(is_plugin_marker(&marker("com.example.short")));
         assert!(!is_plugin_marker("com.example:short.gradle.plugin") && !is_plugin_marker("a:b"));
     }
@@ -597,6 +599,9 @@ dependencyResolutionManagement { repositories { mavenCentral() } }"#;
                 PLUGIN_PORTAL
             ]
         );
+        assert_eq!(plugin_repositories(&kotlin.replace('\n', "\r\n")), plugin_repositories(kotlin));
+        let other = "// ё\npluginManagementё { repositories { mavenCentral() } }";
+        assert_eq!(plugin_repositories(other), [PLUGIN_PORTAL]);
         let groovy =
             "pluginManagement { repositories { maven { url 'https://repo.example.com/m2' }\n mavenCentral() } }";
         assert_eq!(plugin_repositories(groovy), ["https://repo.example.com/m2", "https://repo1.maven.org/maven2"]);

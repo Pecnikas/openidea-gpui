@@ -431,6 +431,23 @@ mod tests {
     }
 
     #[test]
+    fn names_need_not_be_ascii() {
+        for sql in [
+            "create table \"заказы\" (\"номер\" int, `имя` text default 'ё')",
+            "-- ключ\nalter table \"заказы\" rename column \"имя\" to \"название\"",
+            "create function f() returns int as $тело$ select 'ё' $тело$",
+        ] {
+            assert_eq!(reading(sql), Reading::Whole, "{sql}");
+        }
+        // Cut anywhere, a statement is still read.
+        let sql = "alter table заказы add column \"имя\" text default 'ё', add ${ключ}_б int; /* ё */ $тег$ ё";
+        for (at, _) in sql.char_indices() {
+            reading(&sql[at..]);
+            reading(&sql[..at]);
+        }
+    }
+
+    #[test]
     fn what_may_do_more_is_told_in_part() {
         for sql in [
             "do $$ begin execute 'alter table orders add x int'; end $$",

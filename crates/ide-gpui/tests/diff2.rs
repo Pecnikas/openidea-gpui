@@ -367,7 +367,10 @@ fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| g.merging() && g.changes.len() == 1);
+    // The files are read before the merge state: read while Git still writes, the file can be listed as only modified.
+    wait(&mut rig, &git, "the conflict", |g| {
+        g.merging() && g.changes.iter().any(|c| c.unstaged == Some(ide_vcs::ChangeKind::Conflicted))
+    });
     rig.until("the prepared message", |cx| {
         panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
     });
@@ -802,7 +805,11 @@ fn the_strip_follows_folded_imports_and_wrapped_lines(cx: &mut TestAppContext) {
     let state = doc.read_with(&rig.cx, |d, _| d.state.clone());
     let line = 21;
     let lh = gpui_kit::px(22.);
-    rig.until("the button level with its row", |cx| {
+    // A first parse that takes too long goes on in the background, behind a timer.
+    rig.until_clocked("the folded imports and the button level with its row", |cx| {
+        if !state.read_with(cx, |s, _| s.display_map().is_folded_at(0)) {
+            return false;
+        }
         let Some(button) = cx.debug_bounds("diff-stage-0") else { return false };
         let Some(row) = state.read_with(cx, |s, _| s.row_bounds(line)) else { return false };
         (button.center().y - row.center().y).abs() < gpui_kit::px(8.)

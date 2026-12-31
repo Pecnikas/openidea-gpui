@@ -9,6 +9,7 @@ mod imports;
 mod names;
 mod schemas;
 
+pub use ide_formats::markdown;
 #[doc(hidden)]
 pub use schemas::copy_of;
 
@@ -40,6 +41,9 @@ const RELEASE_AFTER: Duration = Duration::from_secs(60);
 const MAX_BYTES: usize = 4 << 20;
 /// How long a completion waits for a schema that is still being downloaded.
 const SCHEMA_WAIT: Duration = Duration::from_millis(1500);
+
+/// How long a search for usages waits: it can read every file of the project.
+const SEARCH_WAIT: Duration = Duration::from_secs(30);
 
 /// How long a check waits for the index of the project.
 const INDEX_WAIT: Duration = Duration::from_secs(60);
@@ -294,7 +298,7 @@ impl Formats {
         cancel: &CancellationToken,
     ) {
         let document = Document::new(&of.text);
-        let items = problems.into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
+        let items: Vec<_> = problems.into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
         let advice = ide_formats::advice(of.file()).into_iter().map(|p| diagnostic(&document, of.format, p)).collect();
         // Asked before the lock: an edit holds the documents while it takes this lock. One that comes in between
         // cancels this check.
@@ -323,7 +327,11 @@ impl Formats {
         }
     }
 
-    fn emit(&self, path: &Path, format: Format, items: Vec<Diagnostic>) {
+    fn emit(&self, path: &Path, format: Format, mut items: Vec<Diagnostic>) {
+        for code in format.support().map_or(&[][..], |s| s.inspections()) {
+            let own = items.extract_if(.., |d| d.code.as_deref() == Some(code)).collect();
+            self.sink.emit(IdeEvent::Diagnostics { path: path.into(), source: (*code).into(), items: own });
+        }
         self.sink.emit(IdeEvent::Diagnostics { path: path.into(), source: source(format), items });
     }
 
@@ -369,6 +377,7 @@ impl Formats {
         let Some(service) = guard.as_mut() else { return };
         if let Some(support) = format.support().filter(|_| service.documents.values().all(|d| d.format != format)) {
             support.release();
+            ide_core::memory::release_free_pages_soon();
         }
         if service.documents.is_empty() {
             if service.generation == generation {
@@ -444,6 +453,15 @@ impl Formats {
         doc: DocId,
         ask: impl FnOnce(&Snapshot, &Context<'_>) -> T + Send + 'static,
     ) -> Option<T> {
+        self.ask_within(SCHEMA_WAIT, doc, ask).await
+    }
+
+    async fn ask_within<T: Send + 'static>(
+        self: &Arc<Self>,
+        wait: Duration,
+        doc: DocId,
+        ask: impl FnOnce(&Snapshot, &Context<'_>) -> T + Send + 'static,
+    ) -> Option<T> {
         let snapshot = self.snapshot(doc)?;
         self.shown(doc);
         let (this, schemas) = (self.clone(), self.schemas()?);
@@ -454,7 +472,7 @@ impl Formats {
             let schema = |node: &Node| this.pick(&schemas, &snapshot, node);
             this.with_context(&snapshot, &schema, &cancel, Duration::ZERO, |c| ask(&snapshot, c))
         });
-        match tokio::time::timeout(SCHEMA_WAIT, answer).await {
+        match tokio::time::timeout(wait, answer).await {
             Ok(Ok(answer)) => Some(answer),
             Ok(Err(e)) => {
                 tracing::error!("a request about a configuration file failed: {e}");
@@ -574,6 +592,12 @@ fn source(format: Format) -> String {
     format!("openidea-{}", format.name().to_lowercase().replace(' ', "-"))
 }
 
+/// What the problems of the format with that code are reported as.
+fn producer(format: Format, code: &str) -> String {
+    let own = format.support().is_some_and(|s| s.inspections().contains(&code));
+    if own { code.to_owned() } else { source(format) }
+}
+
 fn range(document: &Document, span: &std::ops::Range<usize>) -> Range {
     Range::new(document.byte_to_pos(span.start), document.byte_to_pos(span.end))
 }
@@ -591,7 +615,7 @@ fn diagnostic(document: &Document, format: Format, problem: Problem) -> Diagnost
         code: Some(problem.code.into()),
         unnecessary: false,
         deprecated: problem.deprecated,
-        server: Some(source(format)),
+        server: Some(producer(format, problem.code)),
     }
 }
 

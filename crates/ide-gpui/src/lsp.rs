@@ -1529,6 +1529,15 @@ impl CompletionProvider for Provider {
                     crate::cataloglookup::complete(&v.path, &root, &text.to_string(), offset)
                 },
             );
+        // Its accessors, `libs.ktor.client`, in a build script.
+        let accessors = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let v = v.read(cx);
+            if !crate::catalog::is_script(&v.path) || !line_before(&text, offset).contains('.') {
+                return None;
+            }
+            let root = v.root.clone().or_else(|| v.path.parent().map(Path::to_path_buf)).unwrap_or_default();
+            crate::catalog::complete(&v.path, &root, &text.to_string(), offset)
+        });
         let pom = self.pom.get();
         let ask = (!only_templates && !in_id && arrived.is_none()).then(|| {
             self.ask(&self.completion, text.len(), cx, move |host, w, id, doc| async move {
@@ -1755,6 +1764,7 @@ impl CompletionProvider for Provider {
                         && sass.is_empty()
                         && own_rows.is_none()
                         && aliases.is_none()
+                        && accessors.is_none()
                         && elements.is_none()
                         && http.is_none() =>
                 {
@@ -1776,6 +1786,12 @@ impl CompletionProvider for Provider {
                     list.items.push(CompletionItem { kind, ..item });
                 }
             }
+            // A server that knows the catalog names the next part of an accessor.
+            let accessors = accessors.as_ref().filter(|(range, found)| {
+                let part = text.slice(range.start..offset).to_string().matches('.').count();
+                let known = |a: &str| list.items.iter().any(|i| Some(i.label.as_str()) == a.split('.').nth(part));
+                !found.iter().any(|(a, _)| known(a))
+            });
             let word = word_start(&text, offset);
             let typed = if own_order { String::new() } else { text.slice(word..offset).to_string() };
             // An item replacing more than the word (`kotlinx-coroutines-c` in a coordinate) is matched on all of it.
@@ -1837,7 +1853,7 @@ impl CompletionProvider for Provider {
                     (60, typed.clone(), item)
                 }));
             }
-            if let Some((range, found)) = &aliases {
+            for (range, found) in aliases.iter().chain(accessors) {
                 let typed = text.slice(range.start..offset).to_string();
                 let replaced = ide_core::Range { start: pos_at(&text, range.start), end: pos_at(&text, range.end) };
                 all.extend(found.iter().map(|(alias, detail)| {
@@ -1996,6 +2012,10 @@ impl CompletionProvider for Provider {
         let language = language();
         if c == '>' && matches!(language.as_str(), "c" | "cpp" | "objective-c" | "objective-cpp" | "php") {
             return self.view.upgrade().is_some_and(|v| v.read(cx).typed_after(at, '-'));
+        }
+        // The address, the heading and the label of a link; elsewhere nothing is offered.
+        if language == "markdown" && matches!(c, '(' | '[' | '#' | '/') {
+            return true;
         }
         if has_own_triggers(&language) || c.is_whitespace() {
             return false;
@@ -2766,6 +2786,8 @@ pub enum IntelEvent {
     /// A text that is not the user's to edit, such as a source the debug adapter supplied.
     OpenReadOnly(PathBuf, Option<Pos>),
     Show(ToolId),
+    /// Selects a table or column of a connected data source in the Database tool window.
+    ShowInDatabase(crate::db::Node),
     /// A short list to choose from: label, file, position.
     Pick(String, Vec<(String, PathBuf, Pos)>),
     /// A choice whose rows are made already.
@@ -2898,7 +2920,9 @@ impl Intel {
                 if is_gradle_script(path) {
                     return;
                 }
-                return self.publish(path.to_path_buf(), source, items.clone(), cx);
+                let mut items = items.clone();
+                crate::mdproblems::translate(source, &mut items);
+                return self.publish(path.to_path_buf(), source, items, cx);
             }
             IdeEvent::LanguageServer { server, name, label, status, message } => {
                 if matches!(status, ServerStatus::Missing | ServerStatus::Misconfigured) {

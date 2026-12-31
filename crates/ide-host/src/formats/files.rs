@@ -1,8 +1,8 @@
 //! The project as a Dockerfile, an ignore file or `CODEOWNERS` sees it: other files, those open in the editor with
 //! their unsaved text, and the index of all of them.
 
-use super::{Formats, range};
-use ide_core::{FileEdit, Range, TextEdit, WorkspaceEdit};
+use super::{Formats, producer, range};
+use ide_core::{Diagnostic, FileEdit, Range, Severity, TextEdit, WorkspaceEdit};
 use ide_formats::{DiskFiles, Entry, Files, Format};
 use ide_lsp::types::CodeAction;
 use ide_text::Document;
@@ -125,12 +125,22 @@ impl Formats {
             let near = fixes
                 .map(|f| (range(&document, &f.problem), f))
                 .filter(|(p, _)| p.start <= at.end && at.start <= p.end);
-            let action = |(_, fix): (Range, ide_formats::Fix)| {
+            let action = |(problem, fix): (Range, ide_formats::Fix)| {
+                let settled = Diagnostic {
+                    range: problem,
+                    severity: Severity::Warning,
+                    message: String::new(),
+                    source: Some(of.format.name().into()),
+                    code: Some(fix.code.into()),
+                    unnecessary: false,
+                    deprecated: false,
+                    server: Some(producer(of.format, fix.code)),
+                };
                 let edit = TextEdit { range: range(&document, &fix.span), new_text: fix.text };
                 let edit = FileEdit::Edit { path: of.path.clone().into(), edits: vec![edit], version: None };
                 CodeAction {
                     title: fix.title,
-                    diagnostics: Vec::new(),
+                    diagnostics: vec![settled],
                     original_diagnostics: None,
                     kind: Some("quickfix".into()),
                     is_preferred: false,

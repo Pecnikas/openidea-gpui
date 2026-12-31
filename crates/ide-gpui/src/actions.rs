@@ -1222,8 +1222,7 @@ pub fn fold_imports(state: &mut EditorState, cx: &mut Context<EditorState>) {
     let text = state.text().to_string();
     let lines: Vec<&str> = text.lines().collect();
     let import = |row: usize| lines.get(row).is_some_and(|l| l.starts_with("import ") || l.starts_with("use "));
-    let mut candidates = state.fold_candidates().to_vec();
-    let first = match candidates.iter().find(|f| f.end_line > f.start_line && import(f.start_line)) {
+    let first = match state.fold_candidates().iter().find(|f| f.end_line > f.start_line && import(f.start_line)) {
         Some(f) => f.start_line,
         None => {
             let Some(start) = (0..lines.len()).find(|&r| import(r)) else { return };
@@ -1231,9 +1230,7 @@ pub fn fold_imports(state: &mut EditorState, cx: &mut Context<EditorState>) {
             if end - start < 2 {
                 return;
             }
-            candidates.push(gpui_kit::component::input::FoldRange::new(start, end));
-            candidates.sort_by_key(|f| f.start_line);
-            state.apply_highlighter_fold_candidates(candidates, cx);
+            state.add_fold_candidate(gpui_kit::component::input::FoldRange::new(start, end), cx);
             start
         }
     };
