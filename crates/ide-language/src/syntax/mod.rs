@@ -129,7 +129,8 @@ pub use kotlin_ts::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
 };
-pub use langcomment::{INJECTED_LANGUAGES, comment_injections, sql_tokens, takes_language_comments};
+pub use langcomment::sql_tokens;
+pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
