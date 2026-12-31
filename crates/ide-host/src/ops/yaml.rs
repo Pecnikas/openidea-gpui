@@ -679,9 +679,13 @@ pub fn key_path(host: &Host, window: &str, doc: DocId, text: &str, pos: Pos) -> 
 }
 
 /// The schemas yaml-language-server validates the document with (`all`: every schema it knows,
-/// the document's first); `None` when the server does not serve it or is not running yet.
+/// the document's first), or the ones the IDE itself uses; `None` when neither serves it, or the
+/// server is not running yet.
 pub async fn schemas(host: &Host, window: &str, doc: DocId, all: bool) -> IdeResult<Option<Vec<YamlSchema>>> {
     let project = host.project(window)?;
+    if let Some(own) = project.formats.known_schemas(doc, all).await {
+        return Ok(Some(own));
+    }
     project.lsp.yaml_schemas(doc, all).await
 }
 
@@ -700,7 +704,7 @@ pub enum SchemaChoice {
 
 /// The workspace project holding `path`, else the window's project folder: the servers read the
 /// settings of that project for the file.
-fn owner(root: &Path, path: &Path) -> PathBuf {
+pub(crate) fn owner(root: &Path, path: &Path) -> PathBuf {
     let members = ide_workspace::workspace::Workspace::load(root).ok().flatten().map(|w| w.projects);
     let member = members.into_iter().flatten().filter(|p| path.starts_with(p)).max_by_key(|p| p.components().count());
     member.unwrap_or_else(|| root.to_path_buf())
@@ -743,6 +747,7 @@ pub fn choose_schema(host: &Arc<Host>, window: &str, path: &Path, choice: Schema
         if open.root == owner {
             open.settings.reload();
         }
+        open.formats.reconfigure();
         let lsp = open.lsp.clone();
         host.runtime.spawn(async move { lsp.reconfigure().await });
     }
