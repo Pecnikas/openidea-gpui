@@ -20,6 +20,7 @@
   "Block background network requests": "Блокировать фоновые сетевые запросы",
   "Add a GitLab account to see the merge requests of this project.": "Добавьте аккаунт GitLab, чтобы видеть запросы на слияние этого проекта.",
   "Add a GitLab account to see the pipelines of this project.": "Добавьте аккаунт GitLab, чтобы видеть пайплайны этого проекта.",
+  "graphql-lsp for GraphQL": "graphql-lsp для GraphQL",
   "buf for Protocol Buffers": "buf для Protocol Buffers",
   "Docker or Podman not found": "Docker и Podman не найдены",
   "Docker or Podman not found. Install one and make sure its command is on PATH.": "Docker и Podman не найдены. Установите один из них и убедитесь, что команда доступна через PATH.",

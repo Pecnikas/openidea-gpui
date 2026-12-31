@@ -929,7 +929,10 @@ fn shape(url: &str) -> String {
 /// A field's name under serde's `rename_all`.
 fn cased(name: &str, case: Option<&str>) -> String {
     let mut words = name.split('_').filter(|w| !w.is_empty());
-    let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
+    let capital = |w: &str| {
+        let mut letters = w.chars();
+        letters.next().map(|first| first.to_uppercase().chain(letters).collect::<String>()).unwrap_or_default()
+    };
     match case {
         Some("camelCase") => words.next().unwrap_or_default().to_owned() + &words.map(capital).collect::<String>(),
         Some("PascalCase") => words.map(capital).collect(),

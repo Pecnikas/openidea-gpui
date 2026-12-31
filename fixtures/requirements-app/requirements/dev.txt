@@ -1,0 +1,7 @@
+# For development: the app's own requirements, limits, and tools.
+-r ../requirements.txt
+-c limits.txt
+pytest~=8.2
+ruff
+# Below the limit of limits.txt.
+urllib3>=2

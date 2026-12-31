@@ -6,7 +6,9 @@ use serde_json::Value;
 use std::path::Path;
 
 fn fixture(name: &str) -> String {
-    std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dockerfile").join(name)).unwrap()
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/dockerfile").join(name);
+    // Git on Windows checks the files out with CRLF.
+    std::fs::read_to_string(path).unwrap().replace("\r\n", "\n")
 }
 
 struct Case {

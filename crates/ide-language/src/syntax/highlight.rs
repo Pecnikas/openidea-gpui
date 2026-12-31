@@ -724,6 +724,22 @@ mod tests {
                     ("'b'", K::String),
                 ],
             ),
+            (
+                "just",
+                "# hi\nset shell := ['bash']\nout := env('OUT')\n[private]\nbuild mode='dev': (dep out)\n  @echo {{ mode }}\n",
+                &[
+                    ("# hi", K::Comment),
+                    ("set", K::Keyword),
+                    ("shell", K::Property),
+                    ("out", K::Variable),
+                    ("env", K::Builtin),
+                    ("private", K::Attribute),
+                    ("build", K::Function),
+                    ("dep", K::FunctionCall),
+                    ("'dev'", K::String),
+                    ("mode", K::Variable),
+                ],
+            ),
             ("make", "# hi\nCC := gcc\nall: main.o\n\t$(CC) -o app main.o\n", &[("# hi", K::Comment)]),
             (
                 "gdscript",

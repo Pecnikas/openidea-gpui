@@ -34,6 +34,7 @@ ide-github.workspace = true
 ide-gitlab.workspace = true
 ide-extension.workspace = true
 ide-host.workspace = true
+ide-formats.workspace = true
 ide-jsonrpc.workspace = true
 ide-mcp.workspace = true
 ide-http.workspace = true
