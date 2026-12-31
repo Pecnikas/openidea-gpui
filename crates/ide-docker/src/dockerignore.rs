@@ -2,7 +2,11 @@
 //! build context (`*.log` does not reach into folders, `**/*.log` does), a match takes in everything below it, and the
 //! last rule that matches decides, so `!` can bring back a file of an excluded folder.
 
+use crate::dockerfile::{Entry, Files, Fix, Problem, Severity};
 use std::ops::Range;
+
+/// Folders looked into for files a rule leaves in.
+const MAX_FOLDERS: usize = 200;
 
 #[derive(Clone, Debug)]
 pub struct Rule {
@@ -259,6 +263,95 @@ impl Ignore {
     }
 }
 
+/// The problems of an ignore file. `project` is the files and the context folder it is for.
+pub fn check(text: &str, project: Option<(&dyn Files, &str)>) -> Vec<Problem> {
+    let ignore = parse(text);
+    let line = |at: usize| text[..at].matches('\n').count() + 1;
+    let problem = |at: &Range<usize>, severity, code, message| Problem {
+        at: at.clone(),
+        severity,
+        code,
+        message,
+        fix: None,
+        cause: None,
+    };
+    let mut found: Vec<Problem> = Vec::new();
+    for (at, message) in &ignore.errors {
+        found.push(problem(at, Severity::Error, "ignore-pattern", (*message).to_owned()));
+    }
+    for (i, rule) in ignore.rules.iter().enumerate() {
+        let written = &text[rule.at.clone()];
+        if let Some(comment) = written.find(" #") {
+            let at = rule.at.start + written[..comment].trim_end().len()..rule.at.end;
+            let message = "A comment needs a line of its own: here it is part of the pattern".to_owned();
+            let fix = Fix { title: "Remove the comment".into(), at: at.clone(), text: String::new() };
+            found.push(Problem { fix: Some(fix), ..problem(&at, Severity::Warning, "trailing-comment", message) });
+            continue;
+        }
+        let literal = !rule.pattern.contains(['*', '?', '[', '\\']);
+        let same = |r: &&Rule| r.negated == rule.negated;
+        let covers = |r: &&Rule| r.pattern == rule.pattern || (literal && r.covers(&rule.pattern));
+        let before = ignore.rules[..i].iter().rev().take_while(same).find(covers);
+        let after = || {
+            let mut later = ignore.rules[i + 1..].iter().take_while(same);
+            later.find(|r| r.pattern != rule.pattern && covers(r))
+        };
+        if let Some(other) = before.or_else(after) {
+            let n = line(other.at.start);
+            let message = match other.pattern == rule.pattern {
+                true => format!("Repeats line {n}"),
+                false => format!("`{}` on line {n} already covers it", other.pattern),
+            };
+            found.push(problem(&rule.at, Severity::Weak, "useless-rule", message));
+            continue;
+        }
+        let Some((files, context)) = project.filter(|_| !rule.negated) else { continue };
+        if let Some((folder, _)) = rule.pattern.rsplit_once('/').filter(|_| literal) {
+            if files.entry(&clean(&format!("{context}/{folder}"))).is_none() {
+                let message = format!("There is no folder `{folder}` in the build context");
+                found.push(problem(&rule.at, Severity::Weak, "missing-folder", message));
+            }
+        } else if !rule.pattern.contains('/')
+            && !rule.pattern.contains("**")
+            && let Some(kept) = deeper(files, context, rule, &ignore)
+        {
+            let text = format!("**/{}", rule.pattern);
+            let message = format!(
+                "Takes only what is at the top of the build context: `{kept}` stays in. Write `{text}` for every folder"
+            );
+            let fix = Fix { title: format!("Change to `{text}`"), at: rule.at.clone(), text };
+            found.push(Problem { fix: Some(fix), ..problem(&rule.at, Severity::Weak, "top-only", message) });
+        }
+    }
+    found.sort_by_key(|p| p.at.start);
+    found
+}
+
+/// Something below the top folder with a name `rule` matches that still gets into the build.
+fn deeper(files: &dyn Files, context: &str, rule: &Rule, ignore: &Ignore) -> Option<String> {
+    let mut folders = std::collections::VecDeque::from([(String::new(), 0)]);
+    let mut seen = 0;
+    while let Some((folder, depth)) = folders.pop_front() {
+        seen += 1;
+        if seen > MAX_FOLDERS {
+            return None;
+        }
+        for (name, entry) in files.list(&clean(&format!("{context}/{folder}"))) {
+            let path = if folder.is_empty() { name.clone() } else { format!("{folder}/{name}") };
+            if ignore.excluded(&path, entry == Entry::Folder).is_some() || name == ".git" {
+                continue;
+            }
+            if depth > 0 && rule.matches(&name) {
+                return Some(path);
+            }
+            if entry == Entry::Folder && depth < 2 {
+                folders.push_back((path, depth + 1));
+            }
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,6 +397,25 @@ mod tests {
             [("a.txt", false), ("b", true), ("d", false)]
         );
         assert_eq!(ignore.errors.len(), 2);
+    }
+
+    #[test]
+    fn problems() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["web/node_modules", "node_modules", "docs"] {
+            std::fs::create_dir_all(dir.path().join(folder)).unwrap();
+        }
+        let files = crate::dockerfile::DiskFiles { root: dir.path().to_owned() };
+        let found = |text: &str| -> Vec<(usize, &'static str)> {
+            let line = |at: usize| text[..at].matches('\n').count() + 1;
+            check(text, Some((&files, "."))).iter().map(|p| (line(p.at.start), p.code)).collect()
+        };
+        assert_eq!(found("**/node_modules\n.git\n*.log\ndocs/*.md\n!docs/a.md\ntarget\n"), []);
+        assert_eq!(found("node_modules\n"), [(1, "top-only")]);
+        assert_eq!(found("node_modules\nweb\n"), []);
+        assert_eq!(found("a\nb\na/x\nold/x\n"), [(3, "useless-rule"), (4, "missing-folder")]);
+        assert_eq!(found("*.md\n!a.md\n*.md\n!a.md\n!a.md\n"), [(5, "useless-rule")]);
+        assert_eq!(found("a # b\n[x\n"), [(1, "trailing-comment"), (2, "ignore-pattern")]);
     }
 
     #[test]
