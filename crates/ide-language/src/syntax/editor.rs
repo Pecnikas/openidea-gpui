@@ -44,6 +44,7 @@ pub fn editor_grammars() -> impl Iterator<Item = EditorGrammar> {
             "dockerfile" => tree_sitter_containerfile::INJECTIONS_QUERY,
             "just" => include_str!("../../queries/just/injections.scm"),
             "perl" => ts_parser_perl::INJECTIONS_QUERY,
+            "templ" => include_str!("../../queries/templ/injections.scm"),
             _ => "",
         };
         Some(EditorGrammar { name: spec.name, language: Language::new(spec.language), highlights, injections })
