@@ -103,6 +103,8 @@ description: "多光标与选区、行编辑、剪贴板历史、代码折叠、
 
 在 Go 中，SQL 不需要注释。字符串是一条语句或一个子句（`SELECT … FROM`、`LEFT JOIN …`），或者传给 `database/sql`、pgx、sqlx 的查询调用、go-jet 的 `Raw…` 函数或 squirrel 的构建器时，会按 SQL 高亮。用 `+` 连接的字符串以及其中的包级常量视为同一条查询，格式字符串中的 `%s` 不算在内。错误消息、日志和测试名称保持不变。注释仍然优先：`// language=text` 让字符串保持普通文本。
 
+其他 Go 字符串也会显示其组成部分：格式动词（`%s`、`%w`）、内容为 JSON 的原始字符串、传给 `regexp` 的模式、结构体标签的键和选项，以及 `"GET /books/{id}"` 这类路由的方法和 `{参数}`。在 SQL 迁移中，goose（`-- +goose Up`）和 dbmate（`-- migrate:up`）的命令会与注释区分开来。
+
 在 **Database** 工具窗口中连接数据源后，上述各语言的 SQL 字符串会补全表、列和别名，无论 SQL 是由注释还是由代码识别的。数据库中不存在的表或列会标记为 **Unresolved table** 或 **Unresolved column**；只有运行时才知道的部分不检查。OpenIDEA 不会为此自动连接数据源。该检查位于 **Settings › Editor › Inspections › SQL**。
 
 在中间含有 `\n` 的 Java 字符串字面量上，**显示上下文操作**（`⌥↵` / `Alt+Enter`）› **Break string on '\n'** 会在每个 `\n` 之后将其拆开，得到用 `+` 连接、每行一个的字面量。

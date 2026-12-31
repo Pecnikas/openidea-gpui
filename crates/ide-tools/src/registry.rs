@@ -811,7 +811,7 @@ pub static TOOLS: &[ToolSpec] = &[
         fallback: None,
         version: Some(("templ", &["version"])),
         homepage: "https://templ.guide",
-        needs: &[("gopls", "completes the Go code in the templates")],
+        needs: &[],
     },
     ToolSpec {
         name: "sqls",
