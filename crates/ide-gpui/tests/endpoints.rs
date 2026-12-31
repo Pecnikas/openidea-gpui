@@ -172,6 +172,7 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
         &[("Cargo.toml", manifest.as_bytes()), ("src/lib.rs", AXUM.as_bytes()), ("src/users.rs", users.as_bytes())],
     );
     rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
     let ws = rig.ws.clone();
     let open = |rig: &mut Rig, name: &str| {
         let path = rig.project().join(name);
@@ -201,6 +202,7 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
 
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
         s.set_cursor_position(gpui_kit::component::input::Position::new(7, 20), window, cx)
     });
     rig.cx.simulate_keystrokes("alt-enter");
