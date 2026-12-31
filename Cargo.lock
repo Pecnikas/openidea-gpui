@@ -6718,6 +6718,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter",
  "tree-sitter-go 0.25.0",
+ "tree-sitter-kotlin-ng",
  "tree-sitter-rust",
  "url",
  "uuid",
