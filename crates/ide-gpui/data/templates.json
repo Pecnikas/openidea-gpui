@@ -2758,6 +2758,66 @@
    ]
   },
   {
+   "abbrev": "runt",
+   "description": "Coroutine test",
+   "body": "@Test\nfun $NAME$() = runTest {\n\t$END$\n}",
+   "id": "kt.runt",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "coev",
+   "description": "MockK: coEvery",
+   "body": "coEvery { $CALL$ } returns $RESULT$$END$",
+   "id": "kt.coev",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "cover",
+   "description": "MockK: coVerify",
+   "body": "coVerify { $CALL$ }$END$",
+   "id": "kt.cover",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "scls",
+   "description": "Serializable data class",
+   "body": "@Serializable\ndata class $NAME$($PARAMS$)$END$",
+   "id": "kt.scls",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
+   "abbrev": "kser",
+   "description": "KSerializer that writes a string",
+   "body": "object $NAME$Serializer : KSerializer<$NAME$> {\n\toverride val descriptor: SerialDescriptor = PrimitiveSerialDescriptor(\"$NAME$\", PrimitiveKind.STRING)\n\n\toverride fun serialize(encoder: Encoder, value: $NAME$) = encoder.encodeString($STRING$)\n\n\toverride fun deserialize(decoder: Decoder): $NAME$ = $NAME$(decoder.decodeString())$END$\n}",
+   "variables": [
+    {
+     "name": "NAME",
+     "defaultValue": "\"Value\""
+    },
+    {
+     "name": "STRING",
+     "defaultValue": "\"value.toString()\""
+    }
+   ],
+   "id": "kt.kser",
+   "group": "Kotlin",
+   "contexts": [
+    "kotlin"
+   ]
+  },
+  {
    "abbrev": "fore",
    "description": "foreach (iterable as value)",
    "body": "foreach ($ITERABLE$ as $$$VALUE$) {\n\t$END$\n}",
