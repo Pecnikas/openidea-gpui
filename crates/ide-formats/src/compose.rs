@@ -731,7 +731,10 @@ fn spot<'n>(text: &str, document: &'n Node, offset: usize, folder: &str) -> Opti
         ["services", _, "build", "target"] => Some(Spot::Target(value, build()?)),
         ["services", _, "build", "args"] => {
             let end = value.value.find('=').unwrap_or(value.value.len());
-            Some(Spot::Arg(value.part(0..end), build()?)).filter(|_| offset <= value.at.start + end)
+            if offset > value.at.start + end {
+                return None;
+            }
+            Some(Spot::Arg(value.part(0..end), build()?))
         }
         ["services", _, "env_file"]
         | ["services", _, "env_file", "path"]
@@ -741,8 +744,7 @@ fn spot<'n>(text: &str, document: &'n Node, offset: usize, folder: &str) -> Opti
         | ["configs" | "secrets", _, "file"] => Some(Spot::Path(value)),
         ["services", _, "volumes"] | ["services", _, "volumes", "source"] => {
             let end = value.value.find(':').unwrap_or(value.value.len());
-            let source = value.part(0..end);
-            Some(Spot::Path(source)).filter(|_| value.value.starts_with('.') && offset <= value.at.start + end)
+            (value.value.starts_with('.') && offset <= value.at.start + end).then(|| Spot::Path(value.part(0..end)))
         }
         ["services", _, "extends", "service"] => {
             let file = service()?.get("extends")?.get("file")?.as_str().filter(|f| is_local(f))?;

@@ -565,7 +565,7 @@ pub fn carets(text: &str, offset: usize) -> Vec<Caret> {
     // In `{…}` and `[…]` the word begins after the last bracket or comma.
     let flow = text[start..offset].rfind(['{', '[', ',']).filter(|i| {
         let head = &text[start..start + i + 1];
-        head.contains(['{', '[']) && head.matches(['"', '\'']).count() % 2 == 0
+        head.contains(['{', '[']) && head.matches(['"', '\'']).count().is_multiple_of(2)
     });
     if let Some(i) = flow {
         start += i + 1;
