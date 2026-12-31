@@ -32,7 +32,7 @@ import org.eclipse.lsp4j.Location;
  * implementations.
  */
 public final class ImplementationsCommand implements IDelegateCommandHandler {
-    /** Classpath attribute of the Kotlin bridge's library entries (`java/kotlin-bridge`). */
+    /** Classpath attribute of the Kotlin bridge's library entries (`toolkits/kotlin/kotlin-bridge`). */
     private static final String KOTLIN_OUTPUT = "ai.openidea.kotlin";
 
     @Override
