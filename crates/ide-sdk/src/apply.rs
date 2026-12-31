@@ -2478,10 +2478,11 @@ pub fn configure_tsconfig_plugins(cfg: &mut LanguageServerConfig, server_root: &
 }
 
 /// The servers `language` uses after Settings › Language Servers: the
-/// definition's ones that aren't disabled, then the ones defined in settings for it.
+/// definition's ones that aren't disabled, then the ones defined in settings for it. A server the
+/// IDE does without ([`LanguageServerConfig::native`]) is only there when settings have an entry for it.
 pub fn language_servers(language: &str, defined: &[LanguageServerConfig], s: &Settings) -> Vec<LanguageServerConfig> {
-    let enabled = |name: &str| s.language_servers.get(name).is_none_or(|ls| ls.enabled);
-    let mut out: Vec<LanguageServerConfig> = defined.iter().filter(|c| enabled(&c.name)).cloned().collect();
+    let enabled = |c: &&LanguageServerConfig| s.language_servers.get(&c.name).map_or(!c.native, |ls| ls.enabled);
+    let mut out: Vec<LanguageServerConfig> = defined.iter().filter(enabled).cloned().collect();
     for (name, ls) in &s.language_servers {
         if ls.enabled && ls.languages.iter().any(|l| l == language) && !out.iter().any(|c| &c.name == name) {
             out.push(custom_server(name, ls));
@@ -2564,6 +2565,7 @@ fn custom_server(name: &str, ls: &LanguageServerSettings) -> LanguageServerConfi
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
+        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,

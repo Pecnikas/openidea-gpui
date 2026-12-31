@@ -1,0 +1,8 @@
+# yaml-language-server: $schema=../schema.json
+port: x
+level: loud
+nmae: 1
+steps:
+  - kind: copy
+    form: 1
+  - kind: fly
