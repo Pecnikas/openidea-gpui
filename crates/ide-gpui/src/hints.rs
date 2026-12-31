@@ -197,6 +197,10 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
 
 /// The highlight of a token, an index into [`TOKEN_TYPES`]; `None` leaves the text to the syntax highlighting.
 pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
+    // gopls names every line of a string, which would cover the colours of the language in it.
+    if file.grammar == "go" && t.kind == "string" {
+        return None;
+    }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
     let c_family = file.c_family;
     let name = refined(t, file).or_else(|| common(t.kind, declaration, c_family))?;
@@ -271,22 +275,27 @@ pub fn delta_tokens(
     out
 }
 
+/// The highlight of a token of a language inside a string.
+pub(crate) fn embedded_name(kind: ide_language::SyntaxHighlightKind) -> &'static str {
+    use ide_language::SyntaxHighlightKind as K;
+    match kind {
+        K::Keyword => "keyword",
+        K::Comment => "comment",
+        K::Number => "number",
+        K::Operator => "operator",
+        K::Property => "property",
+        K::FunctionCall => "function.call",
+        K::Attribute => "attribute",
+        _ => "variable",
+    }
+}
+
 /// The languages inside a Java file's annotation strings as absolute `(line, first column, length, highlight)`, in
 /// characters.
 fn embedded_tokens(syntax: &ide_language::Syntax, text: &Rope) -> Vec<[u32; 4]> {
-    use ide_language::SyntaxHighlightKind as K;
     let full = text.to_string();
     let found = syntax.java_embedded(&full).into_iter().filter_map(|(range, kind)| {
-        let name = match kind {
-            K::Keyword => "keyword",
-            K::Comment => "comment",
-            K::Number => "number",
-            K::Operator => "operator",
-            K::Property => "property",
-            K::FunctionCall => "function.call",
-            K::Attribute => "attribute",
-            _ => "variable",
-        };
+        let name = embedded_name(kind);
         let highlight = TOKEN_TYPES.iter().position(|known| *known == name)?;
         let line = full[..range.start].rfind('\n').map_or(0, |at| at + 1);
         let row = text.offset_to_point(range.start).row;
@@ -1802,6 +1811,9 @@ mod tests {
             ("java", "T", "typeParameter", &[], "type.parameter"),
             ("kotlin", "T", "typeParameter", &[], "type.parameter"),
             ("go", "T", "typeParameter", &[], "type"),
+            // The syntax colours them, and the SQL in them.
+            ("go", "`SELECT 1`", "string", &[], "none"),
+            ("rust", "\"a\"", "string", &[], "string"),
             ("java", "MAX", "property", &["static", "readonly"], "property.static.final"),
             ("java", "RED", "enumMember", &["static", "readonly"], "property.static.final"),
             ("java", "size", "property", &["readonly"], "property.final"),

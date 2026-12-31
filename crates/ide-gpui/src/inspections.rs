@@ -696,6 +696,13 @@ pub const BUILTINS: &[Builtin] = &[
     django("builtin:django-unloaded-tag", "django-unloaded-tag", "Unresolved Django template tag"),
     django("builtin:django-unloaded-filter", "django-unloaded-filter", "Unresolved Django template filter"),
     builtin(
+        "builtin:sql-unresolved",
+        "sql-unresolved",
+        "Unresolved table or column in a string",
+        "SQL",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:jinja-missing-template",
         "jinja-missing-template",
         "Unresolved Jinja2 template reference",
