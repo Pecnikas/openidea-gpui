@@ -812,7 +812,7 @@ pub async fn format_text(
     if text.len() as u64 > ide_vfs::LARGE_FILE_THRESHOLD {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let source = FormatSource { path: path.into(), language, text, doc: None, version: 0, read_only: false };
     format_source(host, window, &project, source, FormatScope::Standard(None), options, &mut false).await
 }
@@ -997,7 +997,7 @@ pub async fn ruff_fix_text(host: &Host, window: &str, path: PathBuf, text: Strin
     if text.len() as u64 > ide_vfs::LARGE_FILE_THRESHOLD {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let source = FormatSource { path: path.into(), language, text, doc: None, version: 0, read_only: false };
     ruff_fix_source(host, window, &project, &source, false).await
 }

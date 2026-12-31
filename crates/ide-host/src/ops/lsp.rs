@@ -1965,7 +1965,7 @@ pub async fn lsp_rename_policy(
                 } else {
                     let loaded =
                         project.documents.load_file_bounded(path, crate::plugins::navigation::MAX_DOCUMENT_BYTES)?;
-                    let language = project.languages.detect(path, loaded.text.lines().next());
+                    let language = project.languages.detect(path, Some(&loaded.text));
                     (loaded.text, language, None, loaded.large || loaded.binary)
                 };
                 let target = ProviderDocument {
@@ -2839,7 +2839,7 @@ pub async fn lsp_source_action_text(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.source_action_text(&path, &language, &text, &kind, &cancel).await;
     host.end_request(request);
@@ -2861,7 +2861,7 @@ pub async fn lsp_snapshot_diagnostics(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_diagnostics(&path, &language, &text, &cancel).await;
     host.end_request(request);
@@ -2884,7 +2884,7 @@ pub async fn lsp_snapshot_completion(
     if text.len() as u64 > project.documents.max_code_insight_bytes() {
         return Ok(Vec::new());
     }
-    let language = project.documents.language_of(&path, text.lines().next()).language;
+    let language = project.documents.language_of(&path, Some(&text)).language;
     let cancel = host.begin_project_read_request(window, request);
     let result = project.lsp.snapshot_completion(&path, &language, &text, pos, &cancel).await;
     host.end_request(request);

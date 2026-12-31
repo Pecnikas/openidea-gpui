@@ -275,6 +275,11 @@ impl<'a> Parser<'a> {
 
     fn close(&mut self, open: Span, close: Tok, message: &str) -> Span {
         if self.tok() == Some(close) {
+            let (width, first) = self.indent(self.span().start);
+            if first && width < self.indent(open.start).0 {
+                // It closes something further out.
+                self.misplaced.get_or_insert(open);
+            }
             self.at += 1;
             return self.last();
         }

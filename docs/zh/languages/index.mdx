@@ -118,6 +118,7 @@ IDE 安装工具从不需要 `sudo`。工具装在本地数据目录下 IDE 自�
 | Haskell             | `haskell`          | `.hs`, `.hs-boot`, `.hsig`                                  | 是   | 是          | haskell-language-server                                                                           | —                        |
 | HCL                 | `hcl`              | `.hcl`, `.nomad`, `.pkr.hcl`                                | 是   | 是          | —                                                                                                 | —                        |
 | HLSL                | `hlsl`             | `.hlsl`, `.hlsli`, `.cginc`, `.compute`                     | 是   | —           | —                                                                                                 | —                                     |
+| HOCON               | `hocon`            | `.hocon`, `application*.conf`, `reference.conf`, …          | 是            | —           | —                                                                                                 | —                        |
 | HTML                | `html`             | `.html`, `.htm`, `.xhtml`, `.shtml`, `.html.tmpl`           | 是   | 是          | **vscode-html-language-server** + **angular-language-server**                                     | —                        |
 | HTTP Request        | `http`             | `.http`, `.rest`                                            | 是   | —           | —                                                                                                 | —                        |
 | Ignore File         | `ignore`           | `.gitignore`, `.dockerignore`                               | —    | —           | —                                                                                                 | —                        |
@@ -139,6 +140,7 @@ IDE 安装工具从不需要 `sudo`。工具装在本地数据目录下 IDE 自�
 | Makefile            | `makefile`         | `.mk`, `.mak`, `.make`                                      | 是   | 是          | —                                                                                                 | —                        |
 | Markdown          | `markdown`         | `.md`, `.markdown`, `.mdown`, `.mkd`, `.mkdn`, …          | 是  | 是           | **marksman** → markdown-oxide                                                                | —                     |
 | MDX                 | `mdx`              | `.mdx`                                                      | 是   | 是          | **mdx-language-server**                                                                           | —                        |
+| nginx               | `nginx`            | `nginx.conf`, `.nginx`, …                                   | 是            | —           | —                                                                                                 | —                        |
 | Nix                 | `nix`              | `.nix`                                                      | 是   | 是          | nil → nixd                                                                                        | —                        |
 | Objective-C         | `objective-c`      | `.m`                                                        | 是   | 是          | **clangd**                                                                                        | lldb-dap                 |
 | Objective-C++       | `objective-cpp`    | `.mm`                                                       | 是   | 是          | **clangd**                                                                                        | lldb-dap                 |
@@ -167,6 +169,7 @@ IDE 安装工具从不需要 `sudo`。工具装在本地数据目录下 IDE 自�
 | Svelte              | `svelte`           | `.svelte`                                                   | 是   | —           | **svelte-language-server** + **oxlint**                                                           | —                        |
 | Strings             | `strings`          | `.strings`                                                  | 是   | —           | —                                                                                                 | —                        |
 | Swift               | `swift`            | `.swift`, `.swiftinterface`                                 | 是   | 是          | sourcekit-lsp                                                                                     | lldb-dap                 |
+| systemd Unit        | `systemd`          | `.service`, `.socket`, `.timer`, `.path`, `.mount`, …       | 是            | —           | —                                                                                                 | —                        |
 | T4 Template         | `t4`               | `.tt`, `.ttinclude`                                         | 是   | —           | —                                                                                                 | —                                     |
 | Terraform           | `terraform`        | `.tf`, `.tofu`, `.tftest.hcl`                               | 是   | 是          | **terraform-ls**                                                                                  | —                        |
 | Terraform Variables | `terraform-vars`   | `.tfvars`                                                   | 是   | 是          | **terraform-ls**                                                                                  | —                        |
@@ -195,6 +198,7 @@ IDE 安装工具从不需要 `sudo`。工具装在本地数据目录下 IDE 自�
 - **Ruby**：`rdbg` 来自 `debug` gem。
 - **GDScript**：语言服务器和调试器就是 Godot 编辑器本身，见 [Godot](/zh/languages/godot)。
 - **Arduino**：需要 Arduino IDE 2（包含 Arduino Language Server、Arduino CLI 和 clangd）。
+- **HOCON、nginx 与 systemd 单元**：由 IDE 自身解析，不启动语言服务器。`application.conf`、`application-<env>.conf`、`application.<env>.conf` 与 `reference.conf` 识别为 HOCON，`nginx.conf` 以及 `nginx/conf.d`、`nginx/sites-*` 中的文件识别为 nginx，`*.service.d` 等文件夹中的文件识别为 systemd 附加配置。其他 `.conf` 文件按内容判断，除非特征明确，否则仍为 INI。在 **设置 › 编辑器 › 文件类型** 中添加的模式优先。
 - **ShaderLab 与 HLSL**：补全、悬停、`#include` 导航和结构视图由内置语言数据提供，不启动语言服务器。
 - **USS 与 UXML**：属性/元素补全、悬停和结构视图由内置语言数据提供，不启动语言服务器。
 - **Unity YAML**：Unity 头、`!u!` 文档标记、ID 和 GUID 由内置解析器高亮，结构视图列出文档和命名对象；不启动语言服务器。

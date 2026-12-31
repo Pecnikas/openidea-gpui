@@ -6,6 +6,7 @@
 pub mod detect;
 pub mod hocon;
 pub mod nginx;
+pub mod systemd;
 #[cfg(test)]
 mod test_files;
 

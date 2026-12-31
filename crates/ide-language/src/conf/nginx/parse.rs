@@ -206,6 +206,11 @@ impl Parser<'_> {
         }
         let children = self.directives(Some(open), depth + 1);
         if self.byte() == Some(b'}') {
+            let (width, first) = self.indent(self.at);
+            if first && width < self.indent(open.start).0 {
+                // It closes something further out.
+                self.misplaced.get_or_insert(open);
+            }
             self.at += 1;
         } else if !self.out.problems.iter().any(|p| p.code == "nginx-unclosed") {
             let at = self.misplaced.unwrap_or(open);

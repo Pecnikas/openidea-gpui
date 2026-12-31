@@ -156,7 +156,7 @@ pub async fn plugin_navigation_index(
                     continue;
                 }
                 let text = loaded.text;
-                let language = project.languages.detect(&path, text.lines().next());
+                let language = project.languages.detect(&path, Some(&text));
                 (text, None, language)
             };
             if text.len() > crate::plugins::navigation::MAX_DOCUMENT_BYTES {
