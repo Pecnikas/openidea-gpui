@@ -160,6 +160,9 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::text("languages.detekt.baseline", "Baseline file").hint(
                         "Empty: detekt-baseline.xml, config/detekt/baseline.xml or config/detekt/detekt-baseline.xml.",
                     ),
+                    Opt::list("languages.detekt.ruleJars", "Rule jars").hint(
+                        "Jars with more rules, one per line, for example detekt-rules-ktlint-wrapper.jar.",
+                    ),
                 ],
             )),
     ]
@@ -274,7 +277,7 @@ mod tests {
             assert!(keys.iter().any(|k| *k == format!("languages.kotlin.{key}")), "{key}");
         }
         let detekt = pages().into_iter().find(|p| p.id == "languages.detekt").unwrap();
-        for key in ["checkOnSave", "executable", "config", "baseline"] {
+        for key in ["checkOnSave", "executable", "config", "baseline", "ruleJars"] {
             assert!(detekt.keys().iter().any(|k| *k == format!("languages.detekt.{key}")), "{key}");
             assert!(!keys.iter().any(|k| *k == format!("languages.detekt.{key}")), "{key} is not a compiler key");
         }

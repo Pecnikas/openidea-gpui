@@ -3302,6 +3302,8 @@
   "Actions on Save": "Действия при сохранении",
   "Applies the safe fixes of the language servers (source.fixAll).": "Применяет безопасные исправления языковых серверов (source.fixAll).",
   "Baseline file": "Файл baseline",
+  "Rule jars": "JAR-файлы с правилами",
+  "Jars with more rules, one per line, for example detekt-rules-ktlint-wrapper.jar.": "JAR-файлы с дополнительными правилами, по одному в строке, например detekt-rules-ktlint-wrapper.jar.",
   "Check a Kotlin file when it is saved": "Проверять файл Kotlin при сохранении",
   "Cannot open the folder dialog: {error}": "Не удалось открыть диалог выбора папки: {error}",
   "Enter Distraction Free Mode": "Включить режим без отвлечений",
