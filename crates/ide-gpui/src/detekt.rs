@@ -10,11 +10,11 @@ use crate::prompt::Level;
 use crate::workspace::{ToolId, Workspace};
 use gpui_kit::*;
 use ide_core::settings::DetektSettings;
-use ide_host::ops::java::kotlin_classpath::{KotlinClasspath, kotlin_classpath};
 use ide_core::{
     CancellationToken, Diagnostic, FileEdit, IdeError, IdeEvent, IdeResult, Pos, Range, Severity, TextEdit,
     WorkspaceEdit,
 };
+use ide_host::ops::java::kotlin_classpath::{KotlinClasspath, kotlin_classpath};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -488,10 +488,8 @@ fn list(paths: &[PathBuf], major: Option<u32>) -> OsString {
 /// a command line on Windows. There a backslash escapes the next character.
 fn type_options(types: &KotlinClasspath) -> String {
     let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
-    let mut out = format!(
-        "--analysis-mode full\n--classpath {}\n",
-        quote(&list(&types.entries, Some(2)).to_string_lossy())
-    );
+    let mut out =
+        format!("--analysis-mode full\n--classpath {}\n", quote(&list(&types.entries, Some(2)).to_string_lossy()));
     if let Some(home) = &types.jdk_home {
         out += &format!("--jdk-home {}\n", quote(&home.to_string_lossy()));
     }
@@ -1438,7 +1436,9 @@ mod tests {
         assert_eq!(found.len(), 1, "A.kt is in the module's baseline");
         assert!(found[0].path.ends_with("B.kt"));
         std::fs::write(root.join("app/detekt-baseline.xml"), "<Blacklist/>").unwrap();
-        assert!(run(&setup, root, root, None, &CancellationToken::new()).unwrap_err().message.contains("cannot be used"));
+        assert!(
+            run(&setup, root, root, None, &CancellationToken::new()).unwrap_err().message.contains("cannot be used")
+        );
     }
 
     const BASELINE: &str = "<?xml version=\"1.0\" ?>\n<SmellBaseline>\n  <ManuallySuppressedIssues>\n    <ID>Manual:a</ID>\n  </ManuallySuppressedIssues>\n  <CurrentIssues>\n    <ID>MagicNumber:A.kt$x</ID>\n  </CurrentIssues>\n</SmellBaseline>\n";

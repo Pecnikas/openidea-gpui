@@ -104,7 +104,8 @@ fn has_kotlin(dir: &Path, modules: &[PathBuf], cancel: &CancellationToken) -> Id
             if kind.is_file() && name.ends_with(".kt") {
                 return Ok(true);
             }
-            let skipped = name.starts_with('.') || matches!(&*name, "build" | "buildSrc" | "target" | "out" | "node_modules");
+            let skipped =
+                name.starts_with('.') || matches!(&*name, "build" | "buildSrc" | "target" | "out" | "node_modules");
             if kind.is_dir() && !skipped && modules.binary_search(&path).is_err() {
                 folders.push(path);
             }
@@ -162,8 +163,7 @@ mod tests {
             build: build.map(Into::into),
             ..Default::default()
         };
-        let gradle =
-            ide_build::GradleModel { projects: dirs.iter().map(project).collect(), ..Default::default() };
+        let gradle = ide_build::GradleModel { projects: dirs.iter().map(project).collect(), ..Default::default() };
         BuildModel { gradle: vec![gradle], ..Default::default() }
     }
 
