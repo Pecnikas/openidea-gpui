@@ -40,15 +40,21 @@ enum Joint {
     None,
     /// An escaped line break or tab.
     Space,
+    /// An escaped quote.
+    Quote,
     Value,
 }
 
-const SPACES: [&str; 3] = ["\\n", "\\t", "\\r"];
+/// The last two go on with the string on the next line in Rust.
+const SPACES: [&str; 5] = ["\\n", "\\t", "\\r", "\\\n", "\\\r\n"];
 
 /// Kotlin's calls on a raw string that leave its SQL as it is.
 const TRIMS: [&str; 2] = [".trimIndent()", ".trimMargin()"];
 
 fn joint(gap: &str) -> Joint {
+    if gap == "\\\"" {
+        return Joint::Quote;
+    }
     // The margin of a line, in a string that `trimMargin()` takes it off.
     if gap.trim_start() == "|" {
         return Joint::Space;
@@ -127,6 +133,7 @@ impl Syntax {
                     match joint(text.get(before.end..range.start).unwrap_or_default()) {
                         Joint::None => {}
                         Joint::Space => sql.text.push(' '),
+                        Joint::Quote => sql.text.push('"'),
                         Joint::Value => sql.text.push(VALUE),
                     }
                 }

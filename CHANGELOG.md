@@ -39,6 +39,9 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
 - Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
 - GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
+- SQL in strings of sqlx, Diesel's `sql_query` and the query calls of database clients is highlighted without a comment. With a connected database, tables and columns complete and unknown ones are marked.
+- sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
+- Packages with `console-subscriber` have run configurations for tokio-console.
 - Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
 
 ### Changed

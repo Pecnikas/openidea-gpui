@@ -37,9 +37,21 @@ async fn balances(pool: &SqlitePool) -> sqlx::Result<Vec<Balance>> {
 
 /// Wrong on purpose. Connect `ledger.db` in the Database tool window: the IDE marks the column and the table.
 async fn outdated(pool: &SqlitePool) -> bool {
-    let column = sqlx::query("SELECT id, holder FROM accounts").fetch_all(pool).await;
+    let column = sqlx::query("SELECT a.id, a.holder FROM accounts a").fetch_all(pool).await;
     let table = sqlx::query("DELETE FROM entry WHERE id = 1").execute(pool).await;
     column.is_err() && table.is_err()
+}
+
+#[derive(sqlx::FromRow)]
+struct Owner {
+    id: i64,
+    owner: String,
+}
+
+/// Wrong on purpose: the IDE marks `Owner`, whose `owner` the query does not return. sqlx finds out at the first row.
+async fn owners(pool: &SqlitePool) -> sqlx::Result<Vec<String>> {
+    let found = sqlx::query_as::<_, Owner>("SELECT id FROM accounts").fetch_all(pool).await?;
+    Ok(found.into_iter().map(|o| format!("{} {}", o.id, o.owner)).collect())
 }
 
 /// Intentional warning: it holds up a thread of the runtime.
@@ -52,7 +64,7 @@ async fn main() -> sqlx::Result<()> {
     let pool = open(SqliteConnectOptions::new().filename("ledger.db")).await?; // Set a breakpoint here
     deposit(&pool, "Ada", 40).await?;
     settle().await;
-    println!("{:?}, outdated queries fail: {}", balances(&pool).await?, outdated(&pool).await);
+    println!("{:?}, outdated queries fail: {}", balances(&pool).await?, outdated(&pool).await && owners(&pool).await.is_err());
     Ok(())
 }
 
@@ -68,5 +80,6 @@ mod tests {
         let wanted = if std::env::var_os("OPENIDEA_FAIL").is_some() { 0 } else { 42 };
         assert_eq!(balances(&pool).await.unwrap(), [Balance { owner: "Ada".into(), total: wanted }]);
         assert!(outdated(&pool).await);
+        assert!(owners(&pool).await.is_err());
     }
 }
