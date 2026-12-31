@@ -174,7 +174,7 @@ and later lookups reuse it; its reproducible SHA-256 is
 
 ```sh
 export PATH=/path/to/jdk25/bin:$PATH
-python3 java/java-usages/build.py /path/to/jdtls
+python3 toolkits/java/java-usages/build.py /path/to/jdtls
 ```
 
 ## Manual upgrades
@@ -196,15 +196,15 @@ not rebuild this jar. A maintainer must:
 ## Real server verification
 
 ```sh
-python3 java/java-usages/tests/verify.py /path/to/jdtls /path/to/lombok.jar
-python3 java/java-usages/tests/read-write.py /path/to/jdtls /path/to/lombok.jar > /tmp/read-write.json
-OPENIDEA_USAGES_INDEX_STRESS=1 python3 java/java-usages/tests/read-write.py /path/to/jdtls /path/to/lombok.jar > /tmp/read-write-indexed.json
-python3 java/java-usages/tests/hierarchy.py /path/to/jdtls
-python3 java/java-usages/tests/implementations.py /path/to/jdtls
-python3 java/java-usages/tests/exception-type.py /path/to/jdtls
-python3 java/java-usages/tests/method-reference.py /path/to/jdtls
-python3 java/java-usages/tests/maven-java8.py /path/to/jdtls /path/to/jdk8 /path/to/jdk21
-python3 java/java-usages/tests/compiler-output.py /path/to/jdtls
+python3 toolkits/java/java-usages/tests/verify.py /path/to/jdtls /path/to/lombok.jar
+python3 toolkits/java/java-usages/tests/read-write.py /path/to/jdtls /path/to/lombok.jar > /tmp/read-write.json
+OPENIDEA_USAGES_INDEX_STRESS=1 python3 toolkits/java/java-usages/tests/read-write.py /path/to/jdtls /path/to/lombok.jar > /tmp/read-write-indexed.json
+python3 toolkits/java/java-usages/tests/hierarchy.py /path/to/jdtls
+python3 toolkits/java/java-usages/tests/implementations.py /path/to/jdtls
+python3 toolkits/java/java-usages/tests/exception-type.py /path/to/jdtls
+python3 toolkits/java/java-usages/tests/method-reference.py /path/to/jdtls
+python3 toolkits/java/java-usages/tests/maven-java8.py /path/to/jdtls /path/to/jdk8 /path/to/jdk21
+python3 toolkits/java/java-usages/tests/compiler-output.py /path/to/jdtls
 ```
 
 The harnesses select the JDT LS configuration for the current platform. The first

@@ -1,4 +1,4 @@
-# OpenIDEA Android Preview Host (`java/android-preview`)
+# OpenIDEA Android Preview Host (`toolkits/java/android-preview`)
 
 Standalone Java compatibility layer (`ai.openidea.android.preview.Main`) that drives Google Maven's public `layoutlib` directly to render Android XML layouts and Jetpack Compose `@Preview` functions to PNG.
 
@@ -108,7 +108,7 @@ Metadata URL: `https://dl.google.com/dl/android/maven2/com/android/tools/layoutl
 Build the committed helper jar (requires JDK 21+):
 
 ```sh
-python3 java/android-preview/build.py --engine-dir <engine-dir> --fetch
+python3 toolkits/java/android-preview/build.py --engine-dir <engine-dir> --fetch
 ```
 
 Render an XML layout (`fixtures/android-app` `activity_main.xml`):
@@ -122,7 +122,7 @@ java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 --enable-native-access=ALL-UN
   --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED \
   --add-exports=java.base/sun.util.locale=ALL-UNNAMED \
   --add-exports=java.base/sun.util.locale.provider=ALL-UNNAMED \
-  -cp "java/android-preview/openidea-android-preview.jar:<engine-dir>/*" \
+  -cp "toolkits/java/android-preview/openidea-android-preview.jar:<engine-dir>/*" \
   ai.openidea.android.preview.Main \
   --mode xml \
   --engine-dir <engine-dir> \
@@ -136,7 +136,7 @@ java -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 --enable-native-access=ALL-UN
 Render a Jetpack Compose `@Preview` (`fixtures/android-compose-app` `GreetingPreview`):
 
 ```sh
-java ... -cp "java/android-preview/openidea-android-preview.jar:<engine-dir>/*" \
+java ... -cp "toolkits/java/android-preview/openidea-android-preview.jar:<engine-dir>/*" \
   ai.openidea.android.preview.Main \
   --mode compose \
   --engine-dir <engine-dir> \

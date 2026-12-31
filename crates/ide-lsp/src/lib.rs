@@ -717,7 +717,7 @@ const JAVA_IMPLEMENTATIONS: &str = "openidea.java.implementations";
 /// with it, for implementation classes in dependencies: its standard request puts those at the
 /// start of the decompiled class instead of at the method.
 const JAVA_IMPLEMENTATION_LOCATIONS: &str = "openidea.java.implementationLocations";
-/// jdtls command (`java/java-usages`): the implementations of several types and methods of a
+/// jdtls command (`toolkits/java/java-usages`): the implementations of several types and methods of a
 /// library class. The standard request searches the JDK too, for one of them at a time.
 const JAVA_IMPLEMENTATION_MARKERS: &str = "openidea.java.implementationMarkers";
 
