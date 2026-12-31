@@ -44,6 +44,8 @@ The code goes to the folder it is in now, so generate it once by hand first. A d
 
 While a data source of that database is connected, the generated tables and views are compared with it. A table or column the database no longer has, and a new column the code lacks, is a warning in the generated file and in **Problems** (**Settings › Editor › Inspections › Go**). **Show Table in Database** in the context menu, on `table.Book` or `table.Book.Title`, selects that table or column in the **Database** tool window.
 
+A name given with `.AS("…")` is checked against the struct the query is read into: a name no `db` tag of its fields has is a warning. This works where the statement's `Sql()` and the `Get` or `Select` call are in one function and the struct is in the same module; columns may be listed in helper functions of the file.
+
 GOROOT and the module cache appear under **External Libraries** in the Project view.
 
 ## JSON to Go Struct

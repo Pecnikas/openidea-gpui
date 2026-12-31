@@ -296,6 +296,8 @@ pub struct DocView {
     pub pyinspect: crate::pyinspect::Check,
     /// The checks of a Django template.
     pub django: crate::django::Check,
+    /// The check of the names of go-jet's columns.
+    pub go_jet: crate::gojet::AliasCheck,
     /// The check of the SQL in strings.
     pub sql: crate::sqlstrings::Check,
     pub cucumber: crate::cucumber::Check,
@@ -737,6 +739,9 @@ impl DocView {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
+        if language == "go" {
+            crate::pydantic::track(info.path.to_path_buf(), crate::gojet::ALIASES, intel.clone(), cx);
+        }
         if crate::sqlstrings::applies(&language) {
             crate::pydantic::track(info.path.to_path_buf(), crate::sqlstrings::PRODUCER, intel.clone(), cx);
         }
@@ -949,6 +954,7 @@ impl DocView {
             pyinspect: Default::default(),
             django: Default::default(),
             sql: Default::default(),
+            go_jet: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
             snippet: None,
@@ -1056,6 +1062,7 @@ impl DocView {
         crate::pyinspect::schedule(&mut this, true, cx);
         crate::django::schedule(&mut this, true, cx);
         crate::sqlstrings::schedule(&mut this, true, cx);
+        crate::gojet::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -3170,6 +3177,7 @@ impl DocView {
         crate::pyinspect::schedule(self, false, cx);
         crate::django::schedule(self, false, cx);
         crate::sqlstrings::schedule(self, false, cx);
+        crate::gojet::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         crate::textinspect::schedule(self, false, cx);
         let mut last = None;
@@ -4338,6 +4346,7 @@ impl DocView {
         crate::pyinspect::on_event(self, event, cx);
         crate::django::on_event(self, event, cx);
         crate::sqlstrings::on_event(self, event, cx);
+        crate::gojet::on_editor_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
