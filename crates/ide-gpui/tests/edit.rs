@@ -19,6 +19,14 @@ fn open(rig: &mut Rig, name: &str) {
     rig.cx.run_until_parked();
 }
 
+/// Opens `name` and waits for its folds. A parse that takes too long goes on in the background, behind a timer.
+fn open_parsed(rig: &mut Rig, name: &str) {
+    open(rig, name);
+    let v = view(rig);
+    rig.until_clocked("the folds", |cx| v.read_with(cx, |v, cx| !v.state.read(cx).fold_candidates().is_empty()));
+    rig.settle(std::time::Duration::from_millis(50));
+}
+
 fn view(rig: &Rig) -> Entity<DocView> {
     rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).expect("an open tab")
 }
@@ -146,8 +154,7 @@ fn tab_steps_out_of_an_auto_closed_pair(cx: &mut TestAppContext) {
 fn the_import_block_opens_folded(cx: &mut TestAppContext) {
     let src = "use std::{\n    fmt,\n    io,\n};\n\nfn main() {}\n";
     let mut rig = rig_with(cx, &files(&[("a.rs", src)]));
-    open(&mut rig, "a.rs");
-    rig.cx.run_until_parked();
+    open_parsed(&mut rig, "a.rs");
     let folded = view(&rig).read_with(&rig.cx, |v, cx| v.state.read(cx).display_map().is_folded_at(0));
     assert!(folded);
 }
@@ -155,8 +162,7 @@ fn the_import_block_opens_folded(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_folded_brace_block_takes_its_closing_line_along(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.rs", "fn main() {\n    let x = 1;\n}\n")]));
-    open(&mut rig, "a.rs");
-    rig.cx.run_until_parked();
+    open_parsed(&mut rig, "a.rs");
     let ends = view(&rig).read_with(&rig.cx, |v, cx| {
         v.state.read(cx).fold_candidates().iter().map(|f| (f.start_line, f.end_line)).collect::<Vec<_>>()
     });
@@ -166,9 +172,114 @@ fn a_folded_brace_block_takes_its_closing_line_along(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_run_of_single_line_imports_opens_folded(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.rs", "use std::io;\nuse std::fmt;\n\nfn main() {\n    let x = 1;\n}\n")]));
-    open(&mut rig, "a.rs");
-    rig.cx.run_until_parked();
+    open_parsed(&mut rig, "a.rs");
     assert!(view(&rig).read_with(&rig.cx, |v, cx| v.state.read(cx).display_map().is_folded_at(0)));
+}
+
+/// A file of more than 256 KB, which is only ever parsed in the background, that starts with `head`.
+fn long_rust(head: &str) -> String {
+    let mut src = format!("{head}\nfn main() {{\n    let x = 1;\n}}\n");
+    while src.len() <= 300 * 1024 {
+        src.push_str("\nfn more(a: u32, b: u32) -> u32 {\n    let sum = a + b;\n    sum * 2\n}\n");
+    }
+    src
+}
+
+fn is_folded(rig: &Rig, line: usize) -> bool {
+    view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).display_map().is_folded_at(line))
+}
+
+fn is_fold(rig: &Rig, line: usize) -> bool {
+    view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).fold_candidates().iter().any(|f| f.start_line == line))
+}
+
+/// Writes a function at the end of the file and waits until the background parse has found its fold.
+fn append_function(rig: &mut Rig) {
+    let state = view(rig).read_with(&rig.cx, |v, _| v.state.clone());
+    let (end, line) = state.read_with(&rig.cx, |s, _| (s.text().len(), s.text().to_string().lines().count()));
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(end..end, "fn last() {\n    main();\n}\n".to_owned())], &[(end..end, false)], window, cx);
+    });
+    rig.until_clocked("the parse after the edit", |cx| {
+        state.read_with(cx, |s, _| s.fold_candidates().iter().any(|f| f.start_line == line))
+    });
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn folded_imports_stay_folded_when_a_background_parse_ends(cx: &mut TestAppContext) {
+    let run = long_rust("use std::io;\nuse std::fmt;\n");
+    let node = long_rust("use std::{\n    fmt,\n    io,\n};\n");
+    for src in [run, node] {
+        let mut rig = rig_with(cx, &[("a.rs", src.as_bytes())]);
+        open_parsed(&mut rig, "a.rs");
+        assert!(is_folded(&rig, 0), "folded as the file opens");
+        append_function(&mut rig);
+        assert!(is_folded(&rig, 0), "still folded after the next parse");
+    }
+}
+
+#[gpui_kit::test]
+fn folded_imports_move_with_the_lines_above_them(cx: &mut TestAppContext) {
+    let src = long_rust("// About.\n\nuse std::io;\nuse std::fmt;\n");
+    let mut rig = rig_with(cx, &[("a.rs", src.as_bytes())]);
+    open_parsed(&mut rig, "a.rs");
+    assert!(is_folded(&rig, 2));
+    let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(0..0, "// First.\n//\n".to_owned())], &[(0..0, false)], window, cx);
+    });
+    append_function(&mut rig);
+    assert!(is_folded(&rig, 4));
+    assert!(!is_fold(&rig, 2), "nothing is left where they were");
+}
+
+#[gpui_kit::test]
+fn imports_fold_in_every_language_and_when_the_folds_are_read_again(cx: &mut TestAppContext) {
+    let files = [
+        ("a.ts", "import {\n  a,\n  b,\n} from \"x\";\n\nfunction f() {\n  return a + b;\n}\n", 0),
+        ("b.ts", "import a from \"a\";\nimport b from \"b\";\n\nfunction f() {\n  return a + b;\n}\n", 0),
+        ("A.java", "package p;\n\nimport a.B;\nimport a.C;\n\nclass A {\n    int b;\n}\n", 2),
+        ("a.kt", "package p\n\nimport a.B\nimport a.C\n\nfun main() {\n    println()\n}\n", 2),
+        ("a.py", "import os\nimport sys\n\n\ndef f():\n    x = 1\n    return x\n", 0),
+    ];
+    for (name, src, line) in files {
+        let mut rig = rig_with(cx, &[(name, src.as_bytes())]);
+        open_parsed(&mut rig, name);
+        assert!(is_folded(&rig, line), "{name}");
+        let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|_, cx| state.update(cx, |s, cx| s.refresh(cx)));
+        rig.settle(std::time::Duration::from_millis(50));
+        assert!(is_folded(&rig, line), "{name}: read again");
+    }
+}
+
+#[gpui_kit::test]
+fn unfolded_imports_stay_unfolded_when_a_background_parse_ends(cx: &mut TestAppContext) {
+    let run = long_rust("use std::io;\nuse std::fmt;\n");
+    let node = long_rust("use std::{\n    fmt,\n    io,\n};\n");
+    for src in [run, node] {
+        let mut rig = rig_with(cx, &[("a.rs", src.as_bytes())]);
+        open_parsed(&mut rig, "a.rs");
+        let state = view(&rig).read_with(&rig.cx, |v, _| v.state.clone());
+        rig.cx.update(|_, cx| state.update(cx, |s, cx| assert!(s.set_folded(0, false, cx))));
+        append_function(&mut rig);
+        assert!(!is_folded(&rig, 0), "the user unfolded them");
+        assert!(is_fold(&rig, 0), "they can be folded again");
+    }
+}
+
+#[gpui_kit::test]
+fn imports_open_unfolded_when_the_setting_is_off(cx: &mut TestAppContext) {
+    let src = long_rust("use std::io;\nuse std::fmt;\n");
+    let mut rig = common::rig_prepared(cx, &[("a.rs", src.as_bytes())], false, |project| {
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        std::fs::write(project.join(".openidea/settings.toml"), "[editor.folding]\nimports = false\n").unwrap();
+    });
+    open_parsed(&mut rig, "a.rs");
+    assert!(!is_folded(&rig, 0));
+    append_function(&mut rig);
+    assert!(!is_folded(&rig, 0));
 }
 
 #[gpui_kit::test]

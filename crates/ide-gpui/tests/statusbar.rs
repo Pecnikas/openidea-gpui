@@ -374,6 +374,7 @@ fn the_memory_indicator_is_shown_from_the_status_bar_menu_and_a_click_frees_memo
                 ide_gpui::backend::Backend::appearance(cx)
                     .is_some_and(|a| a.status_bar_widgets.get(ide_gpui::memory::WIDGET) != Some(&true))
             })
+            // Shown by such a report it has nothing to draw before its first reading, so ask the bar too.
+            && !bar.read_with(cx, |b, _| b.memory_shown())
     });
-    assert!(!bar.read_with(&rig.cx, |b, _| b.memory_shown()));
 }

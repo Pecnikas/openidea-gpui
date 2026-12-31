@@ -430,6 +430,7 @@ async fn build_project_keeps_the_warnings_of_projects_it_leaves_out() {
         eprintln!("skipped: needs JAVA_HOME and mvn");
         return;
     }
+    let _maven = MAVEN.lock().await;
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
@@ -491,9 +492,14 @@ async fn build_project_keeps_the_warnings_of_projects_it_leaves_out() {
         let (host, shown, previous) = (&host, &shown, &previous);
         let file = module.map(|i| dirs[i].clone());
         let (fix, b) = (fix_meanwhile.clone(), files[1].clone());
+        let printed = Arc::new(Mutex::new(String::new()));
+        let console = printed.clone();
         let events = ops::Channel::new(move |e: BuildEvent| {
             if matches!(e, BuildEvent::Step { .. }) && fix.swap(false, Ordering::Relaxed) {
                 fs::write(&b, "package b;\nclass C {}\n").unwrap();
+            }
+            if let BuildEvent::Output { text, .. } = e {
+                console.lock().unwrap().push_str(&text);
             }
         });
         async move {
@@ -501,7 +507,7 @@ async fn build_project_keeps_the_warnings_of_projects_it_leaves_out() {
             let clear = std::mem::take(&mut *previous.lock().unwrap());
             let built = ops::build::build_run(host, "main", kind, file, None, RequestId::next(), clear, events).await;
             let built = built.unwrap();
-            assert!(built.success);
+            assert!(built.success, "{}", printed.lock().unwrap());
             *previous.lock().unwrap() = built.messages.into_iter().filter_map(|m| m.path.map(Into::into)).collect();
             *shown.lock().unwrap()
         }

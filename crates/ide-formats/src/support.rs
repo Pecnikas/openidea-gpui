@@ -1,7 +1,7 @@
 //! How a format that lives in its own module joins: implement [`Support`] and add a line to [`SUPPORTED`].
 
 use crate::names::Names;
-use crate::{Context, File, Item, Problem, Span};
+use crate::{Context, File, Fix, Item, Problem, Span};
 use std::path::{Path, PathBuf};
 
 /// The language id of a file and what serves it. The first one whose [`Support::applies`] agrees wins, before the
@@ -12,6 +12,7 @@ pub static SUPPORTED: &[(&str, &dyn Support)] = &[
     ("graphql", &crate::graphql::Graphql),
     ("hocon", &crate::conf::Hocon),
     ("just", &crate::just::Just),
+    ("markdown", &crate::markdown::Markdown),
     ("nginx", &crate::conf::Nginx),
     ("plaintext", &crate::requirements::Requirements),
     ("systemd", &crate::conf::Systemd),
@@ -31,6 +32,17 @@ pub trait Support: Sync {
     }
 
     fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem>;
+
+    /// The codes of problems that are inspections of their own, each reported under its code: they can be turned off
+    /// one by one. The others are reported under the format's name.
+    fn inspections(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// The fixes of the problems [`Support::check`] finds.
+    fn fixes(&self, _file: File<'_>, _context: &Context<'_>) -> Vec<Fix> {
+        Vec::new()
+    }
 
     fn complete(&self, _file: File<'_>, _offset: usize, _context: &Context<'_>) -> Vec<Item> {
         Vec::new()
@@ -66,6 +78,16 @@ pub trait Support: Sync {
         false
     }
 
+    /// The name at `offset` that Rename changes with [`Support::renamed`], also in other files.
+    fn renamable(&self, _file: File<'_>, _offset: usize, _context: &Context<'_>) -> Option<Span> {
+        None
+    }
+
+    /// What changes when the name at `offset` becomes `name`; nothing when it can't.
+    fn renamed(&self, _file: File<'_>, _offset: usize, _name: &str, _context: &Context<'_>) -> Vec<Change> {
+        Vec::new()
+    }
+
     /// The text laid out with `indent` per level; `None` while it has syntax errors.
     fn format(&self, _file: File<'_>, _indent: &str) -> Option<String> {
         None
@@ -96,6 +118,13 @@ pub trait Support: Sync {
 pub struct Target {
     pub file: Option<(PathBuf, String)>,
     pub span: Span,
+}
+
+/// `text` in the place of what is at `target`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Change {
+    pub target: Target,
+    pub text: String,
 }
 
 /// The support registered for a file.

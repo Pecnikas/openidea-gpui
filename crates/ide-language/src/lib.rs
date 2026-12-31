@@ -57,7 +57,9 @@ pub use syntax::{
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::{
+    INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, mdx_without_jsx, takes_language_comments,
+};
 pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
 pub use syntax::{
     KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,

@@ -767,7 +767,10 @@ impl CodeActionProvider for Fixes {
                 })
                 .collect();
             let mut actions = match ask.await {
-                Ok(actions) => Self::order(actions),
+                Ok(mut actions) => {
+                    crate::mdproblems::tidy(provider.backend(), &mut actions);
+                    Self::order(actions)
+                }
                 Err(_) if !updates.is_empty() || !derives.is_empty() || !cpp.is_empty() || !php.is_empty() => {
                     Vec::new()
                 }
