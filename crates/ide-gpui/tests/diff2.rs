@@ -367,7 +367,10 @@ fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
     wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| g.merging() && g.changes.len() == 1);
+    // The files are read before the merge state: read while Git still writes, the file can be listed as only modified.
+    wait(&mut rig, &git, "the conflict", |g| {
+        g.merging() && g.changes.iter().any(|c| c.unstaged == Some(ide_vcs::ChangeKind::Conflicted))
+    });
     rig.until("the prepared message", |cx| {
         panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
     });
