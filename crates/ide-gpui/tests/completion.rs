@@ -180,8 +180,9 @@ fn the_address_of_a_markdown_link_completes_while_it_is_typed(cx: &mut TestAppCo
     rig.cx.simulate_keystrokes("# space x enter");
     stays_closed(&mut rig, &state);
     rig.cx.simulate_keystrokes("[ a ] (");
-    let s = state.clone();
-    rig.until_clocked("the files", move |cx| s.read_with(cx, |s, _| listed(s) == ["guide.md"]));
+    rig.settle(Duration::from_millis(1500));
+    let seen = state.read_with(&rig.cx, |s, _| (s.text().to_string(), listed(s)));
+    assert_eq!(seen, ("# x\n[a]()".to_owned(), vec!["guide.md".to_owned()]));
     rig.cx.simulate_keystrokes("g u enter");
     rig.settle(Duration::from_millis(300));
     assert_eq!(state.read_with(&rig.cx, |s, _| s.text().to_string()), "# x\n[a](guide.md)");
