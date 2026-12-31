@@ -2517,9 +2517,16 @@ impl Provider {
                 .then(|| crate::sassmembers::reference(language, &text.to_string(), offset))
                 .flatten()
         });
+        // A key, a URL: a string that leads somewhere does as a whole.
+        let literal = path
+            .extension()
+            .is_some_and(|e| e == "kt" || e == "java")
+            .then(|| crate::httpnav::literal_at(&text.to_string(), offset))
+            .flatten();
         let segment = java
             .as_ref()
             .map(|s| s.range.clone())
+            .or(literal)
             .or_else(|| sass.as_ref().map(|s| s.range.clone()))
             .or_else(|| request.as_ref().map(|r| r.range.clone()));
         let jvm = self.view.upgrade().map(|v| v.read(cx).path.clone()).filter(|p| crate::javanav::applies(p));

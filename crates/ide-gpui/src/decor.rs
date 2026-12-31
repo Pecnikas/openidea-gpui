@@ -1229,19 +1229,32 @@ fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 pub const SPRING_REQUESTS: &str = "springRequests";
 /// The group for Axum routes.
 pub const AXUM_ROUTES: &str = "axumRoutes";
+/// The group for Ktor routes.
+pub const KTOR_ROUTES: &str = "ktorRoutes";
 
-/// The request mappings of a Spring source or the routes of an Axum one, as the project's endpoint list has them: that list follows the saved
+/// A framework whose endpoints have icons, their group and words of the files that may declare some.
+type EndpointIcons = (&'static str, &'static str, &'static [&'static str]);
+const SPRING_ICONS: EndpointIcons = ("Spring", SPRING_REQUESTS, &["Mapping"]);
+const AXUM_ICONS: EndpointIcons = ("Axum", AXUM_ROUTES, &["route", "nest"]);
+const KTOR_ICONS: EndpointIcons = ("Ktor", KTOR_ROUTES, &["io.ktor.server", "io.ktor.routing"]);
+
+/// The request mappings of a Spring source or the routes of a Ktor or an Axum one, as the project's endpoint list has them: that list follows the saved
 /// files, so a mapping being typed gets its icon when the file is saved.
 fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    let (framework, group, words): (_, _, &[&str]) = match view.path.extension().and_then(|e| e.to_str()) {
-        Some("java" | "kt") => ("Spring", SPRING_REQUESTS, &["Mapping"]),
-        Some("rs") => ("Axum", AXUM_ROUTES, &["route", "nest"]),
+    let kinds: &[EndpointIcons] = match view.path.extension().and_then(|e| e.to_str()) {
+        Some("java") => &[SPRING_ICONS],
+        Some("kt") => &[SPRING_ICONS, KTOR_ICONS],
+        Some("rs") => &[AXUM_ICONS],
         _ => return,
     };
     let editor = view.backend.effective().editor;
-    let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == group);
     let text = view.state.read(cx).text().to_string();
-    if !on || !words.iter().any(|w| text.contains(w)) {
+    let shown = kinds.iter().filter(|(_, group, words)| {
+        let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == group);
+        on && words.iter().any(|w| text.contains(w))
+    });
+    let frameworks: Vec<&str> = shown.map(|(framework, ..)| *framework).collect();
+    if frameworks.is_empty() {
         view.decor.tasks[Slot::Endpoints as usize] = None;
         if !view.decor.marks.endpoints.borrow().is_empty() {
             view.decor.marks.most.take();
@@ -1259,7 +1272,7 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
         |host, w, _, ()| async move { ide_host::ops::routes::routes_list(&host, &w).await },
         move |v, found, cx| {
             let Some(mut found) = found else { return };
-            found.retain(|e| e.framework == framework);
+            found.retain(|e| frameworks.contains(&e.framework.as_str()));
             let mut marks: Vec<Mark> = Vec::new();
             for (row, endpoint) in crate::endpoints::of_file(found, &path) {
                 // One mapping of several methods or paths is one icon.
