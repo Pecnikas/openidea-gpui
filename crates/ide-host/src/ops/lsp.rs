@@ -770,11 +770,18 @@ pub async fn lsp_goto(host: &Host, window: &str, doc: DocId, pos: Pos, kind: Got
     {
         return Ok(anchor);
     }
-    if target == doc
-        && kind == GotoKind::Definition
-        && let Some(found) = host.project(window)?.formats.definition(doc, pos).await
-    {
-        return Ok(found);
+    if target == doc && kind == GotoKind::Definition {
+        if let Some(found) = super::ktor::definition(host, window, doc, pos).await {
+            return Ok(found);
+        }
+        if let Some(found) = host.project(window)?.formats.definition(doc, pos).await {
+            return Ok(found);
+        }
+        // On a key set once: the code that reads it.
+        let uses = super::ktor::config_uses(host, window, doc, pos).await;
+        if !uses.is_empty() {
+            return Ok(uses);
+        }
     }
     // ⌘B on a declaration shows its usages, also when a plugin's index links the name elsewhere
     // (a MyBatis mapper method to its XML statement): the server's answer comes along for the
@@ -1414,7 +1421,11 @@ pub async fn lsp_references(
         return Ok(anchor);
     }
     let project = host.project(window)?;
-    if let Some(found) = project.formats.references(doc, pos, include_declaration).await {
+    let found = project.formats.references(doc, pos, include_declaration).await;
+    let uses = if project_wide { super::ktor::config_uses(host, window, doc, pos).await } else { Vec::new() };
+    if found.is_some() || !uses.is_empty() {
+        let mut found = found.unwrap_or_default();
+        found.locations.extend(uses);
         return Ok(found);
     }
     let lsp = project.lsp.clone();
