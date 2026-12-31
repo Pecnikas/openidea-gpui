@@ -15,7 +15,10 @@ fn generate(root: &Path, files: usize) {
         for section in 0..20 {
             let to = (n * 7 + section * 13) % files;
             let words = "Some words that make up a paragraph of the usual length. ".repeat(6);
-            text += &format!("\n## Section {section}\n\n{words}[p{to}](../part-{}/page-{to}.md#section-{section})\n", to / 50);
+            text += &format!(
+                "\n## Section {section}\n\n{words}[p{to}](../part-{}/page-{to}.md#section-{section})\n",
+                to / 50
+            );
         }
         text += "\n## Setup\n\n```sh\nmake\n```\n";
         std::fs::write(folder.join(format!("page-{n}.md")), text).expect("a file");

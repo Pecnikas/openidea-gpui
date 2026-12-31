@@ -153,7 +153,10 @@ fn files_and_folders_that_do_not_exist_are_reported() {
         <img src=\"docs/img/x.png\"> <a href='docs/guide.md'>x</a>\n\n[![n](docs/n.png)](docs/guide.md)\n";
     let missing = ["docs/gone.md", "docs/img/no.png", "docs/gone/", "nope.md", "docs/img/x.png", "docs/n.png"];
     assert_eq!(f.problems("README.md", text), missing.map(|m| (m.to_owned(), "missing-file".to_owned())));
-    assert_eq!(f.problems("docs/new.md", "[a](guide.md) [b](../LICENSE) [c](img) [d](../src/main.rs#L10) [e](.)\n"), []);
+    assert_eq!(
+        f.problems("docs/new.md", "[a](guide.md) [b](../LICENSE) [c](img) [d](../src/main.rs#L10) [e](.)\n"),
+        []
+    );
     let message = f.with("a.md", "[x](no/)[y](b.md)", |file, c| check(file, c));
     let message: Vec<String> = message.into_iter().map(|p| p.message).collect();
     assert_eq!(message, ["Folder \"no/\" does not exist", "File \"b.md\" does not exist"]);
@@ -302,7 +305,10 @@ fn a_link_shows_where_it_leads() {
     assert_eq!(shown("[a][|x]\n\n[x]: https://example.com").as_deref(), Some("`https://example.com`"));
     assert_eq!(shown("[a](|no.md)"), None);
     assert_eq!(shown("te|xt"), None);
-    let long = format!("[a](#b|)\n\n# B\n\n[x](y.md) ![z](https://example.com/z.png)<br>and **bold**\n\n{}\n", "слово ".repeat(400));
+    let long = format!(
+        "[a](#b|)\n\n# B\n\n[x](y.md) ![z](https://example.com/z.png)<br>and **bold**\n\n{}\n",
+        "слово ".repeat(400)
+    );
     let text = shown(&long).unwrap();
     assert!(text.starts_with("`README.md`\n\n**B**\n\nx and **bold**\n\nслово"), "{text}");
     assert!(text.ends_with("слово\n\n…") && text.len() < 1000, "{text}");
@@ -326,7 +332,8 @@ fn links_and_labels_lead_to_what_they_name() {
 #[test]
 fn usages_of_a_heading_are_found_in_every_file() {
     let f = project();
-    std::fs::write(f.dir.path().join("a.md"), "[x](docs/guide.md#set-up) [y](docs/guide.md) [z](docs/guide#set-up)\n").unwrap();
+    std::fs::write(f.dir.path().join("a.md"), "[x](docs/guide.md#set-up) [y](docs/guide.md) [z](docs/guide#set-up)\n")
+        .unwrap();
     std::fs::write(f.dir.path().join("docs/b.mdx"), "<Card>\n  [x](./guide.md#set-up)\n</Card>\n").unwrap();
     let own = "# Guide\n\n[s](#set-up)\n\n## Se|t up\n";
     let links = [("a.md", "set-up"), ("a.md", "set-up"), ("docs/b.mdx", "set-up"), ("", "set-up")];
@@ -353,7 +360,10 @@ fn a_heading_is_renamed_with_the_links_to_it() {
     let own = "[t](#usage)\n\n## Set up\n\n## Us|age ##\n\n## Usage\n";
     let done = f.renamed("docs/guide.md", own, "Как пользоваться");
     // The second one is the first now.
-    assert_eq!(done["a.md"], "[x](docs/guide.md#как-пользоваться) [y](docs/guide.md#usage) [z](docs/guide.md#set-up)\n");
+    assert_eq!(
+        done["a.md"],
+        "[x](docs/guide.md#как-пользоваться) [y](docs/guide.md#usage) [z](docs/guide.md#set-up)\n"
+    );
     assert_eq!(done[""], "[t](#как-пользоваться)\n\n## Set up\n\n## Как пользоваться ##\n\n## Usage\n");
     assert_eq!(f.renamed("docs/guide.md", own, "a\nb"), BTreeMap::new());
     assert_eq!(f.renamed("docs/guide.md", "te|xt", "b"), BTreeMap::new());

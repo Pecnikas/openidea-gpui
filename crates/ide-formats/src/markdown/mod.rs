@@ -202,8 +202,7 @@ fn repaired(around: &mut Around<'_>, link: &Link, problem: &Problem, reached: &R
             Some((link.path_span.clone(), encoded(&written, angle)))
         }
         Reached::NoNote => {
-            let names: BTreeSet<&str> =
-                around.names()?.iter().filter(|p| is_markdown(p)).map(|p| stem(p)).collect();
+            let names: BTreeSet<&str> = around.names()?.iter().filter(|p| is_markdown(p)).map(|p| stem(p)).collect();
             Some((link.path_span.clone(), only_closest(&link.path, names.into_iter())?.to_owned()))
         }
         _ => None,
@@ -229,7 +228,10 @@ fn target(around: &Around<'_>, path: &str, span: Span) -> Option<Target> {
 }
 
 /// Bytes of the address, or of what is shown for it: a link in the text of another is its own.
-fn link_or_label<'p>(own: &'p Page, offset: usize) -> (Option<&'p Link>, Option<(&'p page::Label, &'p page::LabelUse)>) {
+fn link_or_label<'p>(
+    own: &'p Page,
+    offset: usize,
+) -> (Option<&'p Link>, Option<(&'p page::Label, &'p page::LabelUse)>) {
     match (own.link_at(offset), own.label_use_at(offset)) {
         (Some(link), Some((_, used))) if link.whole.len() < used.whole.len() => (Some(link), None),
         (_, Some(label)) => (None, Some(label)),

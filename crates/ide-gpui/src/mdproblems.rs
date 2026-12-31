@@ -24,8 +24,7 @@ pub const UNUSED_DEFINITION: &str = "markdown-unused-link-definition";
 pub const DUPLICATE_DEFINITION: &str = "markdown-duplicate-link-definition";
 pub const PRODUCERS: [&str; 4] = [OUTDATED_TOC, HEADER_SPACE, UNUSED_DEFINITION, DUPLICATE_DEFINITION];
 /// Those the host reports, `ide_formats::markdown`.
-const LINKS: [&str; 4] =
-    [links::MISSING_FILE, links::MISSING_HEADING, links::UNDEFINED_LABEL, links::MISSING_NOTE];
+const LINKS: [&str; 4] = [links::MISSING_FILE, links::MISSING_HEADING, links::UNDEFINED_LABEL, links::MISSING_NOTE];
 const DELAY: Duration = Duration::from_millis(300);
 const MAX_TEXT: usize = 100_000;
 
