@@ -121,7 +121,8 @@ pub fn targets(text: &str, kotlin: bool) -> Vec<Target> {
                 }),
                 '}' => {
                     while matches!(scopes.pop(), Some(Scope::Paren)) {}
-                    header = None;
+                    // A lambda in the class's constructor closes without ending the header.
+                    header = header.filter(|(_, depth)| *depth <= scopes.len());
                 }
                 _ => {}
             }
