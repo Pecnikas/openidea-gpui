@@ -723,7 +723,8 @@ async fn crud_boot_service_lifecycle_and_markdown_roundtrip() {
 
     // Add a sooner OneShot schedule and verify `list()` orders by soonest `next_run_ms` first,
     // followed by enabled idle/manual schedules, then paused automations at the bottom.
-    let sooner_ms = cron_auto.next_run_ms.unwrap() - 60_000.0;
+    // Just before it: a minute before is in the past when the test runs in the last minute before 9:00 or 15:00.
+    let sooner_ms = cron_auto.next_run_ms.unwrap() - 1.0;
     let sooner_auto = agent_automation_save(
         &host,
         "main",

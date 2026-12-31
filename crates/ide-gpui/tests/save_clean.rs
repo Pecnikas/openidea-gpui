@@ -3,8 +3,10 @@
 mod common;
 
 use common::{Rig, UNDO, rig_fake_with, rig_prepared, rig_with};
-use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use gpui_kit::{App, Entity, TestAppContext};
+use ide_gpui::editor::{DocEvent, DocView};
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::time::Duration;
 
 type View = Entity<DocView>;
@@ -49,21 +51,38 @@ fn disk(rig: &Rig, name: &str) -> String {
     String::from_utf8(std::fs::read(rig.project().join(name)).unwrap()).unwrap()
 }
 
-fn written(rig: &mut Rig, view: &View) {
-    let v = view.clone();
-    rig.until("the save", |cx| v.read_with(cx, |v, _| !v.is_dirty()));
+/// Starts a save of `views` and waits until each of them has been written. That a document is not unsaved does not show
+/// the end: a save of a file without changes can still clean it, and it is unsaved while it does.
+fn saved(rig: &mut Rig, views: &[View], start: impl FnOnce(&mut App)) {
+    let ended = Rc::new(RefCell::new(Vec::new()));
+    let _events: Vec<_> = views
+        .iter()
+        .map(|view| {
+            let ended = ended.clone();
+            rig.cx.update(|_, cx| {
+                cx.subscribe(view, move |view, event: &DocEvent, _| match event {
+                    DocEvent::Saved => ended.borrow_mut().push(view.entity_id()),
+                    DocEvent::SaveFailed(why) => panic!("not saved: {why}"),
+                    DocEvent::SaveRefused => panic!("not saved: the file changed on disk"),
+                    _ => {}
+                })
+            })
+        })
+        .collect();
+    rig.cx.update(|_, cx| start(cx));
+    rig.until("the end of the save", |_| views.iter().all(|v| ended.borrow().contains(&v.entity_id())));
     rig.settle(Duration::from_millis(200));
-    assert!(!view.read_with(&rig.cx, |v, _| v.is_dirty()), "nothing is unsaved again after the save");
+    for view in views {
+        assert!(!view.read_with(&rig.cx, |v, _| v.is_dirty()), "nothing is unsaved again after the save");
+    }
 }
 
 fn save(rig: &mut Rig, view: &View) {
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.save(cx)));
-    written(rig, view);
+    saved(rig, std::slice::from_ref(view), |cx| view.update(cx, |v, cx| v.save(cx)));
 }
 
 fn autosave(rig: &mut Rig, view: &View) {
-    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.autosave(cx)));
-    written(rig, view);
+    saved(rig, std::slice::from_ref(view), |cx| view.update(cx, |v, cx| v.autosave(cx)));
 }
 
 fn with_project_file(cx: &mut TestAppContext, files: &[(&str, &[u8])], name: &'static str, body: &'static str) -> Rig {
@@ -290,16 +309,14 @@ fn the_added_line_break_leaves_the_caret_of_the_other_view_on_its_line(cx: &mut 
 #[gpui_kit::test]
 fn save_all_cleans_every_unsaved_file(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"one"), ("b.txt", b"two")]);
-    let views = ["a.txt", "b.txt"].map(|name| {
-        let view = open(&mut rig, name);
-        edit(&mut rig, &view, 3, "  \nx", 6);
-        view
-    });
-    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
-    rig.cx.update(|_, cx| editors.update(cx, |e, cx| e.save_all(cx)));
+    // Both are open before the first edit: leaving a tab saves it.
+    let views = ["a.txt", "b.txt"].map(|name| open(&mut rig, name));
     for view in &views {
-        written(&mut rig, view);
+        edit(&mut rig, view, 3, "  \nx", 6);
+        assert!(view.read_with(&rig.cx, |v, _| v.is_dirty()));
     }
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    saved(&mut rig, &views, |cx| editors.update(cx, |e, cx| e.save_all(cx)));
     assert_eq!(disk(&rig, "a.txt"), "one\nx\n");
     assert_eq!(disk(&rig, "b.txt"), "two\nx\n");
 }
