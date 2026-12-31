@@ -249,6 +249,16 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
                 crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
+        let kotlin = ws.active_editor(cx).is_some_and(|v| {
+            let v = v.read(cx);
+            v.language == "kotlin" && !v.read_only
+        });
+        on!(kotlin, crate::jsonkotlin::JsonToKotlinDataClass, |this, window, cx| {
+            if let Some(view) = this.active_editor(cx) {
+                let lang = crate::jsonkotlin::Kotlin::new(&view.read(cx).text(cx));
+                crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
+            }
+        });
         let go = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "go");
         on!(go, crate::goplayground::OpenInGoPlayground, |this, window, cx| {
             if let Some(view) = this.active_editor(cx) {
@@ -1603,6 +1613,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Fill Missing Arguments", crate::kotlinfill::FillMissingArguments),
                 MenuItem::action("Fill All Arguments", crate::kotlinfill::FillAllArguments),
                 MenuItem::action("JSON to Go Struct\u{2026}", crate::gojson::JsonToGoStruct),
+                MenuItem::action("JSON to Kotlin Data Class\u{2026}", crate::jsonkotlin::JsonToKotlinDataClass),
                 MenuItem::action("Open in Go Playground\u{2026}", crate::goplayground::OpenInGoPlayground),
                 MenuItem::separator(),
                 MenuItem::action("Convert Java File to Kotlin File", crate::lsp::ConvertJavaToKotlin),
