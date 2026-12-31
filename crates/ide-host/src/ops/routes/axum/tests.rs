@@ -185,3 +185,10 @@ fn routes_that_cannot_be_there_together() {
         fn main() { app().route(\"/b\", get(z)); }\n";
     assert_eq!(mistakes(MANIFEST, either), []);
 }
+
+#[test]
+fn field_names_in_other_alphabets_are_renamed() {
+    assert_eq!(cased("размер_страницы", Some("camelCase")), "размерСтраницы");
+    assert_eq!(cased("размер_страницы", Some("PascalCase")), "РазмерСтраницы");
+    assert_eq!(cased("page_size", Some("camelCase")), "pageSize");
+}
