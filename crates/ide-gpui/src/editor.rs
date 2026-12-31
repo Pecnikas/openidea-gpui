@@ -613,7 +613,9 @@ impl DocView {
             }
         }
         if language == "rust" {
-            for producer in [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL] {
+            for producer in
+                [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL, crate::diesel::ROWS]
+            {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
