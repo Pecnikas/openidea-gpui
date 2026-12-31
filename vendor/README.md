@@ -66,6 +66,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/mod.rs` | `LanguageConfig` is `pub` | `set_language_config` could not be called from outside the kit: YAML indent rule (B24) |
 | `src/input/base/{state,element}.rs` | `set_overview_lane_width` / `overview_lane_width`; overview mark minimum height 3 px (was 6) | 12 px lane with the web's own 6 px thumb and 3 px marks (B9) |
 | `gpui-base/src/input/editor/highlighting.rs`, `gpui-component/src/highlighter/input_adapter.rs`, `src/input/base/state.rs` | `InputHighlighter::{is_string_or_comment, tag_names_at}` (default no), `EditorState::{in_string_or_comment, tag_names_at}` read from the syntax tree | brackets in strings and comments do not pair, HTML / JSX tag names pair (B16) |
+| `src/input/base/element.rs` | `highlight_lines` goes on without a highlighter when there are diagnostics | problems of files without a grammar (`.gitignore`, `CODEOWNERS`) were counted and not underlined |
 | `src/input/base/state.rs` | `gutter_column_span(column)`: x and width of a gutter column as last painted | the 6 px triangle of deleted lines is painted at the change lane (B2) |
 | `src/input/base/{element,state}.rs` | a row with a decoration background gets no active-line fill (text and gutter); `active_fill_row()` | the line a debugger stands at keeps its band under the caret |
 | `src/input/editor/highlighting.rs`, `base/element.rs` | `InputEditorStyle::editor_gutter_border`: 1 px line at the gutter's right edge | gutter border (B8) |
