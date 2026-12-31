@@ -219,6 +219,12 @@ Java 调试使用 jdtls 内的 Microsoft java-debug，Kotlin 调试使用 Kotlin
 
 MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件（[`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)）提供，不属于 IDE 本体。
 
+### jOOQ
+
+- Kotlin 中 jOOQ 纯 SQL 方法里的 SQL 会高亮显示：`resultQuery`，以及 `DSL` 或 `DSLContext`（按 `dsl`、`ctx`、`create` 等名称识别）的 `query`、`fetch`、`execute`、`field`、`condition`、`table` 和 `sql`。JDBC 的 `prepareStatement` 中的 SQL 也一样。`// language=` 注释优先。
+- 在生成的表或列（`ORDERS`、`ORDERS.STATUS`、`Tables.ORDERS`），或 `DSL.table("…")`、`DSL.name("…")` 中的名称上使用 **导航 › 相关符号…**，会跳到对应的 Flyway 迁移：先是创建它的迁移，然后是修改它的迁移。迁移从 `db/migration` 文件夹读取，优先使用当前文件所在模块的迁移。会跟踪重命名，并忽略撤销迁移。
+- “运行”菜单中的 **Regenerate jOOQ Sources** 会在“运行”工具窗口中执行构建的代码生成任务（`jooqCodegen`、`generateJooq` 等），有多个任务时可以选择。IDE 不会自动运行它。
+
 ## 已知限制
 
 - 每个项目窗口运行一个 jdtls，同时打开多个大项目时内存会叠加。可以在 **JVM 选项** 中调低 `-Xmx`，或关闭暂时不用的窗口。**在构建间共享 JDT LS** 只在单个窗口内有效。

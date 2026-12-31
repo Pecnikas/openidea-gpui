@@ -847,6 +847,7 @@ impl Host {
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
+                    crate::ops::jooq::files_changed(&root, changed.iter().chain(&batch.removed));
                     if let Some(formats) = formats_slot.get().and_then(std::sync::Weak::upgrade) {
                         formats.files_changed(!batch.created.is_empty() || !batch.removed.is_empty(), &changed);
                     }

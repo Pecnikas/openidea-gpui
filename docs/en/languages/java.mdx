@@ -221,6 +221,12 @@ In a `module-info.java`, Go to Declaration opens the service types of `uses` and
 
 Navigation between MyBatis mapper interfaces and their XML statements is available from the MyBatis Navigator plugin ([`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)). It is not part of the IDE itself.
 
+### jOOQ
+
+- SQL in jOOQ's plain SQL methods is highlighted in Kotlin: `resultQuery`, and `query`, `fetch`, `execute`, `field`, `condition`, `table` and `sql` of `DSL` or a `DSLContext` (known by a name such as `dsl`, `ctx` or `create`). So is the SQL of JDBC's `prepareStatement`. A `// language=` comment comes first.
+- **Navigate › Related Symbol…** on a generated table or column (`ORDERS`, `ORDERS.STATUS`, `Tables.ORDERS`), or on a name in `DSL.table("…")` or `DSL.name("…")`, goes to the Flyway migrations behind it: the one that created it, then those that changed it. Migrations are read from `db/migration` folders, those of the file's own module first. Renames are followed, and undo migrations are left out.
+- **Regenerate jOOQ Sources** in the Run menu runs the build's code generation task (`jooqCodegen`, `generateJooq`, …) in the Run tool window, with a chooser when there are several. The IDE never runs it on its own.
+
 ## Resource bundles
 
 **New › Resource Bundle** in the Project tool window creates the `.properties` files of a bundle together. Enter the **Base name** (`i18n/messages` puts them in a subfolder) and the locales, for example `en, de, pt_BR`. This creates `messages.properties` for the default locale and one `messages_<locale>.properties` for each of the others. Locales that other bundles in the project use are offered below the field. **Use XML-based properties files** creates `.xml` files instead.

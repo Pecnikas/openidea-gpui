@@ -159,6 +159,7 @@ pub mod javamodule;
 pub mod javamove;
 pub mod javanav;
 pub mod javarun;
+pub mod jooq;
 pub mod jschain;
 pub mod jshell;
 pub mod jsonkotlin;
