@@ -164,8 +164,8 @@ pub(crate) fn literals(text: &str, kotlin: bool) -> Vec<Range<usize>> {
         let line = rest.find('\n').unwrap_or(rest.len());
         let len = if rest.starts_with("//") {
             line
-        } else if rest.starts_with("/*") {
-            let end = if kotlin { nested_comment(rest) } else { rest[2..].find("*/").map(|i| i + 4) };
+        } else if let Some(comment) = rest.strip_prefix("/*") {
+            let end = if kotlin { nested_comment(rest) } else { comment.find("*/").map(|i| i + 4) };
             end.unwrap_or(rest.len())
         } else if rest.starts_with("\"\"\"") {
             text_block(rest, !kotlin)
