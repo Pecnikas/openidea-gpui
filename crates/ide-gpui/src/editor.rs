@@ -1321,6 +1321,7 @@ impl DocView {
                 self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
             }
             self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+            decor::suspend_calls(self, cx);
         }
         self.refresh_diags(cx);
         cx.notify();
@@ -1905,8 +1906,8 @@ impl DocView {
         );
     }
 
-    /// Navigate › Related Symbol: a C-family file's headers or sources; else the files Rails relates to this one
-    /// (`rails.rs`). A list when there are several.
+    /// Navigate › Related Symbol: a C-family file's headers or sources; the migrations of a jOOQ name in a Kotlin
+    /// file (`jooq.rs`); else the files Rails relates to this one (`rails.rs`). A list when there are several.
     pub fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.related_task = None;
         if crate::headersource::applies(&self.path) {
@@ -1914,6 +1915,9 @@ impl DocView {
         }
         if matches!(self.language.as_str(), "go" | "proto") {
             return self.go_related(window, cx);
+        }
+        if self.language == "kotlin" {
+            return crate::jooq::related(self, window, cx);
         }
         let state = self.state.read(cx);
         let (text, offset) = (state.text().clone(), state.cursor());

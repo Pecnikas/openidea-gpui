@@ -43,6 +43,8 @@ fn everything_the_server_finds_is_found() {
     let mut count = 0;
     for part in CASES.split("\n### ").skip(1) {
         let (name, text) = part.split_once('\n').unwrap();
+        // Git on Windows checks the documents out with CRLF, and the text is checked as it is.
+        let name = name.trim_end_matches('\r');
         let mark = if name.ends_with(" +") {
             "+"
         } else if name.ends_with(" -") {
@@ -182,7 +184,7 @@ fn an_introspection_result_is_a_schema() {
 fn a_change_is_seen_by_the_other_files() {
     let mut project = library("{ books { pages } }");
     assert_eq!(problems(&project, "documents/a.graphql").len(), 1);
-    let more = LIBRARY.replace("  year: Int\n", "  year: Int\n  pages: Int\n");
+    let more = LIBRARY.replace("\r\n", "\n").replace("  year: Int\n", "  year: Int\n  pages: Int\n");
     project.set(Path::new("/p/schema/library.graphql"), &|_| Some(more.clone()));
     assert_eq!(problems(&project, "documents/a.graphql"), [""; 0]);
     project.set(Path::new("/p/schema/library.graphql"), &|_| None);

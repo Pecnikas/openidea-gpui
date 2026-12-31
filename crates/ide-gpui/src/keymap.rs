@@ -1002,6 +1002,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<PasteFromHistory>("Code", "code.pasteFromHistory", "Paste from History\u{2026}"),
         a::<crate::jsonstructs::PasteJsonAsStructs>("Code", "rust.pasteJsonAsStructs", "Paste JSON as Structs"),
         a::<crate::gojson::JsonToGoStruct>("Code", "go.jsonToStruct", "JSON to Go Struct\u{2026}"),
+        a::<crate::jsonkotlin::JsonToKotlinDataClass>(
+            "Code",
+            "kotlin.jsonToDataClass",
+            "JSON to Kotlin Data Class\u{2026}",
+        ),
         a::<crate::goplayground::OpenInGoPlayground>("Code", "go.openInPlayground", "Open in Go Playground\u{2026}"),
         a::<AddNextOccurrence>("Code", "code.addCaretNextOccurrence", "Add Selection for Next Occurrence"),
         a::<SelectAllOccurrences>("Code", "code.selectAllOccurrences", "Select All Occurrences"),
@@ -1112,6 +1117,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         #[cfg(target_os = "macos")]
         a::<PodUpdate>("Build", "cocoapods.update", "Pod Update"),
         a::<BuildProject>("Run", "build.buildProject", "Build Project"),
+        a::<crate::jooq::RegenerateJooqSources>("Build", "jooq.regenerateSources", "Regenerate jOOQ Sources"),
         a::<StartDebug>("Run", "run.debug", "Debug"),
         a::<StopDebug>("Debugger", "debug.stop", "Stop Debugging"),
         a::<ToggleBreakpoint>("Debugger", "debug.toggleBreakpoint", "Toggle Line Breakpoint"),

@@ -231,10 +231,27 @@ fn with_variable(address: &str, known: &Environments, env: Option<&str>) -> Opti
     Some(format!("{scheme}{{{{{name}}}}}{}", if holds_context { "" } else { context }))
 }
 
+/// A Ktor path with `{name}` for `{name?}`, `{name...}`, `*` and a regular expression.
+fn plain_parameters(url: &str) -> String {
+    let (plain, regex) = url.split_once("/Regex(").map_or((url, None), |(plain, regex)| (plain, Some(regex)));
+    let segment = |segment: &str| match segment {
+        "*" => "{segment}".to_owned(),
+        "{...}" => "{path}".to_owned(),
+        _ => segment.replace("...}", "}").replace("?}", "}"),
+    };
+    let mut out = plain.split('/').map(segment).collect::<Vec<_>>().join("/");
+    if let Some(regex) = regex {
+        let name = regex.split_once("(?<").and_then(|(_, rest)| rest.split_once('>')).map_or("path", |(name, _)| name);
+        out += &format!("/{{{name}}}");
+    }
+    out
+}
+
 pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, env: Option<&str>) -> String {
     let address = with_variable(address, known, env).unwrap_or_else(|| address.to_owned());
     let method = if endpoint.method == "ANY" { "GET" } else { endpoint.method.as_str() };
-    let path = endpoint.url.replace('{', "{{").replace('}', "}}");
+    let url = if endpoint.framework == "Ktor" { plain_parameters(&endpoint.url) } else { endpoint.url.clone() };
+    let path = url.replace('{', "{{").replace('}', "}}");
     let query = endpoint.query.iter().map(|q| match q.split_once('=') {
         Some(_) => q.clone(),
         None => format!("{q}={{{{{q}}}}}"),
@@ -287,6 +304,22 @@ mod tests {
             block(&e, "http://localhost:9100/shop", &none, None),
             "### Users.save\nPOST http://localhost:9100/shop/users/{{id}}?page=1&q={{q}}\nContent-Type: application/json\n\n{}\n"
         );
+    }
+
+    #[test]
+    fn the_parameters_of_a_ktor_path_become_variables() {
+        for (url, expected) in [
+            ("/orders/{id?}", "/orders/{{id}}"),
+            ("/files/{path...}", "/files/{{path}}"),
+            ("/assets/{...}", "/assets/{{path}}"),
+            ("/a/*/file-{n}.txt", "/a/{{segment}}/file-{{n}}.txt"),
+            ("/a/Regex(/(?<id>\\d+)/x)", "/a/{{id}}"),
+            ("/a/Regex(\\d+)", "/a/{{path}}"),
+        ] {
+            let e = Endpoint { url: url.into(), query: Vec::new(), body: false, ..endpoint(Path::new("A.kt"), "Ktor") };
+            let text = block(&e, "http://localhost:8080", &Environments::default(), None);
+            assert_eq!(text.lines().nth(1), Some(format!("POST http://localhost:8080{expected}").as_str()), "{url}");
+        }
     }
 
     /// The address of a Spring endpoint whose module has these resource files.
