@@ -130,7 +130,7 @@ pub(crate) fn literals_of(
     path: &Path,
     text: &str,
 ) -> Option<Vec<ide_search::LiteralRange>> {
-    let language = project.languages.detect(path, Some(&text));
+    let language = project.languages.detect(path, text.lines().next());
     let key = (language.clone(), blake3::hash(text.as_bytes()), text.len());
     let cached = LITERALS.lock().get(&key).cloned();
     if let Some(found) = cached {

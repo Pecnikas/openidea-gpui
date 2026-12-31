@@ -133,7 +133,7 @@ pub struct Layers {
     pub partial: bool,
     /// These are the files of an application, not a part of a configuration put together elsewhere.
     pub application: bool,
-    by_path: HashMap<Vec<String>, Vec<usize>>,
+    pub(super) by_path: HashMap<Vec<String>, Vec<usize>>,
 }
 
 /// A key's place for users outside this crate: 0-based lines and UTF-16 columns.
