@@ -119,7 +119,7 @@ fn query(call: Node, text: &str) -> Option<SqlxQuery> {
     let (open, close) = (source.find('"')?, source.rfind('"')?);
     let mut sql = source.get(open + 1..close)?.to_owned();
     if query.kind() == "string_literal" {
-        sql = sql.replace("\\\n", " ").replace("\\n", " ").replace("\\t", " ").replace("\\\"", "\"");
+        sql = sql.replace("\\\r\n", " ").replace("\\\n", " ").replace("\\n", " ").replace("\\t", " ").replace("\\\"", "\"");
     }
     Some(SqlxQuery { name: text[name.byte_range()].to_owned(), range: name.byte_range(), sql })
 }
