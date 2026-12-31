@@ -3,7 +3,9 @@
 
 use super::check::{Checker, Severity};
 use super::model::Model;
+use super::navigate::Target;
 use super::parse::{Document, Kind, Span};
+use super::spec;
 use crate::dockerignore::{self, Glob, Ignore};
 
 /// Entries of a folder looked at for a pattern; a bigger folder counts as having a match.
@@ -26,6 +28,7 @@ pub trait Files {
 }
 
 /// Where a Dockerfile lives.
+#[derive(Clone, Copy)]
 pub struct Project<'a> {
     pub files: &'a dyn Files,
     /// The Dockerfile.
@@ -59,6 +62,10 @@ pub fn sources(doc: &Document, model: &Model) -> Vec<Source> {
     let mut found = Vec::new();
     for (i, ins) in doc.instructions.iter().enumerate() {
         if !(ins.is(Kind::Copy) && ins.flag("from").is_none() || ins.is(Kind::Add)) || ins.words.len() < 2 {
+            continue;
+        }
+        // `--form=build` may have been meant to say that the files come from elsewhere.
+        if ins.flags.iter().any(|f| ins.kind.is_some_and(|k| spec::flags(k).iter().all(|s| s.name != f.name))) {
             continue;
         }
         for word in &ins.words[..ins.words.len() - 1] {
@@ -169,9 +176,18 @@ impl Project<'_> {
         names.into_iter().map(|(name, entry)| (name.clone(), entry, excluded(&name, entry))).collect()
     }
 
-    /// The file or folder a source names.
-    pub fn target(&self, context: &str, source: &Source) -> Option<String> {
-        self.matching(context, source).into_iter().next().map(|(path, _)| join(context, &path))
+    /// The file a source names; a folder cannot be opened.
+    pub fn target(&self, context: &str, source: &Source) -> Option<Target> {
+        let (path, _) = self.matching(context, source).into_iter().find(|(_, e)| *e == Entry::File)?;
+        Some(Target { path: Some(join(context, &path)), at: 0..0 })
+    }
+
+    /// The rule that keeps all of a source out of the build: its file and place.
+    pub fn ignored_by(&self, context: &str, source: &Source) -> Option<(String, Span)> {
+        let (file, ignore) = self.ignore(context)?;
+        let found = self.matching(context, source);
+        let rules: Option<Vec<_>> = found.iter().map(|(p, e)| ignore.excluded(p, *e == Entry::Folder)).collect();
+        Some((file, rules?.first()?.at.clone()))
     }
 }
 

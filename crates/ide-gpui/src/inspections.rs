@@ -57,6 +57,13 @@ pub const BUILTINS: &[Builtin] = &[
     ),
     builtin("builtin:syntax", "syntax", "Syntax errors", "General", Some(InspectionLevel::Error)),
     builtin("builtin:file-references", "file-references", "Unresolved file references", "General", None),
+    builtin(
+        "builtin:dockerfile-advice",
+        ide_host::formats::DOCKERFILE_ADVICE,
+        "Advice on Dockerfiles",
+        "Docker",
+        Some(InspectionLevel::WeakWarning),
+    ),
     builtin("builtin:build", "build", "Build problems", "General", None),
     builtin("builtin:spelling", "spelling", "Typo", "Proofreading", Some(InspectionLevel::Typo)),
     builtin(

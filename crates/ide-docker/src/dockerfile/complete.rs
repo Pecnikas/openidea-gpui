@@ -69,7 +69,7 @@ pub fn complete(doc: &Document, model: &Model, at: usize, project: Option<&Proje
         return None;
     }
     let text = &ins.code.text;
-    let caret = ins.code.locate(at);
+    let caret = ins.code.locate(at).max(ins.name.start);
     if caret <= ins.name.end {
         let global = model.stage_at(index).is_none() || (index == 0);
         let lower = !ins.name.is_empty() && ins.word(&(ins.name.start..caret)).starts_with(|c: char| c.is_lowercase());

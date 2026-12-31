@@ -1,8 +1,7 @@
 //! `.gitignore` and `CODEOWNERS` as the editor reads them: rules with their places, rules that change nothing, and
 //! which files a rule takes. Pure functions; the files come from the caller.
 
-use ignore::Match;
-use ignore::gitignore::{Gitignore, GitignoreBuilder};
+use ide_docker::dockerignore::Glob;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -45,7 +44,7 @@ pub struct Rule {
     pub owners: Vec<(String, Span)>,
     /// The GitLab section it is in.
     section: usize,
-    glob: Gitignore,
+    glob: Pattern,
     /// `folder/*` of `CODEOWNERS`, which leaves out what is in the folders below.
     direct: bool,
 }
@@ -60,10 +59,47 @@ pub struct Rules {
 /// A character no pattern holds: only a wildcard matches it.
 const ANY: char = '\u{2603}';
 
-fn glob(pattern: &str) -> Option<Gitignore> {
-    let mut builder = GitignoreBuilder::new("");
-    builder.add_line(None, pattern).ok()?;
-    builder.build().ok().filter(|g| !g.is_empty())
+/// Git's reading of a pattern: one without a slash inside is looked for in every folder.
+#[derive(Clone, Debug)]
+struct Pattern {
+    glob: Glob,
+    only_folders: bool,
+}
+
+impl Pattern {
+    fn new(pattern: &str) -> Option<Self> {
+        let body = pattern.strip_prefix('!').unwrap_or(pattern);
+        let path = body.strip_suffix('/').unwrap_or(body);
+        let anchored = path.contains('/');
+        let path = path.strip_prefix('/').unwrap_or(path);
+        if path.is_empty() {
+            return None;
+        }
+        // Only `**` between slashes reaches across folders.
+        let parts = path.split('/').map(|part| if part == "**" { part.to_owned() } else { single_stars(part) });
+        let path = parts.collect::<Vec<_>>().join("/").replace("[!", "[^");
+        let glob = Glob::new(&if anchored { path } else { format!("**/{path}") })?;
+        Some(Self { glob, only_folders: body.ends_with('/') })
+    }
+
+    fn matches(&self, path: &str, folder: bool) -> bool {
+        (folder || !self.only_folders) && self.glob.matches(path)
+    }
+
+    /// Whether it matches `path` or a folder it is in.
+    fn covers(&self, path: &str, folder: bool) -> bool {
+        self.matches(path, folder) || path.match_indices('/').any(|(i, _)| self.matches(&path[..i], true))
+    }
+}
+
+fn single_stars(part: &str) -> String {
+    let mut out = String::new();
+    for c in part.chars() {
+        if c != '*' || !out.ends_with('*') || out.ends_with("\\*") {
+            out.push(c);
+        }
+    }
+    out
 }
 
 fn problem(at: Span, severity: Severity, code: &'static str, message: impl Into<String>) -> Problem {
@@ -114,7 +150,7 @@ fn pattern_end(s: &str) -> usize {
 
 impl Rules {
     fn push(&mut self, pattern: &str, at: Span, line: usize, section: usize) -> Option<&mut Rule> {
-        let Some(glob) = glob(pattern) else {
+        let Some(glob) = Pattern::new(pattern) else {
             self.errors.push(problem(
                 at,
                 Severity::Warning,
@@ -254,8 +290,9 @@ impl Rules {
         // Up to the nearest rule of the other kind, in both directions, the order does not matter.
         let same = |r: &&(usize, &Rule)| r.1.negated == rule.negated;
         let numbered: Vec<(usize, &Rule)> = self.rules.iter().enumerate().collect();
+        let own = rule.samples();
         let before = numbered[..i].iter().rev().take_while(same);
-        if let Some((_, other)) = before.clone().find(|(_, r)| r.covers(rule)) {
+        if let Some((_, other)) = before.clone().find(|(_, r)| r.covers(rule, own.as_deref())) {
             let repeat = other.pattern == rule.pattern;
             let line = other.line + 1;
             return gone(match repeat {
@@ -264,7 +301,8 @@ impl Rules {
             });
         }
         let after = numbered[i + 1..].iter().take_while(same);
-        let (_, other) = after.clone().find(|(_, r)| r.covers(rule) && !rule.covers(r))?;
+        let (_, other) =
+            after.clone().find(|(_, r)| r.covers(rule, own.as_deref()) && !rule.covers(r, r.samples().as_deref()))?;
         gone(format!("`{}` on line {} already covers it", other.pattern, other.line + 1))
     }
 
@@ -275,13 +313,17 @@ impl Rules {
         let literal = parts[..parts.len() - 1].iter().take_while(|p| !has_wildcard(p)).count();
         (1..=literal).find_map(|n| {
             let folder = parts[..n].join("/");
-            let last = self.rules.iter().rfind(|r| !r.glob.matched(&folder, true).is_none())?;
+            let last = self.rules.iter().rfind(|r| r.glob.matches(&folder, true))?;
             (!last.negated).then_some((folder, last))
         })
     }
 
     fn overridden_owners(&self, i: usize, rule: &Rule) -> Option<Problem> {
-        let later = self.rules[i + 1..].iter().filter(|r| r.section == rule.section).find(|r| r.covers(rule))?;
+        let own = rule.samples();
+        let later = self.rules[i + 1..]
+            .iter()
+            .filter(|r| r.section == rule.section)
+            .find(|r| r.covers(rule, own.as_deref()))?;
         let message = format!(
             "`{}` on line {} takes the same files, and the last match counts: these owners are never asked",
             later.pattern,
@@ -324,14 +366,20 @@ impl Rule {
         self.matches(path, false)
     }
 
+    /// Whether the pattern takes the file or folder `path` by its own name.
+    pub fn is_match(&self, path: &str, folder: bool) -> bool {
+        self.glob.matches(path, folder)
+    }
+
+    /// The path the pattern names, when it has no wildcards and starts at the top.
+    pub fn literal(&self) -> Option<&str> {
+        let path = self.body().trim_end_matches('/');
+        (path.contains('/') && !has_wildcard(path)).then(|| path.trim_start_matches('/'))
+    }
+
     fn matches(&self, path: &str, folder: bool) -> bool {
         // `!folder/` brings back the folder, and leaves what is in it to the other rules.
-        let found = if self.direct || self.negated {
-            self.glob.matched(path, folder)
-        } else {
-            self.glob.matched_path_or_any_parents(path, folder)
-        };
-        !matches!(found, Match::None)
+        if self.direct || self.negated { self.glob.matches(path, folder) } else { self.glob.covers(path, folder) }
     }
 
     fn body(&self) -> &str {
@@ -352,14 +400,13 @@ impl Rule {
         &files[from..from + len]
     }
 
-    /// Whether everything `other` takes is taken by this rule too. `false` when it cannot be told.
-    fn covers(&self, other: &Self) -> bool {
+    /// Whether everything `other` takes, by its samples, is taken by this rule too. `false` when it cannot be told.
+    fn covers(&self, other: &Self, samples: Option<&[String]>) -> bool {
         if self.body() == other.body() {
             return true;
         }
-        let Some(samples) = other.samples() else { return false };
         let folder = other.body().ends_with('/');
-        samples.iter().all(|path| self.matches(path, folder))
+        samples.is_some_and(|s| s.iter().all(|path| self.matches(path, folder)))
     }
 
     /// Paths that stand for all the pattern takes, with [`ANY`] where a wildcard was: a rule that matches them all
@@ -559,6 +606,30 @@ mod tests {
             without.remove(line);
             let same = ignored(&text) == ignored(&without.join("\n"));
             assert!(same, "line {} of\n{text}\n{}", line + 1, found.message);
+        }
+    }
+
+    /// The same matches as the `ignore` crate's.
+    #[test]
+    fn patterns_match_like_git() {
+        let parts = ["a", "b", "ab", "*", "**", "a*", "*b", "?", "[ab]", "[!a]", "a.b", "*.b", "a**b", "\\\\*", "**b"];
+        let names = ["a", "b", "ab", "a.b", "ba", "*", "acb"];
+        let mut seed = 5u32;
+        let mut random = |n: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+            (seed >> 16) as usize % n
+        };
+        for _ in 0..4000 {
+            let parts: Vec<&str> = (0..=random(3)).map(|_| parts[random(parts.len())]).collect();
+            let ends = [["", ""], ["/", ""], ["", "/"], ["/", "/"]][random(4)];
+            let pattern = format!("{}{}{}", ends[0], parts.join("/"), ends[1]);
+            let path = (0..=random(4)).map(|_| names[random(names.len())]).collect::<Vec<_>>().join("/");
+            let folder = random(2) == 0;
+            let mut builder = ignore::gitignore::GitignoreBuilder::new("");
+            builder.add_line(None, &pattern).unwrap();
+            let theirs = builder.build().unwrap().matched(&path, folder).is_ignore();
+            let ours = Pattern::new(&pattern).is_some_and(|p| p.matches(&path, folder));
+            assert_eq!(ours, theirs, "{pattern} on {path} (folder: {folder})");
         }
     }
 

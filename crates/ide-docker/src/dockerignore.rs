@@ -53,13 +53,19 @@ enum Token {
     },
 }
 
+/// Longer than any path; matching takes the pattern's length for each character.
+const MAX_PATTERN: usize = 4096;
+
 /// A pattern of Go's `filepath.Match`, with `**`.
 #[derive(Clone, Debug)]
 pub struct Glob(Vec<Token>);
 
 impl Glob {
-    /// `None` for a pattern Go rejects: an open `[`, a `\` at the end.
+    /// `None` for a pattern Go rejects (an open `[`, a `\` at the end) and one longer than any path.
     pub fn new(pattern: &str) -> Option<Self> {
+        if pattern.len() > MAX_PATTERN {
+            return None;
+        }
         let mut tokens = Vec::new();
         let mut chars = pattern.chars().peekable();
         while let Some(c) = chars.next() {
@@ -103,16 +109,25 @@ impl Glob {
     }
 
     pub fn matches(&self, path: &str) -> bool {
+        // Most patterns begin with a name, which settles most paths.
+        let mut path = path.chars();
+        let named = self.0.iter().take_while(|t| matches!(t, Token::Char(_))).count();
+        for token in &self.0[..named] {
+            if path.next().map(Token::Char).as_ref() != Some(token) {
+                return false;
+            }
+        }
+        let tokens = &self.0[named..];
         // The places in the pattern reachable after each character, so many stars cost no more than one.
-        let len = self.0.len();
+        let len = tokens.len();
         let mut states = vec![false; len + 1];
         // Within the folders of a `**/`, which ends only after a slash.
         let mut inside = vec![false; len];
         states[0] = true;
-        self.skip(&mut states);
-        for c in path.chars() {
+        skip(tokens, &mut states);
+        for c in path {
             let mut next = vec![false; len + 1];
-            for (i, token) in self.0.iter().enumerate() {
+            for (i, token) in tokens.iter().enumerate() {
                 if !states[i] && !inside[i] {
                     continue;
                 }
@@ -131,17 +146,17 @@ impl Glob {
                 }
             }
             states = next;
-            self.skip(&mut states);
+            skip(tokens, &mut states);
         }
         states[len]
     }
+}
 
-    /// Passes the tokens that can match nothing.
-    fn skip(&self, states: &mut [bool]) {
-        for (i, token) in self.0.iter().enumerate() {
-            if states[i] && matches!(token, Token::Star | Token::Rest | Token::Folders) {
-                states[i + 1] = true;
-            }
+/// Passes the tokens that can match nothing.
+fn skip(tokens: &[Token], states: &mut [bool]) {
+    for (i, token) in tokens.iter().enumerate() {
+        if states[i] && matches!(token, Token::Star | Token::Rest | Token::Folders) {
+            states[i + 1] = true;
         }
     }
 }

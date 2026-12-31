@@ -6,6 +6,7 @@ use super::expand;
 use super::model::{Base, Model, Reader, StageUse, StageUseKind, VarKind, VarUse, is_predefined, mount_fields};
 use super::parse::{Document, Flag, Form, Instruction, Kind, Pair, Span, Word};
 use super::spec::{self, FlagType, closest};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -48,11 +49,13 @@ pub(super) struct Checker<'a> {
     pub found: Vec<Problem>,
     /// The instruction being checked.
     index: usize,
+    /// Answers of [`sets`] by instruction and name.
+    set: HashMap<(usize, String), bool>,
 }
 
 /// The problems of `doc`, in file order. Paths are checked when there is a `project` to look in.
 pub fn check(doc: &Document, model: &Model, project: Option<&Project>) -> Vec<Problem> {
-    let mut checker = Checker { doc, model, found: Vec::new(), index: 0 };
+    let mut checker = Checker { doc, model, found: Vec::new(), index: 0, set: HashMap::new() };
     checker.directives();
     checker.structure();
     for (i, ins) in doc.instructions.iter().enumerate() {
@@ -268,6 +271,10 @@ impl Checker<'_> {
             }
             Kind::Workdir if empty => self.missing(ins, "`WORKDIR` needs a path"),
             Kind::User if empty => self.missing(ins, "`USER` needs a user"),
+            Kind::User if ins.words[0].text.contains(char::is_whitespace) => {
+                let message = "The name has a space: the container will not find such a user";
+                self.add(ins.at(&ins.words[0].at), Severity::Warning, "user-name", message);
+            }
             Kind::Maintainer => {
                 if empty {
                     self.missing(ins, "`MAINTAINER` needs a name");
@@ -773,7 +780,7 @@ impl Checker<'_> {
             match model.find(doc, &used.name, used.instruction, used.pair) {
                 Some(decl) if used.reader == Reader::Container && model.decls[decl].kind == VarKind::Arg => {
                     let kept = |d: &super::model::Decl| d.name == used.name && d.kind == VarKind::Env;
-                    if !model.visible(doc, used.instruction, None).any(|(_, d)| kept(d)) && !sets(doc, ins, used) {
+                    if !model.visible(doc, used.instruction, None).any(|(_, d)| kept(d)) && !self.sets(ins, used) {
                         let message = format!(
                             "`{0}` is an `ARG`, which the running container does not have. Add `ENV {0}=${0}`",
                             used.name
@@ -787,6 +794,11 @@ impl Checker<'_> {
         }
     }
 
+    fn sets(&mut self, ins: &Instruction, used: &VarUse) -> bool {
+        let doc = self.doc;
+        *self.set.entry((used.instruction, used.name.clone())).or_insert_with(|| sets(doc, ins, used))
+    }
+
     fn undeclared(&mut self, used: &VarUse, ins: &Instruction) {
         let (doc, model) = (self.doc, self.model);
         let name = &used.name;
@@ -795,7 +807,8 @@ impl Checker<'_> {
         {
             return;
         }
-        if used.reader != Reader::Build && sets(doc, ins, used) {
+        let known = model.global(name).is_some() || spec::platform_arg(name).is_some();
+        if used.reader != Reader::Build && (!known || self.sets(ins, used)) {
             return;
         }
         let at = used.at.clone();

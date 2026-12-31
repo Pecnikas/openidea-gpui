@@ -3,6 +3,7 @@
 use super::expand::{self, Expanded, Use};
 use super::parse::{Document, Heredoc, Instruction, Kind, Span, Word};
 use super::spec;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
 pub struct Stage {
@@ -101,8 +102,32 @@ pub struct Model {
     pub uses: Vec<VarUse>,
     pub stage_uses: Vec<StageUse>,
     pub errors: Vec<VarError>,
+    /// The declarations of each name, in file order.
+    by_name: HashMap<String, Vec<usize>>,
     /// The stage of each instruction.
     stage_of: Vec<Option<usize>>,
+}
+
+/// What one place of the file sees.
+#[derive(Clone, Copy)]
+struct Sight {
+    instruction: usize,
+    /// Within an `ARG`, which sees its earlier names.
+    pair: Option<usize>,
+    /// `None`: only what is before the first `FROM`.
+    stage: Option<usize>,
+}
+
+impl Sight {
+    fn new(model: &Model, doc: &Document, instruction: usize, pair: Option<usize>) -> Self {
+        let is = |kind| doc.instructions.get(instruction).is_some_and(|i| i.is(kind));
+        let stage = model.stage_at(instruction).filter(|_| !is(Kind::From));
+        Self { instruction, pair: pair.filter(|_| is(Kind::Arg)), stage }
+    }
+
+    fn sees(&self, d: &Decl) -> bool {
+        d.instruction < self.instruction || (d.instruction == self.instruction && self.pair.is_some_and(|p| d.pair < p))
+    }
 }
 
 impl Model {
@@ -155,15 +180,23 @@ impl Model {
             Some(Kind::Env) => VarKind::Env,
             _ => return,
         };
-        self.decls.extend(ins.pairs.iter().enumerate().filter(|(_, p)| !p.key.text.is_empty()).map(|(pair, p)| Decl {
-            name: p.key.text.clone(),
-            kind,
-            at: ins.at(&p.key.at),
-            value: p.value.as_ref().map(|v| v.text.clone()),
-            instruction: i,
-            pair,
-            stage,
-        }));
+        for (pair, p) in ins.pairs.iter().enumerate().filter(|(_, p)| !p.key.text.is_empty()) {
+            self.by_name.entry(p.key.text.clone()).or_default().push(self.decls.len());
+            self.decls.push(Decl {
+                name: p.key.text.clone(),
+                kind,
+                at: ins.at(&p.key.at),
+                value: p.value.as_ref().map(|v| v.text.clone()),
+                instruction: i,
+                pair,
+                stage,
+            });
+        }
+    }
+
+    /// The declarations of `name`, in file order.
+    pub fn named(&self, name: &str) -> &[usize] {
+        self.by_name.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub fn stage_at(&self, instruction: usize) -> Option<usize> {
@@ -191,39 +224,47 @@ impl Model {
 
     /// The declarations an instruction sees, nearest first. `FROM` and what is before it see the `ARG`s before the first
     /// `FROM`; `pair` is the place among the names of an `ARG`, where each sees the ones before it.
-    pub fn visible<'a>(
-        &'a self,
-        doc: &'a Document,
+    pub fn visible(
+        &self,
+        doc: &Document,
         instruction: usize,
         pair: Option<usize>,
-    ) -> impl Iterator<Item = (usize, &'a Decl)> {
-        let global = doc.instructions.get(instruction).is_some_and(|i| i.is(Kind::From));
-        let stage = self.stage_at(instruction).filter(|_| !global);
-        let sequential = doc.instructions.get(instruction).is_some_and(|i| i.is(Kind::Arg));
-        let before = move |d: &Decl| {
-            d.instruction < instruction
-                || (d.instruction == instruction && sequential && pair.is_some_and(|p| d.pair < p))
-        };
-        let scopes: Vec<Option<usize>> = match stage {
-            Some(stage) => self.chain(stage).map(Some).collect(),
-            None => vec![None],
-        };
+    ) -> impl Iterator<Item = (usize, &Decl)> {
+        let sight = Sight::new(self, doc, instruction, pair);
+        let scopes: Vec<Option<usize>> = self.scopes(sight.stage).collect();
         scopes.into_iter().flat_map(move |scope| {
-            self.decls.iter().enumerate().rev().filter(move |(_, d)| d.stage == scope && before(d))
+            self.decls.iter().enumerate().rev().filter(move |(_, d)| d.stage == scope && sight.sees(d))
         })
     }
 
+    /// Where the declarations a stage sees can be, nearest first.
+    fn scopes(&self, stage: Option<usize>) -> impl Iterator<Item = Option<usize>> {
+        let global = stage.is_none().then_some(None);
+        stage.into_iter().flat_map(|s| self.chain(s)).map(Some).chain(global)
+    }
+
     pub fn find(&self, doc: &Document, name: &str, instruction: usize, pair: Option<usize>) -> Option<usize> {
-        self.visible(doc, instruction, pair).find(|(_, d)| d.name == name).map(|(i, _)| i)
+        let named = self.named(name);
+        if named.is_empty() {
+            return None;
+        }
+        let sight = Sight::new(self, doc, instruction, pair);
+        self.scopes(sight.stage).find_map(|scope| {
+            // In file order: the ones of one stage are together.
+            let end = named.partition_point(|d| self.decls[*d].stage <= scope);
+            let mut own = named[..end].iter().rev().take_while(|d| self.decls[**d].stage == scope);
+            own.find(|d| sight.sees(&self.decls[**d])).copied()
+        })
     }
 
     /// The `ARG` before the first `FROM` that gives a stage's `ARG name` its value.
     pub fn global(&self, name: &str) -> Option<usize> {
-        self.decls.iter().rposition(|d| d.stage.is_none() && d.name == name)
+        self.named(name).iter().rfind(|d| self.decls[**d].stage.is_none()).copied()
     }
 
     fn global_value(&self, doc: &Document, name: &str, before: usize, depth: usize) -> Option<String> {
-        let decl = self.decls.iter().rposition(|d| d.stage.is_none() && d.name == name && d.instruction < before)?;
+        let early = |d: &&usize| self.decls[**d].stage.is_none() && self.decls[**d].instruction < before;
+        let decl = *self.named(name).iter().rfind(early)?;
         self.value(doc, decl, depth + 1)
     }
 
@@ -235,7 +276,7 @@ impl Model {
             return self.value(doc, global, depth + 1);
         };
         let lookup = |name: &str| {
-            let from = self.visible(doc, d.instruction, Some(d.pair)).find(|(_, o)| o.name == name)?.0;
+            let from = self.find(doc, name, d.instruction, Some(d.pair))?;
             self.value(doc, from, depth + 1)
         };
         expand::expand(value, doc.escape, &lookup).ok().filter(|e| e.exact).map(|e| e.text)

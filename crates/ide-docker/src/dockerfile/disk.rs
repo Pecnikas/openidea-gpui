@@ -12,6 +12,16 @@ pub struct DiskFiles {
 }
 
 impl DiskFiles {
+    fn has_case(&self, path: &str) -> bool {
+        let mut folder = self.root.clone();
+        path.split('/').filter(|p| !matches!(*p, "." | "..")).all(|part| {
+            let listed =
+                std::fs::read_dir(&folder).is_ok_and(|mut d| d.any(|e| e.is_ok_and(|e| e.file_name() == part)));
+            folder.push(part);
+            listed
+        })
+    }
+
     fn at(&self, path: &str) -> PathBuf {
         if path == "." { self.root.clone() } else { self.root.join(path) }
     }
@@ -23,9 +33,12 @@ fn entry(meta: &std::fs::Metadata) -> Entry {
 
 impl Files for DiskFiles {
     fn entry(&self, path: &str) -> Option<Entry> {
-        let path = self.at(path);
+        let at = self.at(path);
         // A link that leads nowhere is still copied.
-        path.metadata().or_else(|_| path.symlink_metadata()).ok().map(|m| entry(&m))
+        let found = at.metadata().or_else(|_| at.symlink_metadata()).ok().map(|m| entry(&m))?;
+        // The disk may not tell `readme` from `README`; a build on Linux does.
+        let exact = !cfg!(any(windows, target_os = "macos")) || self.has_case(path);
+        exact.then_some(found)
     }
 
     fn list(&self, folder: &str) -> Vec<(String, Entry)> {

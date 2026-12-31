@@ -54,6 +54,12 @@ impl Formats {
                 None => vec![target],
             });
         }
+        if self.format_of(doc).is_some_and(|f| {
+            matches!(f, Format::Dockerfile | Format::Dockerignore | Format::Ignore | Format::CodeOwners | Format::Yaml)
+        }) && let Some(targets) = self.targets(doc, pos).await.filter(|t| !t.is_empty())
+        {
+            return Some(targets);
+        }
         let found = self.name_at(doc, pos).await?;
         if found.declared.contains(&found.here) {
             return Some(usages(&found)).filter(|u| !u.is_empty());
