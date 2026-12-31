@@ -16,7 +16,7 @@ pub struct Requirement {
 
 #[derive(Clone, Debug)]
 pub enum Entry {
-    Requirement(Requirement),
+    Requirement(Box<Requirement>),
     /// `-r file`, or with `limits` `-c file`.
     Include {
         name: String,
@@ -175,7 +175,7 @@ fn requirement(line: &Line, from: usize, out: &mut Vec<Entry>, problems: &mut Ve
     match parsed {
         Ok(parsed) => {
             let text = spec.split(';').next().unwrap_or_default().trim_end().to_owned();
-            out.push(Entry::Requirement(Requirement { span, text, parsed, hashed }));
+            out.push(Entry::Requirement(Box::new(Requirement { span, text, parsed, hashed })));
         }
         // `===` compares any text.
         Err(_) if spec.contains("===") => {}

@@ -10,10 +10,13 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+/// What was reported, for which file.
+type Reports = Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>;
+
 struct Fixture {
     host: Arc<Host>,
     root: PathBuf,
-    events: Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>,
+    events: Reports,
     _dir: tempfile::TempDir,
 }
 
@@ -27,7 +30,7 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let events: Arc<Mutex<Vec<_>>> = Arc::default();
+        let events = Reports::default();
         let mut config = common::host_config(&base);
         let seen = events.clone();
         config.sink_for = Box::new(move |_| {
