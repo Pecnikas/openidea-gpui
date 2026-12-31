@@ -288,6 +288,8 @@ pub struct DocView {
     pub pommodel: crate::pommodel::Check,
     pub javainspect: crate::javainspect::Check,
     pub configinspect: crate::configinspect::Check,
+    pub axumroutes: crate::axumroutes::Check,
+    pub diesel: crate::diesel::Check,
     /// The checks of the Python inspections.
     pub pyinspect: crate::pyinspect::Check,
     /// The checks of a Django template.
@@ -555,6 +557,10 @@ impl DocView {
                     let fix = crate::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
+                if language == "rust" {
+                    let fix = crate::axumroutes::Fix { view: weak.clone() };
+                    state.lsp_mut().code_action_providers.push(Rc::new(fix));
+                }
                 crate::pyinspect::Fixes::install(weak.clone(), &info.path, state);
                 crate::django::Fixes::install(weak.clone(), &language, state);
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
@@ -599,6 +605,11 @@ impl DocView {
                 state.lsp_mut().code_action_providers.push(Rc::new(fixes));
             });
             for producer in crate::javainspect::PRODUCERS {
+                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
+            }
+        }
+        if language == "rust" {
+            for producer in [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL] {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
@@ -925,6 +936,8 @@ impl DocView {
             pommodel: Default::default(),
             javainspect: Default::default(),
             configinspect: Default::default(),
+            axumroutes: Default::default(),
+            diesel: Default::default(),
             pyinspect: Default::default(),
             django: Default::default(),
             cucumber: Default::default(),
@@ -1029,6 +1042,8 @@ impl DocView {
         crate::pomdup::schedule(&mut this, true, cx);
         crate::javainspect::schedule(&mut this, true, cx);
         crate::configinspect::schedule(&mut this, true, cx);
+        crate::axumroutes::schedule(&mut this, true, cx);
+        crate::diesel::schedule(&mut this, true, cx);
         crate::pyinspect::schedule(&mut this, true, cx);
         crate::django::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
@@ -3139,6 +3154,8 @@ impl DocView {
         crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
         crate::configinspect::schedule(self, false, cx);
+        crate::axumroutes::schedule(self, false, cx);
+        crate::diesel::schedule(self, false, cx);
         crate::javainspect::schedule(self, false, cx);
         crate::pyinspect::schedule(self, false, cx);
         crate::django::schedule(self, false, cx);
@@ -4305,6 +4322,8 @@ impl DocView {
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::configinspect::on_event(self, event, cx);
+        crate::axumroutes::on_event(self, event, cx);
+        crate::diesel::on_event(self, event, cx);
         crate::pyinspect::on_event(self, event, cx);
         crate::django::on_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
