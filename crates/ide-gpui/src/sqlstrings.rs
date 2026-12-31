@@ -29,11 +29,14 @@ pub fn applies(language: &str) -> bool {
     ide_language::takes_language_comments(language)
 }
 
+/// The tables of a connected data source.
 pub(crate) struct Catalog {
+    pub(crate) source: String,
     /// The data source's name.
-    pub name: String,
-    driver: DbDriver,
-    pub model: CompletionModel,
+    pub(crate) name: String,
+    pub(crate) database: String,
+    pub(crate) driver: DbDriver,
+    pub(crate) model: CompletionModel,
 }
 
 type Catalogs = HashMap<(PathBuf, String), (Instant, Arc<Catalog>)>;
@@ -57,9 +60,13 @@ pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
             found.push(catalog.clone());
             continue;
         }
-        match db::db_completion(host, window, source.id).await {
+        let id = source.id.clone();
+        match db::db_completion(host, window, source.id.clone()).await {
             Ok(model) => {
-                let catalog = Arc::new(Catalog { name: source.name, driver: source.driver, model });
+                // Of a data source given by its URL, the database is in the URL.
+                let database = source.resolved().map(|s| s.database).unwrap_or_default();
+                let catalog =
+                    Arc::new(Catalog { source: id, name: source.name, database, driver: source.driver, model });
                 known.insert(key, (Instant::now(), catalog.clone()));
                 found.push(catalog);
             }
@@ -230,7 +237,13 @@ mod tests {
             columns: columns.iter().map(column).collect(),
         };
         let model = CompletionModel { default_schema: "public".into(), tables: vec![table], foreign_keys: Vec::new() };
-        Arc::new(Catalog { name: "db".into(), driver: DbDriver::Postgres, model })
+        Arc::new(Catalog {
+            source: "a".into(),
+            name: "db".into(),
+            database: "a".into(),
+            driver: DbDriver::Postgres,
+            model,
+        })
     }
 
     fn found(text: &str) -> Vec<EmbeddedSql> {

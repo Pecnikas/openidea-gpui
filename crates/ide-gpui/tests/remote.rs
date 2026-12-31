@@ -99,6 +99,8 @@ impl Machine {
                     if again.swap(false, Ordering::SeqCst) {
                         host = server(&base).0;
                     }
+                    // As the daemon does when the window before is gone.
+                    host.client_disconnected();
                     let slot = Arc::new(OnceLock::new());
                     *CURRENT.lock().unwrap() = Some(slot.clone());
                     let (r, w) = stream.into_split();
@@ -388,11 +390,22 @@ fn a_project_over_ssh_is_edited_and_survives_lost_connections(cx: &mut TestAppCo
     let mut rig = connect(cx, dir, &host, Some("secret"), &folder);
     walk(&mut rig, &folder, &folder, || machine.drop_connections(), true);
 
-    // The server itself was started again: it knows neither the document nor what was typed into it.
+    // The server went on and has unsaved text of this window.
     let file = folder.join("note.txt");
     let view = open(&mut rig, &file);
-    type_at_start(&mut rig, &view, "kept ");
+    type_at_start(&mut rig, &view, "held ");
     let (seen, ws) = (view.clone(), rig.ws.clone());
+    rig.until("the edit to arrive", |cx| seen.read_with(cx, |v, _| v.is_dirty() && !v.is_unsent()));
+    machine.drop_connections();
+    rig.until("the notice", |cx| {
+        ws.read_with(cx, |w, cx| matches!(w.remote().unwrap().read(cx).state(), State::Waiting(_)))
+    });
+    click(&mut rig.cx, "remote-reconnect");
+    rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
+    save(&mut rig, &view, &file, "held two one text\n");
+
+    // The server itself was started again: it knows neither the document nor what was typed into it.
+    type_at_start(&mut rig, &view, "kept ");
     rig.until("the edit to arrive", |cx| seen.read_with(cx, |v, _| v.is_dirty() && !v.is_unsent()));
     machine.restart.store(true, Ordering::SeqCst);
     machine.down.store(true, Ordering::SeqCst);
@@ -404,7 +417,7 @@ fn a_project_over_ssh_is_edited_and_survives_lost_connections(cx: &mut TestAppCo
     rig.until_clocked("the reconnect without a click", |cx| {
         ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected())
     });
-    save(&mut rig, &view, &file, "kept two one text\n");
+    save(&mut rig, &view, &file, "kept held two one text\n");
 
     // Someone else opens the project: this window stays away until asked.
     let peer = CURRENT.lock().unwrap().clone().unwrap().get().cloned().unwrap();

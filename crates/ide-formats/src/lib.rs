@@ -5,6 +5,7 @@
 
 mod complete;
 pub mod compose;
+mod conf;
 mod docker;
 pub mod json;
 mod make;
