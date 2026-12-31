@@ -11,6 +11,7 @@ use std::ops::Range;
 use tree_sitter::Node;
 
 mod gosql;
+mod rustsql;
 
 /// A grammar, and the text in it.
 type Named = (Cow<'static, str>, Vec<Range<usize>>);
@@ -586,8 +587,8 @@ pub fn comment_injections(language: &str, root: Node, text: &str) -> Vec<Named> 
     found
 }
 
-/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go
-/// or Kotlin code gives to a database. The comment decides where both say something.
+/// The strings in a tree of the grammar `language` that hold another language: those a comment names, and SQL that Go,
+/// Rust or Kotlin code gives to a database. The comment decides where both say something.
 pub(super) fn string_injections(language: &str, root: Node, text: &str) -> Vec<Named> {
     let mut found = comment_injections(language, root, text);
     let detected = detected_sql(language, root, text, &found);
@@ -603,6 +604,7 @@ fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> 
     let named: Vec<_> = commented.iter().flat_map(|(_, ranges)| ranges.iter().cloned()).collect();
     match language {
         "go" => gosql::find(root, text, &named),
+        "rust" => rustsql::find(root, text, &named),
         "kotlin" => super::sqlcalls::find(root, text, &named),
         _ => Vec::new(),
     }
@@ -853,3 +855,7 @@ mod tests;
 #[cfg(test)]
 #[path = "gosql_tests.rs"]
 mod gosql_tests;
+
+#[cfg(test)]
+#[path = "rustsql_tests.rs"]
+mod rustsql_tests;
