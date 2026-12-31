@@ -8,11 +8,11 @@ use gpui_kit::component::input::Position;
 use gpui_kit::{Focusable, TestAppContext};
 use ide_gpui::backend::BackendEvent;
 use ide_gpui::workspace::ToolId;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const QUERIES: &str = r#"async fn load(pool: &Pool) {
-    sqlx::query("SELECT id, nme FROM people").fetch_all(pool).await;
+    sqlx::query("SELECT p.id, p.nme FROM people p").fetch_all(pool).await;
     sqlx::query_as::<_, Person>("SELECT id FROM people").fetch_all(pool).await;
     diesel::sql_query("SELECT 1 FROM peopel").execute(conn);
     sqlx::query("SELECT id FROM people WHERE ").fetch_all(pool).await;
@@ -22,7 +22,7 @@ const ROWS: &str = "#[derive(sqlx::FromRow)]\npub struct Person {\n    id: i64,\
 const SCHEMA: &str = "diesel::table! {\n    people (id) {\n        id -> Integer,\n        name -> Text,\n        age -> Integer,\n    }\n}\n";
 
 /// Waits until the problems of the file, by the text they are at, are `wanted`.
-fn marked(rig: &mut Rig, path: &PathBuf, text: &str, wanted: &[&str]) {
+fn marked(rig: &mut Rig, path: &Path, text: &str, wanted: &[&str]) {
     let ws = rig.ws.clone();
     rig.until(&format!("{wanted:?}"), |cx| {
         cx.executor().advance_clock(Duration::from_millis(500));
@@ -78,7 +78,7 @@ fn a_connected_database_checks_and_completes_the_sql_of_rust(cx: &mut TestAppCon
             made
         });
         cx.spawn(async move |cx| {
-            run.await.unwrap();
+            assert!(run.await.is_ok());
             events.update(cx, |_, cx| cx.emit(BackendEvent::DatabaseRead));
         })
         .detach();
