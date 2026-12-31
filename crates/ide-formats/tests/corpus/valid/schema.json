@@ -1,0 +1,7 @@
+{
+  "$schema": "../schema.json",
+  "name": "x",
+  "port": 80,
+  "level": "info",
+  "steps": [{ "kind": "run", "command": "ls" }]
+}
