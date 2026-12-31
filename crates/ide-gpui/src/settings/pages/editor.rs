@@ -69,10 +69,10 @@ fn write_overrides(rows: Vec<Vec<String>>, _: &[Column], current: &Json) -> Json
 }
 
 /// A checkbox for one group of `editor.gutterIconsDisabled`, the list of the groups turned off.
-fn gutter_icon(group: &'static str, label: &'static str) -> Opt {
+fn gutter_icon(group: &'static str, label: &'static str, keywords: &[&'static str]) -> Opt {
     const KEY: &str = "editor.gutterIconsDisabled";
     let off = |value: Json| -> Vec<Json> { value.as_array().cloned().unwrap_or_default() };
-    Opt::custom("Show gutter icons", &[label, "HTTP", "API"], move |draft, page, _, cx| {
+    Opt::custom("Show gutter icons", &[&[label], keywords].concat(), move |draft, page, _, cx| {
         let shown = !off(draft.read(cx).get(KEY, page)).iter().any(|g| g == group);
         let draft = draft.clone();
         Checkbox::new(group)
@@ -163,7 +163,10 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             ))
             .section(Section::new(
                 "Gutter Icons",
-                vec![gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings")],
+                vec![
+                    gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings", &["HTTP", "API"]),
+                    gutter_icon(crate::decor::SUSPEND_CALLS, "Kotlin suspend calls", &["coroutine"]),
+                ],
             ))
             .section(Section::new(
                 "Smart Keys",
