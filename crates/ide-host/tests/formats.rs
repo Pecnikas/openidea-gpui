@@ -17,10 +17,13 @@ const APP: &str = r#"{"type": "object", "required": ["name"], "additionalPropert
     "name": {"type": "string", "description": "The name of the app"},
     "level": {"enum": ["debug", "info"]}}}"#;
 
+/// The diagnostics reported so far, a file at a time.
+type Events = Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>;
+
 struct Fixture {
     host: Arc<Host>,
     root: PathBuf,
-    events: Arc<Mutex<Vec<(PathBuf, Vec<Diagnostic>)>>>,
+    events: Events,
     _dir: tempfile::TempDir,
 }
 
@@ -35,7 +38,7 @@ impl Fixture {
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, text).unwrap();
         }
-        let events: Arc<Mutex<Vec<_>>> = Arc::default();
+        let events: Events = Arc::default();
         let mut config = common::host_config(&base);
         let seen = events.clone();
         config.sink_for = Box::new(move |_| {
