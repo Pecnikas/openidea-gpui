@@ -6349,6 +6349,7 @@ version = "0.1.56"
 dependencies = [
  "dunce",
  "ide-core",
+ "ignore",
  "serde",
  "serde_json",
  "specta",
