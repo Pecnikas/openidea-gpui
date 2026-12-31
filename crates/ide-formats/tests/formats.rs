@@ -202,6 +202,7 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
                 let _ = hover(kind, &text, offset, &|_| Some(schema.clone()));
             }
             let _ = format(kind, &text, "  ", None);
+            let _ = ide_formats::outline(kind, &text);
             for names in ide_formats::names(file(kind, &text)) {
                 assert!(names.places().into_iter().all(|s| text.get(s).is_some()), "{kind:?} {text:?} {names:?}");
             }
@@ -228,6 +229,14 @@ fn yaml_finds_what_the_grammar_does_not() {
     let found = messages(Format::Yaml, "a: [1, 2\n---\nb: 1\nb: 2\n");
     assert_eq!(found.len(), 2, "{found:?}");
     assert_eq!(found[1], "Duplicate key \"b\".");
+}
+
+#[test]
+fn a_bracket_may_stand_under_its_key() {
+    let text = "a:\n  b: [\n    'x # y', # é\n    {d: 2}\n  ]\n  c: 1\n  c: 2\n";
+    let found = check(Format::Yaml, text, &|_| None);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].span.start, found[0].message.as_str()), (text.rfind('c').unwrap(), "Duplicate key \"c\"."));
 }
 
 #[test]
@@ -659,4 +668,51 @@ fn xml_documents() {
         tidy
     );
     assert_eq!(laid(tidy), tidy);
+}
+
+#[test]
+fn the_structure_of_a_file_is_its_keys_and_items() {
+    fn shown(items: &[ide_formats::Outline]) -> String {
+        let one = |o: &ide_formats::Outline| {
+            let detail = o.detail.as_deref().map(|d| format!("={d}")).unwrap_or_default();
+            let children = if o.children.is_empty() { String::new() } else { format!("({})", shown(&o.children)) };
+            format!("{}{detail}{children}", o.name)
+        };
+        items.iter().map(one).collect::<Vec<_>>().join(" ")
+    }
+    let of = |kind, text| shown(&ide_formats::outline(kind, text));
+    assert_eq!(of(Format::Yaml, "a: 1\nb:\n  - name: x\n  - 'y'\n---\nc: true\n"), "a=1 b(0(name=x) 1=y) c=true");
+    assert_eq!(of(Format::Json, "{\"a\": {\"b\": [null]}, \"c\": \"d\"}"), "a(b(0=null)) c=d");
+    assert_eq!(of(Format::Toml, "a = 1\n[b.c]\nd = \"e\"\n"), "a=1 b(c(d=e))");
+}
+
+#[test]
+fn a_reference_below_a_key_loads_once_the_key_is_there() {
+    let main = json!({ "properties": { "tool": { "type": "object", "properties": {
+        "lint": { "$ref": "https://example.com/lint.json" }, "test": { "$ref": "https://example.com/test.json" }
+    } } } });
+    let asked = std::cell::RefCell::new(Vec::new());
+    let fetch = |url: &str| {
+        asked.borrow_mut().push(url.rsplit('/').next().unwrap().to_owned());
+        let value = if url.ends_with("main.json") {
+            main.clone()
+        } else {
+            json!({ "properties": { "line": { "type": "integer" } } })
+        };
+        Some(Arc::new(value))
+    };
+    let load = |text: &str| {
+        let node = ide_formats::yaml::parse(text).0.remove(0);
+        let schema = Arc::new(Schema::load_for("https://example.com/main.json", &node, &[], &mut { fetch }).unwrap());
+        assert!(!schema.lacks(&node));
+        let found = check(Format::Yaml, text, &|_| Some(schema.clone())).len();
+        (schema, found)
+    };
+    let (schema, found) = load("tool: {lint: {line: x}}\n");
+    assert_eq!((found, asked.take()), (1, vec!["main.json".to_owned(), "lint.json".to_owned()]));
+    let other = ide_formats::yaml::parse("tool: {test: {line: x}}\n").0.remove(0);
+    assert!(schema.lacks(&other));
+    // What was loaded before stays.
+    let both = Schema::load_for("https://example.com/main.json", &other, &schema.loaded(), &mut { fetch }).unwrap();
+    assert_eq!(both.loaded(), ["https://example.com/lint.json", "https://example.com/test.json"]);
 }

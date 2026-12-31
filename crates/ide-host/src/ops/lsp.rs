@@ -95,10 +95,13 @@ const EARLY_COMPLETION: std::time::Duration = std::time::Duration::from_millis(1
 pub async fn lsp_completion_triggers(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<String>> {
     let project = host.project(window)?;
     let own = project.formats.completion_triggers(doc);
-    if !own.is_empty() {
-        return Ok(own.iter().map(|t| (*t).to_owned()).collect());
+    let servers = project.lsp.completion_triggers(doc).await;
+    if own.is_empty() {
+        return servers;
     }
-    project.lsp.completion_triggers(doc).await
+    let mut triggers: Vec<String> = own.iter().map(|t| (*t).to_owned()).collect();
+    triggers.extend(servers.unwrap_or_default().into_iter().filter(|t| !own.contains(&t.as_str())));
+    Ok(triggers)
 }
 
 /// `on_early` receives the plugins' items when the language server is slower than they are; the
@@ -175,7 +178,9 @@ async fn completion_answer(
     // CI files name their jobs (`needs`, `extends`), which the schema cannot know.
     let mut jobs = super::yaml::completion(host, window, doc, pos).await;
     // Configuration files the IDE itself knows.
-    jobs.extend(project.formats.completion(doc, pos).await.into_iter().flat_map(|list| list.items));
+    if target == doc {
+        jobs.extend(project.formats.completion(doc, pos).await.into_iter().flat_map(|list| list.items));
+    }
     // Ask the language server and plugin providers (`[[contributes.providers]]`) concurrently. A cold language
     // server takes seconds; what the plugins already know doesn't wait for it.
     let (result, answer) = if let Some((plugins, d)) = plugin_providers(host, window, doc, ProviderKind::Completion) {
@@ -638,6 +643,7 @@ async fn hover_at(
     host.end_request(request);
     let result = match result {
         Ok(Some(hover)) => Ok(Some(hover)),
+        other if target != doc => other,
         other => match project.formats.hover(doc, pos).await {
             Some(hover) => Ok(Some(hover)),
             None => other,

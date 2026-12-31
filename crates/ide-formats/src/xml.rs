@@ -104,7 +104,16 @@ fn scan(text: &str, problems: &mut Vec<Problem>) -> Vec<Part> {
         } else if rest.starts_with("<!DOCTYPE") {
             let mut depth = 0usize;
             let mut quote = None;
-            let end = rest.char_indices().find(|(_, c)| {
+            let mut comment = 0;
+            let end = rest.char_indices().find(|(i, c)| {
+                // Quotes in a comment are only text.
+                if *i < comment {
+                    return false;
+                }
+                if quote.is_none() && rest[*i..].starts_with("<!--") {
+                    comment = rest[*i..].find("-->").map_or(rest.len(), |end| i + end + 3);
+                    return false;
+                }
                 match (quote, c) {
                     (Some(q), c) if q == *c => quote = None,
                     (Some(_), _) => {}
@@ -724,7 +733,7 @@ pub fn format(text: &str, indent: &str) -> Option<String> {
             last_open = false;
             continue;
         }
-        let mut line = |out: &mut String, depth: usize, gap: bool| {
+        let line = |out: &mut String, depth: usize, gap: bool| {
             if !out.is_empty() {
                 // One blank line between two parts stays.
                 out.push_str(if gap { "\n\n" } else { "\n" });

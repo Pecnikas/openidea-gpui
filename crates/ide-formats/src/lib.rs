@@ -305,6 +305,56 @@ pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Sp
     }
 }
 
+/// A key of a document, or an item of a list, for the Structure view.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Outline {
+    /// The key; the index of an item.
+    pub name: String,
+    /// A scalar as it is written.
+    pub detail: Option<String>,
+    pub span: Span,
+    pub name_span: Span,
+    pub children: Vec<Outline>,
+}
+
+/// Entries a Structure view shows; a data file can have millions.
+const MAX_OUTLINE: usize = 20_000;
+
+/// The keys and items of a file whose format has them.
+pub fn outline(format: Format, text: &str) -> Vec<Outline> {
+    fn of(text: &str, node: &Node, left: &mut usize) -> Vec<Outline> {
+        let mut out = Vec::new();
+        let mut add = |name: String, name_span: Span, value: &Node| {
+            if *left == 0 {
+                return;
+            }
+            *left -= 1;
+            let detail = value.is_scalar().then(|| text[value.span.clone()].lines().next().unwrap_or_default());
+            let detail = detail.map(|d| match value.as_str() {
+                Some(s) if d.starts_with(['"', '\'']) => s.lines().next().unwrap_or_default().to_owned(),
+                _ => d.to_owned(),
+            });
+            let span = name_span.start.min(value.span.start)..name_span.end.max(value.span.end);
+            out.push(Outline { name, detail, span, name_span, children: of(text, value, left) });
+        };
+        match &node.data {
+            value::Data::Object(entries) => {
+                entries.iter().for_each(|e| add(e.key.clone(), e.key_span.clone(), &e.value));
+            }
+            value::Data::Array(items) => {
+                items
+                    .iter()
+                    .enumerate()
+                    .for_each(|(i, item)| add(i.to_string(), item.span.start..item.span.start, item));
+            }
+            _ => {}
+        }
+        out
+    }
+    let mut left = MAX_OUTLINE;
+    documents(format, text).0.iter().flat_map(|d| of(text, d, &mut left)).collect()
+}
+
 /// The names the file declares and uses itself.
 pub fn names(file: File<'_>) -> Vec<names::Names> {
     match file.format {

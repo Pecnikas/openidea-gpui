@@ -24,6 +24,8 @@ pub struct Schema {
     /// `$id` and `$anchor` inside the documents: the document and the JSON pointer they stand for.
     ids: HashMap<String, (String, String)>,
     validator: Option<Validator>,
+    /// Schemas that were not loaded: they describe the value at a path the document did not have.
+    deferred: Vec<(Vec<String>, String)>,
     /// Why nothing is validated with it.
     pub problem: Option<String>,
 }
@@ -128,13 +130,93 @@ fn drop_references(value: &mut Value, base: &str, missing: &HashSet<String>) {
     }
 }
 
+/// The references of the main schema that only describe the value of a property: its path, and the URL. Those of
+/// pyproject.toml are twenty schemas of tools, of which a project uses a few.
+fn references_by_path(value: &Value, base: &str, path: &mut Vec<String>, out: &mut Vec<(Vec<String>, String)>) {
+    let Some(properties) = value.get("properties").and_then(Value::as_object) else { return };
+    for (name, schema) in properties {
+        path.push(name.clone());
+        walk(schema, base, &mut |map, base| {
+            if let Some(reference) = map.get("$ref").and_then(Value::as_str).filter(|r| !r.starts_with('#')) {
+                out.push((path.clone(), without_fragment(&join(base, reference)).to_owned()));
+            }
+        });
+        // The longest path wins: it comes last.
+        references_by_path(schema, base, path, out);
+        path.pop();
+    }
+}
+
+fn has(node: &Node, path: &[String]) -> bool {
+    path.iter().try_fold(node, |n, key| n.get(key)).is_some()
+}
+
 impl Schema {
-    /// Loads the schema at `url` and what it refers to; `fetch` gets URLs without fragments and may block.
+    /// Loads the schema at `url` and everything it refers to; `fetch` gets URLs without fragments and may block.
     pub fn load(url: &str, fetch: &mut dyn FnMut(&str) -> Option<Arc<Value>>) -> Option<Self> {
+        Self::load_with(url, None, &[], fetch)
+    }
+
+    /// Only with the schemas `node` needs and the ones in `keep`.
+    pub fn load_for(
+        url: &str,
+        node: &Node,
+        keep: &[String],
+        fetch: &mut dyn FnMut(&str) -> Option<Arc<Value>>,
+    ) -> Option<Self> {
+        Self::load_with(url, Some(node), keep, fetch)
+    }
+
+    /// Whether `node` has a value a schema that was left out describes.
+    pub fn lacks(&self, node: &Node) -> bool {
+        self.deferred.iter().any(|(path, _)| has(node, path))
+    }
+
+    /// The other schemas it was loaded with.
+    pub fn loaded(&self) -> Vec<String> {
+        let main = without_fragment(&self.url);
+        let mut urls: Vec<String> = self.documents.keys().filter(|u| *u != main).cloned().collect();
+        urls.sort();
+        urls
+    }
+
+    fn load_with(
+        url: &str,
+        node: Option<&Node>,
+        keep: &[String],
+        fetch: &mut dyn FnMut(&str) -> Option<Arc<Value>>,
+    ) -> Option<Self> {
         let url = url.to_owned();
         let main = without_fragment(&url).to_owned();
         let mut documents = HashMap::from([(main.clone(), fetch(&main)?)]);
         let mut missing = HashSet::new();
+        let mut deferred = Vec::new();
+        if let Some(node) = node {
+            let document = documents[&main].clone();
+            let mut by_path = Vec::new();
+            references_by_path(&document, &main, &mut Vec::new(), &mut by_path);
+            // The deepest path of each reference is the one that tells most.
+            let mut deepest: HashMap<String, Vec<Vec<String>>> = HashMap::new();
+            for (path, url) in by_path {
+                let paths = deepest.entry(url).or_default();
+                paths.retain(|p| !path.starts_with(p));
+                paths.push(path);
+            }
+            let mut anywhere = HashMap::new();
+            walk(&document, &main, &mut |map, base| {
+                if let Some(reference) = map.get("$ref").and_then(Value::as_str) {
+                    *anywhere.entry(without_fragment(&join(base, reference)).to_owned()).or_insert(0usize) += 1;
+                }
+            });
+            for (url, paths) in deepest {
+                // Used once per path: nothing outside the properties needs it.
+                let only_there = anywhere.get(&url) == Some(&paths.len());
+                if only_there && !keep.contains(&url) && !paths.iter().any(|p| has(node, p)) {
+                    missing.insert(url.clone());
+                    deferred.extend(paths.into_iter().map(|p| (p, url.clone())));
+                }
+            }
+        }
         let mut queue = vec![main];
         while let Some(at) = queue.pop() {
             let document = documents[&at].clone();
@@ -175,7 +257,7 @@ impl Schema {
         for (at, document) in &documents {
             collect_ids(document, at, at, "", &mut ids);
         }
-        let mut schema = Self { url, documents, ids, validator: None, problem: None };
+        let mut schema = Self { url, documents, ids, validator: None, deferred, problem: None };
         match schema.build() {
             Ok(validator) => schema.validator = Some(validator),
             Err(e) => schema.problem = Some(e),
@@ -315,6 +397,24 @@ impl Schema {
                 out.push(Problem { span, message, code, severity, deprecated: false });
             }
             return;
+        }
+        // `soon` where a number or `${{ … }}` belongs: what the other alternatives take says more than the pattern.
+        let only_pattern = |b: &&&Vec<ValidationError<'_>>| {
+            b.iter().all(|e| here(e) && matches!(e.kind(), ValidationErrorKind::Pattern { .. }))
+        };
+        let scalar = root.at(path).is_some_and(Node::is_scalar);
+        if scalar && fitting.iter().all(|b| only_pattern(&b)) {
+            let mut types = BTreeSet::new();
+            for error in branches.iter().flatten().filter(|e| here(e)) {
+                if let ValidationErrorKind::Type { kind } = error.kind() {
+                    types.extend(type_names(kind));
+                }
+            }
+            if !types.is_empty() {
+                let message = type_message(&types.into_iter().collect::<Vec<_>>());
+                out.push(Problem { span, message, code: "type", severity, deprecated: false });
+                return;
+            }
         }
         // Alternatives of a scalar: the accepted values of all of them.
         let mut values = Vec::new();

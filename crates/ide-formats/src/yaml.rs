@@ -75,8 +75,8 @@ pub fn parse(text: &str) -> (Vec<Node>, Vec<Problem>) {
     // The parser stops at a mistake: go on at the next document.
     loop {
         let part = &text[from..];
-        let (found, failed) = parse_part(part, from, &mut documents, &mut problems);
-        let Some(at) = failed.filter(|_| found && problems.len() < crate::json::MAX_PROBLEMS) else { break };
+        let failed = parse_part(part, from, &mut documents, &mut problems);
+        let Some(at) = failed.filter(|_| problems.len() < crate::json::MAX_PROBLEMS) else { break };
         // The mistake may be found at the `---` itself.
         let search = floor(text, at.saturating_sub(4).max(from + 1));
         let Some(next) = text[search..].find("\n---").map(|i| search + i + 1) else { break };
@@ -97,13 +97,57 @@ fn shift(node: &mut Node, by: usize) {
     }
 }
 
-/// Whether it parsed at all, and where it stopped.
-fn parse_part(
-    text: &str,
-    base: usize,
-    documents: &mut Vec<Node>,
-    problems: &mut Vec<Problem>,
-) -> (bool, Option<usize>) {
+/// `text`, with its brackets joined when only their indentation stops the parser.
+fn readable(text: &str) -> Cow<'_, str> {
+    let flow = |e: &saphyr_parser::ScanError| {
+        let line = text.lines().nth(e.marker().line().saturating_sub(1)).unwrap_or_default();
+        e.info().contains("invalid indentation") && line.trim_start().starts_with([']', '}'])
+    };
+    match Parser::new_from_str(text).find_map(Result::err) {
+        Some(e) if flow(&e) => brackets_joined(text),
+        _ => Cow::Borrowed(text),
+    }
+}
+
+/// `]` and `}` on lines of their own, moved behind the line above by blanks in place of what is between: parsers
+/// disagree on whether such a bracket may stand as far left as its key, and people write it there. Every byte keeps
+/// its place.
+fn brackets_joined(text: &str) -> Cow<'_, str> {
+    let mut bytes = text.as_bytes().to_vec();
+    let mut changed = false;
+    // The end of the last line with content, without its comment.
+    let mut kept = 0;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_start_matches(' ');
+        let start = at + line.len() - body.len();
+        if body.starts_with([']', '}']) && kept > 0 {
+            bytes[kept..start].fill(b' ');
+            changed = true;
+        }
+        let code = line.match_indices('#').map(|(i, _)| i).find(|i| {
+            let before = &line[..*i];
+            before.chars().next_back().is_none_or(char::is_whitespace)
+                && before.matches('"').count() % 2 == 0
+                && before.matches('\'').count() % 2 == 0
+        });
+        let code = line[..code.unwrap_or(line.len())].trim_end();
+        if !code.trim().is_empty() {
+            kept = at + code.len();
+        }
+        at += line.len();
+    }
+    match String::from_utf8(bytes) {
+        Ok(joined) if changed => Cow::Owned(joined),
+        _ => Cow::Borrowed(text),
+    }
+}
+
+/// Where it stopped, if it did.
+fn parse_part(text: &str, base: usize, documents: &mut Vec<Node>, problems: &mut Vec<Problem>) -> Option<usize> {
+    let joined = readable(text);
+    let original = text;
+    let text = joined.as_ref();
     let mut b = Builder {
         offsets: Offsets::new(text),
         frames: Vec::new(),
@@ -120,7 +164,7 @@ fn parse_part(
             Ok((event, span)) => b.event(event, span),
             Err(e) => {
                 let at = b.offsets.byte(e.marker().index());
-                b.problems.push(Problem::error(error_span(text, at), message(e.info()), "syntax"));
+                b.problems.push(Problem::error(error_span(original, at), message(e.info()), "syntax"));
                 failed = Some(base + at);
                 break;
             }
@@ -136,7 +180,7 @@ fn parse_part(
         p.span = p.span.start + base..p.span.end + base;
         p
     }));
-    (true, failed)
+    failed
 }
 
 fn floor(text: &str, at: usize) -> usize {
@@ -391,8 +435,13 @@ fn anchor_before(text: &str, at: usize) -> Option<Span> {
     Some(start..end)
 }
 
-/// The anchors of the file with their aliases; up to a syntax error.
+/// The anchors of the file with their aliases; none while it has a syntax error, or Rename would miss some.
 pub fn names(text: &str) -> Vec<Names> {
+    let joined = readable(text);
+    let text = joined.as_ref();
+    if Parser::new_from_str(text).any(|e| e.is_err()) {
+        return Vec::new();
+    }
     let offsets = Offsets::new(text);
     let mut out: Vec<Names> = Vec::new();
     let mut ids: HashMap<usize, usize> = HashMap::new();
