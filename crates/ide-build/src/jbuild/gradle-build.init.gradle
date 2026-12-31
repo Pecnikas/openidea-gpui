@@ -3,7 +3,7 @@
 // so neither the language server nor a terminal `gradle` writes what the IDE runs. The task
 // `openideaBuildModel` (-Popenidea.build.model=<file>) runs what generates sources, processes the
 // resources and writes, as JSON, each source set's roots, classpaths and how JavaCompile compiles it:
-// the same model the Maven extension writes (java/java-build, BuildModel).
+// the same model the Maven extension writes (toolkits/java/java-build, BuildModel).
 import groovy.json.JsonOutput
 import org.gradle.api.tasks.compile.AbstractCompile
 import org.gradle.api.tasks.compile.JavaCompile
