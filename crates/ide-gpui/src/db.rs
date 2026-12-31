@@ -1085,7 +1085,7 @@ pub struct DatabasePanel {
     skipped: String,
     expanded: HashSet<Node>,
     schemas: HashMap<String, Vec<String>>,
-    /// Shown once the tables of its schema are read.
+    /// Shown once the tables and columns around it are read.
     awaited: Option<Node>,
     tables: HashMap<(String, String), Vec<TableInfo>>,
     /// The tables unfolded so far, with their columns.
@@ -1369,10 +1369,7 @@ impl DatabasePanel {
                         let tables = this.arrange(tables);
                         let read = Node::Schema(id.clone(), schema.clone());
                         this.tables.insert((id, schema), tables);
-                        let within = |n: &Node| std::iter::successors(n.parent(), Node::parent).any(|p| p == read);
-                        if let Some(node) = this.awaited.take_if(|n| within(n)) {
-                            this.reveal(node, cx);
-                        }
+                        this.listed(&read, cx);
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -1383,18 +1380,28 @@ impl DatabasePanel {
         .detach();
     }
 
-    /// Selects a table or column of a connected data source, reading the tables of its schema first when they were not.
+    /// Selects a table or column of a connected data source, first reading what the tree has not listed yet.
     pub fn show_node(&mut self, node: Node, cx: &mut Context<Self>) {
-        let schema = std::iter::successors(Some(node.clone()), Node::parent).find_map(|n| match n {
-            Node::Schema(id, schema) => Some((id, schema)),
-            _ => None,
-        });
-        match schema.filter(|key| !self.tables.contains_key(key)) {
-            Some((id, schema)) => {
-                self.awaited = Some(node);
-                self.load_tables(id, schema, cx);
+        for listed in std::iter::successors(node.parent(), Node::parent) {
+            match &listed {
+                Node::Schema(id, schema) if !self.tables.contains_key(&(id.clone(), schema.clone())) => {
+                    self.load_tables(id.clone(), schema.clone(), cx);
+                }
+                Node::Table(..) if !self.columns.contains_key(&listed) => self.load_columns(listed.clone(), cx),
+                _ => continue,
             }
-            None => self.reveal(node, cx),
+            self.awaited = Some(node);
+            return;
+        }
+        self.awaited = None;
+        self.reveal(node, cx);
+    }
+
+    /// What was read under `parent` may be what the awaited node waits for.
+    fn listed(&mut self, parent: &Node, cx: &mut Context<Self>) {
+        let within = |n: &Node| std::iter::successors(n.parent(), Node::parent).any(|p| p == *parent);
+        if let Some(node) = self.awaited.take_if(|n| within(n)) {
+            self.show_node(node, cx);
         }
     }
 
