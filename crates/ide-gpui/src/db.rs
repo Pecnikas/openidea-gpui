@@ -1313,6 +1313,7 @@ impl DatabasePanel {
         let key = id.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_connect(&host, &w, key.clone()).await?;
+            crate::sqlstrings::forget(&host, &w, &key).await;
             ops::db::db_schemas(&host, &w, key).await
         });
         let generation = self.generation;
@@ -1332,6 +1333,7 @@ impl DatabasePanel {
                             this.load_tables(id.clone(), only.clone(), cx);
                         }
                         this.schemas.insert(id, schemas);
+                        this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
                     }
                     Err(e) => {
                         this.expanded.remove(&Node::Source(id));
