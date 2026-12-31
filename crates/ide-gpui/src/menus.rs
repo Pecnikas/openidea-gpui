@@ -987,8 +987,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::gojet::RegenerateGoJetCode, |this, window, cx| {
         crate::gojet::regenerate(this, window, cx)
     });
-    on!(project == Some(true), crate::gojet::ShowGoJetTable, |this, window, cx| {
-        crate::gojet::show_table(this, window, cx)
+    on!(project == Some(true), crate::gojet::ShowGoJetTable, |this, _, cx| {
+        crate::gojet::show_table(this, cx)
     });
     macro_rules! go_module {
         ($($action:ident $op:ident),*) => {$(
