@@ -385,7 +385,7 @@ fn suspend_calls_have_a_gutter_icon_that_follows_the_text(cx: &mut TestAppContex
     rig.until_clocked("one icon less", |cx| rows(cx) == [5]);
 
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let mut set = |rig: &mut common::Rig, value: &str| {
+    let set = |rig: &mut common::Rig, value: &str| {
         let scope = ide_workspace::settings::SettingsScope::Global;
         let key = "editor.gutterIconsDisabled";
         ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), value.into()).unwrap();
