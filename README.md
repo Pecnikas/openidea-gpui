@@ -20,7 +20,7 @@
 | --- | --- |
 | **0.2 s** | to open a project window |
 | **344 MB** | of memory with a 4,700-file project open |
-| **216 MB** | Linux download, app and remote server, no JVM or browser engine |
+| **~250 MB** | Linux download, app and remote server, no JVM or browser engine |
 | **121** | languages and file formats |
 | **90** | language servers and **15** debug adapters, preconfigured |
 | **16,000+** | automated tests |
