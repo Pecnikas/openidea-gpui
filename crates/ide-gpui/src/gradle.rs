@@ -944,7 +944,21 @@ impl GradlePanel {
 
     /// Double-click or Run: the task (or configuration) of the row runs in the Run window.
     pub fn run_row(&mut self, key: &str, cx: &mut Context<Self>) {
-        let Some(config) = self.config_of(key, cx) else { return };
+        if let Some(config) = self.config_of(key, cx) {
+            self.run(config, cx);
+        }
+    }
+
+    /// The configuration of `task` of one project, by their places in the models.
+    pub fn task_config(&self, build: usize, project: usize, task: &str) -> Option<RunConfig> {
+        let (model, root) = (self.models.get(build)?, self.root.clone().unwrap_or_default());
+        let has_test = has_test_task(std::slice::from_ref(model));
+        let project = model.projects.get(project)?;
+        Some(task_config(&root, model, project, &[task.to_owned()], self.options(), has_test))
+    }
+
+    /// Runs `config` in the Run window.
+    pub fn run(&mut self, config: RunConfig, cx: &mut Context<Self>) {
         let Some(ws) = self.workspace.upgrade() else { return };
         let run = ws.read(cx).run_bar().read(cx).run().clone();
         run.update(cx, |r, cx| r.start(config, cx));
