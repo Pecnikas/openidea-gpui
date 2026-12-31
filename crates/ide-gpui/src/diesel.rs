@@ -229,7 +229,7 @@ pub fn new_migration(ws: &mut Workspace, window: &mut Window, cx: &mut Context<W
     let Some(folder) = migrations(&root, file.as_deref()) else {
         return ws.notify(
             Level::Info,
-            "No diesel.toml was found. Set Diesel up with `diesel setup`, or add an empty diesel.toml.".into(),
+            "No diesel.toml was found. Set Diesel up with `diesel setup`, or add an empty diesel.toml.",
             cx,
         );
     };
