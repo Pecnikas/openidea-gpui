@@ -357,8 +357,8 @@ mod tests {
         ] {
             let text = format!("{before}{sql}{after}");
             assert_eq!(name_of(lang, &text, "SELECT").as_deref(), Some("keyword"), "{text}");
-            if lang == "go" {
-                // Go's SQL needs no comment.
+            if matches!(lang, "go" | "rust") {
+                // Their SQL needs no comment.
                 continue;
             }
             let plain = text.replacen("language=SQL", "language:SQL", 1);
