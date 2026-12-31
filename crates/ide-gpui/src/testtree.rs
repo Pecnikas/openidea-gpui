@@ -656,6 +656,14 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "rustc" => return config.is_test.then_some(Framework::Cargo),
         "npm" | "deno" | "bun" => return Some(Framework::Js),
         "pytest" => return Some(Framework::Pytest),
+        // `go run`, `go generate` and `go mod` run no tests.
+        "go" if config
+            .args
+            .first()
+            .is_some_and(|a| matches!(a.as_str(), "run" | "generate" | "mod" | "work" | "get")) =>
+        {
+            return None;
+        }
         "go" => return Some(Framework::Go),
         "gradle" | "maven" | "junit" => return Some(Framework::Jvm),
         "sbt" => return Some(Framework::Sbt),
@@ -4970,6 +4978,8 @@ test_a.py::test_skip PASSED                                              [100%]
     fn frameworks_are_told_from_kind_and_command() {
         let f = |k, c, a: &[&str]| framework_of(&cfg(k, c, a));
         assert_eq!(f("go", "go", &["test"]), Some(Framework::Go));
+        assert_eq!(f("go", "go", &["run", "./cmd/app"]), None);
+        assert_eq!(f("go", "go", &["mod", "tidy"]), None);
         assert_eq!(f("", "python", &["-m", "pytest"]), Some(Framework::Pytest));
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));
