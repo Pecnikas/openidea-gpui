@@ -1,7 +1,8 @@
-//! HOCON, nginx and systemd: the analyses of `ide_language::conf` as this crate's answers. They read the files next to
-//! the document, which together are one configuration.
+//! HOCON, nginx and systemd units: the analyses of `ide_language::conf` as [`Support`]. They read the files next to the
+//! document, which together are one configuration.
 
-use crate::{Context, File, Format, Item, ItemKind, Problem, Severity, Span};
+use crate::names::Names;
+use crate::{Context, File, Item, ItemKind, Problem, Severity, Span, Support, Target};
 use ide_language::conf::hocon::Layers;
 use ide_language::conf::nginx::Site;
 use ide_language::conf::systemd::Unit;
@@ -17,68 +18,60 @@ struct Files<'a> {
 
 impl ConfFiles for Files<'_> {
     fn read(&self, path: &Path) -> Option<Arc<str>> {
-        if path == self.file.path { Some(self.file.text.into()) } else { (self.context.read)(path) }
+        if path == self.file.path { Some(self.file.text.into()) } else { (self.context.read)(path).map(Into::into) }
     }
 
     fn list(&self, dir: &Path) -> Vec<String> {
-        (self.context.list)(dir)
+        (self.context.list)(dir).into_iter().map(|n| n.trim_end_matches('/').to_owned()).collect()
     }
 }
 
-enum Analysis {
-    Hocon(Layers),
-    Nginx(Site),
-    Systemd(Unit),
+impl Files<'_> {
+    fn layers(&self) -> Layers {
+        Layers::load(self.file.path, self, self.context.cancelled)
+    }
+
+    fn site(&self) -> Site {
+        Site::load(self.file.path, self, self.context.cancelled)
+    }
+
+    fn unit(&self) -> Option<Unit> {
+        Unit::load(self.file.path, self)
+    }
+
+    fn targets(&self, places: Vec<Location>) -> Vec<Target> {
+        let target = |place: Location| {
+            let own = place.path == self.file.path;
+            let file = if own { None } else { Some((place.path.clone(), self.read(&place.path)?.to_string())) };
+            Some(Target { file, span: place.span.into() })
+        };
+        places.into_iter().filter_map(target).collect()
+    }
+
+    /// Where the name at `offset` is set; on one of these places the others and what uses it.
+    fn declared(&self, offset: usize, set: Vec<Location>, mentions: impl FnOnce() -> Vec<Location>) -> Vec<Target> {
+        let here = |l: &Location| l.path == self.file.path && !l.span.is_empty() && l.span.touches(offset);
+        if !set.iter().any(here) {
+            return self.targets(set);
+        }
+        self.targets(mentions().into_iter().filter(|l| !here(l)).collect())
+    }
 }
 
-fn analysis(files: &Files<'_>) -> Option<Analysis> {
-    let path = files.file.path;
-    Some(match files.file.format {
-        Format::Hocon => Analysis::Hocon(Layers::load(path, files, files.context.cancelled)),
-        Format::Nginx => Analysis::Nginx(Site::load(path, files, files.context.cancelled)),
-        _ => Analysis::Systemd(Unit::load(path, files)?),
-    })
-}
-
-fn span(span: conf::Span) -> Span {
-    span.into()
-}
-
-pub(crate) fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
-    let problems = match analysis(&Files { file, context }) {
-        Some(Analysis::Hocon(layers)) => layers.problems(file.path),
-        Some(Analysis::Nginx(site)) => site.problems(file.path),
-        Some(Analysis::Systemd(unit)) => unit.problems(),
-        None => Vec::new(),
-    };
-    let severity = |s| match s {
-        conf::Severity::Error => Severity::Error,
-        conf::Severity::Warning => Severity::Warning,
-        conf::Severity::Hint => Severity::Hint,
-    };
+fn problems(found: Vec<conf::Problem>) -> Vec<Problem> {
     let problem = |p: conf::Problem| Problem {
-        span: span(p.span),
-        severity: severity(p.severity),
-        message: p.message,
-        code: p.code,
-        deprecated: false,
+        severity: match p.severity {
+            conf::Severity::Error => Severity::Error,
+            conf::Severity::Warning => Severity::Warning,
+            conf::Severity::Hint => Severity::Hint,
+        },
+        ..Problem::error(p.span.into(), p.message, p.code)
     };
-    problems.into_iter().map(problem).collect()
+    found.into_iter().map(problem).collect()
 }
 
-pub(crate) fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
-    let files = Files { file, context };
-    let found = match analysis(&files) {
-        Some(Analysis::Hocon(layers)) => layers.suggestions(file.path, offset, &files),
-        Some(Analysis::Nginx(site)) => site.suggestions(file.path, offset, &files),
-        Some(Analysis::Systemd(unit)) => unit.suggestions(offset, &files),
-        None => Vec::new(),
-    };
-    found.into_iter().map(item).collect()
-}
-
-fn item(of: Suggestion) -> Item {
-    Item {
+fn items(found: Vec<Suggestion>) -> Vec<Item> {
+    let item = |of: Suggestion| Item {
         label: of.label,
         kind: match of.kind {
             SuggestionKind::Key => ItemKind::Property,
@@ -90,42 +83,142 @@ fn item(of: Suggestion) -> Item {
         detail: of.detail,
         documentation: of.documentation,
         insert: crate::complete::escape(&of.insert),
-        replace: span(of.replace),
+        replace: of.replace.into(),
         deprecated: false,
         required: false,
+    };
+    found.into_iter().map(item).collect()
+}
+
+fn hovered(found: Option<(conf::Span, String)>) -> Option<(Span, String)> {
+    found.map(|(span, text)| (span.into(), text))
+}
+
+pub(crate) struct Hocon;
+
+impl Support for Hocon {
+    fn name(&self) -> &'static str {
+        "HOCON"
+    }
+
+    fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+        problems(Files { file, context }.layers().problems(file.path))
+    }
+
+    fn complete(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+        let files = Files { file, context };
+        items(files.layers().suggestions(file.path, offset, &files))
+    }
+
+    fn triggers(&self) -> &'static [&'static str] {
+        &[".", "{", "\""]
+    }
+
+    fn hover(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+        hovered(Files { file, context }.layers().hover(file.path, offset))
+    }
+
+    fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let files = Files { file, context };
+        let layers = files.layers();
+        files.declared(offset, layers.targets(file.path, offset), || layers.references_at(file.path, offset))
+    }
+
+    fn references(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let files = Files { file, context };
+        files.targets(files.layers().references_at(file.path, offset))
+    }
+
+    fn names(&self, file: File<'_>) -> Vec<Names> {
+        let layers = Files { file, context: &Context::NONE }.layers();
+        names(layers.names(file.path))
+    }
+
+    fn reads_others(&self) -> bool {
+        true
     }
 }
 
-pub(crate) fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
-    let files = Files { file, context };
-    let (at, text) = match analysis(&files)? {
-        Analysis::Hocon(layers) => layers.hover(file.path, offset),
-        Analysis::Nginx(site) => site.hover(file.path, offset),
-        Analysis::Systemd(unit) => unit.hover(offset, &files),
-    }?;
-    Some((span(at), text))
-}
+pub(crate) struct Nginx;
 
-/// Where the name at a place is set, and every mention of it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Links {
-    pub targets: Vec<Location>,
-    pub mentions: Vec<Location>,
-}
-
-/// What the name, include or unit at `offset` leads to. `None` for other formats.
-pub fn links(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<Links> {
-    if !file.format.has_neighbours() {
-        return None;
+impl Support for Nginx {
+    fn name(&self) -> &'static str {
+        "nginx"
     }
-    let files = Files { file, context };
-    Some(match analysis(&files)? {
-        Analysis::Hocon(layers) => {
-            Links { targets: layers.targets(file.path, offset), mentions: layers.references_at(file.path, offset) }
-        }
-        Analysis::Nginx(site) => {
-            Links { targets: site.targets(file.path, offset), mentions: site.references_at(file.path, offset) }
-        }
-        Analysis::Systemd(unit) => Links { targets: unit.targets(offset, &files), mentions: Vec::new() },
-    })
+
+    fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+        problems(Files { file, context }.site().problems(file.path))
+    }
+
+    fn complete(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+        let files = Files { file, context };
+        items(files.site().suggestions(file.path, offset, &files))
+    }
+
+    fn triggers(&self) -> &'static [&'static str] {
+        &["$", "/"]
+    }
+
+    fn hover(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+        hovered(Files { file, context }.site().hover(file.path, offset))
+    }
+
+    fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let files = Files { file, context };
+        let site = files.site();
+        files.declared(offset, site.targets(file.path, offset), || site.references_at(file.path, offset))
+    }
+
+    fn references(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let files = Files { file, context };
+        files.targets(files.site().references_at(file.path, offset))
+    }
+
+    fn names(&self, file: File<'_>) -> Vec<Names> {
+        let site = Files { file, context: &Context::NONE }.site();
+        names(site.names(file.path))
+    }
+
+    fn reads_others(&self) -> bool {
+        true
+    }
+}
+
+pub(crate) struct Systemd;
+
+impl Support for Systemd {
+    fn name(&self) -> &'static str {
+        "systemd"
+    }
+
+    fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+        problems(Files { file, context }.unit().map(|u| u.problems()).unwrap_or_default())
+    }
+
+    fn complete(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+        let files = Files { file, context };
+        items(files.unit().map(|u| u.suggestions(offset, &files)).unwrap_or_default())
+    }
+
+    fn triggers(&self) -> &'static [&'static str] {
+        &["[", "="]
+    }
+
+    fn hover(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+        let files = Files { file, context };
+        hovered(files.unit()?.hover(offset, &files))
+    }
+
+    fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+        let files = Files { file, context };
+        files.targets(files.unit().map(|u| u.targets(offset, &files)).unwrap_or_default())
+    }
+}
+
+fn names(found: Vec<conf::NameUse>) -> Vec<Names> {
+    let spans = |spans: Vec<conf::Span>| spans.into_iter().map(Span::from).collect();
+    found
+        .into_iter()
+        .map(|n| Names { name: n.name, kind: "name", declared: spans(n.set), used: spans(n.used) })
+        .collect()
 }

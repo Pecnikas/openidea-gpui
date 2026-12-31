@@ -361,6 +361,12 @@ async fn a_configuration_of_several_files_is_one() {
     assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 2)]);
     assert!(f.completion(dev, 1, 8).await.contains(&"db.host".to_owned()));
 
+    // On a key that several layers set: the other ones.
+    let found = goto(dev, 0, 4).await.unwrap();
+    assert_eq!(found.iter().map(line).collect::<Vec<_>>(), [("application.conf".to_owned(), 1)]);
+    let marks = ops::lsp::lsp_document_highlights(&f.host, "main", main, Pos::new(0, 4)).await.unwrap();
+    assert_eq!(marks.iter().map(|m| m.range.start.line).collect::<Vec<_>>(), [0, 3]);
+
     let site = f.show("nginx/conf.d/b.conf").await;
     f.problems("nginx/conf.d/b.conf", &["`;` is missing after `listen 80`"]).await;
     let found = goto(site, 2, 35).await.unwrap();

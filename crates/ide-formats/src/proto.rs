@@ -3,7 +3,7 @@
 
 use crate::names::Names;
 use crate::value::Span;
-use crate::{Context, Item, ItemKind, Problem, Severity};
+use crate::{Context, Item, ItemKind, Problem, Severity, Target};
 use miette::Diagnostic;
 use protox::Compiler;
 use protox::file::{ChainFileResolver, File, FileResolver, GoogleFileResolver};
@@ -610,13 +610,6 @@ fn known<'d>(own: &'d Outline, files: &'d [Imported]) -> HashMap<&'d str, usize>
         }
     }
     known
-}
-
-/// Where a type or an import is: the file (`None`: this one) with its text, and the place in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Target {
-    pub file: Option<(PathBuf, String)>,
-    pub span: Span,
 }
 
 pub fn definition(text: &str, offset: usize, context: &Context<'_>) -> Option<Target> {

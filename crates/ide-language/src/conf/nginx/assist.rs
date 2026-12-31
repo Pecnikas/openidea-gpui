@@ -1,11 +1,13 @@
 //! What the editor offers in a file: problems, hints, navigation and completion.
 
-use super::super::{ConfFiles, Location, Problem, Span, Suggestion, SuggestionKind, TextIndex, nearest, normalized};
+use super::super::{
+    ConfFiles, Location, NameUse, Problem, Span, Suggestion, SuggestionKind, TextIndex, nearest, normalized,
+};
 use super::is_table;
 use super::parse::{Directive, Word};
 use super::reference::{Entry, Family};
 use super::site::{Context, Named, Site, SiteFile};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 /// A directive with the context it stands in.
@@ -250,6 +252,21 @@ impl Site {
             }
         }
         Vec::new()
+    }
+
+    /// The upstreams, variables and named locations of the file with their places in it.
+    pub fn names(&self, path: &Path) -> Vec<NameUse> {
+        let Some(&file) = self.indexes(path).first() else { return Vec::new() };
+        // The kinds do not share their names: a variable has `$`, a location `@`.
+        let mut out: BTreeMap<&str, NameUse> = BTreeMap::new();
+        let set = self.upstreams.iter().map(|u| &u.named).chain(&self.variables).chain(&self.locations);
+        for named in set.filter(|n| n.file == file) {
+            out.entry(&named.name).or_default().set.push(named.span);
+        }
+        for named in self.passes.iter().chain(&self.uses).chain(&self.jumps).filter(|n| n.file == file) {
+            out.entry(&named.name).or_default().used.push(named.span);
+        }
+        out.into_iter().map(|(name, names)| NameUse { name: name.to_owned(), ..names }).collect()
     }
 
     /// What can stand at `offset`.

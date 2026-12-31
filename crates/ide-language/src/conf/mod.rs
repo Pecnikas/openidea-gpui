@@ -95,6 +95,14 @@ pub struct Location {
     pub span: Span,
 }
 
+/// A name with the places of one file that set and use it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NameUse {
+    pub name: String,
+    pub set: Vec<Span>,
+    pub used: Vec<Span>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SuggestionKind {
     Key,

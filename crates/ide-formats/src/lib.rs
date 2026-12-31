@@ -4,7 +4,7 @@
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
 mod complete;
-pub mod conf;
+mod conf;
 mod docker;
 pub mod json;
 mod make;
@@ -12,6 +12,7 @@ pub mod names;
 mod plain;
 pub mod proto;
 pub mod schema;
+pub mod support;
 pub mod toml;
 pub mod value;
 mod xml;
@@ -21,6 +22,7 @@ pub use complete::{Item, ItemKind};
 use schema::Schema;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+pub use support::{Support, Target};
 use value::Node;
 pub use value::Span;
 
@@ -65,9 +67,8 @@ pub enum Format {
     Properties,
     Proto,
     Xml,
-    Hocon,
-    Nginx,
-    Systemd,
+    /// One of [`support::SUPPORTED`], by its name.
+    Other(&'static str),
 }
 
 /// A text with what tells its dialect.
@@ -81,6 +82,9 @@ pub struct File<'a> {
 impl Format {
     /// The format of a language of the IDE, by its id.
     pub fn of(language: &str, path: &Path) -> Option<Self> {
+        if let Some(own) = support::of(language, path) {
+            return Some(Self::Other(own.name()));
+        }
         Some(match language {
             "toml" => Self::Toml,
             // Tools read these with comments, whatever the extension says.
@@ -95,9 +99,6 @@ impl Format {
             "properties" => Self::Properties,
             "proto" => Self::Proto,
             "xml" => Self::Xml,
-            "hocon" => Self::Hocon,
-            "nginx" => Self::Nginx,
-            "systemd" => Self::Systemd,
             _ => return None,
         })
     }
@@ -114,10 +115,26 @@ impl Format {
             Self::Properties => "Properties",
             Self::Proto => "Protobuf",
             Self::Xml => "XML",
-            Self::Hocon => "HOCON",
-            Self::Nginx => "nginx",
-            Self::Systemd => "systemd",
+            Self::Other(name) => name,
         }
+    }
+
+    /// What serves it, unless it is built in.
+    pub fn support(self) -> Option<&'static dyn Support> {
+        match self {
+            Self::Other(name) => support::named(name),
+            _ => None,
+        }
+    }
+
+    /// Whether its answers depend on other files.
+    pub fn reads_others(self) -> bool {
+        self == Self::Proto || self.support().is_some_and(Support::reads_others)
+    }
+
+    /// Whether [`names`] mean nothing outside the file. Programs read the variables of a `.env`.
+    pub fn renames(self) -> bool {
+        matches!(self, Self::Dockerfile | Self::Yaml | Self::Xml) || self.support().is_some_and(Support::renames)
     }
 
     /// Whether a JSON Schema can describe it.
@@ -125,14 +142,10 @@ impl Format {
         matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Yaml)
     }
 
-    /// Whether the files around a document are a part of what it means: a change of one can change the problems of another.
-    pub fn has_neighbours(self) -> bool {
-        matches!(self, Self::Hocon | Self::Nginx | Self::Systemd)
-    }
-
     /// Whether [`format`] lays it out.
     pub fn can_format(self) -> bool {
         matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Xml)
+            || self.support().is_some_and(Support::can_format)
     }
 
     /// How serious a value the schema does not accept is: what the format's server says.
@@ -155,9 +168,7 @@ impl Format {
             Self::Proto => &[".", "\"", "(", "<"],
             Self::Xml => &["<", "/", " ", "\""],
             Self::Makefile => &[],
-            Self::Hocon => &[".", "{", "\""],
-            Self::Nginx => &["$", "/"],
-            Self::Systemd => &["[", "="],
+            Self::Other(_) => self.support().map_or(&[], Support::triggers),
         }
     }
 }
@@ -249,13 +260,16 @@ pub struct Context<'a> {
     pub import: &'a dyn Fn(&str) -> Option<(PathBuf, String)>,
     /// Every name that can be imported.
     pub imports: &'a dyn Fn() -> Vec<String>,
+    /// The project folder, when the file is in one.
+    pub root: Option<&'a Path>,
+    /// The text of any file: as it is in an editor, else on disk.
+    pub read: &'a dyn Fn(&Path) -> Option<String>,
+    /// The names in a folder, those of folders with a `/` at the end.
+    pub list: &'a dyn Fn(&Path) -> Vec<String>,
+    /// Whether the answer is no longer wanted.
+    pub cancelled: &'a dyn Fn() -> bool,
     /// One level of indentation.
     pub indent: &'a str,
-    /// Any file by its path, as it is in the editor or on disk.
-    pub read: &'a dyn Fn(&Path) -> Option<Arc<str>>,
-    /// The names of the files and folders of a folder.
-    pub list: &'a dyn Fn(&Path) -> Vec<String>,
-    pub cancelled: &'a dyn Fn() -> bool,
 }
 
 impl Context<'static> {
@@ -265,22 +279,25 @@ impl Context<'static> {
         siblings: &Vec::new,
         import: &|_| None,
         imports: &Vec::new,
-        indent: "  ",
+        root: None,
         read: &|_| None,
         list: &|_| Vec::new(),
         cancelled: &|| false,
+        indent: "  ",
     };
 }
 
 /// Every problem of a file; those of a schema only where the syntax is sound.
 pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
+    if let Some(support) = file.format.support() {
+        return support.check(file, context);
+    }
     let File { format, path, text } = file;
     match format {
         Format::Dockerfile => return docker::check(text),
         Format::Makefile => return make::check(text),
         Format::Proto => return proto::check(text, context),
         Format::Xml => return xml::check(text),
-        Format::Hocon | Format::Nginx | Format::Systemd => return conf::check(file, context),
         Format::Dotenv | Format::Ini | Format::Properties => return plain::check(format, path, text),
         _ => {}
     }
@@ -311,14 +328,29 @@ pub fn format(format: Format, text: &str, indent: &str, config: Option<&str>) ->
     }
 }
 
+/// Where the name at `offset` is declared, when that takes more than [`names`].
+pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    match file.format {
+        Format::Proto => proto::definition(file.text, offset, context).into_iter().collect(),
+        format => format.support().map(|s| s.definition(file, offset, context)).unwrap_or_default(),
+    }
+}
+
+/// The usages of the name at `offset`, when that takes more than [`names`].
+pub fn references(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    file.format.support().map(|s| s.references(file, offset, context)).unwrap_or_default()
+}
+
 /// What the caret can become.
 pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
+    if let Some(support) = file.format.support() {
+        return support.complete(file, offset, context);
+    }
     match file.format {
         Format::Dockerfile => docker::complete(file.text, offset),
         Format::Makefile => Vec::new(),
         Format::Proto => proto::complete(file.text, offset, context),
         Format::Xml => xml::complete(file.text, offset, context),
-        Format::Hocon | Format::Nginx | Format::Systemd => conf::complete(file, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
         }
@@ -328,12 +360,14 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
 
 /// Markdown about what is at `offset`, and the text it is about.
 pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
+    if let Some(support) = file.format.support() {
+        return support.hover(file, offset, context);
+    }
     match file.format {
         Format::Dockerfile => docker::hover(file.text, offset),
         Format::Makefile => None,
         Format::Proto => proto::hover(file.text, offset, context),
         Format::Xml => xml::hover(file.text, offset, context),
-        Format::Hocon | Format::Nginx | Format::Systemd => conf::hover(file, offset, context),
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
         format => complete::hover(format, file.text, offset, context.schema),
     }
@@ -391,6 +425,9 @@ pub fn outline(format: Format, text: &str) -> Vec<Outline> {
 
 /// The names the file declares and uses itself.
 pub fn names(file: File<'_>) -> Vec<names::Names> {
+    if let Some(support) = file.format.support() {
+        return support.names(file);
+    }
     match file.format {
         Format::Dockerfile => docker::names(file.text),
         Format::Proto => proto::names(file.text),

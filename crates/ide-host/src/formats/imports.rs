@@ -44,7 +44,7 @@ impl<'f> Imports<'f> {
     }
 
     /// The text as it is in the editor, or on disk.
-    fn read(&self, path: &Path) -> Option<String> {
+    pub fn read(&self, path: &Path) -> Option<String> {
         if let Some(text) = self.formats.documents.text_of(path) {
             return Some(text);
         }
@@ -52,24 +52,16 @@ impl<'f> Imports<'f> {
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
     }
 
-    /// A file next to the document or named by it. A project that is not trusted reads its own files only.
-    pub fn file(&self, path: &Path) -> Option<String> {
-        let path = lexical(path);
-        let trusted = self.formats.trusted.load(std::sync::atomic::Ordering::Acquire);
-        let near = self.from.parent().is_some_and(|dir| path.starts_with(dir));
-        (trusted || near || path.starts_with(&self.formats.root)).then(|| self.read(&path))?
-    }
-
-    /// The names of the files and folders of a folder, by the same rule.
-    pub fn list(&self, dir: &Path) -> Vec<String> {
-        let dir = lexical(dir);
-        let trusted = self.formats.trusted.load(std::sync::atomic::Ordering::Acquire);
-        let near = self.from.parent().is_some_and(|own| dir.starts_with(own));
-        if !(trusted || near || dir.starts_with(&self.formats.root)) {
-            return Vec::new();
-        }
-        let entries = std::fs::read_dir(dir).into_iter().flatten().flatten().take(MAX_FILES);
-        entries.filter_map(|e| e.file_name().into_string().ok()).collect()
+    pub fn list(&self, folder: &Path) -> Vec<String> {
+        let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().take(MAX_FILES);
+        let mut names: Vec<String> = entries
+            .map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                if e.path().is_dir() { name + "/" } else { name }
+            })
+            .collect();
+        names.sort();
+        names
     }
 
     /// A schema location: a URL, a file beside the document, or a schema that comes with the IDE.
