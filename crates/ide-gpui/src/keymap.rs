@@ -1113,6 +1113,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         #[cfg(target_os = "macos")]
         a::<PodUpdate>("Build", "cocoapods.update", "Pod Update"),
         a::<BuildProject>("Run", "build.buildProject", "Build Project"),
+        a::<crate::jooq::RegenerateJooqSources>("Build", "jooq.regenerateSources", "Regenerate jOOQ Sources"),
         a::<StartDebug>("Run", "run.debug", "Debug"),
         a::<StopDebug>("Debugger", "debug.stop", "Stop Debugging"),
         a::<ToggleBreakpoint>("Debugger", "debug.toggleBreakpoint", "Toggle Line Breakpoint"),

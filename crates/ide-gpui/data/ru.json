@@ -1377,6 +1377,8 @@
   "Reformat Code": "Переформатировать код",
   "Reformat with Prettier": "Форматировать с помощью Prettier",
   "Refresh": "Обновить",
+  "Regenerate jOOQ Sources": "Пересоздать исходники jOOQ",
+  "No jOOQ code generation task found in the Gradle projects.": "В проектах Gradle не найдена задача генерации кода jOOQ.",
   "Regenerate Xcode Project": "Пересоздать проект Xcode",
   "Regular expression": "Регулярное выражение",
   "Regular expression, e.g. \\bNOTE\\b": "Регулярное выражение, например \\bNOTE\\b",
