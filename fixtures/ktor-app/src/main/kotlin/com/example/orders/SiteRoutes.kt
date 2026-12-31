@@ -12,11 +12,11 @@ import io.ktor.sse.ServerSentEvent
 import io.ktor.websocket.Frame
 import io.ktor.websocket.readText
 
-fun Application.configureSiteRouting() {
+fun Application.configureSiteRouting(greeting: String) {
     routing {
         get("/health") { call.respondText("ok") }
         get("${Paths.V1}${Paths.Stock.ITEM}") { call.respondText("0 of ${call.parameters["sku"]}") }
-        get("/greeting/{name?}") { call.respondText("Hello, ${call.parameters["name"] ?: "you"}") }
+        get("/greeting/{name?}") { call.respondText("$greeting, ${call.parameters["name"] ?: "you"}") }
         sse("/events") { send(ServerSentEvent("ready")) }
         webSocket("/echo") {
             for (frame in incoming) if (frame is Frame.Text) send(Frame.Text(frame.readText()))
