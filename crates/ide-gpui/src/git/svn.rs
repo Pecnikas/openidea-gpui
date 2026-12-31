@@ -64,6 +64,11 @@ impl Git {
         self.roots.iter().filter(|r| r.kind == VcsKind::Subversion).map(|r| r.root.0.clone()).collect()
     }
 
+    /// Whether every repository of the project is a Subversion working copy: nothing of Git applies then.
+    pub fn only_svn(&self) -> bool {
+        !self.roots.is_empty() && self.roots.iter().all(|r| r.kind == VcsKind::Subversion)
+    }
+
     /// The working copy `path` is in, unless a deeper repository of another kind holds it.
     pub fn svn_root_of(&self, path: &Path) -> Option<PathBuf> {
         self.roots
@@ -599,6 +604,10 @@ impl Render for PropertiesDialog {
         let named = self.named(cx);
         let there = named.as_ref().is_some_and(|n| self.rows.iter().any(|r| r.name == *n && r.value.is_some()));
         let rows: Vec<AnyElement> = (0..self.rows.len()).map(|i| self.row(i, p, cx)).collect();
+        let label = |text: &str| {
+            let text = div().w(px(80.)).flex_none().text_color(p.fg_secondary).child(locale::text(text));
+            div().flex().flex_row().gap_2().child(text)
+        };
         div()
             .flex()
             .flex_col()
@@ -617,8 +626,8 @@ impl Render for PropertiesDialog {
                     })
                     .children(rows),
             )
-            .child(Input::new(&self.name).small())
-            .child(Textarea::new(&self.value).h(px(90.)))
+            .child(label("Name").items_center().child(div().flex_1().child(Input::new(&self.name).small())))
+            .child(label("Value").child(div().flex_1().child(Textarea::new(&self.value).h(px(90.)))))
             .children(self.error.clone().map(|e| div().text_color(p.danger).child(e)))
             .child(
                 div()

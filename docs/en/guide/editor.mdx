@@ -153,7 +153,7 @@ A line copied without a selection is pasted above the caret line by default, kee
 | **Fold Selection / Remove Region**                | `⌘.`                | `Ctrl+.`                        |
 | **Custom Folding…**                               | `⌥⌘.`               | `Ctrl+Alt+.`                    |
 
-All folding commands are also in **Code › Folding**. Fold regions come from the language's syntax and from region comments; **Custom Folding…** jumps to one of the file's custom regions. Choose what is folded when a file opens (file header, imports, documentation comments) in **Settings › Editor › General › Code Folding**.
+All folding commands are also in **Code › Folding**. Fold regions come from the language's syntax and from region comments; **Custom Folding…** jumps to one of the file's custom regions. Choose what is folded when a file opens (imports, method bodies) in **Settings › Editor**.
 
 **Expand Doc Comments** / **Collapse Doc Comments** unfold or fold every documentation comment in the file at once (the same comments as the **Documentation comments** option there; the file header is left alone). They have no default shortcut.
 
@@ -172,7 +172,14 @@ Indentation and other style options are under **Settings › Editor › Code Sty
 
 Java has an **Imports** tab for IntelliSort-style options: **Class count to use import with '\*'** switches to a wildcard import once that many classes of one package are used, and **Names count to use static import with '\*'** does the same for statically imported names (999 keeps single imports). Both are passed through to the Java language server, whose defaults are 5 and 3, as in IDEA.
 
-To format on every save, enable **Reformat code** (and optionally **Optimize imports**) in **Settings › Tools › Actions on Save**. Trailing spaces and the final line break on save are set in **Settings › Editor › General**, section **Save Files**.
+To format on every save, enable **Reformat code** (and optionally **Optimize imports**) in **Settings › Tools › Actions on Save**.
+
+**Settings › Appearance & Behavior › System Settings › Files** has two more options for every save, both on by default:
+
+- **Strip trailing spaces on save** removes the spaces and tabs at the end of the lines you changed since the file was opened or last read from disk. Other lines stay as they are, so a commit shows only your changes. The spaces stay on the line of a caret, in strings that run over several lines, in a Markdown hard line break (two spaces), in `.properties` values, and in patches and CSV or TSV files.
+- **Ensure every saved file ends with a line break** adds a line break after the last line. An empty file stays empty.
+
+`trim_trailing_whitespace` and `insert_final_newline` in `.editorconfig` win over both options, whether they are `true` or `false`. `insert_final_newline = false` adds no line break and removes none. The cleaning runs after the formatter and the other actions on save, and one Undo takes it back together with your last edit.
 
 ## Tabs
 

@@ -16,8 +16,8 @@ use crate::lsp::{
     RefactorSuperclass, RefactorThis, RefactorTypeAlias, RefactorVariable, RenameSymbol,
 };
 use crate::menus::{
-    DebugContext, GitCompareWithRevision, GitShowHistory, GitShowHistoryForSelection, LocalHistoryPutLabel,
-    LocalHistoryShow, LocalHistoryShowForSelection, RunContext,
+    DebugContext, GitCompareWithRevision, GitShowDiff, GitShowHistory, GitShowHistoryForSelection,
+    LocalHistoryPutLabel, LocalHistoryShow, LocalHistoryShowForSelection, RunContext,
 };
 use crate::search::FindInFiles;
 use crate::workspace::SplitRight;
@@ -126,6 +126,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
     v.push(Entry::Sub(
         "Git".into(),
         vec![
+            item("Show Diff", Box::new(GitShowDiff)),
             item("Show History", Box::new(GitShowHistory)),
             item("Show History for Selection", Box::new(GitShowHistoryForSelection)),
             item("Compare with Branch or Revision\u{2026}", Box::new(GitCompareWithRevision)),
@@ -137,6 +138,7 @@ pub fn entries(selection: bool, read_only: bool, python: bool) -> Vec<Entry> {
             "Execute Selection in Python Console",
             Box::new(crate::pyconsole::ExecuteSelectionInPythonConsole),
         ));
+        v.push(item("Run File in Python Console", Box::new(crate::pyconsole::RunFileInPythonConsole)));
     }
     v
 }

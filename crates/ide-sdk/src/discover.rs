@@ -809,7 +809,7 @@ enum Probe {
 
 /// Modified time and length of the interpreter and, in a virtualenv, its `pyvenv.cfg`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Fingerprint {
+pub(crate) struct Fingerprint {
     exe: (SystemTime, u64),
     cfg: Option<(SystemTime, u64)>,
     /// Modified times of the base installation's folder and its standard library's parents
@@ -821,7 +821,7 @@ type VersionCache = HashMap<(PathBuf, Probe, Fingerprint), String>;
 
 static VERSION_CACHE: LazyLock<Mutex<VersionCache>> = LazyLock::new(Default::default);
 
-fn fingerprint(path: &Path) -> Option<Fingerprint> {
+pub(crate) fn fingerprint(path: &Path) -> Option<Fingerprint> {
     let stat = |file: &Path| -> Option<(SystemTime, u64)> {
         let meta = std::fs::metadata(file).ok()?;
         Some((meta.modified().ok()?, meta.len()))
@@ -841,7 +841,7 @@ fn fingerprint(path: &Path) -> Option<Fingerprint> {
 }
 
 /// Whether `path` is a version manager's shim: the same file runs whichever Python is selected.
-fn is_shim(path: &Path) -> bool {
+pub(crate) fn is_shim(path: &Path) -> bool {
     path.parent().is_some_and(|dir| dir.file_name() == Some(OsStr::new("shims")) || version_managers::is_shims_dir(dir))
 }
 
@@ -1541,6 +1541,12 @@ pub(crate) fn workspace_tsdk(root: &Path) -> Option<PathBuf> {
     lib.join("tsserver.js").is_file().then_some(lib)
 }
 
+pub(crate) fn typescript_version(lib: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(lib.parent()?.join("package.json")).ok()?;
+    let package: serde_json::Value = serde_json::from_str(&text).ok()?;
+    package.get("version")?.as_str().map(str::to_owned)
+}
+
 fn typescript(root: Option<&Path>) -> Vec<Sdk> {
     let mut out = Vec::new();
     // TypeScript 7 has no `tsserver.js`; its package directory stands for it (`native_tsdk`).
@@ -1549,10 +1555,7 @@ fn typescript(root: Option<&Path>) -> Vec<Sdk> {
         crate::npm::native_typescript(&package).map(|_| package.join("lib"))
     };
     if let Some(lib) = root.and_then(workspace_tsdk).or_else(native) {
-        let version = std::fs::read_to_string(lib.parent().unwrap_or(&lib).join("package.json"))
-            .ok()
-            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
-            .and_then(|v| v.get("version").and_then(|v| v.as_str()).map(str::to_owned));
+        let version = typescript_version(&lib);
         out.push(Sdk {
             path: lib.clone().into(),
             name: format!(

@@ -328,7 +328,8 @@ pub const SIMULATOR_PARAM: &str = "simulator";
 pub const RESULT_BUNDLE_PARAM: &str = "resultBundle";
 
 /// Set (to anything but empty) by Debug: the app is launched suspended
-/// (`simctl launch --wait-for-debugger`) until the debugger attaches to the pid simctl prints.
+/// (`simctl launch --wait-for-debugger`) until the debugger attaches to the pid simctl prints. For the Mac the
+/// scheme is only built, and the debugger launches the product ([`crate::xcode_mac`]).
 pub const WAIT_FOR_DEBUGGER_PARAM: &str = "waitForDebugger";
 
 /// The [`SIMULATOR_PARAM`] value that runs a multiplatform app on the Mac.
@@ -356,30 +357,46 @@ pub fn build_args(params: &BTreeMap<String, String>, destination: Option<&str>) 
 
 /// The application targets' build settings in `xcodebuild -showBuildSettings -json` output.
 fn app_settings(settings: &str) -> Result<Vec<serde_json::Value>, String> {
+    settings_of(settings, "com.apple.product-type.application")
+}
+
+/// The build settings of the targets of `product_type`.
+fn settings_of(settings: &str, product_type: &str) -> Result<Vec<serde_json::Value>, String> {
     let json: serde_json::Value =
         serde_json::from_str(settings).map_err(|e| format!("Unreadable build settings: {e}"))?;
     let targets = json.as_array().cloned().unwrap_or_default();
     Ok(targets
         .into_iter()
         .map(|mut t| t["buildSettings"].take())
-        .filter(|b| b["PRODUCT_TYPE"] == "com.apple.product-type.application")
+        .filter(|b| b["PRODUCT_TYPE"] == product_type)
         .collect())
 }
 
-/// Whether the scheme's first application runs on the Mac, from its `SUPPORTED_PLATFORMS` in
+/// What the scheme can run: its applications, or without any its command-line tools.
+pub(crate) fn products(settings: &str) -> Result<Vec<serde_json::Value>, String> {
+    let apps = app_settings(settings)?;
+    if apps.is_empty() { settings_of(settings, "com.apple.product-type.tool") } else { Ok(apps) }
+}
+
+/// The [`products`] built for the Mac.
+pub(crate) fn mac_products(settings: &str) -> Result<Vec<serde_json::Value>, String> {
+    Ok(products(settings)?.into_iter().filter(|b| b["PLATFORM_NAME"] == "macosx").collect())
+}
+
+/// Whether the scheme's first application or command-line tool runs on the Mac, from its `SUPPORTED_PLATFORMS` in
 /// build settings read without a destination: it supports macOS but not the iOS Simulator, or
 /// both and `simulator` is [`MAC`].
 pub fn runs_on_mac(settings: &str, simulator: &str) -> Result<bool, String> {
-    let apps = app_settings(settings)?;
-    let app = apps.first().ok_or("The scheme builds no application")?;
+    let products = products(settings)?;
+    let app = products.first().ok_or("The scheme builds no application or command-line tool")?;
     let platforms: Vec<&str> = app["SUPPORTED_PLATFORMS"].as_str().unwrap_or_default().split_whitespace().collect();
     Ok(platforms.contains(&"macosx") && (simulator.trim() == MAC || !platforms.contains(&"iphonesimulator")))
 }
 
-/// The executable inside the built macOS `.app`: `TARGET_BUILD_DIR/EXECUTABLE_PATH`.
+/// The executable inside the built macOS `.app`, or the command-line tool: `TARGET_BUILD_DIR/EXECUTABLE_PATH`.
 pub fn mac_executable(settings: &str) -> Result<PathBuf, String> {
-    let apps = app_settings(settings)?;
-    let app = apps.iter().find(|b| b["PLATFORM_NAME"] == "macosx").ok_or("The scheme builds no macOS application")?;
+    let products = mac_products(settings)?;
+    let app = products.first().ok_or("The scheme builds no macOS application or command-line tool")?;
     let get =
         |key: &str| app[key].as_str().filter(|v| !v.is_empty()).ok_or(format!("The build settings have no {key}"));
     Ok(Path::new(get("TARGET_BUILD_DIR")?).join(get("EXECUTABLE_PATH")?))
@@ -691,6 +708,12 @@ pub fn mac_launch_script(build_args: &[String], executable: &Path) -> String {
     )
 }
 
+/// The script of a Debug on the Mac: the build alone, after which the debugger launches the product itself.
+pub fn mac_build_script(build_args: &[String]) -> String {
+    let build: Vec<String> = build_args.iter().map(|a| sh_quote(a)).collect();
+    format!("{} {} build\n", xcodebuild(), build.join(" "))
+}
+
 /// The `-destination` of a run of `params` on a Mac.
 pub const MAC_DESTINATION: &str = "platform=macOS";
 
@@ -820,7 +843,7 @@ fn build_settings(
 /// destination. The settings are read once for the simulator or device, which also tells whether
 /// the app runs on the Mac instead; only a Mac app, or a scheme without that destination, reads
 /// them again.
-fn run_target(
+pub(crate) fn run_target(
     dir: &Path,
     params: &BTreeMap<String, String>,
     progress: Progress,
@@ -878,13 +901,26 @@ pub(crate) fn index_destination(
     Ok(run_target(dir, params, &|_| {}, Some(cancel))?.0)
 }
 
+static ANY_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether Xcode schemes run on this machine: on a Mac.
+pub fn host_supported() -> bool {
+    cfg!(target_os = "macos") || ANY_HOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Tests with stand-in Xcode tools run on every host.
+#[doc(hidden)]
+pub fn allow_any_host() {
+    ANY_HOST.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// Turns a `kind = "xcode"` configuration into the process that builds, installs and launches
 /// its scheme on the simulator, or on the physical device whose UDID [`SIMULATOR_PARAM`] holds. `dir` is the run's working directory; it builds in Xcode's
 /// DerivedData location ([`build_args`]). The configuration's environment reaches a simulator app as `SIMCTL_CHILD_*`.
 /// A macOS app ([`runs_on_mac`]) is built for `platform=macOS` and run directly, with no simulator.
 /// The steps that take a while before the process starts go to `progress`.
 pub fn prepare(dir: &Path, config: &mut crate::RunConfig, progress: Progress) -> IdeResult<()> {
-    if !cfg!(target_os = "macos") {
+    if !host_supported() {
         return Err(IdeError::unavailable("Xcode schemes run on macOS only"));
     }
     let params = &config.extras.params;
@@ -894,21 +930,26 @@ pub fn prepare(dir: &Path, config: &mut crate::RunConfig, progress: Progress) ->
     if let Some(reason) = configured.and_then(|u| devices.iter().find(|d| d.udid == u)).and_then(device_unready) {
         return Err(IdeError::unavailable(reason));
     }
-    let (destination, settings) = run_target(dir, params, progress, None)?;
-    if let Some(why) = debug_unsupported(&destination, params) {
-        return Err(IdeError::unavailable(why));
+    let wait = crate::xcode_mac::waits_for_debugger(params);
+    // A Run falls back to a simulator here; a Debug on My Mac must not end up on another machine.
+    if wait && params.get(SIMULATOR_PARAM).is_some_and(|s| s.trim() == MAC) {
+        let settings = build_settings(dir, params, None, progress, None)?;
+        if !runs_on_mac(&settings, MAC).map_err(IdeError::invalid)? {
+            let scheme = params.get("scheme").map_or("", |s| s.trim());
+            return Err(IdeError::unavailable(crate::xcode_mac::not_for_mac(&settings, scheme)));
+        }
     }
+    let (destination, settings) = run_target(dir, params, progress, None)?;
     if destination == MAC_DESTINATION {
         let args = build_args(params, Some(MAC_DESTINATION)).map_err(IdeError::invalid)?;
         let executable = mac_executable(&settings).map_err(IdeError::invalid)?;
         let app_args = crate::import::split_args(params.get("arguments").map_or("", String::as_str));
+        let script = if wait { mac_build_script(&args) } else { mac_launch_script(&args, &executable) };
         config.command = "/bin/sh".into();
-        config.args = ["-c".to_owned(), mac_launch_script(&args, &executable), "xcode-run".to_owned()]
-            .into_iter()
-            .chain(app_args)
-            .collect();
+        config.args = ["-c".to_owned(), script, "xcode-run".to_owned()].into_iter().chain(app_args).collect();
         let name = executable.file_name().map_or_else(|| executable.to_string_lossy(), |n| n.to_string_lossy());
-        config.extras.display = Some(command_line(&args, "", &format!("launch {name}")));
+        config.extras.display =
+            Some(command_line(&args, "", &format!("{} {name}", if wait { "debug" } else { "launch" })));
         // Foundation buffers a GUI app's stdout when it is not a terminal; Xcode sets this too.
         config.env.entry("NSUnbufferedIO".to_owned()).or_insert_with(|| "YES".to_owned());
         return Ok(());
@@ -918,7 +959,6 @@ pub fn prepare(dir: &Path, config: &mut crate::RunConfig, progress: Progress) ->
     let args = build_args(params, Some(&destination)).map_err(IdeError::invalid)?;
     let (app, bundle_id) = built_app(&settings, device.is_some()).map_err(IdeError::invalid)?;
     let app_args = crate::import::split_args(params.get("arguments").map_or("", String::as_str));
-    let wait = params.get(WAIT_FOR_DEBUGGER_PARAM).is_some_and(|v| !v.trim().is_empty());
     if let Some(device) = device {
         if wait {
             return Err(IdeError::unavailable("Debugging an app on a physical device is not supported yet"));
@@ -951,14 +991,6 @@ pub fn prepare(dir: &Path, config: &mut crate::RunConfig, progress: Progress) ->
     let name = simulators.into_iter().find(|d| d.udid == udid).map_or(udid, |d| d.name);
     config.extras.display = Some(command_line(&args, "", &format!("install & launch {bundle_id} on {name}")));
     Ok(())
-}
-
-/// Why Debug cannot launch `params` at `destination`. A debugger attaches to the app a simulator launch holds and
-/// announces ([`WAIT_FOR_DEBUGGER_PARAM`]); a Mac app runs directly, neither waiting nor announcing its pid.
-fn debug_unsupported(destination: &str, params: &BTreeMap<String, String>) -> Option<&'static str> {
-    let wait = params.get(WAIT_FOR_DEBUGGER_PARAM).is_some_and(|v| !v.trim().is_empty());
-    (wait && destination == MAC_DESTINATION)
-        .then_some("This scheme runs on the Mac, and debugging a macOS app is not supported yet")
 }
 
 /// The command line an Xcode run's console shows in place of its generated script: the
@@ -1549,15 +1581,6 @@ mod tests {
     }
 
     #[test]
-    fn debug_refuses_a_mac_app_instead_of_running_it_without_a_debugger() {
-        let mut params = BTreeMap::new();
-        assert_eq!(debug_unsupported(MAC_DESTINATION, &params), None);
-        params.insert(WAIT_FOR_DEBUGGER_PARAM.to_owned(), "true".to_owned());
-        assert!(debug_unsupported(MAC_DESTINATION, &params).is_some_and(|why| why.contains("macOS")));
-        assert_eq!(debug_unsupported("id=PHONE", &params), None);
-    }
-
-    #[test]
     fn build_settings_are_read_again_only_when_the_project_changes() {
         let key = |n: &str| (PathBuf::from("/settings-cache-test"), vec![n.to_owned()]);
         let reads = std::cell::Cell::new(0);
@@ -1749,7 +1772,7 @@ mod tests {
         assert!(!runs_on_mac(&settings("iphoneos iphonesimulator"), MAC).unwrap());
         assert!(!runs_on_mac(&settings("iphoneos iphonesimulator macosx"), "SOME-UDID").unwrap());
         assert!(runs_on_mac(&settings("iphoneos iphonesimulator macosx"), " macos ").unwrap());
-        assert_eq!(runs_on_mac("[]", "").unwrap_err(), "The scheme builds no application");
+        assert_eq!(runs_on_mac("[]", "").unwrap_err(), "The scheme builds no application or command-line tool");
 
         let mac = r#"[{"target": "App", "buildSettings": {"PRODUCT_TYPE": "com.apple.product-type.application",
             "PLATFORM_NAME": "macosx", "TARGET_BUILD_DIR": "/dd/Build/Products/Debug", "EXECUTABLE_PATH": "My App.app/Contents/MacOS/My App"}}]"#;
@@ -1757,7 +1780,10 @@ mod tests {
             mac_executable(mac).unwrap(),
             PathBuf::from("/dd/Build/Products/Debug/My App.app/Contents/MacOS/My App")
         );
-        assert_eq!(mac_executable(&settings("macosx")).unwrap_err(), "The scheme builds no macOS application");
+        assert_eq!(
+            mac_executable(&settings("macosx")).unwrap_err(),
+            "The scheme builds no macOS application or command-line tool"
+        );
         let params: BTreeMap<String, String> =
             [("container", "App.xcodeproj"), ("scheme", "App")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
         assert_eq!(

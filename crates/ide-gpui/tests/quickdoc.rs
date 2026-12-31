@@ -49,6 +49,17 @@ fn an_unpinned_window_closes_when_the_caret_moves(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn escape_that_leaves_a_vim_mode_closes_the_window(cx: &mut TestAppContext) {
+    let (mut rig, view) = open(cx);
+    rig.cx.update(|_, cx| ide_gpui::vim::set_enabled(true, cx));
+    rig.cx.simulate_keystrokes("v f1");
+    shown(&mut rig, &view);
+    rig.cx.simulate_keystrokes("escape");
+    rig.cx.run_until_parked();
+    assert!(view.read_with(&rig.cx, |v, _| v.quick_doc().is_none()));
+}
+
+#[gpui_kit::test]
 fn a_pinned_window_stays_while_the_caret_moves_and_the_text_changes(cx: &mut TestAppContext) {
     let (mut rig, view) = open(cx);
     rig.cx.simulate_keystrokes("f1");

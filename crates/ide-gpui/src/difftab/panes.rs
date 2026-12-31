@@ -239,7 +239,15 @@ impl DiffTab {
         if let Some((to_left, target)) = self.drive {
             let (v, last, moved) =
                 if to_left { (l, self.last_scroll.0, moved_l) } else { (r, self.last_scroll.1, moved_r) };
-            if moved {
+            let pane = if to_left { &left } else { &right };
+            if moved && (v - target).abs() <= 0.5 && (pane.read(cx).scroll_y_f64() - target).abs() > 0.5 {
+                // Only asked to go there: the end of a shorter text may stop it on the way, which is no scroll of its own.
+                if to_left {
+                    moved_l = false;
+                } else {
+                    moved_r = false;
+                }
+            } else if moved {
                 if v >= last.min(target) - 0.5 && v <= last.max(target) + 0.5 {
                     if to_left {
                         (self.last_scroll.0, moved_l) = (v, false);

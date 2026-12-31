@@ -348,7 +348,7 @@ impl ToolId {
             ToolId::NpmScripts => "file-npm",
             ToolId::Endpoints => "toolwindow-endpoints",
             ToolId::Logcat => "toolwindow-logcat",
-            ToolId::LspConsole => "toolwindow-logcat",
+            ToolId::LspConsole => "file-json",
             ToolId::FlutterProperties => "file-dart",
             ToolId::Ports => "toolwindow-remote-host",
             ToolId::Plugin(_) => "plugin",
@@ -374,34 +374,34 @@ impl ToolId {
             ToolId::Git => Some(Box::new(ViewGit)),
             ToolId::Commit => Some(Box::new(ViewCommit)),
             ToolId::Terminal => Some(Box::new(ViewTerminal)),
-            ToolId::Build
-            | ToolId::Hierarchy
-            | ToolId::Todo
-            | ToolId::PythonPackages
-            | ToolId::PythonConsole
-            | ToolId::Plots
-            | ToolId::Pipelines
-            | ToolId::MergeRequests
-            | ToolId::Actions
-            | ToolId::PullRequests
-            | ToolId::Cargo
-            | ToolId::NpmScripts
-            | ToolId::Endpoints
-            | ToolId::Database
-            | ToolId::RemoteHost
-            | ToolId::JupyterVariables
-            | ToolId::Agent
-            | ToolId::Gradle
-            | ToolId::Maven
-            | ToolId::Sbt
-            | ToolId::Inspection
-            | ToolId::Coverage
-            | ToolId::UnitTests
-            | ToolId::FlutterProperties
-            | ToolId::Logcat
-            | ToolId::LspConsole
-            | ToolId::Ports
-            | ToolId::Plugin(_) => None,
+            ToolId::Build => Some(Box::new(ViewBuild)),
+            ToolId::Hierarchy => Some(Box::new(ViewHierarchy)),
+            ToolId::Todo => Some(Box::new(ViewTodo)),
+            ToolId::PythonPackages => Some(Box::new(crate::pypackages::ShowPythonPackages)),
+            ToolId::PythonConsole => Some(Box::new(crate::pyconsole::ShowPythonConsole)),
+            ToolId::Plots => Some(Box::new(crate::plots::ShowPlots)),
+            ToolId::Pipelines => Some(Box::new(crate::gitlab::ShowPipelines)),
+            ToolId::MergeRequests => Some(Box::new(crate::gitlab::ShowMergeRequests)),
+            ToolId::Actions => Some(Box::new(ViewGitHubActions)),
+            ToolId::PullRequests => Some(Box::new(ViewPullRequests)),
+            ToolId::Cargo => Some(Box::new(ViewCargo)),
+            ToolId::NpmScripts => Some(Box::new(crate::npmscripts::ShowNpmScripts)),
+            ToolId::Endpoints => Some(Box::new(crate::endpoints::ViewEndpoints)),
+            ToolId::Database => Some(Box::new(crate::db::ViewDatabase)),
+            ToolId::RemoteHost => Some(Box::new(crate::deploy::BrowseRemoteHost)),
+            ToolId::JupyterVariables => Some(Box::new(crate::notebook::ShowJupyterVariables)),
+            ToolId::Agent => Some(Box::new(crate::agent::ShowAgent)),
+            ToolId::Gradle => Some(Box::new(ViewGradle)),
+            ToolId::Maven => Some(Box::new(ViewMaven)),
+            ToolId::Sbt => Some(Box::new(ViewSbt)),
+            ToolId::Inspection => Some(Box::new(ViewInspection)),
+            ToolId::Coverage => Some(Box::new(ViewCoverage)),
+            ToolId::UnitTests => Some(Box::new(crate::unittests::ShowUnitTests)),
+            ToolId::FlutterProperties => Some(Box::new(FlutterProperties)),
+            ToolId::Logcat => Some(Box::new(ViewLogcat)),
+            ToolId::LspConsole => Some(Box::new(crate::lspconsole::ViewLspConsole)),
+            ToolId::Ports => Some(Box::new(ViewPorts)),
+            ToolId::Plugin(_) => None,
         }
     }
 }
@@ -424,6 +424,13 @@ pub struct ProjectState {
     pub restricted_by: Option<PathBuf>,
     /// The root is a linked Git worktree: the window title names its branch.
     pub linked_worktree: bool,
+}
+
+/// A drag where the gap beside a side tool window meets the gap above the bottom one.
+#[derive(Clone, Copy)]
+enum CornerDrag {
+    Left,
+    Right,
 }
 
 pub struct Workspace {
@@ -583,6 +590,8 @@ pub struct Workspace {
     _subscriptions: Vec<Subscription>,
     /// The subscriptions of the agent tasks open in editor tabs, by tab key.
     agent_tabs: HashMap<String, Vec<Subscription>>,
+    /// The last balloon of each agent task, and whether it asks for an answer.
+    agent_balloons: HashMap<String, (u64, bool)>,
     pub(crate) gfx: crate::gfx::Quiet,
     pub(crate) view_mode: crate::modes::Mode,
     pub(crate) presentation_zoom: Option<i32>,
@@ -878,6 +887,9 @@ impl Workspace {
             }),
             cx.subscribe_in(&database, window, |this, _, event: &crate::db::DatabaseEvent, window, cx| match event {
                 crate::db::DatabaseEvent::OpenConsole(source) => this.open_db_console(source.clone(), window, cx),
+                crate::db::DatabaseEvent::OpenDdl(source, schema, table) => {
+                    this.open_db_ddl(source.clone(), schema.clone(), table.clone(), window, cx)
+                }
                 crate::db::DatabaseEvent::OpenTable(source, schema, table, column) => {
                     this.open_db_table(source.clone(), schema.clone(), table.clone(), window, cx);
                     let key = crate::db::table_key(&source.id, schema, table);
@@ -1181,12 +1193,14 @@ impl Workspace {
                 let files = this.files_settings();
                 this.plugin_window_active(window.is_window_active(), cx);
                 if window.is_window_active() {
+                    this.tree.update(cx, |t, cx| t.refresh_linked(cx));
                     crate::filelinks::front(this.project.as_ref().map(|p| p.root.as_path()), cx);
                     this.sync_mode_menus(cx);
                     crate::plugins::ui::sync_tools_menu(&this.backend, true, cx);
                     if files.sync_on_focus {
                         this.sync_from_disk(cx);
                     }
+                    this.recheck_editor_servers(cx);
                 } else {
                     if files.auto_save {
                         this.editors.update(cx, |e, cx| e.save_all(cx));
@@ -1373,7 +1387,7 @@ impl Workspace {
                     AreaEvent::SwiftPackage(operation, path) => this.swift_package(*operation, Some(path.clone()), cx),
                     AreaEvent::InstallDependencies(path) => crate::installdeps::start(this, Some(path.clone()), cx),
                     AreaEvent::SyncRequirements(path) => crate::reqsync::start(this, Some(path.clone()), window, cx),
-                    AreaEvent::Diff(path) => this.open_diff(path.clone(), cx),
+                    AreaEvent::Diff(path, line) => this.open_diff_at(path.clone(), Some(*line), cx),
                     AreaEvent::StageHunk(path, start, lines) => {
                         let (path, start, lines) = (path.clone(), *start, *lines);
                         let git = this.git(cx);
@@ -1530,6 +1544,7 @@ impl Workspace {
             session_task: None,
             _subscriptions: subscriptions,
             agent_tabs: HashMap::new(),
+            agent_balloons: HashMap::new(),
             gfx: crate::gfx::Quiet::default(),
             view_mode: crate::modes::Mode::Normal,
             presentation_zoom: None,
@@ -1753,6 +1768,53 @@ impl Workspace {
         if self.sizes_pending != [None; 3] && (open != drawn || applied != [false; 3]) {
             cx.notify();
         }
+    }
+
+    /// The area of the tool windows and the editor, which follows a drag of one of its [`Self::corners`].
+    fn corner_drags(&self, cx: &mut Context<Self>) -> Div {
+        let gap = metrics::island_gap();
+        div().relative().flex_1().min_w_0().pr(gap).on_drag_move(cx.listener(
+            move |this, e: &DragMoveEvent<CornerDrag>, window, cx| {
+                let (at, area) = (e.event.position, e.bounds);
+                let side = match e.drag(cx) {
+                    CornerDrag::Left => (0, at.x - area.left()),
+                    CornerDrag::Right => (2, area.right() - gap - at.x),
+                };
+                this.side_split.update(cx, |s, cx| s.resize_panel(side.0, side.1, window, cx));
+                this.bottom_split.update(cx, |s, cx| s.resize_panel(1, area.bottom() - at.y, window, cx));
+            },
+        ))
+    }
+
+    /// Where the gap of a side tool window meets that of the bottom one: a drag there resizes both.
+    fn corners(&self, sides: [bool; 2], cx: &App) -> Vec<Stateful<Div>> {
+        if self.bottom.is_none() {
+            return Vec::new();
+        }
+        let size = |split: &Entity<ResizableState>, ix: usize| split.read(cx).sizes().get(ix).copied();
+        let Some(bottom) = size(&self.bottom_split, 1).filter(|s| *s > px(0.)) else { return Vec::new() };
+        let reach = metrics::CORNER_HANDLE / 2.;
+        let corner = |name: &'static str, drag: CornerDrag, cursor: CursorStyle| {
+            div()
+                .id(name)
+                .debug_selector(move || name.to_owned())
+                .absolute()
+                .size(metrics::CORNER_HANDLE)
+                .bottom(bottom - reach)
+                .occlude()
+                .cursor(cursor)
+                .on_drag(drag, |_, _, _, cx| cx.new(|_| Empty))
+        };
+        let left = size(&self.side_split, 0).filter(|s| sides[0] && *s > px(0.));
+        let left = left.map(|width| {
+            corner("resize-corner-left", CornerDrag::Left, CursorStyle::ResizeUpRightDownLeft).left(width - reach)
+        });
+        let right = size(&self.side_split, 2).filter(|s| sides[1] && *s > px(0.));
+        let right = right.map(|width| {
+            corner("resize-corner-right", CornerDrag::Right, CursorStyle::ResizeUpLeftDownRight)
+                .right(metrics::island_gap() + width - reach)
+        });
+        left.into_iter().chain(right).collect()
     }
 
     /// The side tool window and the bottom one: the split state holds the panel sizes.
@@ -2685,7 +2747,7 @@ impl Workspace {
                 Choice::new("Trust and Connect", move |_, _, _| {
                     tx.send(true).ok();
                 })
-                .primary(),
+                .grant(),
             ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
@@ -2768,7 +2830,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let (id, name, files) = (server.id.clone(), server.name.clone(), crate::deploy::ipc(&paths));
-        let shown = id.clone();
+        let (shown, of) = (id.clone(), revision.clone());
         let task = self.with_ssh(
             crate::deploy::secret_key(&server),
             move |backend, cx| {
@@ -2790,8 +2852,7 @@ impl Workspace {
             let result = task.await.and_then(|r| crate::deploy::failure(&r).map_or(Ok(r), Err));
             this.update(cx, |this, cx| match result {
                 Ok(report) => {
-                    let level = if report.errors.is_empty() { Level::Info } else { Level::Warning };
-                    this.notify(level, crate::deploy::report_text("uploaded to", &report, &name), cx);
+                    this.uploaded(report, &name, of, cx);
                     this.remote_host_panel().update(cx, |p, cx| {
                         if p.server.as_deref() == Some(shown.as_str()) {
                             p.refresh(cx)
@@ -2963,6 +3024,7 @@ impl Workspace {
                         }
                     }
                 }),
+                E::WarnOnOverwrite(on) => this.set_deployment("deployment.warnOnOverwrite", on),
                 E::Close => return this.close_deploy_dialog(window, cx),
             };
             this.deployment_changed(view, result, cx);
@@ -2978,35 +3040,19 @@ impl Workspace {
     ) -> ide_core::IdeResult<()> {
         let mut deployment = self.deployment_settings();
         change(&mut deployment);
+        self.set_deployment("deployment.servers", &deployment.servers)?;
+        self.set_deployment("deployment.groups", &deployment.groups)?;
+        self.set_deployment("deployment.defaultServer", &deployment.default_server)
+    }
+
+    fn set_deployment(&self, key: &str, value: &impl serde::Serialize) -> ide_core::IdeResult<()> {
         let scope = if self.project.is_some() {
             ide_workspace::SettingsScope::Project
         } else {
             ide_workspace::SettingsScope::Global
         };
-        let (host, w) = (&self.backend.host, &self.backend.window);
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.servers".into(),
-            serde_json::to_string(&deployment.servers).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.groups".into(),
-            serde_json::to_string(&deployment.groups).map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        ops::project::settings_set(
-            host,
-            w,
-            scope,
-            "deployment.defaultServer".into(),
-            serde_json::to_string(&deployment.default_server)
-                .map_err(|e| ide_core::IdeError::internal(e.to_string()))?,
-        )?;
-        Ok(())
+        let value = serde_json::to_string(value).map_err(|e| ide_core::IdeError::internal(e.to_string()))?;
+        ops::project::settings_set(&self.backend.host, &self.backend.window, scope, key.into(), value).map(drop)
     }
 
     /// Shows the servers after a change, or why it failed.
@@ -3196,6 +3242,35 @@ impl Workspace {
         cx.notify();
     }
 
+    /// Opens the statement that creates `table`, read again when its tab was open.
+    pub fn open_db_ddl(
+        &mut self,
+        source: ide_db::DataSource,
+        schema: String,
+        table: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = crate::db::ddl_key(&source.id, &schema, &table);
+        let title = format!("{table} [DDL]");
+        let backend = self.backend.clone();
+        let open = self.editors.read(cx).extra(&key).is_some();
+        let view = self.editors.update(cx, |area, cx| {
+            let make = |cx: &mut Context<EditorArea>| {
+                cx.new(|cx| crate::db::DdlView::new(backend, source, schema, table, window, cx)).into()
+            };
+            area.open_extra(&key, SharedString::from(title), "db-table", make, cx)
+        });
+        if let Ok(ddl) = view.downcast::<crate::db::DdlView>() {
+            if open {
+                ddl.update(cx, |d, cx| d.reload(window, cx));
+            }
+            let focus = ddl.focus_handle(cx);
+            window.focus(&focus, cx);
+        }
+        cx.notify();
+    }
+
     /// Opens the rows of `table` in an editor tab.
     pub fn open_db_table(
         &mut self,
@@ -3277,9 +3352,76 @@ impl Workspace {
 
     /// Ctrl+H / Ctrl+Alt+H: the hierarchy of the symbol at the caret of the active editor.
     pub fn show_hierarchy(&mut self, mode: crate::hierarchy::Mode, window: &mut Window, cx: &mut Context<Self>) {
+        if mode == crate::hierarchy::Mode::Type {
+            return self.show_type_hierarchy(window, cx);
+        }
         let Some(view) = self.active_editor(cx) else { return };
         self.show_tool(ToolId::Hierarchy, cx);
         self.hierarchy().update(cx, |h, cx| h.show(mode, &view, window, cx));
+    }
+
+    /// The type hierarchy of the file selected in the focused Project view, else of the type at the caret. The tool
+    /// window opens with the answer, and not at all where there is no type.
+    fn show_type_hierarchy(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.tree.read(cx);
+        let selected = tree.focus_handle(cx).contains_focused(window, cx).then(|| tree.selection());
+        let panel = self.hierarchy();
+        let direction = panel.read(cx).type_direction();
+        let turn = panel.update(cx, |h, _| h.begin_search());
+        let workspace = cx.entity();
+        let show = move |found: ide_core::IdeResult<Option<crate::hierarchy::TypeRoot>>,
+                         view: Option<Entity<DocView>>,
+                         cx: &mut App| {
+            if !panel.read(cx).is_current(turn) {
+                return;
+            }
+            workspace.update(cx, |this, cx| {
+                let (level, text) = match found {
+                    Ok(Some(found)) => {
+                        this.show_tool(ToolId::Hierarchy, cx);
+                        return panel.update(cx, |h, cx| h.show_type(found, direction, view.as_ref(), cx));
+                    }
+                    Ok(None) => {
+                        (Level::Info, crate::locale::text("No type at the caret to show the hierarchy of").to_string())
+                    }
+                    Err(e) => (Level::Error, e.message),
+                };
+                this.overlay.update(cx, |o, cx| o.notify(level, text, cx));
+            });
+        };
+        if let Some(selected) = selected {
+            let [path] = selected.as_slice() else { return };
+            if !self.backend.is_file(path) {
+                return;
+            }
+            let path = path.clone();
+            let task = self.backend.call_trusted(cx, move |host, w| async move {
+                crate::hierarchy::find_file_type(&host, &w, path, None, direction).await
+            });
+            cx.spawn(async move |_, cx| {
+                let found = task.await;
+                cx.update(|cx| show(found, None, cx));
+            })
+            .detach();
+            return;
+        }
+        let Some(view) = self.active_editor(cx) else { return };
+        view.update(cx, |v, cx| {
+            let path = v.path.clone();
+            v.ask_at(
+                None,
+                move |host, w, _, doc, at| async move {
+                    Ok(crate::hierarchy::find_type(&host, &w, doc, &path, Some(at), direction).await)
+                },
+                // The view is in use here.
+                move |_, found, window, cx| {
+                    let view = cx.entity();
+                    window.defer(cx, move |_, cx| show(found, Some(view), cx));
+                },
+                window,
+                cx,
+            )
+        });
     }
 
     /// Cmd+F3: the bookmarks as a list.
@@ -3323,8 +3465,19 @@ impl Workspace {
 
     /// Opens the diff viewer of `path` as a tab of the focused editor group.
     pub fn open_diff(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.open_diff_at(path, None, cx);
+    }
+
+    /// As [`Self::open_diff`], showing `line` (0-based) of the working text first.
+    pub fn open_diff_at(&mut self, path: PathBuf, line: Option<u32>, cx: &mut Context<Self>) {
         let (git, weak) = (self.git(cx), cx.weak_entity());
-        let tab = cx.new(|cx| crate::difftab::DiffTab::new(git, weak, path, cx));
+        let tab = cx.new(|cx| {
+            let mut tab = crate::difftab::DiffTab::new(git, weak, path, cx);
+            if let Some(line) = line {
+                tab.show_line(gpui_kit::component::diff::DiffSide::Modified, line as usize + 1, cx);
+            }
+            tab
+        });
         self.editors.update(cx, |a, cx| a.open_diff(tab, cx));
     }
 
@@ -3999,6 +4152,17 @@ impl Workspace {
         .detach();
     }
 
+    /// Servers inside another editor (Godot's) check a file only when it is sent to them.
+    fn recheck_editor_servers(&self, cx: &mut Context<Self>) {
+        let task = self.backend.call(cx, |host, w| async move {
+            if let Ok(project) = host.project(&w) {
+                project.lsp.recheck_editor_attached_documents();
+            }
+            Ok(())
+        });
+        cx.spawn(async move |_, _| task.await.ok()).detach();
+    }
+
     pub fn everywhere(&self) -> &Entity<crate::everywhere::Everywhere> {
         &self.everywhere
     }
@@ -4104,6 +4268,15 @@ impl Workspace {
                 self.agent_attention(task.clone(), title, *reason, *shown, cx)
             }
             E::Counts => cx.notify(),
+            E::KeepFiles { paths } => self.reviews.update(cx, |q, cx| q.keep_files(paths, cx)),
+            E::SavesKept { files } => {
+                let text = crate::locale::message(
+                    "Files saved in the IDE were kept during rollback: {files}",
+                    "files",
+                    &files.join(", "),
+                );
+                self.notify(Level::Warning, text, cx);
+            }
             E::Connected => self.reviews.update(cx, |q, cx| q.load(cx)),
             E::Review { files, left_out } => {
                 self.reviews.update(cx, |q, cx| q.receive(files.clone(), *left_out, cx));
@@ -4135,7 +4308,9 @@ impl Workspace {
                 });
             }
             E::OpenInEditor { task } => self.open_agent_tab(task.clone(), window, cx),
+            E::Settled { task, read } => self.agent_settled(task, *read, cx),
             E::Removed { task } => {
+                self.agent_settled(task, true, cx);
                 let key = crate::agent::tab::tab_key(task);
                 self.agent_tabs.remove(&key);
                 self.editors.update(cx, |a, cx| a.close_extra(&key, cx));
@@ -4207,11 +4382,21 @@ impl Workspace {
             ide_agent::AgentAttentionReason::Finished => Level::Info,
         };
         let text = crate::agent::organize::attention_text(title, reason);
-        let ws = cx.entity().downgrade();
+        let (ws, about) = (cx.entity().downgrade(), task.clone());
         let open = std::rc::Rc::new(move |window: &mut Window, cx: &mut App| {
             ws.update(cx, |w, cx| w.open_agent_task(task.clone(), window, cx)).ok();
         });
-        self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+        let id = self.overlay.update(cx, |o, cx| o.notify_with(level, text, vec![("Open", open as _)], cx));
+        self.agent_balloons.insert(about, (id, reason == ide_agent::AgentAttentionReason::Input));
+    }
+
+    /// Closes the balloon of a task that was read or deleted, or answered when it asked for that.
+    fn agent_settled(&mut self, task: &str, read: bool, cx: &mut Context<Self>) {
+        if self.agent_balloons.get(task).is_some_and(|(_, asks)| read || *asks)
+            && let Some((id, _)) = self.agent_balloons.remove(task)
+        {
+            self.overlay.update(cx, |o, cx| o.dismiss_balloon(id, cx));
+        }
     }
 
     /// Reports the agent tasks a reopened project found interrupted (Resume / Resume All, Review), and those its
@@ -4874,6 +5059,9 @@ impl Workspace {
                     self.mcp_next(window, cx);
                 }
                 cx.notify();
+            }
+            BackendEvent::Ide(IdeEvent::DeploymentConflicts { conflicts }) => {
+                self.show_upload_conflicts(conflicts.clone(), None, cx)
             }
             BackendEvent::Ide(IdeEvent::Notify { level, title, body }) => {
                 let level = match format!("{level:?}").as_str() {
@@ -6305,6 +6493,11 @@ impl Workspace {
                 crate::plugins::PluginsEvent::Changed => this.refresh_plugins(cx),
                 crate::plugins::PluginsEvent::Pick { theme } => this.pick_plugin_source(*theme, window, cx),
                 crate::plugins::PluginsEvent::Review(plugin) => this.review_plugin(plugin, window, cx),
+                crate::plugins::PluginsEvent::Report(plugin, target) => {
+                    if let Some(failure) = &plugin.last_failure {
+                        this.report_plugin(plugin, failure, target, window, cx)
+                    }
+                }
             });
             self.plugins_subscription = Some((page.entity_id(), subscription));
         }
@@ -6379,6 +6572,7 @@ impl Workspace {
         if let Some(plugins) = self.backend.plugins() {
             crate::plugins::refresh(&self.backend, &plugins, cx);
         }
+        self.install_downloaded_updates(cx);
         self.refresh_plugin_events(cx);
         let trusted = self.project.as_ref().is_some_and(|p| p.trusted);
         self.plugin_navigation.update(cx, |n, cx| n.sync(trusted, cx));
@@ -6458,7 +6652,7 @@ impl Workspace {
                 Choice::new("Install", move |_, _, cx| {
                     me.update(cx, |this, cx| this.finish_install(path, consent, cx)).ok();
                 })
-                .primary(),
+                .grant(),
                 Choice::cancel(),
             ],
         };
@@ -6484,17 +6678,18 @@ impl Workspace {
             Choice::new("Install", move |_, _, cx| {
                 me.update(cx, |this, cx| this.finish_install_set(set, cx)).ok();
             })
-            .primary(),
+            .grant(),
         ];
         if !optional.is_empty() {
-            choices.push(Choice::new("Install with Optional Plugins", move |_, _, cx| {
+            let install = move |_: Option<String>, _: &mut Window, cx: &mut App| {
                 more.update(cx, |this, cx| {
                     if let Some(page) = this.plugins_page(cx) {
                         page.update(cx, |p, cx| p.install_market_with(&root, optional, cx));
                     }
                 })
                 .ok();
-            }));
+            };
+            choices.push(Choice::new("Install with Optional Plugins", install).grant());
         }
         choices.push(Choice::cancel());
         let prompt = Prompt { title, body, input: None, choices };
@@ -7169,6 +7364,11 @@ impl Render for Workspace {
                 // It asks the workspace for the edited file.
                 window.defer(cx, move |window, cx| maven.update(cx, |m, cx| m.show_effective_pom(None, window, cx)));
             }))
+            .on_action(cx.listener(|this, _: &crate::maven::GenerateMavenWrapper, _, cx| {
+                let maven = this.maven.clone();
+                // It says in the workspace what it does.
+                cx.defer(move |cx| maven.update(cx, |m, cx| m.generate_wrapper(None, cx)));
+            }))
             .on_action(cx.listener(|this, _: &crate::bytecode::ShowBytecode, window, cx| {
                 crate::bytecode::show(this, window, cx)
             }))
@@ -7321,6 +7521,11 @@ impl Render for Workspace {
                 this.edit_file_templates(window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::runany::RunAnything, window, cx| this.run_anything(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &crate::httpclient::RunHttpRequest, window, cx| {
+                    this.http_run_at_caret(window, cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &crate::httpclient::SelectHttpEnvironment, window, cx| {
                 this.http_choose_environment(window, cx)
             }))
@@ -7379,6 +7584,8 @@ impl Render for Workspace {
                 .child(self.overlay.clone())
                 .children(self.new_project.clone());
         };
+        let editors = self.editors.clone();
+        let editor_dialogs = editors.update(cx, |editors, cx| editors.dialog_view(cx));
         let banner = (!project.trusted && !project.banner_dismissed).then(|| {
             div()
                 .flex()
@@ -7466,7 +7673,9 @@ impl Render for Workspace {
             self.pinned.contains(t) || [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t))
         };
         let tools = self.tools();
-        let listed = |t: &ToolId| !shown(t) && (*t != ToolId::Ports || self.remote.is_some());
+        // A window keeps its row when it opens, so the rows below stay in their places.
+        let listed =
+            |t: &ToolId| (!shown(t) || !ToolId::PINNED.contains(t)) && (*t != ToolId::Ports || self.remote.is_some());
         let more_tools: Vec<ToolId> = tools.iter().copied().filter(listed).collect();
         let mut top: Vec<_> =
             tools.iter().copied().filter(|t| t.is_left() && shown(t)).map(|t| self.stripe_button(t, cx)).collect();
@@ -7487,7 +7696,8 @@ impl Render for Workspace {
                 .iter()
                 .map(|t| {
                     let at = tools.iter().position(|x| x == t).unwrap_or(0);
-                    crate::ctxpop::Row::item(at, t.title().to_string())
+                    let open = [self.left, self.left_low, self.right, self.bottom].contains(&Some(*t));
+                    crate::ctxpop::Row::item(at, t.title().to_string()).active(open)
                 })
                 .collect();
             let (pick, close, listed) = (me.clone(), me.clone(), tools.clone());
@@ -7844,12 +8054,14 @@ impl Render for Workspace {
                 .child(self.quick.clone())
                 .child(self.everywhere.clone())
                 .child(self.find_popup.clone())
+                .children(editor_dialogs)
                 .child(self.sync_dialog.clone())
                 .children(self.gitlab_dialogs.views())
                 .child(self.conflicts.clone())
                 .children(self.assistant_popup(cx))
                 .child(over_dialogs(self.overlay.clone(), window, cx));
         }
+        let corners = self.corners([left_open, self.right.is_some()], cx);
         root.child(title)
             .children(banner)
             .children(lost)
@@ -7860,32 +8072,30 @@ impl Render for Workspace {
                     .flex()
                     .flex_row()
                     .child(left_strip)
-                    .child(div().flex_1().min_w_0().pr(metrics::island_gap()).children(maximized).when(
-                        self.maximized.is_none(),
-                        |d| {
-                            d.child(
-                                h_resizable("side-split")
-                                    .with_state(&self.side_split)
-                                    .child(
-                                        resizable_panel()
-                                            .visible(side.is_some())
-                                            .size(px(260.))
-                                            .size_range(px(120.)..px(700.))
-                                            .fixed()
-                                            .children(side),
-                                    )
-                                    .child(resizable_panel().child(center))
-                                    .child(
-                                        resizable_panel()
-                                            .visible(right.is_some())
-                                            .size(px(280.))
-                                            .size_range(px(160.)..px(700.))
-                                            .fixed()
-                                            .children(right),
-                                    ),
-                            )
-                        },
-                    ))
+                    .child(self.corner_drags(cx).children(maximized).when(self.maximized.is_none(), |d| {
+                        d.child(
+                            h_resizable("side-split")
+                                .with_state(&self.side_split)
+                                .child(
+                                    resizable_panel()
+                                        .visible(side.is_some())
+                                        .size(px(260.))
+                                        .size_range(px(120.)..px(700.))
+                                        .fixed()
+                                        .children(side),
+                                )
+                                .child(resizable_panel().child(center))
+                                .child(
+                                    resizable_panel()
+                                        .visible(right.is_some())
+                                        .size(px(280.))
+                                        .size_range(px(160.)..px(700.))
+                                        .fixed()
+                                        .children(right),
+                                ),
+                        )
+                        .children(corners)
+                    }))
                     .children(right_strip),
             )
             .when(setting.show_status_bar, |d| d.child(self.status_bar.clone()))
@@ -7902,6 +8112,7 @@ impl Render for Workspace {
             .child(self.quick.clone())
             .child(self.everywhere.clone())
             .child(self.find_popup.clone())
+            .children(editor_dialogs)
             .child(over_dialogs(self.chooser.clone(), window, cx))
             .child(self.sync_dialog.clone())
             .children(self.gitlab_dialogs.views())

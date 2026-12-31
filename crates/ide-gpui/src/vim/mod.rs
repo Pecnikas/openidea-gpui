@@ -221,7 +221,7 @@ fn flush<M: InputModeKind>(state: &Entity<InputBaseState<M>>, window: &mut Windo
 }
 
 fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
-    if !enabled(cx) {
+    if !enabled(cx) || crate::plugins::prompts::reads_key(window, cx) {
         return;
     }
     let Some(ws) = Workspace::of_window(window, cx) else { return };
@@ -246,7 +246,13 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         return;
     }
     on_field(&state, Field::Editor(state.downgrade()), event, &ws, window, cx);
-    view.update(cx, |_, cx| cx.notify());
+    view.update(cx, |v, cx| {
+        // Escape that leaves a mode does not reach the editor, which closes them itself.
+        if event.keystroke.key == "escape" {
+            v.close_hints();
+        }
+        cx.notify()
+    });
 }
 
 /// One key typed in the focused `state`.

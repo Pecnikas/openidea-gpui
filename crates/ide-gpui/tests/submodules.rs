@@ -293,6 +293,36 @@ fn commit_and_push_pushes_the_submodule_that_was_committed(cx: &mut TestAppConte
 }
 
 #[gpui_kit::test]
+fn a_committed_repository_without_a_remote_does_not_stop_the_push_of_another(cx: &mut TestAppContext) {
+    let (mut rig, git) = project_with_submodule(cx);
+    let dir = rig.project();
+    let lib = dir.join("lib");
+    git_cli(&lib, &["checkout", "-q", "main"]);
+    git_cli(&lib, &["remote", "remove", "origin"]);
+    let remote = dir.parent().unwrap().join("parent-remote.git");
+    git_cli(dir.parent().unwrap(), &["init", "-q", "--bare", "-b", "main", remote.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", remote.to_str().unwrap()]);
+    git_cli(&dir, &["push", "-q", "-u", "origin", "main"]);
+    std::fs::write(lib.join("x.txt"), "x2\n").unwrap();
+    std::fs::write(dir.join("a.txt"), "a2\n").unwrap();
+    settle(&mut rig, &git, "both changes", |g| {
+        ["x.txt", "a.txt"].iter().all(|n| g.changes.iter().any(|c| c.rel_path.ends_with(n)))
+    });
+    let request = CommitRequest {
+        message: "both".into(),
+        include: Some(vec![
+            dunce::canonicalize(&lib).unwrap().join("x.txt"),
+            dunce::canonicalize(&dir).unwrap().join("a.txt"),
+        ]),
+        push: true,
+        ..Default::default()
+    };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("the push", |_| subject(&dir) == "both" && git_cli(&remote, &["rev-parse", "main"]).trim() == head(&dir));
+    assert_eq!(subject(&lib), "both");
+}
+
+#[gpui_kit::test]
 fn completing_a_merge_commits_only_the_repository_that_is_merging(cx: &mut TestAppContext) {
     let (mut rig, git) = project_with_submodule(cx);
     let dir = rig.project();
@@ -381,10 +411,19 @@ fn commit_and_push_in_the_primary_repository_reports_a_plain_push(cx: &mut TestA
 fn the_project_view_shows_the_branch_of_each_repository_root_and_its_sync_details_when_asked(cx: &mut TestAppContext) {
     let (mut rig, git) = project_with_submodule(cx);
     let (dir, lib) = (rig.project(), rig.project().join("lib"));
-    git_cli(&lib, &["checkout", "-q", "main"]);
+    git_cli(&lib, &["checkout", "-q", "--detach"]);
+    git.update(&mut rig.cx, |g, cx| g.refresh(cx));
     let shown =
         |rig: &Rig, root: &Path| rig.ws.read_with(&rig.cx, |w, cx| w.tree().read(cx).root_branches.get(root).cloned());
-    settle(&mut rig, &git, "both branches", |g| g.root_branches.len() == 2);
+    // The submodule is checked out at a commit: that commit, then the tag on it.
+    let at = head(&lib)[..7].to_owned();
+    settle(&mut rig, &git, "both roots", |g| g.root_branches.get(&lib).is_some_and(|b| b.branch == at));
+    git_cli(&lib, &["tag", "v1.0"]);
+    git.update(&mut rig.cx, |g, cx| g.refresh(cx));
+    settle(&mut rig, &git, "the tag", |g| g.root_branches.get(&lib).is_some_and(|b| b.branch == "v1.0"));
+    git_cli(&lib, &["checkout", "-q", "main"]);
+    git.update(&mut rig.cx, |g, cx| g.refresh(cx));
+    settle(&mut rig, &git, "both branches", |g| g.root_branches.values().all(|b| b.branch == "main"));
     rig.cx.run_until_parked();
     assert_eq!(shown(&rig, &lib).unwrap().branch, "main");
     assert_eq!(shown(&rig, &dir).unwrap().branch, "main");

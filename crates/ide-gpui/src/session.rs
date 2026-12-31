@@ -171,6 +171,9 @@ pub fn ui_store<T: Serialize>(data: &Path, key: &str, value: &T) {
     let result = serde_json::to_vec(&all).map_err(std::io::Error::other).and_then(|bytes| {
         std::fs::create_dir_all(data)?;
         let temp = file.with_extension("tmp");
+        // Readable by this user only before anything is in it: it holds what was typed in the Python Console.
+        std::fs::write(&temp, [])?;
+        crate::runany::owner_only(&temp);
         std::fs::write(&temp, bytes)?;
         std::fs::rename(&temp, &file)
     });
@@ -182,6 +185,21 @@ pub fn ui_store<T: Serialize>(data: &Path, key: &str, value: &T) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_ui_state_is_readable_by_its_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let file = ui_file(dir.path());
+        // One of the previous version, which anyone could read.
+        std::fs::write(&file, r#"{"kept": 1}"#).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o644)).unwrap();
+        ui_store(dir.path(), "key", &"value");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(ui_load::<i32>(dir.path(), "kept"), Some(1));
+        assert_eq!(ui_load::<String>(dir.path(), "key").as_deref(), Some("value"));
+    }
 
     fn pane(tabs: &[&str], active: usize) -> Layout {
         Layout::Pane { tabs: tabs.iter().map(|t| t.to_string()).collect(), active }

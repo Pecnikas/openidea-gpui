@@ -847,6 +847,11 @@ impl DiffTab {
         // Past the end is the last line.
         let last = self.sides.as_ref().map(|s| if side == DiffSide::Original { &s.0 } else { &s.1 });
         let line = line.min(last.map_or(1, |text| text.lines().count().max(1)));
+        if self.shown().is_some() {
+            let level = if side == DiffSide::Original { level(&self.hunks, line - 1, false) } else { line - 1 };
+            self.scroll_to(level, cx);
+            return;
+        }
         let position = DiffLinePosition::new(self.rel.clone(), side, line);
         self.state.update(cx, |s, cx| s.scroll_to_line(position, cx));
     }
@@ -1293,8 +1298,13 @@ impl DiffTab {
                         if !edit_only {
                             this.state.update(cx, |s, cx| s.set_files(files, cx));
                         }
-                        if let Some((side, line)) = this.reveal.take() {
+                        if let Some((side, line)) = this.reveal {
                             this.show_line(side, line, cx);
+                            // The editors that take the place of this diff show the line again once they are there.
+                            let editors_follow = this.mode == DiffMode::Split && this.editable() && !this.embedded;
+                            if this.shown().is_some() || !editors_follow {
+                                this.reveal = None;
+                            }
                         }
                         this.decorate(cx);
                     }

@@ -93,6 +93,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
     // Export writes the result as CSV.
     run(&mut rig, &console, "select id, name from people order by id");
     click(&mut rig, "db-console-export", 1);
+    click(&mut rig, "db-export-0", 1);
     let csv = rig.dir.path().join("people.csv");
     let target = csv.clone();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
@@ -834,6 +835,31 @@ fn the_console_expands_a_star_and_names_the_values_of_an_insert(cx: &mut TestApp
     assert_eq!(hints(&rig), ["id: ", "v: ", "t: "]);
 }
 
+/// What is pasted into a string of the console has its quotes doubled, and a copy from it is the value again.
+#[gpui_kit::test]
+fn a_paste_into_a_string_of_the_console_is_escaped(cx: &mut TestAppContext) {
+    let (mut rig, _, console) = prepared(cx, &["select 1"]);
+    let select = |rig: &mut common::Rig, range: std::ops::Range<usize>| {
+        rig.cx.update(|_, cx| {
+            console.update(cx, |c, cx| c.editor().clone().update(cx, |e, cx| e.set_selected_range(range, cx)))
+        });
+    };
+    rig.cx.update(|window, cx| {
+        console.update(cx, |c, cx| {
+            c.set_text("select ''", window, cx);
+            c.focus_editor(window, cx);
+        })
+    });
+    select(&mut rig, 8..8);
+    rig.cx.run_until_parked();
+    rig.cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("it's".into()));
+    rig.cx.dispatch_action(gpui_kit::component::input::Paste);
+    assert_eq!(text_of(&rig, &console), "select 'it''s'");
+    select(&mut rig, 8..13);
+    rig.cx.dispatch_action(gpui_kit::component::input::Copy);
+    assert_eq!(clipboard(&mut rig), "it's");
+}
+
 #[gpui_kit::test]
 fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppContext) {
     let (mut rig, panel, _) = prepared(
@@ -856,6 +882,55 @@ fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppCo
     assert!(view < table, "{body}");
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Drop", window, cx)));
     rig.until("the drop", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t == ["a"])));
+}
+
+/// `t2` is before `t10` until View Options turns that off. Names that start the same share a group there, which opens
+/// around what is selected.
+#[gpui_kit::test]
+fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let (mut rig, panel, _) = prepared(
+        cx,
+        &[
+            "create table T10(id)",
+            "create table t2(id)",
+            "create table t1(id)",
+            "create table order_items(id)",
+            "create table order_notes(id)",
+        ],
+    );
+    let id = source_id(&rig, &panel);
+    click(&mut rig, "db-refresh", 1);
+    panel.update(&mut rig.cx, |p, cx| p.toggle(Node::Source(id.clone()), cx));
+    let p = panel.clone();
+    let names = |rig: &common::Rig| panel.read_with(&rig.cx, |p, _| p.tables(&id, "main"));
+    rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t.len() == 5)));
+    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t1", "t2", "T10"]);
+    let notes = Node::Table(id.clone(), "main".into(), "order_notes".into());
+    panel.update(&mut rig.cx, |p, cx| p.pick(notes.clone(), false, false, cx));
+
+    click(&mut rig, "db-view-options", 1);
+    click(&mut rig, "db-view-0", 1);
+    assert!(
+        on_screen(&mut rig, "db-prefix-app.db/main/order_") && on_screen(&mut rig, "db-node-app.db/main/order_notes")
+    );
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.selection()), std::slice::from_ref(&notes));
+    press(&mut rig, "left left");
+    assert!(!on_screen(&mut rig, "db-node-app.db/main/order_notes"), "the group is folded");
+    panel.update(&mut rig.cx, |p, cx| p.reveal(notes, cx));
+    assert!(on_screen(&mut rig, "db-node-app.db/main/order_notes"), "it opens for a table in it");
+
+    click(&mut rig, "db-view-options", 1);
+    click(&mut rig, "db-view-0", 1);
+    assert!(!on_screen(&mut rig, "db-prefix-app.db/main/order_"));
+    click(&mut rig, "db-view-options", 1);
+    click(&mut rig, "db-view-1", 1);
+    rig.until("the database's order", |cx| {
+        p.read_with(cx, |p, _| p.tables(&id, "main").unwrap() == ["T10", "order_items", "order_notes", "t1", "t2"])
+    });
+    click(&mut rig, "db-view-options", 1);
+    click(&mut rig, "db-view-1", 1);
+    assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t1", "t2", "T10"]);
 }
 
 #[gpui_kit::test]
@@ -947,6 +1022,89 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
     assert!(!offer(&mut rig.cx));
 }
 
+/// Go to DDL shows the statement of a table; asked for again, it is read anew.
+#[gpui_kit::test]
+fn go_to_ddl_shows_what_creates_a_table(cx: &mut TestAppContext) {
+    let (mut rig, panel, console) = prepared(cx, &["create table n(id integer primary key, v text)"]);
+    let id = source_id(&rig, &panel);
+    open_table(&mut rig, &panel, &id, "n");
+    let key = ide_gpui::db::ddl_key(&id, "main", "n");
+    let shown = |rig: &mut common::Rig, wanted: &'static str| {
+        rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open_ddl(cx)));
+        let (ws, key) = (rig.ws.clone(), key.clone());
+        rig.until("the statement", |cx| {
+            let view = ws.read_with(cx, |w, cx| w.editors().read(cx).extra(&key));
+            let view = view.and_then(|v| v.downcast::<ide_gpui::db::DdlView>().ok());
+            view.is_some_and(|v| {
+                v.read_with(cx, |v, cx| !v.loading && v.error.is_none() && v.text(cx).contains(wanted))
+            })
+        });
+    };
+    shown(&mut rig, "v text");
+    rig.cx.update(|window, cx| {
+        console.update(cx, |c, cx| {
+            c.set_text("alter table n add column late text", window, cx);
+            c.execute(window, cx);
+        })
+    });
+    let c = console.clone();
+    rig.until("the statement", |cx| c.read_with(cx, |c, _| !c.running));
+    shown(&mut rig, "late text");
+}
+
+#[gpui_kit::test]
+fn a_table_is_exported_as_an_excel_workbook(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) =
+        prepared(cx, &["create table n(id integer primary key, v text)", "insert into n values (7, '=1+1')"]);
+    let id = source_id(&rig, &panel);
+    open_table(&mut rig, &panel, &id, "n");
+    click(&mut rig, "db-table-export", 1);
+    click(&mut rig, "db-export-1", 1);
+    let file = rig.dir.path().join("n.xlsx");
+    let target = file.clone();
+    rig.cx.simulate_new_path_selection(move |_| Some(target));
+    rig.until("the export", |_| file.exists());
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(&file).unwrap()).unwrap();
+    let sheet = std::io::read_to_string(zip.by_name("xl/worksheets/sheet1.xml").unwrap()).unwrap();
+    assert!(sheet.contains("<c r=\"A2\"><v>7</v></c>") && sheet.contains(">=1+1</t>"), "{sheet}");
+    let book = std::io::read_to_string(zip.by_name("xl/workbook.xml").unwrap()).unwrap();
+    assert!(book.contains("<sheet name=\"n\""), "{book}");
+}
+
+/// A key declared in the data source file is followed like one of the database; one that names a missing column is not.
+#[gpui_kit::test]
+fn virtual_foreign_keys_lead_to_related_rows(cx: &mut TestAppContext) {
+    let (mut rig, panel, _) = prepared(
+        cx,
+        &[
+            "create table users(id integer primary key)",
+            "create table audit(id integer primary key, actor integer)",
+            "insert into users values (1), (2)",
+            "insert into audit values (5, 2)",
+        ],
+    );
+    let id = source_id(&rig, &panel);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let key = |column: &str| ide_db::DbVirtualForeignKey {
+        schema: "main".into(),
+        table: "audit".into(),
+        columns: vec![column.into()],
+        ref_schema: "main".into(),
+        ref_table: "users".into(),
+        ref_columns: vec!["id".into()],
+        ..Default::default()
+    };
+    let mut sources = ide_host::ops::db::db_sources(&backend.host, &backend.window).unwrap();
+    sources[0].virtual_foreign_keys = vec![key("gone"), key("actor"), key("actor")];
+    futures::executor::block_on(ide_host::ops::db::db_save_sources(&backend.host, &backend.window, sources)).unwrap();
+    let audit = open_table(&mut rig, &panel, &id, "audit");
+    assert!(on_screen(&mut rig, "db-link-0-0") && !on_screen(&mut rig, "db-link-1-0"));
+    click(&mut rig, "db-cell-0-0", 1);
+    rig.cx.dispatch_action(ide_gpui::db::GoToRelatedRows);
+    loaded(&mut rig, &audit);
+    assert_eq!(rows_of(&rig, &audit), [[Some("2".into())]]);
+}
+
 #[gpui_kit::test]
 fn export_starts_in_the_folder_of_the_last_export(cx: &mut TestAppContext) {
     let (mut rig, _, console) = prepared(cx, &["select 1 as a"]);
@@ -954,12 +1112,12 @@ fn export_starts_in_the_folder_of_the_last_export(cx: &mut TestAppContext) {
     std::fs::create_dir(&folder).unwrap();
     let file = folder.join("one.csv");
     let target = file.clone();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export_csv(window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
     rig.until("the export", |_| file.exists());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export_csv(window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     let asked = std::rc::Rc::new(std::cell::RefCell::new(None));
     let seen = asked.clone();

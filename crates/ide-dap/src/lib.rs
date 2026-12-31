@@ -802,7 +802,8 @@ pub(crate) fn exception_filters_from(caps: &Value) -> Vec<ExceptionFilter> {
 }
 
 /// Filter ids to enable: explicit choices win (`adapter:filter`, then the bare filter id,
-/// since adapters reuse ids such as `uncaught`), otherwise the adapter's default.
+/// since adapters reuse ids such as `uncaught`), otherwise the adapter's default. "Any exception" of
+/// the Java Exception Breakpoints, stored as java-debug's filters, turns java-analyzer's on too.
 pub(crate) fn enabled_filters(
     filters: &[ExceptionFilter],
     choices: &BTreeMap<String, bool>,
@@ -811,11 +812,11 @@ pub(crate) fn enabled_filters(
     filters
         .iter()
         .filter(|f| {
-            choices
-                .get(&format!("{adapter}:{}", f.filter))
-                .or_else(|| choices.get(&f.filter))
-                .copied()
-                .unwrap_or(f.default)
+            let choice = |adapter: &str| {
+                choices.get(&format!("{adapter}:{}", f.filter)).or_else(|| choices.get(&f.filter)).copied()
+            };
+            choice(adapter).unwrap_or(f.default)
+                || (adapter == adapter::JAVA_ANALYZER && choice("java-debug") == Some(true))
         })
         .map(|f| f.filter.clone())
         .collect()
@@ -1785,11 +1786,16 @@ impl DebugManager {
             && JVM_MEMORY_ADAPTERS.contains(&s.adapter.as_str())
             && let Some(port) = jvm_memory::local_jdwp_port(&arguments)
         {
-            if jdwp::is_listen_relay(port) {
-                s.listen_relay.store(true, Ordering::Release);
-            } else {
-                let finder = self.jvm_finder.lock().clone();
-                jvm_memory::find_attached_jvm(s, port, finder).await;
+            match jdwp::relayed_jvm(port) {
+                Some(jdwp::RelayedJvm::Remote) => s.listen_relay.store(true, Ordering::Release),
+                Some(jdwp::RelayedJvm::Local { port, pid }) => {
+                    let _ = s.jdwp_port.set(port);
+                    s.jvm_pid.store(pid.map_or(0, i64::from), Ordering::Release);
+                }
+                None => {
+                    let finder = self.jvm_finder.lock().clone();
+                    jvm_memory::find_attached_jvm(s, port, finder).await;
+                }
             }
         }
         if kotlin::is_kotlin(&s.adapter) {
@@ -1906,6 +1912,7 @@ impl DebugManager {
         let has_filters = s.caps.lock().get("exceptionBreakpointFilters").and_then(Value::as_array).is_some();
         {
             let _turn = s.exception_turn.lock().await;
+            s.exceptions_sent.store(true, Ordering::Release);
             if has_filters {
                 let _ = self.send_exception_breakpoints(s).await;
             }
@@ -2194,7 +2201,9 @@ impl DebugManager {
     async fn send_exception_breakpoints(&self, s: &Arc<Session>) -> IdeResult<()> {
         let filters = exception_filters_from(&s.caps.lock());
         let enabled = enabled_filters(&filters, &self.exception_choices.lock(), &s.adapter);
-        s.conn.request_timeout("setExceptionBreakpoints", json!({ "filters": enabled }), REQUEST_TIMEOUT).await?;
+        let mut arguments = json!({ "filters": enabled });
+        self.add_exception_options(s, &enabled, &mut arguments);
+        s.conn.request_timeout("setExceptionBreakpoints", arguments, REQUEST_TIMEOUT).await?;
         Ok(())
     }
 
@@ -2217,7 +2226,9 @@ impl DebugManager {
     pub async fn set_exception_breakpoints(&self, choices: BTreeMap<String, bool>) -> IdeResult<()> {
         *self.exception_choices.lock() = choices;
         for s in self.live_sessions() {
-            if !s.configured.load(Ordering::Acquire) || s.conn.is_closed() {
+            // java-analyzer's go with its class breakpoints, which are resent from then on.
+            let sent = if s.adapter == adapter::JAVA_ANALYZER { &s.exceptions_sent } else { &s.configured };
+            if !sent.load(Ordering::Acquire) || s.conn.is_closed() {
                 continue;
             }
             if exception_filters_from(&s.caps.lock()).is_empty() {
@@ -3200,6 +3211,12 @@ impl DebugManager {
         }
         let fallback = unverified(list.iter().map(|b| b.enabled), unsupported.then_some(FIELDS_UNSUPPORTED));
         Ok(result.into_iter().zip(fallback).map(|(state, none)| state.unwrap_or(none)).collect())
+    }
+
+    /// See [`jdwp::wait_for_jvm`].
+    pub async fn wait_for_jvm(&self, port: u16, cancel: ide_core::CancellationToken) -> IdeResult<Option<u16>> {
+        let finder = self.jvm_finder.lock().clone();
+        jdwp::wait_for_jvm(port, finder, cancel).await
     }
 
     /// Whether (and how) `name` in the variables container `container` can be watched.

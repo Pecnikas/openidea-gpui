@@ -359,6 +359,19 @@ impl Workspace {
             });
             return self.answer_plugin(&request, started.map(|()| None));
         }
+        if let Some(search) = arg.as_deref().and_then(|arg| FindArgument::of(id, arg)) {
+            self.find_in_files(id == "find.replaceInPath", window, cx);
+            let panel = self.find_popup().read(cx).panel().clone();
+            panel.update(cx, |p, cx| {
+                if let Some(directory) = search.directory {
+                    p.search_in(std::path::Path::new(&directory), window, cx);
+                }
+                if let Some(query) = search.query {
+                    p.seed(query, window, cx);
+                }
+            });
+            return self.answer_plugin(&request, Ok(None));
+        }
         let action = crate::keymap::keymap_actions().into_iter().find(|a| a.id == id);
         match action {
             // What a menu would show dimmed did not run.
@@ -461,6 +474,23 @@ impl Workspace {
     }
 }
 
+/// What Find in Files and Replace in Files start with, as a plugin passes it.
+#[derive(Debug, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+struct FindArgument {
+    query: Option<String>,
+    directory: Option<String>,
+}
+
+impl FindArgument {
+    /// `None` for another action, and for an argument that is no JSON object: the action runs without one.
+    fn of(id: &str, arg: &str) -> Option<Self> {
+        let value: serde_json::Value = serde_json::from_str(arg).ok()?;
+        let finds = matches!(id, "find.inPath" | "find.replaceInPath");
+        (finds && value.is_object()).then(|| serde_json::from_value(value).ok())?
+    }
+}
+
 pub(super) enum DatabaseTarget {
     Console { sql: Option<String> },
     Table { schema: String, table: String },
@@ -480,6 +510,15 @@ mod tests {
             params: vec![("env".into(), "prod".into())],
             ..RunConfigDraft::default()
         }
+    }
+
+    #[test]
+    fn only_find_in_files_reads_its_argument() {
+        let find = FindArgument { query: Some("x".into()), directory: None };
+        assert_eq!(FindArgument::of("find.inPath", r#"{"query":"x"}"#), Some(find));
+        assert_eq!(FindArgument::of("find.inPath", "plain"), None);
+        assert_eq!(FindArgument::of("find.inPath", "[1]"), None);
+        assert_eq!(FindArgument::of("toolwindow.bookmarks", "{}"), None);
     }
 
     #[test]

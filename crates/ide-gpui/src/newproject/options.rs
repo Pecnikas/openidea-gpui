@@ -2,8 +2,31 @@
 use super::*;
 use crate::settings::pages::{detected, sdk_label};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use gpui_kit::component::searchable_list::SearchableVec;
+use gpui_kit::component::select::{Select, SelectEvent, SelectItem, SelectState};
 use ide_scaffold::{ChoiceOption, DependencyGroup};
 use ide_sdk::{Sdk, SdkKind};
+
+/// An option of a long choice, found by its label.
+#[derive(Clone)]
+pub struct LongOption(ChoiceOption);
+
+impl SelectItem for LongOption {
+    type Value = String;
+
+    fn title(&self) -> SharedString {
+        self.0.label.clone().into()
+    }
+
+    fn value(&self) -> &String {
+        &self.0.value
+    }
+}
+
+pub(super) struct LongChoice {
+    state: Entity<SelectState<SearchableVec<LongOption>>>,
+    _picked: Subscription,
+}
 
 impl Drop for NewProjectDialog {
     fn drop(&mut self) {
@@ -55,12 +78,18 @@ impl NewProjectDialog {
             if !self.values.get(&field.id).is_some_and(offered) {
                 self.values.insert(field.id.clone(), initial(field));
             }
+            if let FieldKind::Choice { options, .. } = &field.kind
+                && options.len() > MAX_MENU_OPTIONS
+            {
+                self.fill_list(&field.id, options, window, cx);
+            }
         }
         self.provider_fields = fields;
         cx.notify();
     }
 
     fn clear_provider_fields(&mut self) {
+        self.lists.clear();
         for old in std::mem::take(&mut self.provider_fields) {
             match self.generator().fields.iter().find(|f| f.id == old.id) {
                 // The fixed field is back: a choice it lacks goes back to its default.
@@ -204,6 +233,33 @@ impl NewProjectDialog {
                 })
             })
             .into_any_element()
+    }
+
+    /// The list of a choice with hundreds of options: only the rows in view are drawn, and typing filters them.
+    fn fill_list(&mut self, id: &str, options: &[ChoiceOption], window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.values.get(id).cloned().unwrap_or_default();
+        let items: Vec<LongOption> = options.iter().cloned().map(LongOption).collect();
+        let state = cx.new(|cx| {
+            let mut state = SelectState::new(SearchableVec::new(items), None, window, cx).searchable(true);
+            state.set_selected_value(&current, window, cx);
+            state
+        });
+        let key = id.to_owned();
+        let picked = cx.subscribe(&state, move |this, _, event: &SelectEvent<SearchableVec<LongOption>>, cx| {
+            if let SelectEvent::Confirm(Some(value)) = event {
+                this.choose(&key, value, cx);
+            }
+        });
+        self.lists.insert(id.to_owned(), LongChoice { state, _picked: picked });
+    }
+
+    pub(super) fn choice_list(&self, id: &str) -> Option<AnyElement> {
+        let selector = format!("np-list-{id}");
+        let list = Select::new(&self.lists.get(id)?.state)
+            .small()
+            .search_placeholder(crate::locale::text("Search"))
+            .menu_max_h(px(320.));
+        Some(div().debug_selector(move || selector.clone()).w_full().child(list).into_any_element())
     }
 
     /// Picks `value` in the choice field `id`.

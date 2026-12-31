@@ -427,14 +427,18 @@ impl Render for ShareDialog {
                                     .label("Cancel")
                                     .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                             )
-                            .child(
+                            .child(if super::without_account(&self.gitlab, cx) {
+                                let me = cx.entity();
+                                super::accounts_button(move |cx| me.update(cx, |this, cx| this.close(cx)))
+                            } else {
                                 Button::new("gitlab-share-run")
                                     .primary()
                                     .label("Share")
                                     .loading(sharing)
                                     .disabled(sharing)
-                                    .on_click(cx.listener(|this, _, _, cx| this.share(cx))),
-                            ),
+                                    .on_click(cx.listener(|this, _, _, cx| this.share(cx)))
+                                    .into_any_element()
+                            }),
                     ),
             )
             .into_any_element()

@@ -273,30 +273,11 @@ impl DocView {
             format!("{} \u{2013} {}", c.info.what.title(), c.info.class_name)
         };
         Some(
-            div()
-                .id("chooser-dialog")
-                .debug_selector(|| "chooser-dialog".to_owned())
+            crate::dialog::card("chooser-dialog", px(520.), cx)
                 .track_focus(&c.focus)
                 .key_context("MemberChooser")
                 .on_key_down(cx.listener(Self::chooser_key))
-                .occlude()
-                .absolute()
-                .top(metrics::titlebar())
-                .left_0()
-                .right_0()
-                .mx_auto()
-                .w(px(520.))
-                .max_h(px(480.))
-                .p_3()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .rounded(metrics::control_radius())
-                .border_1()
-                .border_color(p.border)
-                .bg(p.island)
                 .text_size(metrics::fs_ui())
-                .shadow_md()
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .children((!c.info.replaces.is_empty()).then(|| {
                     div()
@@ -325,7 +306,7 @@ impl DocView {
                             }),
                         ),
                 )
-                .child(div().id("chooser-members").flex().flex_col().overflow_y_scroll().children(rows))
+                .child(div().id("chooser-members").max_h(px(360.)).flex().flex_col().overflow_y_scroll().children(rows))
                 .children(c.error.clone().map(|e| div().text_color(p.danger).child(e)))
                 .child(
                     div()
@@ -334,6 +315,14 @@ impl DocView {
                         .justify_end()
                         .gap_2()
                         .child(
+                            div().debug_selector(|| "chooser-cancel".to_owned()).child(
+                                Button::new("chooser-cancel")
+                                    .small()
+                                    .label("Cancel")
+                                    .on_click(cx.listener(|this, _, window, cx| this.close_chooser(window, cx))),
+                            ),
+                        )
+                        .child(
                             div().debug_selector(|| "chooser-ok".to_owned()).child(
                                 Button::new("chooser-ok")
                                     .small()
@@ -341,14 +330,6 @@ impl DocView {
                                     .label("OK")
                                     .disabled(!ready)
                                     .on_click(cx.listener(|this, _, window, cx| this.chooser_submit(window, cx))),
-                            ),
-                        )
-                        .child(
-                            div().debug_selector(|| "chooser-cancel".to_owned()).child(
-                                Button::new("chooser-cancel")
-                                    .small()
-                                    .label("Cancel")
-                                    .on_click(cx.listener(|this, _, window, cx| this.close_chooser(window, cx))),
                             ),
                         ),
                 )

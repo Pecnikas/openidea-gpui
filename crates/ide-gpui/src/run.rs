@@ -10,6 +10,7 @@ pub(crate) mod devices;
 mod flutter;
 mod imports;
 mod importtests;
+pub mod mainclass;
 mod target;
 pub mod unity;
 pub(crate) mod xcode;
@@ -204,6 +205,49 @@ pub struct Exit {
 pub type Started = Box<dyn FnOnce(&mut Run, Result<(), String>, &mut Context<Run>)>;
 
 pub type StopAndroidRun = Box<dyn FnOnce(&mut App)>;
+
+/// One launch, whichever tab shows it: the process of a debug session that the build tool started.
+#[derive(Clone)]
+pub struct Launch {
+    run: WeakEntity<Run>,
+    serial: Rc<Cell<Option<usize>>>,
+}
+
+impl Launch {
+    fn tab(&self, cx: &App) -> Option<(usize, bool)> {
+        let serial = self.serial.get()?;
+        let run = self.run.upgrade()?;
+        let tabs = &run.read(cx).tabs;
+        tabs.iter().position(|t| t.serial == serial && t.exit.is_none()).map(|i| (i, tabs[i].stopping))
+    }
+
+    pub fn run(&self) -> Option<Entity<Run>> {
+        self.run.upgrade()
+    }
+
+    pub fn is_running(&self, cx: &App) -> bool {
+        self.tab(cx).is_some()
+    }
+
+    /// Stop was asked and the process has not exited.
+    pub fn is_stopping(&self, cx: &App) -> bool {
+        self.tab(cx).is_some_and(|(_, stopping)| stopping)
+    }
+
+    /// Asks the process to end, once: a second Stop would kill it.
+    pub fn stop(&self, cx: &mut App) {
+        if let Some((tab, false)) = self.tab(cx) {
+            self.run.update(cx, |run, cx| run.stop(tab, cx)).ok();
+        }
+    }
+
+    /// Stop pressed again: kills a process that is shutting down.
+    pub fn stop_again(&self, cx: &mut App) {
+        if let Some((tab, _)) = self.tab(cx) {
+            self.run.update(cx, |run, cx| run.stop(tab, cx)).ok();
+        }
+    }
+}
 
 enum OutputWatch {
     Jvm(futures::channel::mpsc::UnboundedSender<u16>, crate::jvmagent::PortWatch),
@@ -853,6 +897,11 @@ impl Run {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.id.get().is_none())
     }
 
+    /// The name of `config`, with its module when another configuration has that name.
+    pub fn label_of(&self, config: &RunConfig) -> String {
+        chooser::label(config, &self.configs)
+    }
+
     /// Stop was asked and the process has not exited: the next stop kills it.
     pub fn is_stopping(&self, config_id: &str) -> bool {
         self.tabs.iter().any(|t| t.config.id == config_id && t.exit.is_none() && t.stopping)
@@ -923,7 +972,7 @@ impl Run {
             return self.restart(config, Job::default(), cx);
         }
         for i in 0..self.tabs.len() {
-            if self.tabs[i].config.id == config.id {
+            if self.tabs[i].config.id == config.id && !self.tabs[i].stopping {
                 self.stop(i, cx);
             }
         }
@@ -1621,17 +1670,20 @@ impl Run {
 
     /// Starts `config` and sends each debug port its output announces (a JVM that waits for a debugger) to `ports`.
     /// On Android the returned action stops that launch and removes its JDWP forward when debugging ends.
+    /// The launch itself ends when the user stops the debugging.
     pub fn start_watched(
         &mut self,
         config: RunConfig,
         ports: futures::channel::mpsc::UnboundedSender<u16>,
         pinned: Option<u16>,
         cx: &mut Context<Self>,
-    ) -> Option<StopAndroidRun> {
+    ) -> (Option<StopAndroidRun>, Launch) {
         let watch = Some(OutputWatch::Jvm(ports, crate::jvmagent::PortWatch::new(pinned)));
-        let android_serial = (config.kind == "android").then(|| Rc::new(Cell::new(None)));
-        self.start_job(config, Job { watch, android_serial: android_serial.clone(), ..Job::default() }, cx);
-        Some(self.stop_launch(android_serial?, cx))
+        let android = config.kind == "android";
+        let serial = Rc::new(Cell::new(None));
+        self.start_job(config, Job { watch, android_serial: Some(serial.clone()), ..Job::default() }, cx);
+        let stop = android.then(|| self.stop_launch(serial.clone(), cx));
+        (stop, Launch { run: cx.weak_entity(), serial })
     }
 
     /// Starts `config`, a Go configuration Debug runs under Delve on its run target as `watch` says, and tells
@@ -2128,7 +2180,8 @@ impl Run {
     fn restart(&mut self, config: RunConfig, job: Job, cx: &mut Context<Self>) {
         let device = self.device_of(&config);
         for i in 0..self.tabs.len() {
-            if self.tabs[i].is_instance(&config, device.as_deref()) {
+            // A second Stop would kill one that is shutting down, and its port or lock with it.
+            if self.tabs[i].is_instance(&config, device.as_deref()) && !self.tabs[i].stopping {
                 self.stop(i, cx);
             }
         }
@@ -2223,6 +2276,9 @@ impl Run {
                 TestEvt::Jump { target, focus } => {
                     let link = Link::File { start: 0, end: 0, target: target.clone() };
                     open_link_with(link, *focus, &this.workspace, this.window.get(), &this.backend, cwd.clone(), cx);
+                }
+                TestEvt::JumpJvm { class, test, focus } => {
+                    open_jvm_test(class, test.clone(), *focus, &this.workspace, this.window.get(), &this.backend, cx)
                 }
                 TestEvt::Launch(how, tests) => {
                     let runs = testtree::rerun_failed_runs(&rerun_of, tests, &panel.read(cx).kotest());
@@ -2541,6 +2597,7 @@ impl Run {
             *slot.lock().unwrap() = Some(take.clone());
             let channel = Channel::new(move |chunk| take(chunk));
             let config = crate::python::with_project_interpreter(&host, &w, config).await;
+            let config = crate::jvmagent::with_run_token(&host, &w, config).await;
             ops::run::run_start(&host, &w, config, channel, None).await
         });
         cx.spawn(async move |this, cx| {
@@ -2549,7 +2606,7 @@ impl Run {
                 Ok(info) => {
                     id.set(Some(info.id));
                     if let Some(tx) = xcode_start {
-                        tx.send(info.id).ok();
+                        tx.send(Ok(info.id)).ok();
                     }
                     if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
                         let (_, started) = this.reporting.remove(at);
@@ -2575,7 +2632,11 @@ impl Run {
                     cx.notify();
                 }
                 Err(e) => {
-                    sink.try_send(format!("\x1b[31m{}\x1b[0m\r\n", e.message));
+                    let message = crate::debug::xcode_reason(&e.message);
+                    if let Some(tx) = xcode_start {
+                        tx.send(Err(e.message.clone())).ok();
+                    }
+                    sink.try_send(format!("\x1b[31m{message}\x1b[0m\r\n"));
                     let mut dropped = Console::default();
                     if let Some(tab) = this.tabs.iter_mut().find(|t| t.serial == serial) {
                         tab.exit = Some(None);
@@ -2586,7 +2647,7 @@ impl Run {
                             feed.lock().unwrap().finish(None);
                         }
                     }
-                    this.tell(format!("Cannot run: {}", e.message), cx);
+                    this.tell(format!("Cannot run: {message}"), cx);
                     Self::tell_dropped(&this.workspace, dropped, cx);
                     if let Some(at) = this.reporting.iter().position(|(s, _)| *s == serial) {
                         let (_, started) = this.reporting.remove(at);
@@ -3094,6 +3155,42 @@ pub(crate) fn open_link(
 /// How long a clicked link waits for a scan of the project to find its file; later than that it would surprise.
 const LINK_WAIT: Duration = Duration::from_secs(10);
 
+/// Opens the source of a JVM test: the file of its class in the project, at the test's declaration.
+pub(crate) fn open_jvm_test(
+    class: &str,
+    test: Option<String>,
+    focus: bool,
+    workspace: &WeakEntity<Workspace>,
+    window: Option<AnyWindowHandle>,
+    backend: &Backend,
+    cx: &mut App,
+) {
+    let class = class.to_owned();
+    let found = backend.call(cx, move |host, w| async move {
+        let outer = class.split('$').next().unwrap_or(&class).replace('.', "/");
+        for ext in ["java", "kt", "groovy", "scala"] {
+            let wanted = format!("{outer}.{ext}");
+            let name = wanted.rsplit('/').next().unwrap_or_default().to_owned();
+            let paths = ops::nav::find_files_named(&host, &w, name).await?;
+            // The package's own file only: another package may have a class of the same name.
+            let path = links::best_match(paths.into_iter().map(|p| p.0).collect(), &wanted)
+                .filter(|p| p.to_string_lossy().replace('\\', "/").ends_with(&wanted));
+            if let Some(path) = path {
+                let text = ops::fs::fs_read_text(&host, &w, path.clone()).await.unwrap_or_default();
+                return Ok(Some((path, testtree::jvm_test_line(&text, &class, test.as_deref()))));
+            }
+        }
+        Ok(None)
+    });
+    let workspace = workspace.clone();
+    cx.spawn(async move |cx| {
+        if let Ok(Some((path, line))) = found.await {
+            cx.update(|cx| show(workspace, window, path, line.map(|l| Pos::new(l - 1, 0)), focus, cx));
+        }
+    })
+    .detach();
+}
+
 fn open_link_with(
     link: Link,
     focus: bool,
@@ -3179,6 +3276,23 @@ impl Run {
     fn test_output(&self, lines: Vec<String>, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let panel = self.tabs.get(self.active).and_then(|t| t.tests.as_ref()).map(|t| t.1.clone());
+        let diffs = panel.as_ref().map(|panel| (panel.clone(), panel.read(cx).selected_diffs()));
+        let diffs = diffs.into_iter().flat_map(|(panel, found)| {
+            found.into_iter().enumerate().map(move |(n, (test, name))| {
+                let panel = panel.clone();
+                let text = crate::locale::text("<Click to see difference>");
+                div()
+                    .id(("tests-diff", n))
+                    .debug_selector(move || format!("tests-diff-{n}"))
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .text_color(p.link)
+                    .focus_visible(|d| d.underline())
+                    .child(name.map_or_else(|| text.to_string(), |name| format!("{name}: {text}")))
+                    .on_click(move |_, _, cx| panel.update(cx, |p, cx| p.show_diff(test, cx)))
+            })
+        });
+        let diffs: Vec<_> = diffs.collect();
         div()
             .size_full()
             .flex()
@@ -3207,7 +3321,8 @@ impl Run {
                     .px_2()
                     .font_family(cx.theme().mono_font_family.clone())
                     .font_features(crate::theme::code_features(false))
-                    .children(lines.into_iter().map(|l| div().child(l))),
+                    .children(lines.into_iter().map(|l| div().child(l)))
+                    .children(diffs),
             )
     }
 
@@ -3306,7 +3421,7 @@ impl Render for Run {
             .enumerate()
             .map(|(i, tab)| {
                 let icon = tab_icon(tab.exit, tab.stopping, tab.config.is_test);
-                let name = tab.config.name.clone();
+                let name = self.label_of(&tab.config);
                 let ghost = DraggedTab(i, name.clone());
                 div()
                     .id(("run-tab", i))
@@ -3610,10 +3725,9 @@ pub enum Menu {
 
 /// The icon of a configuration kind in the chooser (`configIcon` of the web version).
 pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
-    if is_test {
-        return "check";
-    }
     match kind {
+        "make" => "file-makefile",
+        "cmake" => "file-cmake",
         "compound" => "gutter-run-all",
         unity::CONSOLE => "unity-connected",
         "program" | "jar-application" => "file-binary",
@@ -3632,7 +3746,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "rebar3" | "escript" => "file-erlang",
         "mix" => "file-elixir",
         "node" => "file-js",
-        "application" => "class",
+        "application" => "symbol-class",
         "java-file" => "file-java",
         "rustc" => "file-rust",
         "cc" | "cmake-application" | "meson-application" => "file-cpp",
@@ -3650,9 +3764,10 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "kotlin" => "file-kotlin-script",
         "zig" | "zig-application" => "file-zig",
         "native" => "file-binary",
-        "python" | "pytest" | "unittest" | "doctest" => "file-python",
+        "python" | "pytest" | "unittest" | "doctest" | "django" | "sphinx" => "file-python",
         "phpunit" | "composer" => "file-php",
         "dart-command" => "file-dart",
+        _ if is_test => "check",
         _ => "toolwindow-terminal",
     }
 }
@@ -3723,7 +3838,8 @@ impl RunBar {
     fn chooser_rows(&self, selected: Option<&str>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let p = *theme::palette(cx);
         let run = self.run.read(cx);
-        let groups = chooser::groups(run.configs());
+        let configs = run.configs().to_vec();
+        let groups = chooser::groups(&configs);
         let mut rows = Vec::new();
         for group in groups {
             let folded = self.folded.contains(&group.kind);
@@ -3762,7 +3878,7 @@ impl RunBar {
                     crate::titlebar::popup_row(
                         SharedString::from(format!("run-config-{row}")),
                         Some(config_icon(&config.kind, config.is_test)),
-                        config.name.clone(),
+                        chooser::label(config, &configs),
                         None,
                         cx,
                     )
@@ -4006,6 +4122,7 @@ impl Render for ConfigDialog {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = *theme::palette(cx);
         let configs = self.run.read(cx).configs().to_vec();
+        let all = configs.clone();
         let tool = |id: &'static str, icon: &'static str, tip: &'static str, enabled: bool| {
             div()
                 .id(id)
@@ -4069,7 +4186,7 @@ impl Render for ConfigDialog {
                     .when(on, |d| d.bg(p.tab_selected))
                     .when(!on, |d| d.hover(|d| d.bg(p.toolbar_hover)))
                     .child(icons::icon(config_icon(&c.kind, c.is_test), px(14.), cx))
-                    .child(div().min_w_0().child(c.name.clone()))
+                    .child(div().min_w_0().child(chooser::label(&c, &all)))
                     .on_click(cx.listener(move |this, _, window, cx| this.show(Some(c.clone()), window, cx)))
             }));
         div().flex().flex_row().gap_3().child(list).child(div().flex_1().min_w_0().child(self.form.clone()))
@@ -4140,7 +4257,7 @@ impl Render for RunBar {
         let selected = run.selected_config().cloned();
         let running = selected.as_ref().is_some_and(|c| run.runs_here(c));
         let has_any = !run.configs().is_empty();
-        let name = selected.as_ref().map(|c| c.name.clone());
+        let name = selected.as_ref().map(|c| run.label_of(c));
         let profile = run.cmake_profile().map(str::to_owned);
         let flutter = (run.flutter_config().is_some() && matches!(run.key, Some((_, true))))
             .then(|| (run.flutter.label(), run.flutter.list.clone()));
@@ -4663,6 +4780,7 @@ pub struct ConfigForm {
     /// The Interpreter field's choices of a Python configuration: (path, label).
     pub interpreters: Vec<(String, String)>,
     interpreters_load: Option<Task<()>>,
+    pub main_classes: mainclass::MainClasses,
 }
 
 impl ConfigForm {
@@ -4754,6 +4872,7 @@ impl ConfigForm {
             local: x.is_some_and(|x| x.local),
             interpreters: Vec::new(),
             interpreters_load: None,
+            main_classes: Default::default(),
             root: None,
             launch_kind: LAUNCH_KINDS[0],
             members: x.map(|x| x.compound.clone()).unwrap_or_default(),
@@ -4977,6 +5096,9 @@ impl ConfigForm {
                 let input = cx.new(|cx| InputState::new(window, cx).placeholder(field.label).default_value(value));
                 self.texts.insert(field.key, input);
             }
+        }
+        if self.kind == "application" {
+            self.offer_main_classes(window, cx);
         }
     }
 
@@ -5370,6 +5492,13 @@ impl Render for ConfigForm {
                 let key = field.key;
                 let id = format!("cfg-p-{key}");
                 let body = match field.control {
+                    Control::Text if key == "mainClass" => div()
+                        .flex()
+                        .flex_col()
+                        .gap_1()
+                        .child(row(field.label, &self.texts[key]))
+                        .children(self.main_class_rows(cx))
+                        .into_any_element(),
                     Control::Text => row(field.label, &self.texts[key]).into_any_element(),
                     Control::Area => div()
                         .flex()
@@ -5772,13 +5901,20 @@ mod tests {
 
     #[test]
     fn every_kind_has_its_icon_in_the_table() {
-        for (kind, test) in
-            [("cargo", false), ("npm", false), ("pytest", false), ("shell", false), ("x", false), ("go", true)]
-        {
+        for (kind, test) in [
+            ("cargo", false),
+            ("npm", false),
+            ("application", false),
+            ("pytest", false),
+            ("shell", false),
+            ("x", false),
+            ("go", true),
+        ] {
             assert!(crate::icons::known(config_icon(kind, test)), "{kind}");
         }
         assert_eq!(config_icon("cargo", false), "file-cargo");
-        assert_eq!(config_icon("cargo", true), "check");
+        assert_eq!(config_icon("cargo", true), "file-cargo", "a test configuration shows its tool");
+        assert_eq!(config_icon("gizmo", true), "check", "one without an icon of its own");
     }
 
     #[test]

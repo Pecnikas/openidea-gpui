@@ -333,29 +333,35 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     pub(super) fn page_up(&mut self, _: &MovePageUp, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_single_line() {
-            return;
-        }
-
-        let Some(last_layout) = &self.last_layout else {
-            return;
-        };
-
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
-        self.move_vertical(-display_lines, false, window, cx);
+        self.move_page(false, false, window, cx);
     }
 
     pub(super) fn page_down(&mut self, _: &MovePageDown, window: &mut Window, cx: &mut Context<Self>) {
+        self.move_page(true, false, window, cx);
+    }
+
+    // OpenIDEA: public, and `select` extends the selections.
+    /// Moves every cursor by the lines that fit in the input.
+    pub fn move_page(&mut self, down: bool, select: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_single_line() {
             return;
         }
-
         let Some(last_layout) = &self.last_layout else {
             return;
         };
-
-        let display_lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
-        self.move_vertical(display_lines, false, window, cx);
+        let lines = (self.input_bounds.size.height / last_layout.line_height) as isize;
+        let lines = if down { lines } else { -lines };
+        if !select {
+            return self.move_vertical(lines, false, window, cx);
+        }
+        self.select_all_cursors_to_with_affinity(
+            move |s, sel| {
+                let affinity = s.line_end_affinity_for(sel);
+                s.vertical_selection_target(sel.cursor_offset(), sel.column_anchor, affinity, lines)
+            },
+            true,
+            cx,
+        );
     }
 
     pub(super) fn home(&mut self, _: &MoveHome, window: &mut Window, cx: &mut Context<Self>) {

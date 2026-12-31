@@ -44,7 +44,7 @@ Things that live outside these folders are shared with any other tool, as usual:
 
 ## Known limits
 
-- Releases target macOS on Apple Silicon and Linux x86_64. The experimental Windows workflow still needs validation on a Windows desktop.
+- Releases target macOS on Apple Silicon, Linux x86_64 and, since 0.4.0, Windows x86_64. The Windows build was tried mostly by automatic tests.
 - Releases so far are ad-hoc signed and not notarized; `packaging/macos/bundle.sh` can sign with a Developer ID and notarize (see [packaging](../../packaging/README.md)).
 - On Linux and Windows, use Ctrl+S to save, Ctrl+F to find, Ctrl+Shift+F to search the project, and Ctrl+Alt+Shift+O to open a folder. Some shortcuts still use Super or the Windows key and some menus show macOS symbols.
 - Some mouse, trackpad and input-source gestures are checked by hand only ([#99](https://github.com/Pecnikas/openidea-gpui/issues/99) to [#106](https://github.com/Pecnikas/openidea-gpui/issues/106)).

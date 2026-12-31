@@ -198,6 +198,50 @@ fn the_edits_follow_the_users_typing(cx: &mut TestAppContext) {
     assert!(text(&a, &view).contains("TWO words"));
 }
 
+/// Holds the host at the next edit of a document, for as long as the sender of the channel lives.
+#[derive(Clone, Default)]
+struct SlowHost(std::sync::Arc<std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>>);
+
+impl ide_workspace::documents::DocumentObserver for SlowHost {
+    fn changed(
+        &self,
+        _: ide_core::DocId,
+        _: &std::path::Path,
+        _: u32,
+        _: &[ide_text::AppliedChange],
+        _: &dyn Fn() -> String,
+    ) {
+        let hold = self.0.lock().unwrap().take();
+        if let Some(hold) = hold {
+            hold.recv().ok();
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn the_edits_are_asked_for_again_however_long_the_host_takes_the_typed_text(cx: &mut TestAppContext) {
+    let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
+    let slow = SlowHost::default();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    backend.host.project(&backend.window).unwrap().documents.add_observer(std::sync::Arc::new(slow.clone()));
+    let view = open(&mut a, "a.txt");
+    a.new_task(&format!("edit a.txt {EDITED}"));
+    edits(&mut a, &view, 2);
+    // The user takes the first edit back by typing.
+    let (release, hold) = std::sync::mpsc::channel();
+    *slow.0.lock().unwrap() = Some(hold);
+    view.clone().update_in(a.cx(), |v, window, cx| {
+        let from = v.text(cx).find("TWO words").unwrap();
+        v.replace_text(from..from + "TWO words".len(), "two".into(), window, cx);
+    });
+    for _ in 0..500 {
+        a.cx().executor().advance_clock(std::time::Duration::from_millis(10));
+        a.cx().run_until_parked();
+    }
+    drop(release);
+    edits(&mut a, &view, 1);
+}
+
 #[gpui_kit::test]
 fn a_created_file_is_deleted_only_after_a_confirmation(cx: &mut TestAppContext) {
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
@@ -305,7 +349,7 @@ fn a_narrow_bar_moves_its_answers_to_a_menu(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
-    use ide_gpui::theme::{self, Palette, Setting};
+    use ide_gpui::theme::Palette;
     let mut a = review_rig(cx, &[("a.txt", BASE.as_bytes())], true);
     let view = open(&mut a, "a.txt");
     a.new_task(&format!("edit a.txt {EDITED}"));
@@ -314,7 +358,9 @@ fn the_changed_words_follow_the_theme(cx: &mut TestAppContext) {
     let stripe = |dark| Palette::of(dark).diff_inserted_stripe.opacity(1.);
     let base = |c: gpui_kit::Hsla| (c.h, c.s, c.l);
     assert_eq!(base(hue(&a)), base(stripe(false)));
-    a.cx().update(|_, cx| theme::set_setting(Setting { theme: "dark".into(), ..Setting::default() }, false, cx));
+    // Stored as well: the app reads the settings again once the file that `review_rig` wrote is seen.
+    let ws = a.rig.ws.clone();
+    a.cx().update(|window, cx| ws.update(cx, |w, cx| w.choose_theme("dark", window, cx)));
     a.cx().run_until_parked();
     assert_eq!(base(hue(&a)), base(stripe(true)));
 }

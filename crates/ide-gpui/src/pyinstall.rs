@@ -264,6 +264,16 @@ impl CodeActionProvider for Fixes {
             if target || !project.is_trusted() {
                 return Ok(Vec::new());
             }
+            // Navigation also reaches the content roots and the attached dependency projects.
+            let mut missing = Vec::new();
+            for (module, package) in packages {
+                let top = module.split('.').next().unwrap_or(&module).to_owned();
+                let found = ide_host::ops::nav::nav_resolve_module(&host, &w, top, path.clone().into()).await;
+                if !matches!(found, Ok(Some(_))) {
+                    missing.push((module, package));
+                }
+            }
+            let mut packages = missing;
             let root = project.root.clone();
             Ok(tokio::task::spawn_blocking(move || {
                 packages.retain(|(module, _)| !is_project_module(module, &path, &root));

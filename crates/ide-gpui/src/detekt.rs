@@ -849,6 +849,7 @@ impl Workspace {
             note: Some("Section: CurrentIssues".into()),
             action: "Add".into(),
             extra: None,
+            deliberate: false,
             rows: vec![Row {
                 label: prepared.id.clone(),
                 detail: prepared.baseline.display().to_string(),

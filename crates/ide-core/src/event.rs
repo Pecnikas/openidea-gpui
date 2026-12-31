@@ -10,6 +10,16 @@ use specta::Type;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+/// Identifies the exact version the user can choose to overwrite.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeploymentConflict {
+    pub server: String,
+    pub path: crate::IpcPath,
+    pub remote_path: String,
+    pub version: String,
+}
+
 /// The execution target recorded with an MCP agent run.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -195,6 +205,10 @@ pub enum IdeEvent {
         #[serde(default)]
         #[specta(optional)]
         workspace_edit: bool,
+        /// The text comes from the file (another program wrote it, a merge was resolved), not from an edit.
+        #[serde(default)]
+        #[specta(optional)]
+        from_disk: bool,
     },
     /// A document's dirty flag changed (saved / modified externally).
     DocDirty {
@@ -356,6 +370,9 @@ pub enum IdeEvent {
     Debug {
         session: DebugSessionId,
         event: DebugEvent,
+    },
+    DeploymentConflicts {
+        conflicts: Vec<DeploymentConflict>,
     },
     Notify {
         level: NotifyLevel,

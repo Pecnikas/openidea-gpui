@@ -105,6 +105,15 @@ Svelte, …). Those using the page-with-corner-badge layout (`goMod`, `goWork`,
 `dotenv`, `readme`, `lock`, `license`) reuse the page outline of the Apache-2.0
 expui `fileTypes/h.svg`; that outline is modified from the original by JetBrains.
 `goTest` adds a scaled copy of the Apache-2.0 expui `nodes/test.svg` as its badge.
+`database/view`, `database/matview` and `database/foreignTable` reuse the grid of the Apache-2.0
+expui `nodes/dataTables.svg`, modified from the original by JetBrains.
+
+`database/postgres`, `database/mysql`, `database/mariadb` and `database/clickhouse` in that directory use the
+logo paths from [Simple Icons](https://github.com/simple-icons/simple-icons) (`postgresql`, `mysql`,
+`mariadb`, `clickhouse`), licensed under
+[CC0 1.0 Universal](https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md). The
+PostgreSQL elephant is filled, and the MySQL dolphin is drawn without the wordmark and with a thicker
+line. The logos remain trademarks of their owners.
 
 ## Native front end (crates/ide-gpui/assets)
 

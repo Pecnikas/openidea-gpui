@@ -156,6 +156,29 @@ fn a_failing_hook_is_shown_in_full(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn what_the_hooks_of_a_commit_print_is_shown_after_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    for (name, body) in [("pre-commit", "echo checked"), ("post-commit", "printf '\\033[32mdone\\033[0m\\n'")] {
+        let hook = dir.join(".git/hooks").join(name);
+        std::fs::write(&hook, format!("#!/bin/sh\n{body}\n")).unwrap();
+        common::make_executable(&hook);
+    }
+    std::fs::write(dir.join("b.txt"), "b\n").unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "untracked", |g| g.untracked().len() == 1);
+    let b = dir.join("b.txt");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.stage(vec![b], cx)));
+    wait(&mut rig, &git, "staged", |g| g.staged().len() == 1);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit("b".into(), false, cx)));
+    wait(&mut rig, &git, "the commit", |g| g.changes.is_empty());
+    git.read_with(&rig.cx, |g, _| {
+        assert_eq!(g.hook_output, "checked\ndone");
+        assert_eq!(g.output, "");
+    });
+}
+
+#[gpui_kit::test]
 fn revert_asks_first_and_cancel_keeps_the_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
@@ -537,6 +560,39 @@ fn set_result(rig: &mut Rig, result: &Entity<EditorState>, edit: impl FnOnce(&st
 
 fn prompt_title(rig: &Rig) -> Option<String> {
     rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().map(str::to_owned))
+}
+
+#[gpui_kit::test]
+fn the_texts_of_a_merge_are_compared_and_the_edits_stay(cx: &mut TestAppContext) {
+    use ide_gpui::git::Comparison;
+    let mut rig = rig(cx);
+    let (_git, _dir) = conflicted_repo(&mut rig);
+    let (dialog, result) = resolver(&mut rig);
+    set_result(&mut rig, &result, |_| "edited\n".to_owned());
+    rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.compare(Comparison::YoursResult, cx)));
+    let tab = dialog.read_with(&rig.cx, |d, _| d.comparing().unwrap().1.clone());
+    rig.until("the comparison", |cx| tab.read_with(cx, |t, _| t.sides().is_some()));
+    let (left, right) = tab.read_with(&rig.cx, |t, _| t.sides().cloned().unwrap());
+    assert!(left.contains("from main") && !left.contains("<<<<<<<"), "{left}");
+    assert_eq!(right, "edited\n");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("merge-comparison").is_some());
+    let back = rig.cx.debug_bounds("merge-compare-back").expect("Back to Merge").center();
+    rig.cx.simulate_click(back, Modifiers::none());
+    rig.cx.run_until_parked();
+    assert!(dialog.read_with(&rig.cx, |d, _| d.is_open() && d.comparing().is_none()));
+    assert_eq!(result.read_with(&rig.cx, |r, _| r.value().to_string()), "edited\n");
+
+    // Escape leaves the comparison first, then the dialog.
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| {
+            d.compare(Comparison::BaseTheirs, cx);
+            window.focus(&gpui_kit::Focusable::focus_handle(&d.comparing().unwrap().1, cx), cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("escape");
+    assert!(dialog.read_with(&rig.cx, |d, _| d.is_open() && d.comparing().is_none()));
 }
 
 #[gpui_kit::test]

@@ -14,7 +14,7 @@ const VOID: [&str; 14] =
 fn is_xml(language: &str) -> Option<bool> {
     match language {
         "xml" | "axaml" | "uxml" => Some(true),
-        "html" | "vue" | "svelte" | "astro" | "php" | "twig" | "jinja-html" | "django-html" | "freemarker" => {
+        "html" | "vue" | "svelte" | "astro" | "php" | "twig" | "ejs" | "jinja-html" | "django-html" | "freemarker" => {
             Some(false)
         }
         _ => None,
@@ -204,7 +204,7 @@ mod tests {
 
     #[test]
     fn renaming_one_tag_renames_its_pair() {
-        for lang in ["html", "vue", "svelte", "php", "twig", "freemarker", "xml", "axaml", "uxml"] {
+        for lang in ["html", "vue", "svelte", "php", "twig", "ejs", "freemarker", "xml", "axaml", "uxml"] {
             let r = |t: &str| renamed(lang, t);
             assert_eq!(r("<d[|x]iv>a</div>").as_deref(), Some("<dxiv>a</dxiv>"), "{lang}");
             assert_eq!(r("<div a=\"1 > 0\">a</[div|span]>").as_deref(), Some("<span a=\"1 > 0\">a</span>"));

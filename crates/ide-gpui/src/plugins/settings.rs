@@ -40,6 +40,9 @@ const MAX_ROWS: usize = 1000;
 struct Action {
     title: String,
     command: String,
+    /// The setting whose field it stands beside; without one it is below the fields.
+    #[serde(default)]
+    key: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -56,6 +59,8 @@ struct Declared {
     title: String,
     #[serde(default)]
     properties: Vec<SettingSchema>,
+    #[serde(default)]
+    actions: Vec<Action>,
     #[serde(default)]
     pages: Vec<DeclaredPage>,
 }
@@ -175,14 +180,15 @@ pub fn pages(cx: &App) -> Vec<PageSpec> {
                 if d.is_none() && content.secrets.is_empty() && content.groups.is_empty() && !asks {
                     continue;
                 }
-                let (title, properties) = d.map_or((name.clone(), Vec::new()), |d| (d.title, d.properties));
+                let (title, properties, actions) =
+                    d.map_or((name.clone(), Vec::new(), Vec::new()), |d| (d.title, d.properties, d.actions));
                 out.push(page(
                     prefix,
                     groups::PLUGINS,
                     title,
                     0,
                     &name,
-                    Content { properties, permissions: asks, ..content },
+                    Content { properties, actions, permissions: asks, ..content },
                 ));
             }
         }
@@ -1122,6 +1128,19 @@ impl PluginSettings {
     /// The setting `i` as [`Self::setting`] draws it, marked and scrolled to when a plugin pointed at it.
     fn marked_setting(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let field = self.setting(i, window, cx);
+        let buttons = self.action_buttons(Some(&self.content.properties[i].key.clone()), cx);
+        let field = if buttons.is_empty() {
+            field
+        } else {
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .child(div().flex_1().min_w(px(200.)).child(field))
+                .children(buttons)
+                .into_any_element()
+        };
         let Some((_, shown, _)) = self.marked.as_mut().filter(|m| m.0 == i) else { return field };
         let first = !std::mem::replace(shown, true);
         if first && let Some(Held { control: Control::Line(input), .. }) = self.held.get(&Path::of(i)) {
@@ -1191,6 +1210,22 @@ impl PluginSettings {
             .child(title.flex_1().min_w(px(150.)))
             .child(control)
             .into_any_element()
+    }
+
+    /// The buttons of the page's actions beside the field of `key`, or below all fields.
+    fn action_buttons(&self, key: Option<&str>, cx: &mut Context<Self>) -> Vec<Button> {
+        let actions = self.content.actions.iter().enumerate().filter(|(_, a)| a.key.as_deref() == key);
+        actions
+            .map(|(i, action)| {
+                let (id, command) = (format!("plugin-settings-action-{i}"), action.command.clone());
+                Button::new(SharedString::from(id.clone()))
+                    .debug_selector(move || id)
+                    .label(action.title.clone())
+                    .small()
+                    .disabled(self.busy)
+                    .on_click(cx.listener(move |this, _, window, cx| this.run(command.clone(), window, cx)))
+            })
+            .collect()
     }
 
     /// Applies what waits in the window, then runs the command of an action.
@@ -1499,18 +1534,14 @@ impl Render for PluginSettings {
                 }
             }
         }
-        if !content.actions.is_empty() {
-            let buttons = content.actions.iter().enumerate().map(|(i, action)| {
-                let (id, command) = (format!("plugin-settings-action-{i}"), action.command.clone());
-                Button::new(SharedString::from(id.clone()))
-                    .debug_selector(move || id)
-                    .label(action.title.clone())
-                    .small()
-                    .disabled(self.busy)
-                    .on_click(cx.listener(move |this, _, window, cx| this.run(command.clone(), window, cx)))
-            });
-            let buttons = div().flex().flex_wrap().gap_2().children(buttons);
-            body = body.child(small(tr("Running an action applies pending settings first."), cx)).child(buttons);
+        let beside =
+            |a: &Action| content.properties.iter().zip(&visible).any(|(s, on)| *on && a.key.as_ref() == Some(&s.key));
+        if content.actions.iter().any(|a| a.key.is_none() || beside(a)) {
+            body = body.child(small(tr("Running an action applies pending settings first."), cx));
+        }
+        let below = self.action_buttons(None, cx);
+        if !below.is_empty() {
+            body = body.child(div().flex().flex_wrap().gap_2().children(below));
         }
         if !content.secrets.is_empty() || !content.groups.is_empty() {
             body = body.child(heading(tr("Secrets"))).children(self.secret_rows(cx)).children(self.group_rows(cx));

@@ -120,6 +120,14 @@ impl LogPanel {
         cx.notify();
     }
 
+    /// The one branch selected in the Branches pane, unless it is the current one.
+    pub fn selected_branch(&self, cx: &App) -> Option<String> {
+        let git = self.git.read(cx);
+        let picked = if self.branch_picks.is_empty() { git.filter.branches() } else { self.branch_picks.clone() };
+        let [name] = picked.as_slice() else { return None };
+        git.branches.iter().find(|b| b.name == *name && !b.current).map(|b| b.name.clone())
+    }
+
     /// The picked branches as the repository knows them; HEAD is not one.
     fn picked_branches(&self, cx: &App) -> Vec<Branch> {
         let known = &self.git.read(cx).branches;

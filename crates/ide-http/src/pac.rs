@@ -7,7 +7,7 @@
 //! browsers and IntelliJ IDEA (proxy-vole) do, caching the result per host.
 
 use hyper_util::client::proxy::matcher::Matcher;
-use ide_core::proxy_settings::{ProxyMode, ProxyRoute, ProxySettings};
+use ide_core::proxy_settings::{PROXY_ENV, ProxyMode, ProxyRoute, ProxySettings};
 use objc2_cf_network as cf;
 use objc2_core_foundation::{CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CFURL};
 use parking_lot::Mutex;
@@ -17,7 +17,6 @@ use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-const PROXY_ENV: [&str; 6] = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"];
 const PAC_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const SCRIPT_TTL: Duration = Duration::from_secs(5 * 60);
 const RETRY_BACKOFF: Duration = Duration::from_secs(30);

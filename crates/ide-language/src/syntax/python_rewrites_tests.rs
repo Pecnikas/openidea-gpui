@@ -16,7 +16,7 @@ use Is::{Absent, Offered, Text, Titles};
 fn at_caret(marked: &str) -> (String, Vec<Intention>) {
     let at = marked.find('¦').expect("a caret");
     let text = marked.replacen('¦', "", 1);
-    let found = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], "rest", "    ");
+    let found = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], ("rest", false), "    ");
     let mut found: Vec<Intention> = found.into_iter().map(Into::into).collect();
     let style = IntentionStyle { unit: "    ".into(), ..Default::default() };
     found.extend(Syntax::new().intentions(&LanguageId::new("python"), &text, at..at, &style));

@@ -172,8 +172,9 @@ pub async fn connect(
         let config = ide_workspace::devcontainer::load(&local)
             .map_err(IdeError::invalid)?
             .ok_or_else(|| IdeError::not_found("No devcontainer.json in this project."))?;
-        let docker =
-            ide_docker::docker_executable().ok_or_else(|| IdeError::unavailable("Docker is not installed."))?;
+        let docker = ide_docker::docker_executable().ok_or_else(|| {
+            IdeError::unavailable("Docker or Podman not found. Install one and make sure its command is on PATH.")
+        })?;
         let endpoint = ide_docker::DockerEndpoint::Default;
         if !ide_docker::endpoint_is_local(&endpoint)? {
             return Err(IdeError::invalid("The Docker daemon must be local to mount the project folder."));

@@ -21,7 +21,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -41,6 +41,8 @@ actions!(
         RestartTypeScriptService,
         ChooseLookupItemReplace,
         ParameterInfo,
+        PreviousMethodOverload,
+        NextMethodOverload,
         QuickDocumentation,
         ExternalDocumentation,
         NavBack,
@@ -351,11 +353,16 @@ pub struct Provider {
     shown: Cell<bool>,
     resolving: Slot,
     applying: Slot,
+    /// The characters the document's servers open the list on, once they said so.
+    triggers: Rc<RefCell<Option<Vec<String>>>>,
+    asking_triggers: Slot,
     /// Insert Live Template (cmd-J): the next list holds the templates only.
     pub templates_only: Cell<bool>,
     /// Completion was asked for again while the list was open, for the word that starts here: a Python file then lists
     /// the project's top-level names too.
     pub project_names: Cell<Option<usize>>,
+    /// The caret of the completion request that has not been answered yet; held by its task.
+    asking: RefCell<Weak<usize>>,
     /// Generate / Refactor menu items: the next code action list holds those actions only.
     pub only: Cell<Option<crate::hints::Only>>,
     /// What the list being filled was limited to, for the providers asked after the first one.
@@ -394,6 +401,11 @@ struct Listed {
 }
 
 impl Provider {
+    /// Whether a list for the caret at `offset` is still on its way.
+    pub fn completing_at(&self, offset: usize) -> bool {
+        self.asking.borrow().upgrade().is_some_and(|at| *at == offset)
+    }
+
     /// Whether completion was asked for at `offset` of `text` and found nothing.
     pub fn completed_nothing(&self, text: &Rope, offset: usize) -> bool {
         let listed = self.listed.borrow();
@@ -536,8 +548,11 @@ impl Provider {
             shown: Cell::new(false),
             resolving: Slot::default(),
             applying: Slot::default(),
+            triggers: Rc::default(),
+            asking_triggers: Slot::default(),
             templates_only: Cell::new(false),
             project_names: Cell::new(None),
+            asking: Default::default(),
             only: Cell::new(None),
             limited: Cell::new(None),
             refusal: Default::default(),
@@ -627,6 +642,26 @@ impl Provider {
         self.backend
             .events
             .update(cx, |_, cx| cx.emit(BackendEvent::Ide(IdeEvent::Diagnostics { path: path.into(), source, items })));
+    }
+
+    /// Asks the servers which characters open the list, unless the language has its own.
+    pub fn learn_triggers(&self, language: &str, cx: &mut App) {
+        if has_own_triggers(language) || self.asking_triggers.0.get().is_some() {
+            return;
+        }
+        let ask = self.ask_at(&self.asking_triggers, None, cx, |host, w, _, doc| async move {
+            ide_host::ops::lsp::lsp_completion_triggers(&host, &w, doc).await
+        });
+        let known = self.triggers.clone();
+        cx.spawn(async move |_| {
+            // None yet: the server is still to start.
+            if let Ok(found) = ask.await
+                && !found.is_empty()
+            {
+                *known.borrow_mut() = Some(found);
+            }
+        })
+        .detach();
     }
 
     pub fn ask<T, F>(
@@ -735,14 +770,34 @@ pub fn word_start(text: &Rope, offset: usize) -> usize {
     offset - len
 }
 
-/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions.
+/// Namesakes can carry different imports in their resolve data, even with identical labels and insertions. Only those
+/// are compared as a whole.
 fn without_duplicates(items: &mut Vec<CompletionItem>) {
-    let mut seen = std::collections::HashSet::new();
-    items.retain(|i| {
-        let key =
-            (i.server, &i.label, &i.label_detail, &i.label_description, &i.detail, i.kind, &i.insert_text, &i.data);
-        seen.insert(format!("{key:?}{:?}", i.additional_edits))
-    });
+    let mut first = std::collections::HashMap::<(&str, &str), Vec<&CompletionItem>>::new();
+    let kept: Vec<bool> = items
+        .iter()
+        .map(|i| {
+            let same = first.entry((&i.label, &i.insert_text)).or_default();
+            let repeated = same.iter().any(|s| {
+                (s.server, &s.label_detail, &s.label_description, &s.detail, s.kind, &s.data, &s.additional_edits)
+                    == (
+                        i.server,
+                        &i.label_detail,
+                        &i.label_description,
+                        &i.detail,
+                        i.kind,
+                        &i.data,
+                        &i.additional_edits,
+                    )
+            });
+            if !repeated {
+                same.push(i);
+            }
+            !repeated
+        })
+        .collect();
+    let mut kept = kept.into_iter();
+    items.retain(|_| kept.next().unwrap_or(true));
 }
 
 /// What the web filters on: a `filterText` that is not the label plus an insertion tail (`String(${0})`).
@@ -1355,6 +1410,7 @@ impl CompletionProvider for Provider {
             crate::pomcomplete::elements(&text.to_string(), offset, &unit)
         });
         let manifest = self.cargo_manifest.get().then(|| crate::manifest::units(&text.to_string(), offset));
+        let feature_of = manifest.map(|_| text.to_string()).filter(|t| crate::manifest::in_word_string(t, offset));
         // A package.json completes the versions of a dependency's requirement from the npm registry.
         let package_json = self
             .view
@@ -1415,6 +1471,16 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|v| !only_templates && crate::django::applies(&v.read(cx).language))
             .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
+        let requirements = self
+            .view
+            .upgrade()
+            .filter(|_| !only_templates)
+            .map(|v| v.read(cx).path.clone())
+            .filter(|p| crate::requirements::is_manifest(p) && p.extension().is_some_and(|e| e == "txt"))
+            .and_then(|p| {
+                let start = crate::reqcomplete::name_start(&text.to_string(), offset)?;
+                Some((p, ide_core::Range::new(pos_at(&text, start), pos)))
+            });
         // Requests and their scripts have no server.
         let http = self
             .view
@@ -1469,6 +1535,11 @@ impl CompletionProvider for Provider {
                     let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
+                if let Some((path, range)) = requirements
+                    && let Some(list) = crate::reqcomplete::complete(&host, &w, &path, range, id).await
+                {
+                    return Ok((list, false));
+                }
                 if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
                     let documents = host.project(&w)?.documents.clone();
@@ -1512,6 +1583,13 @@ impl CompletionProvider for Provider {
                     {
                         return Ok((crate::manifest::version_list(&whole, at, &item), true));
                     }
+                }
+                // The features of a dependency whose sources are here come from its own manifest, also offline.
+                if let Some((offset, whole)) = manifest.zip(feature_of)
+                    && let Ok(Some(found)) =
+                        ide_host::ops::dependencies::cargo_dependency_features(&host, &w, doc, offset, id).await
+                {
+                    return Ok((crate::manifest::feature_list(&whole, found), false));
                 }
                 // A Cargo.toml completes crate names, versions and features from crates.io, in the host's order.
                 let cargo = ide_host::ops::dependencies::cargo_completion;
@@ -1582,7 +1660,10 @@ impl CompletionProvider for Provider {
         let (view, config) = (self.view.clone(), self.backend.dirs.config.clone());
         let backend = self.backend.clone();
         let (remainder, window) = (self.remainder.clone(), window.window_handle());
+        let asking = Rc::new(offset);
+        *self.asking.borrow_mut() = Rc::downgrade(&asking);
         cx.spawn(async move |cx| {
+            let _asking = asking;
             let asked = match ask {
                 Some(task) => match futures::future::select(task, early_rx).await {
                     Either::Left((all, _)) => all,
@@ -1873,7 +1954,7 @@ impl CompletionProvider for Provider {
         })
     }
 
-    fn is_completion_trigger(&self, _: usize, new_text: &str, cx: &mut App) -> bool {
+    fn is_completion_trigger(&self, at: usize, new_text: &str, cx: &mut App) -> bool {
         let mut chars = new_text.chars();
         if self.pom.get() && matches!(new_text, "<" | "-") {
             return true;
@@ -1885,8 +1966,32 @@ impl CompletionProvider for Provider {
         {
             return true;
         }
-        matches!((chars.next(), chars.next()), (Some(c), None) if c.is_alphanumeric() || matches!(c, '_' | '.' | ':'))
+        let (Some(c), None) = (chars.next(), chars.next()) else { return false };
+        if c.is_alphanumeric() || matches!(c, '_' | '.' | ':') {
+            return true;
+        }
+        let language = language();
+        if c == '>' && matches!(language.as_str(), "c" | "cpp" | "objective-c" | "objective-cpp" | "php") {
+            return self.view.upgrade().is_some_and(|v| v.read(cx).typed_after(at, '-'));
+        }
+        if has_own_triggers(&language) || c.is_whitespace() {
+            return false;
+        }
+        if let Some(known) = &*self.triggers.borrow() {
+            return known.iter().any(|t| t == new_text);
+        }
+        self.learn_triggers(&language, cx);
+        false
     }
+}
+
+/// Languages whose completion opens on the characters `is_completion_trigger` names itself. Their servers declare more
+/// (pyright `[`, clangd `<`), which would open the list in the middle of ordinary typing.
+fn has_own_triggers(language: &str) -> bool {
+    const LANGUAGES: &str = "c cpp objective-c objective-cpp csharp fsharp razor java kotlin scala groovy gsp jsp go \
+        gohtml rust python ruby erb php blade twig javascript javascriptreact typescript typescriptreact vue svelte \
+        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart markdown mdx";
+    LANGUAGES.split_whitespace().any(|own| own == language)
 }
 
 impl HoverProvider for Provider {
@@ -2287,10 +2392,13 @@ impl DefinitionProvider for Provider {
             && let django =
                 (crate::django::applies(&view.read(cx).language) || self.python && crate::django::on_name(text, offset))
             && let inherited = self.inherit_doc(text, offset, cx)
-            && (cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
+            && let feature =
+                (crate::manifest::is_manifest(&path) && crate::manifest::in_word_string(&text.to_string(), offset))
+            && (feature || cucumber || django || inherited.is_some() || path.extension().is_some_and(|e| e == "rb"))
         {
             let guard = self.definition.begin(&self.backend.host);
-            let version = view.read(cx).sync_version();
+            // Not the version at the host: that one moves when the last typed text arrives there.
+            let edits = view.read(cx).edit_count();
             let index = view.read(cx).intel.read(cx).cucumber.clone();
             let language = view.read(cx).language.clone();
             let (view, text) = (self.view.clone(), text.clone());
@@ -2305,6 +2413,10 @@ impl DefinitionProvider for Provider {
                         None => Vec::new(),
                     };
                     Some((found, tag))
+                } else if feature {
+                    let source = source.to_string();
+                    let at = crate::manifest::units(&source, offset);
+                    crate::manifest::feature_target(&host, &w, doc, &source, at).await
                 } else if cucumber {
                     crate::cucumber::navigate(&index, &host, &w, &file, &source.to_string(), offset).await
                 } else if django {
@@ -2316,9 +2428,8 @@ impl DefinitionProvider for Provider {
             });
             return cx.spawn(async move |cx| {
                 let found = lookup.await.ok().flatten();
-                let current = view.read_with(cx, |v, _| {
-                    (v.path == path && v.sync_version() == version).then(|| v.provider()).flatten()
-                });
+                let current = view
+                    .read_with(cx, |v, _| (v.path == path && v.edit_count() == edits).then(|| v.provider()).flatten());
                 let Ok(Some(provider)) = current else { return Ok(Vec::new()) };
                 if guard.slot.get() != Some(guard.id) {
                     return Ok(Vec::new());
@@ -2514,6 +2625,11 @@ impl Provider {
                     return Err(e);
                 }
             };
+            let mut found = found;
+            if let Ok((path, language)) = view.read_with(cx, |v, _| (v.path.clone(), v.language.clone())) {
+                let source = text.to_string();
+                crate::shorthand::without_itself(&mut found, &language, &path, &source, offset, pos);
+            }
             // The whole path of an `#include` line is its link, as clangd's document link is.
             let row = text.offset_to_point(offset).row;
             let line_start = text.line_start_offset(row);
@@ -2776,9 +2892,31 @@ impl Intel {
                 cx.emit(IntelEvent::Changed);
             }
             IdeEvent::SettingsChanged { .. } => return self.reload_profile(cx),
+            IdeEvent::FsChanged { created, modified, removed, .. } if !removed.is_empty() => {
+                // An atomic save removes the file and brings it back.
+                let back: Vec<&Path> = created.iter().chain(modified).map(|p| &**p).collect();
+                return self.forget_removed(removed, &back, cx);
+            }
             _ => return,
         }
         cx.notify();
+    }
+
+    /// Drops the problems of deleted files and of the files in deleted folders: a server may never send an empty
+    /// list for them.
+    fn forget_removed(&mut self, removed: &[ide_core::IpcPath], back: &[&Path], cx: &mut Context<Self>) {
+        let gone: Vec<(PathBuf, Vec<String>)> = self
+            .diagnostics
+            .iter()
+            .filter(|(path, _)| removed.iter().any(|r| path.starts_with(&**r)) && !back.contains(&path.as_path()))
+            .filter(|(path, _)| !self.backend.as_ref().is_some_and(|b| b.exists(path)))
+            .map(|(path, sources)| (path.clone(), sources.keys().cloned().collect()))
+            .collect();
+        for (path, sources) in gone {
+            for source in sources {
+                self.publish(path.clone(), &source, Vec::new(), cx);
+            }
+        }
     }
 
     /// Replaces what `source` reports for `path`: the host's producers, and checks the app runs itself.
@@ -2800,6 +2938,19 @@ impl Intel {
         }
         cx.emit(IntelEvent::Diagnostics(path, Some(source.to_owned())));
         cx.notify();
+    }
+
+    /// [`Self::publish`], unless `source` already has exactly these on `path`.
+    pub fn publish_changed(
+        &mut self,
+        path: PathBuf,
+        source: &str,
+        items: Vec<ide_core::Diagnostic>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.diagnostics.get(&path).and_then(|by| by.get(source)).is_none_or(|known| *known != items) {
+            self.publish(path, source, items, cx);
+        }
     }
 
     /// Whether a language server named like `name` is starting or busy (indexing): its answers may miss things yet.

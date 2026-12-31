@@ -91,6 +91,7 @@ struct DocumentPatch<'a> {
     applied: &'a [AppliedChange],
     edits: &'a [ByteEdit],
     workspace_edit: bool,
+    from_disk: bool,
 }
 
 /// Registry of open documents keyed by path, with ref-counting so split
@@ -147,9 +148,12 @@ pub enum EditOrigin {
 /// not reported to observers.
 pub trait DocumentObserver: Send + Sync {
     fn moved(&self, _from: &Path, _to: &Path) {}
-    /// Undo or redo of a workspace edit wrote what is at or under `roots`, after any `moved`.
-    /// Closed files among them are not reported otherwise.
-    fn restored(&self, _roots: &[PathBuf]) {}
+    /// Undo or redo of a workspace edit, or the rollback of a failed one, is about to write what
+    /// is at or under `roots`. `restored` follows, whatever comes of it.
+    fn restoring(&self, _roots: &[PathBuf]) {}
+    /// Each path of `files` was put back from the copy beside it, after any `moved`. Closed files
+    /// among them are not reported otherwise.
+    fn restored(&self, _files: &[(PathBuf, PathBuf)]) {}
     /// Only observers needing both versions should pay for materializing the two ropes.
     fn observes_text(&self, _path: &Path) -> bool {
         false
@@ -1280,7 +1284,14 @@ impl Documents {
             self.patched(
                 doc,
                 st,
-                DocumentPatch { base_version, changes: set, applied: &applied, edits: &bytes, workspace_edit: false },
+                DocumentPatch {
+                    base_version,
+                    changes: set,
+                    applied: &applied,
+                    edits: &bytes,
+                    workspace_edit: false,
+                    from_disk: false,
+                },
             );
             self.set_dirty(doc, st, true);
             Ok(st.doc.version())
@@ -1330,6 +1341,7 @@ impl Documents {
                     applied: &applied,
                     edits: &bytes,
                     workspace_edit: background,
+                    from_disk: false,
                 },
             );
             self.set_dirty(doc, st, true);
@@ -1346,6 +1358,7 @@ impl Documents {
             changes: patch.changes.changes,
             workspace_edit: patch.workspace_edit
                 || self.workspace_edit_active.load(std::sync::atomic::Ordering::Relaxed),
+            from_disk: patch.from_disk,
         });
     }
 
@@ -1366,7 +1379,14 @@ impl Documents {
         self.patched(
             doc,
             st,
-            DocumentPatch { base_version, changes: set, applied: &applied, edits: &edits, workspace_edit: false },
+            DocumentPatch {
+                base_version,
+                changes: set,
+                applied: &applied,
+                edits: &edits,
+                workspace_edit: false,
+                from_disk: origin == EditOrigin::Disk,
+            },
         );
         Ok(true)
     }
@@ -1681,8 +1701,13 @@ impl Documents {
     }
 
     /// Full snapshot for resync after `OutOfSync`.
+    /// Its `.editorconfig` properties are those of now, not of when the file was opened.
     pub fn snapshot(&self, doc: DocId) -> IdeResult<DocumentInfo> {
-        self.with_doc(doc, |st| Ok(Self::info(doc, st)))
+        let mut info = self.with_doc(doc, |st| Ok(Self::info(doc, st)))?;
+        if info.uri.is_none() {
+            info.editorconfig = self.editorconfig_for(&info.path, &self.file_defaults());
+        }
+        Ok(info)
     }
 
     /// Text, version and language only (cheaper than [`Documents::snapshot`]).
@@ -1796,6 +1821,14 @@ impl Documents {
             }
         }
         changed
+    }
+
+    /// Fails when `path` is in an archive or an external library, which no refactoring moves or deletes files of.
+    pub fn check_not_library(&self, path: &Path) -> IdeResult<()> {
+        if ide_vfs::is_archive_path(path) || self.libraries.read().1.contains(path) {
+            return Err(read_only_error(path));
+        }
+        Ok(())
     }
 
     /// Whether the document refuses edits. Reads the document's own lock only, so a workspace edit

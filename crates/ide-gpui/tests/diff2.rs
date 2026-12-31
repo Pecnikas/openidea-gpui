@@ -356,6 +356,45 @@ fn a_resolved_merge_offers_its_message_and_commits_with_nothing_ticked(cx: &mut 
 }
 
 #[gpui_kit::test]
+fn commit_waits_until_the_conflicts_are_resolved(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = conflicted(&mut rig);
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
+    // Seen without a merge in between, the window offers the message of the next one.
+    git_cli(&dir, &["merge", "--abort"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
+    git_conflict(&dir, &["merge", "side"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the conflict", |g| g.merging() && g.changes.len() == 1);
+    rig.until("the prepared message", |cx| {
+        panel.read_with(cx, |p, cx| p.message().read(cx).value().contains("Merge branch 'side'"))
+    });
+    let block = |rig: &Rig| panel.read_with(&rig.cx, |p, cx| p.commit_block(cx));
+    assert_eq!(block(&rig), Some("Resolve the conflicts before you commit"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.commit(window, cx)));
+    rig.settle(std::time::Duration::from_millis(200));
+    assert!(git.read_with(&rig.cx, |g, _| g.merging() && g.output.is_empty()), "Git was not asked");
+    // Amend does not help while a file is unmerged.
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_amend(true, window, cx)));
+    assert_eq!(block(&rig), Some("Resolve the conflicts before you commit"));
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.set_amend(false, window, cx)));
+
+    let button = rig.cx.debug_bounds("commit-button").expect("the Commit button").center();
+    rig.cx.simulate_mouse_move(button, None, Modifiers::none());
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("tooltip").is_some(), "the tooltip says why");
+
+    git_cli(&dir, &["checkout", "--ours", "a.txt"]);
+    git_cli(&dir, &["add", "a.txt"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the resolution", |g| g.changes.is_empty());
+    assert_eq!(block(&rig), None, "a merge is committed with nothing ticked");
+}
+
+#[gpui_kit::test]
 fn abort_merge_restores_the_branch(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = conflicted(&mut rig);
@@ -1029,4 +1068,52 @@ fn the_sides_scroll_together_until_the_option_is_off(cx: &mut TestAppContext) {
     assert_eq!(scroll(&mut rig, 0.), followed, "the right side stays");
     set_options(&mut rig, &tab, |o| o.sync_scroll = true);
     assert_ne!(scroll(&mut rig, -20.), followed);
+}
+
+#[gpui_kit::test]
+fn show_diff_of_the_editor_starts_at_the_caret(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let a = dir.join("a.txt");
+    std::fs::write(&a, format!("changed\n{}", lines(400))).unwrap();
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the change", |g| g.changes.len() == 1);
+    let at = ide_core::Pos { line: 300, col: 0 };
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(a, Some(at), window, cx)));
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.until("the caret", |cx| {
+        editors.read_with(cx, |a, cx| a.active().is_some_and(|v| v.read(cx).cursor(cx).line == 300))
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::menus::GitShowDiff);
+    let tab = diff_tab(&rig);
+    rig.until("the editors", |cx| tab.read_with(cx, |t, _| t.doc().is_some() && !t.is_loading()));
+    rig.cx.run_until_parked();
+    let top = tab.read_with(&rig.cx, |t, cx| t.doc().unwrap().read(cx).state.read(cx).target_scroll_y_f64());
+    // 250 lines at the very least, whatever their height.
+    assert!(top < -250. * 10., "{top}");
+}
+
+#[gpui_kit::test]
+fn the_branch_selected_in_the_log_is_compared_with_the_current_one_by_an_action(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    git_cli(&dir, &["checkout", "-q", "-b", "topic"]);
+    git_cli(&dir, &["commit", "-qm", "on topic", "--allow-empty"]);
+    git_cli(&dir, &["checkout", "-q", "-"]);
+    show_log(&mut rig, &git, false);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "branches", |g| {
+        g.branches.iter().any(|b| b.name == "topic") && g.branch_name().is_some_and(|b| b != "topic")
+    });
+    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    rig.cx.run_until_parked();
+    assert!(git.read_with(&rig.cx, |g, _| g.compare.is_none()), "no branch is selected");
+
+    let mut filter = git.read_with(&rig.cx, |g, _| g.filter.clone());
+    filter.set_branches(vec!["topic".into()]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.set_filter(filter, cx)));
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(ide_gpui::menus::GitCompareSelectedBranch);
+    wait(&mut rig, &git, "the comparison", |g| g.compare.as_ref().is_some_and(|(other, _)| other == "topic"));
 }

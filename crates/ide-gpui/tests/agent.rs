@@ -501,6 +501,100 @@ fn a_finished_task_out_of_sight_asks_for_attention(cx: &mut TestAppContext) {
     assert!(a.cx().update(|window, cx| composer.read(cx).focus_handle(cx).is_focused(window)));
 }
 
+/// The balloon of a task closes once the task is read another way than through it.
+#[gpui_kit::test]
+fn reading_a_task_closes_its_balloon(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo shown");
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let release = hold_turn(&a);
+    a.send("slow 5");
+    a.wait("running", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Running));
+    a.update(|p, _, cx| p.select(None, cx));
+    release();
+    let probe = overlay.clone();
+    until(a.cx(), "the balloon", |cx| probe.read_with(cx, |o, _| !o.balloons().is_empty()));
+    a.update(|p, _, cx| p.select(Some(task.clone()), cx));
+    rig::refresh(a.cx());
+    let probe = overlay.clone();
+    until(a.cx(), "the balloon to close", |cx| probe.read_with(cx, |o, _| o.balloons().is_empty()));
+}
+
+/// Waits for the backend's refusal, which `wait` would take for a failure.
+fn refused(a: &mut AgentRig) {
+    let probe = a.panel.clone();
+    until(a.cx(), "the refusal", |cx| probe.read_with(cx, |p, _| p.error.is_some()));
+}
+
+/// Two quick changes of one session setting both count, though the first is still on its way.
+#[gpui_kit::test]
+fn quick_changes_of_a_sessions_settings_add_up(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let task = a.new_task("echo hi");
+    for name in ["one", "two", "three"] {
+        a.update(|p, _, cx| {
+            let mut next = p.mcp_overrides();
+            next.insert(name.to_owned(), false);
+            p.set_session_mcp(next, cx);
+        });
+    }
+    let all: std::collections::BTreeMap<_, _> = ["one", "two", "three"].map(|n| (n.to_owned(), false)).into();
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), all, "shown at once");
+    a.wait("the task's settings", |p| p.task(&task).is_some_and(|t| t.mcp_overrides == all));
+
+    // Refused: the setting shows what the task has.
+    let id = task.clone();
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::agent::agent_archive(&backend.host, &backend.window, id).unwrap();
+    a.wait("archived", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Archived));
+    a.update(|p, _, cx| p.set_session_mcp(Default::default(), cx));
+    refused(&mut a);
+    assert_eq!(a.read(|p, _| p.mcp_overrides()), all);
+}
+
+/// A message the backend refuses goes back to the composer it was sent from, with its picture.
+#[gpui_kit::test]
+fn a_message_that_cannot_be_sent_returns_to_its_composer(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    let other = a.new_task("echo other");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    let task = a.new_task("echo hi");
+    let backend = a.rig.ws.read_with(&a.rig.cx, |w, _| w.backend().clone());
+    ide_host::ops::agent::agent_archive(&backend.host, &backend.window, task.clone()).unwrap();
+    a.wait("archived", |p| p.task(&task).is_some_and(|t| t.status == AgentStatus::Archived));
+    let image = a.rig.project().join("draft.png");
+    std::fs::write(&image, [1u8, 2, 3]).unwrap();
+    a.type_text("a long answer");
+    a.update(|p, _, cx| p.attach_paths(vec![image], cx));
+    a.wait("the picture", |p| !p.images.is_empty());
+    a.update(|p, window, cx| p.send(window, cx));
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "a long answer");
+    assert_eq!(a.read(|p, _| p.images.len()), 1);
+
+    // Another task shown meanwhile does not get it.
+    a.update(|p, window, cx| {
+        p.send(window, cx);
+        assert!(p.error.is_none());
+        p.select(Some(other), cx);
+    });
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "");
+    a.update(|p, _, cx| p.select(Some(task), cx));
+    a.cx().run_until_parked();
+    assert_eq!(a.composer_text(), "a long answer");
+
+    // Nor is a message lost whose schedule is refused.
+    a.update(|p, window, cx| {
+        p.error = None;
+        let kind = ide_agent::automation::SessionScheduleKind::Loop { interval_secs: 0 };
+        p.schedule_message("a long answer".into(), kind, window, cx);
+    });
+    refused(&mut a);
+    assert_eq!(a.composer_text(), "a long answer");
+}
+
 fn said(a: &AgentRig, what: &str) -> bool {
     a.replies().iter().any(|r| r.contains(what))
 }
@@ -1430,6 +1524,82 @@ fn a_tasks_changes_are_listed_diffed_rolled_back_and_accepted(cx: &mut TestAppCo
     assert_eq!(a.task().unwrap().id, worktree);
 }
 
+/// Another project in the window starts without the servers, skills and choices of the one before.
+#[gpui_kit::test]
+fn the_next_project_does_not_get_the_last_ones_servers_and_choices(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
+    a.update(|p, _, cx| p.toggle_picker(ide_gpui::agent::Picker::Mcp, cx));
+    a.wait("the servers", |p| p.mcp_catalog.is_some());
+    a.update(|p, _, cx| p.toggle_picker(ide_gpui::agent::Picker::Skills, cx));
+    a.wait("the skills", |p| p.skills.is_some());
+    a.update(|p, window, cx| {
+        p.set_session_mcp([("fs".to_owned(), false)].into(), cx);
+        // A read of the old project is still on its way.
+        p.toggle_picker(ide_gpui::agent::Picker::Memory, cx);
+        p.toggle_picker(ide_gpui::agent::Picker::Memory, cx);
+        p.attach(window, cx);
+    });
+    let probe = a.panel.clone();
+    until(a.cx(), "the agents", |cx| probe.read_with(cx, |p, _| !p.providers.is_empty()));
+    a.cx().run_until_parked();
+    assert!(a.read(|p, _| p.mcp_overrides().is_empty()));
+    assert!(a.read(|p, _| p.mcp_catalog.is_none() && p.skills.is_none() && p.memory.is_none()));
+}
+
+/// Kept files are checked off, are left out of Roll Back All, and ask again once the agent changes them.
+#[gpui_kit::test]
+fn a_kept_file_is_checked_off_until_the_agent_changes_it(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("a.txt", b"old\n"), ("b.txt", b"old\n")], true);
+    a.new_task("edit a.txt first");
+    a.turn("edit b.txt second");
+    click(a.cx(), "agent-changes-toggle");
+    let listed = |p: &ide_gpui::agent::AgentPanel| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 2);
+    a.wait("the changes", listed);
+    click(a.cx(), "agent-change-a.txt");
+    click(a.cx(), "agent-changes-keep");
+    assert!(rig::shown(a.cx(), "agent-change-kept-a.txt"));
+    assert!(!rig::shown(a.cx(), "agent-change-kept-b.txt"));
+    let selected = a.read(|p, _| p.changes.as_ref().unwrap().selected.iter().cloned().collect::<Vec<_>>());
+    assert_eq!(selected, ["b.txt"], "goes on to the next file");
+
+    a.update(|p, window, cx| {
+        p.changes.as_mut().unwrap().selected.clear();
+        p.roll_back_changes(window, cx);
+    });
+    a.answer(None, "Roll Back");
+    a.wait("the rollback", |p| p.changes.as_ref().is_some_and(|c| !c.loading && c.files.len() == 1));
+    let read = |name: &str| std::fs::read_to_string(a.rig.project().join(name)).unwrap();
+    assert_eq!((read("a.txt"), read("b.txt")), ("first\n".into(), "old\n".into()));
+
+    a.turn("edit a.txt changed again");
+    a.wait("the changes again", |p| p.changes.as_ref().is_some_and(|c| !c.loading) && !p.change_kept("a.txt"));
+    assert!(!rig::shown(a.cx(), "agent-change-kept-a.txt"));
+}
+
+/// Rolling back a file another task changed too says whose edits are lost.
+#[gpui_kit::test]
+fn rolling_back_a_file_names_the_other_task_that_changed_it(cx: &mut TestAppContext) {
+    let mut a = agent_rig(cx, &[("a.txt", b"old\n"), ("b.txt", b"old\n")], true);
+    a.new_task("edit a.txt first");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    a.new_task("edit b.txt alone");
+    a.update(|p, _, cx| p.select(None, cx));
+    a.cx().run_until_parked();
+    a.new_task("edit a.txt second");
+    click(a.cx(), "agent-changes-toggle");
+    a.wait("the changes", |p| p.changes.as_ref().is_some_and(|c| !c.loading && !c.files.is_empty()));
+    click(a.cx(), "agent-changes-rollback");
+    let overlay = a.rig.ws.read_with(&a.rig.cx, |w, _| w.overlay().clone());
+    let probe = overlay.clone();
+    until(a.cx(), "the question", |cx| probe.read_with(cx, |o, _| o.is_open()));
+    let body = overlay.read_with(&a.rig.cx, |o, _| o.body().unwrap().to_owned());
+    assert!(body.contains("\u{201c}edit a.txt first\u{201d} also changed this file"), "{body}");
+    assert!(!body.contains("alone"), "{body}");
+    a.answer(None, "Cancel");
+    assert_eq!(std::fs::read_to_string(a.rig.project().join("a.txt")).unwrap(), "second\n");
+}
+
 fn last_permission(a: &AgentRig) -> Option<String> {
     a.entries().iter().rev().find_map(|e| match e {
         AgentEntry::Permission { chosen, .. } => Some(chosen.clone().unwrap_or_default()),
@@ -2052,6 +2222,10 @@ fn agents_are_tested_added_configured_removed_and_signed_in(cx: &mut TestAppCont
     click(a.cx(), "agent-settings");
     click(a.cx(), "agent-provider");
     assert!(rig::shown(a.cx(), "agent-provider-second-agent"));
+    let (button, list) = (a.cx().debug_bounds("agent-provider").unwrap(), a.cx().debug_bounds("agent-picker").unwrap());
+    // At most the second line of a header with a long name lies between them.
+    let gap = list.top() - button.bottom();
+    assert!(gap >= gpui_kit::px(0.) && gap < gpui_kit::px(40.), "the list hangs from its button: {gap:?}");
     click(a.cx(), "agent-provider");
 
     // Remove asks first, then the picker no longer offers it.
@@ -3269,7 +3443,16 @@ fn generate_commit_message_asks_the_chosen_provider_directly(cx: &mut TestAppCon
             ide_host::ops::agent::agent_set_model_services(&host, &w, catalog).await.map(drop)
         })
     });
-    saved.detach();
+    let done = std::rc::Rc::new(std::cell::Cell::new(false));
+    let told = done.clone();
+    a.cx()
+        .spawn(async move |_| {
+            saved.await.unwrap();
+            told.set(true);
+        })
+        .detach();
+    // The page reads the providers once, when it opens.
+    until(a.cx(), "the saved provider", |_| done.get());
 
     // The page offers the provider's model.
     use ide_gpui::settings::pages::{cmake::current, commit_agent::CommitAgentRow};

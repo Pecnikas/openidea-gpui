@@ -641,6 +641,16 @@ impl AgentPanel {
         cx.notify();
     }
 
+    /// Asks agent `id` again whether it is signed in, and for its models: signing in may have happened in a terminal.
+    fn recheck_sign_in(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.load_executables(id, cx);
+        if self.provider.as_deref() == Some(id) {
+            self.catalog_for = None;
+            self.catalog = None;
+            self.load_catalog(cx);
+        }
+    }
+
     /// Asks each install of agent `id` for its version and offers them beside Executable.
     fn load_executables(&mut self, id: &str, cx: &mut Context<Self>) {
         let (key, id) = (id.to_owned(), id.to_owned());
@@ -1530,6 +1540,30 @@ impl AgentPanel {
                 ),
             },
         ];
+        if let Some(signed_in) = details.executables.as_ref().and_then(|e| e.signed_in) {
+            let id = agent.id.clone();
+            fields.push(field(
+                "Account:",
+                "agent-agents-details-signed-in",
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(crate::locale::text(if signed_in { "Signed in" } else { "Not signed in" }))
+                    .child(
+                        Button::new("agent-agents-details-check-sign-in")
+                            .debug_selector(|| "agent-agents-details-check-sign-in".into())
+                            .small()
+                            .ghost()
+                            .label(crate::locale::text("Refresh"))
+                            .tooltip(crate::locale::text("Refresh sign-in status and models"))
+                            .on_click(cx.listener(move |this, _, _, cx| this.recheck_sign_in(&id, cx))),
+                    )
+                    .into_any_element(),
+                None,
+                cx,
+            ));
+        }
         fields.extend(self.agent_provider_field(agent, self.details_model(details), cx));
         if agent.additional_args.is_some() {
             fields.push(field(

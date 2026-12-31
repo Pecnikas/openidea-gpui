@@ -280,3 +280,102 @@ fn a_library_class_opens_as_the_java_servers_source_of_it(cx: &mut TestAppContex
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == kept && v.read(cx).read_only))
     });
 }
+
+/// A project with an SDK folder that holds `inside.txt`, and `own.txt` beside a folder `into`.
+fn rig_with_sdk(cx: &mut TestAppContext, sdk: &Path) -> Rig {
+    std::fs::write(sdk.join("inside.txt"), "from the library").unwrap();
+    let settings = format!("[[projectStructure.libraries]]\nname = \"sdk\"\nclasses = ['{}']\n", sdk.display());
+    let files: &[(&str, &[u8])] =
+        &[(".openidea/settings.toml", settings.as_bytes()), ("own.txt", b"own"), ("into/kept.txt", b"")];
+    let mut rig = rig_with(cx, files);
+    rig.trust();
+    wait_for(&mut rig, "own.txt");
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let sdk = sdk.to_path_buf();
+    // The SDKs are asked for when the node opens.
+    open_libraries(&mut rig);
+    rig.until("the library", |cx| tree.read_with(cx, |t, _| t.in_library(&sdk)));
+    rig.cx.run_until_parked();
+    rig
+}
+
+fn said(rig: &Rig, text: &str) -> bool {
+    rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains(text)))
+}
+
+#[gpui_kit::test]
+fn files_of_an_sdk_folder_are_not_renamed_cut_or_deleted(cx: &mut TestAppContext) {
+    use ide_gpui::tree::cmd;
+    let sdk = tempfile::tempdir().unwrap();
+    let mut rig = rig_with_sdk(cx, sdk.path());
+    let (inside, own, into) =
+        (sdk.path().join("inside.txt"), rig.project().join("own.txt"), rig.project().join("into"));
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let run = |rig: &mut Rig, path: &Path, command: usize| {
+        let path = path.to_path_buf();
+        rig.cx.update(|window, cx| {
+            tree.update(cx, |t, cx| {
+                t.select(path, cx);
+                t.run_command(command, window, cx)
+            })
+        });
+        rig.cx.run_until_parked();
+    };
+    let asking = |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).is_open());
+    for command in [cmd::RENAME, cmd::DELETE, cmd::SAFE_DELETE, cmd::MOVE, cmd::NEW_FILE] {
+        run(&mut rig, &inside, command);
+        assert!(!asking(&rig), "command {command} asks nothing for a library's file");
+    }
+    assert!(tree.read_with(&rig.cx, |t, _| t.inline_input().is_none()), "no new file in the library");
+    assert!(said(&rig, "read-only"));
+
+    let offers_new = |rig: &mut Rig, path: &Path| {
+        let path = path.to_path_buf();
+        rig.cx.update(|_, cx| {
+            tree.update(cx, |t, cx| t.select(path, cx));
+            tree.read(cx).offers_new(cx)
+        })
+    };
+    assert!(offers_new(&mut rig, &own) && !offers_new(&mut rig, &inside));
+
+    // Cut takes nothing of a library, Copy does; and nothing is pasted into one.
+    run(&mut rig, &inside, cmd::CUT);
+    run(&mut rig, &into, cmd::PASTE);
+    assert!(inside.exists() && !into.join("inside.txt").exists());
+    run(&mut rig, &own, cmd::COPY);
+    run(&mut rig, &inside, cmd::PASTE);
+    assert!(!sdk.path().join("own.txt").exists());
+    run(&mut rig, &inside, cmd::COPY);
+    run(&mut rig, &into, cmd::PASTE);
+    let copy = into.join("inside.txt");
+    rig.until("the copy in the project", |_| copy.exists());
+    assert_eq!(std::fs::read_to_string(&inside).unwrap(), "from the library");
+    run(&mut rig, &inside, cmd::COPY_TO);
+    assert!(asking(&rig), "Copy offers a folder of the project");
+}
+
+#[gpui_kit::test]
+fn the_host_moves_and_deletes_no_files_of_libraries(cx: &mut TestAppContext) {
+    let sdk = tempfile::tempdir().unwrap();
+    let mut rig = rig_with_sdk(cx, sdk.path());
+    let (inside, own) = (sdk.path().join("inside.txt"), rig.project().join("own.txt"));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let locked = {
+        let (project, inside) = (backend.host.project(&backend.window).unwrap(), inside.clone());
+        move || project.documents.check_not_library(&inside).is_err()
+    };
+    rig.until("the libraries to be locked", |_| locked());
+    let moves = [(inside.clone(), rig.project().join("inside.txt")), (own.clone(), sdk.path().join("own.txt"))];
+    for (from, to) in moves {
+        let list = vec![ide_core::FileMove { from: from.clone().into(), to: to.clone().into() }];
+        let task = rig.cx.update(|_, cx| {
+            backend.call(cx, move |host, w| async move {
+                let edit = Default::default();
+                ide_host::ops::refactor::refactor_move_files(&host, &w, list, edit, "Move".into()).await
+            })
+        });
+        let failed = rig.cx.foreground_executor().block_test(task).unwrap_err();
+        assert!(failed.message.contains("read-only"), "{failed:?}");
+        assert!(from.exists() && !to.exists());
+    }
+}

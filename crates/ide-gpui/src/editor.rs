@@ -56,7 +56,8 @@ const IDLE_SAVE: Duration = Duration::from_millis(1000);
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
     TextMoved(crate::search::TextMove),
-    ShowDiff(PathBuf),
+    /// The diff of the file, from a line of it.
+    ShowDiff(PathBuf, u32),
     /// The sources of a library class were found: open them at `Pos` and close the class tab (`from`).
     OpenSources {
         from: PathBuf,
@@ -243,6 +244,12 @@ pub struct DocView {
     pub tidy_due: bool,
     /// The actions on save still to run before the file is written; `None` when no save is under way.
     save_steps: Option<Vec<SaveStep>>,
+    /// The text the file was read with: Strip Trailing Spaces leaves the lines that are still as they were there.
+    read_text: gpui_kit::component::input::Rope,
+    /// The last save left spaces because a caret was on their line: Save cleans them although nothing is unsaved.
+    spaces_left: bool,
+    /// The other views of this document, whose carets a save must not disturb either.
+    sibling_views: Vec<WeakEntity<DocView>>,
     /// `edits` when the last action on save was asked for: its answer is dropped if the text moved since.
     step_at: u64,
     pub(crate) pasted: Option<crate::importpaste::Pasted>,
@@ -293,6 +300,8 @@ pub struct DocView {
     pub(crate) added_ends: Vec<crate::goblocks::AddedEnd>,
     /// The one of the edit whose change event has not come yet.
     pub(crate) pending_end: Option<crate::goblocks::AddedEnd>,
+    /// The closing tags of markup the editor wrote, for whoever types them all the same.
+    pub(crate) closing: crate::closetag::Written,
     /// Whether the completion list was open at the last frame: the kit closes it before the Escape key reaches us.
     list_open: bool,
     /// Edits of the snippet's mirrors still to come back through `on_edits`.
@@ -344,6 +353,8 @@ pub struct DocView {
     pub(crate) rename_marks: gpui_kit::component::input::RangeDecorationCollection,
     /// The import block folds once, when the parser has found the folds.
     fold_open: bool,
+    /// Method bodies fold once too, when the outline is there as well.
+    fold_bodies: bool,
     pub decor: Decor,
     pub(crate) plugin_marks: crate::plugins::decorations::Marks,
     pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
@@ -438,6 +449,14 @@ pub(crate) fn show_diags(state: &Entity<EditorState>, diags: Vec<lsp::Diag>, cx:
         }
         cx.notify();
     });
+}
+
+/// What came of asking for a rename.
+enum Renaming {
+    /// The files changed, and what to add to that.
+    Done(usize, Option<String>),
+    Review(crate::renamepreview::Review),
+    Refused(String),
 }
 
 impl DocView {
@@ -834,6 +853,7 @@ impl DocView {
         let blame =
             cx.new(|cx| crate::blame::Blame::new(info.path.to_path_buf(), info.id, state.clone(), backend.clone(), cx));
         let last_text = state.read(cx).text().clone();
+        let read_text = last_text.clone();
         let mut this = Self {
             fields: None,
             blame,
@@ -863,6 +883,9 @@ impl DocView {
             edits_at_save: 0,
             tidy_due: false,
             save_steps: None,
+            read_text,
+            spaces_left: false,
+            sibling_views: Vec::new(),
             step_at: 0,
             pasted: None,
             import_hint: Default::default(),
@@ -909,6 +932,7 @@ impl DocView {
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
+            closing: Default::default(),
             list_open: false,
             mirrored: 0,
             replaced: None,
@@ -942,6 +966,7 @@ impl DocView {
             rename_old: None,
             rename_marks,
             fold_open: !plain,
+            fold_bodies: !plain,
             decor,
             lens,
             jumped: false,
@@ -1047,6 +1072,7 @@ impl DocView {
             version,
             changes: changes.changes,
             workspace_edit: false,
+            from_disk: false,
         });
         if self.state.read(cx).is_composing() || !self.held.is_empty() {
             self.held.push(event);
@@ -1077,6 +1103,12 @@ impl DocView {
         self.hints.lookup_inlay(&provider, &state, hints::INLAY_DELAY, hints::INLAY_RETRIES, cx);
         lens::later(self, lens::AFTER, cx);
         state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
+        provider.learn_triggers(&self.language, cx);
+    }
+
+    /// Whether `c` is before `at` in the text as it was before the edit under way.
+    pub(crate) fn typed_after(&self, at: usize, c: char) -> bool {
+        at <= self.last_text.len() && self.last_text.chars_at(at).reversed().next() == Some(c)
     }
 
     /// The quick documentation window: whether it is pinned, and its text.
@@ -1148,6 +1180,37 @@ impl DocView {
 
     pub fn hints(&self) -> &Hints {
         &self.hints
+    }
+
+    /// Closes Parameter Info, the unpinned Quick Documentation and the macro expansion; whether one was open.
+    pub(crate) fn close_hints(&mut self) -> bool {
+        self.hints.close_signature() | self.quick.close_unpinned() | self.macros.close()
+    }
+
+    fn key_context(&self) -> KeyContext {
+        let mut context = KeyContext::default();
+        match self.language.as_str() {
+            "python" => context.add("PythonEditor"),
+            "ruby" => context.add("RubyEditor"),
+            "http" => context.add("HttpEditor"),
+            "rust" => context.add("RustEditor"),
+            "markdown" | "mdx" => context.add("MarkdownEditor"),
+            _ => {}
+        }
+        if self.hints.has_overloads() {
+            context.add("ParameterOverloads");
+        }
+        context
+    }
+
+    fn switch_overload(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let before = {
+            let s = self.state.read(cx);
+            s.text().slice(0..s.cursor()).to_string()
+        };
+        if self.hints.switch_overload(&before, &self.language, forward) {
+            cx.notify();
+        }
     }
 
     pub fn hints_mut(&mut self) -> &mut Hints {
@@ -1332,6 +1395,27 @@ impl DocView {
             }
         })
         .detach();
+    }
+
+    /// The dialog a generator or a refactoring of this file has open. The workspace draws it over the whole window.
+    pub(crate) fn dialog_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let card = self
+            .hierarchy_view(cx)
+            .or_else(|| self.java_card_view(cx))
+            .or_else(|| self.move_card_view(cx))
+            .or_else(|| self.chooser_view(cx))
+            .or_else(|| crate::fieldchooser::render(self, cx))?;
+        let view = cx.weak_entity();
+        let close = move |window: &mut Window, cx: &mut App| {
+            view.update(cx, |this, cx| {
+                this.close_card(window, cx);
+                this.close_move_card(window, cx);
+                this.close_chooser(window, cx);
+                crate::fieldchooser::close(this, window, cx);
+            })
+            .ok();
+        };
+        Some(crate::dialog::scrim("editor-dialog", close, cx).child(card).into_any_element())
     }
 
     pub(crate) fn ask_prompt(&self, prompt: Prompt, window: &mut Window, cx: &mut Context<Self>) {
@@ -2091,6 +2175,8 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         let python = self.language == "python";
+        let scripts = crate::jschain::has_scripts(&self.language) || self.language == "html";
+        let new_name = name.clone();
         self.ask_at(
             at,
             move |host, w, id, doc, pos| async move {
@@ -2100,20 +2186,34 @@ impl DocView {
                     false => None,
                 };
                 let (edit, note) = match fixture {
-                    Some(FixtureRename::Refused(why)) => return Ok(Err(why)),
+                    Some(FixtureRename::Refused(why)) => return Ok(Renaming::Refused(why)),
                     Some(FixtureRename::Edit(edit, note)) => (edit, note.map(|n| format!("; {n}"))),
                     None => {
                         let renamed = ide_host::ops::lsp::lsp_rename(&host, &w, id, doc, pos, name).await?;
-                        let note = renamed.incomplete.map(|_| "; some usages could not be checked (a language server was not ready or too many files), review the rest".to_owned());
+                        let incomplete = renamed.incomplete.is_some();
+                        // A shorthand property can stand for another name than the one that is renamed.
+                        if !renamed.edit.files.is_empty() && (incomplete || (renamed.preview && scripts)) {
+                            let project = host.project(&w)?;
+                            let read = |path: &std::path::Path| project.text_of(path).ok();
+                            let review =
+                                crate::renamepreview::Review::new(renamed.edit, incomplete, &project.root, read);
+                            return Ok(Renaming::Review(review));
+                        }
+                        let note = incomplete.then(|| "; some usages could not be checked".to_owned());
                         (renamed.edit, note)
                     }
                 };
                 let files = edit.files.len();
                 ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await?;
-                Ok(Ok((files, note)))
+                Ok(Renaming::Done(files, note))
             },
-            |this, done, _, cx| match done {
-                Ok((files, note)) => {
+            move |this, done, window, cx| match done {
+                Renaming::Review(review) => {
+                    let view = cx.entity();
+                    // The preview reads the workspace, which may be asking for this rename.
+                    window.defer(cx, move |window, cx| crate::renamepreview::open(view, &new_name, review, window, cx));
+                }
+                Renaming::Done(files, note) => {
                     let note = note.unwrap_or_default();
                     this.say(
                         Level::Info,
@@ -2121,7 +2221,7 @@ impl DocView {
                         cx,
                     )
                 }
-                Err(why) => this.say(Level::Error, why, cx),
+                Renaming::Refused(why) => this.say(Level::Error, why, cx),
             },
             window,
             cx,
@@ -2445,15 +2545,13 @@ impl DocView {
         }
     }
 
-    /// The line of the gutter at `position` that can take the pressed breakpoint: not blank, and without one.
+    /// The line of the gutter at `position` that can take the pressed breakpoint: any without one, as a click there.
     fn drop_line(&self, position: Point<Pixels>, cx: &App) -> Option<u32> {
         let state = self.state.read(cx);
         let hit = state.hit_test(position)?;
         let (InputHitArea::Gutter { .. }, Some(row)) = (hit.area, hit.row) else { return None };
-        let text = state.text();
-        let blank = text.slice(text.line_start_offset(row)..text.line_end_offset(row)).to_string().trim().is_empty();
         let taken = self.breakpoints.read(cx).in_file(&self.path).iter().any(|b| b.line as usize == row);
-        (!blank && !taken).then_some(row as u32)
+        (!taken).then_some(row as u32)
     }
 
     fn drag_breakpoint(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -2536,6 +2634,8 @@ impl DocView {
     pub(crate) fn watch_sibling(&mut self, other: &Entity<DocView>, cx: &App) {
         self.siblings.retain(|s| s.strong_count() > 0);
         self.siblings.push(Rc::downgrade(&other.read(cx).unsent));
+        self.sibling_views.retain(|v| v.upgrade().is_some());
+        self.sibling_views.push(other.downgrade());
     }
 
     /// Sends what waits for the siblings to be acknowledged: a save, a reload.
@@ -3086,6 +3186,7 @@ impl DocView {
             decor::shifted(self, row_edit);
             self.hints.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             crate::goblocks::edited(&mut self.added_ends, edit.start_byte, edit.old_end_byte, edit.new_end_byte);
+            self.closing.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.plugin_marks.edited(edit.start_byte, edit.old_end_byte, edit.new_end_byte);
             self.review.moved(edit.start_byte, edit.old_end_byte, edit.new_end_byte, after.len());
             self.blame.update(cx, |b, cx| b.edited(row_edit.start.0, row_edit.old_end.0, row_edit.new_end.0, cx));
@@ -3164,7 +3265,7 @@ impl DocView {
             }
             if !own
                 && event.edits().len() == 1
-                && insert.len() == 1
+                && (matches!(&*insert, "}" | ")" | "]" | ".") || self.language == "svelte" && insert.len() == 1)
                 && let Some((span, indent)) = {
                     let text = after.to_string();
                     crate::indent::dedent_close(&text, edit.start_byte)
@@ -3182,6 +3283,7 @@ impl DocView {
         }
         self.move_marks(replaced, cx);
         self.added_ends.extend(self.pending_end.take());
+        self.closing.settle();
         if let Some((index, before, end)) = late {
             self.late_edits(index, before, end, window, cx);
         }
@@ -3250,6 +3352,54 @@ impl DocView {
         self.pump(cx);
         self.release_held(window, cx);
         cx.notify();
+    }
+
+    /// The text when the save under way may clean it.
+    fn cleanable(&self, cx: &App) -> Option<String> {
+        let state = self.state.read(cx);
+        // An edit of its own would end what is going on: an input method's composition, the tab stops of a snippet,
+        // and in a save nobody asked for, Redo and the undo of a refactoring.
+        let busy = state.is_composing() || self.snippet.is_some() || self.rename_active();
+        let automatic = self.save_auto && (state.can_redo() || self.refactoring() || self.conflict.is_some());
+        let unsaved = self.backend_dirty || self.gone || self.spaces_left && !self.save_auto;
+        if self.read_only || self.save_idle || busy || automatic || !unsaved {
+            return None;
+        }
+        Some(self.text(cx)).filter(|text| crate::saveclean::may_clean(text))
+    }
+
+    /// Takes the spaces out before the file is written; `true` when the text changed. The carets keep their place, and
+    /// the change is undone together with the edit before it.
+    fn clean(&mut self, found: &crate::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let text = self.text(cx);
+        let ends = |state: &EditorState| {
+            crate::actions::selections(state).into_iter().flat_map(|s| [s.anchor, s.head]).collect::<Vec<_>>()
+        };
+        let mut carets = ends(self.state.read(cx));
+        for view in self.sibling_views.iter().filter_map(|v| v.upgrade()) {
+            carets.extend(ends(view.read(cx).state.read(cx)));
+        }
+        let (edits, left) = crate::saveclean::plan(found, &text, &carets, self.save_auto);
+        self.spaces_left = left;
+        if edits.is_empty() {
+            return false;
+        }
+        let refactored = self.refactor.is_some();
+        // Not typing: the pause after which a Rust file is saved does not start again.
+        self.idle_skip = true;
+        let before = self.edits;
+        self.state.update(cx, |state, cx| {
+            let land = |at| crate::saveclean::caret_after(&edits, at);
+            let sels = crate::actions::selections(state)
+                .into_iter()
+                .map(|s| crate::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
+                .collect();
+            crate::actions::apply(state, crate::actions::Out { edits, sels }, window, cx);
+            if !refactored {
+                state.join_history_steps();
+            }
+        });
+        self.edits == before && *self.state.read(cx).text() != text.as_str()
     }
 
     fn save_started(&mut self, cx: &mut Context<Self>) {
@@ -3450,6 +3600,11 @@ impl DocView {
             .flatten()
         });
         let Some(f) = follow else { return };
+        match inserted {
+            ">" => self.closing.adds(f.range.start, &f.insert),
+            "/" => self.closing.completes(f.range.start + f.insert.len(), &f.insert),
+            _ => {}
+        }
         let caret = f.caret.unwrap_or_else(|| {
             if f.range.end <= caret { (caret + f.insert.len()).saturating_sub(f.range.len()) } else { caret }
         });
@@ -3480,13 +3635,13 @@ impl DocView {
         });
     }
 
-    /// Completion asked for while its list is open, or after it found nothing: the list of a Python file then has the
-    /// project's names too.
+    /// Completion asked for while its list is open or on its way, or after it found nothing: the list of a Python file
+    /// then has the project's names too.
     fn complete_again(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(provider) = self.provider.clone().filter(|_| self.language.as_str() == "python") else { return false };
         let state = self.state.read(cx);
         let word = crate::lsp::word_start(state.text(), state.cursor());
-        let open = state.completion_menu_state().open;
+        let open = state.completion_menu_state().open || provider.completing_at(state.cursor());
         if !open && !provider.completed_nothing(state.text(), state.cursor()) {
             provider.project_names.set(None);
             return false;
@@ -3675,6 +3830,14 @@ impl DocView {
         let jsx = crate::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
         let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
+        let json = (!templates_only && matches!(self.language.as_str(), "json" | "jsonc")).then(|| {
+            let around = if selected { sel.clone() } else { line_start(sel.start)..line_end(sel.start) };
+            crate::jsonsurround::target(&text, around, !selected)
+        });
+        let json = json.flatten();
+        if let Some(target) = &json {
+            entries.splice(0..0, crate::jsonsurround::entries(target.kind));
+        }
         let emmet = !selection.trim().is_empty() && crate::emmet::Options::load(&self.backend.dirs.config).enabled;
         if emmet && crate::emmet::wrap::syntax(&self.language, &text, from..to, !selected).is_some() {
             entries.push(t::Entry {
@@ -3691,6 +3854,7 @@ impl DocView {
             return;
         }
         let at = state.range_to_bounds(&(sel.start..sel.start)).unwrap_or_default();
+        crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
         self.surround = Some(crate::tplui::Surround {
             at: point(at.origin.x, at.origin.y + at.size.height),
             entries,
@@ -3698,6 +3862,7 @@ impl DocView {
             selection,
             indent,
             postfix: Vec::new(),
+            json: json.map(|t| t.range),
             rev: None,
         });
         cx.notify();
@@ -3806,11 +3971,18 @@ impl DocView {
         if text.slice(pop.range.clone()) != pop.selection {
             return;
         }
+        let (mut range, mut selection, mut indent) = (pop.range.clone(), pop.selection.clone(), pop.indent.clone());
+        if let Some(json) = pop.json.clone().filter(|_| crate::jsonsurround::is_own(entry)) {
+            let line = text.line_start_offset(text.offset_to_point(json.start).row);
+            indent = text.slice(line..json.start).chars().take_while(|c| matches!(c, ' ' | '\t')).collect();
+            selection = crate::jsonsurround::surrounded(entry, &text.slice(json.clone()).to_string());
+            range = json;
+        }
         if entry.id == crate::emmet::wrap::ENTRY {
             return self.ask_emmet_wrap(pop, String::new(), window, cx);
         }
         let (unit, path) = (self.indent.unit(), self.path.to_string_lossy().into_owned());
-        let before = lsp::text_before(&text, pop.range.start);
+        let before = lsp::text_before(&text, range.start);
         let site = t::Site {
             before: &before,
             language: &self.language,
@@ -3820,16 +3992,11 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &pop.selection, &pop.indent, &site));
-        provider.extras.expect(pop.range.start, snippet.clone());
+        let snippet = crate::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
-            s.replace_text_in_range_silent(
-                Some(units(pop.range.start)..units(pop.range.end)),
-                &snippet.text,
-                window,
-                cx,
-            );
+            s.replace_text_in_range_silent(Some(units(range.start)..units(range.end)), &snippet.text, window, cx);
             s.focus(window, cx);
         });
     }
@@ -3926,6 +4093,7 @@ impl DocView {
                             template: false,
                         })
                         .collect();
+                    crate::ctxpop::preselect(crate::tplui::MENU, 0, cx);
                     this.surround = Some(crate::tplui::Surround {
                         at: point(at.origin.x, at.origin.y + at.size.height),
                         entries,
@@ -3933,6 +4101,7 @@ impl DocView {
                         selection: String::new(),
                         indent: String::new(),
                         postfix: rows.drain(..).map(|r| r.1).collect(),
+                        json: None,
                         rev: None,
                     });
                     cx.notify();
@@ -4338,7 +4507,9 @@ impl DocView {
 
     fn apply_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::Ide(IdeEvent::DocPatched { doc, base_version, version, changes, .. }) if *doc == self.doc => {
+            BackendEvent::Ide(IdeEvent::DocPatched { doc, base_version, version, changes, from_disk, .. })
+                if *doc == self.doc =>
+            {
                 let quiet = self.quiet.iter().position(|v| v == version).map(|i| self.quiet.remove(i)).is_some();
                 let replaces =
                     self.sync.patch(*base_version, *version, ide_core::ChangeSet { changes: changes.clone() });
@@ -4352,6 +4523,9 @@ impl DocView {
                     });
                 } else {
                     self.show(replaces, window, cx);
+                }
+                if *from_disk {
+                    self.read_text = self.state.read(cx).text().clone();
                 }
             }
             BackendEvent::Ide(IdeEvent::DocDirty { doc, dirty, .. }) if *doc == self.doc => {
@@ -4473,8 +4647,19 @@ impl DocView {
                     }
                 }
             }
+            BackendEvent::SaveClean { doc, found } if *doc == self.doc && self.owner.is_none() => {
+                self.saving = false;
+                // The text typed meanwhile is cleaned by the next save.
+                if self.edits == self.step_at && self.clean(found, window, cx) {
+                    cx.notify();
+                    return;
+                }
+            }
             BackendEvent::Reloaded { doc, result } if *doc == self.doc && self.owner.is_none() => match result {
-                Ok(()) => self.base = Some(recovery::hash(&self.text(cx))),
+                Ok(()) => {
+                    self.base = Some(recovery::hash(&self.text(cx)));
+                    self.read_text = self.state.read(cx).text().clone();
+                }
                 Err(e) => cx.emit(DocEvent::SaveFailed(e.message.clone())),
             },
             _ => return,
@@ -4519,7 +4704,10 @@ impl DocView {
         self.state.update(cx, |state, cx| {
             let selection = state.selected_range();
             let (mut start, mut end) = (selection.start, selection.end);
+            let end_of_text = state.text().len();
             let shift = |p: usize, r: &Replace| match p {
+                // The line break a save adds to the last line leaves the caret there.
+                p if p == r.start && r.start == end_of_text && r.text == "\n" => p,
                 p if p >= r.end => p + r.text.len() - (r.end - r.start),
                 p if p > r.start => r.start + r.text.len(),
                 p => p,
@@ -4577,6 +4765,7 @@ impl DocView {
         } else {
             self.doc = info.id;
             self.backend_dirty = info.dirty;
+            self.read_text = gpui_kit::component::input::Rope::from(info.text.as_str());
             let replaces = self.sync.reopened(&info.text, info.version, keep);
             self.show(replaces, window, cx);
         }
@@ -4656,6 +4845,8 @@ impl DocView {
                     (SaveStep::Source("source.fixAll", 0), cleanup),
                     (SaveStep::Source("source.fixAll", 1), cleanup),
                     (SaveStep::Reformat, settings.editor.format_on_save),
+                    // Last: what the others and the formatters of servers and plugins wrote is cleaned too.
+                    (SaveStep::Clean, true),
                 ];
                 wanted
                     .into_iter()
@@ -4663,8 +4854,22 @@ impl DocView {
                     .map(|(step, _)| step)
                     .collect()
             });
-            if !steps.is_empty() {
-                let step = steps.remove(0);
+            let mut next = (!steps.is_empty()).then(|| steps.remove(0));
+            if next == Some(SaveStep::Clean) {
+                next = None;
+                if let Some(text) = self.cleanable(cx) {
+                    self.saving = true;
+                    self.step_at = self.edits;
+                    let base = self.read_text.clone();
+                    let (language, path) = (self.language.clone(), self.path.clone());
+                    self.backend.call_ordered(move |host, w| async move {
+                        let found = save_cleaning(&host, &w, doc, base, text, language, path).await;
+                        BackendEvent::SaveClean { doc, found: found.unwrap_or_default() }
+                    });
+                    return;
+                }
+            }
+            if let Some(step) = next {
                 self.saving = true;
                 self.step_at = self.edits;
                 let format = self.format_indent;
@@ -4850,7 +5055,9 @@ impl Render for DocView {
         let quick_doc = self.quick.view(&self.state.clone(), cx);
         let macro_popup = crate::macroexp::view(self, cx);
         let token_panel = crate::tokeninfo::view(self, cx);
-        if std::mem::take(&mut self.focus_pending) {
+        // A dialog that is open, such as Settings during the start, keeps the keyboard; the file gets it afterwards.
+        if self.focus_pending && !gpui_kit::component::WindowExt::has_active_dialog(window, cx) {
+            self.focus_pending = false;
             let grid = self.grid_focus().filter(|_| !show_text);
             let handle = grid.unwrap_or_else(|| self.state.read(cx).focus_handle(cx));
             if !self.overlay.update(cx, |o, _| o.keep_focus_for(handle.clone())) {
@@ -4859,7 +5066,16 @@ impl Render for DocView {
         }
         if self.fold_open && !self.state.read(cx).fold_candidates().is_empty() {
             self.fold_open = false;
-            self.state.update(cx, crate::actions::fold_imports);
+            if self.backend.read_effective(|s| s.editor.folding.imports) {
+                self.state.update(cx, crate::actions::fold_imports);
+            }
+        }
+        if self.fold_bodies && !self.fold_open && !self.decor.outline.is_empty() {
+            self.fold_bodies = false;
+            if self.edits == 0 && self.backend.read_effective(|s| s.editor.folding.method_bodies) {
+                let methods = self.decor.outline.methods();
+                self.state.update(cx, |s, cx| crate::actions::fold_bodies(s, &methods, cx));
+            }
         }
         if self.pending_top.is_some() && self.state.read(cx).visible_row_range().is_some() {
             let top = self.pending_top.take().unwrap_or(0);
@@ -4893,10 +5109,7 @@ impl Render for DocView {
             .size_full()
             .flex()
             .flex_col()
-            .when(self.language == "python", |d| d.key_context("PythonEditor"))
-            .when(self.language == "ruby", |d| d.key_context("RubyEditor"))
-            .when(self.language == "rust", |d| d.key_context("RustEditor"))
-            .when(matches!(self.language.as_str(), "markdown" | "mdx"), |d| d.key_context("MarkdownEditor"))
+            .key_context(self.key_context())
             .on_mouse_down(
                 MouseButton::Navigate(NavigationDirection::Back),
                 cx.listener(|_, _, window, cx| window.dispatch_action(crate::lsp::NavBack.boxed_clone(), cx)),
@@ -5066,6 +5279,10 @@ impl Render for DocView {
                     this.hints.show_signature(&provider, &state, cx);
                 }
             }))
+            .on_action(
+                cx.listener(|this, _: &crate::lsp::PreviousMethodOverload, _, cx| this.switch_overload(false, cx)),
+            )
+            .on_action(cx.listener(|this, _: &crate::lsp::NextMethodOverload, _, cx| this.switch_overload(true, cx)))
             .on_action(cx.listener(|this, _: &crate::lsp::ShowMacroExpansion, window, cx| {
                 if let Some(provider) = this.provider.clone() {
                     let (state, view) = (this.state.clone(), cx.entity());
@@ -5110,7 +5327,8 @@ impl Render for DocView {
                         || crate::smartkeys::enter(this, w, cx)
                         || crate::doccomment::enter(this, w, cx)
                         || crate::goblocks::enter(this, w, cx)
-                        || crate::blocktags::enter_key(this, w, cx))
+                        || crate::blocktags::enter_key(this, w, cx)
+                        || crate::goindent::enter_key(this, w, cx))
                 {
                     cx.stop_propagation();
                 }
@@ -5201,15 +5419,7 @@ impl Render for DocView {
                         cx.stop_propagation();
                         cx.notify();
                     }
-                    if this.has_card() {
-                        this.close_card(window, cx);
-                        cx.stop_propagation();
-                    }
-                    if this.moving.is_some() {
-                        this.close_move_card(window, cx);
-                        cx.stop_propagation();
-                    }
-                    let closed = this.hints.close_signature() | this.quick.close_unpinned() | this.macros.close();
+                    let closed = this.close_hints();
                     let editing = this.state.read(cx).focus_handle(cx).is_focused(window);
                     if closed
                         || (editing
@@ -5314,11 +5524,6 @@ impl Render for DocView {
                                 .children(quick_doc)
                                 .children(macro_popup)
                                 .children(token_panel)
-                                .children(self.hierarchy_view(cx))
-                                .children(self.java_card_view(cx))
-                                .children(self.move_card_view(cx))
-                                .children(self.chooser_view(cx))
-                                .children(crate::fieldchooser::render(self, cx))
                                 .children(deco_ui::overlays(self, cx))
                                 .children(crate::plugins::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
@@ -5364,6 +5569,8 @@ pub(crate) enum SaveStep {
     /// The first source action of this kind (or below it) of the n-th server that offers one.
     Source(&'static str, usize),
     Reformat,
+    /// Settings › Files: trailing spaces and the last line break ([`crate::saveclean`]).
+    Clean,
 }
 
 /// TypeScript and JavaScript: their Optimize Imports removes unused imports first, as the web version does.
@@ -5468,7 +5675,28 @@ pub(crate) async fn save_step(
             };
             ide_host::ops::lsp::lsp_format(host, window, doc, None, options).await.map(plain)
         }
+        SaveStep::Clean => Ok(plain(Vec::new())),
     }
+}
+
+/// What the save of `text` cleans, by the settings and the `.editorconfig` of now.
+async fn save_cleaning(
+    host: &ide_host::Host,
+    window: &str,
+    doc: DocId,
+    base: gpui_kit::component::input::Rope,
+    text: String,
+    language: String,
+    path: PathBuf,
+) -> ide_core::IdeResult<crate::saveclean::Cleaning> {
+    let info = ops::doc::doc_snapshot(host, window, doc).await?;
+    let settings = crate::backend::effective_settings(host, window);
+    let rules = crate::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
+    host.blocking(move || {
+        let extension = path.extension().unwrap_or_default().to_string_lossy();
+        Ok(crate::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
+    })
+    .await
 }
 
 /// Adds the rows `top..=bottom` to the touched rows, joining the parts it overlaps or adjoins.
@@ -5690,7 +5918,7 @@ pub enum AreaEvent {
     DartSaved(PathBuf),
     IgnoreSaved(PathBuf),
     Changed,
-    Diff(PathBuf),
+    Diff(PathBuf, u32),
     StageHunk(PathBuf, u32, u32),
     CommitHunk(Box<crate::git::ShownHunk>),
     /// Find Usages of this file.
@@ -6300,6 +6528,12 @@ impl EditorArea {
         }
         let tab = g.tabs.get(g.active)?;
         Some(self.mirrors.get(&(g.id, tab.entity_id())).unwrap_or(tab))
+    }
+
+    /// The dialog of a generator or a refactoring that is open over an editor on screen.
+    pub(crate) fn dialog_view(&self, cx: &mut App) -> Option<AnyElement> {
+        let views: Vec<_> = self.active().cloned().into_iter().chain(self.shown()).collect();
+        views.into_iter().find_map(|view| view.update(cx, |view, cx| view.dialog_view(cx)))
     }
 
     /// The editor each group shows for its active tab, groups in visual order.
@@ -7264,7 +7498,9 @@ impl EditorArea {
                                     }
                                     if virtual_doc {
                                         v.library = Some(library);
-                                        v.note = Some(if decompiled {
+                                        v.note = Some(if crate::maven::effective_pom_of(&path).is_some() {
+                                            "What Maven builds with (read-only): the POM together with its parents and defaults."
+                                        } else if decompiled {
                                             "Decompiled .class file: sources are not available."
                                         } else {
                                             "Library source (read-only)."
@@ -7482,7 +7718,7 @@ impl EditorArea {
     fn on_doc_event(&mut self, view: &Entity<DocView>, event: &DocEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             DocEvent::TextMoved(by) => cx.emit(AreaEvent::TextMoved(view.read(cx).path.clone(), by.clone())),
-            DocEvent::ShowDiff(path) => cx.emit(AreaEvent::Diff(path.clone())),
+            DocEvent::ShowDiff(path, line) => cx.emit(AreaEvent::Diff(path.clone(), *line)),
             DocEvent::SavedAs(path) | DocEvent::Converted(path) => {
                 self.remove(view, window, cx);
                 self.open(path.clone(), None, window, cx);
@@ -8672,6 +8908,18 @@ impl EditorArea {
                     .when(preview, |d| d.font_family(theme::UI_ITALIC_FONT).italic())
                     .child(name),
             )
+            .when(active && p.tab_underline.a > 0., |d| {
+                d.child(
+                    div()
+                        .debug_selector(|| "tab-underline".into())
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .bottom_0()
+                        .h(metrics::TAB_UNDERLINE)
+                        .bg(p.tab_underline),
+                )
+            })
             .child(
                 div()
                     .absolute()

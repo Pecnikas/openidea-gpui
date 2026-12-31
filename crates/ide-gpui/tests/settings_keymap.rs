@@ -253,7 +253,10 @@ fn an_abbreviation_finds_its_action_first_in_search_everywhere(cx: &mut TestAppC
         page.simulate_input("zq");
         page.simulate_keystrokes("enter");
         page.run_until_parked();
-        assert!(page.debug_bounds("keymap-code-navigate.gotoLine-0").is_some(), "the row shows it");
+        // Release builds, which windows.yml tests, record no selectors.
+        if cfg!(debug_assertions) {
+            assert!(page.debug_bounds("keymap-code-navigate.gotoLine-0").is_some(), "the row shows it");
+        }
     }
     apply(&mut rig, &draft);
     let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();

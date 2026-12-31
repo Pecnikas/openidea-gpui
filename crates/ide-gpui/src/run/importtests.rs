@@ -150,6 +150,9 @@ impl Run {
                 let link = Link::File { start: 0, end: 0, target: target.clone() };
                 open_link_with(link, *focus, &this.workspace, this.window.get(), &this.backend, base.clone(), cx);
             }
+            TestEvt::JumpJvm { class, test, focus } => {
+                open_jvm_test(class, test.clone(), *focus, &this.workspace, this.window.get(), &this.backend, cx)
+            }
             TestEvt::ShowDiff { name, comparison } => {
                 show_values(&this.workspace, this.window.get(), name, comparison.clone(), cx)
             }

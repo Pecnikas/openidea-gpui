@@ -90,6 +90,38 @@ fn php_go_and_ruby_rewrites_apply(cx: &mut TestAppContext) {
     assert_eq!(done, "unless a\n  b\nend\n");
 }
 
+/// Those with an inspection come from it, also while it is off, as `is_null` is.
+#[gpui_kit::test]
+fn php_statements_and_the_calls_newer_php_has_syntax_for_are_rewritten(cx: &mut TestAppContext) {
+    for (before, title, after) in [
+        ("if ($a) {\n} el|se {\n    if ($b) f();\n}\n", "Merge 'else-if'", "if ($a) {\n} elseif ($b) f();\n"),
+        ("i|f ($a) f();\n", "Add braces to 'if' statement", "if ($a) {\n    f();\n}\n"),
+        ("$a = strpos($h, $n) |!== false;\n", "Replace with 'str_contains()'", "$a = str_contains($h, $n);\n"),
+        ("$a = is_n|ull($x);\n", "Replace with '=== null'", "$a = $x === null;\n"),
+        (
+            "swi|tch ($x) {\n    case 1: return 'a';\n    default: return 'b';\n}\n",
+            "Replace 'switch' with 'match'",
+            "return match ($x) {\n    1 => 'a',\n    default => 'b',\n};\n",
+        ),
+        ("function |f(int $a) {}\n", "Add PHPDoc", "/**\n * \n * @param int $a\n */\nfunction f(int $a) {}\n"),
+    ] {
+        let done = rewritten(cx, "a.php", &format!("<?php\n{before}"), title);
+        assert_eq!(done, format!("<?php\n{after}"), "{title}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_php_doc_comment_is_started_by_enter_and_by_a_space(cx: &mut TestAppContext) {
+    let (mut rig, state) = editor(cx, "a.php", "<?php\n/**|\nfunction f(int $a): ?int {}\n");
+    rig.cx.simulate_keystrokes("enter");
+    let done = "<?php\n/**\n * \n * @param int $a\n * @return ?int\n */\nfunction f(int $a): ?int {}\n";
+    assert_eq!(text(&rig, &state), done);
+    let (mut rig, state) = editor(cx, "a.php", "<?php\n/**|\n$user = find();\n");
+    rig.cx.simulate_input(" ");
+    rig.cx.simulate_input("User");
+    assert_eq!(text(&rig, &state), "<?php\n/** @var User $user */\n$user = find();\n");
+}
+
 #[gpui_kit::test]
 fn explain_shell_asks_before_it_opens_the_browser(cx: &mut TestAppContext) {
     let (mut rig, state) = editor(cx, "a.sh", "ls\ntar -x|zf 'a b.tgz' | grep é+1 # all\n");

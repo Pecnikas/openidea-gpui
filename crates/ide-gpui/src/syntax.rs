@@ -359,6 +359,30 @@ mod tests {
     }
 
     #[test]
+    fn a_components_script_has_the_colours_of_its_language() {
+        let theme = HighlightTheme::default_light();
+        let script = "export default { methods: { save() { this.load(1) } } }";
+        let colour = |lang: &str, lines: &[&str], row: usize, word: &str| {
+            let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+            let at = lines[row].find(word).unwrap();
+            let styles = line_styles_in(lang, &lines, &theme);
+            styles[row].iter().find(|(r, _)| r.contains(&at)).and_then(|(_, s)| s.color)
+        };
+        for word in ["export", "save", "load", "1"] {
+            let expected = colour("javascript", &[script], 0, word);
+            assert!(expected.is_some(), "{word}");
+            // Vue files are coloured with the grammar of HTML.
+            for component in ["html", "svelte"] {
+                assert_eq!(
+                    colour(component, &["<script>", script, "</script>"], 1, word),
+                    expected,
+                    "{word}, {component}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn an_injected_language_follows_the_edits() {
         register_grammars();
         let before = "# language=SQL\nq = \"SELECT 1\"\n";

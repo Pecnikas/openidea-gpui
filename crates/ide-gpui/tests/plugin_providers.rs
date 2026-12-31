@@ -463,3 +463,38 @@ fn a_plugins_suggestion_is_shown_at_the_caret_and_taken_with_tab(cx: &mut TestAp
     }
     assert_eq!((shown(&rig.cx), asked.load(SeqCst)), (None, before));
 }
+
+/// The lines of a suggestion at the end of the viewport come into view.
+#[gpui_kit::test]
+fn a_suggestion_of_several_lines_scrolls_into_view(cx: &mut TestAppContext) {
+    let _turn = turn();
+    let long = "line\n".repeat(200);
+    let mut rig = rig_with(cx, &[("a.txt", long.as_bytes())]);
+    rig.trust();
+    install(&mut rig, "ai-completion");
+    let (port, _) = endpoint("one\\ntwo\\nthree\\nfour\\nfive\\nsix\\nseven\\neight");
+    let id = "test.ai-completion";
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    plugins.grant(id, &ide_host::plugins::Consent::all()).unwrap();
+    plugins.run_command(id, "set-endpoint", Some(&format!("http://localhost:{port}")), Default::default()).unwrap();
+    let view = opened(&mut rig, "a.txt");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    // The caret on the last row that is whole on screen.
+    let rows = state.read_with(&rig.cx, |s, _| s.visible_row_range().unwrap());
+    let last = (rows.end - 1) * "line\n".len() - 1;
+    rig.cx.update(|window, cx| {
+        state.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.set_selected_range(last..last, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    let before = state.read_with(&rig.cx, |s, _| s.scroll_offset().y);
+    rig.cx.simulate_input("x");
+    let at = state.read_with(&rig.cx, |s, _| s.scroll_offset().y);
+    rig.until_clocked("the suggestion", |cx| state.read_with(cx, |s, _| s.inline_completion_text().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let (after, row) = state.read_with(&rig.cx, |s, _| (s.scroll_offset().y, s.line_height().unwrap()));
+    assert!(after <= at - row * 2., "scrolled from {before:?} to {at:?} while typing, then to {after:?}");
+}

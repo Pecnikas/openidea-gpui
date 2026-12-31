@@ -41,6 +41,12 @@ pub(super) fn pages() -> Vec<PageSpec> {
                     Opt::toggle("languages.python.showPlotsInToolWindow", "Show plots in the Plots tool window"),
                 ],
             ))
+            .section(Section::new(
+                "Python Console",
+                vec![Opt::toggle("languages.python.useIpython", "Use IPython if available").hint(
+                    "Runs the console in IPython when the interpreter has it installed, so magics such as %timeit work; off: a plain Python interpreter.",
+                )],
+            ))
             .section(Section::new("Packages", vec![Opt::custom("Installed packages", &["pip list"], packages)])),
         PageSpec::new("languages.python.interpreters", groups::LANGUAGES, "Python › All Interpreters")
             .order(61)
@@ -81,17 +87,24 @@ pub(super) fn pages() -> Vec<PageSpec> {
         PageSpec::new("languages.python.docstrings", groups::LANGUAGES, "Python › Docstrings")
             .order(64)
             .keywords(&["docstring format", "rest", "google", "numpy", "epytext"])
-            .section(Section::plain(vec![Opt::select(
-                "editor.docstringFormat",
-                "Docstring format",
-                &[
-                    ("plain", "Plain"),
-                    ("rest", "reStructuredText"),
-                    ("epytext", "Epytext"),
-                    ("google", "Google"),
-                    ("numpy", "NumPy"),
-                ],
-            )])),
+            .section(Section::plain(vec![
+                Opt::select(
+                    "editor.docstringFormat",
+                    "Docstring format",
+                    &[
+                        ("plain", "Plain"),
+                        ("rest", "reStructuredText"),
+                        ("epytext", "Epytext"),
+                        ("google", "Google"),
+                        ("numpy", "NumPy"),
+                    ],
+                ),
+                Opt::toggle(
+                    "editor.docstringTypePlaceholders",
+                    "Insert type placeholders in the documentation comment stub",
+                )
+                .hint("Writes the parameter and return annotations of the signature into the docstring stub."),
+            ])),
         PageSpec::new("languages.python.externalDocs", groups::LANGUAGES, "Python › External Documentation")
             .order(64)
             .keywords(&["documentation urls", "external docs", "sphinx"])

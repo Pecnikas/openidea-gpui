@@ -175,6 +175,14 @@ fn the_stripe_starts_with_six_tools_and_the_rest_waits_under_more_tool_windows(c
     rig.cx.simulate_click(run.center(), gpui_kit::Modifiers::default());
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("stripe-Run").is_some(), "opening a tool adds its button");
+
+    // Its row stays where it was, with a mark, and so do the rows below it.
+    let more = rig.cx.debug_bounds("stripe-more").expect("the More Tool Windows button");
+    rig.cx.simulate_click(more.center(), gpui_kit::Modifiers::default());
+    rig.cx.run_until_parked();
+    assert_eq!(rig.cx.debug_bounds(selector(ToolId::Run)).expect("Run stays in the menu").origin, run.origin);
+    let mark = Box::leak(format!("{}-check", selector(ToolId::Run)).into_boxed_str());
+    assert!(rig.cx.debug_bounds(mark).is_some(), "the open window is marked");
 }
 
 #[gpui_kit::test]

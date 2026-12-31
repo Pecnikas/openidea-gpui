@@ -306,3 +306,73 @@ fn remote_host_browses_an_ssh_configuration(cx: &mut TestAppContext) {
     rig.until("the error", |cx| panel.read_with(cx, |p, _| p.error.is_some()));
     assert!(on_screen(&mut rig, "rh-path"));
 }
+
+/// Runs the action of the newest balloon that offers it.
+fn choose(rig: &mut common::Rig, label: &str) {
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| {
+        let action = overlay.update(cx, |o, _| {
+            let offers = |e: &&ide_gpui::prompt::Entry| e.actions.iter().any(|a| a.0 == label);
+            let entry = o.log().iter().rev().find(offers).expect("the offer");
+            let (id, index) = (entry.id, entry.actions.iter().position(|a| a.0 == label).unwrap());
+            o.take_action(id, index).unwrap()
+        });
+        action(window, cx);
+    });
+}
+
+/// An upload over a file that changed on the server asks first, when the deployment settings say so; the choice
+/// covers the version it was asked about.
+#[gpui_kit::test]
+fn a_file_changed_on_the_server_is_overwritten_only_when_asked_to(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("index.html", b"one\n")]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let site = tempfile::tempdir().unwrap();
+    let deployed = site.path().join("index.html");
+    let held = || std::fs::read_to_string(&deployed).unwrap_or_default();
+    let servers = serde_json::json!([{
+        "id": "web", "name": "web", "kind": "local", "rootPath": site.path(),
+        "mappings": [{"local": "", "deployment": "", "web": ""}],
+    }]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    for (key, value) in [("deployment.servers", servers.to_string()), ("deployment.defaultServer", "\"web\"".into())] {
+        let scope = ide_workspace::settings::SettingsScope::Project;
+        ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), value).unwrap();
+    }
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.deployment_configuration(window, cx)));
+    click(&mut rig, "deploy-warn-overwrite");
+    rig.until("the setting", |cx| ws.read_with(cx, |w, _| w.deployment_settings().warn_on_overwrite));
+    click(&mut rig, "deploy-config-close");
+
+    let project = rig.project();
+    open(&mut rig, "index.html");
+    let upload = |rig: &mut common::Rig, text: &str| {
+        std::fs::write(project.join("index.html"), text).unwrap();
+        rig.cx.dispatch_action(ide_gpui::deploy::UploadToDefaultServer);
+    };
+    upload(&mut rig, "one\n");
+    rig.until("the first upload", |_| held() == "one\n");
+    upload(&mut rig, "two\n");
+    rig.until("an upload over what was uploaded", |_| held() == "two\n");
+
+    std::fs::write(&deployed, "someone else\n").unwrap();
+    upload(&mut rig, "three\n");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let asked = |rig: &mut common::Rig| {
+        messages(rig).iter().filter(|m| m.starts_with("Upload paused because the remote file changed")).count()
+    };
+    let o = overlay.clone();
+    rig.until("the question", |cx| o.read_with(cx, |o, _| o.log().iter().any(|e| e.text.starts_with("Upload paused"))));
+    assert_eq!(held(), "someone else\n", "nothing is overwritten unasked");
+
+    // The file changes again after the question: the answer was not about this version.
+    std::fs::write(&deployed, "someone else again\n").unwrap();
+    choose(&mut rig, "Overwrite Remote");
+    rig.until("a new question", |cx| {
+        o.read_with(cx, |o, _| o.log().iter().filter(|e| e.text.starts_with("Upload paused")).count() == 2)
+    });
+    assert_eq!((held().as_str(), asked(&mut rig)), ("someone else again\n", 2));
+    choose(&mut rig, "Overwrite Remote");
+    rig.until("the overwrite", |_| held() == "three\n");
+}

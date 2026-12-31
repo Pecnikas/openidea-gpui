@@ -302,12 +302,48 @@ fn rows(draft: &Draft, profile: &Profile) -> Vec<Row> {
     rows
 }
 
+/// The inspection whose problems `id`, a code of a language server (`lsp:ruff:F401`), is some of.
+fn producer(id: &str) -> Option<&str> {
+    id.rsplit_once(':').map(|(server, _)| server).filter(|server| server.contains(':'))
+}
+
+/// Whether problems of `id` are shown; those of a code only while its server's are.
+fn is_enabled(profile: &Profile, id: &str) -> bool {
+    producer(id).is_none_or(|server| is_enabled(profile, server))
+        && profile.get(id).and_then(|o| o.enabled).unwrap_or_else(|| inspections::enabled_by_default(id))
+}
+
+/// Turns `id` on or off; one back at its default loses the override. A code turned on under a server that is off turns
+/// that on, and leaves the other codes the profile knows off.
+fn set_enabled(profile: &mut Profile, id: &str, on: bool) {
+    let mut set = |id: &str, on: bool| {
+        let entry = profile.entry(id.to_owned()).or_default();
+        entry.enabled = Some(on).filter(|on| *on != inspections::enabled_by_default(id));
+        if *entry == InspectionOverride::default() {
+            profile.remove(id);
+        }
+    };
+    set(id, on);
+    if let Some(server) = producer(id).filter(|server| on && !is_enabled(profile, server)).map(str::to_owned) {
+        let codes: Vec<String> =
+            profile.keys().filter(|k| k.as_str() != id && producer(k) == Some(&*server)).cloned().collect();
+        for code in codes {
+            set_enabled(profile, &code, false);
+        }
+        set_enabled(profile, &server, true);
+    }
+}
+
+/// The level a built-in inspection has without an override.
+fn default_level(id: &str) -> Option<InspectionLevel> {
+    BUILTINS.iter().find(|b| b.id == id).and_then(|b| b.level)
+}
+
 /// The level an inspection is shown at; `None`: as reported.
 fn level(profile: &Profile, id: &str) -> Option<InspectionLevel> {
-    let builtin = || BUILTINS.iter().find(|b| b.id == id).and_then(|b| b.level);
-    let own = profile.get(id).and_then(|o| o.severity).or_else(builtin);
+    let own = profile.get(id).and_then(|o| o.severity).or_else(|| default_level(id));
     // A code of a language server takes the server's.
-    own.or_else(|| level(profile, id.rsplit_once(':').map(|(server, _)| server).filter(|s| s.contains(':'))?))
+    own.or_else(|| level(profile, producer(id)?))
 }
 
 fn level_name(level: Option<InspectionLevel>) -> &'static str {
@@ -673,12 +709,16 @@ impl InspectionsView {
 
     fn row(&self, i: usize, row: Row, profile: &Profile, cx: &mut Context<Self>) -> Stateful<Div> {
         let Row { id, name, .. } = row;
-        let enabled = profile.get(&id).and_then(|o| o.enabled).unwrap_or_else(|| inspections::enabled_by_default(&id));
+        let enabled = is_enabled(profile, &id);
         let toggle = {
             let id = id.clone();
             cx.listener(move |this, checked: &bool, _, cx| {
                 let checked = *checked;
-                this.change(&id, cx, |o| o.enabled = Some(checked));
+                this.edit(cx, |s, profile| {
+                    if let Some(profile) = overrides(s, profile) {
+                        set_enabled(profile, &id, checked);
+                    }
+                });
             })
         };
         let menu = {
@@ -687,7 +727,11 @@ impl InspectionsView {
                 for (value, label) in LEVELS {
                     let (view, id, value) = (view.clone(), id.clone(), *value);
                     menu = menu.item(PopupMenuItem::new(tr(label)).on_click(move |_, _, cx| {
-                        view.update(cx, |view, cx| view.change(&id, cx, |o| o.severity = Some(value)));
+                        view.update(cx, |view, cx| {
+                            view.change(&id, cx, |o| {
+                                o.severity = Some(value).filter(|v| Some(*v) != default_level(&id))
+                            })
+                        });
                     }));
                 }
                 menu
@@ -873,6 +917,23 @@ mod tests {
             // One that is off by default needs no override.
             assert_eq!(empty.contains_key(b.id), b.enabled, "{}", b.id);
         }
+    }
+
+    #[test]
+    fn a_code_is_off_with_its_server_and_turns_it_on() {
+        let mut profile = Profile::new();
+        set_enabled(&mut profile, "lsp:ruff:E501", false);
+        set_enabled(&mut profile, "lsp:ruff", false);
+        assert!(!is_enabled(&profile, "lsp:ruff:F401") && !is_enabled(&profile, "lsp:ruff:E501"));
+        profile.insert("lsp:ruff:W1".into(), InspectionOverride { enabled: Some(true), ..Default::default() });
+        set_enabled(&mut profile, "lsp:ruff:F401", true);
+        assert!(is_enabled(&profile, "lsp:ruff") && is_enabled(&profile, "lsp:ruff:F401"));
+        assert!(!is_enabled(&profile, "lsp:ruff:E501") && !is_enabled(&profile, "lsp:ruff:W1"));
+        // What is back at its default leaves nothing behind.
+        set_enabled(&mut profile, "lsp:ruff:E501", true);
+        set_enabled(&mut profile, "lsp:ruff:W1", true);
+        assert_eq!(profile, Profile::new());
+        assert_eq!(default_level("builtin:spelling"), Some(InspectionLevel::Typo));
     }
 
     #[test]

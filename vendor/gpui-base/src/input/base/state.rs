@@ -2869,6 +2869,11 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.undo_manager.join_last_transactions();
     }
 
+    /// OpenIDEA: whether Redo has something to redo, which any edit would drop.
+    pub fn can_redo(&self) -> bool {
+        self.undo_manager.can_redo()
+    }
+
     /// OpenIDEA: moves the top undo step to the redo stack (or back) without replaying it, for a change that was
     /// undone or redone elsewhere (a refactoring over several files).
     pub fn skip_history_step(&mut self, redo: bool) {
@@ -3276,6 +3281,26 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub(crate) fn scroll_to(&mut self, offset: usize, direction: Option<MoveDirection>, cx: &mut Context<Self>) {
         let padding = if direction.is_some() { ScrollPadding::SurroundingLines } else { ScrollPadding::Minimal };
         self.scroll_to_with_padding(offset, direction, padding, cx);
+    }
+
+    /// OpenIDEA: scrolls down until `rows` rows below the caret's are on screen, or the caret's row is the first one.
+    /// The lines an inline suggestion adds are painted there and count into the height of the text only once laid out.
+    pub(crate) fn reveal_rows_below_caret(&mut self, rows: usize, cx: &mut Context<Self>) {
+        let (Some(layout), Some(bounds)) = (self.last_layout.as_ref(), self.last_bounds.as_ref()) else { return };
+        if rows == 0 {
+            return;
+        }
+        let line_height = f64::from(f32::from(layout.line_height));
+        let cursor = self.cursor();
+        let row = self.display_map.offset_to_display_row(cursor, self.line_end_affinity_at(cursor));
+        let (top, scrolled) = (line_height * row as f64, self.effective_scroll_y_f64());
+        let bottom = top + line_height * (rows + 1) as f64;
+        let target = (f64::from(f32::from(bounds.size.height)) - bottom).max(-top);
+        if target < scrolled {
+            let offset = point(self.scroll_handle.offset().x, px(target as f32));
+            (self.deferred_scroll_offset, self.deferred_scroll_y_f64) = (Some(offset), Some(target));
+            cx.notify();
+        }
     }
 
     /// Reveal an offset with independently chosen direction restriction and padding.
@@ -4070,7 +4095,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Extend selections with caret affinity, preserving their column anchors even
     /// when vertical movement collapses a selection to a cursor.
-    fn select_all_cursors_to_with_affinity(
+    pub(super) fn select_all_cursors_to_with_affinity(
         &mut self,
         f: impl Fn(&Self, &CursorSelection) -> (usize, bool),
         preserve_column: bool,

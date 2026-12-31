@@ -763,7 +763,7 @@ fn list_syntax_is_short_and_traditional() {
             ("<?php ‸list(&$a, &$b, [$c 2]) = $x;", Absent),
             ("<?php ‸list($a, list($b, $c)) = $x;", Text("<?php [$a, [$b, $c]] = $x;")),
             ("<?php ‸list('a' => list($b)) = $x;", Text("<?php ['a' => [$b]] = $x;")),
-            ("<?php list($a, ‸list($b, $c)) = $x;", Text("<?php list($a, [$b, $c]) = $x;")),
+            ("<?php list($a, ‸list($b, $c)) = $x;", Text("<?php [$a, [$b, $c]] = $x;")),
             (
                 "<?php ‸list(\n    'a' => $a, // first\n    $b,\n) = $x;",
                 Text("<?php [\n    'a' => $a, // first\n    $b,\n] = $x;"),
@@ -853,7 +853,7 @@ fn list_syntax_is_short_and_traditional() {
             ("<?php ‸list(&$a, &$b, [$c 2]) = $x;", Absent),
             ("<?php ‸[$a, [$b, $c]] = $x;", Text("<?php list($a, list($b, $c)) = $x;")),
             ("<?php ‸['a' => [$b]] = $x;", Text("<?php list('a' => list($b)) = $x;")),
-            ("<?php [$a, ‸[$b, $c]] = $x;", Text("<?php [$a, list($b, $c)] = $x;")),
+            ("<?php [$a, ‸[$b, $c]] = $x;", Text("<?php list($a, list($b, $c)) = $x;")),
             (
                 "<?php ‸[\n    'a' => $a, // first\n    $b,\n] = $x;",
                 Text("<?php list(\n    'a' => $a, // first\n    $b,\n) = $x;"),
@@ -1163,8 +1163,9 @@ fn a_property_gets_accessors_visibilities_and_the_type_of_its_value() {
         ("    public private(set) string $a‸;", Some("8.4"), with(&[], &[])),
     ] {
         let titles = property(body, level).1.into_iter().map(|i| i.title.into_owned());
-        // Promoting it is a rewrite of its own.
-        let found: Vec<String> = titles.filter(|t| t.starts_with("Add ") || t.starts_with("Make ")).collect();
+        // Promoting it and documenting the constructor are rewrites of their own.
+        let own = |t: &String| (t.starts_with("Add ") || t.starts_with("Make ")) && t != "Add PHPDoc";
+        let found: Vec<String> = titles.filter(own).collect();
         assert_eq!(found, expected, "{body}");
     }
 }
@@ -1209,4 +1210,364 @@ fn a_property_action_changes_the_class() {
     let short =
         |level| at_caret("<?php ‸list($a) = $x;", Some(level)).1.iter().any(|i| i.title.contains("list syntax"));
     assert!(short("7.1") && !short("7.0"));
+}
+
+#[test]
+fn else_ifs_are_merged_and_split() {
+    check(
+        "Merge 'else-if'",
+        &[
+            (
+                "<?php if ($a) {\n    a();\n} el‸se {\n    if ($b) {\n        b();\n    } else {\n        c();\n    }\n}",
+                Text("<?php if ($a) {\n    a();\n} elseif ($b) {\n    b();\n} else {\n    c();\n}"),
+            ),
+            (
+                "<?php if ($a) {\n} el‸se {\n    if ($b) {\n        $s = 'x\n    y';\n    }\n}",
+                Text("<?php if ($a) {\n} elseif ($b) {\n    $s = 'x\n    y';\n}"),
+            ),
+            ("<?php if ($a) {} el‸se { if ($b) {} c(); }", Absent),
+            ("<?php if ($a) {} el‸se { // why\n if ($b) {} }", Absent),
+            ("<?php if ($a) {} el‸se /* why */ { if ($b) {} }", Absent),
+            ("<?php if ($a) {} el‸se { b(); }", Absent),
+            ("<?php if ($a) {} else { i‸f ($b) {} }", Absent),
+            ("<?php if ($a) {} el‸se { if ($b): b(); endif; }", Absent),
+        ],
+    );
+    check(
+        "Split 'else-if'",
+        &[
+            (
+                "<?php if ($a) {\n    a();\n} else‸if ($b) {\n    b();\n} else {\n    c();\n}",
+                Text(
+                    "<?php if ($a) {\n    a();\n} else {\n    if ($b) {\n        b();\n    } else {\n        c();\n    }\n}",
+                ),
+            ),
+            (
+                "<?php if ($a) {\n} el‸se if ($b) {\n    b();\n}",
+                Text("<?php if ($a) {\n} else {\n    if ($b) {\n        b();\n    }\n}"),
+            ),
+            (
+                "<?php if ($a) {\n} else i‸f ($b) {\n    b();\n}",
+                Text("<?php if ($a) {\n} else {\n    if ($b) {\n        b();\n    }\n}"),
+            ),
+            (
+                "<?php if ($a) {\n} else‸if ($b) {\n    b();\n} elseif ($c) {\n    c();\n}",
+                Text(
+                    "<?php if ($a) {\n} else {\n    if ($b) {\n        b();\n    } elseif ($c) {\n        c();\n    }\n}",
+                ),
+            ),
+            (
+                "<?php if ($a) {\n} else‸if ($b) {\n    $s = 'x\ny';\n}",
+                Text("<?php if ($a) {\n} else {\n    if ($b) {\n        $s = 'x\ny';\n    }\n}"),
+            ),
+            ("<?php if ($a): a(); else‸if ($b): b(); endif;", Absent),
+            ("<?php if ($a) {} el‸se /* why */ if ($b) {}", Absent),
+            ("<?php if ($a) {} el‸se { b(); }", Absent),
+        ],
+    );
+}
+
+#[test]
+fn ifs_are_split_and_joined_at_and() {
+    check(
+        "Split into 2 'if' statements",
+        &[
+            (
+                "<?php if ($a && $b &‸& $c) {\n    x();\n}",
+                Text("<?php if ($a && $b) {\n    if ($c) {\n        x();\n    }\n}"),
+            ),
+            ("<?php if ($a &‸& $b && $c) x();", Text("<?php if ($a) {\n    if ($b && $c) x();\n}")),
+            ("<?php if ($a &‸& $b) {} else {}", Absent),
+            ("<?php if ($a &‸& $b) {} elseif ($c) {}", Absent),
+            ("<?php if ($a || $b &‸& $c) {}", Absent),
+            ("<?php if (($a &‸& $b) || $c) {}", Absent),
+            ("<?php if ($a /* c */ &‸& $b) {}", Absent),
+            ("<?php if ($a &‸& $b) /* c */ {}", Absent),
+            ("<?php if ($a &‸& $b): x(); endif;", Absent),
+        ],
+    );
+    check(
+        "Join two 'if' statements",
+        &[
+            ("<?php i‸f ($a) {\n    if ($b) {\n        x();\n    }\n}", Text("<?php if ($a && $b) {\n    x();\n}")),
+            ("<?php if ($a) {\n    i‸f ($b) {\n        x();\n    }\n}", Text("<?php if ($a && $b) {\n    x();\n}")),
+            ("<?php i‸f ($a || $b) {\n    if ($c = f()) x();\n}", Text("<?php if (($a || $b) && ($c = f())) x();")),
+            (
+                "<?php i‸f ($a == 1) {\n    if ($b) {\n        x();\n    }\n}",
+                Text("<?php if ($a == 1 && $b) {\n    x();\n}"),
+            ),
+            ("<?php i‸f ($a) { if ($b) {} } else {}", Absent),
+            ("<?php i‸f ($a) { if ($b) {} else {} }", Absent),
+            ("<?php i‸f ($a) { if ($b) {} c(); }", Absent),
+            ("<?php i‸f ($a) { // why\n if ($b) {} }", Absent),
+            ("<?php if ($a) { if ($b) { x‸(); } }", Absent),
+        ],
+    );
+}
+
+#[test]
+fn comparisons_are_flipped() {
+    check("Flip '==='", &[("<?php null ‸=== $x;", Text("<?php $x === null;"))]);
+    check("Flip '<' to '>'", &[("<?php $a ‸< $b;", Text("<?php $b > $a;"))]);
+    check("Flip '>=' to '<='", &[("<?php $a >‸= f();", Text("<?php f() <= $a;"))]);
+    check("Flip '=='", &[("<?php $x ‸== $y = 5;", Text("<?php ($y = 5) == $x;")), ("<?php f() ‸== g();", Absent)]);
+    check("Flip '!='", &[("<?php if (count($a) !‸= 0) {}", Text("<?php if (0 != count($a)) {}"))]);
+    check(
+        "Flip",
+        &[("<?php $a ‸<=> $b;", Absent), ("<?php $a ‸+ $b;", Absent), ("<?php $a == function () { x‸(); };", Absent)],
+    );
+}
+
+#[test]
+fn braces_are_added_and_removed() {
+    check(
+        "Add braces to",
+        &[
+            ("<?php i‸f ($a) foo();", Text("<?php if ($a) {\n    foo();\n}")),
+            ("<?php if ($a)\n    foo();\nel‸se\n    bar();", Text("<?php if ($a)\n    foo();\nelse {\n    bar();\n}")),
+            ("<?php i‸f ($a) foo(); else bar();", Text("<?php if ($a) {\n    foo();\n} else bar();")),
+            ("<?php if ($a) {} else‸if ($b) foo();", Text("<?php if ($a) {} elseif ($b) {\n    foo();\n}")),
+            ("<?php fore‸ach ($xs as $x) echo $x;", Text("<?php foreach ($xs as $x) {\n    echo $x;\n}")),
+            ("<?php f‸or ($i = 0; $i < 3; $i++) f($i);", Text("<?php for ($i = 0; $i < 3; $i++) {\n    f($i);\n}")),
+            ("<?php wh‸ile ($a) $a--;", Text("<?php while ($a) {\n    $a--;\n}")),
+            ("<?php d‸o $a--; while ($a);", Text("<?php do {\n    $a--;\n} while ($a);")),
+            (
+                "<?php function f() {\n    i‸f ($a)\n        foreach ($b as $c)\n            g($c);\n}",
+                Text("<?php function f() {\n    if ($a) {\n        foreach ($b as $c)\n            g($c);\n    }\n}"),
+            ),
+            ("<?php i‸f ($a) { f(); }", Absent),
+            ("<?php i‸f ($a): f(); endif;", Absent),
+            ("<?php wh‸ile ($a);", Absent),
+            ("<?php i‸f ($a) /* x */ f();", Absent),
+            ("<?php if ($a) f(); el‸se if ($b) g();", Absent),
+            ("<?php if ($a) f‸oo();", Absent),
+        ],
+    );
+    check(
+        "Add braces to 'foreach' statement",
+        &[("<?php fore‸ach ($xs as $x) f();", Text("<?php foreach ($xs as $x) {\n    f();\n}"))],
+    );
+    check(
+        "Remove braces from",
+        &[
+            ("<?php i‸f ($a) {\n    foo();\n}", Text("<?php if ($a)\n    foo();")),
+            (
+                "<?php if ($a) {\n    foo();\n} el‸se {\n    bar();\n}",
+                Text("<?php if ($a) {\n    foo();\n} else\n    bar();"),
+            ),
+            (
+                "<?php i‸f ($a) {\n    foo();\n} else {\n    bar();\n}",
+                Text("<?php if ($a)\n    foo();\nelse {\n    bar();\n}"),
+            ),
+            (
+                "<?php if ($a) {\n} else‸if ($b) {\n    foo();\n} else {\n    bar();\n}",
+                Text("<?php if ($a) {\n} elseif ($b)\n    foo();\nelse {\n    bar();\n}"),
+            ),
+            ("<?php fore‸ach ($xs as $x) { echo $x; }", Text("<?php foreach ($xs as $x)\n    echo $x;")),
+            ("<?php d‸o {\n    $a--;\n} while ($a);", Text("<?php do\n    $a--;\nwhile ($a);")),
+            ("<?php wh‸ile ($a) {\n    if ($b) f();\n}", Text("<?php while ($a)\n    if ($b) f();")),
+            (
+                "<?php i‸f ($a) { foreach ($b as $c) { if ($c) f(); } } else g();",
+                Text("<?php if ($a)\n    foreach ($b as $c) { if ($c) f(); }\nelse g();"),
+            ),
+            ("<?php i‸f ($a) { f(); g(); }", Absent),
+            ("<?php i‸f ($a) {}", Absent),
+            ("<?php i‸f ($a) { // why\n f(); }", Absent),
+            ("<?php i‸f ($a) { function g() {} }", Absent),
+            ("<?php i‸f ($a) { if ($b) f(); } else g();", Absent),
+            ("<?php i‸f ($a) { foreach ($b as $c) if ($c) f(); } else g();", Absent),
+            ("<?php if ($x) wh‸ile ($a) { if ($b) f(); } else g();", Absent),
+            ("<?php if ($x) {} elseif ($y) wh‸ile ($a) { if ($b) f(); } else g();", Absent),
+        ],
+    );
+}
+
+#[test]
+fn declarations_and_assignments_are_split() {
+    check(
+        "Split into separate declarations",
+        &[
+            (
+                "<?php class A {\n    private ?int $a‸ = null, $b = 1;\n}",
+                Text("<?php class A {\n    private ?int $a = null;\n    private ?int $b = 1;\n}"),
+            ),
+            (
+                "<?php class A {\n    const X = 1, ‸Y = 2;\n}",
+                Text("<?php class A {\n    const X = 1;\n    const Y = 2;\n}"),
+            ),
+            ("<?php \nconst ‸X = 1, Y = 2;", Text("<?php \nconst X = 1;\nconst Y = 2;")),
+            (
+                "<?php function f() {\n    static $a‸, $b = 0;\n}",
+                Text("<?php function f() {\n    static $a;\n    static $b = 0;\n}"),
+            ),
+            (
+                "<?php function f() {\n    glo‸bal $a, $b;\n}",
+                Text("<?php function f() {\n    global $a;\n    global $b;\n}"),
+            ),
+            ("<?php class A { public $a‸; }", Absent),
+            ("<?php class A { public $a‸, /* b */ $b; }", Absent),
+            ("<?php class A { public $a = fn() => $‸x, $b; }", Absent),
+            ("<?php if ($c) glo‸bal $a, $b;", Absent),
+        ],
+    );
+    check(
+        "Split into separate assignments",
+        &[
+            ("<?php \n$a = $‸b = 0;", Text("<?php \n$b = 0;\n$a = $b;")),
+            (
+                "<?php function f() {\n    $this->x = $a = $b ‸= g();\n}",
+                Text("<?php function f() {\n    $b = g();\n    $a = $b;\n    $this->x = $a;\n}"),
+            ),
+            ("<?php $a = $o->‸b = 0;", Absent),
+            ("<?php $a‸ = 0;", Absent),
+            ("<?php $a = $b += ‸1;", Absent),
+            ("<?php if ($c) $a = $‸b = 0;", Absent),
+            ("<?php $a = &$‸b;", Absent),
+            ("<?php $a[f()] = $b ‸= g();", Absent),
+        ],
+    );
+    check(
+        "Add 'declare(strict_types=1)'",
+        &[
+            ("<?p‸hp\n\nnamespace App;\n", Text("<?php\n\ndeclare(strict_types=1);\n\nnamespace App;\n")),
+            ("<?php‸ echo 1;", Text("<?php\n\ndeclare(strict_types=1);\n echo 1;")),
+            ("<?php ‸echo 1;", Absent),
+            ("<?php‸\ndeclare(strict_types=1);\n", Absent),
+            ("<?php‸ declare(STRICT_TYPES = 0);", Absent),
+            ("<html>‸<?php echo 1;", Absent),
+            ("<?php echo‸ 1;", Absent),
+        ],
+    );
+}
+
+#[test]
+fn doc_comments_are_made_from_signatures() {
+    check(
+        "Add PHPDoc",
+        &[
+            (
+                "<?php\nclass A {\n    #[Pure]\n    public function ‸sum(int $a, ?string &$b, int ...$rest): int { return 1; }\n}",
+                Text(
+                    "<?php\nclass A {\n    /**\n     * \n     * @param int $a\n     * @param ?string $b\n     * @param int ...$rest\n     * @return int\n     */\n    #[Pure]\n    public function sum(int $a, ?string &$b, int ...$rest): int { return 1; }\n}",
+                ),
+            ),
+            ("<?php\nfunction ‸f($x): void {}", Text("<?php\n/**\n * \n * @param $x\n */\nfunction f($x): void {}")),
+            (
+                "<?php\nclass A {\n    function __construct‸(private readonly int|string $x = 1) {}\n}",
+                Text(
+                    "<?php\nclass A {\n    /**\n     * \n     * @param int|string $x\n     */\n    function __construct(private readonly int|string $x = 1) {}\n}",
+                ),
+            ),
+            (
+                "<?php\nabstract class A {\n    abstract protected function f‸();\n}",
+                Text("<?php\nabstract class A {\n    /**\n     * \n     */\n    abstract protected function f();\n}"),
+            ),
+            ("<?php\nfunction f() { ‸return 1; }", Absent),
+            ("<?php\n/** Doc. */\nfunction ‸f() {}", Absent),
+            ("<?php\n$a = 1; function ‸f() {}", Absent),
+        ],
+    );
+    check(
+        "Update PHPDoc",
+        &[
+            (
+                "<?php\n/**\n * Sums.\n *\n * @param int $b The second,\n *               on two lines.\n * @param int $gone\n * @throws E\n */\nfunction ‸f(int $a, int $b, string $c) {}",
+                Text(
+                    "<?php\n/**\n * Sums.\n *\n * @param int $a\n * @param int $b The second,\n *               on two lines.\n * @param string $c\n * @throws E\n */\nfunction f(int $a, int $b, string $c) {}",
+                ),
+            ),
+            (
+                "<?php\n    /**\n     * @param int $a\n‸     */\n    function f(int $a): ?int {}",
+                Text(
+                    "<?php\n    /**\n     * @param int $a\n     * @return ?int\n     */\n    function f(int $a): ?int {}",
+                ),
+            ),
+            (
+                "<?php\n/**\n * Summary.\n */\nfunction ‸f(): string {}",
+                Text("<?php\n/**\n * Summary.\n * @return string\n */\nfunction f(): string {}"),
+            ),
+            (
+                "<?php\n/**\n * @deprecated\n * @return int\n */\nfunction ‸f($a): int {}",
+                Text("<?php\n/**\n * @deprecated\n * @param $a\n * @return int\n */\nfunction f($a): int {}"),
+            ),
+            ("<?php\n/**\n * @param array &$a\n * @param mixed ...$b\n */\nfunction ‸f(array &$a, ...$b) {}", Absent),
+            ("<?php\n/**\n * @param int $a\n * @return int\n */\nfunction ‸f(int $a): int {}", Absent),
+            ("<?php\n/** Doc. */\nfunction ‸f(int $a) {}", Absent),
+            ("<?php\n/**\n */\nfunction f(int $a) { ‸}", Absent),
+        ],
+    );
+}
+
+/// What the lines around a change end with stays the same.
+#[test]
+fn line_breaks_stay_those_of_the_file() {
+    for (title, before, after) in [
+        (
+            "Split 'else-if'",
+            "if ($a) {\n} else‸if ($b) {\n    b();\n}",
+            "if ($a) {\n} else {\n    if ($b) {\n        b();\n    }\n}",
+        ),
+        ("Split into 2", "if ($a &‸& $b) {\n    x();\n}", "if ($a) {\n    if ($b) {\n        x();\n    }\n}"),
+        ("Join two", "i‸f ($a) {\n    if ($b) {\n        x();\n    }\n}", "if ($a && $b) {\n    x();\n}"),
+        ("Add braces", "i‸f ($a)\n    x();\n", "if ($a) {\n    x();\n}\n"),
+        ("Remove braces", "i‸f ($a) {\n    x();\n}\n", "if ($a)\n    x();\n"),
+        ("Split into separate assignments", "$a = $‸b = 0;\n", "$b = 0;\n$a = $b;\n"),
+        ("Add PHPDoc", "function ‸f(int $a) {}\n", "/**\n * \n * @param int $a\n */\nfunction f(int $a) {}\n"),
+        (
+            "Update PHPDoc",
+            "/**\n * A.\n */\nfunction ‸f(int $a) {}\n",
+            "/**\n * A.\n * @param int $a\n */\nfunction f(int $a) {}\n",
+        ),
+    ] {
+        let crlf = |t: &str| format!("<?php\n{t}").replace('\n', "\r\n");
+        let (text, found) = at_caret(&crlf(before), None);
+        let mut out = text;
+        let intention = found.iter().find(|i| i.title.starts_with(title)).expect(title);
+        for (range, insert) in intention.edits.iter().rev() {
+            out.replace_range(range.clone(), insert);
+        }
+        assert_eq!(out, crlf(after), "{title}");
+        assert!(out.is_char_boundary(intention.select.start));
+    }
+}
+
+#[test]
+fn a_new_doc_comment_has_the_caret_on_its_summary() {
+    let (_, found) = at_caret("<?php\nfunction ‸f(int $a) {}", None);
+    let add = found.iter().find(|i| i.title == "Add PHPDoc").unwrap();
+    assert_eq!(add.select.start, "<?php\n/**\n * ".len());
+    let syntax = Syntax::new();
+    assert_eq!(
+        syntax.php_doc_tags("  #[A]\n public function f(int $a, B&C ...$b): ?int;\n}"),
+        ["@param int $a", "@param B&C ...$b", "@return ?int"]
+    );
+    assert_eq!(syntax.php_doc_tags("function f($a) {\n"), ["@param $a"]);
+    assert!(syntax.php_doc_tags("$a = function ($b) {};").is_empty());
+}
+
+/// PHP rejects a target that mixes `list()` and `[]`.
+#[test]
+fn a_nested_pattern_converts_with_the_whole_target() {
+    check(
+        "Convert to short list syntax",
+        &[
+            ("<?php list(list($a), list($b, ‸list($c))) = $x;", Text("<?php [[$a], [$b, [$c]]] = $x;")),
+            ("<?php foreach ($xs as $k => list($a, ‸list($b))) {}", Text("<?php foreach ($xs as $k => [$a, [$b]]) {}")),
+            // Another assignment in the chain has its own target.
+            ("<?php list($z) = list($a, ‸list($b)) = $x;", Text("<?php list($z) = [$a, [$b]] = $x;")),
+            ("<?php list($a 2, ‸list($b)) = $x;", Absent),
+        ],
+    );
+    check(
+        "Convert to traditional list syntax",
+        &[
+            (
+                "<?php ['a' => ‸['b' => $b], 'c' => [$c]] = $x;",
+                Text("<?php list('a' => list('b' => $b), 'c' => list($c)) = $x;"),
+            ),
+            ("<?php foreach ($xs as [$a, ‸[$b]]) {}", Text("<?php foreach ($xs as list($a, list($b))) {}")),
+            ("<?php [$a, ‸[$b]] = [$x, [$y]];", Text("<?php list($a, list($b)) = [$x, [$y]];")),
+            ("<?php [$a 2, ‸[$b]] = $x;", Absent),
+        ],
+    );
 }

@@ -1,8 +1,8 @@
 //! Docstrings that do not name the parameters of their function, and docstrings in other quotes than `"""`.
 
 use super::super::python_intentions::documents;
-use super::super::rewrites::{all_children, children, operands};
-use super::{Found, Source};
+use super::super::rewrites::{Edit, all_children, children, operands};
+use super::{Found, PythonFix, Source};
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -342,6 +342,17 @@ pub(super) fn parameters(source: &Source, out: &mut Vec<Found>) {
         let formats = [Format::Rest, Format::Epytext, Format::Google, Format::Numpy];
         let format = formats.into_iter().find(|f| entries.iter().any(|e| e.format == *f));
         let last = entries.iter().rfind(|e| Some(e.format) == format);
+        let line_of = |entry: &Entry, name: &str| {
+            let tag = match entry.format {
+                Format::Rest => format!(":param {name}:"),
+                Format::Epytext => format!("@param {name}:"),
+                Format::Google => format!("{name}:"),
+                Format::Numpy => name.to_owned(),
+            };
+            format!("{}{tag}", entry.indent)
+        };
+        let from = out.len();
+        let (mut missing, mut removed): (Vec<&str>, Vec<&Entry>) = (Vec::new(), Vec::new());
         for (i, (name, node, stars)) in declared.iter().enumerate() {
             let receiver = i == 0 && matches!(*name, "self" | "cls");
             if *stars > 0 || receiver || unread || documented.contains(name) {
@@ -351,13 +362,8 @@ pub(super) fn parameters(source: &Source, out: &mut Vec<Found>) {
             // A new line does not go into a string in single quotes.
             out.push(match last.filter(|_| quote.len() == 3) {
                 Some(last) => {
-                    let tag = match last.format {
-                        Format::Rest => format!(":param {name}:"),
-                        Format::Epytext => format!("@param {name}:"),
-                        Format::Google => format!("{name}:"),
-                        Format::Numpy => (*name).to_owned(),
-                    };
-                    let line = format!("{}{}{tag}", source.line_break(), last.indent);
+                    missing.push(name);
+                    let line = format!("{}{}", source.line_break(), line_of(last, name));
                     found.fix(format!("Add docstring parameter '{name}'"), vec![(last.end..last.end, line)])
                 }
                 None => found,
@@ -371,11 +377,41 @@ pub(super) fn parameters(source: &Source, out: &mut Vec<Found>) {
             let found = Found::new(entry.name.clone(), format!("Unexpected parameter '{name}' in docstring"));
             // One of several entries with this name would be a guess.
             out.push(if entries.iter().filter(|e| name_of(e) == name).count() == 1 {
+                removed.push(entry);
                 let gone = vec![(entry.lines.clone(), String::new())];
                 found.fix(format!("Remove docstring parameter '{name}'"), gone)
             } else {
                 found
             });
+        }
+        if missing.len() + removed.len() < 2 {
+            return;
+        }
+        let is_removed = |entry: &Entry| removed.iter().any(|r| r.name == entry.name);
+        let mut edits: Vec<Edit> = removed.iter().map(|e| (e.lines.clone(), String::new())).collect();
+        if let Some(last) = last.filter(|_| !missing.is_empty()) {
+            let br = source.line_break();
+            let kept = entries.iter().rfind(|e| e.format == last.format && !is_removed(e));
+            let lines = |entry: &Entry| missing.iter().map(|name| line_of(entry, name)).collect::<Vec<_>>().join(br);
+            match (kept, edits.iter_mut().find(|(range, _)| *range == last.lines)) {
+                (Some(kept), _) => edits.push((kept.end..kept.end, format!("{br}{}", lines(kept)))),
+                // None is left to follow: the new ones take the place of the last.
+                (None, Some((range, insert))) => {
+                    *insert = format!("{}{}", lines(last), if range.end > last.end { br } else { "" });
+                }
+                (None, None) => {}
+            }
+        }
+        edits.sort_by_key(|(range, _)| (range.start, range.end));
+        // Entries read in two formats overlap.
+        let mut end = 0;
+        edits.retain(|(range, _)| {
+            let apart = range.start >= end;
+            end = end.max(range.end);
+            apart
+        });
+        for found in out[from..].iter_mut().filter(|f| f.fix.is_some()) {
+            found.all = Some(PythonFix { title: "Fix docstring".into(), edits: edits.clone() });
         }
     });
 }

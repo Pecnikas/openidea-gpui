@@ -30,6 +30,7 @@ mod shelf;
 mod stash;
 mod submodules;
 pub mod svn;
+pub mod svnbranches;
 pub mod svnview;
 mod sync;
 mod track;
@@ -45,7 +46,7 @@ pub use commithunk::{ShownHunk, lines_of};
 pub use graph::{GraphRow, RefKind, lane_color};
 pub use history::{HistoryRow, HistoryTab};
 pub use log::{CopyFiles, LogPanel};
-pub use merge::{ApplyMerge, ConflictsDialog, How};
+pub use merge::{ApplyMerge, Comparison, ConflictsDialog, How};
 pub use panel::{ExtraAction, GitBar};
 pub use patch::{ApplyPatchDialog, open_apply_patch};
 pub use rebaseplan::{PlanRow, RebasePlanDialog, action_name, autosquash};
@@ -76,6 +77,7 @@ use ide_vcs::{
     LogQuery, PushSelection, PushTags, ShelvedChangeList, Stash,
 };
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 const PAGE: u32 = 50;
@@ -212,6 +214,8 @@ pub struct Git {
     pub progress: String,
     /// What the last failed or blocked operation said, in full.
     pub output: String,
+    /// What the hooks of the last commit printed.
+    pub hook_output: String,
     /// The refresh error shown in `output`, if it still is: the next good refresh takes it away.
     refresh_error: Option<String>,
     refreshing: bool,
@@ -316,6 +320,7 @@ impl Git {
             ignored_offered: Default::default(),
             progress: String::new(),
             output: String::new(),
+            hook_output: String::new(),
             refresh_error: None,
             refreshing: false,
             lists_edits: 0,
@@ -362,6 +367,7 @@ impl Git {
         self.shown = None;
         self.log.clear();
         self.output.clear();
+        self.hook_output.clear();
         self.refresh(cx);
     }
 
@@ -396,6 +402,19 @@ impl Git {
         } else {
             None
         }
+    }
+
+    /// Whether a commit of `files` to the repositories at `roots` would meet a file whose conflict is not resolved.
+    /// Git refuses it whatever is selected, Subversion only for the files it commits.
+    pub fn has_conflicts(&self, roots: &[PathBuf], files: &[PathBuf]) -> bool {
+        self.changes.iter().any(|c| {
+            let owner = self.roots.iter().filter(|r| c.path.0.starts_with(&r.root.0));
+            let owner = owner.max_by_key(|r| r.root.0.components().count());
+            let svn = owner.is_some_and(|r| r.kind == ide_vcs::VcsKind::Subversion);
+            [c.staged, c.unstaged].contains(&Some(ChangeKind::Conflicted))
+                && owner.is_none_or(|r| roots.contains(&r.root.0))
+                && (!svn || files.contains(&c.path.0))
+        })
     }
 
     /// Why Commit is disabled when `selected` files are ticked in the Commit window.
@@ -537,6 +556,7 @@ impl Git {
         let key = self.key.clone();
         self.busy = Some(label.to_owned());
         self.output.clear();
+        self.hook_output.clear();
         cx.notify();
         cx.spawn(async move |this, cx| {
             let result = task.await;
@@ -1031,6 +1051,7 @@ impl Git {
             Ok(commits)
         });
         self.exec("Committing\u{2026}", task, cx, move |this, commits, cx| {
+            this.hook_output = commits.printed.clone();
             if !commits.made.is_empty() {
                 this.log_wanted.then(|| this.reload_log(cx));
             }
@@ -1105,6 +1126,14 @@ impl Git {
             None => PushTarget { remote: String::new(), branch: self.branch_name().unwrap_or_default().to_owned() },
         };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
+            // A repository without a remote does not keep the others from being pushed.
+            let mut pushable = Vec::new();
+            for root in &committed {
+                if !vcs::vcs_remotes(&host, &w, root.clone()).await?.is_empty() {
+                    pushable.push(root.clone());
+                }
+            }
+            let committed = if pushable.is_empty() { committed } else { pushable };
             for root in &committed {
                 let info = vcs::vcs_branch_info(&host, &w, root.clone()).await?;
                 let set_upstream = info.upstream.is_none();
@@ -2202,6 +2231,29 @@ fn rollback_hits<'a>(
 struct Commits {
     made: Vec<Option<PathBuf>>,
     stopped: Option<StoppedCommit>,
+    /// What the hooks of the commits printed.
+    printed: String,
+}
+
+/// Collects what the hooks of successful commits print, as plain text.
+#[derive(Clone, Default)]
+struct HookOutput(Arc<std::sync::Mutex<String>>);
+
+impl HookOutput {
+    fn channel(&self) -> Channel<String> {
+        let text = self.0.clone();
+        Channel::new(move |printed: String| {
+            let mut text = text.lock().unwrap();
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(ide_core::output_encoding::strip_ansi(&printed).trim_end());
+        })
+    }
+
+    fn take(&self) -> String {
+        std::mem::take(&mut self.0.lock().unwrap())
+    }
 }
 
 /// Where a commit in several repositories ended early.
@@ -2225,21 +2277,23 @@ async fn commit_planned(
     let roots: Vec<_> = planned.iter().map(|(root, _)| root.clone()).collect();
     let rest = |i: usize| roots[i..].iter().flatten().cloned().collect();
     let mut made = Vec::new();
+    let hooks = HookOutput::default();
     for (i, (root, options)) in planned.into_iter().enumerate() {
         if roots.len() > 1 && stop.is_cancelled() {
             let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
-            return Ok(Commits { made, stopped: Some(stopped) });
+            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
         }
-        if let Err(error) = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request).await {
+        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, hooks.channel());
+        if let Err(error) = commit.await {
             if roots.len() == 1 {
                 return Err(error);
             }
             let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
-            return Ok(Commits { made, stopped: Some(stopped) });
+            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
         }
         made.push(root);
     }
-    Ok(Commits { made, stopped: None })
+    Ok(Commits { made, stopped: None, printed: hooks.take() })
 }
 
 /// The commit of each repository that has something to commit, submodules before their parents.

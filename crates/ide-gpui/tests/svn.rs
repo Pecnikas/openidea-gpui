@@ -81,6 +81,63 @@ fn a_working_copy_lists_its_changes_and_commits_them(cx: &mut TestAppContext) {
     assert_eq!(svn(&dir, &["cat", &format!("{url}/trunk/a.txt")]), "two\n");
 }
 
+/// Git has no part in a project that only has Subversion working copies.
+#[gpui_kit::test]
+fn a_working_copy_shows_no_controls_of_git(cx: &mut TestAppContext) {
+    let Some((mut rig, git, _, _, _server)) = checkout(cx) else { return };
+    git.read_with(&rig.cx, |g, _| assert!(g.only_svn()));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Commit, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.git_bar().update(cx, |b, cx| b.toggle(cx))));
+    rig.cx.run_until_parked();
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    for there in ["commit-button", "commit-tab-shelf", "git-act-update", "git-act-commit", "git-act-new"] {
+        assert!(rig.cx.debug_bounds(there).is_some(), "{there}");
+    }
+    let of_git = [
+        "git-amend",
+        "commit-push-button",
+        "commit-options-button",
+        "commit-tab-stash",
+        "git-act-push",
+        "git-act-sync",
+        "git-act-rev",
+    ];
+    for gone in of_git {
+        assert!(rig.cx.debug_bounds(gone).is_none(), "{gone}");
+    }
+    let available =
+        |rig: &mut Rig, a: &dyn gpui_kit::Action| rig.cx.update(|window, cx| window.is_action_available(a, cx));
+    assert!(available(&mut rig, &ide_gpui::menus::GitCommit));
+    assert!(!available(&mut rig, &ide_gpui::menus::GitPush) && !available(&mut rig, &ide_gpui::menus::GitFetch));
+}
+
+#[gpui_kit::test]
+fn a_deleted_file_leaves_subversion_only_when_the_question_is_accepted(cx: &mut TestAppContext) {
+    let Some((mut rig, git, dir, ..)) = checkout(cx) else { return };
+    let a = dir.join("a.txt");
+    let scope = ide_workspace::settings::SettingsScope::Project;
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (key, ask) = ("vcs.confirmation.onDelete".into(), "\"ask\"".into());
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key, ask).unwrap();
+    let delete = |rig: &mut Rig| {
+        std::fs::remove_file(&a).unwrap();
+        rig.cx.update(|window, cx| git.update(cx, |g, cx| g.deleted(vec![a.clone()], window, cx)));
+        let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+        rig.until("the question", |cx| overlay.read_with(cx, |o, _| o.title() == Some("Remove from Subversion")));
+    };
+    delete(&mut rig);
+    answer(&mut rig, "", "Cancel");
+    rig.cx.run_until_parked();
+    assert_eq!(svn(&dir, &["status", "a.txt"]).trim(), "!       a.txt");
+
+    std::fs::write(&a, "one\n").unwrap();
+    assert_eq!(svn(&dir, &["status", "a.txt"]), "");
+    delete(&mut rig);
+    answer(&mut rig, "", "Remove");
+    rig.until("the removal", |_| svn(&dir, &["status", "a.txt"]).starts_with('D'));
+}
+
 #[gpui_kit::test]
 fn the_subversion_menu_updates_ignores_locks_and_branches(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
@@ -330,6 +387,37 @@ fn the_repository_browser_opens_folders_shows_history_and_text_and_changes_the_r
 /// A copy whose format is older than what svn writes can be converted, after a question; `svn` 1.15 is a script here
 /// that answers for its version and its `upgrade`, and the installed svn does the rest.
 #[cfg(unix)]
+#[gpui_kit::test]
+fn configured_branches_replace_the_layout_of_the_repository(cx: &mut TestAppContext) {
+    use ide_gpui::git::svnbranches::open_branches;
+    let Some((mut rig, git, dir, url, server)) = checkout(cx) else { return };
+    svn(server.path(), &["mkdir", "-q", "-m", "work", &format!("{url}/work")]);
+    let work = format!("{url}/work/feature");
+    svn(server.path(), &["copy", "-q", "-m", "feature", &format!("{url}/trunk"), &work]);
+
+    let open = |rig: &mut Rig| {
+        let dialog = rig.cx.update(|window, cx| open_branches(git.clone(), dir.clone(), window, cx));
+        let probe = dialog.clone();
+        rig.until("the layout", |cx| !probe.read_with(cx, |d, _| d.is_busy()));
+        dialog
+    };
+    let dialog = open(&mut rig);
+    let mut layout = dialog.read_with(&rig.cx, |d, cx| d.layout(cx));
+    assert_eq!(layout.trunk_url, format!("{url}/trunk"));
+    assert!(layout.branch_locations.contains(&format!("{url}/branches")), "{layout:?}");
+
+    layout.branch_locations = vec![format!("{url}/work/")];
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.set_layout(&layout, window, cx)));
+    click(&mut rig, "svn-branches-save");
+    rig.until("the window closed", |cx| !cx.update(|window, cx| window.has_active_dialog(cx)));
+
+    let again = open(&mut rig);
+    assert_eq!(again.read_with(&rig.cx, |d, cx| d.layout(cx)).branch_locations, [format!("{url}/work")]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let found = backend.host.project(&backend.window).unwrap().settings.effective().vcs.svn.branch_configurations;
+    assert_eq!(found.len(), 1, "{found:?}");
+}
+
 #[gpui_kit::test]
 fn working_copies_converts_a_copy_to_a_newer_format(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, _url, server)) = checkout(cx) else { return };

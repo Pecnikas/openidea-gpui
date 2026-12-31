@@ -110,13 +110,21 @@ pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Explicit variables take precedence over the host environment. Call after setting
 /// `current_dir` and any explicit `PATH`, and before `env_clear`.
 pub fn prepare(cmd: &mut Command) -> &mut Command {
+    prepare_with(cmd, NO_NAMES)
+}
+
+const NO_NAMES: [&str; 0] = [];
+
+/// [`prepare`] for a child that gets the variables `later` names after it (a user's own, from a
+/// run configuration): see [`host_env_with`].
+pub fn prepare_with<K: AsRef<OsStr>>(cmd: &mut Command, later: impl IntoIterator<Item = K>) -> &mut Command {
     keep_java_home(cmd);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
-    host_env(cmd);
+    host_env_with(cmd, later);
     #[cfg(windows)]
     compact_batch_path(cmd);
     cmd
@@ -1116,9 +1124,19 @@ mod windows_job {
 /// environment ([`crate::project_env`]), so set it first. Variables the call site has
 /// already set are kept.
 pub fn host_env(cmd: &mut Command) -> &mut Command {
+    host_env_with(cmd, NO_NAMES)
+}
+
+/// [`host_env`] for a child that gets the variables `later` names after it. A proxy variable among
+/// those, or set on `cmd` already, leaves the manual proxy's of that name out in both cases.
+pub fn host_env_with<K: AsRef<OsStr>>(cmd: &mut Command, later: impl IntoIterator<Item = K>) -> &mut Command {
     let dir = cmd.get_current_dir().map(Path::to_path_buf);
-    let fixes = child_env_changes(dir.as_deref());
     let shell: Vec<_> = shell_env_for(dir.as_deref()).collect();
+    // A caller may have added the shell's already: those are no choice made for this child.
+    let from_shell = |k: &OsStr, v: Option<&OsStr>| shell.iter().any(|(n, value)| n == k && v == Some(value));
+    let chosen = cmd.get_envs().filter(|(k, v)| !from_shell(k, *v)).map(|(k, _)| k.to_owned());
+    let own: Vec<OsString> = chosen.chain(owned(later)).collect();
+    let fixes = child_env_changes(dir.as_deref(), &own);
     add_unset(cmd, fixes, shell);
     cmd
 }
@@ -1146,23 +1164,49 @@ fn add_unset(cmd: &mut Command, fixes: Vec<(OsString, Option<OsString>)>, shell:
 /// that are not a `std::process::Command` (a PTY `CommandBuilder`). Apply before the call
 /// site's own variables. Empty outside an AppImage without an overlay.
 pub fn host_env_fixes() -> Vec<(OsString, Option<OsString>)> {
-    child_env_changes(None)
+    child_env_changes(None, &[])
 }
 
 /// [`host_env_fixes`] for a child started in `dir`, the environment of the project holding it included.
 pub fn host_env_fixes_in(dir: &Path) -> Vec<(OsString, Option<OsString>)> {
-    child_env_changes(Some(dir))
+    child_env_changes(Some(dir), &[])
 }
 
 /// This process's environment as a child should inherit it (see [`host_env`]), for call
 /// sites that build a child's environment from the IDE's own instead of inheriting it.
 pub fn host_vars() -> impl Iterator<Item = (OsString, OsString)> {
-    apply_changes(std::env::vars_os().collect(), &child_env_changes(None)).into_iter()
+    apply_changes(std::env::vars_os().collect(), &child_env_changes(None, &[])).into_iter()
 }
 
 /// [`host_vars`] for a child started in `dir`.
 pub fn host_vars_in(dir: &Path) -> impl Iterator<Item = (OsString, OsString)> {
-    apply_changes(std::env::vars_os().collect(), &child_env_changes(Some(dir))).into_iter()
+    host_vars_with(dir, NO_NAMES)
+}
+
+/// [`host_vars_in`] for starting a child that gets the variables `later` names after them, as [`host_env_with`].
+pub fn host_vars_with<K: AsRef<OsStr>>(
+    dir: &Path,
+    later: impl IntoIterator<Item = K>,
+) -> impl Iterator<Item = (OsString, OsString)> {
+    let own: Vec<OsString> = owned(later).collect();
+    apply_changes(std::env::vars_os().collect(), &child_env_changes(Some(dir), &own)).into_iter()
+}
+
+/// The other case of each proxy variable in `own`, with its value, while a manual proxy is set: for a program that
+/// another process starts over its own environment, from which ours can't be removed.
+pub fn manual_proxy_twins<'a>(own: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<(String, String)> {
+    if cfg!(windows) || !crate::proxy_settings::proxy().manual() {
+        return Vec::new();
+    }
+    let own: Vec<_> = own.into_iter().collect();
+    let names = crate::proxy_settings::PROXY_ENV.into_iter().chain(["NO_PROXY", "no_proxy"]);
+    let value = |name: &str| own.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| (*v).to_owned());
+    let unset = names.filter(|name| !own.iter().any(|(k, _)| k == name));
+    unset.filter_map(|name| Some((name.to_owned(), value(name)?))).collect()
+}
+
+fn owned<K: AsRef<OsStr>>(names: impl IntoIterator<Item = K>) -> impl Iterator<Item = OsString> {
+    names.into_iter().map(|name| name.as_ref().to_owned())
 }
 
 /// Whether `(key, value)` can go into a Windows environment block (`KEY=VALUE\0`
@@ -1184,9 +1228,12 @@ pub fn spawnable_host_vars() -> impl Iterator<Item = (OsString, OsString)> {
     host_vars().filter(|(k, v)| is_spawnable_env_pair(k, v))
 }
 
-/// [`host_vars_in`] without pairs that a Windows PTY spawn would reject.
-pub fn spawnable_host_vars_in(dir: &Path) -> impl Iterator<Item = (OsString, OsString)> {
-    host_vars_in(dir).filter(|(k, v)| is_spawnable_env_pair(k, v))
+/// [`host_vars_with`] without pairs that a Windows PTY spawn would reject.
+pub fn spawnable_host_vars_with<K: AsRef<OsStr>>(
+    dir: &Path,
+    later: impl IntoIterator<Item = K>,
+) -> impl Iterator<Item = (OsString, OsString)> {
+    host_vars_with(dir, later).filter(|(k, v)| is_spawnable_env_pair(k, v))
 }
 
 /// [`std::env::var_os`] as a child should see it (see [`host_env`]), the login shell's value
@@ -1201,7 +1248,7 @@ pub fn host_var_os_in(dir: &Path, key: impl AsRef<OsStr>) -> Option<OsString> {
 }
 
 fn host_var_os_for(dir: Option<&Path>, key: &OsStr) -> Option<OsString> {
-    match child_env_changes(dir).into_iter().find(|(k, _)| same_key(k, key)) {
+    match child_env_changes(dir, &[]).into_iter().find(|(k, _)| same_key(k, key)) {
         Some((_, fixed)) => fixed,
         // Not in the overlay or the project's environment either: both are in the changes.
         None => std::env::var_os(key)
@@ -1229,22 +1276,28 @@ fn apply_changes(
 }
 
 /// The registry's changes (Windows), the AppImage fixes, the overlay, the manual proxy's,
-/// then those of the project holding `dir` (a later one wins); one entry per name.
-fn child_env_changes(dir: Option<&Path>) -> Vec<(OsString, Option<OsString>)> {
+/// then those of the project holding `dir` (a later one wins); one entry per name. The child sets
+/// its `own` variables itself.
+fn child_env_changes(dir: Option<&Path>, own: &[OsString]) -> Vec<(OsString, Option<OsString>)> {
     let mut changes = registry_env_changes();
     changes.extend(appimage_fixes());
     let overlay = env_overlay();
     changes.retain(|(k, _)| !overlay.iter().any(|(o, _)| same_key(o, k)));
     changes.extend(overlay.iter().cloned());
     // A manual HTTP proxy reaches tools that read `HTTP_PROXY` (language servers, git, curl).
-    let proxy = crate::proxy_settings::proxy().child_env();
+    let project = dir.map(crate::project_env::for_dir).unwrap_or_default();
+    let mut proxy = crate::proxy_settings::proxy().child_env();
+    // Tools read either case of a name, so ours would win over the user's. Removed, not left out:
+    // the inherited value that ours hid must not come back.
+    for (name, value) in &mut proxy {
+        if own.iter().chain(project.iter().map(|(k, _)| k)).any(|n| n.eq_ignore_ascii_case(&*name)) {
+            *value = None;
+        }
+    }
     changes.retain(|(k, _)| !proxy.iter().any(|(p, _)| same_key(p, k)));
     changes.extend(proxy);
-    if let Some(dir) = dir {
-        let project = crate::project_env::for_dir(dir);
-        changes.retain(|(k, _)| !project.iter().any(|(p, _)| same_key(p, k)));
-        changes.extend(project.iter().cloned());
-    }
+    changes.retain(|(k, _)| !project.iter().any(|(p, _)| same_key(p, k)));
+    changes.extend(project.iter().cloned());
     changes
 }
 

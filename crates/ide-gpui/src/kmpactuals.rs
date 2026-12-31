@@ -244,6 +244,7 @@ fn show(ws: Entity<Workspace>, ctx: Ctx, result: Result<Plan, IdeError>, window:
         note: first.note(),
         action: "Generate".into(),
         extra: None,
+        deliberate: false,
         rows: first.rows(&ctx.module),
     };
     let (dests, lands) = (first.dests.clone(), first.lands.clone());

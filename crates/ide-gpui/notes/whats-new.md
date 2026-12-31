@@ -1,3 +1,16 @@
+## 0.4.0
+
+### Quick fixes without a server, new debugging targets and steadier dialogs
+
+- Inspections with quick fixes that work from the text for Python, Java, PHP, JavaScript, HTML, YAML and build files. More Alt+Enter actions.
+- Emmet with Tab, and inline suggestions of plugins and language servers at the caret. Both can be turned off in Settings > Editor.
+- Django and Jinja: templates, URLs and settings complete and lead to their declaration.
+- Android: previews, a build variant chooser, Build APK and App Bundle. Xcode: Debug on My Mac.
+- HTTP client: gRPC and responses shown while they arrive. Database: MongoDB and SQL formatting.
+- Review an agent's edits in the editor, change by change (off by default).
+- Every question has Cancel first and its main button at the right. Enter does not confirm one that deletes something or gives trust.
+- Compiled and minified files nest under their source in the Project view, and saving cleans trailing spaces of the lines you changed.
+
 ## 0.3.0
 
 ### More languages, remote windows and a new Agent window

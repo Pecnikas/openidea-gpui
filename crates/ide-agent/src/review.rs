@@ -185,23 +185,28 @@ struct Edit {
 /// The edits documents reported that the update under way has not taken in. A document reports
 /// an edit before its file is written, so a text read from disk may already hold one of these.
 struct Unheard<'a> {
-    edits: &'a Mutex<Vec<Edit>>,
+    queue: &'a Queue,
     looked_at: usize,
     before: BTreeMap<PathBuf, String>,
 }
 
 impl<'a> Unheard<'a> {
-    /// Only with the queue locked: `edits` can grow meanwhile, but is not taken.
-    fn new(edits: &'a Mutex<Vec<Edit>>) -> Self {
-        Self { edits, looked_at: 0, before: BTreeMap::new() }
+    /// Only with the queue locked: its `edits` can grow meanwhile, but are not taken, and what is
+    /// `restoring` stays so.
+    fn new(queue: &'a Queue) -> Self {
+        Self { queue, looked_at: 0, before: BTreeMap::new() }
     }
 
     /// What is on disk at `path` apart from these edits, which the queue is about to hear of.
+    /// `None` also while the IDE puts the file back: `review_restored` tells what it wrote.
     fn read(&mut self, path: &Path) -> Option<String> {
         // The disk first: an edit whose text is read here has been reported by then.
         let text = read(path)?;
+        if self.queue.restoring.lock().iter().any(|root| path.starts_with(root)) {
+            return None;
+        }
         let new: Vec<_> = {
-            let edits = self.edits.lock();
+            let edits = self.queue.edits.lock();
             let new = &edits[self.looked_at..];
             self.looked_at = edits.len();
             new.iter()
@@ -364,12 +369,24 @@ pub(super) struct Queue {
     /// Settings › Agents › "Review edits in the editor"; off until the host says where to read it.
     setting: RwLock<Option<Setting>>,
     edits: Mutex<Vec<Edit>>,
+    /// Changed files no read has started for yet (`true`: the whole checkout). While there are some,
+    /// a read waits for its turn and takes what is added until then.
+    changed: Mutex<Option<(BTreeSet<PathBuf>, bool)>>,
+    /// Held by the one read of changed files that runs: each asks Git.
+    reading: Mutex<()>,
+    /// What undo or redo of a refactoring is writing at or under right now. Emptied with the
+    /// queue locked.
+    restoring: Mutex<Vec<PathBuf>>,
     state: Mutex<State>,
+    emitting: Mutex<()>,
     /// Whether the IDE is moving files right now.
     moving: RwLock<Option<Setting>>,
     /// `None` until the queue of the project's store is read.
     store: Mutex<Option<store::Store>>,
     save_due: AtomicBool,
+    /// Runs once a turn found under way is about to be recorded.
+    #[cfg(test)]
+    joining: Mutex<Option<Box<dyn FnOnce() + Send>>>,
 }
 
 fn read(path: &Path) -> Option<String> {
@@ -1185,6 +1202,16 @@ impl State {
         }
     }
 
+    /// Records a turn found under way; `false` when its start has recorded it meanwhile. Making `turn` asks Git, and
+    /// the agent may be writing already: the record of the start, on review, has to stay.
+    fn join(&mut self, id: &str, turn: Turn) -> bool {
+        if self.turns.contains_key(id) {
+            return false;
+        }
+        self.turns.insert(id.to_owned(), turn);
+        true
+    }
+
     /// Whether no other turn is on review. Beside one, what changed is its agent's: a second
     /// look at the checkout would take for seen what that agent wrote since the first.
     fn alone(&self, id: &str) -> bool {
@@ -1328,14 +1355,19 @@ impl State {
     }
 }
 
-/// The files at or under `path`, by the names the queue knows them by. Links are not followed:
-/// what they point at did not move with `path`, and may lead anywhere.
-fn files_under(path: &Path) -> Vec<PathBuf> {
+/// `path` as the queue names it, itself not followed should it be a link.
+fn known_as(path: &Path) -> PathBuf {
     let real = path
         .parent()
         .zip(path.file_name())
         .and_then(|(parent, name)| Some(dunce::canonicalize(parent).ok()?.join(name)));
-    let mut left = vec![real.unwrap_or_else(|| path.to_owned())];
+    real.unwrap_or_else(|| path.to_owned())
+}
+
+/// The files at or under `path`, by the names the queue knows them by. Links are not followed:
+/// what they point at did not move with `path`, and may lead anywhere.
+fn files_under(path: &Path) -> Vec<PathBuf> {
+    let mut left = vec![known_as(path)];
     let mut files = Vec::new();
     while let Some(path) = left.pop() {
         let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
@@ -1441,7 +1473,6 @@ impl Shared {
         if !state.removed.paths().eq(self.review.recall.read().iter()) {
             *self.review.recall.write() = state.removed.paths().cloned().collect();
         }
-        let files = dirty.then(|| state.list());
         let stamp = state.stamp();
         let unwritten = stamp != state.stamp;
         state.stamp = stamp;
@@ -1457,7 +1488,10 @@ impl Shared {
                 }
             });
         }
-        if let Some(files) = files {
+        if dirty {
+            // Read and sent under one lock: a view keeps the last queue it gets, so an older one must not overtake it.
+            let _order = self.review.emitting.lock();
+            let files = self.review.state.lock().list();
             self.emit(AgentEvent::Review { files, left_out });
         }
         result
@@ -1508,7 +1542,7 @@ impl Shared {
                     state.head(repo);
                 }
                 if full || !paths.is_empty() {
-                    state.scan(&at, paths, full, &open, &changed, &mut Unheard::new(&self.review.edits));
+                    state.scan(&at, paths, full, &open, &changed, &mut Unheard::new(&self.review));
                 }
                 // The turn that ends here is the one whose cards name the files.
                 state.confirm_reported();
@@ -1609,8 +1643,21 @@ impl Shared {
             }
             return;
         }
-        let paths = paths.to_vec();
-        self.runtime.spawn_blocking(move || shared.reconcile(&paths, full, |_| {}));
+        {
+            let mut changed = self.review.changed.lock();
+            let waits = changed.is_some();
+            let (files, all) = changed.get_or_insert_default();
+            files.extend(paths.iter().cloned());
+            *all |= full;
+            if waits {
+                return;
+            }
+        }
+        self.runtime.spawn_blocking(move || {
+            let _reading = shared.review.reading.lock();
+            let Some((files, full)) = shared.review.changed.lock().take() else { return };
+            shared.reconcile(&files.into_iter().collect::<Vec<_>>(), full, |_| {});
+        });
     }
 
     pub(super) fn review_mode(self: &Arc<Self>, id: &str, on: bool) {
@@ -1656,8 +1703,9 @@ impl Shared {
                 state.started
             };
             let turn = Turn::new(Arc::downgrade(&task), &cwd, checkpoint, dir, false, order);
-            self.review.state.lock().turns.insert(task.id.clone(), turn);
-            joined = true;
+            #[cfg(test)]
+            self.review.before_join();
+            joined |= self.review.state.lock().join(&task.id, turn);
         }
         joined
     }
@@ -1944,10 +1992,14 @@ impl AgentManager {
     /// The IDE made these files for the user (New File, paste, Copy, Save As): what they hold
     /// is no edit of an agent's, even while one of its commands runs.
     pub fn review_ide_created(&self, path: &Path) {
-        if !self.observing_review() {
+        if !self.observing_review() && self.shared.ide_writes.lock().is_empty() {
             return;
         }
         let files = files_under(path);
+        self.shared.record_ide_writes(&files);
+        if !self.observing_review() {
+            return;
+        }
         self.shared.review_update(|s| {
             for path in files {
                 s.ide_wrote(path);
@@ -1999,21 +2051,62 @@ impl AgentManager {
         });
     }
 
-    /// The user took a refactoring back or made it again: the text at or under `roots` is theirs.
-    pub fn review_restored(&self, roots: &[PathBuf]) {
-        if self.observing_review() {
-            let files: Vec<_> = roots.iter().flat_map(|root| files_under(root)).collect();
-            self.shared.review_rollback(&files);
+    /// The IDE is about to put back what is at or under `roots`: a file read there before
+    /// `review_restored` may hold the user's text, which must not pass for an agent's.
+    pub fn review_restoring(&self, roots: &[PathBuf]) {
+        *self.shared.review.restoring.lock() = roots.to_vec();
+    }
+
+    /// The user took a refactoring back or made it again, or it failed: the text each path got
+    /// from the copy beside it is theirs. What is there by now may be an agent's again.
+    pub fn review_restored(&self, files: &[(PathBuf, PathBuf)]) {
+        if !self.observing_review() {
+            self.shared.review.restoring.lock().clear();
+            return;
+        }
+        let mut texts = Vec::new();
+        for (path, copy) in files {
+            let (path, copy) = (known_as(path), known_as(copy));
+            for file in files_under(&copy) {
+                let Some(text) = read(&file) else { continue };
+                let below = file.strip_prefix(&copy).ok().filter(|rel| !rel.as_os_str().is_empty());
+                texts.push((below.map_or_else(|| path.clone(), |rel| path.join(rel)), text));
+            }
+        }
+        self.shared.review_update(|state| {
+            for (path, after) in &texts {
+                let (path, after) = (path.clone(), after.clone());
+                state.unwritten.remove(&path);
+                if state.deleted.remove(&path) {
+                    state.revision = state.revision.wrapping_add(1);
+                }
+                if state.unsaved.contains_key(&path) {
+                    state.written_under(&path);
+                } else {
+                    state.edit(Edit { path, origin: Origin::Ide, absent: false, before: String::new(), after });
+                }
+            }
+            self.shared.review.restoring.lock().clear();
+        });
+        // What was written over a file meanwhile may have been reported while it was passed over.
+        texts.retain(|(path, put_back)| read(path).is_some_and(|text| text != *put_back));
+        if !texts.is_empty() {
+            let paths: Vec<_> = texts.into_iter().map(|(path, _)| path).collect();
+            self.shared.review_changed(&paths, false);
         }
     }
 
     /// A save the user asked for wrote `bytes` to `path`.
     pub fn review_user_saved(&self, path: &Path, bytes: &[u8]) {
-        if !self.observing_review() || bytes.len() as u64 > worktree::SAVED_MAX {
+        let review = self.observing_review() && bytes.len() as u64 <= worktree::SAVED_MAX;
+        if !review && self.shared.ide_writes.lock().is_empty() {
             return;
         }
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-        self.shared.review_update(|state| state.vouch(&path, bytes));
+        self.shared.record_ide_writes(std::slice::from_ref(&path));
+        if review {
+            self.shared.review_update(|state| state.vouch(&path, bytes));
+        }
     }
 
     pub fn review_files(&self) -> Vec<AgentReviewFile> {
@@ -2032,7 +2125,7 @@ impl AgentManager {
         let unwatched = !path.starts_with(self.shared.project_root());
         let (mut answer, origin) = self.shared.review_update(|s| {
             if unwatched {
-                s.catch_up(path, &mut Unheard::new(&self.shared.review.edits));
+                s.catch_up(path, &mut Unheard::new(&self.shared.review));
             }
             if s.deleted.contains(path) {
                 return Err(IdeError::not_found("no pending edits"));
@@ -2176,6 +2269,17 @@ impl AgentManager {
 
 #[cfg(test)]
 impl Queue {
+    pub(super) fn on_join(&self, run: impl FnOnce() + Send + 'static) {
+        *self.joining.lock() = Some(Box::new(run));
+    }
+
+    fn before_join(&self) {
+        let run = self.joining.lock().take();
+        if let Some(run) = run {
+            run();
+        }
+    }
+
     pub(super) fn records(&self) -> usize {
         self.state.lock().turns.len()
     }
@@ -2451,12 +2555,19 @@ mod modes {
         for case in cases {
             let mode = &case["mode"];
             let mut options = vec![json!({"id": "mode", "currentValue": mode, "options": [{"value": mode}]})];
-            for (id, category) in [("collaboration_mode", "collaboration_mode"), ("allow_all", "permissions")] {
+            for (id, category) in
+                [("collaboration_mode", "collaboration_mode"), ("allow_all", "permissions"), ("approvals", "approval")]
+            {
                 if let Some(value) = case.get(id) {
                     options.push(json!({"id": id, "category": category, "currentValue": value}));
                 }
             }
-            let settings = config::parse_options(&Value::Array(options));
+            let mut settings = config::parse_options(&Value::Array(options));
+            // The IDE adds this one: an agent cannot report it.
+            if let Some(approvals) = settings.iter_mut().find(|o| o.id == "approvals") {
+                approvals.id = config::CLIENT_APPROVAL.into();
+                approvals.category = None;
+            }
             let agent = case["provider"].as_str().unwrap();
             assert_eq!(config::reviewable(agent, &settings), case["eligible"].as_bool().unwrap(), "{case}");
         }

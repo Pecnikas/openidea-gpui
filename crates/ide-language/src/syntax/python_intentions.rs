@@ -25,14 +25,14 @@ pub const UNDEFINED_NAME_CODES: &[&str] = &["reportUndefinedVariable", "F821", "
 impl Syntax {
     /// The intentions at `caret` (an empty selection) of a Python `text`. `unresolved` are the
     /// starts of names a server reports as undefined that the caret touches; `format` is
-    /// `editor.docstringFormat` and `unit` the text of one indent level.
+    /// `editor.docstringFormat` (`types`: with the signature's annotations) and `unit` the text of one indent level.
     pub fn python_intentions(
         &self,
         lang: &LanguageId,
         text: &str,
         caret: usize,
         unresolved: &[usize],
-        format: &str,
+        (format, types): (&str, bool),
         unit: &str,
     ) -> Vec<PythonIntention> {
         self.analyze(lang, text, |g, tree, text| {
@@ -41,7 +41,7 @@ impl Syntax {
             }
             let mut out: Vec<PythonIntention> =
                 unresolved.iter().flat_map(|&at| create_from_usage(tree, text, at, unit)).collect();
-            out.extend(docstring_stub(tree, text, caret, format, unit));
+            out.extend(docstring_stub(tree, text, caret, (format, types), unit));
             out.extend(type_hints(tree, text, caret));
             out.extend(convert_quotes(tree, text, caret));
             out.extend(super::python_rewrites::rewrites(tree, text, caret, unit));
@@ -79,7 +79,7 @@ pub(super) fn each<'t>(node: Node<'t>, f: &mut impl FnMut(Node<'t>) -> bool) {
 }
 
 /// The innermost `kind` node around `at` (both ends of a range count as inside).
-fn around<'t>(tree: &'t Tree, at: usize, kind: &str) -> Option<Node<'t>> {
+pub(super) fn around<'t>(tree: &'t Tree, at: usize, kind: &str) -> Option<Node<'t>> {
     let mut found = None;
     each(tree.root_node(), &mut |n| {
         let inside = n.start_byte() <= at && at <= n.end_byte();
@@ -138,23 +138,31 @@ pub(super) fn first_statement(body: Node) -> Option<Node> {
     body.named_children(&mut cursor).find(|n| n.kind() != "comment")
 }
 
-/// The parameter names a docstring documents: every parameter but `self` / `cls`, splats without their stars.
-fn documented_params(function: Node, text: &str) -> Vec<String> {
+/// The text of an annotation on one line; empty without one.
+fn annotation(node: Option<Node>, text: &str) -> String {
+    node.map(|n| slice(text, n).split_whitespace().collect::<Vec<_>>().join(" ")).unwrap_or_default()
+}
+
+/// The parameters a docstring documents, each with its annotation: every one but `self` / `cls`, splats without
+/// their stars.
+fn documented_params(function: Node, text: &str) -> Vec<(String, String)> {
     let Some(params) = function.child_by_field_name("parameters") else { return Vec::new() };
     let mut cursor = params.walk();
     params
         .named_children(&mut cursor)
-        .filter_map(|p| match p.kind() {
-            "identifier" => Some(p),
-            "default_parameter" | "typed_default_parameter" => p.child_by_field_name("name"),
-            "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
-                let first = p.named_child(0)?;
-                if first.kind() == "identifier" { Some(first) } else { first.named_child(0) }
-            }
-            _ => None,
+        .filter_map(|p| {
+            let name = match p.kind() {
+                "identifier" => Some(p),
+                "default_parameter" | "typed_default_parameter" => p.child_by_field_name("name"),
+                "typed_parameter" | "list_splat_pattern" | "dictionary_splat_pattern" => {
+                    let first = p.named_child(0)?;
+                    if first.kind() == "identifier" { Some(first) } else { first.named_child(0) }
+                }
+                _ => None,
+            }?;
+            Some((slice(text, name).to_owned(), annotation(p.child_by_field_name("type"), text)))
         })
-        .map(|n| slice(text, n).to_owned())
-        .filter(|n| n != "self" && n != "cls")
+        .filter(|(n, _)| n != "self" && n != "cls")
         .collect()
 }
 
@@ -187,7 +195,8 @@ fn raised(body: Node, text: &str) -> Vec<String> {
 }
 
 /// The lines below a docstring's summary in `format` (`rest`, `epytext`, `google`, `numpy`; `plain` has none).
-fn docstring_tags(params: &[String], returns: bool, raises: &[String], format: &str) -> Vec<String> {
+/// `returns` is what the function returns: none, or its type, which may be empty as those of `params` may.
+fn docstring_tags(params: &[(String, String)], returns: Option<&str>, raises: &[String], format: &str) -> Vec<String> {
     let sectioned = |sections: Vec<Vec<String>>| {
         let mut out: Vec<String> = Vec::new();
         for s in sections.into_iter().filter(|s| !s.is_empty()) {
@@ -204,28 +213,48 @@ fn docstring_tags(params: &[String], returns: bool, raises: &[String], format: &
     match format {
         "plain" => Vec::new(),
         "google" => sectioned(vec![
-            section(!params.is_empty(), &["Args:"], params.iter().map(|p| format!("    {p}:")).collect()),
-            section(returns, &["Returns:", ""], Vec::new()),
+            section(!params.is_empty(), &["Args:"], {
+                let typed = |t: &str| if t.is_empty() { String::new() } else { format!(" ({t})") };
+                params.iter().map(|(p, t)| format!("    {p}{}:", typed(t))).collect()
+            }),
+            section(returns.is_some(), &["Returns:"], {
+                let kind = returns.unwrap_or_default();
+                vec![if kind.is_empty() { String::new() } else { format!("    {kind}:") }]
+            }),
             section(!raises.is_empty(), &["Raises:"], raises.iter().map(|r| format!("    {r}:")).collect()),
         ]),
         "numpy" => sectioned(vec![
-            section(!params.is_empty(), &["Parameters", "----------"], params.to_vec()),
-            section(returns, &["Returns", "-------", ""], Vec::new()),
+            section(!params.is_empty(), &["Parameters", "----------"], {
+                let row = |(p, t): &(String, String)| if t.is_empty() { p.clone() } else { format!("{p} : {t}") };
+                params.iter().map(row).collect()
+            }),
+            section(returns.is_some(), &["Returns", "-------"], vec![returns.unwrap_or_default().to_owned()]),
             section(!raises.is_empty(), &["Raises", "------"], raises.to_vec()),
         ]),
         _ => {
             let (mark, raise) = if format == "epytext" { ("@", "@raise") } else { (":", ":raises") };
+            let typed = |(p, t): &(String, String)| {
+                let kind = (!t.is_empty()).then(|| format!("{mark}type {p}: {t}"));
+                std::iter::once(format!("{mark}param {p}:")).chain(kind)
+            };
             params
                 .iter()
-                .map(|p| format!("{mark}param {p}:"))
-                .chain(returns.then(|| format!("{mark}return:")))
+                .flat_map(typed)
+                .chain(returns.map(|_| format!("{mark}return:")))
+                .chain(returns.filter(|t| !t.is_empty()).map(|t| format!("{mark}rtype: {t}")))
                 .chain(raises.iter().map(|r| format!("{raise} {r}:")))
                 .collect()
         }
     }
 }
 
-fn docstring_stub(tree: &Tree, text: &str, at: usize, format: &str, unit: &str) -> Option<PythonIntention> {
+fn docstring_stub(
+    tree: &Tree,
+    text: &str,
+    at: usize,
+    (format, types): (&str, bool),
+    unit: &str,
+) -> Option<PythonIntention> {
     let function = around(tree, at, "function_definition")?;
     let name = function.child_by_field_name("name")?;
     if !(name.start_byte() <= at && at <= name.end_byte()) {
@@ -255,7 +284,13 @@ fn docstring_stub(tree: &Tree, text: &str, at: usize, format: &str, unit: &str) 
             slice(text, r).chars().filter(|c| !matches!(c, '(' | ')') && !c.is_whitespace()).collect::<String>()
                 != "None"
         });
-    let tags = docstring_tags(&documented_params(function, text), returns, &raised(body, text), format);
+    let mut params = documented_params(function, text);
+    let mut kind = annotation(function.child_by_field_name("return_type"), text);
+    if !types {
+        params.iter_mut().for_each(|(_, t)| t.clear());
+        kind.clear();
+    }
+    let tags = docstring_tags(&params, returns.then_some(kind.as_str()), &raised(body, text), format);
     let mut lines = vec![format!("{indent}\"\"\""), indent.clone()];
     lines.extend(tags.iter().map(|t| if t.is_empty() { String::new() } else { format!("{indent}{t}") }));
     lines.push(format!("{indent}\"\"\""));
@@ -631,7 +666,7 @@ mod tests {
     fn intentions(text: &str, caret: &str, unresolved: &[&str], format: &str) -> Vec<PythonIntention> {
         let at = text.find(caret).unwrap();
         let unresolved: Vec<usize> = unresolved.iter().map(|u| text.find(u).unwrap()).collect();
-        Syntax::new().python_intentions(&LanguageId::new("python"), text, at, &unresolved, format, "    ")
+        Syntax::new().python_intentions(&LanguageId::new("python"), text, at, &unresolved, (format, false), "    ")
     }
 
     fn titled<'a>(all: &'a [PythonIntention], title: &str) -> &'a PythonIntention {
@@ -642,7 +677,7 @@ mod tests {
     fn quotes(text: &str) -> Option<String> {
         let at = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);
-        let all = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], "rest", "    ");
+        let all = Syntax::new().python_intentions(&LanguageId::new("python"), &text, at, &[], ("rest", false), "    ");
         let found = all.iter().find(|i| i.title.starts_with("Convert "))?;
         let mut done = apply(&text, found);
         done.insert(found.select.start, '|');
@@ -709,6 +744,22 @@ mod tests {
         assert!(rest.contains("        :param title:\n        :param priority:\n        :return:\n        :raises ValueError:\n        \"\"\""), "{rest}");
         let numpy = apply(TASKS, titled(&intentions(TASKS, "add", &[], "numpy"), "Insert a documentation string stub"));
         assert!(numpy.contains("        Parameters\n        ----------\n        title\n        priority\n\n        Returns\n        -------\n\n        Raises\n        ------\n        ValueError\n"), "{numpy}");
+    }
+
+    #[test]
+    fn the_docstring_stub_can_carry_the_annotations() {
+        let stub = |format: &str| {
+            let python = LanguageId::new("python");
+            let at = TASKS.find("add").unwrap();
+            let all = Syntax::new().python_intentions(&python, TASKS, at, &[], (format, true), "    ");
+            apply(TASKS, titled(&all, "Insert a documentation string stub"))
+        };
+        let rest = stub("rest");
+        assert!(rest.contains("        :param title:\n        :type title: str\n        :param priority:\n        :type priority: int\n        :return:\n        :rtype: Task\n        :raises ValueError:\n"), "{rest}");
+        let google = stub("google");
+        assert!(google.contains("            title (str):\n            priority (int):\n\n        Returns:\n            Task:\n\n        Raises:"), "{google}");
+        let numpy = stub("numpy");
+        assert!(numpy.contains("        title : str\n        priority : int\n\n        Returns\n        -------\n        Task\n\n        Raises"), "{numpy}");
     }
 
     #[test]

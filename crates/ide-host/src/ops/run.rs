@@ -918,7 +918,10 @@ async fn start_inner(
     } else {
         on_output
     };
-    host.processes.start(&project.root, &config, &options, sink, Box::new(move |c| on_output(c)))
+    // A conda environment's `activate.d` scripts run before the program starts.
+    let processes = host.processes.clone();
+    host.blocking(move || processes.start(&project.root, &config, &options, sink, Box::new(move |c| on_output(c))))
+        .await
 }
 
 /// When the project's Gradle build was last re-imported after a run. jdtls leaves out a library folder that does not
@@ -1513,7 +1516,7 @@ mod ownership_tests {
         let dirs = |settings: &ide_core::settings::Settings| -> Vec<String> {
             let configs = detected_and_saved(root, settings, &[], &[]);
             let mut dirs: Vec<_> =
-                configs.iter().filter_map(|c| c.cwd.as_deref()).map(|d| d.display().to_string()).collect();
+                configs.iter().filter_map(|c| c.cwd.as_deref()).map(ide_core::ipc_path::to_ipc).collect();
             dirs.sort();
             dirs.dedup();
             dirs

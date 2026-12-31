@@ -1864,3 +1864,29 @@ fn a_plugins_check_holds_a_commit_until_the_user_insists_or_turns_it_off(cx: &mu
     wait(&mut rig, &git, "the last commit", |g| g.changes.len() == 1);
     assert_eq!(subjects(), "nobody asks\nstill no type\nfirst\n");
 }
+
+#[gpui_kit::test]
+fn a_short_window_scrolls_to_the_commit_button_and_keeps_the_changes(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("a.txt"), "changed\n").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the change", |g| g.changes.len() == 1);
+    panel(&mut rig);
+    let height = gpui_kit::px(330.);
+    rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), height));
+    rig.cx.run_until_parked();
+    let tree = rig.cx.debug_bounds("commit-tree").expect("the changes");
+    assert!(tree.size.height >= gpui_kit::px(120.), "{tree:?}");
+    let before = rig.cx.debug_bounds("commit-button").expect("the button");
+    assert!(before.bottom() > height, "the window is short enough to hide the button: {before:?}");
+    rig.cx.simulate_event(gpui_kit::ScrollEvent {
+        // The toolbar: the changes scroll their own list.
+        position: gpui_kit::point(tree.origin.x + gpui_kit::px(60.), tree.origin.y - gpui_kit::px(10.)),
+        delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(-600.))),
+        ..Default::default()
+    });
+    rig.cx.run_until_parked();
+    let after = rig.cx.debug_bounds("commit-button").expect("the button");
+    assert!(after.bottom() <= height, "{after:?}");
+}

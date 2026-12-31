@@ -919,6 +919,55 @@ impl TermView {
         out
     }
 
+    /// The part of a URL that grid row `l` consists of, its indent, and whether it fills the row up to its margin,
+    /// which is as wide as the one on the left.
+    fn url_row(&self, l: i32) -> Option<(usize, String, bool)> {
+        let (top, bottom, columns) = (self.term.topmost_line().0, self.term.bottommost_line().0, self.term.columns());
+        let wraps = |l: i32| {
+            let last = GridPoint::new(Line(l), Column(columns - 1));
+            (top..=bottom).contains(&l) && self.term.grid()[last].flags.contains(Flags::WRAPLINE)
+        };
+        if !(top..=bottom).contains(&l) || wraps(l) || wraps(l - 1) {
+            return None;
+        }
+        let row = self.line_text(Line(l));
+        let part = row.trim();
+        let url = |c: char| c.is_ascii_alphanumeric() || "-.~:/?#[]@!$&'()*+,;=%_".contains(c);
+        if part.is_empty() || !part.chars().all(url) {
+            return None;
+        }
+        let indent = row.len() - row.trim_start().len();
+        Some((indent, part.to_owned(), indent * 2 + part.len() >= columns))
+    }
+
+    /// The URL holding row `line` when the program broke it into rows itself, as terminal UIs do with a long sign-in
+    /// link: rows of nothing but the URL, all but the last one filled.
+    fn broken_url(&self, line: Line) -> Option<WholeLine> {
+        let starts = |part: &str| part.starts_with("https://") || part.starts_with("http://");
+        let (indent, mut part, _) = self.url_row(line.0)?;
+        let mut first = line.0;
+        while !starts(&part) {
+            first -= 1;
+            let (above, text, full) = self.url_row(first).filter(|_| line.0 - first < MAX_WRAPPED)?;
+            if above != indent || !full {
+                return None;
+            }
+            part = text;
+        }
+        let mut out = WholeLine { first, last: first, text: String::new(), cells: Vec::new() };
+        let mut next = self.url_row(first);
+        while let Some((_, part, full)) = next {
+            out.cells.extend((0..part.len()).map(|i| (out.last, indent + i)));
+            out.text.push_str(&part);
+            next = Some(out.last + 1)
+                .filter(|l| full && l - first < MAX_WRAPPED)
+                .and_then(|l| self.url_row(l))
+                .filter(|(i, part, _)| *i == indent && !starts(part));
+            out.last += i32::from(next.is_some());
+        }
+        (out.last > first).then_some(out)
+    }
+
     /// `whole_line` when the program printed it: the IDE's own lines are dim.
     fn printed_line(&self, line: Line) -> Option<WholeLine> {
         let line = self.whole_line(line);
@@ -959,7 +1008,11 @@ impl TermView {
         self.opened.as_ref()?;
         let (point, _) = self.cell_at(position);
         let rules = self.rules(cx);
-        let line = if rules.is_some() { self.printed_line(point.line)? } else { self.whole_line(point.line) };
+        let line = match self.broken_url(point.line) {
+            Some(url) => url,
+            None if rules.is_some() => self.printed_line(point.line)?,
+            None => self.whole_line(point.line),
+        };
         let columns = self.term.columns();
         let at = |(l, c): (i32, usize)| (l - line.first) as usize * columns + c;
         let col = at((point.line.0, point.column.0));
@@ -1343,6 +1396,11 @@ impl TermView {
 
         let (columns, hit) = (self.term.columns(), self.found_cells());
         let looks = self.plugin_looks(cx);
+        let console_black = is_console_black(
+            ide_core::platform::windows_build_number(),
+            background,
+            self.term.mode().contains(TermMode::ALT_SCREEN),
+        );
         let mut backgrounds: Vec<(i32, usize, usize, Hsla)> = Vec::new();
         let mut run = Run::default();
         for indexed in content.display_iter {
@@ -1360,6 +1418,9 @@ impl TermView {
             let bold_named = matches!(cell.fg, Color::Named(n) if n as usize <= 7) && cell.flags.contains(Flags::BOLD);
             if bold_named && let Color::Named(n) = cell.fg {
                 fg = self.hsla(Color::Named(n.to_bright()), cx);
+            }
+            if console_black && cell.bg == Color::Named(NamedColor::Black) {
+                bg = background;
             }
             let look = looks.get(&(indexed.point.line.0, indexed.point.column.0)).copied().unwrap_or_default();
             if let Some(color) = look.fg {
@@ -1639,6 +1700,14 @@ const ANSI: [u32; 16] = [
     0x000000, 0xcd3131, 0x0dbc79, 0xe5e510, 0x2472c8, 0xbc3fbc, 0x11a8cd, 0xe5e5e5, 0x666666, 0xf14c4c, 0x23d18b,
     0xf5f543, 0x3b8eea, 0xd670d6, 0x29b8db, 0xffffff,
 ];
+
+/// Whether an explicit ANSI black background stands for the terminal's own: the line editor of Windows 10's PowerShell
+/// (PSReadLine before 2.0.3) draws the typed text on it, the console's background there, which is a black block on a
+/// light terminal. A full-screen program keeps the colours it paints with.
+fn is_console_black(windows_build: Option<u32>, background: Hsla, full_screen: bool) -> bool {
+    const WINDOWS_11: u32 = 22000;
+    windows_build.is_some_and(|b| b < WINDOWS_11) && background.l >= 0.5 && !full_screen
+}
 
 /// The palette for indices the program has not overridden: 0-15 ANSI, 16-231 cube, 232-255 greys,
 /// then foreground, background, cursor and the dim variants.
@@ -2980,8 +3049,18 @@ mod layout_merge_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::{Prefs, SCROLLBACK, tab_options};
+    use super::{Prefs, SCROLLBACK, is_console_black, tab_options};
     use gpui_kit::SharedString;
+
+    #[test]
+    fn black_is_the_background_of_windows_10_consoles_on_a_light_terminal_only() {
+        let (light, dark) = (gpui_kit::hsla(0., 0., 1., 1.), gpui_kit::hsla(0., 0., 0.1, 1.));
+        assert!(is_console_black(Some(19045), light, false));
+        assert!(!is_console_black(Some(22000), light, false), "Windows 11");
+        assert!(!is_console_black(None, light, false), "another system");
+        assert!(!is_console_black(Some(19045), dark, false));
+        assert!(!is_console_black(Some(19045), light, true), "a full-screen program");
+    }
 
     #[test]
     fn the_terminal_font_applies_only_without_the_editor_font_and_the_scrollback_is_capped() {

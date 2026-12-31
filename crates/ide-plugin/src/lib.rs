@@ -17,6 +17,7 @@ mod sandbox;
 pub mod search;
 mod types;
 mod wit_host;
+mod write_session;
 
 pub use actor::{Actor, ActorError, Pending};
 pub use runtime::review;
@@ -31,6 +32,7 @@ pub use sandbox::{
 };
 pub use types::*;
 pub use wasmtime::component::Component;
+pub use wit_host::visibility_bindings::exports::openidea::plugin::mcp_tool_visibility::ToolVisibility;
 pub use wit_host::{normalize_view_badge, validate_loopback_port};
 
 mod execution;

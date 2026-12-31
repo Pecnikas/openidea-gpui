@@ -134,6 +134,55 @@ pub fn launch(config: &RunConfig, pinned: Option<u16>, script: Option<&str>) -> 
     None
 }
 
+/// Read back by `ide-run` (`ide_jvm_attach::RUN_TOKEN_PROPERTY`).
+const RUN_TOKEN: &str = "-Dopenidea.run.token=";
+const TOKEN_SCRIPT: &str = "afterProjects { p ->
+    each(p.tasks.withType(JavaExec).matching { it.name == 'run' || it.name == 'bootRun' }) { task ->
+        def token = System.getProperty('openidea.run.token')
+        if (token) task.jvmArgs('-Dopenidea.run.token=' + token)
+    }
+}
+";
+
+/// Whether `config` starts an application through Gradle: its JVM belongs to the Gradle daemon, not to the run.
+fn starts_gradle_app(config: &RunConfig) -> bool {
+    let app = |a: &String| matches!(a.rsplit(':').next(), Some("run" | "bootRun"));
+    is_gradle(config) && !config.is_test && config.args.iter().any(app)
+}
+
+/// The same for every run of a configuration, or Gradle would configure the build again for each: the
+/// configuration's id, and the project's hash, which keeps two worktrees apart.
+fn run_token(id: &str, root: &std::path::Path) -> String {
+    let id: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let hash =
+        root.to_string_lossy().bytes().fold(0x811c_9dc5_u32, |h, b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
+    format!("{id}-{hash:x}")
+}
+
+fn with_token(config: &RunConfig, script: &str, token: &str) -> RunConfig {
+    let mut out = config.clone();
+    let flags = ["--init-script".to_owned(), script.to_owned(), format!("{}{token}", RUN_TOKEN)];
+    out.args = flags.into_iter().chain(config.args.iter().cloned()).collect();
+    out
+}
+
+/// Marks the application a Gradle run starts, so that a stopped run ends with it and not with the Gradle client,
+/// which is gone while the application still holds its port. Without the mark the run starts all the same.
+pub async fn with_run_token(host: &ide_host::Host, window: &str, config: RunConfig) -> RunConfig {
+    if cfg!(windows) || !starts_gradle_app(&config) {
+        return config;
+    }
+    let Ok(root) = host.project_root(window) else { return config };
+    let text = format!("{}{TOKEN_SCRIPT}", ide_run::gradle_jvm::PROJECTS);
+    match ide_host::ops::run::run_gradle_init_script("openidea-gradle-run".into(), text).await {
+        Ok(script) => with_token(&config, &script, &run_token(&config.id, &root)),
+        Err(e) => {
+            tracing::warn!("the application of a Gradle run is not marked: {}", e.message);
+            config
+        }
+    }
+}
+
 pub fn listening_port(line: &str) -> Option<u16> {
     LISTENING.captures(line.trim()).and_then(|c| c[1].parse().ok())
 }
@@ -142,14 +191,17 @@ pub fn listening_port(line: &str) -> Option<u16> {
 pub struct PortWatch {
     pending: String,
     pinned: Option<u16>,
+    /// A test JVM was announced: its own "Listening" line comes late, or after the debugger left.
+    forked: bool,
 }
 
 impl PortWatch {
     pub fn new(pinned: Option<u16>) -> Self {
-        Self { pending: String::new(), pinned }
+        Self { pending: String::new(), pinned, forked: false }
     }
 
-    /// The ports the complete lines of `text` announce; the pinned one when Surefire's banner is seen.
+    /// The ports the complete lines of `text` announce; the pinned one each time Surefire's banner is seen, as every
+    /// module starts a JVM of its own on it.
     pub fn push(&mut self, text: &str) -> Vec<u16> {
         self.pending.push_str(text);
         let Some(end) = self.pending.rfind('\n') else { return vec![] };
@@ -158,7 +210,10 @@ impl PortWatch {
             .lines()
             .filter_map(|line| {
                 let line = ESCAPE.replace_all(line, "");
-                listening_port(&line).or_else(|| self.pinned.filter(|_| BANNER.is_match(line.trim())))
+                match listening_port(&line) {
+                    Some(port) => (Some(port) != self.pinned || !self.forked).then_some(port),
+                    None => self.pinned.filter(|_| BANNER.is_match(line.trim())).inspect(|_| self.forked = true),
+                }
             })
             .collect()
     }
@@ -202,6 +257,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_gradle_application_run_is_marked_and_with_the_same_token_each_time() {
+        let run = cfg("gradle", "./gradlew", &["--console=plain", ":app:bootRun"], false);
+        assert!(starts_gradle_app(&run));
+        for other in [
+            cfg("gradle", "./gradlew", &["build"], false),
+            cfg("gradle", "./gradlew", &["test"], true),
+            cfg("maven", "mvn", &["run"], false),
+        ] {
+            assert!(!starts_gradle_app(&other), "{:?}", other.args);
+        }
+        let token = run_token("gradle::app:boot Run", std::path::Path::new("/p"));
+        assert!(token.starts_with("gradle__app_boot_Run-") && !token.contains(' '), "{token}");
+        assert_ne!(token, run_token("gradle::app:boot Run", std::path::Path::new("/q")));
+        let marked = with_token(&run, "/tmp/s.gradle", &token);
+        let property = format!("-Dopenidea.run.token={token}");
+        assert_eq!(marked.args, ["--init-script", "/tmp/s.gradle", &property, "--console=plain", ":app:bootRun"]);
+    }
+
+    #[test]
     fn the_port_is_read_from_output_that_arrives_in_pieces() {
         assert_eq!(listening_port("Listening for transport dt_socket at address: 5005"), Some(5005));
         assert_eq!(listening_port("Listening for transport dt_socket at address: 127.0.0.1:41233\r"), Some(41233));
@@ -211,5 +285,7 @@ mod tests {
         assert_eq!(w.push("sport dt_socket at address: 6006\n"), [6006]);
         let mut w = PortWatch::new(Some(7007));
         assert_eq!(w.push("\x1b[1m[INFO] T E S T S\x1b[0m\n"), [7007]);
+        assert!(w.push("Listening for transport dt_socket at address: 7007\n").is_empty(), "the same JVM");
+        assert_eq!(w.push("[INFO]  T E S T S\n"), [7007], "that of the next module");
     }
 }

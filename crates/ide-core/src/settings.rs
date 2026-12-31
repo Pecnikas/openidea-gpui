@@ -153,8 +153,8 @@ pub struct AgentSettings {
     #[serde(deserialize_with = "or_default")]
     #[specta(type = NewTaskApprovals)]
     pub new_task_approvals: NewTaskApprovals,
-    /// Highlight an agent's edits in the editor, to undo them piece by piece, in the modes
-    /// that edit files without asking but ask before commands. User settings only.
+    /// Highlight an agent's edits in the editor, to undo them piece by piece, in the modes that
+    /// approve everything or edit files without asking but ask before commands. User settings only.
     #[serde(deserialize_with = "or_default")]
     #[specta(type = bool)]
     pub review_edits: bool,
@@ -1294,6 +1294,11 @@ pub struct GeneralSettings {
     /// Where updates come from: `auto` (the CNB mirror for the Chinese UI, else GitHub) | `github` | `cnb`.
     pub update_source: String,
     pub auto_check_updates: bool,
+    /// System Settings › Updates › Plugins: announce the marketplace's newer versions of installed
+    /// plugins. The daily marketplace read (revocations) happens either way.
+    pub auto_check_plugin_updates: bool,
+    /// Download those updates without asking; they are installed the next time OpenIDEA starts.
+    pub auto_download_plugin_updates: bool,
     /// System Settings › Block background network requests: OpenIDEA itself connects only for what
     /// the user opened or started. The settings of the individual checks keep their values.
     pub block_background_requests: bool,
@@ -1321,6 +1326,8 @@ impl Default for GeneralSettings {
             recent_projects_limit: 0,
             update_source: "auto".into(),
             auto_check_updates: true,
+            auto_check_plugin_updates: true,
+            auto_download_plugin_updates: false,
             block_background_requests: false,
             show_whats_new_after_update: true,
             last_run_version: String::new(),
@@ -1682,6 +1689,10 @@ pub struct EditorSettings {
     /// Docstring markup format whose tags and keywords the Python editor highlights
     /// (`plain`, `rest`, `epytext`, `google`, `numpy`).
     pub docstring_format: String,
+    /// Settings › Python › Docstrings › Insert type placeholders in the documentation comment
+    /// stub: write the signature's parameter and return annotations into the docstring stub.
+    /// Off by default: the annotation in the signature already says the type.
+    pub docstring_type_placeholders: bool,
     /// Color Scheme › Language Defaults › Rainbow brackets: `()`, `[]`, `{}` coloured by depth.
     pub rainbow_brackets: bool,
     /// The bracket kinds rainbow brackets colour.
@@ -1747,6 +1758,7 @@ impl Default for EditorSettings {
             semantic_highlighting: false,
             dim_inactive_code: true,
             docstring_format: "rest".into(),
+            docstring_type_placeholders: false,
             rainbow_brackets: false,
             rainbow_bracket_kinds: RainbowBracketKinds::default(),
             rainbow_bracket_colors: 3,
@@ -2147,6 +2159,8 @@ pub struct PythonSettings {
     /// Where External Documentation opens the names of a module or package, by its dotted name: an address with
     /// `{qname}`, `{module}` and `{name}`. They come before the pages the IDE knows itself.
     pub external_docs: BTreeMap<String, String>,
+    /// Run the Python Console in IPython when the interpreter has it installed; off: a plain interpreter.
+    pub use_ipython: bool,
 }
 
 impl Default for PythonSettings {
@@ -2163,6 +2177,7 @@ impl Default for PythonSettings {
             profiler: "auto".into(),
             show_plots_in_tool_window: true,
             external_docs: BTreeMap::new(),
+            use_ipython: true,
         }
     }
 }
@@ -2569,6 +2584,9 @@ pub struct SbtSettings {
 pub struct MavenSettings {
     /// JDK home used to run Maven; empty = Project JDK, else the POM's Java version.
     pub runner_jre: String,
+    /// JVM options for Maven itself (`MAVEN_OPTS`, or `MVND_OPTS` under the Maven Daemon):
+    /// heap limits (`-Xmx2g`), `-D…` properties; empty = the environment's own options.
+    pub vm_options: String,
     /// Project-relative root POMs removed from the Maven project model.
     pub unlinked_projects: Vec<String>,
     /// POMs added as independent top-level projects. Inside the opened project the path is
@@ -2831,6 +2849,9 @@ pub struct ArtifactConfig {
     pub main_class: String,
     /// Project library names included in the packaged artifact (`WEB-INF/lib` or JAR manifest).
     pub include_libraries: Vec<String>,
+    /// Extract included libraries into the target JAR instead of copying them next to it and linking via `Class-Path`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub extract_libraries: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
@@ -3024,6 +3045,19 @@ mod tests {
         for local in ["", "target:", "/usr/bin/python3", ".venv/bin/python", "targets/python"] {
             assert_eq!(python(local).run_target(), None, "{local}");
         }
+    }
+
+    #[test]
+    fn python_console_uses_ipython_by_default_and_keeps_an_explicit_opt_out() {
+        assert!(PythonSettings::default().use_ipython);
+        let old: Settings = serde_json::from_str(r#"{"languages":{"python":{"testRunner":"pytest"}}}"#).unwrap();
+        assert!(old.languages.python.use_ipython);
+        let off: Settings = serde_json::from_str(r#"{"languages":{"python":{"useIpython":false}}}"#).unwrap();
+        assert!(!off.languages.python.use_ipython);
+        assert_eq!(serde_json::to_value(&off).unwrap()["languages"]["python"]["useIpython"], false);
+        let round: PythonSettings =
+            serde_json::from_value(serde_json::to_value(&off.languages.python).unwrap()).unwrap();
+        assert!(!round.use_ipython);
     }
 
     #[test]
@@ -3293,6 +3327,19 @@ mod tests {
     }
 
     #[test]
+    fn docstring_type_placeholders_default_off_and_round_trip() {
+        let old: Settings = serde_json::from_str(r#"{"editor":{"docstringFormat":"google"}}"#).unwrap();
+        assert!(!old.editor.docstring_type_placeholders);
+        assert!(!Settings::default().editor.docstring_type_placeholders);
+        let mut settings = Settings::default();
+        settings.editor.docstring_type_placeholders = true;
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(json["editor"]["docstringTypePlaceholders"], true);
+        let restored: Settings = serde_json::from_value(json).unwrap();
+        assert!(restored.editor.docstring_type_placeholders);
+    }
+
+    #[test]
     fn dim_inactive_code_defaults_on_and_round_trips() {
         let mut settings = Settings::default();
         assert!(settings.editor.dim_inactive_code);
@@ -3553,14 +3600,25 @@ mod tests {
             output_directory: "out/artifacts/backend_war_exploded".into(),
             main_class: String::new(),
             include_libraries: vec!["custom-lib".into()],
+            extract_libraries: false,
         });
 
         let value = serde_json::to_value(&settings).unwrap();
         assert_eq!(value["languages"]["java"]["languageLevel"], "21");
         assert_eq!(value["projectStructure"]["compilerOutput"], "out/production");
         assert_eq!(value["projectStructure"]["artifacts"][0]["kind"], "warExploded");
+        assert!(value["projectStructure"]["artifacts"][0].get("extractLibraries").is_none());
         let restored: Settings = serde_json::from_value(value).unwrap();
         assert_eq!(restored, settings);
+
+        // Old artifact JSON without `extractLibraries` defaults to false; true round-trips.
+        let legacy: ArtifactConfig =
+            serde_json::from_str(r#"{"name":"app","kind":"jar","module":".","includeLibraries":["deps"]}"#).unwrap();
+        assert!(!legacy.extract_libraries);
+        let fat = ArtifactConfig { extract_libraries: true, ..legacy };
+        let fat_val = serde_json::to_value(&fat).unwrap();
+        assert_eq!(fat_val["extractLibraries"], true);
+        assert_eq!(serde_json::from_value::<ArtifactConfig>(fat_val).unwrap(), fat);
     }
 
     #[test]
@@ -3669,12 +3727,19 @@ mod maven_linkage_tests {
     fn maven_runner_jre_defaults_and_round_trips() {
         let old: MavenSettings = serde_json::from_str(r#"{"home":"/opt/maven"}"#).unwrap();
         assert!(old.runner_jre.is_empty());
+        assert!(old.vm_options.is_empty());
         assert!(!old.delegate_build);
         assert_eq!(old.run_tests_using, MavenRunTestsUsing::Ide);
         assert!(MavenSettings::default().runner_jre.is_empty());
-        let settings = MavenSettings { runner_jre: "/opt/jdk-21".into(), delegate_build: true, ..old };
+        let settings = MavenSettings {
+            runner_jre: "/opt/jdk-21".into(),
+            vm_options: "-Xmx2g -Dfile.encoding=UTF-8".into(),
+            delegate_build: true,
+            ..old
+        };
         let encoded = serde_json::to_string(&settings).unwrap();
         assert!(encoded.contains(r#""runnerJre":"/opt/jdk-21""#));
+        assert!(encoded.contains(r#""vmOptions":"-Xmx2g -Dfile.encoding=UTF-8""#));
         assert!(encoded.contains(r#""delegateBuild":true"#));
         assert_eq!(serde_json::from_str::<MavenSettings>(&encoded).unwrap(), settings);
     }

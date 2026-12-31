@@ -2850,6 +2850,12 @@ pub enum Launch {
 
 pub enum TestEvt {
     /// Opens a test's source; `focus` moves the keyboard focus into the editor.
+    /// A JVM test no output located (a passed one): its class, and its method when it is not a class.
+    JumpJvm {
+        class: String,
+        test: Option<String>,
+        focus: bool,
+    },
     Jump {
         target: FileTarget,
         focus: bool,
@@ -2867,6 +2873,43 @@ pub enum TestEvt {
 }
 
 impl EventEmitter<TestEvt> for TestPanel {}
+
+/// The class and the method of the JVM test at `path`: `[com.acme.OrderTest, adds()]`.
+fn jvm_test(path: &[String]) -> Option<(String, Option<String>)> {
+    static CLASS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[\w$]+\.)+[A-Z][\w$]*$").unwrap());
+    let class = path.first().filter(|c| CLASS.is_match(c))?;
+    Some((class.clone(), path.get(1).cloned()))
+}
+
+/// The 1-based line of `test` in `text`, the source of `class`; else that of the class. A method named by its
+/// parameters or its invocation (`adds(int)[1]`) is the method.
+pub(crate) fn jvm_test_line(text: &str, class: &str, test: Option<&str>) -> Option<u32> {
+    let line = |pattern: String| {
+        let found = Regex::new(&pattern).ok()?.captures(text)?.get(1)?.start();
+        Some(text[..found].matches('\n').count() as u32 + 1)
+    };
+    let method = test.and_then(|test| {
+        let name = regex::escape(test.split(['(', '[']).next().unwrap_or(test).trim());
+        let words = regex::escape(test.strip_suffix("()").unwrap_or(test));
+        // Declared: after a type or modifier (Java, Groovy) or `fun` (Kotlin), not called (`adds()`, `x.adds()`).
+        line(format!(r"(?m)^[ \t]*(?:@[\w.]+(?:\([^)\n]*\))?[ \t]+)*(?:[\w<>\[\],.?]+[ \t]+)+({name})[ \t]*\("))
+            .or_else(|| line(format!(r"(?m)\bfun[ \t]+`({words}|{name})`[ \t]*\(")))
+    });
+    let simple = class.rsplit(['.', '$']).next().unwrap_or(class);
+    method.or_else(|| line(format!(r"\b(?:class|object|record|interface)\s+({})\b", regex::escape(simple))))
+}
+
+/// The start all of the packages of a Go test run share, up to a `/`: `example.com/shop/`. Their rows leave it out.
+fn shared_package_path(packages: &[&str]) -> usize {
+    let Some((first, rest)) = packages.split_first() else { return 0 };
+    if rest.is_empty() {
+        return first.rfind('/').map_or(0, |i| i + 1);
+    }
+    let common =
+        rest.iter().fold(first.len(), |n, p| first.bytes().zip(p.bytes()).take(n).take_while(|(a, b)| a == b).count());
+    // A module's own package is named whole: `example.com/shop` beside `example.com/shop/cart`.
+    first.as_bytes()[..common].iter().rposition(|b| *b == b'/').map_or(0, |i| i + 1)
+}
 
 pub struct TestPanel {
     feed: Feed,
@@ -2964,6 +3007,24 @@ impl TestPanel {
         let r = &self.feed.lock().unwrap().results;
         let out = r.output(self.selected?);
         (!out.is_empty()).then_some(out)
+    }
+
+    /// The failed assertions with values to compare in the selected row: the test's own (no name), or those of the
+    /// tests under it.
+    pub fn selected_diffs(&self) -> Vec<(usize, Option<String>)> {
+        const SHOWN: usize = 20;
+        let r = &self.feed.lock().unwrap().results;
+        let Some(selected) = self.selected else { return Vec::new() };
+        let mut found = Vec::new();
+        let mut left = vec![selected];
+        while let Some(i) = left.pop().filter(|_| found.len() < SHOWN) {
+            let Some(node) = r.get(i) else { continue };
+            if node.own == Some(Status::Failed) && testcompare::of(node).is_some() {
+                found.push((i, (i != selected).then(|| node.name.clone())));
+            }
+            left.extend(node.children.iter().rev());
+        }
+        found
     }
 
     pub fn select_name(&mut self, name: &str, cx: &mut Context<Self>) {
@@ -3090,7 +3151,9 @@ impl TestPanel {
         if self.comparison_of(i).is_some() {
             rows.push(Row::item(DIFF, "Show Diff"));
         }
-        rows.extend([Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some())]);
+        rows.extend([
+            Row::item(JUMP, "Jump to Source").when(self.source_of(i).is_some() || self.jvm_test_of(i).is_some())
+        ]);
         let (pick, close) = (cx.entity(), cx.entity());
         let menu = crate::ctxpop::menu(
             "tests-row-menu",
@@ -3141,9 +3204,15 @@ impl TestPanel {
         node.location.clone().or_else(|| crate::python::pytest_declaration(&node.path, &feed.cwd))
     }
 
+    fn jvm_test_of(&self, i: usize) -> Option<(String, Option<String>)> {
+        jvm_test(&self.feed.lock().unwrap().results.get(i)?.path)
+    }
+
     fn jump(&mut self, i: usize, focus: bool, cx: &mut Context<Self>) {
         if let Some(target) = self.source_of(i) {
             cx.emit(TestEvt::Jump { target, focus });
+        } else if let Some((class, test)) = self.jvm_test_of(i) {
+            cx.emit(TestEvt::JumpJvm { class, test, focus });
         }
     }
 
@@ -3311,7 +3380,10 @@ impl Render for TestPanel {
             rows.len(),
             cx.processor(move |this, range: Range<usize>, _, cx| {
                 let p = *theme::palette(cx);
+                let go = framework_of(&this.config) == Some(Framework::Go);
                 let r = &this.feed.lock().unwrap().results;
+                let roots: Vec<&str> = r.roots.iter().filter(|_| go).map(|&i| r.nodes[i].name.as_str()).collect();
+                let shared = shared_package_path(&roots);
                 range
                     .filter_map(|k| rows.get(k).map(|&(i, depth)| (k, i, depth)))
                     .filter_map(|(k, i, depth)| {
@@ -3319,6 +3391,9 @@ impl Render for TestPanel {
                         let group = !n.children.is_empty();
                         let (status, ms) = (r.status(i), r.duration(i));
                         let name = n.name.clone();
+                        let label = if n.path.len() == 1 { &n.name[shared..] } else { &n.name };
+                        // The end of an import path tells packages apart: that end stays when it is cut.
+                        let package = go && n.path.len() == 1;
                         Some(
                             div()
                                 .id(("test-row", k))
@@ -3342,7 +3417,14 @@ impl Render for TestPanel {
                                     ))
                                 }))
                                 .child(icons::icon(Self::status_icon(status), px(14.), cx))
-                                .child(div().flex_1().min_w_0().overflow_hidden().text_ellipsis().child(n.name.clone()))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .overflow_hidden()
+                                        .map(|d| if package { d.text_ellipsis_start() } else { d.text_ellipsis() })
+                                        .child(label.to_owned()),
+                                )
                                 .children(
                                     ms.map(|ms| div().flex_none().text_color(p.fg_muted).child(format_duration(ms))),
                                 )
@@ -4078,6 +4160,52 @@ mod tests {
         assert_eq!(own(&r, &["example.com/calc", "TestTable", "one"]), Some(Status::Skipped));
         assert_eq!(own(&r, &["example.com/util"]), Some(Status::Passed));
         assert_eq!(rerun_args(&c, &r), ["test", "-run", "^TestSub$", "-v", "./..."]);
+    }
+
+    #[test]
+    fn go_packages_are_named_without_the_path_they_share() {
+        let short = |packages: &[&str]| -> Vec<String> {
+            let shared = shared_package_path(packages);
+            packages.iter().map(|p| p[shared..].to_owned()).collect()
+        };
+        assert_eq!(short(&["example.com/shop/cart", "example.com/shop/money"]), ["cart", "money"]);
+        assert_eq!(short(&["example.com/shop", "example.com/shop/cart/tax"]), ["shop", "shop/cart/tax"]);
+        assert_eq!(short(&["example.com/shop/cart", "example.com/shop/cash"]), ["cart", "cash"]);
+        assert_eq!(short(&["example.com/shop/cart"]), ["cart"]);
+        assert_eq!(short(&["money"]), ["money"]);
+    }
+
+    #[test]
+    fn a_passed_jvm_test_is_found_in_the_source_of_its_class() {
+        let path = |p: &[&str]| p.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let test = jvm_test(&path(&["com.acme.OrderTest", "adds()"]));
+        assert_eq!(test, Some(("com.acme.OrderTest".into(), Some("adds()".into()))));
+        assert_eq!(jvm_test(&path(&["example.com/shop", "TestCart"])), None);
+        assert_eq!(jvm_test(&path(&["src/lib.rs", "adds"])), None);
+        let java = "package com.acme;
+
+class OrderTest {
+  void helper() { adds(); }
+
+  @Test void adds() {}
+
+                      @ParameterizedTest
+  public void takes(int n) {}
+}
+";
+        let at = |test| jvm_test_line(java, "com.acme.OrderTest", test);
+        assert_eq!(at(Some("adds()")), Some(6), "its declaration, not a call");
+        assert_eq!(at(Some("takes(int)[1]")), Some(9));
+        assert_eq!(at(None), Some(3));
+        assert_eq!(at(Some("gone")), Some(3));
+        let kotlin = "class MoneyTest {
+  @Test
+  fun `adds two amounts`() {}
+  fun plain() {}
+}
+";
+        let at = |test| jvm_test_line(kotlin, "a.MoneyTest", Some(test));
+        assert_eq!((at("adds two amounts()"), at("plain()")), (Some(3), Some(4)));
     }
 
     #[test]

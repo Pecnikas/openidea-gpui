@@ -438,6 +438,7 @@ pub fn open_working_copies(git: Entity<Git>, window: &mut Window, cx: &mut App) 
 
 #[derive(Clone, Copy)]
 enum CopyAction {
+    Branches,
     Cleanup,
     Merge,
     Relocate,
@@ -484,7 +485,12 @@ impl WorkingCopies {
         let git = self.git.clone();
         window.defer(cx, move |window, cx| {
             window.close_dialog(cx);
+            if let CopyAction::Branches = action {
+                super::svnbranches::open_branches(git, root, window, cx);
+                return;
+            }
             git.update(cx, |g, cx| match action {
+                CopyAction::Branches => {}
                 CopyAction::Cleanup => g.svn_cleanup(root, cx),
                 CopyAction::Merge => g.ask_svn_merge(root, window, cx),
                 CopyAction::Relocate => g.ask_svn_relocate(root, window, cx),
@@ -610,6 +616,7 @@ impl WorkingCopies {
                         .child(button("svn-copy-update", "Update", CopyAction::Update, cx))
                         .child(button("svn-copy-cleanup", "Cleanup", CopyAction::Cleanup, cx))
                         .child(button("svn-copy-merge", "Merge From\u{2026}", CopyAction::Merge, cx))
+                        .child(button("svn-copy-branches", "Configure Branches\u{2026}", CopyAction::Branches, cx))
                         .child(button("svn-copy-relocate", "Relocate\u{2026}", CopyAction::Relocate, cx))
                         .children(newer_formats(info).into_iter().map(|format| {
                             let text = locale::message("Convert to {format} Format\u{2026}", "format", &format);

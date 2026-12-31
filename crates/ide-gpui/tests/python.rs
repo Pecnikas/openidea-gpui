@@ -13,7 +13,9 @@ mod common;
 use alacritty_terminal::index::{Column, Line, Point};
 use alacritty_terminal::vte::ansi::{Color, NamedColor};
 use common::{Rig, rig_prepared, rig_with};
-use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
+use gpui_kit::{
+    AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext,
+};
 use ide_gpui::debug::Debugger;
 use ide_gpui::editor::DocView;
 use ide_gpui::python::Interpreters;
@@ -2072,6 +2074,122 @@ fn execute_selection_runs_the_selected_lines_as_one_block_in_the_console(cx: &mu
     console_shows(&mut rig, &console, ">>> print(g() * 10)\n20");
 }
 
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn a_file_runs_in_the_console_after_it_is_saved_and_the_history_stays_with_the_project(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"),
+        ("jobs/helper.py", b"value = 6\n"),
+        ("jobs/run.py", b"import helper\ntotal = helper.value\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv(&project.join(".venv"), None);
+    });
+    rig.trust();
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let file = rig.project().join("jobs/run.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let loaded = state.clone();
+    rig.until("the text", move |cx| loaded.read_with(cx, |s, _| s.text().len() > 0));
+    let end = state.read_with(&rig.cx, |s, _| s.text().len());
+    rig.cx.update(|_, cx| state.update(cx, |s, cx| s.set_selected_range(end..end, cx)));
+    rig.cx.simulate_input("total *= 7");
+    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    console_shows(&mut rig, &console, "runfile(");
+    let total = ide_gpui::pyconsole::Variable { name: "total".into(), kind: "int".into(), value: "42".into() };
+    assert!(console.read_with(&rig.cx, |c, _| c.variables.contains(&total)), "the unsaved line ran too");
+    assert!(console.read_with(&rig.cx, |c, _| c.history.is_empty()), "a file is no typed command");
+
+    console_enter(&mut rig, &console, "total + 1");
+    console_shows(&mut rig, &console, "43");
+    // Another console of the project, as after a restart of the app.
+    let (backend, editors) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.editors().clone()));
+    let weak = rig.ws.downgrade();
+    let fresh = rig
+        .cx
+        .update(|window, cx| cx.new(|cx| ide_gpui::pyconsole::ConsolePanel::new(backend, editors, weak, window, cx)));
+    fresh.update(&mut rig.cx, |c, cx| c.start(cx));
+    assert_eq!(fresh.read_with(&rig.cx, |c, _| c.history.clone()), ["total + 1"]);
+    fresh.update(&mut rig.cx, |c, cx| c.stop(cx));
+}
+
+/// The interpreter and the `activate.d` scripts of a project are its code, and so is the Django or Flask app the console
+/// imports: without trust none of them runs, whichever way it is asked for.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn an_untrusted_project_runs_no_python_and_no_conda_scripts(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let files: &[(&str, &[u8])] = &[
+        ("pyproject.toml", b"[project]\nname = \"sel\"\nversion = \"0\"\n"),
+        ("app.py", b"from flask import Flask\napp = Flask(__name__)\n"),
+    ];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let env = project.join(".venv");
+        for dir in ["bin", "conda-meta", "etc/conda/activate.d"] {
+            std::fs::create_dir_all(env.join(dir)).unwrap();
+        }
+        std::fs::write(env.join("pyvenv.cfg"), "version = 3.12.0\n").unwrap();
+        let mark = |name: &str| format!("#!/bin/sh\necho ran >> '{}'\n", project.join(name).display());
+        for name in ["python", "python3"] {
+            let python = env.join("bin").join(name);
+            std::fs::write(&python, mark("python-ran")).unwrap();
+            std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        std::fs::write(env.join("etc/conda/activate.d/env.sh"), mark("scripts-ran")).unwrap();
+    });
+    let (python, scripts) = (rig.project().join("python-ran"), rig.project().join("scripts-ran"));
+    let file = rig.project().join("app.py");
+    open_focused(&mut rig, &file);
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    let refusals = |c: &ide_gpui::pyconsole::ConsolePanel, cx: &gpui_kit::App| {
+        c.output_text(cx).matches("Project is in Restricted Mode").count()
+    };
+    let refused = |rig: &mut Rig, before: usize| {
+        let c = console.clone();
+        rig.until("the refusal", move |cx| {
+            c.read_with(cx, |c, cx| c.status == ide_gpui::pyconsole::Status::Stopped && refusals(c, cx) > before)
+        });
+        // Opening the console and running the file in it are refused one after the other.
+        rig.settle(std::time::Duration::from_millis(500));
+        console.read_with(&rig.cx, refusals)
+    };
+
+    rig.cx.dispatch_action(ide_gpui::pyconsole::RunFileInPythonConsole);
+    let seen = refused(&mut rig, 0);
+    console.update(&mut rig.cx, |c, cx| c.start(cx));
+    refused(&mut rig, seen);
+    let config = ide_run::RunConfig {
+        id: "test:app".into(),
+        name: "app".into(),
+        kind: "python".into(),
+        command: rig.project().join(".venv/bin/python").to_string_lossy().into_owned(),
+        args: vec!["app.py".into()],
+        cwd: Some(rig.project().into()),
+        env: Default::default(),
+        detected: false,
+        is_test: false,
+        debug_adapter: None,
+        allow_parallel: false,
+        extras: Default::default(),
+    };
+    let run = rig.ws.read_with(&rig.cx, |w, cx| w.run_bar().read(cx).run().clone());
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config.clone(), cx)));
+    rig.settle(std::time::Duration::from_millis(500));
+    assert!(!python.exists(), "the project's interpreter ran");
+    assert!(!scripts.exists(), "the environment's scripts ran");
+
+    // With trust the same calls run both, so the checks above are about trust.
+    rig.trust();
+    console.update(&mut rig.cx, |c, cx| c.start(cx));
+    rig.until("the interpreter and the scripts", |_| python.exists() && scripts.exists());
+    std::fs::remove_file(&python).unwrap();
+    std::fs::remove_file(&scripts).unwrap();
+    rig.cx.update(|_, cx| run.update(cx, |r, cx| r.start(config, cx)));
+    rig.until("the program and the scripts", |_| python.exists() && scripts.exists());
+}
+
 const STUB_MODULE: &str =
     "def greet(name):\n    return \"hi \" + name\n\n\nclass Shape:\n    def area(self):\n        return 0\n";
 const STUB: &str = "def greet(name: str) -> str: ...\n\nclass Shape:\n    def area(self) -> float: ...\n";
@@ -2530,6 +2648,53 @@ fn an_unresolved_import_offers_to_install_its_package(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_module_of_an_attached_project_is_not_offered_for_installation(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("app.py", b"import tinypkg\nimport shared\n")];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        let library = project.parent().unwrap().join("library");
+        std::fs::create_dir_all(library.join("shared")).unwrap();
+        std::fs::write(library.join("shared/__init__.py"), "").unwrap();
+        std::fs::create_dir_all(project.join(".openidea")).unwrap();
+        let settings = format!("[projectStructure]\ncontentRoots = ['{}']\n", library.display());
+        std::fs::write(project.join(".openidea/settings.toml"), settings).unwrap();
+    });
+    rig.trust();
+    let file = rig.project().join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the file", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx).unwrap());
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    rig.until("the text", |cx| state.read_with(cx, |s, _| s.text().len() > 0));
+    let missing = |line: u32, name: &str| ide_core::Diagnostic {
+        range: ide_core::Range::new(ide_core::Pos::new(line, 7), ide_core::Pos::new(line, 7 + name.len() as u32)),
+        severity: ide_core::Severity::Error,
+        message: format!("Import \"{name}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let found = vec![missing(0, "tinypkg"), missing(1, "shared")];
+    rig.cx.update(|_, cx| intel.update(cx, |i, cx| i.publish(file, "test", found, cx)));
+    let titles = Rc::new(RefCell::new(None));
+    let out = titles.clone();
+    rig.cx.update(|window, cx| {
+        let providers = state.read(cx).lsp().code_action_providers.clone();
+        let own = providers.into_iter().find(|p| p.id() == "python-install-package").unwrap();
+        let task = own.code_actions(state.clone(), 0..28, window, cx);
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap().into_iter().map(|a| a.title).collect::<Vec<_>>());
+        })
+        .detach();
+    });
+    rig.until("the fixes", |_| titles.borrow().is_some());
+    assert_eq!(titles.take().unwrap(), ["Install package tinypkg"]);
+}
+
+#[gpui_kit::test]
 fn a_python_file_without_a_valid_interpreter_offers_to_choose_one(cx: &mut TestAppContext) {
     let gone: &[u8] = b"[languages.python]\ninterpreter = \"/gone/bin/python\"\n";
     let mut rig = rig_prepared(cx, &[("app.py", b"x = 1\n"), (".openidea/settings.toml", gone)], false, |_| {});
@@ -2640,6 +2805,21 @@ fn the_interpreter_settings_of_the_packages_open_the_settings_file(cx: &mut Test
     let mut rig = without_interpreter(cx);
     rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
     opens_the_settings_file(&mut rig, "packages-interpreter-settings");
+}
+
+#[gpui_kit::test]
+fn the_page_without_an_interpreter_stays_while_the_settings_are_read_again(cx: &mut TestAppContext) {
+    let mut rig = without_interpreter(cx);
+    rig.cx.dispatch_action(ide_gpui::pypackages::ShowPythonPackages);
+    let shown = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, _| window.refresh());
+        cx.debug_bounds("packages-interpreter-settings").is_some()
+    };
+    rig.until("the page", shown);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let changed = ide_core::IdeEvent::SettingsChanged { key: "settings.toml".into() };
+    rig.cx.update(|_, cx| backend.events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(changed))));
+    assert!(shown(&mut rig.cx), "a click on it would be lost");
 }
 
 /// A Python file open at `caret`, as F6 finds it.
@@ -2759,7 +2939,8 @@ fn a_docstring_section_completes_with_its_underline(cx: &mut TestAppContext) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(at..at, cx));
     rig.cx.simulate_input("Par");
-    rig.until("the section", |cx| {
+    // The list waits for the host to have the text.
+    rig.until_clocked("the section", |cx| {
         state.read_with(cx, |s, _| s.completion_menu_state().items.iter().any(|i| i.label == "Parameters"))
     });
     rig.cx.simulate_keystrokes("enter");
@@ -2791,9 +2972,9 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     assert!(!labels(&state, &rig.cx).contains(&"OrderBook".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
+    rig.until_clocked("the first list", |cx| labels(&state, cx).contains(&"Ordinary".to_owned()));
     rig.cx.simulate_keystrokes("ctrl-space");
-    rig.until("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
+    rig.until_clocked("the project's class", |cx| labels(&state, cx).contains(&"OrderBook".to_owned()));
     assert!(!labels(&state, &rig.cx).contains(&"OrderInner".to_owned()), "only what can be imported");
     let at = labels(&state, &rig.cx).iter().position(|l| l == "OrderBook").unwrap();
     (0..at).for_each(|_| rig.cx.simulate_keystrokes("down"));
@@ -2801,4 +2982,37 @@ fn completion_asked_for_again_lists_the_names_of_the_project(cx: &mut TestAppCon
     rig.cx.run_until_parked();
     let text = rig_text(&mut rig.cx, &view);
     assert_eq!(text, "import os\nfrom shop.models import OrderBook\n\nOrdinary = 1\nOrderBook");
+}
+
+#[gpui_kit::test]
+fn completion_asked_for_again_before_its_list_came_lists_the_names_of_the_project(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] = &[("a.py", b"Ordinary = 1\n"), ("models.py", b"class OrderBook: ...\n")];
+    let (mut rig, log) = common::rig_fake_with(cx, files, |project| {
+        common::fake_python(project);
+        let languages = project.parent().unwrap().join("config/languages/python.toml");
+        let log = common::toml_str(project.with_file_name("fake_ls.log").display().to_string());
+        let config = std::fs::read_to_string(&languages).unwrap() + &format!("env = {{ FAKE_LS_LOG = {log} }}\n");
+        std::fs::write(languages, config).unwrap();
+    });
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let index = backend.host.project(&backend.window).unwrap();
+    rig.until("the index", move |_| !index.index.find_symbols("OrderBook", ide_index::SymbolFilter::All, 5).is_empty());
+    let file = dunce::canonicalize(rig.project()).unwrap().join("a.py");
+    let view = open_focused(&mut rig, &file);
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(13..13, cx));
+    rig.cx.simulate_input("Ord");
+    rig.until_clocked("the list while typing", |cx| state.read_with(cx, |s, _| s.completion_menu_state().open));
+    let hold = log.with_file_name("fake_ls.log.hold_completion");
+    std::fs::write(&hold, "").unwrap();
+    rig.cx.simulate_keystrokes("ctrl-space");
+    assert!(state.read_with(&rig.cx, |s, _| !s.completion_menu_state().open), "the server has not answered yet");
+    rig.cx.simulate_keystrokes("ctrl-space");
+    std::fs::remove_file(&hold).unwrap();
+    rig.until_clocked("the list", |cx| state.read_with(cx, |s, _| s.completion_menu_state().open));
+    let labels = state.read_with(&rig.cx, |s, _| {
+        s.completion_menu_state().items.iter().map(|i| i.label.to_string()).collect::<Vec<_>>()
+    });
+    assert!(labels.contains(&"OrderBook".to_owned()), "{labels:?}");
 }

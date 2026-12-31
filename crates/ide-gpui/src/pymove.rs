@@ -225,7 +225,7 @@ impl DocView {
                             })
                         })
                         .primary(),
-                        Choice::new("Cancel", move |_, _, cx| back.update(cx, |this, cx| this.move_failed(None, cx))),
+                        Choice::cancel_with(move |_, cx| back.update(cx, |this, cx| this.move_failed(None, cx))),
                     ],
                 };
                 self.ask_prompt(prompt, window, cx);
@@ -313,7 +313,7 @@ impl DocView {
                 )),
             );
             return Some(
-                card_shell("move-card", &p)
+                card_shell("move-card", cx)
                     .track_focus(&c.focus)
                     .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                         let own = this.moving.as_ref().is_some_and(|c| c.focus.is_focused(window));
@@ -324,7 +324,7 @@ impl DocView {
                     }))
                     .child(title)
                     .children(preview_list(v, &p))
-                    .child(row().child(apply).child(back).child(cancel))
+                    .child(row().child(cancel).child(back).child(apply))
                     .into_any_element(),
             );
         }
@@ -382,7 +382,7 @@ impl DocView {
                 .on_click(cx.listener(|this, _, window, cx| this.move_submit(true, None, window, cx))),
         );
         Some(
-            card_shell("move-card", &p)
+            card_shell("move-card", cx)
                 .child(title)
                 .child(row().child(field("From file:")).child(div().flex_1().truncate().child(c.file.clone())))
                 .child(row().child(field("To file:")).child(div().flex_1().child(Input::new(&c.target))))
@@ -419,9 +419,9 @@ impl DocView {
                                 div().flex_1().text_color(p.fg_secondary).child("Checking for conflicts\u{2026}")
                             }),
                         )
-                        .child(refactor)
+                        .child(cancel)
                         .child(preview)
-                        .child(cancel),
+                        .child(refactor),
                 )
                 .into_any_element(),
         )

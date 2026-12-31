@@ -13,7 +13,17 @@ use ide_agent::{AgentChange, AgentChangesView, AgentCommit, Isolation};
 use ide_core::IpcPath;
 use ide_host::ops;
 use ide_vcs::ChangeKind;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::SystemTime;
+
+/// A file on disk: its length and when it was written (`None`: it is gone).
+pub(super) type Stamp = Option<(u64, SystemTime)>;
+
+fn stamp(path: &Path) -> Stamp {
+    let meta = path.metadata().ok()?;
+    Some((meta.len(), meta.modified().ok()?))
+}
 
 /// The Changes view of the shown task.
 pub struct ChangesState {
@@ -24,6 +34,8 @@ pub struct ChangesState {
     /// By commit: the commits made since the task started, newest first.
     pub commits: Vec<AgentCommit>,
     pub loading: bool,
+    /// The listed files as they were read, by relative path: a kept one that changes asks again.
+    stamps: BTreeMap<String, Stamp>,
     /// Selected files, by relative path.
     pub selected: BTreeSet<String>,
     pub cursor: Option<usize>,
@@ -89,6 +101,7 @@ impl AgentPanel {
             files: Vec::new(),
             commits: Vec::new(),
             loading: true,
+            stamps: BTreeMap::new(),
             selected: BTreeSet::new(),
             cursor: None,
             outcome: None,
@@ -115,21 +128,27 @@ impl AgentPanel {
         state.loading = true;
         let (task, view, generation) = (state.task.clone(), state.view, state.generation);
         let call = self.backend.call_trusted(cx, move |host, w| async move {
-            match view {
+            let (files, commits) = match view {
                 AgentChangesView::Group => {
                     let grouped = ops::agent::agent_grouped_changes(&host, &w, task).await?;
-                    Ok((grouped.uncommitted, grouped.commits))
+                    (grouped.uncommitted, grouped.commits)
                 }
-                _ => Ok((ops::agent::agent_changes(&host, &w, task, Some(view)).await?, Vec::new())),
-            }
+                _ => (ops::agent::agent_changes(&host, &w, task, Some(view)).await?, Vec::new()),
+            };
+            ops::blocking(move || {
+                let stamps = files.iter().map(|f| (f.rel_path.clone(), stamp(&f.path.0))).collect();
+                Ok((files, commits, stamps))
+            })
+            .await
         });
         self.after(
             call,
-            move |this, (files, commits): (Vec<AgentChange>, Vec<AgentCommit>), _| {
+            move |this, (files, commits, stamps): (Vec<AgentChange>, Vec<AgentCommit>, BTreeMap<String, Stamp>), _| {
                 let Some(state) = this.changes.as_mut().filter(|s| s.generation == generation) else { return };
                 state.selected.retain(|rel| files.iter().any(|f| &f.rel_path == rel));
                 state.cursor = state.cursor.filter(|&c| c < files.len()).or((!files.is_empty()).then_some(0));
                 state.files = files;
+                state.stamps = stamps;
                 state.commits = commits;
                 state.loading = false;
             },
@@ -203,7 +222,40 @@ impl AgentPanel {
         (!state.selected.is_empty()).then(|| state.selected.iter().cloned().collect())
     }
 
-    /// Asks, then puts the selected files (all without a selection) back as the view compares them.
+    /// Whether the user kept the listed file `rel`, and it is still as it was then.
+    pub fn change_kept(&self, rel: &str) -> bool {
+        let Some(state) = self.changes.as_ref() else { return false };
+        let now = state.stamps.get(rel);
+        now.is_some() && self.kept.get(&state.task).and_then(|kept| kept.get(rel)) == now
+    }
+
+    /// Checks the selected files (all listed ones without a selection) off and goes on to the next one. A file waiting
+    /// for review in the editor is kept there too; no file is written.
+    pub fn keep_changes(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.changes.as_ref().filter(|s| !s.loading) else { return };
+        let (task, chosen) = (state.task.clone(), rollback_paths(&state.files, &state.selected));
+        let stamps: Vec<_> = chosen.iter().filter_map(|rel| Some((rel.clone(), *state.stamps.get(rel)?))).collect();
+        let paths = state.files.iter().filter(|f| chosen.contains(&f.rel_path)).map(|f| f.path.0.clone()).collect();
+        let last = state.files.iter().rposition(|f| chosen.contains(&f.rel_path));
+        self.kept.entry(task).or_default().extend(stamps);
+        cx.emit(AgentPanelEvent::KeepFiles { paths });
+        let Some(state) = self.changes.as_ref() else { return };
+        let count = state.files.len();
+        let next = last.and_then(|last| {
+            (1..count).map(|n| (last + n) % count).find(|i| !self.change_kept(&state.files[*i].rel_path))
+        });
+        match next {
+            Some(next) => self.select_change(next, false, cx),
+            None => {
+                if let Some(state) = self.changes.as_mut() {
+                    state.selected.clear();
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// Asks, then puts the selected files (all not kept yet without a selection) back as the view compares them.
     pub fn roll_back_changes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(state) = self.changes.as_ref() else { return };
         // While another view loads, the list is not what a confirmation would describe.
@@ -211,23 +263,58 @@ impl AgentPanel {
             return;
         }
         // The files the confirmation counts, by name: never "all", which the host would read in the view it has then.
-        let paths = rollback_paths(&state.files, &state.selected);
-        self.ask_roll_back(state.task.clone(), state.view, paths, window, cx);
+        let mut paths = rollback_paths(&state.files, &state.selected);
+        let all = state.selected.is_empty();
+        if all {
+            paths.retain(|rel| !self.change_kept(rel));
+        }
+        self.ask_roll_back(state.task.clone(), state.view, paths, all, window, cx);
     }
 
-    /// Asks, then puts the files `paths` of `task` back as `view` compares them.
+    /// Asks, then puts the files `paths` of `task` back as `view` compares them. The question names the other tasks
+    /// whose edits to them are lost too. `all`: they are everything listed, so files the user saved stay.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn ask_roll_back(
         &mut self,
         task: String,
         view: AgentChangesView,
         paths: Vec<String>,
+        all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let (id, files) = (task.clone(), paths.clone());
+        let call = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { ops::agent::agent_also_changed(&host, &w, id, files).await });
+        self.after_or(
+            call,
+            move |this, others: Vec<String>, window, cx| {
+                if this.selected.as_ref() == Some(&task) {
+                    this.confirm_roll_back(task, view, (paths, all), &others, window, cx);
+                }
+            },
+            |_, _, _| {},
+            window,
+            cx,
+        );
+    }
+
+    fn confirm_roll_back(
+        &mut self,
+        task: String,
+        view: AgentChangesView,
+        (paths, all): (Vec<String>, bool),
+        others: &[String],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let count = paths.len();
-        if count == 0 {
-            return;
-        }
+        let names: Vec<_> = others.iter().filter_map(|id| self.task(id)).map(super::organize::display_title).collect();
+        let lost = overlap_text(&names, count);
         let paths = Some(paths);
         let since = match view {
             AgentChangesView::LastTurn => "before the last turn",
@@ -243,7 +330,7 @@ impl AgentPanel {
         let run = move |_: Option<String>, _: &mut Window, cx: &mut App| {
             panel.update(cx, |this, cx| {
                 let call = this.backend.call_trusted(cx, move |host, w| async move {
-                    ops::agent::agent_rollback_changes(&host, &w, task, paths, Some(view)).await
+                    ops::agent::agent_rollback_changes(&host, &w, task, paths, Some(view), Some(all)).await
                 });
                 this.after(
                     call,
@@ -264,9 +351,13 @@ impl AgentPanel {
                     "{files} back to how they were {since}."
                 },
                 &[("files", &files), ("since", &crate::locale::text(since))],
-            ),
+            ) + &lost.as_ref().map(|text| format!("\n\n{text}")).unwrap_or_default(),
             input: None,
-            choices: vec![Choice::new("Roll Back", run).danger().primary(), Choice::cancel()],
+            // Another task's work is not lost by the button that stands out.
+            choices: vec![
+                Choice::new("Roll Back", run).danger().primary_if(lost.is_none()),
+                Choice::cancel().primary_if(lost.is_some()),
+            ],
         };
         self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
     }
@@ -315,6 +406,7 @@ impl AgentPanel {
             ChangeKind::Deleted => p.vcs_deleted,
             _ => p.vcs_modified,
         };
+        let kept = openable && self.change_kept(&file.rel_path);
         let selector = format!("agent-change-{}", file.rel_path);
         let path = file.path.0.clone();
         let name = file
@@ -334,7 +426,18 @@ impl AgentPanel {
             .when(cursor && !selected, |d| d.bg(p.hover))
             .hover(|d| d.bg(p.hover))
             .child(div().flex_none().w(px(12.)).text_color(color).child(kind_letter(file.kind)))
-            .child(div().flex_1().min_w_0().truncate().text_color(color).child(name))
+            .child(div().flex_1().min_w_0().truncate().text_color(if kept { p.fg_muted } else { color }).child(name))
+            .when(kept, |d| {
+                let selector = format!("agent-change-kept-{}", file.rel_path);
+                d.child(
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector)
+                        .flex_none()
+                        .tooltip(theme::tooltip(crate::locale::text("Kept").to_string()))
+                        .child(crate::icons::icon("check", px(14.), cx)),
+                )
+            })
             .child(
                 div()
                     .flex_none()
@@ -407,6 +510,19 @@ impl AgentPanel {
                     .label("Refresh")
                     .on_click(cx.listener(|this, _, _, cx| this.load_changes(cx))),
             )
+            .when(!worktree, |d| {
+                let label = if state.selected.is_empty() { "Keep All" } else { "Keep" };
+                d.child(
+                    Button::new("agent-changes-keep")
+                        .debug_selector(|| "agent-changes-keep".into())
+                        .small()
+                        .ghost()
+                        .label(crate::locale::text(label))
+                        .tooltip(crate::locale::text("Check these files off until the agent changes them again"))
+                        .disabled(state.files.is_empty() || state.loading)
+                        .on_click(cx.listener(|this, _, _, cx| this.keep_changes(cx))),
+                )
+            })
             .child(
                 Button::new("agent-changes-rollback")
                     .debug_selector(|| "agent-changes-rollback".into())
@@ -524,6 +640,19 @@ impl AgentPanel {
     pub(super) fn worktree_task(&self) -> bool {
         self.selected.as_deref().and_then(|id| self.task(id)).is_some_and(|t| t.isolation == Isolation::Worktree)
     }
+}
+
+/// What a rollback of `files` files loses of the other tasks `names`, which changed them too.
+pub fn overlap_text(names: &[&str], files: usize) -> Option<String> {
+    let source = match (names.len(), files) {
+        (0, _) => return None,
+        (1, 1) => "{names} also changed this file. Rolling back loses that task's edits too.",
+        (1, _) => "{names} also changed one or more of these files. Rolling back loses that task's edits too.",
+        (_, 1) => "{names} also changed this file. Rolling back loses those tasks' edits too.",
+        _ => "{names} also changed one or more of these files. Rolling back loses those tasks' edits too.",
+    };
+    let names: Vec<_> = names.iter().map(|name| format!("\u{201c}{name}\u{201d}")).collect();
+    Some(crate::locale::message(source, "names", &names.join(", ")))
 }
 
 /// The files a Roll Back acts on: the selected ones, else every listed one.

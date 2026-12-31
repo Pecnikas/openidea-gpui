@@ -1,8 +1,8 @@
 //! Code lens: a row above each declaration with its number of usages, the author of its lines and the language
 //! server's lenses (rust-analyzer's Run, Debug and implementations), as the web editor draws them. The rows are
-//! blank spacer rows of the editor, the text is painted over them; counts and blame are asked 900 ms after an
-//! edit or a scroll, for the declarations in view only, the server's lenses once per text. `editor.inlay.codeVision`
-//! turns them all off.
+//! blank spacer rows of the editor, the text is painted over them; counts are asked 900 ms after an edit, sooner after
+//! a scroll, for the declarations in view only, blame and the server's lenses once per text. What is known stays when
+//! it is scrolled away. `editor.inlay.codeVision` turns them all off.
 
 use crate::breakpoints::RowEdit;
 use crate::decor::fetch;
@@ -22,6 +22,10 @@ use std::rc::Rc;
 use std::time::Duration;
 
 pub const AFTER: Duration = Duration::from_millis(900);
+/// The pause after a scroll.
+const SCROLLED: Duration = Duration::from_millis(100);
+/// An edit waits for as long as the last pass took, so that a slow server is not asked without end, but no longer.
+const LONGEST: Duration = Duration::from_secs(10);
 /// A count the server could not give yet (still indexing) is asked again this often, up to `RETRIES` times.
 const RETRY: Duration = Duration::from_secs(3);
 const RETRIES: u8 = 3;
@@ -92,6 +96,8 @@ pub struct Lens {
     /// The server's lenses of the whole text, and the revision they belong to.
     server: Option<(u64, Vec<ServerLens>)>,
     seen: Option<(Range<usize>, u64)>,
+    /// How long the server took for the last pass that asked it for counts.
+    cost: Duration,
     /// The text revision and the declarations the latest pass was asked with.
     asked: RefCell<Option<(u64, Vec<TargetKey>)>>,
     task: Option<Task<()>>,
@@ -143,6 +149,14 @@ const KINDS: [SymbolKind; 10] = [
     SymbolKind::TypeAlias,
     SymbolKind::Macro,
 ];
+
+/// Whether the usages of a member of a type are shown too, which are no lens of their own elsewhere.
+fn is_member(kind: SymbolKind, owner: Option<SymbolKind>, language: &str) -> bool {
+    use SymbolKind::{Class, Constant, Enum, EnumMember, Field, Interface, Property, Struct, Trait};
+    matches!(language, "java" | "kotlin")
+        && matches!(kind, Field | Property | Constant | EnumMember)
+        && matches!(owner, Some(Class | Interface | Struct | Enum | Trait))
+}
 
 /// Attribute, annotation, decorator and doc comment lines belong to the declaration below them.
 fn prefix_line(line: &str) -> bool {
@@ -273,6 +287,7 @@ pub(crate) fn day(ms: i64) -> String {
     format!("{:04}-{:02}-{:02}", yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+#[derive(Clone)]
 struct Target {
     at: Pos,
     name: String,
@@ -295,6 +310,8 @@ struct Ask {
 struct Answer {
     targets: Vec<Target>,
     counts: Vec<Option<usize>>,
+    /// How long the counts took, if some were asked.
+    cost: Option<Duration>,
     blame: Option<Option<Vec<BlameLine>>>,
     server: Option<Vec<ide_lsp::types::CodeLens>>,
     rev: u64,
@@ -304,13 +321,13 @@ fn key(t: &Target) -> TargetKey {
     (t.at.line, t.at.col, t.name.clone())
 }
 
-/// The declarations worth a lens in `rows`, in order, one per line.
-fn targets(view: &DocView, rows: Range<usize>) -> Vec<Target> {
+/// The declarations worth a lens, in order, one per line.
+fn all_targets(view: &DocView) -> Vec<Target> {
     let outline = &view.decor.outline;
     let mut found: Vec<Target> = (0..outline.len())
         .map(|i| (outline.node(i), outline.parent_kind(i)))
-        .filter(|(n, _)| KINDS.contains(&n.kind) && !(n.name.starts_with('<') && n.name.ends_with('>')))
-        .filter(|(n, _)| rows.contains(&(n.at.0 as usize)))
+        .filter(|(n, owner)| KINDS.contains(&n.kind) || is_member(n.kind, *owner, &view.language))
+        .filter(|(n, _)| !(n.name.starts_with('<') && n.name.ends_with('>')))
         .map(|(n, owner)| Target {
             at: Pos::new(n.at.0, n.at.1),
             name: n.name.clone(),
@@ -323,8 +340,24 @@ fn targets(view: &DocView, rows: Range<usize>) -> Vec<Target> {
         .collect();
     found.sort_by_key(|t| (t.at.line, t.at.col));
     found.dedup_by_key(|t| t.at.line);
-    found.truncate(MAX_PER_PASS);
     found
+}
+
+/// Those to count for a view of `rows`, the nearest when there are too many.
+fn targets(view: &DocView, rows: &Range<usize>) -> Vec<Target> {
+    let near = rows.start.saturating_sub(MARGIN)..rows.end + MARGIN;
+    let mut found = all_targets(view);
+    found.retain(|t| near.contains(&(t.at.line as usize)));
+    nearest(&mut found, rows, |t| t.at.line as usize);
+    found
+}
+
+fn nearest<T>(found: &mut Vec<T>, rows: &Range<usize>, line: impl Fn(&T) -> usize) {
+    if found.len() > MAX_PER_PASS {
+        found.sort_by_key(|t| (rows.start.saturating_sub(line(t)) + (line(t) + 1).saturating_sub(rows.end), line(t)));
+        found.truncate(MAX_PER_PASS);
+        found.sort_by_key(|t| line(t));
+    }
 }
 
 /// The counts may have been asked of a server that did not know the project yet: they are asked again.
@@ -338,7 +371,7 @@ pub fn recount(view: &mut DocView, cx: &mut Context<DocView>) {
 /// The outline arrived: a pass asked before it had no declarations to count.
 pub fn outlined(view: &mut DocView, cx: &mut Context<DocView>) {
     let rows = visible(view.state.read(cx));
-    let now: Vec<_> = targets(view, rows).iter().map(key).collect();
+    let now: Vec<_> = targets(view, &rows).iter().map(key).collect();
     if view.lens.asked.borrow().as_ref().is_some_and(|(rev, asked)| *rev == view.decor.rev && *asked != now) {
         later(view, Duration::ZERO, cx);
     }
@@ -386,6 +419,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     }
     let (usages, author) = (settings.code_vision_usages, settings.code_vision_author);
     let inheritors = settings.code_vision_inheritors;
+    let delay = if delay == AFTER { delay.max(view.lens.cost.min(LONGEST)) } else { delay };
     let task = fetch(
         cx,
         delay,
@@ -393,7 +427,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         move |v, cx| {
             let rev = v.decor.rev;
             let rows = visible(v.state.read(cx));
-            let mut targets = targets(v, rows);
+            let mut targets = targets(v, &rows);
             *v.lens.asked.borrow_mut() = Some((rev, targets.iter().map(key).collect()));
             if v.lens.counts_rev == rev {
                 for t in &mut targets {
@@ -406,6 +440,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         },
         |host, w, doc, ask: Ask| async move {
             let Ask { targets, path, usages, blame, server, rev } = ask;
+            let asks = usages && targets.iter().any(|t| t.known.is_none());
             let counts = async {
                 let mut out = Vec::new();
                 if !usages {
@@ -448,8 +483,12 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let lenses = async {
                 if server { ide_host::ops::lsp::lsp_code_lens(&host, &w, doc, true).await.ok() } else { None }
             };
-            let (counts, blame, server) = futures::future::join3(counts, blamed, lenses).await;
-            Ok(Answer { targets, counts, blame, server, rev })
+            let counts = async {
+                let started = std::time::Instant::now();
+                (counts.await, asks.then(|| started.elapsed()))
+            };
+            let ((counts, cost), blame, server) = futures::future::join3(counts, blamed, lenses).await;
+            Ok(Answer { targets, counts, cost, blame, server, rev })
         },
         move |v, answer, cx| {
             let Some(answer) = answer else { return };
@@ -465,6 +504,7 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
                     lens.server = Some((answer.rev, found));
                 }
             }
+            lens.cost = answer.cost.unwrap_or(lens.cost);
             let missing = answer.counts.iter().any(Option::is_none) && usages;
             if missing && lens.retries < RETRIES {
                 lens.retries += 1;
@@ -486,16 +526,19 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
             let text = v.state.read(cx).text().clone();
             let line = |n: usize| text.slice(text.line_start_offset(n)..text.line_end_offset(n)).to_string();
             let last = text.lines_len().saturating_sub(1);
-            let before = v.lens.rows.borrow().clone();
+            let before: HashMap<TargetKey, usize> = v.lens.rows.borrow().iter().filter_map(shown_count).collect();
             let mut rows = Vec::new();
             let implemented = if inheritors { v.decor.marks.implemented_rows() } else { HashMap::new() };
-            for t in &answer.targets {
+            // Those out of view keep what is known, so that no line moves when they are scrolled back.
+            let all = if v.decor.rev == answer.rev { all_targets(v) } else { answer.targets.clone() };
+            for t in &all {
                 // Counts read before usages were turned off are not shown either.
-                let count = usages.then(|| v.lens.counts.get(&key(t)).copied()).flatten();
-                let usages = count.or_else(|| {
-                    before.iter().find(|r| r.at == t.at && r.name == t.name).and_then(|r| r.usages.filter(|_| usages))
-                });
-                let author = blame.as_ref().and_then(|b| author_label(b, t.start as usize, t.end as usize));
+                let known = || v.lens.counts.get(&key(t)).or_else(|| before.get(&key(t))).copied();
+                let usages = usages.then(known).flatten();
+                let author = blame
+                    .as_ref()
+                    .filter(|_| KINDS.contains(&t.kind))
+                    .and_then(|b| author_label(b, t.start as usize, t.end as usize));
                 let inheritors = implemented.get(&t.at.line).map(|n| inheritors_label(t.kind, t.owner, *n));
                 if usages.is_none() && author.is_none() && inheritors.is_none() {
                     continue;
@@ -562,8 +605,12 @@ pub fn later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     view.lens.task = Some(task);
 }
 
+fn shown_count(row: &Row) -> Option<(TargetKey, usize)> {
+    Some(((row.at.line, row.at.col, row.name.clone()), row.usages?))
+}
+
 fn visible(state: &EditorState) -> Range<usize> {
-    state.visible_row_range().map_or(0..0, |r| r.start.saturating_sub(MARGIN)..r.end + MARGIN)
+    state.visible_row_range().unwrap_or(0..0)
 }
 
 /// Called from render: a scroll starts a pass of its own.
@@ -575,7 +622,9 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
     let scrolled = view.lens.seen.as_ref().is_some_and(|(rows, rev)| *rev == key.1 && *rows != key.0);
     view.lens.seen = Some(key);
     if scrolled {
-        later(view, AFTER, cx);
+        // Not sooner than the pass an edit is waiting for.
+        let delay = if view.lens.counts_rev == view.decor.rev { SCROLLED } else { AFTER };
+        later(view, delay, cx);
     }
 }
 
@@ -748,6 +797,30 @@ mod tests {
         assert_eq!(super::inheritors_label(Class, None, 2), "2 inheritors");
         assert_eq!(super::inheritors_label(Method, Some(Interface), 3), "3 implementations");
         assert_eq!(super::inheritors_label(Method, Some(Class), 1), "1 override");
+    }
+
+    #[test]
+    fn members_of_java_and_kotlin_types_have_a_lens() {
+        use ide_core::SymbolKind::{Class, Constant, Enum, EnumMember, Field, Method, Property, Variable};
+        for (kind, owner, language) in
+            [(Field, Class, "java"), (Constant, Class, "java"), (EnumMember, Enum, "java"), (Property, Class, "kotlin")]
+        {
+            assert!(super::is_member(kind, Some(owner), language), "{kind:?} in {language}");
+        }
+        assert!(!super::is_member(Variable, Some(Class), "java"));
+        assert!(!super::is_member(Field, Some(Method), "java"));
+        assert!(!super::is_member(Field, None, "java"));
+        assert!(!super::is_member(Field, Some(Class), "typescript"));
+    }
+
+    #[test]
+    fn the_nearest_declarations_are_counted_first() {
+        let mut lines: Vec<usize> = (0..60).collect();
+        super::nearest(&mut lines, &(10..50), |l| *l);
+        assert_eq!(lines, (10..50).collect::<Vec<_>>());
+        let mut lines: Vec<usize> = (0..45).collect();
+        super::nearest(&mut lines, &(20..30), |l| *l);
+        assert_eq!(lines, (5..45).collect::<Vec<_>>());
     }
 
     #[test]

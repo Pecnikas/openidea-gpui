@@ -172,6 +172,32 @@ fn a_class_of_an_installed_python_package_shows_its_subclasses_and_bases(cx: &mu
     wait(&mut rig, "the supertypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Chat", "ABC"])));
 }
 
+/// The servers without a type hierarchy still know the class a parameter's annotation names.
+#[gpui_kit::test]
+fn an_annotation_shows_the_hierarchy_of_the_class_it_names(cx: &mut TestAppContext) {
+    let source = b"class Base:\n    pass\nclass Child(Base):\n    pass\ndef f(x: Child):  # //def 2:6\n    pass\n";
+    let (mut rig, _) = common::rig_fake_with(cx, &[("app.py", source)], common::fake_python);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    let file = rig.project().join("app.py");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    wait(&mut rig, "the text", |cx| state.read_with(cx, |s, _| s.text().len() > 0));
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(4, 10), window, cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-h");
+    wait(&mut rig, "the subtypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Child"])));
+    let up = rig.cx.debug_bounds("hierarchy-up").expect("the Supertypes button").center();
+    rig.cx.simulate_click(up, Modifiers::default());
+    wait(&mut rig, "the supertypes", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Child", "Base"])));
+}
+
 /// On a call, the hierarchy is the called method's, not that of the method around the caret.
 #[gpui_kit::test]
 fn the_method_hierarchy_follows_the_call_at_the_caret(cx: &mut TestAppContext) {
@@ -225,4 +251,48 @@ fn expand_all_loads_every_level_and_collapse_all_closes_them(cx: &mut TestAppCon
     wait(&mut rig, "every level", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == want)));
     click(&mut rig, "hierarchy-collapse");
     wait(&mut rig, "the root alone", |cx| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx) == ["Base"])));
+}
+
+#[gpui_kit::test]
+fn type_hierarchy_opens_only_with_a_type_and_works_on_a_file_of_the_project_view(cx: &mut TestAppContext) {
+    use ide_gpui::workspace::ToolId;
+    let (mut rig, _) =
+        rig_fake(cx, &[("a.fk", SOURCE), ("b.fk", b"class Other\nclass Below < Other\n"), ("c.txt", b"x\n")]);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    let text = rig.project().join("c.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(text, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let state =
+        rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap().read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes("ctrl-h");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    wait(&mut rig, "the note", |cx| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.starts_with("No type at the caret")))
+    });
+    let open = |rig: &Rig| {
+        let (left, right, ..) = rig.ws.read_with(&rig.cx, |w, _| w.open_tools());
+        [left, right].contains(&Some(ToolId::Hierarchy))
+    };
+    assert!(!open(&rig) && rig.cx.debug_bounds("stripe-Hierarchy").is_none(), "the window stays closed");
+
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    let file = rig.project().join("b.fk");
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| {
+            t.select(file, cx);
+            let focus = gpui_kit::Focusable::focus_handle(t, cx);
+            window.focus(&focus, cx);
+        })
+    });
+    rig.cx.run_until_parked();
+    rig.cx.simulate_keystrokes("ctrl-h");
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.hierarchy());
+    let rows = |cx: &mut gpui_kit::VisualTestContext| cx.update(|_, cx| panel.update(cx, |p, cx| p.rows(cx)));
+    wait(&mut rig, "the subtypes", |cx| rows(cx).len() == 2);
+    assert_eq!(rows(&mut rig.cx), ["Other", "Below"]);
+    rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.refresh(window, cx)));
+    assert!(rows(&mut rig.cx).is_empty());
+    wait(&mut rig, "the subtypes again", |cx| rows(cx).len() == 2);
 }

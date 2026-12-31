@@ -15,6 +15,7 @@ use gpui_kit::*;
 use ide_build::maven;
 use ide_build::pom_edit::ArtifactKey;
 use ide_build::{BuildModel, BuildTool, MavenDependency, MavenModel, MavenPlugin, MavenProfile, MavenProject};
+use ide_core::event::LspRefreshKind;
 use ide_core::{IdeEvent, RequestId};
 use ide_host::ops::{self, Channel};
 use ide_run::RunConfig;
@@ -30,7 +31,8 @@ actions!(
         ToggleMavenSkipTests,
         ToggleMavenBasicPhases,
         OpenMavenSettingsXml,
-        ShowEffectivePom
+        ShowEffectivePom,
+        GenerateMavenWrapper
     ]
 );
 
@@ -179,6 +181,8 @@ pub enum Node {
         artifact: ArtifactKey,
         /// Its version, when a newer one can be looked up.
         version: Option<String>,
+        /// The version it is resolved to.
+        resolved: Option<String>,
         coordinates: String,
     },
     Run {
@@ -342,6 +346,7 @@ impl Tree<'_> {
                 direct: direct.clone(),
                 artifact: ArtifactKey::new(&d.group_id, &d.artifact_id),
                 version: upgradable(d),
+                resolved: d.version.clone(),
                 coordinates: label.clone(),
             };
             let children = d.children.iter().any(|c| c.resolved());
@@ -524,6 +529,9 @@ const MENU_BASIC: usize = 7;
 const MENU_UNLINK: usize = 8;
 const MENU_UPDATE: usize = 9;
 const MENU_EFFECTIVE: usize = 10;
+const MENU_WRAPPER: usize = 11;
+const MENU_SOURCES: usize = 12;
+const MENU_DOCUMENTATION: usize = 13;
 
 impl MavenPanel {
     pub fn new(
@@ -536,6 +544,12 @@ impl MavenPanel {
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => this.load(cx),
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. })
                 if created.iter().chain(modified).chain(removed).any(|p| is_build_file(p) || this.is_pom(p)) =>
+            {
+                this.load(cx)
+            }
+            // The Java server may just have downloaded an artifact that is published without a POM.
+            BackendEvent::Ide(IdeEvent::LspRefresh { kind: LspRefreshKind::JavaClasspath, .. })
+                if this.model.as_ref().is_some_and(|m| !m.missing_poms.is_empty()) =>
             {
                 this.load(cx)
             }
@@ -600,6 +614,19 @@ impl MavenPanel {
 
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
+    }
+
+    /// A line for each dependency whose POM the last reload did not find, with the first projects that use it.
+    pub fn missing_poms(&self) -> Vec<String> {
+        let missing = self.model.iter().flat_map(|m| &m.missing_poms);
+        missing
+            .map(|m| {
+                let more = if m.modules.len() > 3 { ", \u{2026}" } else { "" };
+                let projects = format!("{}{more}", m.modules[..m.modules.len().min(3)].join(", "));
+                let values = [("dependency", m.dependency.as_str()), ("projects", projects.as_str())];
+                crate::locale::messages("Missing POM: {dependency} ({projects})", &values)
+            })
+            .collect()
     }
 
     /// The labels of the rows on screen, indented by two spaces a level.
@@ -974,6 +1001,73 @@ impl MavenPanel {
         ws.update(cx, |w, cx| w.open_file(uri, None, window, cx));
     }
 
+    /// Generate Maven Wrapper: `mvnw`, `mvnw.cmd` and `.mvn/wrapper` in the folder of `project`, else of the first one,
+    /// written by the project's own Maven.
+    pub fn generate_wrapper(&mut self, project: Option<usize>, cx: &mut Context<Self>) {
+        let Some(project) = self.model.as_ref().and_then(|m| m.projects.get(project.unwrap_or(0))) else { return };
+        let (pom, name) = (project.pom.clone(), project.display_name.clone());
+        self.say(
+            Level::Info,
+            crate::locale::message("Generating the Maven Wrapper of {name}\u{2026}", "name", &name),
+            cx,
+        );
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            ops::build::maven_generate_wrapper(&host, &w, pom, RequestId::next()).await
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            this.update(cx, |this, cx| match done {
+                Ok(()) => {
+                    this.say(Level::Info, crate::locale::text("Maven Wrapper generated").to_string(), cx);
+                    this.reload(cx);
+                }
+                Err(e) => {
+                    let text = crate::locale::text("Cannot generate the Maven Wrapper");
+                    this.say(Level::Error, format!("{text}: {}", e.message), cx)
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Download Sources and Download Documentation: the JAR with the `classifier` of the dependency of the row, into
+    /// the local repository.
+    pub fn download_attachment(&mut self, key: &str, classifier: &'static str, cx: &mut Context<Self>) {
+        let node = self.rows(cx).into_iter().find(|r| r.key == key).map(|r| r.node);
+        let Some(Node::Dependency { project, artifact, resolved: Some(version), .. }) = node else { return };
+        let Some(pom) = self.model.as_ref().and_then(|m| m.projects.get(project)).map(|p| p.pom.clone()) else {
+            return;
+        };
+        let what = format!("{artifact}:{version}");
+        let (group, name) = (artifact.group_id, artifact.artifact_id);
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let (classifier, id) = (classifier.to_owned(), RequestId::next());
+            ops::build::maven_download_artifact(&host, &w, pom, group, name, version, classifier, id).await
+        });
+        cx.spawn(async move |this, cx| {
+            let done = task.await;
+            this.update(cx, |this, cx| {
+                let sources = classifier == "sources";
+                let said = |text: &str| crate::locale::message(text, "dependency", &what);
+                let (level, text) = match done {
+                    Ok(Some(_)) if sources => (Level::Info, said("Downloaded the sources of {dependency}")),
+                    Ok(Some(_)) => (Level::Info, said("Downloaded the documentation of {dependency}")),
+                    Ok(None) if sources => (Level::Warning, said("No sources are published for {dependency}")),
+                    Ok(None) => (Level::Warning, said("No documentation is published for {dependency}")),
+                    Err(e) => (Level::Error, format!("{}: {}", said("Cannot download {dependency}"), e.message)),
+                };
+                this.say(level, text, cx)
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn say(&self, level: Level, text: String, cx: &mut Context<Self>) {
+        self.workspace.update(cx, |w, cx| w.notify(level, text, cx)).ok();
+    }
+
     /// Update to Latest Version: writes the newest release of the dependency of the row where its version is declared,
     /// or manages it when another dependency brings it in, and reloads.
     pub fn update_dependency(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -1072,6 +1166,9 @@ impl MavenPanel {
             (MENU_SETTINGS, _) => self.open_settings_xml(window, cx),
             (MENU_UNLINK, Some(Node::Project(i))) => self.ask_unlink(i, window, cx),
             (MENU_EFFECTIVE, Some(Node::Project(i))) => self.show_effective_pom(Some(i), window, cx),
+            (MENU_WRAPPER, Some(Node::Project(i))) => self.generate_wrapper(Some(i), cx),
+            (MENU_SOURCES, _) => self.download_attachment(&key, "sources", cx),
+            (MENU_DOCUMENTATION, _) => self.download_attachment(&key, "javadoc", cx),
             (MENU_UPDATE, _) => self.update_dependency(&key, cx),
             (MENU_JUMP, _) => self.jump_to_dependency(&key, window, cx),
             (MENU_COPY, Some(Node::Dependency { coordinates, .. })) => {
@@ -1136,6 +1233,7 @@ impl MavenPanel {
                 R::item(MENU_OPEN, "Open pom.xml"),
                 R::item(MENU_EFFECTIVE, "Show Effective POM"),
                 R::item(MENU_SETTINGS, "Open settings.xml"),
+                R::item(MENU_WRAPPER, "Generate Maven Wrapper"),
                 R::Sep,
                 R::item(MENU_RELOAD, "Reload All Maven Projects"),
                 R::item(MENU_UNLINK, "Unlink Maven Projects\u{2026}"),
@@ -1143,12 +1241,16 @@ impl MavenPanel {
             Node::Folder(_) if key.ends_with(":lifecycle") => {
                 vec![R::item(MENU_BASIC, "Show Basic Phases Only").active(self.options.basic_phases)]
             }
-            Node::Dependency { version, .. } => {
+            Node::Dependency { version, resolved, .. } => {
                 let mut rows = vec![R::item(MENU_JUMP, "Jump to Source")];
                 if version.is_some() {
                     rows.push(R::item(MENU_UPDATE, "Update to Latest Version"));
                 }
                 rows.push(R::item(MENU_COPY, "Copy Coordinates"));
+                if resolved.is_some() {
+                    rows.push(R::item(MENU_SOURCES, "Download Sources"));
+                    rows.push(R::item(MENU_DOCUMENTATION, "Download Documentation"));
+                }
                 rows
             }
             _ => Vec::new(),
@@ -1349,11 +1451,15 @@ impl Render for MavenPanel {
                 },
             )))
             .children(plugin_buttons);
+        // The reload with a missing POM worked: only what that dependency needs itself is unknown.
         let banner = match &self.sync {
-            Sync::Running { message, .. } => Some((message.clone(), false)),
-            Sync::Idle => self.error.clone().map(|e| (e, true)),
+            Sync::Running { message, .. } => Some((message.lines().next().unwrap_or_default().to_owned(), p.fg_muted)),
+            Sync::Idle => match &self.error {
+                Some(error) => Some((error.lines().next().unwrap_or_default().to_owned(), p.danger)),
+                None => Some(self.missing_poms().join("\n")).filter(|t| !t.is_empty()).map(|t| (t, p.warning)),
+            },
         };
-        let banner = banner.map(|(text, error)| {
+        let banner = banner.map(|(text, color)| {
             div()
                 .id("maven-banner")
                 .debug_selector(|| "maven-banner".into())
@@ -1361,10 +1467,10 @@ impl Render for MavenPanel {
                 .px_2()
                 .py_1()
                 .text_size(metrics::fs_small())
-                .text_color(if error { p.danger } else { p.fg_muted })
+                .text_color(color)
                 .max_h(px(80.))
                 .overflow_y_scroll()
-                .child(text.lines().next().unwrap_or_default().to_owned())
+                .child(text)
         });
         let rows = self.rows(cx);
         let body = if rows.is_empty() {

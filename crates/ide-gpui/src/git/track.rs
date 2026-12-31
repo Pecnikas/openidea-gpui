@@ -5,7 +5,7 @@ use super::Git;
 use crate::prompt::{Choice, Prompt};
 use gpui_kit::*;
 use ide_host::ops;
-use ide_vcs::ChangeKind;
+use ide_vcs::{ChangeKind, VcsKind};
 use std::path::PathBuf;
 
 impl Git {
@@ -28,24 +28,37 @@ impl Git {
             let confirmation = crate::backend::effective_settings(&host, &w).vcs.confirmation;
             let policy = if created { confirmation.on_create } else { confirmation.on_delete };
             if !matches!(policy.as_str(), "ask" | "silently") {
-                return Ok((policy, Vec::new()));
+                return Ok((policy, Vec::new(), Vec::new()));
             }
-            let paths: Vec<PathBuf> = if host.remote_link().is_some() {
-                paths
+            let (mut git, mut svn) = (Vec::new(), Vec::new());
+            if host.remote_link().is_some() {
+                git = paths;
             } else {
                 let project = host.project(&w)?;
-                paths.into_iter().filter(|p| project.backend_of(p).is_none()).collect()
-            };
-            let files = still_wanted(&host, &w, created, paths).await?;
-            Ok((policy, files))
+                for path in paths {
+                    match project.backend_of(&path).map(|b| b.kind()) {
+                        None => git.push(path),
+                        Some(VcsKind::Subversion) if !created => svn.push(path),
+                        Some(_) => {}
+                    }
+                }
+            }
+            let git = still_wanted(&host, &w, created, git).await?;
+            Ok((policy, git, still_wanted(&host, &w, created, svn).await?))
         });
         cx.spawn_in(window, async move |this, cx| {
-            let Ok((policy, files)) = task.await else { return };
-            if files.is_empty() {
+            let Ok((policy, git, svn)) = task.await else { return };
+            let ask = policy != "silently";
+            let requests: Vec<_> = [(false, git), (true, svn)]
+                .into_iter()
+                .filter(|(_, files)| !files.is_empty())
+                .map(|(subversion, files)| Request { created, subversion, ask, root: root.clone(), files })
+                .collect();
+            if requests.is_empty() {
                 return;
             }
             this.update_in(cx, |this, window, cx| {
-                this.pending.push(Request { created, ask: policy != "silently", root, files });
+                this.pending.extend(requests);
                 this.wake_when_idle(window, cx);
                 this.flush(window, cx);
             })
@@ -113,7 +126,7 @@ impl Git {
     }
 
     fn offer_stage(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
-        let Request { created, files, .. } = &request;
+        let Request { created, subversion, files, .. } = &request;
         let created = *created;
         let name = match files.as_slice() {
             [one] => {
@@ -125,6 +138,9 @@ impl Git {
         let git = cx.entity();
         let (title, body, action) = if created {
             ("Add to Git", format!("Add {name} to Git?"), "Add")
+        } else if *subversion {
+            let body = crate::locale::message("Remove {name} from Subversion?", "name", &name);
+            ("Remove from Subversion", body, "Remove")
         } else {
             ("Stage the Deletion", format!("Stage the deletion of {name}?"), "Stage")
         };
@@ -170,6 +186,7 @@ async fn still_wanted(
 #[derive(Clone)]
 pub(super) struct Request {
     created: bool,
+    subversion: bool,
     ask: bool,
     root: Option<PathBuf>,
     files: Vec<PathBuf>,

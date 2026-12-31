@@ -501,9 +501,13 @@ pub(crate) fn delete_recorded(
     } else {
         ide_workspace::file_ops::delete(path)?;
     }
-    // A checkout backend opens the paths for delete; Git's hook is a no-op.
     if let Some(p) = project {
-        let _ = p.with_backend_of(path, |r| r.files_deleted(&paths));
+        let _ = p.with_backend_of(path, |backend| match super::svn::as_svn(backend) {
+            // The confirmation of the app schedules the deletion in Subversion (`vcs_stage`): scheduled here, it
+            // would take a file made again at this path with the next commit.
+            Some(_) => Ok(()),
+            None => backend.files_deleted(&paths),
+        });
     }
     Ok(undo)
 }
@@ -685,6 +689,9 @@ pub async fn fs_delete_files(
             }
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
             task.report(name, (total > 1.).then_some(i as f32 / total), false);
+            if let Some(Err(e)) = project.as_ref().map(|p| p.documents.check_not_library(path)) {
+                return Some(e);
+            }
             delete_recorded(project.as_deref(), path, false, permanently).err()
         };
         Ok(paths.iter().enumerate().map(delete).collect())

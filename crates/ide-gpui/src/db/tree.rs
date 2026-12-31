@@ -1,6 +1,7 @@
 //! The tree of the Database tool window: data sources, schemas, tables and their columns; several nodes can be
 //! selected, tables and views dropped together, and column names dragged into a console.
 
+use super::viewopts::Entry;
 use super::*;
 use crate::ctxpop::{self, Row as MenuRow};
 use ide_db::{DbTableKind, TableSize, assist};
@@ -33,7 +34,7 @@ pub(super) struct Tree {
     menu: Option<Point<Pixels>>,
     plugin: menu::PluginEntries,
     scroll: ScrollHandle,
-    show_sizes: bool,
+    pub(super) show_sizes: bool,
     sizes: HashMap<(String, String), HashMap<String, TableSize>>,
 }
 
@@ -48,6 +49,10 @@ impl Tree {
             show_sizes: crate::session::ui_load(&backend.dirs.data, SIZES_KEY).unwrap_or(false),
             sizes: HashMap::new(),
         }
+    }
+
+    pub(super) fn unmark(&mut self, gone: impl Fn(&Node) -> bool) {
+        self.marked.retain(|n| !gone(n));
     }
 
     pub(super) fn forget_sizes(&mut self, source: &str) {
@@ -263,7 +268,7 @@ impl DatabasePanel {
         if materialized != 0 && materialized != objects.len() {
             return None;
         }
-        objects.sort_by_key(|(_, kind)| *kind == DbTableKind::Table);
+        objects.sort_by_key(|(_, kind)| matches!(kind, DbTableKind::Table | DbTableKind::ForeignTable));
         Some(Drop { id: id.clone(), schema: schema.clone(), objects })
     }
 
@@ -415,6 +420,7 @@ impl DatabasePanel {
         let mut rows = vec![
             MenuRow::item(0, "Edit Data").when(one && opens && sql),
             MenuRow::item(1, "Open Query Console").when(source.is_some() && sql),
+            MenuRow::item(8, "Go to DDL").when(one && opens && sql),
             MenuRow::item(2, "Run SQL Script\u{2026}").when(!self.script_targets().is_empty() && self.script.is_none()),
             MenuRow::Sep,
             MenuRow::item(3, "Refresh"),
@@ -460,6 +466,7 @@ impl DatabasePanel {
                             5 => this.disconnect_selected(cx),
                             6 => this.remove_selected(cx),
                             7 => this.ask_drop(window, cx),
+                            8 => this.open_ddl(cx),
                             _ => this.tree.plugin.run(i - PLUGIN, window, cx),
                         }
                         cx.notify();
@@ -539,7 +546,7 @@ impl DatabasePanel {
                 detail: s.file.as_ref().map(|f| f.0.display().to_string()),
                 tip: None,
                 size: None,
-                icon: source_icon(s.driver),
+                icon: source_icon(s),
                 expanded: Some(open),
                 selector: format!("db-node-{}", s.name),
                 node,
@@ -568,8 +575,35 @@ impl DatabasePanel {
                 let sizes = self.tree.sizes.get(&key).filter(|_| self.tree.show_sizes);
                 let level = Shown { source: s, schema, sizes };
                 let tables = self.tables.get(&key).map_or(&[][..], Vec::as_slice);
-                for t in tables.iter().filter(|t| parent_of(schema, t, tables).is_none()) {
-                    self.table_rows(&level, t, tables, 2, &mut rows);
+                for entry in self.entries(top(schema, tables)) {
+                    let (prefix, members) = match entry {
+                        Entry::Table(t) => {
+                            self.table_rows(&level, t, tables, 2, &mut rows);
+                            continue;
+                        }
+                        Entry::Group(prefix, members) => (prefix, members),
+                    };
+                    let node = Node::Prefix(s.id.clone(), schema.clone(), prefix.to_owned());
+                    let open = self.expanded.contains(&node);
+                    rows.push(Row {
+                        depth: 2,
+                        label: prefix.to_owned(),
+                        detail: Some(members.len().to_string()),
+                        tip: None,
+                        size: None,
+                        icon: "db-prefix-group",
+                        expanded: Some(open),
+                        selector: format!("db-prefix-{}/{schema}/{prefix}", s.name),
+                        node,
+                    });
+                    if open {
+                        for t in members {
+                            let at = rows.len();
+                            self.table_rows(&level, t, tables, 3, &mut rows);
+                            rows[at].label = t.name[prefix.len()..].to_owned();
+                            rows[at].tip = Some(t.name.clone());
+                        }
+                    }
                 }
             }
         }
@@ -589,7 +623,7 @@ impl DatabasePanel {
             detail: t.comment.clone(),
             tip: None,
             size: level.sizes.and_then(|m| m.get(&t.name)).map(|t| size_text(t.total_bytes)),
-            icon: if t.kind == DbTableKind::Table { "db-table" } else { "db-view" },
+            icon: table_icon(t.kind),
             expanded: Some(open),
             selector: format!("db-node-{}/{schema}/{}", s.name, t.name),
             node: node.clone(),
@@ -643,12 +677,18 @@ impl DatabasePanel {
     }
 
     /// The node `node` is listed under: for a grouped partition the folder of its parent.
-    fn listed_under(&self, node: &Node) -> Option<Node> {
+    pub(super) fn listed_under(&self, node: &Node) -> Option<Node> {
         if let Node::Table(id, schema, name) = node
             && let Some(tables) = self.tables.get(&(id.clone(), schema.clone()))
             && let Some(parent) = tables.iter().find(|t| t.name == *name).and_then(|t| parent_of(schema, t, tables))
         {
             return Some(Node::Partitions(id.clone(), schema.clone(), parent.to_owned()));
+        }
+        if let Node::Table(id, schema, name) = node
+            && let Some(tables) = self.tables.get(&(id.clone(), schema.clone()))
+            && let Some(prefix) = self.group_of(name, top(schema, tables))
+        {
+            return Some(Node::Prefix(id.clone(), schema.clone(), prefix));
         }
         node.parent()
     }
@@ -661,6 +701,11 @@ struct Shown<'a> {
     sizes: Option<&'a HashMap<String, TableSize>>,
 }
 
+/// The tables of a schema that are not listed under another one.
+fn top<'a>(schema: &str, tables: &'a [TableInfo]) -> Vec<&'a TableInfo> {
+    tables.iter().filter(|t| parent_of(schema, t, tables).is_none()).collect()
+}
+
 /// The partitioned table of `tables` that `t` is a partition of; a partition of a table listed elsewhere has none.
 fn parent_of<'a>(schema: &str, t: &TableInfo, tables: &'a [TableInfo]) -> Option<&'a str> {
     let name = t.parent.as_deref()?.strip_prefix(schema)?.strip_prefix('.')?;
@@ -668,11 +713,23 @@ fn parent_of<'a>(schema: &str, t: &TableInfo, tables: &'a [TableInfo]) -> Option
     (parent.name != t.name).then_some(parent.name.as_str())
 }
 
-pub(super) fn source_icon(driver: DbDriver) -> &'static str {
-    match driver {
+pub(super) fn table_icon(kind: DbTableKind) -> &'static str {
+    match kind {
+        DbTableKind::Table => "db-table",
+        DbTableKind::ForeignTable => "db-foreign-table",
+        DbTableKind::View => "db-view",
+        DbTableKind::MaterializedView => "db-matview",
+    }
+}
+
+pub(super) fn source_icon(source: &DataSource) -> &'static str {
+    match source.driver {
         DbDriver::Sqlite => "db-sqlite",
         DbDriver::Postgres => "db-postgres",
+        DbDriver::Mysql if source.vendor == "mariadb" => "db-mariadb",
         DbDriver::Mysql => "db-mysql",
+        DbDriver::Oracle => "db-oracle",
+        DbDriver::Clickhouse => "db-clickhouse",
         DbDriver::Mongodb => "db-mongodb",
         _ => "db-database",
     }
@@ -715,7 +772,9 @@ impl Render for DatabasePanel {
                     .debug_selector(|| "db-network".into())
                     .small()
                     .ghost()
-                    .label("+ Network")
+                    .child(crate::icons::icon("plus", metrics::ICON, cx))
+                    .child(crate::locale::text_in_context("database", "Network"))
+                    .tooltip(crate::locale::text("Add a Data Source on a Server"))
                     .on_click(cx.listener(|this, _, window, cx| this.show_network(false, window, cx))),
             )
             .when(editable, |d| {
@@ -740,6 +799,7 @@ impl Render for DatabasePanel {
                 tool("db-console", "db-console", "Open Query Console", cx)
                     .on_click(cx.listener(|this, _, _, cx| this.open_console_for_selected(cx))),
             )
+            .child(self.view_button(cx))
             .when(self.selected_source().is_some_and(|id| self.connected.contains(&id)), |d| {
                 d.child(
                     tool("db-disconnect", "db-disconnect", "Disconnect", cx)
@@ -816,8 +876,11 @@ impl Render for DatabasePanel {
             .track_focus(&self.focus)
             .on_key_down(cx.listener(Self::key))
             .on_action(cx.listener(|this, _: &DropObjects, window, cx| this.ask_drop(window, cx)))
+            .on_action(cx.listener(|this, _: &GoToDdl, _, cx| this.open_ddl(cx)))
             .on_action(cx.listener(|this, _: &RunSqlScript, window, cx| this.ask_script(window, cx)))
             .on_action(cx.listener(|this, _: &ShowTableSizes, _, cx| this.toggle_sizes(cx)))
+            .on_action(cx.listener(|this, _: &GroupByPrefix, _, cx| this.toggle_prefix_groups(cx)))
+            .on_action(cx.listener(|this, _: &NaturalOrder, _, cx| this.toggle_natural_order(cx)))
             .size_full()
             .flex()
             .flex_col()
@@ -836,16 +899,14 @@ impl Render for DatabasePanel {
                     .track_scroll(&self.tree.scroll)
                     .children(list)
                     .when(empty, |d| {
-                        d.child(
-                            div()
-                                .p_3()
-                                .text_color(p.fg_muted)
-                                .child("Add a SQLite file with + or use Network for PostgreSQL and MySQL."),
-                        )
+                        d.child(div().p_3().text_color(p.fg_muted).child(crate::locale::text(
+                            "Add a SQLite file, or a PostgreSQL, MySQL, SQL Server or MongoDB server with Network.",
+                        )))
                     }),
             )
             .children(self.script_progress(cx))
             .children(self.tree_menu(cx))
+            .children(self.view_menu(cx))
             .into_any_element()
     }
 }

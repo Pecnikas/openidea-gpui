@@ -28,6 +28,16 @@ pub const FILE_DIFF: usize = 12;
 /// The first of the plugins' entries.
 const PLUGIN: usize = 100;
 
+/// What a branch of a Subversion working copy offers.
+fn svn_rows(b: &Branch, favorite: bool) -> Vec<Row> {
+    vec![
+        Row::item(CHECKOUT, "Checkout").when(!b.current),
+        Row::Sep,
+        Row::item(COPY_NAME, "Copy Branch Name"),
+        Row::item(FAVORITE, if favorite { "Remove from Favorites" } else { "Add to Favorites" }),
+    ]
+}
+
 /// Entries of the web's branch menu that have a host operation.
 pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
     let cur = current.unwrap_or("HEAD");
@@ -73,7 +83,8 @@ impl Git {
     /// The menu of branch `b`, with what plugins add to it.
     pub(super) fn branch_rows(&self, b: &Branch, cx: &App) -> Vec<Row> {
         let current = self.info.as_ref().and_then(|i| i.head.clone());
-        let mut rows = rows(b, current.as_deref(), self.is_favorite(b));
+        let favorite = self.is_favorite(b);
+        let mut rows = if self.only_svn() { svn_rows(b, favorite) } else { rows(b, current.as_deref(), favorite) };
         let entries = ui::git_menu(ui::GIT_BRANCH, &self.backend, cx);
         if !entries.is_empty() {
             rows.push(Row::Sep);
@@ -162,6 +173,10 @@ impl Git {
 
     /// Update Project: the options dialog, or an update with the configured method when the setting hides it.
     pub fn update_project(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The dialog chooses between merge and rebase, which Subversion does not have.
+        if self.only_svn() {
+            return self.update_current(cx);
+        }
         let shown = self.backend.call(cx, |host, w| async move {
             Ok(crate::backend::effective_settings(&host, &w).vcs.confirmation.show_update_options)
         });

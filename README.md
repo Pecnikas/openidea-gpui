@@ -20,10 +20,10 @@
 | --- | --- |
 | **0.2 s** | to open a project window |
 | **344 MB** | of memory with a 4,700-file project open |
-| **216 MB** | Linux download, app and remote server, no JVM or browser engine |
-| **111** | languages and file formats |
-| **89** | language servers and **15** debug adapters, preconfigured |
-| **12,500+** | automated tests |
+| **~250 MB** | Linux download, app and remote server, no JVM or browser engine |
+| **121** | languages and file formats |
+| **90** | language servers and **15** debug adapters, preconfigured |
+| **16,000+** | automated tests |
 
 <sub>Speed and memory: version 0.3.0 on Linux, 4 vCPU at 2.1 GHz, software rendering, median of 5 warm starts, language servers not counted.</sub>
 
@@ -51,6 +51,8 @@ Download the latest build from [Releases](https://github.com/Pecnikas/openidea-g
 tar xzf OpenIDEA-GPUI-*-linux-x86_64.tar.gz
 cd openidea-gpui-*/ && ./install.sh
 ```
+
+**Windows** (x86_64, new in 0.4.0): unpack the `.zip` and start `openidea-gpui.exe`. The build is not signed: if SmartScreen stops it, choose **More info → Run anyway**.
 
 ## Build from source
 

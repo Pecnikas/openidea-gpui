@@ -165,3 +165,58 @@ fn a_shortcut_shown_in_the_open_menu_runs_its_row(cx: &mut TestAppContext) {
     press("up right ctrl-alt-9");
     assert_eq!(picked.get(), 3);
 }
+
+/// A menu of twenty rows, the last of which has a submenu of twelve, in a window of `height`.
+fn tall_menu(cx: &mut TestAppContext, height: f32) -> Rig {
+    let inner = (100..112).map(|i| Row::item(i, format!("Inner {i}"))).collect();
+    let mut rows: Vec<Row> = (0..19).map(|i| Row::item(i, format!("Row {i}"))).collect();
+    rows.push(Row::Sub { label: "More".into(), rows: inner });
+    let mut rig = rig(cx);
+    rig.cx.update(|window, cx| window.replace_root(cx, |_, _| Menu { rows, picked: Default::default() }));
+    rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(600.), gpui_kit::px(height)));
+    rig.cx.run_until_parked();
+    rig
+}
+
+fn bounds(cx: &mut VisualTestContext, selector: &'static str) -> Option<gpui_kit::Bounds<gpui_kit::Pixels>> {
+    cx.run_until_parked();
+    cx.update(|window, _| window.refresh());
+    cx.run_until_parked();
+    cx.debug_bounds(selector)
+}
+
+#[gpui_kit::test]
+fn a_menu_taller_than_the_window_scrolls_between_marked_edges(cx: &mut TestAppContext) {
+    let mut rig = tall_menu(cx, 300.);
+    let inside =
+        |b: gpui_kit::Bounds<gpui_kit::Pixels>| b.top() >= gpui_kit::px(0.) && b.bottom() <= gpui_kit::px(300.);
+    let menu = bounds(&mut rig.cx, "own-keys").unwrap();
+    assert!(inside(menu), "{menu:?}");
+    let row = bounds(&mut rig.cx, "own-keys-0").unwrap().size.height;
+    assert_eq!(row, gpui_kit::px(28.), "rows are not squeezed");
+    assert!(bounds(&mut rig.cx, "own-keys-below").is_some(), "the lower edge says there is more");
+    assert!(bounds(&mut rig.cx, "own-keys-above").is_none());
+
+    // The keyboard brings the last row in view, and the arrow is then at the other edge.
+    rig.cx.simulate_keystrokes("end");
+    let last = bounds(&mut rig.cx, "own-keys-sub-19").unwrap();
+    let (above, menu) =
+        (bounds(&mut rig.cx, "own-keys-above").expect("rows above"), bounds(&mut rig.cx, "own-keys").unwrap());
+    assert!(last.top() >= above.bottom() && last.bottom() <= menu.bottom(), "{last:?} in {menu:?}");
+    assert!(bounds(&mut rig.cx, "own-keys-below").is_none());
+
+    // Its submenu is taller than the window too.
+    rig.cx.simulate_keystrokes("right end");
+    let last = bounds(&mut rig.cx, "own-keys-19-111").unwrap();
+    assert!(inside(last), "{last:?}");
+    assert!(bounds(&mut rig.cx, "own-keys-19-above").is_some());
+}
+
+#[gpui_kit::test]
+fn a_menu_that_fits_has_no_edges(cx: &mut TestAppContext) {
+    let mut rig = tall_menu(cx, 900.);
+    assert!(bounds(&mut rig.cx, "own-keys-below").is_none());
+    rig.cx.simulate_keystrokes("end right");
+    assert!(bounds(&mut rig.cx, "own-keys-19-100").is_some());
+    assert!(bounds(&mut rig.cx, "own-keys-19-below").is_none());
+}

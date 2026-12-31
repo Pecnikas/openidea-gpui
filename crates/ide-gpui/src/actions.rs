@@ -72,6 +72,10 @@ actions!(
         CopyPathWithLineNumber,
         CopyAbsolutePathWithLineNumber,
         EscapeEntities,
+        PageUp,
+        PageDown,
+        PageUpWithSelection,
+        PageDownWithSelection,
         TextStart,
         TextEnd,
         TextStartWithSelection,
@@ -1236,6 +1240,26 @@ pub fn fold_imports(state: &mut EditorState, cx: &mut Context<EditorState>) {
     state.set_folded(first, true, cx);
 }
 
+/// A file opens with the bodies of `methods` (their first and last rows) folded, but for the one the caret is in.
+pub fn fold_bodies(state: &mut EditorState, methods: &[(usize, usize)], cx: &mut Context<EditorState>) {
+    let caret = state.cursor_position().line as usize;
+    let text = state.text().to_string();
+    let lines: Vec<&str> = text.lines().collect();
+    let folds: Vec<(usize, usize)> = state.fold_candidates().iter().map(|f| (f.start_line, f.end_line)).collect();
+    for &(start, end) in methods.iter().filter(|(start, end)| !(start..=end).contains(&&caret)) {
+        // The first fold that ends with the method, a block in braces one row later, holds it from its first row on. Below
+        // a header of several rows another one starts at the brace.
+        let from = folds.partition_point(|f| f.0 < start);
+        let inside = || folds[from..].iter().take_while(|f| f.0 <= end);
+        let whole = inside().find(|f| f.1.abs_diff(end) <= 1);
+        let opens = |row: usize| lines.get(row).is_some_and(|l| l.trim_end().ends_with('{'));
+        let body = whole.and_then(|w| inside().filter(|f| f.1 == w.1).find(|f| opens(f.0)).or(Some(w)));
+        if let Some(body) = body {
+            state.set_folded(body.0, true, cx);
+        }
+    }
+}
+
 /// Every selection of the editor, the active one first.
 pub fn selections(state: &EditorState) -> Vec<Sel> {
     state
@@ -1888,6 +1912,14 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
         }
     }))
     .on_action(cx.listener(|this, _: &EscapeEntities, w, cx| edit(this, w, cx, crate::entities::encode)))
+    .on_action(cx.listener(|this, _: &PageUp, w, cx| this.state.update(cx, |s, cx| s.move_page(false, false, w, cx))))
+    .on_action(cx.listener(|this, _: &PageDown, w, cx| this.state.update(cx, |s, cx| s.move_page(true, false, w, cx))))
+    .on_action(cx.listener(|this, _: &PageUpWithSelection, w, cx| {
+        this.state.update(cx, |s, cx| s.move_page(false, true, w, cx))
+    }))
+    .on_action(cx.listener(|this, _: &PageDownWithSelection, w, cx| {
+        this.state.update(cx, |s, cx| s.move_page(true, true, w, cx))
+    }))
     .on_action(cx.listener(|this, _: &TextStart, _, cx| text_boundary(this, false, false, cx)))
     .on_action(cx.listener(|this, _: &TextEnd, _, cx| text_boundary(this, true, false, cx)))
     .on_action(cx.listener(|this, _: &TextStartWithSelection, _, cx| text_boundary(this, false, true, cx)))
@@ -2061,7 +2093,11 @@ pub fn attach(root: Div, cx: &mut Context<DocView>) -> Div {
             return;
         }
         if ch == Some('}') && crate::goblocks::brace(this, w, cx)
-            || ch.is_some_and(|c| crate::blocktags::key(this, c, w, cx))
+            || ch.is_some_and(|c| {
+                crate::closetag::key(this, c, w, cx)
+                    || crate::blocktags::key(this, c, w, cx)
+                    || crate::smartkeys::pair_key(this, c, w, cx)
+            })
         {
             cx.stop_propagation();
             return;

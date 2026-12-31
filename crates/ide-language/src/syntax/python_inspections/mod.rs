@@ -6,10 +6,13 @@ mod decorators;
 mod defaults;
 mod division;
 mod docstrings;
+mod exceptions;
 mod expressions;
+mod keys;
 mod literals;
 mod names;
 mod parentheses;
+mod properties;
 
 #[cfg(test)]
 mod tests;
@@ -18,6 +21,8 @@ use super::lines::LineIndex;
 use super::rewrites::{Edit, ancestors};
 use super::{python_facts, python_intentions::indent_at, python_intentions::line_start};
 use crate::{LanguageId, Syntax};
+use std::cell::OnceCell;
+use std::collections::HashSet;
 use std::ops::Range;
 use tree_sitter::{Node, Tree};
 
@@ -39,6 +44,8 @@ pub struct PythonProblem {
     pub range: crate::Range,
     pub message: String,
     pub fix: Option<PythonFix>,
+    /// Fixes this problem together with the others of the same place.
+    pub all: Option<PythonFix>,
     /// Renaming the element fixes it.
     pub rename: bool,
 }
@@ -77,6 +84,10 @@ pub const PYTHON_INSPECTIONS: &[PythonInspection] = &[
     inspection("python-decorator-outside-class", "PyDecorator", decorators::outside_class),
     inspection("python-default-argument", "PyDefaultArgument", defaults::mutable_defaults),
     inspection("python-division-by-zero", "PyDivisionByZero", division::by_zero),
+    inspection("python-set-function-to-literal", "PySetFunctionToLiteral", literals::set_calls),
+    inspection("python-broad-exception", "PyBroadException", exceptions::broad),
+    inspection("python-property-definition", "PyPropertyDefinition", properties::definitions),
+    inspection("python-duplicate-dict-keys", "PyDictDuplicateKeys", keys::duplicates),
 ];
 
 /// The text a check reads.
@@ -85,10 +96,24 @@ pub(super) struct Source<'a> {
     pub text: &'a str,
     /// One indent level.
     pub unit: &'a str,
-    pub option: &'a dyn Fn(&str) -> bool,
+    producer: &'static str,
+    options: &'a dyn Fn(&str, &str) -> bool,
+    read: &'a Read<'a>,
+}
+
+/// What several inspections read of a file, worked out once.
+#[derive(Default)]
+struct Read<'a> {
+    nodes: OnceCell<Vec<Node<'a>>>,
+    names: OnceCell<HashSet<&'a str>>,
 }
 
 impl<'a> Source<'a> {
+    /// Whether the option `key` of the inspection is on.
+    fn option(&self, key: &str) -> bool {
+        (self.options)(self.producer, key)
+    }
+
     fn of(&self, node: Node) -> &'a str {
         &self.text[node.byte_range()]
     }
@@ -98,17 +123,27 @@ impl<'a> Source<'a> {
     }
 
     /// Every node of the file, parents first.
-    fn each(&self, mut f: impl FnMut(Node<'a>)) {
-        let mut cursor = self.tree.walk();
-        loop {
-            f(cursor.node());
-            if cursor.goto_first_child() {
-                continue;
-            }
-            while !cursor.goto_next_sibling() {
-                if !cursor.goto_parent() {
-                    return;
-                }
+    fn each(&self, f: impl FnMut(Node<'a>)) {
+        self.read.nodes.get_or_init(|| nodes(self.tree)).iter().copied().for_each(f);
+    }
+
+    /// Every name the file binds, imports included: a call of one of them is not a built-in.
+    fn names(&self) -> &HashSet<&'a str> {
+        self.read.names.get_or_init(|| names::file_names(self))
+    }
+}
+
+fn nodes(tree: &Tree) -> Vec<Node<'_>> {
+    let mut out = Vec::with_capacity(tree.root_node().descendant_count());
+    let mut cursor = tree.walk();
+    loop {
+        out.push(cursor.node());
+        if cursor.goto_first_child() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                return out;
             }
         }
     }
@@ -119,12 +154,13 @@ pub(super) struct Found {
     bytes: Range<usize>,
     message: String,
     fix: Option<PythonFix>,
+    all: Option<PythonFix>,
     rename: bool,
 }
 
 impl Found {
     fn new(bytes: Range<usize>, message: impl Into<String>) -> Self {
-        Self { bytes, message: message.into(), fix: None, rename: false }
+        Self { bytes, message: message.into(), fix: None, all: None, rename: false }
     }
 
     fn fix(mut self, title: impl Into<String>, edits: Vec<Edit>) -> Self {
@@ -158,12 +194,12 @@ impl Syntax {
             }
             let index = LineIndex::new(text);
             let silenced = python_facts::suppressions(tree, text, &index);
-            let mut out = Vec::new();
+            let (mut out, read) = (Vec::new(), Read::default());
             for inspection in PYTHON_INSPECTIONS.iter().filter(|i| enabled(i.producer)) {
                 let mut found = Vec::new();
-                let option = |key: &str| option(inspection.producer, key);
-                (inspection.find)(&Source { tree, text, unit, option: &option }, &mut found);
-                for Found { bytes, message, fix, rename } in found {
+                let source = Source { tree, text, unit, producer: inspection.producer, options: &option, read: &read };
+                (inspection.find)(&source, &mut found);
+                for Found { bytes, message, fix, all, rename } in found {
                     let range = index.range(bytes.start, bytes.end);
                     let covered = |s: &crate::PythonSuppression| {
                         s.ids.iter().any(|id| id == inspection.suppress || id == "ALL")
@@ -171,7 +207,15 @@ impl Syntax {
                             && range.start <= s.range.end
                     };
                     if !silenced.iter().any(covered) {
-                        out.push(PythonProblem { producer: inspection.producer, bytes, range, message, fix, rename });
+                        out.push(PythonProblem {
+                            producer: inspection.producer,
+                            bytes,
+                            range,
+                            message,
+                            fix,
+                            all,
+                            rename,
+                        });
                     }
                 }
             }

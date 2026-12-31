@@ -110,7 +110,8 @@ fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.simulate_keystrokes("alt-enter");
     let s = state.clone();
-    rig.until("the action", |cx| {
+    // The list waits on a timer until the host has the text.
+    rig.until_clocked("the action", |cx| {
         s.read_with(cx, |s, _| s.code_action_menu_state().items.iter().any(|i| i.action.title == title))
     });
     let index = state
@@ -318,6 +319,46 @@ fn mistakes_in_a_pom_are_marked_and_what_is_missing_is_added(cx: &mut TestAppCon
     rig.cx.simulate_input("2");
     assert_eq!(text_of(&rig, &view), pom(&properties("text"), "      <version>2</version>\n"));
     until(&mut rig, &[]);
+}
+
+#[gpui_kit::test]
+fn a_maven_property_leads_to_its_value_and_lists_its_usages(cx: &mut TestAppContext) {
+    let parent = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <groupId>g</groupId><artifactId>parent</artifactId><version>1</version><packaging>pom</packaging>\n  <properties>\n    <lib.version>3.14</lib.version>\n  </properties>\n  <modules><module>app</module><module>web</module></modules>\n</project>\n";
+    let module = |name: &str| {
+        format!(
+            "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  <parent><groupId>g</groupId><artifactId>parent</artifactId><version>1</version></parent>\n  <artifactId>{name}</artifactId>\n  <description>${{lib.version}}</description>\n</project>\n"
+        )
+    };
+    let (app, web) = (module("app"), module("web"));
+    let files: [(&str, &[u8]); 4] = [
+        ("pom.xml", parent.as_bytes()),
+        ("app/pom.xml", app.as_bytes()),
+        ("web/pom.xml", web.as_bytes()),
+        ("A.java", b""),
+    ];
+    let mut rig = rig_java(cx, &files);
+    let view = open_at(&mut rig, "app/pom.xml", "${lib");
+    let (doc, root) = (view.read_with(&rig.cx, |v, _| v.doc), rig.project().to_path_buf());
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let found = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let to = found.clone();
+    rig.cx.update(|_, cx| {
+        let task = backend.call(cx, move |host, w| async move {
+            let (id, pos) = (ide_core::RequestId::next(), ide_core::Pos::new(4, 18));
+            ide_gpui::hints::references(&host, &w, id, doc, pos, false).await
+        });
+        cx.spawn(async move |_| *to.borrow_mut() = Some(task.await)).detach()
+    });
+    rig.until("the usages", |_| found.borrow().is_some());
+    let found = found.borrow_mut().take().unwrap().unwrap().locations;
+    let place = |l: &ide_core::Location| {
+        let name = l.path.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        (name, l.range.start.line)
+    };
+    let mut places: Vec<_> = found.iter().map(place).collect();
+    places.sort();
+    assert_eq!(places, [("app/pom.xml", 4), ("pom.xml", 4), ("web/pom.xml", 4)].map(|(p, l)| (p.to_owned(), l)));
+    leads_to(&mut rig, "pom.xml", 4);
 }
 
 #[gpui_kit::test]

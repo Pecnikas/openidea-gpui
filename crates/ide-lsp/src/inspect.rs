@@ -265,7 +265,11 @@ impl LspManager {
         let reports = targets.iter().map(|t| async {
             let mut opened = scope::TransientFiles::empty(self, t);
             let raw = if t.caps().has("diagnosticProvider") {
-                opened.hold(&snapshot, language, text);
+                if t.server.name == "eslint" {
+                    opened.hold_as(path, &snapshot, language, text);
+                } else {
+                    opened.hold(&snapshot, language, text);
+                }
                 self.pull_diagnostics(t, &opened.files[0].1, cancel, opts.timeout).await
             } else {
                 let receiver = opened.hold_for_diagnostics(&snapshot, language, text);

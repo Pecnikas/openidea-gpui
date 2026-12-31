@@ -171,6 +171,62 @@ fn a_run_of_single_line_imports_opens_folded(cx: &mut TestAppContext) {
     assert!(view(&rig).read_with(&rig.cx, |v, cx| v.state.read(cx).display_map().is_folded_at(0)));
 }
 
+#[gpui_kit::test]
+fn method_bodies_open_folded_when_the_setting_is_on(cx: &mut TestAppContext) {
+    let java = "class A {\n    void a(\n        int x\n    ) {\n        b();\n    }\n\n    int c() {\n        return 1;\n    }\n}\n";
+    let py = "def a():\n    x = 1\n    return x\n\n\ndef b():\n    y = 1\n    return y\n";
+    let mut rig = rig_with(cx, &files(&[("A.java", java), ("B.java", java), ("a.py", py)]));
+    let folded = |rig: &Rig| {
+        view(rig).read_with(&rig.cx, |v, cx| {
+            v.state.read(cx).display_map().folded_ranges().iter().map(|f| f.start_line).collect::<Vec<_>>()
+        })
+    };
+    open(&mut rig, "A.java");
+    let v = view(&rig);
+    rig.until_clocked("the outline", |cx| v.read_with(cx, |v, _| !v.decor.outline.is_empty()));
+    rig.cx.run_until_parked();
+    assert_eq!(folded(&rig), Vec::<usize>::new(), "off by default");
+
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (key, global) = ("editor.folding.methodBodies", ide_workspace::SettingsScope::Global);
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, global, key.into(), "true".into()).unwrap();
+    for (name, want) in [("B.java", vec![3, 7]), ("a.py", vec![5])] {
+        let file = rig.project().join(name);
+        rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+        let ws = rig.ws.clone();
+        rig.until("the next tab", |cx| {
+            ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path.ends_with(name)))
+        });
+        let v = view(&rig);
+        rig.until_clocked("the folds", |cx| {
+            cx.update(|window, _| window.refresh());
+            v.read_with(cx, |v, cx| !v.state.read(cx).display_map().folded_ranges().is_empty())
+        });
+        assert_eq!(folded(&rig), want, "{name}: the body at the caret stays open");
+    }
+    rig.cx.executor().advance_clock(std::time::Duration::from_secs(1));
+}
+
+#[gpui_kit::test]
+fn a_page_is_an_action_and_shift_selects_it(cx: &mut TestAppContext) {
+    let text: String = (0..300).map(|i| format!("line {i}\n")).collect();
+    let mut rig = rig_with(cx, &[("a.txt", text.as_bytes())]);
+    open(&mut rig, "a.txt");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    press(&mut rig, "pagedown");
+    let page = selected(&rig).start;
+    assert!(page > 0);
+    rig.cx.dispatch_action(ide_gpui::actions::PageUp);
+    assert_eq!(selected(&rig), 0..0);
+    rig.cx.dispatch_action(ide_gpui::actions::PageDown);
+    assert_eq!(selected(&rig), page..page);
+    press(&mut rig, "shift-pageup");
+    assert_eq!(selected(&rig), 0..page);
+    rig.cx.dispatch_action(ide_gpui::actions::PageDownWithSelection);
+    assert_eq!(selected(&rig), page..page);
+}
+
 fn carets(rig: &Rig) -> Vec<std::ops::Range<usize>> {
     view(rig).read_with(&rig.cx, |v, cx| v.state.read(cx).selections().into_iter().map(|(r, _)| r).collect())
 }

@@ -34,11 +34,14 @@ use gpui_kit::*;
 
 /// The editor text field, without the single-line fields of dialogs and search boxes.
 pub const EDITOR: &str = "Input && mode == editor";
+/// The editor while Parameter Info shows several signatures.
+pub const OVERLOADS: &str = "ParameterOverloads > Input && mode == editor";
 /// Off while a dialog is over the workspace (`dialog::shield`): these would act on what is beneath it.
 pub const WS: &str = "Workspace && !Modal";
 /// What a dialog leaves on: Close Tab closes it, the others are about the window or the app.
 const ALWAYS: &str = "Workspace";
 const MARKDOWN: &str = "MarkdownEditor > Input && mode == editor";
+const HTTP: &str = "HttpEditor > Input && mode == editor";
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -128,6 +131,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-shift-c", crate::mdstyle::ToggleCodeSpan, Some(MARKDOWN)),
         KeyBinding::new("ctrl-shift-u", crate::mdstyle::CreateLink, Some(MARKDOWN)),
         KeyBinding::new("ctrl-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("ctrl-enter", crate::httpclient::RunHttpRequest, Some(HTTP)),
         KeyBinding::new("ctrl-enter", crate::agent::SendPrompt, Some("AgentComposer || AgentQuestion")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitTree")),
         KeyBinding::new("ctrl-enter", crate::git::CommitChanges, Some("CommitMessage > Input")),
@@ -191,6 +195,7 @@ pub fn bind(cx: &mut App) {
         // scratch.new
         KeyBinding::new("cmd-shift-n", crate::scratch::NewScratchFile, ws),
         KeyBinding::new("cmd-enter", crate::db::ExecuteQuery, Some("DbConsole")),
+        KeyBinding::new("cmd-enter", crate::httpclient::RunHttpRequest, Some(HTTP)),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-f2", crate::db::StopQuery, Some("DbConsole")),
         KeyBinding::new("cmd-f2", crate::db::StopQuery, Some("DbConsole")),
@@ -210,6 +215,7 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-y", crate::db::DeleteRows, Some("DbGrid")),
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("alt-delete", crate::db::DeleteRows, Some("DbGrid")),
+        KeyBinding::new(if MAC { "cmd-b" } else { "ctrl-b" }, crate::db::GoToDdl, Some("DatabasePanel")),
         KeyBinding::new("delete", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("cmd-backspace", crate::db::DropObjects, Some("DatabasePanel")),
         KeyBinding::new("alt-enter", crate::db::ExpandColumnList, Some("DbConsole")),
@@ -307,6 +313,7 @@ pub fn bind(cx: &mut App) {
         #[cfg(not(target_os = "macos"))]
         KeyBinding::new("ctrl-alt-[", crate::wintabs::PreviousProjectWindow, Some(ALWAYS)),
         KeyBinding::new("cmd-shift-f12", crate::wintabs::HideAllToolWindows, ws),
+        KeyBinding::new("shift-escape", crate::wintabs::HideActiveToolWindow, ws),
         KeyBinding::new("cmd-shift-'", crate::wintabs::MaximizeToolWindow, ws),
         // editor.splitRight, nextSplitter, prevSplitter
         KeyBinding::new("cmd-\\", SplitRight, ws),
@@ -366,6 +373,17 @@ pub fn bind(cx: &mut App) {
         // code.extendSelection / shrinkSelection
         KeyBinding::new("alt-up", ExtendSelection, ed),
         KeyBinding::new("alt-down", ShrinkSelection, ed),
+        // While Parameter Info shows several signatures these switch between them.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-up", crate::lsp::PreviousMethodOverload, Some(OVERLOADS)),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("alt-down", crate::lsp::NextMethodOverload, Some(OVERLOADS)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-up", crate::lsp::PreviousMethodOverload, Some(OVERLOADS)),
+        #[cfg(not(target_os = "macos"))]
+        KeyBinding::new("ctrl-down", crate::lsp::NextMethodOverload, Some(OVERLOADS)),
+        KeyBinding::new("shift-pageup", crate::actions::PageUpWithSelection, ed),
+        KeyBinding::new("shift-pagedown", crate::actions::PageDownWithSelection, ed),
         // code.duplicateLine, deleteLine, moveLine, moveStatement
         KeyBinding::new("cmd-d", DuplicateLine, ed),
         KeyBinding::new("cmd-backspace", DeleteLine, ed),
@@ -790,6 +808,14 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<ViewStructure>("Tool Windows", "toolwindow.structure", "Structure"),
         a::<ViewGit>("Tool Windows", "toolwindow.git", "Git"),
         a::<ViewCommit>("Tool Windows", "toolwindow.commit", "Commit"),
+        a::<crate::menus::ViewBuild>("Tool Windows", "toolwindow.build", "Build"),
+        a::<crate::menus::ViewGradle>("Tool Windows", "toolwindow.gradle", "Gradle"),
+        a::<crate::menus::ViewMaven>("Tool Windows", "toolwindow.maven", "Maven"),
+        a::<crate::menus::ViewSbt>("Tool Windows", "toolwindow.sbt", "sbt"),
+        a::<crate::menus::ViewCargo>("Tool Windows", "toolwindow.cargo", "Cargo"),
+        a::<crate::menus::ViewHierarchy>("Tool Windows", "toolwindow.hierarchy", "Hierarchy"),
+        a::<crate::menus::ViewInspection>("Tool Windows", "toolwindow.inspection", "Inspection Results"),
+        a::<crate::menus::ViewCoverage>("Tool Windows", "toolwindow.coverage", "Coverage"),
         a::<ViewTerminal>("Tool Windows", "toolwindow.terminal", "Terminal"),
         a::<DetachTerminal>("Tool Windows", "toolwindow.terminal.detach", "Detach Terminal"),
         a::<DockTerminal>("Tool Windows", "toolwindow.terminal.dock", "Dock Terminal"),
@@ -824,6 +850,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Choose Lookup Item Replace",
         ),
         a::<ParameterInfo>("Code", "code.parameterInfo", "Parameter Info"),
+        a::<crate::lsp::PreviousMethodOverload>("Code", "code.previousMethodOverload", "Previous Method Overload"),
+        a::<crate::lsp::NextMethodOverload>("Code", "code.nextMethodOverload", "Next Method Overload"),
         a::<QuickDocumentation>("Code", "code.quickDocumentation", "Quick Documentation"),
         a::<crate::lsp::ExpressionTypeInfo>("View", "code.expressionTypeInfo", "Expression Type Info"),
         a::<crate::lsp::ExternalDocumentation>("View", "code.externalDocumentation", "External Documentation"),
@@ -922,6 +950,10 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::mdstyle::CreateLink>("Markdown", "markdown.createLink", "Create Link"),
         a::<crate::mdexport::ExportMarkdown>("Markdown", "markdown.exportHtml", "Export Markdown File to HTML\u{2026}"),
         a::<EscapeEntities>("Edit", "code.escapeEntities", "Encode XML/HTML Special Characters"),
+        a::<crate::actions::PageUp>("Edit", "editor.pageUp", "Page Up"),
+        a::<crate::actions::PageDown>("Edit", "editor.pageDown", "Page Down"),
+        a::<crate::actions::PageUpWithSelection>("Edit", "editor.pageUpWithSelection", "Page Up with Selection"),
+        a::<crate::actions::PageDownWithSelection>("Edit", "editor.pageDownWithSelection", "Page Down with Selection"),
         a::<TextStart>("Edit", "editor.textStart", "Move Caret to Text Start"),
         a::<TextEnd>("Edit", "editor.textEnd", "Move Caret to Text End"),
         a::<TextStartWithSelection>("Edit", "editor.textStartWithSelection", "Move Caret to Text Start with Selection"),
@@ -1007,14 +1039,17 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::wintabs::NextProjectWindow>("Window", "window.next", "Next Project Window"),
         a::<crate::wintabs::PreviousProjectWindow>("Window", "window.previous", "Previous Project Window"),
         a::<crate::wintabs::HideAllToolWindows>("Window", "toolwindow.hideAll", "Hide All Tool Windows"),
+        a::<crate::wintabs::HideActiveToolWindow>("Window", "toolwindow.hideActive", "Hide Active Tool Window"),
         a::<crate::wintabs::ToggleLeftToolWindows>("Window", "toolwindow.toggleLeft", "Toggle Left Tool Windows"),
         a::<crate::wintabs::ToggleRightToolWindows>("Window", "toolwindow.toggleRight", "Toggle Right Tool Windows"),
         a::<crate::wintabs::ToggleBottomToolWindows>("Window", "toolwindow.toggleBottom", "Toggle Bottom Tool Windows"),
         a::<crate::wintabs::MaximizeToolWindow>("Window", "toolwindow.maximize", "Maximize Tool Window"),
         a::<crate::wintabs::MaximizeActiveView>("Window", "window.maximizeActiveView", "Maximize Active View"),
         a::<RunSelected>("Run", "run.run", "Run"),
+        a::<crate::httpclient::RunHttpRequest>("Tools", "http.runRequest", "Run HTTP Request at Caret"),
         a::<crate::xmldtd::GenerateDtd>("Tools", "xml.generateDtd", "Generate DTD from XML File"),
         a::<crate::cargo::ShowPublishOrder>("Run", "cargo.showPublishOrder", "Show Publish Order"),
+        a::<crate::maven::GenerateMavenWrapper>("Tools", "maven.generateWrapper", "Generate Maven Wrapper"),
         a::<InstallCMake>("Run", "run.cmakeInstall", "CMake Install…"),
         a::<ImportIdeaRuns>("Run", "run.importJetBrains", "Import JetBrains Run Configurations…"),
         a::<crate::testtree::ToggleNavigateWithSingleClick>(
@@ -1030,6 +1065,7 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Configure Python Interpreter",
         ),
         a::<crate::python::PythonInterpreterSettings>("Tools", "python.interpreterSettings", "Interpreter Settings"),
+        a::<crate::pyconsole::RunFileInPythonConsole>("Tools", "python.console.runFile", "Run File in Python Console"),
         a::<crate::pyconsole::ClearPythonConsole>("Tools", "python.console.clear", "Clear Console"),
         a::<crate::pyconsole::ShowVariables>("Tools", "python.console.showVariables", "Show Variables"),
         a::<FlutterChooseDevice>("Flutter", "run.flutterChooseDevice", "Choose Flutter Device"),
@@ -1145,6 +1181,9 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::db::EditOrdering>("Tools", "db.editOrdering", "Edit Ordering"),
         a::<crate::db::RunSqlScript>("Tools", "db.runSqlScript", "Run SQL Script\u{2026}"),
         a::<crate::db::ShowTableSizes>("Tools", "db.showTableSizes", "Show Table Sizes"),
+        a::<crate::db::GroupByPrefix>("Tools", "db.groupByPrefix", "Group Schema Objects by Prefix"),
+        a::<crate::db::NaturalOrder>("Tools", "db.naturalOrder", "Use Natural Order When Sorting"),
+        a::<crate::db::GoToDdl>("Tools", "db.goToDdl", "Go to DDL"),
         a::<crate::db::DropObjects>("Tools", "db.drop", "Drop Tables and Views\u{2026}"),
     ]
 }

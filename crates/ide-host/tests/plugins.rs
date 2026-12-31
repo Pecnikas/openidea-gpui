@@ -28,6 +28,7 @@ struct TestWorkspace {
     trusted: bool,
     project_queries_left: Mutex<Option<usize>>,
     event_read_gate: Mutex<Option<EventReadGate>>,
+    on_write_check: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// (producer, path) → published diagnostics.
     diagnostics: Mutex<std::collections::BTreeMap<(String, PathBuf), Vec<ide_core::Diagnostic>>>,
     /// plugin → its settings as the user set them.
@@ -52,6 +53,7 @@ impl TestWorkspace {
             trusted: true,
             project_queries_left: Mutex::new(None),
             event_read_gate: Mutex::new(None),
+            on_write_check: Mutex::new(None),
             diagnostics: Mutex::default(),
             settings: Mutex::default(),
             global_settings: Mutex::default(),
@@ -178,6 +180,10 @@ impl PluginWorkspace for TestWorkspace {
         self.documents.text_of(path)
     }
     fn buffer_dirty(&self, path: &Path) -> bool {
+        let on_check = self.on_write_check.lock().take();
+        if let Some(on_check) = on_check {
+            on_check();
+        }
         self.documents.by_path(path).is_some_and(|doc| self.documents.is_dirty(doc).unwrap_or(false))
     }
     fn document(&self, path: &Path) -> Option<(u64, String)> {
@@ -582,6 +588,39 @@ fn read_file_is_confined_to_the_project() {
     let err = f.host.run_command("misbehave", "read", Some("src/notes.txt"), inv).unwrap_err().message;
     assert!(err.contains("no project is open"), "{err}");
     assert_eq!(f.run("misbehave", "root", None).unwrap().unwrap(), to_ipc(&f.project));
+    assert_eq!(f.status("misbehave"), PluginStatus::Active);
+}
+
+/// `project.read-files` reads each path as `read-file`, in order, and refuses oversized batches.
+#[test]
+fn read_files_reads_like_read_file_in_order_and_bounds_batches() {
+    let f = fixture(Limits::default());
+    f.install(&misbehave_pkg());
+    std::fs::write(f.project.join("src/other.txt"), "other\n").unwrap();
+    std::fs::write(f.project.join("src/bad.bin"), [0xff, 0xfe]).unwrap();
+    let abs = f.project.join("src/other.txt");
+    f.workspace.open("src/notes.txt", &[]);
+    f.workspace.type_text("src/notes.txt", "typed ");
+    let paths = ["src/notes.txt", abs.to_str().unwrap(), "src/missing.txt", "../secret.txt", "src/bad.bin"];
+    let out = f.run("misbehave", "read-files", Some(&paths.join("\n"))).unwrap().unwrap();
+    assert_eq!(out, r#"[Some("typed one two three\nfour five\n"), Some("other\n"), None, None, None]"#);
+    // Without a project there is nothing to read.
+    let inv = Invocation::default();
+    let err = f.host.run_command("misbehave", "read-files", Some("src/notes.txt"), inv).unwrap_err().message;
+    assert!(err.contains("no project is open"), "{err}");
+    // A single file over 16 MiB is `None`; more than 16 MiB of text total is invalid.
+    std::fs::write(f.project.join("src/big.txt"), vec![b'a'; (16 << 20) + 1]).unwrap();
+    let out = f.run("misbehave", "read-files", Some("src/big.txt")).unwrap().unwrap();
+    assert_eq!(out, "[None]");
+    std::fs::write(f.project.join("src/a9.txt"), vec![b'a'; 9 << 20]).unwrap();
+    std::fs::write(f.project.join("src/b9.txt"), vec![b'b'; 9 << 20]).unwrap();
+    let two = "src/a9.txt\nsrc/b9.txt";
+    let err = f.run("misbehave", "read-files", Some(two)).unwrap_err();
+    assert!(err.contains("split"), "{err}");
+    // More than 512 paths is invalid before reading.
+    let many = vec!["src/notes.txt"; 513].join("\n");
+    let err = f.run("misbehave", "read-files", Some(&many)).unwrap_err();
+    assert!(err.contains("512") && err.contains("split"), "{err}");
     assert_eq!(f.status("misbehave"), PluginStatus::Active);
 }
 
@@ -1164,6 +1203,207 @@ fn fs_read_range_reads_large_files_under_the_existing_grants() {
     assert_eq!(read(&dir, 0, 0).unwrap_err().kind, ErrorKind::InvalidInput);
 }
 
+fn write_session_fixture() -> (Fixture, PathBuf) {
+    let f = fixture(Limits { idle_timeout: Some(Duration::ZERO), ..Limits::default() });
+    f.host.install_from_dir(&sample("private-dir"), &Consent::default()).unwrap();
+    let dir = f.run("test.private-dir", "directory", None).unwrap().unwrap();
+    (f, PathBuf::from(dir))
+}
+
+#[test]
+fn fs_write_session_rejects_an_arrival_or_change_after_save_as_confirmation() {
+    let (f, dir) = write_session_fixture();
+    let source = dir.join("in.txt");
+    let target = dir.join("out.txt");
+    std::fs::write(&source, b"ERROR").unwrap();
+    let path = target.to_str().unwrap();
+    let args = format!("{}\n{path}", source.display());
+    for content in ["first arrival", "second longer version"] {
+        let (selected, _) =
+            run_and_answer_for(&f, "test.private-dir", "choose-save", None, Some(&[path]), Duration::ZERO);
+        assert_eq!(selected.unwrap().as_deref(), Some(path));
+        std::fs::write(&target, content).unwrap();
+        assert!(f.run("test.private-dir", "replace-error", Some(&args)).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), content);
+    }
+    run_and_answer_for(&f, "test.private-dir", "choose-save", None, Some(&[path]), Duration::ZERO).0.unwrap();
+    f.run("test.private-dir", "replace-error", Some(&args)).unwrap();
+    assert_eq!(std::fs::read(target).unwrap(), b"WARNING");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "successful Save As left a backup");
+    assert!(!f.take_events().iter().any(|(_, event)| matches!(event,
+        PluginEvent::Notification { title, .. } if title == "File save"
+    )));
+}
+
+#[test]
+fn fs_write_session_replaces_across_chunks_on_save_as_and_in_place() {
+    let (f, dir) = write_session_fixture();
+    let source = dir.join("events.bin");
+    let copy = dir.join("copy.bin");
+    // Larger than read-bytes/write-bytes allow, with ER|ROR split across two 1 MiB reads.
+    let mut bytes = vec![0xff; 17 << 20];
+    let start = (1 << 20) - 2;
+    bytes[..4].copy_from_slice(b"\xef\xbb\xbf\0");
+    bytes[start..start + 5].copy_from_slice(b"ERROR");
+    bytes[start + 5..start + 9].copy_from_slice(b"\r\n\0\n");
+    *bytes.last_mut().unwrap() = 0x80;
+    std::fs::write(&source, &bytes).unwrap();
+
+    let replace = |target: &Path| {
+        let arg = format!("{}\n{}", source.display(), target.display());
+        f.run("test.private-dir", "replace-error", Some(&arg)).unwrap();
+    };
+    replace(&copy);
+    assert!(std::fs::read(&source).unwrap() == bytes, "Save As must leave the source untouched");
+    bytes.splice(start..start + 5, *b"WARNING");
+    assert!(std::fs::read(&copy).unwrap() == bytes, "Save As changed bytes outside the match");
+    replace(&source);
+    assert!(std::fs::read(&source).unwrap() == bytes, "in-place save must preserve the same bytes");
+}
+
+#[test]
+fn fs_write_session_reports_a_refused_overwrite_without_changing_the_target() {
+    let (f, dir) = write_session_fixture();
+    let source = dir.join("source");
+    let target = dir.join("protected");
+    std::fs::write(&source, b"ERROR").unwrap();
+    std::fs::write(&target, b"keep this").unwrap();
+    let original = std::fs::metadata(&target).unwrap().permissions();
+    let mut protected = original.clone();
+    protected.set_readonly(true);
+    std::fs::set_permissions(&target, protected).unwrap();
+    let arg = format!("{}\n{}", source.display(), target.display());
+    let result = f.run("test.private-dir", "replace-error", Some(&arg));
+    std::fs::set_permissions(&target, original).unwrap();
+    assert!(result.is_err());
+    assert_eq!(std::fs::read(&target).unwrap(), b"keep this");
+    assert!(f.take_events().iter().any(|(_, e)| matches!(e,
+        PluginEvent::Notification { level: NotificationLevel::Error, body, .. } if body.contains("protected")
+    )));
+}
+
+#[test]
+fn fs_write_session_discards_uncommitted_output_when_the_plugin_stops() {
+    for idle in [false, true] {
+        let (f, dir) = write_session_fixture();
+        let source = dir.join("events.bin");
+        std::fs::write(&source, b"original").unwrap();
+        f.run("test.private-dir", "hold-write", source.to_str()).unwrap();
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        assert!(std::fs::read_dir(&dir).unwrap().count() > 1, "the pending write has staged output");
+
+        if idle {
+            assert!(eventually(|| {
+                f.host.tick();
+                f.status("test.private-dir") == PluginStatus::Inactive
+            }));
+        } else {
+            f.host.set_enabled("test.private-dir", false).unwrap();
+        }
+        // Idle reclaim doesn't join the actor. Wait for both attempts, not just temp-file cleanup.
+        assert!(
+            eventually(|| {
+                f.take_events().iter().any(|(_, e)| matches!(e,
+            PluginEvent::Notification { title, body, .. } if title == "deactivate" && body == "discarded and blocked"
+        ))
+            }),
+            "deactivate must reject both writes (idle: {idle})"
+        );
+        assert_eq!(std::fs::read(&source).unwrap(), b"original");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "staged output survived stop");
+    }
+}
+
+/// A save holds its document while it writes the file, and the commit asks that document for unsaved changes: neither
+/// may wait for the other. The user's save wins.
+#[test]
+fn fs_write_session_gives_way_to_a_save_in_the_editor() {
+    use std::sync::mpsc::channel;
+
+    let (f, dir) = write_session_fixture();
+    let target = dir.join("events.txt");
+    std::fs::write(&target, "original").unwrap();
+    let documents = f.workspace.documents.clone();
+    let doc = documents.open(&target).unwrap().id;
+    f.run("test.private-dir", "hold-write", target.to_str()).unwrap();
+
+    let timeout = Duration::from_secs(10);
+    *f.workspace.on_write_check.lock() = Some(Box::new(move || {
+        let edit = ide_core::TextEdit { range: ide_core::Range::default(), new_text: "typed ".into() };
+        documents.apply_edits(doc, &[edit]).unwrap();
+        let (saved, wait_save) = channel();
+        std::thread::spawn(move || saved.send(documents.save(doc)));
+        wait_save.recv_timeout(timeout).expect("the save waits for the commit").unwrap();
+    }));
+    let (committed, wait_commit) = channel();
+    std::thread::spawn(move || {
+        let result = f.run("test.private-dir", "commit-held", None);
+        committed.send((result, f)).ok();
+    });
+    let (result, _fixture) = wait_commit.recv_timeout(timeout * 2).expect("commit deadlocked");
+    assert!(result.is_err(), "the file changed after the plugin read it");
+    assert_eq!(std::fs::read(&target).unwrap(), b"typed original");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+}
+
+/// The grant is for the path as it was: a link put in the target's place before the commit leads nowhere.
+#[cfg(unix)]
+#[test]
+fn fs_write_session_refuses_a_link_put_in_place_of_the_target() {
+    let (f, dir) = write_session_fixture();
+    let outside = f._tmp.path().join("secret.txt");
+    for link_parent in [false, true] {
+        let folder = dir.join(format!("folder-{link_parent}"));
+        std::fs::create_dir(&folder).unwrap();
+        let target = folder.join("secret.txt");
+        std::fs::write(&target, "original").unwrap();
+        f.run("test.private-dir", "hold-write", target.to_str()).unwrap();
+        if link_parent {
+            std::fs::rename(&folder, dir.join("moved")).unwrap();
+            std::os::unix::fs::symlink(outside.parent().unwrap(), &folder).unwrap();
+        } else {
+            std::fs::remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(&outside, &target).unwrap();
+        }
+        assert!(f.run("test.private-dir", "commit-held", None).is_err(), "link_parent: {link_parent}");
+        assert_eq!(std::fs::read(&outside).unwrap(), b"top secret", "link_parent: {link_parent}");
+    }
+}
+
+#[test]
+fn fs_write_session_shutdown_during_commit_prevents_publish() {
+    let (f, dir) = write_session_fixture();
+    let f = Arc::new(f);
+    let source = dir.join("events.bin");
+    std::fs::write(&source, b"original").unwrap();
+    f.run("test.private-dir", "hold-write", source.to_str()).unwrap();
+
+    // Stop on the actor thread during commit's unsaved-buffer check, after it captured cancellation.
+    let stopping = Arc::downgrade(&f);
+    *f.workspace.on_write_check.lock() = Some(Box::new(move || stopping.upgrade().unwrap().host.shutdown()));
+    let err = f.host.run_command("test.private-dir", "commit-held", None, f.inv()).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Cancelled);
+    assert_eq!(std::fs::read(&source).unwrap(), b"original");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "staged output survived interrupted commit");
+}
+
+#[test]
+fn fs_write_session_requires_read_and_write_permission_separately() {
+    let (f, dir) = write_session_fixture();
+    let private = dir.join("events.bin");
+    std::fs::write(&private, b"ERROR").unwrap();
+    let outside = f._tmp.path().join("secret.txt");
+    for (source, target, grant) in [(&outside, &private, "fs.read:"), (&private, &outside, "fs.write:")] {
+        let arg = format!("{}\n{}", source.display(), target.display());
+        let err =
+            f.host.run_command("test.private-dir", "replace-error", Some(&arg), Invocation::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::PermissionDenied);
+        assert!(err.message.contains(grant), "{err}");
+    }
+    assert_eq!(std::fs::read(&private).unwrap(), b"ERROR");
+    assert_eq!(std::fs::read(&outside).unwrap(), b"top secret");
+}
+
 #[test]
 fn private_directory_is_owned_persistent_and_removed_on_uninstall() {
     let f = fixture(Limits {
@@ -1243,6 +1483,7 @@ fn private_directory_is_owned_persistent_and_removed_on_uninstall() {
         .apply_edits(doc, &[ide_core::TextEdit { range: ide_core::Range::default(), new_text: "edited ".into() }])
         .unwrap();
     assert!(run("write", None).unwrap_err().message.contains("unsaved changes"));
+    assert!(run("hold-write", file.to_str()).unwrap_err().message.contains("unsaved changes"));
     assert_eq!(run("read", None).unwrap().as_deref(), Some("edited fake private data\n"));
     f.workspace.documents.save(doc).unwrap();
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "edited fake private data\n");
@@ -1860,7 +2101,14 @@ fn crashes_restart_with_backoff_until_the_circuit_opens() {
     assert!(!info.contributions.is_empty(), "contributions stay while it can restart");
     let events = f.take_events();
     assert!(events.iter().any(|(client, e)| client.as_deref() == Some("main")
-        && matches!(e, PluginEvent::Notification { level: NotificationLevel::Warning, title, .. } if title.contains("crashed"))));
+        && matches!(
+            e,
+            PluginEvent::FailureNotice {
+                disabled: false,
+                failure: PluginFailure { kind: PluginFailureKind::Crash, reportable: true, .. },
+                ..
+            }
+        )));
 
     // Backing off, then a fresh instance; a call that returns resets the count.
     assert!(f.run("misbehave", "echo", Some("x")).unwrap_err().contains("restarts in"));
@@ -1891,13 +2139,16 @@ fn crashes_restart_with_backoff_until_the_circuit_opens() {
     assert!(info.enabled, "failure is per session, not persisted");
     assert!(info.contributions.is_empty(), "a failed plugin's contributions are withdrawn");
     let events = f.take_events();
-    assert!(events.iter().any(|(_, e)| matches!(e,
-        PluginEvent::Notification { level: NotificationLevel::Error, title, .. } if title.contains("was disabled"))));
+    assert!(events.iter().any(|(_, e)| matches!(
+        e,
+        PluginEvent::FailureNotice {
+            disabled: true,
+            failure: PluginFailure { kind: PluginFailureKind::Crash, reportable: true, .. },
+            ..
+        }
+    )));
     assert_eq!(
-        events
-            .iter()
-            .filter(|(_, e)| matches!(e, PluginEvent::Notification { level: NotificationLevel::Warning, .. }))
-            .count(),
+        events.iter().filter(|(_, e)| matches!(e, PluginEvent::FailureNotice { disabled: false, .. })).count(),
         1,
         "one crash notice per streak"
     );
@@ -2134,7 +2385,7 @@ fn idle_instances_are_reclaimed_and_schedules_reactivate() {
     assert_eq!(f.host.instances(), 0);
     let info = f.host.info_of("misbehave").unwrap();
     assert_eq!((info.status, info.stats.reclaims), (PluginStatus::Inactive, 1));
-    assert_eq!(f.command_titles("misbehave").len(), 28, "contributions stay");
+    assert_eq!(f.command_titles("misbehave").len(), 29, "contributions stay");
     assert_eq!(f.run("misbehave", "echo", Some("y")).unwrap().as_deref(), Some("y"));
     assert_eq!(f.host.info_of("misbehave").unwrap().stats.activations, 2);
 
@@ -3462,6 +3713,7 @@ fn git_toolbox_does_not_fetch_untrusted_projects() {
         documents: f.workspace.documents.clone(),
         trusted: false,
         event_read_gate: Mutex::default(),
+        on_write_check: Mutex::default(),
         diagnostics: Mutex::default(),
         settings: Mutex::default(),
         global_settings: Mutex::default(),
@@ -4684,8 +4936,19 @@ fn run_and_answer(
     answer: Option<&[&str]>,
     delay: Duration,
 ) -> (Result<Option<String>, String>, ide_plugin::Prompt) {
+    run_and_answer_for(f, "jobs", cmd, arg, answer, delay)
+}
+
+fn run_and_answer_for(
+    f: &Fixture,
+    plugin: &str,
+    cmd: &str,
+    arg: Option<&str>,
+    answer: Option<&[&str]>,
+    delay: Duration,
+) -> (Result<Option<String>, String>, ide_plugin::Prompt) {
     std::thread::scope(|scope| {
-        let running = scope.spawn(|| f.run("jobs", cmd, arg));
+        let running = scope.spawn(|| f.run(plugin, cmd, arg));
         let deadline = Instant::now() + Duration::from_secs(10);
         let (client, prompt_id, prompt) = loop {
             let asked = f.take_events().into_iter().find_map(|(client, e)| match e {
@@ -4811,11 +5074,78 @@ fn search_picker_requires_api_1_26() {
     let copy = f._tmp.path().join("old-picker");
     copy_dir(&sample("pick-at"), &copy);
     let manifest = copy.join("plugin.toml");
-    let text = std::fs::read_to_string(&manifest).unwrap().replace("^1.26", "^1.22");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace("^1.28", "^1.22");
     std::fs::write(manifest, text).unwrap();
     f.install(&copy);
     let error = f.run("test.pick-at", "pick-search", None).unwrap_err();
     assert!(error.contains("ui.pick-search") && error.contains("1.26"), "{error}");
+}
+
+#[test]
+fn read_key_returns_the_pressed_key_and_excludes_the_wait_from_the_budget() {
+    use ide_plugin::Prompt;
+    let f = fixture(Limits { timeout: Duration::from_millis(500), ..Limits::default() });
+    let info = f.install(&sample("pick-at"));
+    assert_eq!(info.status, PluginStatus::Inactive, "{:?}", info.error);
+
+    let ask = |answer: Option<&[&str]>, delay: Duration| {
+        std::thread::scope(|scope| {
+            let running = scope.spawn(|| f.run("test.pick-at", "read-key", None));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            let (client, prompt_id, prompt) = loop {
+                let asked = f.take_events().into_iter().find_map(|(client, e)| match e {
+                    PluginEvent::PromptRequested { prompt_id, prompt, .. } => Some((client, prompt_id, prompt)),
+                    _ => None,
+                });
+                if let Some(asked) = asked {
+                    break asked;
+                }
+                assert!(Instant::now() < deadline && !running.is_finished(), "the command never asked");
+                std::thread::sleep(Duration::from_millis(10));
+            };
+            assert_eq!(client.as_deref(), Some("main"));
+            std::thread::sleep(delay);
+            let answer = answer.map(|a| a.iter().map(|s| (*s).to_owned()).collect());
+            assert!(f.host.answer_prompt(&prompt_id, answer));
+            (running.join().unwrap(), prompt)
+        })
+    };
+
+    let (result, prompt) = ask(Some(&["Escape"]), Duration::from_millis(1200));
+    assert_eq!(prompt, Prompt::ReadKey);
+    assert_eq!(result.unwrap().as_deref(), Some("Escape"), "the wait is not part of the 500 ms budget");
+
+    let (result, prompt) = ask(None, Duration::ZERO);
+    assert_eq!(prompt, Prompt::ReadKey);
+    assert_eq!(result.unwrap().as_deref(), Some("none"), "dismissed when the editor loses focus");
+}
+
+#[test]
+fn read_key_requires_events_input() {
+    let f = fixture(Limits::default());
+    let info = f.install(&sample("pick-at"));
+    assert_eq!(info.status, PluginStatus::Inactive, "{:?}", info.error);
+    f.host.set_capability("test.pick-at", "events.input", false).unwrap();
+    f.take_events();
+    let error = f.run("test.pick-at", "read-key", None).unwrap_err();
+    assert!(error.contains("events.input"), "{error}");
+    assert!(
+        f.take_events().iter().all(|(_, e)| !matches!(e, PluginEvent::PromptRequested { .. })),
+        "a denied call asks nothing"
+    );
+}
+
+#[test]
+fn read_key_requires_api_1_28() {
+    let f = fixture(Limits::default());
+    let copy = f._tmp.path().join("old-read-key");
+    copy_dir(&sample("pick-at"), &copy);
+    let manifest = copy.join("plugin.toml");
+    let text = std::fs::read_to_string(&manifest).unwrap().replace("^1.28", "^1.27");
+    std::fs::write(manifest, text).unwrap();
+    f.install(&copy);
+    let error = f.run("test.pick-at", "read-key", None).unwrap_err();
+    assert!(error.contains("ui.read-key") && error.contains("1.28"), "{error}");
 }
 
 #[test]

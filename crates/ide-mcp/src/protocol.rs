@@ -233,7 +233,7 @@ impl Session<'_> {
         };
         json!({
             "protocolVersion": version,
-            "capabilities": { "tools": { "listChanged": false } },
+            "capabilities": { "tools": { "listChanged": self.registry.tool_changes().is_some() } },
             "serverInfo": { "name": "OpenIDEA", "version": env!("CARGO_PKG_VERSION") },
             "instructions": format!(
                 "Built-in OpenIDEA tools for {about}: they see the files as the IDE has them and, \

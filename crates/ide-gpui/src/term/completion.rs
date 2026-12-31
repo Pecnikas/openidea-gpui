@@ -1,5 +1,5 @@
 //! Command completion at a shell prompt: the word being typed there, what a suggestion types for it, and the popup.
-//! The shell integration of bash, zsh and fish marks the prompt's end. What is typed is read back from the grid, so
+//! The shell integration of bash, zsh, fish and PowerShell marks the prompt's end. What is typed is read back from the grid, so
 //! the shell stays the one that edits it.
 
 use super::*;
@@ -47,6 +47,68 @@ pub struct Lookup {
 pub type Found = (Vec<TerminalSuggestion>, Vec<String>);
 pub type Complete = Rc<dyn Fn(Lookup, &mut App) -> Task<Found>>;
 
+/// `OSC 133;OpenIDEA;Completion;<base64>`: PowerShell's reply to a completion key.
+const POWERSHELL_REPLY: &str = "OpenIDEA;Completion;";
+
+/// What PowerShell offers for the line typed in its session, the only place that knows its cmdlets, parameters and
+/// current location. A key its shell integration binds asks for it (`ide_terminal`'s integration).
+struct PowerShellReply {
+    /// The text before the cursor that was completed.
+    line: String,
+    /// The end of it that the names continue.
+    typed: String,
+    items: Vec<Item>,
+}
+
+/// The reply's lines: the typed line, where the completed word starts, its length, then the matches.
+fn powershell_reply(data: &str) -> Option<PowerShellReply> {
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD.decode(data).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let mut rows = text.split('\n');
+    let line = rows.next()?.to_owned();
+    let mut number = || rows.next()?.trim().parse::<usize>().ok();
+    let (start, length) = (number()?, number()?);
+    // Places are in UTF-16; only what ends at the cursor can be replaced by typing.
+    let units: Vec<u16> = line.encode_utf16().collect();
+    if start + length != units.len() {
+        return Some(PowerShellReply { line, typed: String::new(), items: Vec::new() });
+    }
+    let word = String::from_utf16_lossy(&units[start..]);
+    let mut typed = word.as_str();
+    let mut items = Vec::new();
+    for row in rows {
+        let mut columns = row.split('\t');
+        let mut column = || columns.next().unwrap_or_default();
+        let (sort, completion, label, about) = (column(), column(), column(), column());
+        let kind = match sort {
+            "Command" => TerminalSuggestionKind::Command,
+            "ProviderContainer" => TerminalSuggestionKind::Directory,
+            "ProviderItem" => TerminalSuggestionKind::File,
+            _ => TerminalSuggestionKind::Argument,
+        };
+        let folder = kind == TerminalSuggestionKind::Directory;
+        let path = folder || kind == TerminalSuggestionKind::File;
+        if path {
+            typed = word.rfind(['/', '\\']).map_or(&word, |i| &word[i + 1..]);
+        }
+        // Typing goes on in the folder; not past a closing quote.
+        let open = folder && !completion.ends_with(['\'', '"']);
+        let replacement = if open { format!("{completion}\\") } else { completion.to_owned() };
+        if completion.is_empty() || replacement == word || replacement.contains(char::is_control) {
+            continue;
+        }
+        let input = match replacement.strip_prefix(&word) {
+            Some(rest) => rest.to_owned(),
+            None => "\x7f".repeat(word.chars().count()) + &replacement,
+        };
+        let name = if sort.starts_with("Parameter") { completion } else { label };
+        let description = (!path && !about.is_empty() && about != name).then(|| about.to_owned());
+        items.push(Item { name: name.to_owned(), kind: Kind::Name(kind), description, input });
+    }
+    Some(PowerShellReply { typed: typed.to_owned(), line, items })
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
     Name(TerminalSuggestionKind),
@@ -89,6 +151,9 @@ pub(super) struct Completion {
     /// Commands run here, oldest first: bash and zsh write them to their file when they exit.
     ran: Vec<String>,
     task: Option<Task<()>>,
+    /// The line PowerShell was asked to complete, and its answer.
+    asked: Option<String>,
+    reply: Option<PowerShellReply>,
 }
 
 impl Completion {
@@ -97,6 +162,7 @@ impl Completion {
         (self.typing, self.explicit, self.stale) = (false, false, false);
         self.line = None;
         self.popup = None;
+        (self.asked, self.reply) = (None, None);
     }
 
     pub fn is_open(&self) -> bool {
@@ -105,6 +171,11 @@ impl Completion {
 
     fn fish(&self) -> bool {
         self.history.starts_with("fish;")
+    }
+
+    /// Its integration is running: it answers the completion keys.
+    fn powershell(&self) -> bool {
+        self.history.starts_with("powershell;")
     }
 }
 
@@ -157,6 +228,9 @@ impl TermView {
             completion.path = (!path.is_empty()).then(|| path.to_owned());
         } else if let Some(source) = mark.strip_prefix("OpenIDEA;History;") {
             completion.history = source.to_owned();
+        } else if let Some(data) = mark.strip_prefix(POWERSHELL_REPLY) {
+            // Not the answer to a key sent before more was typed.
+            completion.reply = powershell_reply(data).filter(|r| completion.asked.as_ref() == Some(&r.line));
         }
     }
 
@@ -215,6 +289,10 @@ impl TermView {
 
     /// Output was shown: what the shell echoed of the typed word is looked up in a moment.
     pub(super) fn completion_echoed(&mut self, cx: &mut Context<Self>) {
+        if let Some(reply) = self.completion.reply.take() {
+            self.completion.asked = None;
+            return self.show_reply(reply);
+        }
         if !self.completion.typing || self.completion.lookup.is_none() {
             return;
         }
@@ -249,6 +327,18 @@ impl TermView {
         let completion = &mut self.completion;
         completion.line = Some(line.clone());
         completion.stale = false;
+        if completion.powershell() {
+            completion.popup = None;
+            // Ctrl+Alt+Shift+F10 to F12. The last is Basic Completion; the others never run a program's own completer.
+            let key = match (completion.explicit, self.prefs.popups) {
+                (true, _) => "\x1b[24;8~",
+                (_, Popups::Always) => "\x1b[23;8~",
+                (_, Popups::Parameters) => "\x1b[21;8~",
+                (_, Popups::Never) => return,
+            };
+            completion.asked = Some(line);
+            return (self.send)(key.to_owned(), cx);
+        }
         let fish = completion.fish();
         let word = Word::last(&line, fish);
         let explicit = completion.explicit;
@@ -310,13 +400,38 @@ impl TermView {
         let command = word.as_ref().is_some_and(|w| w.command);
         let items: Vec<Item> =
             if command { past.into_iter().chain(names) } else { names.into_iter().chain(past) }.collect();
+        let typed = typed.to_owned();
+        self.offer(items, &typed);
+    }
+
+    fn show_reply(&mut self, reply: PowerShellReply) {
+        let PowerShellReply { line, typed, mut items } = reply;
+        if !self.completion.explicit {
+            // A name already typed in full leaves Enter to run the command.
+            if items.iter().any(|item| item.name == typed) {
+                items.clear();
+            }
+        } else {
+            let ran = self.completion.ran.iter().rev().filter(|c| c.starts_with(&line) && *c != line.trim_end());
+            for command in ran.take(MAX_HISTORY) {
+                if items.iter().all(|item| item.name != *command) {
+                    let input = command[line.len()..].to_owned();
+                    items.push(Item { name: command.clone(), kind: Kind::History, description: None, input });
+                }
+            }
+        }
+        self.offer(items, &typed);
+    }
+
+    /// Opens the popup under the end of the line that `typed` is.
+    fn offer(&mut self, items: Vec<Item>, typed: &str) {
         if items.is_empty() {
             return;
         }
         let cursor = self.term.grid().cursor.point;
         let column = cursor.column.0.saturating_sub(unicode_width::UnicodeWidthStr::width(typed));
         let anchor = (cursor.line.0, column);
-        completion.popup = Some(Popup { items, index: 0, anchor, scroll: ScrollHandle::new() });
+        self.completion.popup = Some(Popup { items, index: 0, anchor, scroll: ScrollHandle::new() });
     }
 
     /// The names the popup shows and the selected one.

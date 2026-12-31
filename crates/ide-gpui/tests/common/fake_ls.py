@@ -122,7 +122,7 @@ def handle(req):
             "inlayHintProvider": True,
             "colorProvider": True,
             "codeLensProvider": {"resolveProvider": True},
-            "completionProvider": {"resolveProvider": True, "triggerCharacters": ["."]},
+            "completionProvider": {"resolveProvider": True, "triggerCharacters": [".", "%"]},
             "semanticTokensProvider": {"legend": {"tokenTypes": os.environ.get("FAKE_LS_LEGEND", "keyword").split(","), "tokenModifiers": []}, "full": True, "range": True},
             "hoverProvider": True,
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
@@ -229,7 +229,7 @@ def handle(req):
         row = params["range"]["start"]["line"] if "range" in params else 0
         line = lines_of(uri)[row]
         reply(req, [] if line.startswith("LET") else [
-            {"range": {"start": {"line": row, "character": 0}, "end": {"line": row, "character": 3}}, "newText": "LET"}])
+            {"range": {"start": {"line": row, "character": 0}, "end": {"line": row, "character": 3}}, "newText": os.environ.get("FAKE_LS_FORMAT", "LET")}])
     elif method == "textDocument/onTypeFormatting":
         # The typed character gets a "!" behind it. With a `.slow_ontype` file next to the log the answer is held
         # until the client cancels the request, then sent late.
@@ -421,7 +421,10 @@ def handle(req):
         place = {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}
         reply(req, [{"uri": params[0].replace("Button.svelte", "App.svelte"), "range": place}])
     elif method == "textDocument/signatureHelp":
-        reply(req, {"signatures": [{"label": "run(a, b)", "parameters": [{"label": "a"}, {"label": "b"}]}], "activeSignature": 0, "activeParameter": 0})
+        pos = params["position"]
+        before = lines_of(params["textDocument"]["uri"])[pos["line"]][: pos["character"]]
+        labels = ["pick()", "pick(a)", "pick(a, b)"] if "pick(" in before else ["run(a, b)"]
+        reply(req, {"signatures": [{"label": l, "parameters": [{"label": p} for p in "ab" if p in l.split("(")[1]]} for l in labels], "activeSignature": 0, "activeParameter": 0})
     elif method == "textDocument/prepareTypeHierarchy":
         uri = params["textDocument"]["uri"]
         n = params["position"]["line"]
@@ -492,7 +495,7 @@ def handle(req):
         uri = params["textDocument"]["uri"]
         ls = lines_of(uri)
         out = []
-        if re.match(r"class Shape\b", ls[params["position"]["line"]]):
+        if re.match(r"class Shape\b", ls[params["position"]["line"]]) and not (log and os.path.exists(log.name + ".impl_empty")):
             for i, l in enumerate(ls):
                 if re.match(r"class \w+ < Shape\b", l):
                     out.append({"uri": uri, "range": {"start": {"line": i, "character": 6}, "end": {"line": i, "character": 7}}})

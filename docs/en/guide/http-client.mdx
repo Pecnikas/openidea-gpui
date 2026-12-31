@@ -147,11 +147,11 @@ Authorization: Bearer {{token}}
 The **HTTP Client** tab in the Services tool window lists past exchanges on the left, newest first, with status, method, name and time. For the selected one it shows:
 
 - The status, HTTP version, total time (hover for the time to headers) and size.
-- **Response**: the body. Streaming responses (such as `text/event-stream` and chunked transfers) show as they arrive; stopping one after its headers came keeps what was received and saves it in the history, without running the response handler. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off.
+- **Response**: the body. Streaming responses (such as `text/event-stream` and chunked transfers) show as they arrive; stopping one after its headers came keeps what was received and saves it in the history, without running the response handler. JSON, XML and HTML are pretty-printed; switch with **Show Raw** / **Show Formatted**. Binary bodies show their type and size only. Bodies over 16 MiB are cut off. Without `>>` / `>>!`, reading stops after 256 MiB; the size shown is then the `Content-Length`, or **more than 256 MB** when the server sent none.
 - To save a response to a file of the project, without the size limit of the viewer, add `>> ./path/file.ext` below the request (a numbered copy such as `file-1.ext` when the file exists) or `>>! ./path/file.ext` (overwrites). Paths may use `{{variables}}` and must stay in the project. **Saved to** opens the file. **Save Response…** saves any response shown; binary and cut-off responses are kept with the history for that (up to 256 MiB each and 1 GiB per project), except those of requests that use scripts or `client.global` values.
 - For an HTML body, **Open in Browser** in the toolbar opens the response in your default browser, where its scripts run (the collapsible nodes of Laravel's `dd()`, for example). Styles and scripts the page refers to by a relative address don't load there. **Copy** copies the body or the headers, whichever is shown.
 - **Headers**: the response headers.
-- **Request**: the request as it was sent, after variable substitution.
+- **Request**: the request as it was sent, after variable substitution. A text file larger than 1 MiB included with `< ./file` shows as that line and its first 64 KiB.
 
 The toolbar has **Stop Request**, **Reload History** and **Clear History**. The history keeps the last 100 exchanges per project.
 
@@ -231,7 +231,7 @@ Each project has its own jar of up to 300 cookies. It survives a restart and is 
 - TLS certificates are verified against the system trust store.
 - Redirects are followed (up to 50): a 303 continues as GET without the body, other redirects keep the method and body, and the hops are shown in the response. To get the redirect itself as the response, put `# @no-redirect` before the request line.
 - Cookies are kept between requests, see [Cookies](#cookies).
-- Connections time out after 30 seconds; there is no overall request timeout. To change this for one request, put a tag before its request line:
+- Connections time out after 30 seconds. Without `# @timeout`, a request fails when the server sends no data for 60 seconds; that wait is for the next bytes, not a limit on the whole request. Event streams (`text/event-stream`), WebSocket upgrades and gRPC streams are exempt, because they can stay quiet. There is no overall request timeout. To change this for one request, put a tag before its request line:
   - `# @connection-timeout 2 m`: how long connecting may take.
   - `# @timeout 600`: the longest wait for the response to start, connecting and sending the body included, and then for each next part of its body.
 

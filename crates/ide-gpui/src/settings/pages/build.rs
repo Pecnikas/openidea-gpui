@@ -142,6 +142,8 @@ pub(super) fn pages() -> Vec<PageSpec> {
                         "Attach to subprocess automatically while debugging",
                     ),
                     Opt::toggle("debugger.python.gevent", "Gevent compatible"),
+                    Opt::toggle("debugger.python.showReturnValues", "Show return values")
+                        .hint("Show the returned value as a (return) variable in the caller's locals after stepping over or out of a call."),
                 ],
             ))
             .section(Section::new(

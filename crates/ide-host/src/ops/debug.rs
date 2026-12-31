@@ -4,6 +4,7 @@ mod kotlin_tests;
 #[cfg(test)]
 mod native_tests;
 mod output;
+mod xcode;
 
 use crate::Host;
 use ide_command::command;
@@ -11,6 +12,7 @@ use ide_core::{DebugSessionId, IdeResult};
 use ide_dap::*;
 pub use kotlin::ready_debug_port as kotlin_lsp_debug_port;
 use std::path::{Path, PathBuf};
+pub use xcode::*;
 
 /// Starts a session owned by this window: its events (and those of child sessions) go here only.
 #[command(trust = trusted)]
@@ -56,6 +58,9 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
     }
     let config = add_java_agents(config, &agents.options);
     let mut config = keep_vm_argfiles_on_command_line(start_java_attach_listener(config, cfg!(windows)));
+    if config.request == "launch" {
+        cover_manual_proxy(&mut config);
+    }
     if config.adapter == "debugpy"
         && config.request == "launch"
         && let Ok(project) = host.project(window)
@@ -72,12 +77,14 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         let plots = super::plots::prepare(host, &project).await;
         // The debuggee inherits the IDE's environment as a run started in its folder does.
         let dir = config.cwd.as_deref().map(|c| c.to_path_buf()).unwrap_or_else(|| project.root.clone());
-        super::python::prepare_debug(
-            &mut config,
-            &paths,
-            plots.as_ref().map(|p| (p, dir.as_path())),
-            conda.as_deref(),
-        )?;
+        // A conda environment's `activate.d` scripts run here.
+        config = host
+            .blocking(move || {
+                let plots = plots.as_ref().map(|p| (p, dir.as_path()));
+                super::python::prepare_debug(&mut config, &paths, plots, conda.as_deref())?;
+                Ok(config)
+            })
+            .await?;
     }
     let label = window;
     let mut window_sink = host.window_sink(label);
@@ -312,6 +319,23 @@ fn debug_server_port(config: &LaunchConfig) -> Option<u16> {
     }
     let extra: serde_json::Value = serde_json::from_str(config.extra_json.as_deref()?).ok()?;
     extra.get("debugServer")?.as_u64().and_then(|port| u16::try_from(port).ok()).filter(|port| *port != 0)
+}
+
+/// Sets a proxy the launch names (its launch JSON's `env` replaces the configuration's) in both cases: the launch
+/// can't take the manual proxy's out of the environment its debugger runs in.
+fn cover_manual_proxy(config: &mut LaunchConfig) {
+    use ide_core::process::manual_proxy_twins;
+    let mut extra: Option<serde_json::Value> = config.extra_json.as_deref().and_then(|e| serde_json::from_str(e).ok());
+    if let Some(env) = extra.as_mut().and_then(|extra| extra.get_mut("env")?.as_object_mut()) {
+        let twins = manual_proxy_twins(env.iter().filter_map(|(name, value)| Some((name.as_str(), value.as_str()?))));
+        if !twins.is_empty() {
+            env.extend(twins.into_iter().map(|(name, value)| (name, value.into())));
+            config.extra_json = extra.map(|extra| extra.to_string());
+        }
+    } else {
+        let twins = manual_proxy_twins(config.env.iter().map(|(name, value)| (name.as_str(), value.as_str())));
+        config.env.extend(twins);
+    }
 }
 
 /// java-debug 0.60.1+ authenticates each connection with the token jdtls handed out with the
@@ -1109,6 +1133,23 @@ pub async fn debug_listen_for_jvm(
     result
 }
 
+/// Waits (cancellable through `request`) until the JVM a build tool starts listens for a debugger
+/// on loopback `port`; returns the loopback port to attach to, or null when the JVM on that port
+/// is connected already.
+#[command(trust = trusted)]
+pub async fn debug_wait_for_jvm(
+    host: &Host,
+    window: &str,
+    request: ide_core::RequestId,
+    port: u16,
+) -> IdeResult<Option<u16>> {
+    host.require_trust(window)?;
+    let token = host.begin_project_request(window, request);
+    let result = host.debugger.wait_for_jvm(port, token).await;
+    host.end_request(request);
+    result
+}
+
 /// HotSwap (Reload Changed Classes) in a java-debug session: what changed in `output_dirs`, else in the outputs its
 /// launch recorded, else what jdtls built. `class_files`: what the build just wrote.
 #[command(trust = trusted)]
@@ -1606,6 +1647,7 @@ ide_command::domain!(
     debug_jvm_memory_referrers,
     debug_jvm_thread_dump,
     debug_listen_for_jvm,
+    debug_wait_for_jvm,
     debug_pause,
     debug_read_memory,
     debug_redefine_classes,
@@ -1626,6 +1668,7 @@ ide_command::domain!(
     debug_set_variable,
     debug_stack_trace,
     debug_start,
+    debug_start_xcode_mac,
     debug_step,
     debug_step_in_target,
     debug_step_in_targets,

@@ -134,8 +134,8 @@ Each executable product in `Package.swift` gets a **swift run <product>** run co
 Each scheme of a `.xcodeproj` or `.xcworkspace` in the project root gets an **Xcode App** run configuration, with the scheme's launch arguments and environment variables. Run builds the scheme with `xcodebuild` and then:
 
 - **iOS apps** are installed and launched on the simulator chosen in the toolbar, or on the one the configuration's **Simulator** field pins.
-- **macOS apps** are built with `-destination 'platform=macOS'`, and the app's executable (`<App>.app/Contents/MacOS/<App>`) runs directly: its output shows in the Run console, and **Stop** quits it. No simulator is booted.
-- **Apps that support both** run on the simulator. Set **Simulator** to `macos` to run them on the Mac instead.
+- **macOS apps** and **command-line tools** are built with `-destination 'platform=macOS'`, and the program (`<App>.app/Contents/MacOS/<App>` of an app) runs directly: its output shows in the Run console, and **Stop** quits it. No simulator is booted.
+- **Apps that support both** run on the simulator. Choose **My Mac** in the toolbar, or set **Destination** to `macos`, to run them on the Mac instead.
 
 As in Xcode, the Run console shows the app's output, not the build's. The `xcodebuild` output goes to a build log that the console links after the build (`Build log: …`); a failed build also prints its error lines there. Errors and warnings reach **Problems** either way. The simulator's `Class … is implemented in both` warnings and `simctl`'s `<bundle id>: <pid>` line are left out.
 
@@ -148,6 +148,23 @@ As in Xcode, the Run console shows the app's output, not the build's. The `xcode
 Debugging uses lldb-dap. On macOS the IDE finds Xcode's copy through `xcrun -f lldb-dap`; elsewhere it comes with the Swift toolchain on `PATH`.
 
 Start a **swift run <product>** configuration with **Debug** (`⌃D` / `Shift+F9`). The before launch task builds the product as for **Run**, the IDE asks `swift build --show-bin-path` where it was written (with the configuration's build options, such as `-c release`), and lldb-dap launches it with the configuration's arguments, environment and working folder. Program output goes to the **Debug** console. Debugging `swift test` runs is not supported yet.
+
+**Debug** on an **Xcode App** configuration builds the scheme as **Run** does:
+
+- On a **simulator** the app starts suspended and lldb-dap attaches to it.
+- On **My Mac** lldb-dap launches what the build made: an app, or a command-line tool. Breakpoints in Swift, Objective-C and C stop from the first line, and the configuration's launch arguments, environment and working folder apply. The build is in the **Run** window; the program's output goes to the **Debug** console. **Stop** ends the program, also at a breakpoint.
+
+When macOS refuses the debugger, the IDE says why and what to change. It changes neither signing settings nor the system:
+
+| Message | What to do |
+| ------- | ---------- |
+| The scheme does not build for macOS | Choose a simulator in the toolbar, or add Mac to the target's **Supported Destinations** in Xcode. Mac Catalyst apps and iPad apps on the Mac (Designed for iPad) cannot be debugged on My Mac yet. |
+| Hardened runtime without `com.apple.security.get-task-allow` | Debug the **Debug** build configuration, which Xcode signs for debugging, or set **Code Signing Inject Base Entitlements** to **Yes** for the one you use. |
+| Not signed, or a broken signature | Choose **Sign to Run Locally** under **Signing & Capabilities** in Xcode; after a broken signature, clean the build folder. |
+| Developer Mode is off | Run `sudo DevToolsSecurity -enable` in Terminal once, and allow **Developer Tools Access** when macOS asks. |
+| lldb-dap was not found | Install Xcode 16 or newer and choose it (see [Several Xcode versions](#several-xcode-versions)). |
+
+Apps on a connected iPhone or iPad cannot be debugged yet.
 
 To debug another Swift executable, add a **Program** configuration with **Executable** set to its path and **Debug adapter** set to **lldb-dap (C, C++, Swift)**. **Attach to Process…** also attaches to a running Swift program with lldb-dap when CodeLLDB is not installed. See [Debugging](/en/guide/debugging) for breakpoints, stepping and the variables view.
 

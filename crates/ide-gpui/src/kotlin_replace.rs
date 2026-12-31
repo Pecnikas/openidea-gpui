@@ -107,6 +107,7 @@ pub fn preview(ws: &mut Workspace, scan: ReplaceScan, window: &mut Window, cx: &
         note: (!note.is_empty()).then(|| note.join(". ")),
         action: locale::text("Replace").to_string(),
         extra: (!review.is_empty()).then(|| locale::text("Open Next Review").to_string()),
+        deliberate: false,
         rows: scan.usages.iter().map(|u| row(&root, u)).collect(),
     };
     let (me, backend) = (cx.weak_entity(), ws.backend().clone());

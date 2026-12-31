@@ -12,7 +12,13 @@ use std::ops::Range;
 mod html;
 mod javascript;
 mod php;
+mod php_modern;
+mod php_statements;
+mod regexp;
 mod yaml;
+
+pub(super) use php::has_comment;
+pub(super) use php_modern::is_pure;
 
 /// Longer texts are not inspected: they are read again after each edit.
 const MAX_TEXT: usize = 1_000_000;
@@ -52,6 +58,7 @@ const JAVASCRIPT: &[Rule] = &[
     at_caret("js-operator-assignment", javascript::operator_assignment),
     at_caret("js-arrow-function-braces", javascript::arrow_function_braces),
     at_caret("js-string-concatenation-template", javascript::string_concatenation),
+    rule("regexp-duplicate-alternation-branch", regexp::duplicate_branch),
 ];
 
 const PHP: &[Rule] = &[
@@ -61,6 +68,22 @@ const PHP: &[Rule] = &[
     rule("php-isset-nested-access", php::nested_isset),
     rule("php-array-push-single-element", php::array_push),
     at_caret("php-unnecessary-else-branch", php::unnecessary_else),
+    at_caret("php-void-return-value", php_statements::void_return),
+    at_caret("php-switch-match", php_statements::switch_match),
+    at_caret("php-str-functions", php_modern::str_functions),
+    at_caret("php-dirname-file", php_modern::dirname_file),
+    at_caret("php-isset-coalesce", php_modern::isset_coalesce),
+    at_caret("php-is-null", php_modern::is_null),
+    at_caret("php-get-class", php_modern::get_class),
+    at_caret("php-type-cast", php_modern::type_cast),
+    at_caret("php-combined-assignment", php_modern::combined_assignment),
+    at_caret("php-alias-function", php_modern::alias_function),
+    at_caret("php-short-ternary", php_modern::short_ternary),
+    at_caret("php-redundant-cast", php_modern::redundant_cast),
+    at_caret("php-static-closure", php_modern::static_closure),
+    at_caret("php-nullsafe", php_modern::nullsafe),
+    at_caret("php-first-class-callable", php_modern::first_class_callable),
+    at_caret("php-implode-order", php_modern::implode_order),
 ];
 
 const HTML: &[Rule] = &[

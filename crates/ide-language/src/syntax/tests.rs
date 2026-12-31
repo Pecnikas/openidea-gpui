@@ -428,6 +428,36 @@ def top(a, b=1):
 }
 
 #[test]
+fn outline_python_type_aliases() {
+    let src = "type Point = tuple[float, float]\ntype Pair[T] = tuple[T, T]\ntype _Internal = int\n";
+    let items = syntax().outline(&lang("python"), src);
+    assert_eq!(
+        items.iter().map(|item| (item.kind, item.name.as_str())).collect::<Vec<_>>(),
+        [(SymbolKind::TypeAlias, "Point"), (SymbolKind::TypeAlias, "Pair"), (SymbolKind::TypeAlias, "_Internal"),]
+    );
+    assert_eq!(items[0].selection_range, ide_core::Range::new(Pos::new(0, 5), Pos::new(0, 10)));
+    assert_eq!(items[1].selection_range, ide_core::Range::new(Pos::new(1, 5), Pos::new(1, 9)));
+    assert_eq!(items[2].visibility, Some(Visibility::Private));
+    let t = tags("python", src);
+    assert!(has_tag(&t, "Point", SymbolKind::TypeAlias, None));
+    assert!(has_tag(&t, "Pair", SymbolKind::TypeAlias, None));
+}
+
+#[test]
+fn outline_python_decorated_definitions_include_their_decorators() {
+    let src = "@dataclass\nclass Task:\n    @property\n    def title(self):\n        return ''\n";
+    let items = syntax().outline(&lang("python"), src);
+    let task = &items[0];
+    assert_eq!((task.kind, task.name.as_str()), (SymbolKind::Class, "Task"));
+    assert_eq!(task.range.start, Pos::new(0, 0));
+    assert_eq!(task.selection_range, ide_core::Range::new(Pos::new(1, 6), Pos::new(1, 10)));
+    let title = &task.children[0];
+    assert_eq!((title.kind, title.name.as_str()), (SymbolKind::Method, "title"));
+    assert_eq!(title.range.start, Pos::new(2, 4));
+    assert_eq!(title.selection_range, ide_core::Range::new(Pos::new(3, 8), Pos::new(3, 13)));
+}
+
+#[test]
 fn outline_go() {
     let src = r#"package main
 
@@ -1327,6 +1357,21 @@ fn folding_xml_custom_regions() {
         let text = format!("<project>\n  {start}\n  <name>demo</name>\n  {end}\n</project>\n");
         assert!(folds("xml", &text).contains(&(1, 3, FoldKind::Region)), "{text}");
     }
+}
+
+#[test]
+fn folding_python_inline_region_marker_in_single_line_node() {
+    let src = "x = 1  # region R\ny = 2\n# endregion\n";
+    assert_eq!(folds("python", src), vec![(0, 2, FoldKind::Region)]);
+}
+
+#[test]
+fn folding_single_line_nodes_without_comments_are_unchanged() {
+    let src = "x = a.b.c(d, e, f)\ny = [1, 2, 3]\n";
+    let found = folds("python", src);
+    assert!(found.is_empty(), "no-comment single-line nodes must not fold: {found:?}");
+    let src = "x = 1  # one\n# two\n# three\ny = 2\n";
+    assert_eq!(folds("python", src), vec![(1, 2, FoldKind::Comment)]);
 }
 
 #[test]
@@ -2881,5 +2926,20 @@ fn cfml_survives_unclosed_and_mismatched_tags() {
         let _ = syntax().outline(&lang("cfml"), src);
         let _ = syntax().folding(&lang("cfml"), src);
         let _ = syntax().tags(&lang("cfml"), src);
+    }
+}
+
+#[test]
+fn the_block_after_a_go_range_over_two_type_arguments_is_its_body() {
+    let go = LanguageId::new("go");
+    let syntax = Syntax::new();
+    for loop_ in [
+        "for range m[K, V] {\n\t\tx()\n\t}",
+        "for k := range f(true) {\n\t\tx()\n\t}",
+        "for ok := true; ok; {\n\t\tx()\n\t}",
+    ] {
+        let src = format!("package p\n\nfunc f() {{\n\t{loop_}\n}}\n");
+        let tree = syntax.with_parsed(&go, &src, &|| false, |p| p.tree.root_node().to_sexp()).unwrap();
+        assert!(!tree.contains("ERROR") && tree.contains("body: (block (statement_list"), "{tree}");
     }
 }

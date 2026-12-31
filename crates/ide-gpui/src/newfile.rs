@@ -573,7 +573,7 @@ pub fn render_with(
         let mut out = Vec::new();
         let mut i = 0;
         while i < lines.len() {
-            if lines[i].contains("$PACKAGE$") {
+            if lines[i].contains("$PACKAGE$") || lines[i].contains("${PACKAGE}") {
                 if lines.get(i + 1).is_some_and(|l| l.trim().is_empty()) {
                     i += 1;
                 }
@@ -584,12 +584,8 @@ pub fn render_with(
         }
         lines = out;
     }
-    lines
-        .join("\n")
-        .replace("$NAME$", name)
-        .replace("$FILE_NAME$", file)
-        .replace("$PACKAGE$", package)
-        .replace("$END$", "")
+    let names = [("NAME", name), ("FILE_NAME", file), ("PACKAGE", package), ("END", "")];
+    fill(&lines.join("\n"), &names.map(|(variable, value)| (variable, value.to_owned())))
 }
 
 /// The user's file template settings (`file-templates.json` in the config folder): includes by name, e.g.
@@ -697,38 +693,38 @@ pub fn expand_includes(body: &str, includes: &std::collections::BTreeMap<String,
     expand(body, &all, 0)
 }
 
-/// `$USER$`, `$DATE$` (`2026-01-31`), `$TIME$`, `$YEAR$` and `$PROJECT_NAME$` filled in.
+/// The variables of [`context`] filled in, written `$NAME$` or `${NAME}`.
 pub fn fill_context(text: &str, project: &str) -> String {
-    context(project).iter().fold(text.to_owned(), |text, (name, value)| text.replace(&format!("${name}$"), value))
+    fill(text, &context(project))
 }
 
-/// The variables every template knows.
-pub fn context(project: &str) -> [(&'static str, String); 5] {
+fn fill(text: &str, values: &[(&str, String)]) -> String {
+    values.iter().fold(text.to_owned(), |text, (name, value)| {
+        text.replace(&format!("${name}$"), value).replace(&format!("${{{name}}}"), value)
+    })
+}
+
+/// The variables every template knows: `$DATE$` is `2026-01-31`, the parts of the date and time have two digits.
+pub fn context(project: &str) -> Vec<(&'static str, String)> {
+    const DATES: [(&str, &str); 12] = [
+        ("DATE", "yyyy-MM-dd"),
+        ("TIME", "HH:mm"),
+        ("YEAR", "yyyy"),
+        ("MONTH", "MM"),
+        ("MONTH_NAME_SHORT", "MMM"),
+        ("MONTH_NAME_FULL", "MMMM"),
+        ("DAY", "dd"),
+        ("DAY_NAME_SHORT", "EEE"),
+        ("DAY_NAME_FULL", "EEEE"),
+        ("HOUR", "HH"),
+        ("MINUTE", "mm"),
+        ("SECOND", "ss"),
+    ];
     let user = std::env::var("USER").or_else(|_| std::env::var("USERNAME")).unwrap_or_default();
-    let secs =
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let (y, m, d) = civil(secs.div_euclid(86_400));
-    let minutes = secs.rem_euclid(86_400) / 60;
-    [
-        ("USER", user),
-        ("DATE", format!("{y:04}-{m:02}-{d:02}")),
-        ("TIME", format!("{:02}:{:02}", minutes / 60, minutes % 60)),
-        ("YEAR", y.to_string()),
-        ("PROJECT_NAME", project.to_owned()),
-    ]
-}
-
-/// Year, month and day of `days` since 1970-01-01 (UTC).
-fn civil(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = z.div_euclid(146_097);
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (yoe + era * 400 + i64::from(m <= 2), m, d)
+    let now = crate::templates::local_time();
+    let mut values = vec![("USER", user), ("PROJECT_NAME", project.to_owned())];
+    values.extend(DATES.map(|(name, format)| (name, crate::templates::format_tm(format, &now))));
+    values
 }
 
 pub fn target(dir: &Path, subfolders: &[String], file: &str) -> PathBuf {
@@ -764,8 +760,26 @@ mod tests {
         assert_eq!(expand_includes("  #parse(\"Inner\")\na #parse(\"Inner.java\") b", &inc), "  x\n  y\na x\ny b");
         assert_eq!(expand_includes("#parse(\"Unknown\")", &inc), "#parse(\"Unknown\")");
         assert_eq!(fill_context("$PROJECT_NAME$", "demo"), "demo");
-        assert_eq!(civil(0), (1970, 1, 1));
-        assert_eq!(civil(20_454), (2026, 1, 1));
+    }
+
+    #[test]
+    fn a_template_knows_the_parts_of_the_local_date() {
+        let months = "January February March April May June July August September October November December";
+        let year = jiff::Zoned::now().strftime("%Y").to_string();
+        let text = fill_context("$YEAR$|$MONTH$|${MONTH_NAME_FULL}|$MONTH_NAME_SHORT$|${DAY}|$DATE$", "demo");
+        let parts: Vec<&str> = text.split('|').collect();
+        assert_eq!(parts[0], year);
+        let month = months.split(' ').nth(parts[1].parse::<usize>().unwrap() - 1).unwrap();
+        assert_eq!((parts[2], parts[3]), (month, &month[..3]));
+        assert_eq!(parts[5], format!("{}-{}-{}", parts[0], parts[1], parts[4]));
+        let time = fill_context("$HOUR$:$MINUTE$:$SECOND$ $DAY_NAME_FULL$ ${DAY_NAME_SHORT}", "demo");
+        assert!(regex::Regex::new(r"^\d\d:\d\d:\d\d (\w{3})\w*day (\w{3})$").unwrap().is_match(&time), "{time}");
+        assert_eq!(fill_context("$MONTHS$ $OTHER$", "demo"), "$MONTHS$ $OTHER$");
+        // The hour is the user's, not UTC's.
+        let zoned = jiff::Zoned::now();
+        let hour = fill_context("${HOUR}", "demo");
+        assert!([0, 1].iter().any(|h| format!("{:02}", (zoned.hour() + 24 - h) % 24) == hour), "{hour}");
+        assert_eq!(render("${NAME} in ${PACKAGE}", "A", "A.java", "p"), "A in p");
     }
 
     fn cpp(label: &str) -> (&'static Template, &'static Kind) {

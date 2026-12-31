@@ -34,7 +34,7 @@ cargo build --release -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea
 packaging/linux/package.sh         # dist/OpenIDEA-GPUI-<version>-linux-<arch>.tar.gz and its .sha256
 ```
 
-The experimental Windows x86_64 build uses the MSVC toolchain and PowerShell 7. The manual **Windows package and smoke test** workflow unpacks the ZIP, runs a Rust project with Ctrl+R, opens and cancels the folder dialog, and checks a command in the integrated terminal. It saves screenshots as a workflow artifact. To build the ZIP locally, run
+The Windows x86_64 build uses the MSVC toolchain and PowerShell 7. It holds the app without `openidea-server`. The release workflow and the manual **Windows package and smoke test** workflow build the ZIP and try it: the smoke test unpacks it, runs a Rust project with Ctrl+R, opens and cancels the folder dialog, and checks a command in the integrated terminal. Its screenshots are kept as a workflow artifact and are not part of a release. The manual workflow then also runs the shortcut tests and checks that the release build opens no console window. To build the ZIP locally, run
 
 ```powershell
 cargo build --release --locked -p ide-gpui
@@ -57,7 +57,7 @@ git tag v0.1.2
 git push origin v0.1.2
 ```
 
-3. The workflow checks that the tag matches the crate version, builds the macOS arm64 DMG (app bundle with its icon, by `packaging/macos/bundle.sh`) and the Linux x86_64 tarball (`packaging/linux/package.sh`), writes a `.sha256` for each, and publishes the GitHub Release with the version's `CHANGELOG.md` section as notes (or the tag message when there is none). A tag with a suffix, such as `v0.1.2-rc.1`, makes a prerelease.
+3. The workflow checks that the tag matches the crate version, builds the macOS arm64 DMG (app bundle with its icon, by `packaging/macos/bundle.sh`), the Linux x86_64 tarball (`packaging/linux/package.sh`), the Windows x86_64 ZIP (`packaging/windows/package.ps1`, not signed) and the remote development servers, writes a `.sha256` for each, and publishes the GitHub Release with the version's `CHANGELOG.md` section as notes (or the tag message when there is none). A tag with a suffix, such as `v0.1.2-rc.1`, makes a prerelease.
 
 Run by hand (Actions > Release > Run workflow), it builds the chosen branch or tag: with an empty release tag it is a dry run and the files are kept as workflow artifacts only; with a release tag it uploads the files into that release, and makes it as a draft when it does not exist yet. Running it again for a published release replaces its files and keeps its notes.
 

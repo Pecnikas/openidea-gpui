@@ -895,3 +895,34 @@ fn the_negation_names_both_operators() {
     let (_, found) = found("a ¦<> b", &["Negate "], &PythonFile::default());
     assert_eq!(found.unwrap().title, "Negate '<>' to '=='");
 }
+
+type Case = (Vec<String>, String, String, Option<String>);
+
+/// A backslash joins these lines with or without the parentheses the web version writes.
+const JOINED: &[&str] = &["¦if c:\n    x = a + \\\n", "¦if a and \\\n"];
+
+/// `python_intention_cases.json` holds the texts of the web version's tests with what its intentions made of them:
+/// `[titles, unit, text with the caret, text after or null]`.
+#[test]
+fn intentions_are_those_of_the_web_version() {
+    let syntax = Syntax::new();
+    let cases: Vec<Case> = serde_json::from_str(include_str!("python_intention_cases.json")).unwrap();
+    let mut wrong = Vec::new();
+    for (titles, unit, marked, expected) in &cases {
+        let at = marked.find('¦').expect("a caret");
+        let mut text = marked.replacen('¦', "", 1);
+        let style = IntentionStyle { unit: unit.clone(), python: supporting(14), ..Default::default() };
+        let found = syntax.intentions(&LanguageId::new("python"), &text, at..at, &style);
+        let actual = found.into_iter().find(|i| titles.iter().any(|t| i.title.starts_with(t))).map(|found| {
+            for (range, insert) in found.edits.iter().rev() {
+                text.replace_range(range.clone(), insert);
+            }
+            assert!(text.is_char_boundary(found.select.start), "{marked:?}");
+            text
+        });
+        if actual != *expected && !JOINED.iter().any(|j| marked.starts_with(j)) {
+            wrong.push(format!("{} {marked:?}\n  expected {expected:?}\n  actual   {actual:?}", titles[0]));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of {}\n{}", wrong.len(), cases.len(), wrong.join("\n"));
+}

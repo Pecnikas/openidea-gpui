@@ -964,6 +964,7 @@ fn does_nothing(action: &ide_lsp::types::CodeAction) -> bool {
 /// The signature popup that is open: the answer and the text it was asked on.
 struct Shown {
     help: SignatureHelp,
+    picked: Option<crate::overloads::Picked>,
 }
 
 /// Per-tab state of the extras; ticked from the tab's render, which runs after every caret or text change.
@@ -1326,6 +1327,9 @@ impl Hints {
                 h.offset = h.offset - old_end + new_end;
             }
         }
+        if let Some(picked) = self.shown.as_mut().and_then(|s| s.picked.as_mut()) {
+            picked.edited(start, old_end, new_end);
+        }
     }
 
     fn push(&self, state: &Entity<EditorState>, cx: &mut App) {
@@ -1391,7 +1395,14 @@ impl Hints {
             this.update(cx, |this, cx| {
                 let s = state.read(cx);
                 if s.text().len() == len && s.cursor() == cursor {
-                    this.hints_mut().shown = help.map(|help| Shown { help });
+                    let before = s.text().slice(0..cursor).to_string();
+                    let language = this.language.clone();
+                    let picked = this.hints_mut().shown.take().and_then(|s| s.picked);
+                    this.hints_mut().shown = help.map(|mut help| {
+                        let before = crate::overloads::Before { text: &before, language: &language };
+                        let picked = crate::overloads::keep(picked, &mut help, before);
+                        Shown { help, picked }
+                    });
                     cx.notify();
                 }
             })
@@ -1413,24 +1424,52 @@ impl Hints {
         self.shown.take().is_some()
     }
 
-    /// The popup above the caret, the active parameter bold.
+    /// Whether Parameter Info shows another overload to switch to.
+    pub fn has_overloads(&self) -> bool {
+        self.shown.as_ref().is_some_and(|s| s.help.signatures.len() > 1)
+    }
+
+    /// Next / Previous Method Overload; false when there is no other one.
+    pub fn switch_overload(&mut self, before: &str, language: &str, forward: bool) -> bool {
+        let Some(shown) = &mut self.shown else { return false };
+        let before = crate::overloads::Before { text: before, language };
+        crate::overloads::switch(&mut shown.picked, &mut shown.help, before, forward)
+    }
+
+    /// The signature Parameter Info has as the active one.
+    #[cfg(feature = "test-support")]
+    pub fn active_signature(&self) -> Option<String> {
+        let help = &self.shown.as_ref()?.help;
+        help.signatures.get(crate::overloads::shown(help).1).map(|s| s.label.clone())
+    }
+
+    /// The popup above the caret: the signatures, of the active one the active parameter bold.
     pub fn signature_popup(&self, state: &EditorState, cx: &App) -> Option<impl IntoElement + use<>> {
         let help = &self.shown.as_ref()?.help;
         let cursor = state.cursor();
         let caret = state.range_to_bounds(&(cursor..cursor))?;
         let look = Look::of(cx);
-        let sig = help.signatures.get(help.active_signature as usize).or(help.signatures.first())?;
-        let active = sig
-            .parameters
-            .get(parameter_at(&sig.label, &sig.parameters, help.active_parameter as usize))
-            .map(|&(from, to)| utf16_to_byte(&sig.label, from)..utf16_to_byte(&sig.label, to));
-        let mut text = StyledText::new(sig.label.clone());
-        if let Some(range) = active.filter(|r| r.start < r.end) {
-            text = text.with_highlights([(
-                range,
-                HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() },
-            )]);
-        }
+        let (rows, current) = crate::overloads::shown(help);
+        let muted = crate::theme::palette(cx).fg_muted;
+        let several = help.signatures.len() > 1;
+        let row = |i: usize| {
+            let sig = &help.signatures[i];
+            let text = StyledText::new(sig.label.clone());
+            if i != current {
+                return div().text_color(muted).child(text);
+            }
+            let active = sig
+                .parameters
+                .get(parameter_at(&sig.label, &sig.parameters, help.active_parameter as usize))
+                .map(|&(from, to)| utf16_to_byte(&sig.label, from)..utf16_to_byte(&sig.label, to));
+            let bold = HighlightStyle { font_weight: Some(FontWeight::BOLD), ..Default::default() };
+            div().child(text.with_highlights(active.filter(|r| r.start < r.end).map(|range| (range, bold))))
+        };
+        let count = several.then(|| {
+            let count = format!("{}/{}", current + 1, help.signatures.len());
+            div().text_color(muted).debug_selector(|| "parameter-info-count".into()).child(count)
+        });
+        let rows: Vec<Div> = rows.map(row).collect();
         Some(deferred(
             anchored()
                 .position(point(caret.origin.x, caret.origin.y - px(4.)))
@@ -1447,7 +1486,8 @@ impl Hints {
                         .border_color(look.border)
                         .bg(look.popup)
                         .text_color(look.popup_text)
-                        .child(text),
+                        .children(rows)
+                        .children(count),
                 ),
         ))
     }
@@ -1535,6 +1575,14 @@ pub async fn references_so_far(
     include_declaration: bool,
     partial: impl Fn(ide_lsp::types::References) + Send + Sync + 'static,
 ) -> ide_core::IdeResult<ide_lsp::types::References> {
+    // The usages of a Maven property, which no server knows; anything else in a POM is asked as usual.
+    let path = host.project(window)?.documents.identity(doc)?.0;
+    if crate::javanav::is_pom(&path) {
+        let pom = path.to_string_lossy().into_owned();
+        if let Some(locations) = ide_host::ops::build::maven_property_usages(host, window, pom, pos, id).await? {
+            return Ok(ide_lsp::types::References { locations, ..Default::default() });
+        }
+    }
     let sink = ide_host::ops::Channel::new(partial);
     ide_host::ops::lsp::lsp_references(host, window, id, doc, pos, include_declaration, true, false, sink).await
 }

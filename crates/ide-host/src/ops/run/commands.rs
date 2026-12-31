@@ -159,7 +159,9 @@ pub async fn run_application_build(
     }
     let project = host.project(window)?;
     tokio::task::spawn_blocking(move || {
-        let model = crate::ops::build::load(&project.root, &project.build_cache_dir(), &project.settings.effective());
+        let cache = project.build_cache_dir();
+        let model = crate::ops::build::load(&project.root, &cache, &project.settings.effective());
+        let model = crate::ops::build::with_maven_sync_options(model, &cache);
         let plan = ide_build::application_update::plan(
             &project.root,
             &model,
@@ -507,7 +509,9 @@ async fn run_tomcat_build_inner(
             let _ = on_event.send(event);
         };
         let settings = project.settings.effective();
-        let model = crate::ops::build::load(&project.root, &project.build_cache_dir(), &settings);
+        let cache = project.build_cache_dir();
+        let model = crate::ops::build::load(&project.root, &cache, &settings);
+        let model = crate::ops::build::with_maven_sync_options(model, &cache);
         let mut artifacts = ide_build::web::artifacts(&project.root, &model);
         if model.maven.is_none() && model.gradle.is_empty() {
             let detected = project.detected_roots.read().clone();
@@ -543,7 +547,7 @@ async fn run_tomcat_build_inner(
             return Ok(None);
         }
         // "Build before launch" is skipped when the built WAR is already newer than
-        // the sources of every module in the build.
+        // the sources of every module in the build and Maven's options (its profiles) are the same.
         let modules: Vec<std::path::PathBuf> = model
             .maven
             .iter()
@@ -551,7 +555,10 @@ async fn run_tomcat_build_inner(
             .chain(model.gradle.iter().flat_map(|g| g.projects.iter().map(|p| p.dir.as_str())))
             .map(std::path::PathBuf::from)
             .collect();
-        if !force_full && ide_run::tomcat::artifact_is_current(&project.root, &base, &config, &modules) {
+        if !force_full
+            && ide_build::web::built_with_current_options(&model, &id, &base)
+            && ide_run::tomcat::artifact_is_current(&project.root, &base, &config, &modules)
+        {
             return Ok(None);
         }
         let mut plan = ide_build::web::build(&project.root, &model, &id, &base)?;

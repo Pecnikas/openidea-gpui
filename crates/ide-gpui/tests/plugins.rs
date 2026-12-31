@@ -307,6 +307,38 @@ fn a_theme_brings_its_background_image(cx: &mut TestAppContext) {
     });
 }
 
+/// A theme may draw a line under the selected tab; the built-in ones have none.
+#[gpui_kit::test]
+fn a_theme_underlines_the_selected_tab(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    let mut shown = |theme: &str| {
+        let setting = theme::Setting { theme: theme.into(), ..theme::Setting::default() };
+        rig.cx.update(|window, cx| {
+            theme::set_setting(setting, true, cx);
+            window.refresh();
+        });
+        rig.cx.run_until_parked();
+        rig.cx.debug_bounds("tab-underline").is_some()
+    };
+    assert!(!shown("light") && !shown("dark"));
+    let tokens = [("--tab-underline-selected".to_owned(), "#3574f0".to_owned())];
+    cx.update(|cx| {
+        let theme = theme::PluginTheme {
+            reference: "plugin:p/t".into(),
+            name: "T".into(),
+            dark: true,
+            tokens: tokens.into(),
+            background: None,
+        };
+        theme::set_plugin_theme(Some(theme), cx)
+    });
+    assert!(shown("plugin:p/t"));
+}
+
 /// The scope menu keeps a plugin out of one project: its commands go there and are back in the next project.
 #[gpui_kit::test]
 fn a_plugin_is_disabled_in_one_project_and_enabled_in_another(cx: &mut TestAppContext) {
@@ -367,6 +399,16 @@ fn market_of(
     host: &ide_host::plugins::PluginHost,
     plugins: &[(&str, &[&str], &[&str])],
 ) -> String {
+    market_at(dir, host, "1.0.0", plugins)
+}
+
+/// [`market_of`] with this version of each plugin.
+fn market_at(
+    dir: &std::path::Path,
+    host: &ide_host::plugins::PluginHost,
+    version: &str,
+    plugins: &[(&str, &[&str], &[&str])],
+) -> String {
     use ide_extension::package::{self, Index, IndexEntry, KeyEntry, Publisher, PublisherKey};
     let key = PublisherKey::from_seed([7; 32]);
     let entry = |(name, suggest, needs): &(&str, &[&str], &[&str])| {
@@ -375,7 +417,7 @@ fn market_of(
         let src = dir.join(&id);
         std::fs::create_dir_all(&src).unwrap();
         let manifest = format!(
-            "id = \"{id}\"\nname = \"{name}\"\nversion = \"1.0.0\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
+            "id = \"{id}\"\nname = \"{name}\"\nversion = \"{version}\"\nengines.openidea = \"^1.5\"\n\n[contributes.settings]\ntitle = \"{name}\"\nschema = \"settings.json\"\n"
         );
         let depends: Vec<_> = needs
             .iter()
@@ -388,9 +430,9 @@ fn market_of(
         let files = host.package_files_of(&src).unwrap();
         let digest = package::package_digest(&src, &files).unwrap();
         let file = format!("{id}.oiplugin");
-        package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, "1.0.0", &digest))).unwrap();
+        package::pack(&src, &files, &dir.join(&file), Some(&key.sign("acme", &id, version, &digest))).unwrap();
         let entry = serde_json::json!({
-            "id": id, "name": name, "version": "1.0.0", "publisher": "acme", "download": file, "digest": digest,
+            "id": id, "name": name, "version": version, "publisher": "acme", "download": file, "digest": digest,
             "engine": "^1.0", "suggest": suggest, "downloads": name.len(),
             "depends": depends.iter().map(|(id, o)| serde_json::json!({"id": id, "optional": o})).collect::<Vec<_>>(),
             "updatedAt": if name == "Two" { 200 } else { 100 },
@@ -411,6 +453,93 @@ fn market_of(
     let path = dir.join("index.json");
     std::fs::write(&path, serde_json::to_string(&index).unwrap()).unwrap();
     path.to_string_lossy().into_owned()
+}
+
+/// Newer versions are announced; with automatic downloads on they are fetched ahead and installed at the next start.
+#[gpui_kit::test]
+fn plugin_updates_are_announced_or_installed_at_the_next_start(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let (first, second, third) =
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let offer = |dir: &tempfile::TempDir, version: &str| {
+        host.set_market_url(Some(market_at(dir.path(), &host, version, &[("One", &[], &[])])));
+        host.refresh_market().unwrap();
+    };
+    offer(&first, "1.0.0");
+    let package = host.download_market_plugin("acme.one").unwrap();
+    let preview = host.preview_install(&package).unwrap();
+    host.install_from_dir(&package, &plugins::consent_for(&preview)).unwrap();
+    let said = |cx: &VisualTestContext, wanted: &str| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains(wanted)))
+    };
+    offer(&second, "1.1.0");
+    rig.until("the announcement", |cx| said(cx, "Plugin updates are available: One 1.1.0"));
+    assert!(host.downloaded_plugin_updates().is_empty(), "nothing is downloaded unasked");
+
+    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (scope, key) = (ide_workspace::SettingsScope::Global, "general.autoDownloadPluginUpdates");
+    ide_host::ops::project::settings_set(&backend.host, &backend.window, scope, key.into(), "true".into()).unwrap();
+    offer(&third, "1.2.0");
+    rig.until("the download", |cx| said(cx, "Plugin updates are ready: One 1.2.0"));
+    assert_eq!(host.info_of("acme.one").unwrap().version, "1.0.0", "it waits for the next start");
+    rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.restart_plugin_updates(cx)));
+    rig.until("the installation", |cx| said(cx, "One 1.2.0") && host.info_of("acme.one").unwrap().version == "1.2.0");
+}
+
+/// Install shows how much of the package is here and becomes Cancel, which ends the download without a word. Rescan reads
+/// the list again; when it can't, the old one stays with the reason.
+#[gpui_kit::test]
+fn a_marketplace_download_shows_its_progress_and_stops(cx: &mut TestAppContext) {
+    use std::io::{Read as _, Write as _};
+    let mut rig = rig_with(cx, &[]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let host = ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let index = market(dir.path(), &host);
+    // The package comes from a server that sends half of it and keeps the rest.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (_test, over) = std::sync::mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let _ = stream.read(&mut [0; 4096]);
+        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: 4194304\r\n\r\n");
+        let _ = stream.write_all(&vec![0; 2 << 20]);
+        let _ = over.recv();
+    });
+    let text = std::fs::read_to_string(&index).unwrap();
+    std::fs::write(&index, text.replace("\"acme.one.oiplugin\"", &format!("\"{base}/one.oiplugin\""))).unwrap();
+    host.set_market_url(Some(index.clone()));
+
+    let page: Entity<PluginsPage> = rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_plugins(window, cx)));
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.show(plugins::PageTab::Marketplace, cx)));
+    rig.until("the listing", |cx| page.read_with(cx, |p, _| matches!(p.market, Some(Ok(_)))));
+    rig.until("the install button", |cx| cx.debug_bounds("market-install-acme.one").is_some());
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.install_market("acme.one", cx)));
+    rig.until("half of it", |cx| {
+        page.read_with(cx, |p, _| p.download_text("acme.one").is_some_and(|t| t == "2.0 of 4.0 MB"))
+            && cx.debug_bounds("market-progress-acme.one").is_some()
+    });
+    let cancel = rig.cx.debug_bounds("market-cancel-acme.one").expect("Cancel").center();
+    rig.cx.simulate_click(cancel, Modifiers::none());
+    rig.until("the end of it", |cx| page.read_with(cx, |p, _| p.busy.is_empty()));
+    assert!(page.read_with(&rig.cx, |p, _| p.error.is_none() && p.download_text("acme.one").is_none()));
+    assert!(ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).title().is_none()), "nothing is asked");
+
+    std::fs::remove_file(&index).unwrap();
+    let rescan = rig.cx.debug_bounds("plugins-rescan").expect("Rescan").center();
+    rig.cx.simulate_click(rescan, Modifiers::none());
+    rig.until("the reason", |cx| page.read_with(cx, |p, _| p.market_error.is_some()));
+    assert_eq!(page.read_with(&rig.cx, |p, _| p.market_list().len()), 2, "the list stays");
+    // Showing the list as it was read before is no answer to that.
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.refresh(cx)));
+    rig.settle(std::time::Duration::from_millis(300));
+    assert!(page.read_with(&rig.cx, |p, _| p.market_error.is_some()), "the reason stays");
 }
 
 /// The marketplace puts what the project has files for first; two downloads run side by side and ask one after another.

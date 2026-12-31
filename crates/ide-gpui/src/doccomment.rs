@@ -437,6 +437,27 @@ pub fn opens_xml_doc(text: &str, caret: usize) -> bool {
         && text[caret..line_end(text, caret)].trim().is_empty()
 }
 
+/// The variable a `/** @var */` in front of `code` is about: the one it assigns, or the value of a `foreach`.
+fn php_variable(code: &str) -> Option<&str> {
+    regex!(ASSIGNMENT, r"^\s*(\$\w+)\s*(?:\?\?)?=(?:[^=>]|$)");
+    regex!(LOOP, r"^\s*foreach\s*\([^;{}]*?\bas\s+(?:&?\s*\$\w+\s*=>\s*)?&?\s*(\$\w+)\s*\)");
+    let found = ASSIGNMENT.captures(code).or_else(|| LOOP.captures(code))?;
+    found.get(1).map(|m| m.as_str())
+}
+
+/// A space typed after a `/**` alone on the line above a PHP variable: `/** @var  $x */`, with the caret where the
+/// type goes. `caret` is behind the space.
+pub fn php_var_comment(text: &str, caret: usize) -> Option<Enter> {
+    let (start, end) = (line_start(text, caret), line_end(text, caret));
+    if text[start..caret].trim_start() != "/** " || !matches!(text[caret..end].trim(), "" | "*/") {
+        return None;
+    }
+    let below = text.get(end + 1..)?;
+    let name = php_variable(&below[..floor(below, DECLARATION)])?;
+    const TAG: &str = "@var ";
+    Some(Enter { range: caret..end, insert: format!("{TAG} {name} */"), caret: caret + TAG.len() })
+}
+
 /// The stub a language server answered with: `$0` is where the caret goes.
 pub fn stub_edit(text: &gpui_kit::component::input::Rope, edit: &ide_core::TextEdit) -> Out {
     let at = |p| crate::lsp::offset_of(text, p);
@@ -487,8 +508,8 @@ pub fn in_xml_doc(text: &str, caret: usize) -> Option<Enter> {
 pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
     let (csharp, java) = (view.language == "csharp", view.language == "java");
     let yaml = view.language == "yaml";
-    let script = crate::jschain::has_scripts(&view.language);
-    if view.read_only || !(csharp || java || yaml || script || crate::lsp::is_c_family(&view.path)) {
+    let (script, php) = (crate::jschain::has_scripts(&view.language), view.language == "php");
+    if view.read_only || !(csharp || java || yaml || script || php || crate::lsp::is_c_family(&view.path)) {
         return false;
     }
     let (text, caret) = {
@@ -511,6 +532,9 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
             .or_else(|| in_block_comment(&text, caret, opener(&text, caret, |open| is_java_code(&text, open))?))
     } else if yaml {
         crate::yamlenter::enter(&text, caret, &view.indent.unit())
+    } else if php {
+        let tags = |code: &str| view.backend.host.syntax().php_doc_tags(code);
+        stubs_on(view).then(|| after_opener(&text, caret, tags)).flatten()
     } else if script {
         crate::jschain::enter(&view.language, &text, caret, &view.indent.unit())
     } else {
@@ -541,6 +565,41 @@ mod tests {
         out.replace_range(e.range.clone(), &e.insert);
         out.insert(e.caret, '|');
         Some(out)
+    }
+
+    #[test]
+    fn a_space_after_the_opener_documents_a_php_variable() {
+        let space = |marked: &str| {
+            let at = marked.find('|').unwrap();
+            let mut text = marked.replacen('|', "", 1);
+            let change = php_var_comment(&text, at)?;
+            text.replace_range(change.range, &change.insert);
+            text.insert(change.caret, '|');
+            Some(text)
+        };
+        for (code, name) in [
+            ("$element = $repository->find($id);", "$element"),
+            ("  $total ??= 0;", "$total"),
+            ("foreach ($elements as $element) {", "$element"),
+            ("foreach ($this->items() as $key => $element):", "$element"),
+            ("foreach ($rows as &$row) {", "$row"),
+        ] {
+            let after = format!("  /** @var | {name} */\n{code}");
+            assert_eq!(space(&format!("  /** |\n{code}")), Some(after.clone()), "{code}");
+            assert_eq!(space(&format!("  /** | */\n{code}")), Some(after), "{code}");
+        }
+        for kept in [
+            "/** |\nfunction f() {}",
+            "/** |\n$a == 1;",
+            "/** |\n$a => 1,",
+            "/** |\nreturn $a = 1;",
+            "/** |\nforeach ($rows as [$a, $b]) {",
+            "$x = 1; /** |\n$a = 1;",
+            "/** Doc. |\n$a = 1;",
+            "/** |",
+        ] {
+            assert_eq!(space(kept), None, "{kept}");
+        }
     }
 
     fn block(text: &str) -> Option<String> {

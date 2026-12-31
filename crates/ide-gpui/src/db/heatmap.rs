@@ -42,7 +42,7 @@ fn boolean(type_name: &str, driver: DbDriver) -> bool {
         || driver == DbDriver::Mysql && t.starts_with("tinyint(1)")
 }
 
-fn numeric(type_name: &str) -> bool {
+pub(super) fn numeric(type_name: &str) -> bool {
     const TYPES: [&str; 9] = ["int", "numeric", "decimal", "number", "float", "double", "real", "money", "serial"];
     let t = type_name.to_ascii_lowercase();
     // `interval` and `point` hold no number.

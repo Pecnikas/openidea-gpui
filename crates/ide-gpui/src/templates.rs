@@ -793,6 +793,10 @@ const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday",
 
 /// `SimpleDateFormat`-style subset of the web's `formatDate`, in local time.
 fn format_date(format: &str) -> String {
+    format_tm(format, &local_time())
+}
+
+pub(crate) fn local_time() -> libc::tm {
     let mut now: libc::time_t = 0;
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
     unsafe {
@@ -802,10 +806,10 @@ fn format_date(format: &str) -> String {
         #[cfg(windows)]
         libc::localtime_s(&mut tm, &now);
     }
-    format_tm(format, &tm)
+    tm
 }
 
-fn format_tm(format: &str, tm: &libc::tm) -> String {
+pub(crate) fn format_tm(format: &str, tm: &libc::tm) -> String {
     static TOKENS: OnceLock<Regex> = OnceLock::new();
     let re = TOKENS.get_or_init(|| Regex::new(r"yyyy|yy|MMMM|MMM|MM|M|dd|d|HH|H|mm|ss|EEEE|EEE|'[^']*'").unwrap());
     let (year, month, day) = (tm.tm_year + 1900, tm.tm_mon as usize, tm.tm_mday);
@@ -1354,6 +1358,9 @@ fn go_error_values(id: &str, expr: &str, returns: Option<&str>) -> Vec<(&'static
     }
 }
 
+/// Keys that can't name a member where they are keywords, so what is typed after the dot means the template.
+const STATEMENT_KEYS: [&str; 7] = ["else", "for", "if", "return", "switch", "try", "while"];
+
 fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
     // The snippet indents every line after the first, but not to the level `$EXPR$` has in the body.
     let from = site.before.len() - target.whole;
@@ -1380,7 +1387,8 @@ fn postfix_row(t: &Postfix, target: &Target, site: &Site) -> Row {
         label: t.key.clone(),
         description: t.description.clone(),
         typed: target.key.clone(),
-        boost: -10,
+        // `cond.if` is the template: above the members that only contain the letters.
+        boost: if t.key == target.key && STATEMENT_KEYS.contains(&t.key.as_str()) { 1000 } else { -10 },
         from: target.whole,
         snippet: reindent(&expand(&t.body, &t.variables, &fill, &env), base, site.unit),
         postfix: true,
@@ -1567,6 +1575,18 @@ mod tests {
         for text in ["# pr\u{a6}", "x = 'pr\u{a6}'", "\"\"\"\npr\u{a6}\n\"\"\""] {
             assert_eq!(at(text), None, "{text}");
         }
+    }
+
+    #[test]
+    fn a_postfix_keyword_typed_in_full_comes_first() {
+        let boost = |before: &str, key: &str| {
+            let rows = postfix_rows(&site(before, "rust"), &User::default(), false);
+            rows.into_iter().find(|r| r.label == key).map(|r| r.boost)
+        };
+        assert_eq!(boost("a.if", "if"), Some(1000));
+        // Before that, and for keys that can name a member, the members come first.
+        assert_eq!(boost("a.i", "if"), Some(-10));
+        assert_eq!(boost("a.dbg", "dbg"), Some(-10));
     }
 
     #[test]

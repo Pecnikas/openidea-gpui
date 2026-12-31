@@ -1,8 +1,8 @@
 name: Release
 # A pushed tag v<version> (the version in crates/ide-gpui/Cargo.toml) builds the macOS arm64 DMG,
-# the Linux x86_64 tarball and the remote development servers (openidea-server-<os>-<arch>.gz with its
-# .sha256, which the app downloads for a host it has no build for) and publishes them in a GitHub
-# Release with that tag; a tag with a suffix
+# the Linux x86_64 tarball, the Windows x86_64 ZIP and the remote development servers
+# (openidea-server-<os>-<arch>.gz with its .sha256, which the app downloads for a host it has no
+# build for) and publishes them in a GitHub Release with that tag; a tag with a suffix
 # (v0.2.0-rc.1) makes a prerelease. The notes are the version's section of CHANGELOG.md, else the
 # tag message. An existing release keeps its notes and gets the files replaced.
 #
@@ -66,7 +66,8 @@ jobs:
     name: macOS arm64
     needs: version
     runs-on: macos-15
-    timeout-minutes: 150
+    # A budget of the whole build: it takes some 60 (Linux) to 130 (macOS) minutes.
+    timeout-minutes: 240
     env:
       # Faster CI builds, slightly slower binary.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -108,7 +109,8 @@ jobs:
     needs: version
     # The oldest supported Ubuntu image: the binary needs at least its glibc (2.35).
     runs-on: ubuntu-22.04
-    timeout-minutes: 150
+    # A budget of the whole build: it takes some 60 (Linux) to 130 (macOS) minutes.
+    timeout-minutes: 240
     env:
       # Faster CI builds, slightly slower binary.
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
@@ -142,6 +144,53 @@ jobs:
             dist/openidea-server-*
           if-no-files-found: error
 
+  windows:
+    name: Windows x86_64
+    needs: version
+    runs-on: windows-2025
+    # A budget of the whole build and the smoke test.
+    timeout-minutes: 240
+    env:
+      # As in windows.yml.
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 16
+      CARGO_PROFILE_RELEASE_LTO: "false"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: release-windows
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build
+        run: cargo build --release --locked -p ide-gpui
+      - name: Package
+        run: ./packaging/windows/package.ps1
+      # PowerShell ends the line with CRLF, which not every checksum tool accepts.
+      - name: Check the checksum
+        shell: bash
+        working-directory: dist
+        run: |
+          sed -i 's/\r$//' ./*.zip.sha256
+          sha256sum -c ./*.zip.sha256
+      - name: Run Rust, open the folder dialog and use the terminal
+        shell: pwsh
+        timeout-minutes: 6
+        run: ./packaging/windows/smoke.ps1
+      # Not a file of the release: "GitHub Release" leaves this artifact out by its name.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: smoke-screenshots-windows
+          path: ${{ runner.temp }}/openidea-smoke-results/*.png
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x86_64
+          path: |
+            dist/*.zip
+            dist/*.zip.sha256
+          if-no-files-found: error
+
   server-linux-arm64:
     name: Remote server Linux arm64
     needs: version
@@ -171,7 +220,7 @@ jobs:
   server-windows:
     name: Remote server Windows
     needs: version
-    # Windows SSH hosts; the app itself is built by windows.yml.
+    # Windows SSH hosts.
     runs-on: windows-2025
     timeout-minutes: 120
     defaults:
@@ -199,7 +248,7 @@ jobs:
 
   publish:
     name: GitHub Release
-    needs: [version, macos, linux, server-linux-arm64, server-windows]
+    needs: [version, macos, linux, windows, server-linux-arm64, server-windows]
     if: github.event_name == 'push' || inputs.release_tag != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -212,11 +261,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 0 }
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with: { path: artifacts, merge-multiple: true }
+        with: { path: artifacts, merge-multiple: true, pattern: "!smoke-screenshots-*" }
       - name: Check the files
         working-directory: artifacts
         run: |
           ls -l
+          # Every desktop package is there, whatever the download left out.
+          ls ./*-macos-arm64.dmg ./*-linux-x86_64.tar.gz ./*-windows-x86_64.zip
           sha256sum -c ./*.sha256
       - name: Notes
         env:
@@ -243,6 +294,7 @@ jobs:
 
           - macOS (Apple Silicon): download \`OpenIDEA-GPUI-$VERSION-macos-arm64.dmg\` and its \`.sha256\`, check it with \`shasum -a 256 -c OpenIDEA-GPUI-$VERSION-macos-arm64.dmg.sha256\` and drag the app to Applications. $macos_install
           - Linux (x86_64): download \`OpenIDEA-GPUI-$VERSION-linux-x86_64.tar.gz\` and its \`.sha256\`, check it with \`sha256sum -c OpenIDEA-GPUI-$VERSION-linux-x86_64.tar.gz.sha256\`, unpack it and run \`./install.sh\` in the folder (or start \`./openidea-gpui\` from there).
+          - Windows (x86_64): download \`OpenIDEA-GPUI-$VERSION-windows-x86_64.zip\` and its \`.sha256\`. To check it, run \`(Get-FileHash OpenIDEA-GPUI-$VERSION-windows-x86_64.zip).Hash -eq (-split (Get-Content OpenIDEA-GPUI-$VERSION-windows-x86_64.zip.sha256))[0]\` in PowerShell in the download folder: it must print \`True\`. Unpack the ZIP and start \`openidea-gpui.exe\`. This build is not signed: if SmartScreen stops it, choose More info > Run anyway.
           EOF
           cat notes.md
       - name: Create or update the release

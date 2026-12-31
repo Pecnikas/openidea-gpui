@@ -340,6 +340,16 @@ fn walk(rig: &mut Rig, project: &Path, here: &Path, mut drop: impl FnMut(), shel
     rig.until("the reconnect", |cx| session.read_with(cx, |s, _| s.is_connected()));
     assert!(rig.cx.debug_bounds("remote-lost").is_none());
     save(rig, &view, &file, "two one text\n");
+    // Strip trailing spaces on save, in a project on the other machine too.
+    type_at_start(rig, &view, "new\nline  \n");
+    save(rig, &view, &file, "new\nline\ntwo one text\n");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let added = "new\nline\n".len();
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.edit_atomic(&[(0..added, String::new())], &[(0..0, false)], window, cx);
+    });
+    rig.cx.run_until_parked();
+    save(rig, &view, &file, "two one text\n");
     assert_eq!(read(local(rig, &there).unwrap()), "from over there", "the port is forwarded again");
     if shell {
         rig.settle(Duration::from_millis(500));

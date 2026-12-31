@@ -580,9 +580,10 @@ fn popup(view: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
                     )
                     .child(div().debug_selector(|| "hunk-diff".into()).child(
                         Button::new("hunk-diff").small().ghost().label("Show Diff").on_click(cx.listener(
-                            |this, _, _, cx| {
+                            move |this, _, _, cx| {
+                                let line = this.decor.hunks[index].start;
                                 decor::show_popup(this, None, cx);
-                                cx.emit(crate::editor::DocEvent::ShowDiff(this.path.clone()));
+                                cx.emit(crate::editor::DocEvent::ShowDiff(this.path.clone(), line));
                                 cx.notify();
                             },
                         )),

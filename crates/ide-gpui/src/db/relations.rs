@@ -9,6 +9,8 @@ pub(super) struct Navigation {
     /// The source's tables and foreign keys, loaded once and again on an explicit Reload: paging and
     /// following links do not change them.
     pub(super) model: Option<CompletionModel>,
+    /// How many foreign keys of `model` the database declares; the virtual ones follow them.
+    declared: usize,
     /// Why `model` did not load. The page keeps its own error.
     error: Option<String>,
     loading: bool,
@@ -89,8 +91,15 @@ impl TableView {
         self.nav.asked += 1;
         let asked = self.nav.asked;
         let id = self.source.id.clone();
-        let task =
-            self.backend.call_trusted(cx, move |host, w| async move { ops::db::db_completion(&host, &w, id).await });
+        let task = self.backend.call_trusted(cx, move |host, w| async move {
+            let source = ops::db::db_sources(&host, &w)?.into_iter().find(|s| s.id == id);
+            let mut model = ops::db::db_completion(&host, &w, id).await?;
+            let declared = model.foreign_keys.len();
+            if let Some(source) = source {
+                model.add_virtual_keys(&source);
+            }
+            Ok((model, declared))
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
@@ -99,7 +108,9 @@ impl TableView {
                 }
                 this.nav.loading = false;
                 match result {
-                    Ok(m) => (this.nav.model, this.nav.error) = (Some(m), None),
+                    Ok((m, declared)) => {
+                        (this.nav.model, this.nav.declared, this.nav.error) = (Some(m), declared, None)
+                    }
                     Err(e) => this.nav.error = Some(e.message),
                 }
                 cx.notify();
@@ -398,13 +409,13 @@ impl TableView {
             nodes = nodes.child(node);
         }
         let mut edges = Vec::new();
-        for key in &model.foreign_keys {
+        for (i, key) in model.foreign_keys.iter().enumerate() {
             let (a, b) = endpoints(key);
             for (from, to) in key.columns.iter().zip(&key.ref_columns) {
                 if let (Some(&(x, y)), Some(&(tx, ty))) =
                     (ports.get(&(a.clone(), from.clone())), ports.get(&(b.clone(), to.clone())))
                 {
-                    edges.push((x, y, tx, ty));
+                    edges.push((x, y, tx, ty, i >= self.nav.declared));
                 }
             }
         }
@@ -412,7 +423,7 @@ impl TableView {
             |_, _, _| (),
             move |bounds, _, window, _| {
                 let at = |x: f32, y: f32| point(bounds.left() + px(x), bounds.top() + px(y));
-                for (i, (x, y, tx, ty)) in edges.into_iter().enumerate() {
+                for (i, (x, y, tx, ty, dotted)) in edges.into_iter().enumerate() {
                     let same = x == tx;
                     let side = if same {
                         if x < 300. { -1. } else { 1. }
@@ -426,6 +437,9 @@ impl TableView {
                     let end = if direction > 0. { tx } else { tx + WIDTH };
                     let turn = start + side * (if same { 14. } else { 24. } + (i % 5) as f32 * 6.);
                     let mut path = PathBuilder::stroke(px(1.5));
+                    if dotted {
+                        path = path.dash_array(&[px(1.5), px(3.)]);
+                    }
                     path.move_to(at(start, y));
                     path.line_to(at(turn, y));
                     path.line_to(at(turn, ty));

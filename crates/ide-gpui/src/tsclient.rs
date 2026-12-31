@@ -174,6 +174,7 @@ fn open_preview(view: Entity<DocView>, at: Pos, preview: KotlinTsPreview, window
         note: (!notes.is_empty()).then_some(notes),
         action: if destination.is_some() { "Insert".into() } else { "Insert Into File…".into() },
         extra: Some("Copy".into()),
+        deliberate: false,
         rows,
     };
     let preview = Rc::new(preview);

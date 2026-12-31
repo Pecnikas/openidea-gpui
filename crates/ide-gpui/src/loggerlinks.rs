@@ -164,6 +164,10 @@ fn printed_line(logged: &str) -> Option<u32> {
 /// Those of `classes` that the project or its libraries have.
 pub fn known(classes: Vec<Link>, backend: &Backend, cx: &App) -> Task<Vec<Link>> {
     let found = backend.call(cx, move |host, w| async move {
+        // The answer holds as long as the pointer stays on the line: one of a half-built index would miss classes.
+        while host.project(&w)?.index.status().indexing {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         let mut known = Vec::new();
         for link in classes {
             if let Link::Class { name, .. } = &link

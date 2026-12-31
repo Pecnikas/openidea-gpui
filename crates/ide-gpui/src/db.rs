@@ -7,7 +7,7 @@ use crate::locale;
 use crate::prompt::{Choice, Level, Overlay, Prompt};
 use crate::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Copy, Input, InputEvent, InputState, Paste, Textarea, TextareaState};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,7 +25,9 @@ mod allrows;
 mod assist;
 mod autorefresh;
 mod booleans;
+mod ddl;
 mod details;
+mod export;
 mod filter;
 mod grid;
 mod heatmap;
@@ -38,7 +40,11 @@ mod relations;
 mod rows;
 mod script;
 mod tree;
+mod viewopts;
+mod xlsx;
 
+pub use ddl::{DdlView, ddl_key};
+pub use export::Format;
 pub use filter::Field;
 pub use grid::{Grid, GridEvent};
 pub use heatmap::Heat;
@@ -61,8 +67,11 @@ actions!(
         EditOrdering,
         GoToRelatedRows,
         DropObjects,
+        GoToDdl,
         RunSqlScript,
         ShowTableSizes,
+        GroupByPrefix,
+        NaturalOrder,
         ExpandColumnList
     ]
 );
@@ -153,29 +162,6 @@ fn utf16(text: &str, byte: usize) -> u32 {
     text[..b].encode_utf16().count() as u32
 }
 
-const EXPORT_KEY: &str = "db-export-folder";
-
-/// The save dialog of Export to CSV, then the file write. The dialog starts in the folder of the last export.
-fn export(csv: String, name: String, backend: &Backend, window: &mut Window, cx: &mut App) {
-    let data = backend.dirs.data.clone();
-    let last = crate::session::ui_load::<PathBuf>(&data, EXPORT_KEY).filter(|d| d.is_dir());
-    let asked = cx.prompt_for_new_path(&last.unwrap_or_else(dirs_home), Some(&name));
-    window
-        .spawn(cx, async move |_| {
-            if let Ok(Ok(Some(path))) = asked.await {
-                match ide_vfs::replace_file_bytes(&path, csv.as_bytes()) {
-                    Ok(()) => crate::session::ui_store(&data, EXPORT_KEY, &path.parent()),
-                    Err(e) => tracing::warn!("export to {}: {}", path.display(), e.message),
-                }
-            }
-        })
-        .detach();
-}
-
-fn dirs_home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
-}
-
 // ---------------------------------------------------------------------------------------------------------------
 // The query console
 
@@ -205,6 +191,8 @@ pub struct Console {
     param_values: HashMap<String, String>,
     /// The tables and columns of the source, once read.
     model: Option<ide_db::CompletionModel>,
+    /// The menu with the formats of Export, where it opened.
+    export_menu: Option<Point<Pixels>>,
 }
 
 impl Console {
@@ -258,6 +246,7 @@ impl Console {
             pending: None,
             param_values: HashMap::new(),
             model: None,
+            export_menu: None,
         };
         this.load_model(cx);
         this
@@ -413,22 +402,18 @@ impl Console {
         }
     }
 
-    /// Export to CSV: the rows shown, with every cell whole (cells shown cut short are read again first). When the
+    /// Export: the rows shown, with every cell whole (cells shown cut short are read again first). When the
     /// result has more rows than were fetched, the suggested file name says which rows the file holds.
-    pub fn export_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn export(&mut self, format: Format, window: &mut Window, cx: &mut Context<Self>) {
         let (Some(result), Some(statement)) = (self.result.clone(), self.result_statement.clone()) else { return };
-        let name = if result.has_more {
-            format!("result (rows 1-{}).csv", result.rows.len())
-        } else {
-            "result.csv".to_owned()
-        };
+        let name = if result.has_more { format!("result (rows 1-{})", result.rows.len()) } else { "result".to_owned() };
         let task = self.complete_rows(result, statement, cx);
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
                 Ok(r) => {
-                    let csv = result_csv(this.source.driver, &r);
-                    export(csv, name, &this.backend, window, cx)
+                    let task = export::save(format, this.source.driver, r, name, &this.backend, window, cx);
+                    this.report_export(task, cx)
                 }
                 Err(e) => {
                     this.error = Some(format!("Export failed: {}", e.message));
@@ -557,9 +542,12 @@ impl Render for Console {
                     .debug_selector(|| "db-console-export".into())
                     .small()
                     .ghost()
-                    .label("Export to CSV\u{2026}")
+                    .label(locale::text("Export\u{2026}"))
                     .disabled(self.result.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| this.export_csv(window, cx))),
+                    .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                        this.export_menu = Some(e.position());
+                        cx.notify();
+                    })),
             );
         let messages = div()
             .debug_selector(|| "db-console-output".into())
@@ -622,6 +610,16 @@ impl Render for Console {
                     .h(px(160.))
                     .flex_none()
                     .p_2()
+                    .capture_action(cx.listener(|this, _: &Paste, window, cx| {
+                        if this.paste_in_string(window, cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
+                    .capture_action(cx.listener(|this, _: &Copy, _, cx| {
+                        if this.copy_from_string(cx) {
+                            cx.stop_propagation();
+                        }
+                    }))
                     .drag_over::<ColumnDrag>(|d, _, _, _| d.opacity(0.8))
                     .on_drop(cx.listener(|this, columns: &ColumnDrag, window, cx| {
                         this.drop_columns(columns, window.mouse_position(), window, cx)
@@ -630,6 +628,7 @@ impl Render for Console {
             )
             .child(div().border_t_1().border_color(p.border).child(messages))
             .child(div().flex_1().min_h_0().border_t_1().border_color(p.border).child(self.grid.clone()))
+            .children(self.export_menu(cx))
     }
 }
 
@@ -669,6 +668,8 @@ pub struct TableView {
     column: Option<String>,
     /// The added rows, while the grid shows related rows of another table.
     parked: Vec<Vec<rows::NewCell>>,
+    /// The menu with the formats of Export, where it opened.
+    export_menu: Option<Point<Pixels>>,
 }
 
 impl TableView {
@@ -704,6 +705,7 @@ impl TableView {
             filter,
             column: None,
             parked: Vec::new(),
+            export_menu: None,
             nav: Default::default(),
             refresh: 0,
             request: None,
@@ -873,11 +875,8 @@ impl TableView {
     pub fn crumbs(&self) -> Vec<crate::deco_ui::Crumb> {
         let node = Node::Table(self.source.id.clone(), self.schema.clone(), self.table.clone());
         let crumb = |label: &str, icon, node| crate::deco_ui::Crumb { label: label.into(), icon, at: None, node };
-        let mut path = vec![crumb(
-            &self.source.name,
-            tree::source_icon(self.source.driver),
-            node.parent().and_then(|n| n.parent()),
-        )];
+        let mut path =
+            vec![crumb(&self.source.name, tree::source_icon(&self.source), node.parent().and_then(|n| n.parent()))];
         if !self.schema.is_empty() {
             path.push(crumb(&self.schema, "db-schema", node.parent()));
         }
@@ -961,12 +960,11 @@ impl Render for TableView {
                     .debug_selector(|| "db-table-export".into())
                     .small()
                     .ghost()
-                    .label("Export to CSV\u{2026}")
+                    .label(locale::text("Export\u{2026}"))
                     .disabled(self.page.is_none())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        if let Some(csv) = this.csv() {
-                            export(csv, format!("{}.csv", this.table), &this.backend, window, cx);
-                        }
+                    .on_click(cx.listener(|this, e: &ClickEvent, _, cx| {
+                        this.export_menu = Some(e.position());
+                        cx.notify();
                     })),
             );
         let own = self.nav.current.is_none() && !self.nav.diagram;
@@ -1018,6 +1016,7 @@ impl Render for TableView {
             .children(self.auto_refresh_menu(cx))
             .children(self.history_menu(cx))
             .children(self.related_menu(cx))
+            .children(self.export_menu(cx))
     }
 }
 
@@ -1032,6 +1031,8 @@ pub enum Node {
     Column(String, String, String, String),
     /// The folder with the partitions of a table.
     Partitions(String, String, String),
+    /// The tables and views of a schema whose names start with the same prefix.
+    Prefix(String, String, String),
 }
 
 impl Node {
@@ -1042,7 +1043,8 @@ impl Node {
             | Node::Schema(id, _)
             | Node::Table(id, ..)
             | Node::Column(id, ..)
-            | Node::Partitions(id, ..) => id,
+            | Node::Partitions(id, ..)
+            | Node::Prefix(id, ..) => id,
         }
     }
 
@@ -1050,7 +1052,7 @@ impl Node {
         match self {
             Node::Source(_) => None,
             Node::Schema(id, _) => Some(Node::Source(id.clone())),
-            Node::Table(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
+            Node::Table(id, schema, _) | Node::Prefix(id, schema, _) => Some(Node::Schema(id.clone(), schema.clone())),
             Node::Column(id, schema, table, _) | Node::Partitions(id, schema, table) => {
                 Some(Node::Table(id.clone(), schema.clone(), table.clone()))
             }
@@ -1067,6 +1069,8 @@ pub enum DatabaseEvent {
     OpenConsole(DataSource),
     /// Schema and table, and the column to show.
     OpenTable(DataSource, String, String, Option<String>),
+    /// Schema and table.
+    OpenDdl(DataSource, String, String),
 }
 
 impl EventEmitter<DatabaseEvent> for DatabasePanel {}
@@ -1088,6 +1092,7 @@ pub struct DatabasePanel {
     /// The current node.
     pub selected: Option<Node>,
     tree: tree::Tree,
+    view: viewopts::ViewOptions,
     script: Option<script::Run>,
     pub error: Option<String>,
     loaded: bool,
@@ -1102,6 +1107,7 @@ impl DatabasePanel {
     pub fn new(backend: Backend, overlay: Entity<Overlay>, cx: &mut Context<Self>) -> Self {
         Self {
             tree: tree::Tree::load(&backend),
+            view: viewopts::ViewOptions::load(&backend.dirs.data),
             script: None,
             backend,
             overlay,
@@ -1355,6 +1361,7 @@ impl DatabasePanel {
                     Ok(_) if !this.connected.contains(&id) => {}
                     Ok(tables) => {
                         this.load_sizes(id.clone(), schema.clone(), cx);
+                        let tables = this.arrange(tables);
                         this.tables.insert((id, schema), tables);
                     }
                     Err(e) => this.error = Some(e.message),
@@ -1391,7 +1398,7 @@ impl DatabasePanel {
                     cx.emit(DatabaseEvent::OpenTable(source, schema.clone(), table.clone(), column));
                 }
             }
-            Node::Schema(..) | Node::Partitions(..) => self.toggle(node.clone(), cx),
+            Node::Schema(..) | Node::Partitions(..) | Node::Prefix(..) => self.toggle(node.clone(), cx),
         }
     }
 

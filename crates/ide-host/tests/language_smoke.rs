@@ -362,7 +362,9 @@ impl Smoke {
         self.restore(doc, &before).await;
     }
 
-    async fn diagnostic(&self, file: &str, message: &str) -> Range {
+    /// The range of a diagnostic containing `message` (starting on `line`, if given) among those `file` has
+    /// now: a source's later report replaces its earlier ones.
+    async fn diagnostic(&self, file: &str, line: Option<u32>, message: &str) -> Range {
         let path = self.path(file);
         self.retry("diagnostics", self.warm_up, || async {
             let events = self.events.lock().unwrap();
@@ -370,14 +372,22 @@ impl Smoke {
                 IdeEvent::Diagnostics { path: p, items, source } if **p == *path => Some((source, items)),
                 _ => None,
             });
+            let mut sources = BTreeSet::new();
             let mut seen = Vec::new();
             for (source, items) in latest {
-                if let Some(d) = items.iter().find(|d| d.message.contains(message)) {
+                if !sources.insert(source) {
+                    continue;
+                }
+                let found = items
+                    .iter()
+                    .find(|d| d.message.contains(message) && line.is_none_or(|line| d.range.start.line == line));
+                if let Some(d) = found {
                     return Ok(d.range);
                 }
-                seen.push(format!("{source}: {:?}", items.iter().map(|d| &d.message).collect::<Vec<_>>()));
+                let items: Vec<_> = items.iter().map(|d| (d.range.start.line, &d.message)).collect();
+                seen.push(format!("{source}: {items:?}"));
             }
-            Err(seen.into_iter().take(4).collect::<Vec<_>>())
+            Err(seen)
         })
         .await
     }
@@ -427,8 +437,8 @@ impl Smoke {
     }
 
     async fn quick_fix(&self, q: QuickFix) {
-        let (doc, _, before) = self.type_line(q.typed).await;
-        let range = self.diagnostic(q.typed.file, q.diagnostic).await;
+        let (doc, end, before) = self.type_line(q.typed).await;
+        let range = self.diagnostic(q.typed.file, Some(end.line), q.diagnostic).await;
         if let Some((title, result)) = q.fix {
             assert!(!before.contains(result), "{q:?}: the file already contains the result");
             let action = self.action("quick fix", doc, range, title).await;
@@ -906,6 +916,64 @@ async fn typescript_import_style() {
     smoke.auto_import(import(alpha, "alphaHelper", r#"from "../lib/alpha""#)).await;
 }
 
+/// Rename changes only the renamed side of an object shorthand (#14874), and still renames an
+/// imported name where it is declared (#1301).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "language smoke: needs vtsls"]
+async fn typescript_shorthand_rename() {
+    const PROPS: &str = "export interface Props { title: string }
+
+export function show(props: Props) {
+  const { title = '' } = props;
+  return { title };
+}
+
+export function login(username: string) {
+  return JSON.stringify({ username });
+}
+";
+    const PAGE: &str = "import { login, type Props } from \"./props.ts\";
+
+export const page = ({ title }: Props): Props => {
+  console.log(title);
+  return { title };
+};
+export const actions = { login };
+";
+    let checks = Checks { files: &[("src/props.ts", PROPS), ("src/page.ts", PAGE)], ..TYPESCRIPT };
+    let smoke = Smoke::start("typescript", &checks).await;
+    let title = PROPS.replace("Props { title", "Props { label").replace("{ title = ''", "{ label: title = ''");
+    let page = PAGE.replace("({ title }", "({ label: title }").replace("return { title }", "return { label: title }");
+    let login = PAGE.replace("import { login", "import { signIn").replace("{ login }", "{ login: signIn }");
+    let cases = [
+        (at("src/props.ts", "interface Props { title", "title"), "label", title, page),
+        (
+            at("src/props.ts", "login(username: string)", "username"),
+            "userId",
+            PROPS.replace("username:", "userId:").replace("{ username }", "{ username: userId }"),
+            PAGE.to_owned(),
+        ),
+        // From the shorthand in another file.
+        (at("src/page.ts", "actions = { login }", "login"), "signIn", PROPS.replace("login(", "signIn("), login),
+    ];
+    for (symbol, to, props, page) in cases {
+        let (doc, pos) = smoke.locate(symbol).await;
+        let (page_doc, _) = smoke.doc("src/page.ts").await;
+        let (props_doc, _) = smoke.doc("src/props.ts").await;
+        let renamed = ops::lsp::lsp_rename(&smoke.host, WINDOW, RequestId(5), doc, pos, to.into())
+            .await
+            .unwrap_or_else(|e| smoke.fail("rename", e));
+        assert!(!renamed.preview, "{symbol:?}: {:?}", renamed.edit);
+        ops::lsp::apply_workspace_edit(&smoke.host, WINDOW, renamed.edit).await.unwrap();
+        assert_eq!(smoke.doc("src/props.ts").await.1, props, "{symbol:?}");
+        assert_eq!(smoke.doc("src/page.ts").await.1, page, "{symbol:?}");
+        smoke.restore(props_doc, PROPS).await;
+        smoke.restore(page_doc, PAGE).await;
+    }
+    let shutdown = smoke.host.project(WINDOW).unwrap().lsp.clone();
+    let _ = tokio::time::timeout(Duration::from_secs(20), shutdown.shutdown_all()).await;
+}
+
 /// The latest `tsc` diagnostics of `path` (Problems › TypeScript Project Errors), `None` before any.
 #[cfg(unix)]
 fn tsc_errors(events: &Events, path: &Path) -> Option<Vec<String>> {
@@ -1248,7 +1316,7 @@ async fn go_templates_find_named_templates_in_unopened_files() {
         smoke.defined_in("web/card.tmpl", "badge", "web/badges.tmpl").await;
         smoke.references(at("web/rows.gotmpl", "define", "row"), &["web/page.gotmpl"]).await;
         smoke.doc("web/broken.gotmpl").await;
-        smoke.diagnostic("web/broken.gotmpl", "").await;
+        smoke.diagnostic("web/broken.gotmpl", None, "").await;
         smoke.defined_in("web/page.gotmpl", "row", "web/rows.gotmpl").await;
     }
 }
@@ -1258,7 +1326,7 @@ async fn go_templates_leave_out_helm_charts() {
     let smoke = go_templates("web/page.gotmpl", None).await;
     smoke.defined_in("web/page.gotmpl", "row", "web/rows.gotmpl").await;
     smoke.doc("web/broken.gotmpl").await;
-    smoke.diagnostic("web/broken.gotmpl", "").await;
+    smoke.diagnostic("web/broken.gotmpl", None, "").await;
     assert_eq!(
         smoke.template_definition("web/page.gotmpl", "row").await,
         BTreeSet::from(["web/rows.gotmpl".to_owned()])

@@ -287,6 +287,9 @@ impl AgentRig {
     /// The overlay's prompt is answered with `label` (and the text field set to `input`).
     pub fn answer(&mut self, input: Option<&str>, label: &str) {
         let overlay = self.rig.ws.read_with(&self.rig.cx, |w, _| w.overlay().clone());
+        // The question can need an answer of the backend first.
+        let probe = overlay.clone();
+        until(&mut self.rig.cx, "the question", |cx| probe.read_with(cx, |o, _| o.is_open()));
         if let Some(text) = input {
             let field = overlay.read_with(&self.rig.cx, |o, _| o.input().cloned()).expect("a text field");
             self.rig.cx.update(|window, cx| field.update(cx, |f, cx| f.set_value(text, window, cx)));

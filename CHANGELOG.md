@@ -4,6 +4,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-31
+
+Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
+
 ### Languages
 
 - Context actions that work without a language server: numbers, JSON objects, tags and attributes, Markdown lists and tables, CSS colours and shorthands, `.properties`, Python, PHP, Go, Ruby, shell and `Cargo.toml`. More of them for JavaScript and TypeScript.
@@ -22,9 +26,16 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Inspections with quick fixes that work from the text: Python (18 of them), Java, PHP, JavaScript, HTML, YAML, Maven POMs, `.properties`, XML and Gradle version catalogs. Run Inspection by Name takes a file mask.
 - Django and Jinja: templates, URLs, settings and static files of the project complete, lead to their declaration and are checked.
 - Python: more Alt+Enter conversions, sections and tags in docstrings, environments created in the background, and an optional popup that imports an unresolved name. Creating an environment can be cancelled, stub-only packages can be installed, and External Libraries refreshes after a package is installed.
+- Python: four more inspections (a set literal for `set()`, too broad `except`, the definition of properties, duplicate dictionary keys), Fix docstring for all entries at once, and Alt+Enter between loops and comprehensions, `if`/`else` and conditional expressions, raw strings and f-strings.
+- Python Console: run the current file, history kept per project, links in the output. Flask: templates and `url_for` complete in Jinja. Requirements files complete installed packages.
 - Java: comments made by `/**` follow JavaDoc templates, copied files get the package and imports of their new folder. Go to Declaration works on package and automatic module names in `module-info.java`. Maven: Show Effective POM and checks for newer versions.
 - Android: Build APK, Build App Bundle and Clean Project.
 - .NET solution folders can be created, renamed and removed in the Solution pane. Rust: choose the fields in Generate. More context actions for JavaScript, PHP, Ruby and YAML.
+- PHP: fixes for code that newer versions spell shorter, `switch` to `match`, more context actions, Add PHPDoc and Update PHPDoc.
+- Maven: New Project from an archetype, Generate Maven Wrapper, sources of a single dependency, JVM options for Maven, and usages of a property. More profile conditions, repository settings and module paths are read as Maven reads them.
+- Java: the Hard wrap at setting works in Reformat Code, and the project's JDK is found in more Gradle and Maven files and beside `JAVA_HOME`. Spring: requests generated from a controller follow the server's profile, SSL and context path.
+- JavaScript and Vue: duplicate branches in regular expressions are reported, and JSDoc tags are coloured in component scripts. Vue finds its TypeScript plugin beside the selected Node.js and types templates with older TypeScript.
+- Rust: the features of a dependency complete and open in `Cargo.toml`. Go: External Libraries follow the project's toolchain. Liquibase changelogs are checked, and JSONL and NDJSON files are read line by line.
 
 ### Editor
 
@@ -39,11 +50,15 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Notebooks: split and merge cells, run the cells above or below.
 - CSV and TSV files over 512 MB open read-only, page by page.
 - Emmet, on by default: expand abbreviations with Tab, Update Tag and Surround With Emmet. Surround With for Django, Jinja and JSX tags, postfix templates for PHP. Tab after a plain word in HTML text now makes a tag; Settings › Editor › General › Emmet changes the key or turns it off.
-- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion.
+- Inline suggestions of plugins and language servers appear in grey at the caret; Tab inserts them. Turn them off in Settings › Editor › Inline Completion. One of several lines at the end of the window scrolls into view.
 - Asking for completion a second time lists the names of a Python project with their imports. Notebook cells pair brackets and quotes.
 - Last Edit Location and Next Edit Location. Paste from History also works in terminals and in the message to an agent.
 - Markdown: insert and move table rows, copy a code block, convert links, and warnings for an outdated table of contents and unused links.
 - The line height can be set as a multiple of the font height. Export to HTML takes files and folders of the Project view.
+- Parameter Info switches between the overloads of a call with Ctrl+Up and Ctrl+Down (Option+Up and Option+Down on macOS). Page Up and Page Down can get other keys, and select with Shift.
+- EJS templates. Surround With for JSON values and properties. End tags for Jinja2 block tags, and pairs for braces in format strings and for LaTeX math.
+- Completion opens on the characters a language server asks for, and on `->` in C, C++, Objective-C and PHP. A postfix keyword typed in full, such as `.if`, comes first.
+- Method bodies can be folded when a file opens, and folding of imports can be turned off. Code Vision shows the usages of Java and Kotlin fields and constants. File templates know the month, day and time.
 
 ### Search and project
 
@@ -53,8 +68,16 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Find Usages lists results while the servers are still searching and has a settings dialog. When a search ends early, the list says that usages may be missing. The preview below the results is a real editor, and results stay on their code while you edit.
 - Search Everywhere opens a pasted path, understands a query typed in the wrong keyboard layout, finds actions by an abbreviation you give them, and turns plugins on and off with `/plugins`.
 - Slow copies and deletes in the Project view show progress and can be cancelled. A build file the IDE did not detect offers Load Project.
+- Recent Files selects the best match and finds files by their path. Type Hierarchy says so when there is no type at the caret.
+- Drag the corner where two tool windows meet to resize both. The detached Terminal keeps its size and place. Themes can underline the selected editor tab (`--tab-underline-selected`).
+- Interrupted downloads of tools and JDKs go on where they stopped.
 - Settings highlight the searched text, and an option blocks background network requests. Settings Sync can overwrite one side, and each operating system keeps its own keymap. The main toolbar can have separators.
-- A dialog blocks the shortcuts of the window beneath it.
+- File Nesting in the Project view covers what the TypeScript compiler, Sass, Less and minifiers write. The File Nesting Rules dialog lists each parent suffix once. Rules you saved stay as they are. The groups start closed and open for a file you search for, select or create. It is on by default, unless you changed the options of the Project view before.
+- A dialog blocks the shortcuts of the window beneath it. The windows of the generators and refactorings, such as Override Methods and Pull Members Up, are such dialogs now.
+- The buttons of every question stand in one order: Cancel first, the main one at the right. Enter presses the main one and Escape cancels, but Enter does not confirm a question that deletes something or gives trust or a permission. The permission card of an agent still allows once on Enter.
+- Find Action finds every tool window by its name, and GitLab Accounts. Shift+Escape hides the active tool window. More Tool Windows keeps the rows of the open windows and marks them.
+- Search Everywhere says when nothing is found. A menu taller than the window scrolls and shows where there is more. Settings opened during the start keeps the keyboard. Find in Files, Stash, Resolve Conflicts and Surround With are fully in Russian.
+- A folder that disappears while the Project view refreshes no longer raises an error.
 - A question that starts with a value has it selected, so typing replaces it. Rename of a file selects the name without the extension, and a message of several lines starts with the caret at its end.
 - Cut, Copy and Paste in the Project view have their usual shortcuts.
 - Tool windows come back after a restart when no file was open, and those on the right side too.
@@ -67,7 +90,12 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Merge editor: go from conflict to conflict, take one side for all of them, resolve the simple ones and restore them. Merge and Squash and Merge on a pull request ask for the message first, starting from the one GitHub proposes.
 - The Push dialog and Amend no longer wait for the whole history. Subversion: switch to another branch, convert the working copy to a newer format, and commit many files faster. Annotations of a shallow clone say so and offer the full history.
 - Merge editor: Apply asks before it saves a result that still has lines like conflict markers, such as an indented marker or a conflict that lost one. Marker lines the versions of the file hold themselves are not taken for a conflict.
+- Commit is disabled while files have unresolved conflicts, and the tooltip of a disabled Commit button says why. A project that only has Subversion working copies no longer shows the controls of Git.
 - Resolve Conflicts… in the Commit window: in the context menu of a conflicted file or its group, by double-click or Enter.
+- Git › Show Diff opens the diff at the caret's line, and a branch can be compared with the current one by an action of its own. A detached HEAD shows its tag or short commit beside the project root.
+- Apply Patch groups files by folder, lets you choose files, and asks before it overwrites files that are already there. What it overwrites is kept in Local History.
+- The output of commit hooks is shown in the Commit window.
+- Merge editor: Compare Contents, and Optimize Imports for Java. Subversion: Configure Branches.
 
 ### Run, debug and test
 
@@ -77,13 +105,20 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Run Spock and ScalaTest tests from the gutter. Show Diff for XCTest and Swift Testing failures, several test reports imported at once, Maven run configurations imported from JetBrains IDEs, and Cargo test templates used by gutter runs.
 - Move a breakpoint by dragging it, keep using the IDE beside Evaluate Expression, inline values in Rust format strings, and deadlocks between static initializers in a thread dump. Attach to Tuanjie editors.
 - Terminal: Ctrl+Space completes paths, commands and history in bash, zsh and fish, with Shell integration on in Settings › Tools › Terminal (it is off by default).
+- Xcode: Debug on My Mac for macOS apps and command-line tools, with breakpoints in Swift, Objective-C and C from the first line. When macOS refuses the debugger, the IDE says why and what to change. Command-line tool schemes also run.
 - JAR Application configurations run with coverage. Logcat completes its filter. The log of a container can be searched.
+- Podman works in place of Docker.
+- Application configurations suggest main classes. Run configurations for Flask and FastAPI app factories and Poetry scripts.
+- Run configurations for the Django server and Sphinx. Conda's activation scripts run before the program.
+- Tests: jump to a passed JVM test, `<Click to see difference>` in the output, and clearer names and icons for test configurations.
+- Terminal: completion of commands in PowerShell.
 
 ### Remote development
 
 - Open a folder in WSL, or on an x86_64 Windows machine over SSH (#83).
 - The IDE offers to rebuild a dev container when its configuration changes.
 - SSH through an HTTP or SOCKS5 proxy, and Kerberos sign-in on macOS. The files of a commit can be uploaded to a server from the Git Log.
+- Uploads can warn before they overwrite a file that changed on the server. Off by default, in the deployment configuration.
 
 ### HTTP client and databases
 
@@ -91,7 +126,9 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Endpoints lists the routes of Django, Go (net/http, Gin, Chi, Gorilla mux) and Micronaut, and reads Laravel and Symfony routes the way the frameworks do.
 - Database: add, duplicate and paste rows, copy rows as SQL INSERT, and Stop ends the running statement.
 - Services: pull an image, Exec, Scale and Create Container.
+- Ctrl+Enter (Cmd+Enter on macOS) runs the HTTP request at the caret.
 - Requests: gRPC, responses shown while they arrive, `>>` and `>>!` to save a response to a file, binary downloads, and `$env` for variables of the operating system.
+- Database: export a table or a result to an Excel workbook, Go to DDL (Ctrl+B, Cmd+B on macOS), and View Options that group tables by prefix and show table sizes. Diagrams and related rows follow foreign keys declared in the project.
 - Database: browse MongoDB collections, load all rows, refresh a table at an interval, ask for the values of a statement's parameters, group PostgreSQL partitions under their table, and Reformat Code for SQL with a Code Style page. `.sql` files are formatted by the IDE and no longer through sqls.
 
 ### AI agents and plugins
@@ -105,6 +142,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Commit messages can be written by a provider's model directly. Copilot signs in on a GitHub Enterprise host, TRAE CLI is a built-in agent, agents you don't use can be hidden, and tasks sort by created or updated time.
 - Plugin API 1.27: plugins can call each other's APIs, check a rename, show notices above an editor, refresh inlay hints and read a folder you choose in their settings. The marketplace installs what a plugin requires together with it.
 - The IDE asks before a plugin runs a program that was replaced since you allowed it.
+- Changes view: Keep and Keep All mark files as done, and Roll Back All leaves them alone. Sent messages show simple Markdown.
+- Plugins: downloads show progress and can be cancelled, and a failure can be reported to the author. Settings say whether updates are announced (on) and downloaded ahead (off).
+- Plugin API 1.28: read many files at once, stream edits of large files, Save As, capture a key press, follow the caret, and choose which MCP tools are listed.
+- Reviewing an agent's edits in the editor also works in the modes that approve everything (still off by default). CodeBuddy lets you choose the sign-in site, and Qoder shows whether it is signed in.
 
 ### Changed
 
@@ -112,9 +153,20 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Coverage follows the file in the editor. Child debug sessions are grouped under their parent.
 - Java: Build, Run and Debug write the classes of Maven modules to `target/classes` and `target/test-classes` instead of the IDE's cache, so Spring Boot DevTools and an external Tomcat see them. Opening a project or typing writes nothing there. A module whose folder is shared, a symbolic link, read-only or tracked by Git keeps its classes in the cache.
 - Databases, the plugin runtime, the MCP server's status, Logcat and GitLab start when they are first used. Large projects use less memory for the index and are searched with fewer pauses.
+- Subversion schedules a deleted file for removal only as Version Control › Confirmation › When files are deleted says. By default nothing is scheduled, and the file shows as missing until a commit removes it.
+- HTTP client: a response that sends no data for 60 seconds times out, and reading stops at 256 MB.
+- A rename that may miss some usages, or change others with the same name, opens a list of its changes first. It used to be applied at once.
+- Enter in Go indents as gofmt does. Dates in file templates are local instead of UTC.
+- Export… of a database table opens a menu with CSV and Excel.
+- The Database tree lists tables in natural order, `item2` before `item10`, ignoring case. View Options › Use Natural Order When Sorting turns it off.
+- The Python Console imports the project's Django or Flask app when it starts, so opening it runs code of the project. A project you do not trust starts no console. The commands typed there are kept, unencrypted, in the app's data folder, without those that seem to hold a password or a token.
+- Maven: a dependency on a module that is open in the same workspace uses that module, compiled together with your project, instead of the installed JAR. Folders tracked by Git are neither written nor read.
 
 ### Fixed
 
+- A project setting changed in one window reaches the project's other windows at once, and the plugins that read it.
+- Saving a `.properties` file no longer loses escaped spaces, `=`, `:`, `#`, `!` and backslashes. This changed values when the native-to-ascii option was on.
+- Strip trailing spaces on save and Ensure every saved file ends with a line break (Settings › System Settings › Files) did nothing. They now work, on by default: only lines you changed lose their trailing spaces, and `.editorconfig` wins.
 - The completion list opens when a plugin finishes loading while you type, and Ctrl+Space opens it in the editor.
 - Enter runs the chosen item of the Alt+Enter list in Python, YAML and JSON.
 - Breakpoints and bookmarks keep their place when a file is reloaded. Resume waits until the debugger has the changed breakpoints.
@@ -132,7 +184,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - C# solutions with many projects no longer flood the language server with requests.
 - A restricted project cannot reach folders outside it. Keyboard shortcuts are no longer read from project settings.
 - A failed reinstall of a tool keeps the version that was installed.
-- QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709.
+- QuickJS, which runs HTTP client scripts and Check RegExp, is updated for RUSTSEC-2026-0709. zbus, which reaches the desktop's password store and settings on Linux, is updated for RUSTSEC-2026-0740.
 - Maven and Gradle: many builds with linked projects, unusual settings files, annotation processors or modules that are not installed now build and resolve their libraries. So do modules that only repackage their dependencies with the shade plugin.
 - The Java and Python language servers say when they run out of memory; the Java one restarts.
 - Bookmarks and breakpoints keep their lines in files that are not open. Join Lines, Fill Paragraph, block comments and completing a statement handle more cases.
@@ -147,6 +199,45 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 - Menus and tooltips name keys and the file manager as Linux and Windows do.
 - Menus keep visible separators in the dark themes, and a tooltip no longer covers the menu its button opened. Git banners wrap in a narrow Commit window.
 - The debugger no longer shows a session as running after its start was rejected.
+- Errors of a recursive `make` open the file in the folder that was compiled, also when several folders build at once or have files of the same name.
+- Stop ends everything a run started, in Run and in Debug, including programs started through Gradle and Maven.
+- A lost remote connection is noticed after about 30 seconds instead of hanging the window.
+- Shelved and unshelved changes survive a power cut. Patches no longer include files you did not select, or lose paths written without `a/` and `b/`.
+- Lines of a commit template that start with `#` are kept. Putting local changes aside works on Windows. A repository without a remote no longer blocks Push.
+- The history of a selection and the line counts of the Git Log work with renames, unusual paths, and branches named like files.
+- The commit buttons stay in reach in a low window, and the panes of a diff or merge no longer jump back when one side is shorter.
+- Inline watches follow their lines in files that are not open. Java exception breakpoints work with java-analyzer. Maven package tests include subpackages.
+- Proxy variables set for a program replace the manual proxy. Terminal links that wrap over several rows open.
+- Windows: Ctrl+C reaches programs run in the terminal, Git Bash shows when it is busy, and PowerShell text is readable on Windows 10. Stop in the debugger reaches console programs also when the IDE was started with Ctrl+C disabled.
+- Faster Git Log colours, file lists of Subversion commits, TODO updates and reviews of an agent's edits.
+- Agents: rolling back keeps files you saved in the IDE meanwhile and warns before it discards another task's edits. Lines of a refactoring you undo are no longer shown as the agent's.
+- Agents: queued messages wait after Stop, and a message that could not be sent returns to its field. A task's notification closes once you read or answer it.
+- Agents: with Review edits in the editor on, the edits of a turn are no longer sometimes left without their marks and without Keep and Undo.
+- Agents: `AGENTS.md` and Hermes's `config.yaml` stay whole when writing them fails. Quick changes of a session's MCP, skill and memory settings no longer overwrite each other.
+- Renaming one side of an object shorthand leaves the other. An Angular rename reaches the usages in templates.
+- A language server that hangs is restarted, and one that is stopped can end by itself. ESLint checks committed text under the file's own path.
+- YAML keys are compared by what they say. Maven and Gradle builds inside a `src` folder are found.
+- Python: Create Test keeps the test framework of an existing file, Install package is not offered for modules of attached projects, and the language servers know the chosen Conda or Pixi environment.
+- Maven: Offline Mode applies to every build, and a dependency whose POM is missing is named after a reload. Tomcat: the WAR is built again after another Maven profile is chosen.
+- Android: Logcat goes on when a device reconnects, its filter completes regular expressions and negated keys, and the default Build Variant follows `isDefault`.
+- Files of libraries, SDKs and archives can no longer be renamed, moved or deleted from the Project view. Copying them into the project works.
+- A changed file opened through a link has its Git colour in the Project view. Problems of deleted files disappear, and the index notices folders renamed only in letter case.
+- A closing tag typed in full is no longer doubled, Go to Declaration on a shorthand property goes to its variable, and Unwrap keeps Swift code valid.
+- Go to Declaration works right after typing in Django, Jinja, Ruby and Cucumber files. In Python, a quick second Ctrl+Space lists the names of the project. F4 in the preview of Find Usages keeps the line of the caret.
+- Logged classes become links in the run console also while the project is still being indexed.
+- Database: connections to OceanBase, Manual mode after a typed COMMIT, rollback after a failed ALTER, SQL Server triggers and routines, and details missing from the DDL of PostgreSQL. Long ClickHouse rows load faster. Quotes are escaped when you paste into a string.
+- A slow marketplace no longer delays the plugins.
+- Code Vision rows no longer jump while scrolling. Escape closes Quick Documentation in Vim mode. Turning on one inspection code of a language server no longer turns on the others.
+
+### Known issues
+
+- This is the first release for Windows. It was tried mostly by automatic tests, so expect rough edges and please report them.
+- Windows: characters typed with AltGr may start shortcuts.
+- Windows: opening the app a second time starts a second process.
+- The builds are not signed by Apple or Microsoft, so macOS and Windows warn at the first start. The notes under Install say what to do.
+- Agent tasks saved by 0.4.0 may not be read correctly by 0.3.0 if you go back to it.
+- Apply Patch: a file that Git ignores and that a patch overwrites is not kept in Local History.
+- Maven: before a launch cleans by itself, only `target` is checked for files tracked by Git. A build folder with another name, and files in `target` that Git does not track, are not protected.
 
 ## [0.3.0] - 2026-12-23
 
@@ -381,7 +472,8 @@ Tracked in a matrix of 171 rows, each one a visible element or behaviour of the 
 
 Based on OpenIDEA by l0ng-ai (Apache-2.0), built on GPUI from Zed and gpui-component by Longbridge (both Apache-2.0). Not affiliated with or endorsed by the OpenIDEA authors. See NOTICE and THIRD_PARTY_LICENSES.md.
 
-[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.2.0
 [0.1.1]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.1.1

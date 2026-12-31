@@ -234,8 +234,31 @@ async fn applying_patch_reloads_clean_open_documents_before_returning() {
     std::fs::write(&f.path, OTHER).unwrap();
     let patch = git(&f.project.root, &["diff"]);
     git(&f.project.root, &["restore", "."]);
-    vcs::vcs_apply_patch(&f.host, "main", None, patch, None).await.unwrap();
+    vcs::vcs_apply_patch(&f.host, "main", None, patch, None, false).await.unwrap();
     f.assert_clean(OTHER);
+}
+
+/// Neither Git nor the patch has what an untracked file held.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_file_a_patch_overwrites_is_kept_in_local_history() {
+    let f = Fixture::new().await;
+    let (root, path) = (f.project.root.clone(), f.project.root.join("new.txt"));
+    let created =
+        "diff --git a/new.txt b/new.txt\nnew file mode 100644\n--- /dev/null\n+++ b/new.txt\n@@ -0,0 +1 @@\n+patch\n";
+    for (round, whole_project) in [("first\n", false), ("second\n", true)] {
+        std::fs::write(&path, round).unwrap();
+        if whole_project {
+            let (host, patch) = (&f.host, created.to_owned());
+            vcs::vcs_apply_project_patch(host, "main", root.clone(), patch, None, true).await.unwrap();
+        } else {
+            vcs::vcs_apply_patch(&f.host, "main", None, created.into(), None, true).await.unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "patch\n");
+        // The labels around the operation have no content.
+        let mut kept = f.project.history.list(&path).unwrap();
+        kept.retain(|entry| entry.kind == ide_workspace::history::HistoryKind::Snapshot);
+        assert!(kept.iter().any(|entry| f.project.history.content(&entry.id).unwrap() == round), "{round}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -376,6 +399,7 @@ async fn commit_hook_reloads_clean_open_documents() {
         "commit with hook".into(),
         ide_vcs::CommitOptions { run_hooks: true, ..Default::default() },
         ide_core::RequestId::next(),
+        ide_host::ops::Channel::new(|_| {}),
     )
     .await
     .unwrap();

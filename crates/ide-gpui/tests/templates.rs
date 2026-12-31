@@ -124,7 +124,8 @@ fn a_tab_switched_before_the_postfix_answer_leaves_both_editors_alone(cx: &mut T
         editors.update(cx, |e, cx| e.activate(0, cx));
     });
     rig.settle(Duration::from_millis(1200));
-    assert_eq!(text(&rig, &state).0, "items.iter().if");
+    // Leaving the tab saves it, with a line break at the end.
+    assert_eq!(text(&rig, &state).0, "items.iter().if\n");
     assert_eq!(text(&rig, &second).0, "");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
 }
@@ -183,7 +184,7 @@ fn surround_with_wraps_the_selection(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a cmd-alt-t" } else { "ctrl-a cmd-alt-t" });
     rig.cx.run_until_parked();
     assert!(rig.cx.debug_bounds("surround-menu-0").is_some(), "the popup is shown");
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "if  {\n    foo();\n    bar();\n}");
     rig.cx.simulate_keystrokes(common::UNDO);
@@ -231,7 +232,7 @@ fn postfix_on_a_wider_expression_asks_which_one(cx: &mut TestAppContext) {
     });
     rig.cx.simulate_keystrokes("tab");
     rig.until_clocked("the Expressions chooser", |cx| cx.debug_bounds("surround-menu-1").is_some());
-    rig.cx.simulate_keystrokes("down down enter");
+    rig.cx.simulate_keystrokes("down enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "fn f() {\n    let c = (a + b)\n}");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
@@ -247,7 +248,7 @@ fn surround_without_selection_wraps_the_whole_statement(cx: &mut TestAppContext)
     });
     rig.cx.simulate_keystrokes("cmd-alt-t");
     rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "fn f() {\n    if  {\n        foo(\n            1,\n        );\n    }\n}");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
@@ -332,10 +333,42 @@ fn surrounding_ruby_code_takes_the_text_of_its_heredoc_along(cx: &mut TestAppCon
     state.update(&mut rig.cx, |s, cx| s.set_selected_range(0..source.find("\n  text").unwrap(), cx));
     rig.cx.simulate_keystrokes("cmd-alt-t");
     rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
-    rig.cx.simulate_keystrokes("down enter");
+    rig.cx.simulate_keystrokes("enter");
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &state).0, "if \n  a\n  x = <<~X\n    text\n  X\nend\n");
     rig.cx.executor().advance_clock(Duration::from_secs(1));
+}
+
+/// Surrounds what is between `[[` and `]]`, or the line of `|`, with the `row`th entry of the popup.
+fn surrounded_json(cx: &mut TestAppContext, marked: &str, row: usize) -> String {
+    let source = marked.replace("[[", "").replace("]]", "").replace('|', "");
+    let mut rig = rig_with(cx, &[("a.json", source.as_bytes())]);
+    rig.trust();
+    let state = open_named(&mut rig, "a.json");
+    let range = match marked.find('|') {
+        Some(at) => at..at,
+        None => marked.find("[[").unwrap()..marked.find("]]").unwrap() - 2,
+    };
+    state.update(&mut rig.cx, |s, cx| s.set_selected_range(range, cx));
+    rig.cx.simulate_keystrokes("cmd-alt-t");
+    rig.until_clocked("the popup", |cx| cx.debug_bounds("surround-menu-0").is_some());
+    // The first entry is selected when the popup opens.
+    rig.cx.simulate_keystrokes(&format!("{}enter", "down ".repeat(row - 1)));
+    rig.cx.run_until_parked();
+    rig.cx.executor().advance_clock(Duration::from_secs(1));
+    text(&rig, &state).0
+}
+
+#[gpui_kit::test]
+fn surrounding_json_wraps_whole_values_and_properties(cx: &mut TestAppContext) {
+    for (marked, row, want) in [
+        ("{\n  [[\"foo\": \"$x\"]]\n}", 1, "{\n  \"property\": {\n    \"foo\": \"$x\"\n  }\n}"),
+        ("{\n  \"a\": 1|,\n  \"b\": 2\n}", 1, "{\n  \"property\": {\n    \"a\": 1\n  },\n  \"b\": 2\n}"),
+        ("{\n  \"x\": [[5]]\n}", 2, "{\n  \"x\": [\n    5\n  ]\n}"),
+        ("{ \"x\": [[\"a$b\"]] }", 3, "{ \"x\": \"\\\"a$b\\\"\" }"),
+    ] {
+        assert_eq!(surrounded_json(cx, marked, row), want, "{marked}");
+    }
 }
 
 const HTML: &[u8] = b"<body>\n    \n</body>\n";

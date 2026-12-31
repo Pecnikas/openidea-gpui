@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-actions!(http_client, [SelectHttpEnvironment, ShowHttpHistory, ShowHttpCookies, ConvertToCurl]);
+actions!(http_client, [RunHttpRequest, SelectHttpEnvironment, ShowHttpHistory, ShowHttpCookies, ConvertToCurl]);
 
 pub const TAB_KEY: &str = "http-response";
 
@@ -107,7 +107,14 @@ pub fn succeeded(exchange: &HttpExchange) -> bool {
 /// `1.2 KB, 35 ms`.
 pub fn summary(exchange: &HttpExchange) -> String {
     let Some(r) = &exchange.response else { return String::new() };
-    let size = if r.size >= 1024.0 { format!("{:.1} KB", r.size / 1024.0) } else { format!("{} B", r.size as u64) };
+    let size = if r.size_at_least {
+        let mb = (r.size / (1024.0 * 1024.0)) as u64;
+        crate::locale::message("more than {size} MB", "size", &mb.to_string())
+    } else if r.size >= 1024.0 {
+        format!("{:.1} KB", r.size / 1024.0)
+    } else {
+        format!("{} B", r.size as u64)
+    };
     format!("{size}, {} ms{}", r.total_ms.round() as u64, if r.truncated { ", truncated" } else { "" })
 }
 
@@ -306,6 +313,7 @@ impl ResponseView {
                         redirects,
                         body: (!binary).then(String::new),
                         size: 0.0,
+                        size_at_least: false,
                         truncated: false,
                         saved_to: None,
                         raw_body_saved: false,
@@ -868,6 +876,12 @@ fn request_at(text: &str, line: u32) -> IdeResult<Option<u32>> {
     Ok(found.map(|r| r.index))
 }
 
+/// The request whose block holds `line` of `text`, or the last one above it.
+fn request_above(text: &str, line: u32) -> IdeResult<Option<u32>> {
+    let found = ide_http::parse::requests(text)?.into_iter().filter(|r| r.kind != "run" && r.start_line <= line);
+    Ok(found.max_by_key(|r| r.start_line).map(|r| r.index))
+}
+
 impl Workspace {
     /// Does what the response tab or a play icon asked for since the last frame.
     pub(crate) fn http_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1175,6 +1189,21 @@ impl Workspace {
     }
 
     /// Convert to cURL and Copy: the request at the caret, with its variables filled in.
+    /// Run HTTP Request at Caret: the request the caret is in, else the nearest one above it.
+    pub fn http_run_at_caret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = self.editors().read(cx).active().filter(|v| v.read(cx).language == "http").cloned();
+        let Some(view) = view else { return };
+        let (path, text, line) = {
+            let v = view.read(cx);
+            (v.path.clone(), v.text(cx), v.cursor(cx).line)
+        };
+        match request_above(&text, line) {
+            Ok(Some(index)) => self.http_send(Source { path, text, index }, window, cx),
+            Ok(None) => self.notify(Level::Info, crate::locale::text("No HTTP request at the caret"), cx),
+            Err(e) => self.notify(Level::Error, e.message, cx),
+        }
+    }
+
     pub fn http_copy_curl(&mut self, cx: &mut Context<Self>) {
         let Some(view) = self.editors().read(cx).active() else { return };
         let (path, text, line) = {
@@ -1311,6 +1340,7 @@ mod tests {
                 redirects: Vec::new(),
                 body: Some(body.into()),
                 size: 2048.0,
+                size_at_least: false,
                 truncated: false,
                 saved_to: None,
                 raw_body_saved: false,
@@ -1443,6 +1473,10 @@ mod tests {
         assert_eq!(body_text(&e), "{\n  \"a\": 1\n}");
         assert_eq!(status_line(&e), "HTTP/1.1 200 OK");
         assert_eq!(summary(&e), "2.0 KB, 12 ms");
+        let mut endless = e.clone();
+        let response = endless.response.as_mut().unwrap();
+        (response.size, response.size_at_least) = (268_500_000.0, true);
+        assert_eq!(summary(&endless), "more than 256 MB, 12 ms");
         assert_eq!(body_text(&exchange("plain", "text/plain")), "plain");
     }
 }

@@ -448,6 +448,8 @@ pub struct SearchPanel {
     preview: Option<Preview>,
     /// The editor shown in place of the copy in `preview` as soon as it is ready.
     editor_preview: Option<Entity<FindPreview>>,
+    /// Jump to Source waits for what was typed in the preview to reach the file's tab.
+    opening: Option<Subscription>,
     preview_task: Option<Task<()>>,
     /// The functions of the files in the popup's list. A new search asks again; until then the old answer shows.
     functions: HashMap<PathBuf, Vec<FunctionExtent>>,
@@ -578,6 +580,7 @@ impl SearchPanel {
             open_files: Vec::new(),
             preview: None,
             editor_preview: None,
+            opening: None,
             preview_task: None,
             functions: HashMap::new(),
             functions_asked: HashSet::new(),
@@ -733,11 +736,24 @@ impl SearchPanel {
         Some(Place { path: group.path.clone(), line: hit.line, ranges })
     }
 
-    /// Opens the source at the caret of the preview.
+    /// Opens the source at the caret of the preview, once its tab has the text typed here: a caret put into the text
+    /// before that would move along with it.
     fn open_from_preview(&mut self, cx: &mut Context<Self>) {
+        self.opening = None;
         let Some(path) = self.preview_place().map(|p| p.path) else { return };
         let Some(view) = self.editor_preview.as_ref().and_then(|p| p.read(cx).view(&path).cloned()) else { return };
-        let [_, at] = view.read(cx).selection_ends(cx);
+        let shown = view.read(cx);
+        if shown.sync_state(shown.sync_len()) == Some(false) {
+            self.opening = Some(cx.observe(&view, move |this, _, cx| {
+                if this.preview_place().is_some_and(|p| p.path == path) {
+                    this.open_from_preview(cx);
+                } else {
+                    this.opening = None;
+                }
+            }));
+            return;
+        }
+        let [_, at] = shown.selection_ends(cx);
         self.intel.update(cx, |i, cx| i.open(path, Some(at), cx));
         cx.emit(PanelEvent::Opened);
     }
@@ -924,14 +940,25 @@ impl SearchPanel {
     }
 
     pub fn status(&self) -> String {
+        let what = match &self.title {
+            Some(title) => title.clone(),
+            None => crate::locale::text_in_context("search", "Matches").to_string(),
+        };
+        format!("{what}: {}", self.found())
+    }
+
+    /// How much is listed.
+    fn found(&self) -> String {
         let more = if self.limit_hit {
-            format!("; only the first {MAX_MATCHES} are listed, narrow the search")
+            let more = "; only the first {count} are listed, narrow the search";
+            crate::locale::message(more, "count", &MAX_MATCHES.to_string())
         } else {
             String::new()
         };
-        let what = self.title.as_deref().unwrap_or("Matches");
-        let busy = if self.running { " (searching\u{2026})" } else { "" };
-        format!("{what}: {} in {} files{more}{busy}", self.matches, self.groups.len())
+        let busy = if self.running { crate::locale::text(" (searching)") } else { SharedString::default() };
+        let (matches, files) = (self.matches.to_string(), self.groups.len().to_string());
+        let found = crate::locale::messages("{matches} in {files} files", &[("matches", &matches), ("files", &files)]);
+        format!("{found}{more}{busy}")
     }
 
     fn scope_for(&self, cx: &App) -> SearchScope {
@@ -1951,9 +1978,24 @@ impl SearchPanel {
             .child(
                 div()
                     .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(self.title.clone().unwrap_or_default()),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.title.clone().unwrap_or_default()),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "usages-count".to_owned())
+                            .flex_none()
+                            .text_color(crate::theme::palette(cx).fg_muted)
+                            .child(self.found()),
+                    ),
             )
             .child(
                 div()
@@ -1988,24 +2030,26 @@ impl SearchPanel {
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let action = if self.running {
-            Button::new("cancel").small().label("Cancel").on_click(cx.listener(|this, _, _, cx| {
-                this.cancel();
-                cx.notify();
-            }))
+            Button::new("cancel").small().label(crate::locale::text("Cancel")).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.cancel();
+                    cx.notify();
+                },
+            ))
         } else {
             Button::new("go")
                 .primary()
                 .small()
-                .label(if self.groups.is_empty() { "Search" } else { "Rerun" })
+                .label(crate::locale::text(if self.groups.is_empty() { "Search" } else { "Rerun" }))
                 .on_click(cx.listener(|this, _, window, cx| this.start(window, cx)))
         };
         let scopes = SCOPES.iter().map(|&(scope, label)| {
-            Button::new(label).ghost().small().selected(self.scope == scope).label(label).on_click(cx.listener(
-                move |this, _, _, cx| {
+            Button::new(label).ghost().small().selected(self.scope == scope).label(crate::locale::text(label)).on_click(
+                cx.listener(move |this, _, _, cx| {
                     let named = this.named;
                     this.set_scope(scope, named, cx)
-                },
-            ))
+                }),
+            )
         });
         let named = NAMED.iter().find(|(n, _)| *n == self.named).map_or("", |(_, l)| *l);
         let next = NAMED[(NAMED.iter().position(|(n, _)| *n == self.named).unwrap_or(0) + 1) % NAMED.len()].0;
@@ -2018,11 +2062,11 @@ impl SearchPanel {
             .border_b_1()
             .border_color(border)
             .when(self.popup, |d| {
-                d.child(div().font_weight(FontWeight::SEMIBOLD).child(if self.replacing {
+                d.child(div().font_weight(FontWeight::SEMIBOLD).child(crate::locale::text(if self.replacing {
                     "Replace in Files"
                 } else {
                     "Find in Files"
-                }))
+                })))
             })
             .child(
                 div()
@@ -2050,7 +2094,9 @@ impl SearchPanel {
                             .ghost()
                             .small()
                             .selected(self.context != SearchContext::Any)
-                            .label(CONTEXTS.iter().find(|c| c.0 == self.context).map_or("", |c| c.1))
+                            .label(crate::locale::text(
+                                CONTEXTS.iter().find(|c| c.0 == self.context).map_or("", |c| c.1),
+                            ))
                             .on_click(cx.listener(|this, _, window, cx| this.next_context(window, cx))),
                     ),
                 ),
@@ -2060,7 +2106,7 @@ impl SearchPanel {
                 d.child(
                     Button::new("named")
                         .small()
-                        .label(named)
+                        .label(crate::locale::text(named))
                         .on_click(cx.listener(move |this, _, _, cx| this.set_scope(Scope::Named, next, cx))),
                 )
             })
@@ -2072,7 +2118,7 @@ impl SearchPanel {
                     .gap_1()
                     .child(
                         Checkbox::new("search-mask-on")
-                            .label("File mask")
+                            .label(crate::locale::text("File mask"))
                             .checked(self.mask_on)
                             .on_click(cx.listener(|this, _, window, cx| this.toggle_mask(window, cx))),
                     )
@@ -2097,7 +2143,7 @@ impl SearchPanel {
                         .child(
                             Button::new("replace-all")
                                 .small()
-                                .label("Replace all")
+                                .label(crate::locale::text("Replace all"))
                                 .on_click(cx.listener(|this, _, window, cx| this.replace_all(window, cx))),
                         ),
                 )
@@ -2385,7 +2431,8 @@ impl Render for SearchPanel {
         )
         .track_scroll(&self.scroll)
         .flex_1()
-        .min_h(px(66.));
+        // At the default height of the window the preview gives way: five rows of results stay.
+        .min_h(px(110.));
         let menu = self.menu.map(|(kind, at)| {
             let list = cx.default_global::<Recent>();
             let recent = if kind == Menu::Masks { list.masks.clone() } else { list.finds.clone() };

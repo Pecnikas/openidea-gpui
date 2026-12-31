@@ -30,6 +30,32 @@ const UI_WAIT: Duration = Duration::from_secs(5);
 const STOP_WAIT: Duration = Duration::from_secs(10);
 const HELLO_WAIT: Duration = Duration::from_secs(30);
 
+/// The host itself waits up to 40 s for a language server that starts or is busy (`ide-lsp`'s START_WAIT and
+/// LONG_TIMEOUT): only a silent host takes longer.
+const READ_WAIT: Duration = Duration::from_secs(60);
+
+/// Read-only editor requests the user is waiting on. Saves, edits, version control, runs and long searches have no
+/// limit: giving up on one would not prove that the server stopped.
+const INTERACTIVE_READS: &[&str] = &[
+    "lsp_completion",
+    "lsp_document_highlights",
+    "lsp_goto",
+    "lsp_goto_implementation",
+    "lsp_gotos",
+    "lsp_hover",
+    "lsp_hover_append",
+    "lsp_implementation_locations",
+    "lsp_implementations",
+    "lsp_inline_completion",
+    "lsp_mouse_hover",
+    "lsp_resolve_completion",
+    "lsp_signature_help",
+    "lsp_signature_info",
+    "lsp_snapshot_completion",
+    "lsp_source_definition",
+    "web_goto",
+];
+
 type Receiver = Arc<dyn Fn(Value) + Send + Sync>;
 type Queued = Pin<Box<dyn Future<Output = ()> + Send>>;
 
@@ -201,7 +227,17 @@ impl RemoteLink {
             .map(|(_, p)| p.clone())
             .ok_or_else(|| IdeError::unavailable("The remote project is not connected."))?;
         let call = Invoke { window: SERVER_WINDOW.into(), cmd: name.into(), args };
-        peer.request("invoke", call, None).await.map_err(rpc::error_from_reply)
+        let reply = peer.request("invoke", call, None);
+        if !INTERACTIVE_READS.contains(&name) {
+            return reply.await.map_err(rpc::error_from_reply);
+        }
+        tokio::time::timeout(READ_WAIT, reply)
+            .await
+            .map_err(|_| {
+                let kind = ide_core::error::ErrorKind::TimedOut;
+                IdeError::new(kind, "The remote host did not respond. Try again.")
+            })?
+            .map_err(rpc::error_from_reply)
     }
 }
 

@@ -144,6 +144,33 @@ fn the_request_at_the_caret_is_copied_as_curl(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_shortcut_runs_the_request_at_the_caret_or_the_nearest_above(cx: &mut TestAppContext) {
+    let port = serve();
+    let text = format!("### one\nGET http://127.0.0.1:{port}/one\n\n### two\nGET http://127.0.0.1:{port}/two\n\n\n");
+    let mut rig = rig_with(cx, &[("r.http", text.as_bytes())]);
+    rig.trust();
+    let key = if cfg!(target_os = "macos") { "cmd-enter" } else { "ctrl-enter" };
+    // The caret in the first request, then below the second one.
+    for (at, path) in [(12, "one"), (text.len(), "two")] {
+        let state = open_at(&mut rig, "r.http", at);
+        rig.cx.run_until_parked();
+        rig.cx.simulate_keystrokes(key);
+        let ws = rig.ws.clone();
+        rig.until("the response", |cx| {
+            cx.update(|window, _| window.refresh());
+            let view = ws.read_with(cx, |w, cx| {
+                w.editors()
+                    .read(cx)
+                    .extra(ide_gpui::httpclient::TAB_KEY)
+                    .and_then(|v| v.downcast::<ResponseView>().ok())
+            });
+            view.is_some_and(|v| v.read_with(cx, |v, _| v.title().contains(path)))
+        });
+        assert_eq!(text_of(&state, &rig.cx), text, "the key writes nothing");
+    }
+}
+
+#[gpui_kit::test]
 fn a_broken_json_body_is_a_problem_until_it_is_right(cx: &mut TestAppContext) {
     let text = b"POST http://a.test/\nContent-Type: application/json\n\n{\"a\": {{n}}, \"b\": }\n";
     let mut rig = rig_with(cx, &[("r.http", text)]);

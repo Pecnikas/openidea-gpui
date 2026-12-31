@@ -26,6 +26,10 @@ actions!(new_project, [NewProject, EditFileTemplates]);
 
 /// A choice with more options than this is a menu instead of a row of buttons.
 const MAX_CHOICE_BUTTONS: usize = 12;
+/// So is one with a label longer than this.
+const MAX_BUTTON_LABEL: usize = 48;
+/// A choice with more options than this has a filter field in its list.
+const MAX_MENU_OPTIONS: usize = 100;
 
 /// The folder of the Ruby `setting` names (`languages.ruby.interpreter`), when it is an existing file.
 pub fn ruby_bin(location: &std::path::Path, setting: &str) -> Option<PathBuf> {
@@ -73,6 +77,8 @@ pub struct NewProjectDialog {
     /// The text fields of the chosen generator.
     inputs: HashMap<String, Entity<InputState>>,
     provider_fields: Vec<Field>,
+    /// The filtered lists of the long choices among them.
+    lists: HashMap<String, options::LongChoice>,
     options_request: Option<RequestId>,
     pub options_error: Option<String>,
     options_task: Option<Task<()>>,
@@ -117,6 +123,7 @@ impl NewProjectDialog {
         });
         let mut this = Self {
             provider_fields: Vec::new(),
+            lists: HashMap::new(),
             options_request: None,
             options_error: None,
             options_task: None,
@@ -391,7 +398,13 @@ impl NewProjectDialog {
                     }))
                     .into_any_element()
             }
-            FieldKind::Choice { options, .. } if options.len() > MAX_CHOICE_BUTTONS => self.choice_menu(f, options, cx),
+            FieldKind::Choice { .. } if self.lists.contains_key(&f.id) => self.choice_list(&f.id)?,
+            FieldKind::Choice { options, .. }
+                if options.len() > MAX_CHOICE_BUTTONS
+                    || options.iter().any(|o| o.label.chars().count() > MAX_BUTTON_LABEL) =>
+            {
+                self.choice_menu(f, options, cx)
+            }
             FieldKind::Choice { options, .. } => {
                 let current = self.values.get(&f.id).cloned().unwrap_or_default();
                 div()

@@ -2,6 +2,7 @@
 
 mod arguments;
 mod edits;
+mod flask;
 mod library;
 mod project;
 mod python;
@@ -12,6 +13,7 @@ mod tests;
 mod variables;
 
 pub use edits::{empty_block, wrap_for_translation};
+pub use flask::template_folders;
 pub use library::{Library, Setting, Settings, library_of, read_library, read_settings};
 pub use project::{
     Completion, Completions, DjangoProject, Named, OptionKind, Place, Target, Url, UrlArgument, UrlArguments, complete,

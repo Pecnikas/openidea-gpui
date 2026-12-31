@@ -137,7 +137,12 @@ impl Plugin for WindowUi {
             }
             "clipboard" => show(host::read_clipboard()?.text.unwrap_or_else(|| "empty".into())),
             "execute" => {
-                host::execute_command(arg.unwrap_or("toolwindow.bookmarks"), None)?;
+                // `<id>` or `<id> <argument>`.
+                let (id, arg) = arg.unwrap_or("toolwindow.bookmarks").split_once(' ').map_or_else(
+                    || (arg.unwrap_or("toolwindow.bookmarks"), None),
+                    |(id, arg)| (id, Some(arg)),
+                );
+                host::execute_command(id, arg)?;
                 show("executed")
             }
             "task" => {

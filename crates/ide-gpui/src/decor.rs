@@ -34,6 +34,8 @@ const OUTLINE_AFTER_EDIT: Duration = Duration::from_millis(450);
 const OCCURRENCES_AFTER: Duration = Duration::from_millis(100);
 const RUN_AFTER_EDIT: Duration = Duration::from_millis(350);
 const IMPLEMENTED_AFTER: Duration = Duration::from_millis(500);
+/// How often a server that found no implementations is asked again when it has news.
+const ASKED_AGAIN: u8 = 3;
 const STUBS_AFTER_EDIT: Duration = Duration::from_millis(500);
 const BRACKET_SCAN: usize = 20_000;
 const SELECTION_MATCHES: usize = 500;
@@ -279,6 +281,8 @@ pub struct Decor {
     typos: TextDecorationCollection,
     pub lane: crate::lane::Lane,
     pub hunks: Vec<LineHunk>,
+    /// The file is reached through a link and tracked by a repository outside the project.
+    linked: bool,
     pub popup: Option<usize>,
     /// The words of the shown change that replaced others, marked while its popup is open.
     popup_words: RangeDecorationCollection,
@@ -313,6 +317,8 @@ pub struct Decor {
     pub(crate) vim_seen: Option<Option<Range<usize>>>,
     /// Counts the outlines received.
     pub(crate) outline_rev: u64,
+    /// How often the implementations were asked again because the server had news, since the last edit.
+    asked_again: u8,
     seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
@@ -364,6 +370,7 @@ impl Decor {
             ruler: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             stripe: state.create_overview_ruler_decorations_collection(Vec::new(), cx),
             hunks: Vec::new(),
+            linked: false,
             popup: None,
             unwrap: state.create_range_decorations_collection(Vec::new(), cx),
             popup_words: state.create_range_decorations_collection(Vec::new(), cx),
@@ -385,6 +392,7 @@ impl Decor {
             vim_block: state.create_range_decorations_collection(Vec::new(), cx),
             vim_seen: None,
             outline_rev: 0,
+            asked_again: 0,
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
@@ -478,21 +486,15 @@ where
         else {
             return;
         };
-        let mut synced = false;
-        for _ in 0..200 {
+        // However long the host takes: nothing asks again for a text that stays as it is.
+        loop {
             match this.read_with(cx, |v, _| v.sync_state(len)) {
-                Ok(Some(true)) => {
-                    synced = true;
-                    break;
-                }
+                Ok(Some(true)) => break,
                 Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
                 _ => return,
             }
         }
         let Ok((backend, doc)) = this.read_with(cx, |v, _| (v.backend.clone(), v.doc)) else { return };
-        if !synced {
-            return;
-        }
         let task = cx.update(|cx| {
             if trusted {
                 backend.call_trusted(cx, move |host, w| call(host, w, doc, input))
@@ -549,6 +551,8 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
         BackendEvent::Saved { doc, result: Ok(()) } if *doc == view.doc => changes(view, CHANGES_AFTER_VCS, cx),
         BackendEvent::Ide(IdeEvent::LanguageServer { status: ide_core::event::ServerStatus::Ready, .. }) => {
             crate::lens::recount(view, cx);
+            implemented_later(view, cx);
+            overrides_later(view, cx);
             crate::cppcode::server_changed(view, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::FlutterOutline, .. })
@@ -557,7 +561,14 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             outline_later(view, Duration::ZERO, cx);
         }
         BackendEvent::Ide(IdeEvent::LspRefresh { kind: ide_core::event::LspRefreshKind::CodeLens, .. }) => {
-            crate::lens::recount(view, cx)
+            crate::lens::recount(view, cx);
+            // How java-analyzer says that it has read the project. Asking opens closed files on the server, which can
+            // bring the next refresh: what is known already is not asked again.
+            if view.decor.marks.implemented.borrow().is_empty() && view.decor.asked_again < ASKED_AGAIN {
+                view.decor.asked_again += 1;
+                implemented_later(view, cx);
+                overrides_later(view, cx);
+            }
         }
         BackendEvent::Ide(IdeEvent::LanguageServer { .. }) => {
             crate::cppcode::server_changed(view, cx);
@@ -587,6 +598,7 @@ pub fn shifted(view: &mut DocView, edit: RowEdit) {
 /// The edits of one event are applied; recomputations start their debounce again.
 pub fn edited(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.rev += 1;
+    view.decor.asked_again = 0;
     show_popup(view, None, cx);
     view.decor.run_menu = None;
     crate::agent::review::hunks::edited(view, cx);
@@ -1324,6 +1336,13 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
     view.decor.put(Slot::Colors, task);
 }
 
+/// The changed lines of `path`, and whether it is a link's target that a repository outside the project tracks.
+pub(crate) async fn changes_of(host: &ide_host::Host, w: &str, path: std::path::PathBuf) -> (Vec<LineHunk>, bool) {
+    use ide_host::ops::vcs::commands as vcs;
+    let linked = vcs::vcs_linked_file_has_history(host, w, path.clone()).await.unwrap_or(false);
+    (vcs::vcs_line_hunks(host, w, path).await.unwrap_or_default(), linked)
+}
+
 fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let path = view.path.clone();
     let task = fetch(
@@ -1331,8 +1350,20 @@ fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         delay,
         false,
         |_, _| (),
-        move |host, w, _, ()| async move { ide_host::ops::vcs::commands::vcs_line_hunks(&host, &w, path).await },
-        |v, hunks, cx| apply_hunks(v, hunks.unwrap_or_default(), cx),
+        move |host, w, _, ()| async move { Ok(changes_of(&host, &w, path).await) },
+        |v, found, cx| {
+            let (hunks, linked) = found.unwrap_or_default();
+            // Edits of a file the project's own repositories track say nothing here.
+            if linked || v.decor.linked {
+                let event = crate::backend::BackendEvent::LinkedFile {
+                    path: v.path.clone(),
+                    changed: linked.then_some(!hunks.is_empty()),
+                };
+                v.backend.events.clone().update(cx, |_, cx| cx.emit(event));
+                v.decor.linked = linked;
+            }
+            apply_hunks(v, hunks, cx)
+        },
     );
     view.decor.put(Slot::Changes, task);
 }
@@ -1628,13 +1659,20 @@ fn tint_folds(view: &mut DocView, cx: &App) {
     view.decor.fold_tints.replace(tints);
 }
 
+/// Whether only whitespace or the end of a line touches `at`: there is no element to ask a server about. Punctuation may
+/// be one: rust-analyzer marks the exits of a function at `?` and `->`.
+fn blank_at(text: &gpui_kit::component::input::Rope, at: usize) -> bool {
+    let (before, after) = (text.chars_at(at).reversed().next(), text.chars_at(at).next());
+    [before, after].into_iter().flatten().all(char::is_whitespace)
+}
+
 fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
     let (selection, text, carets) = {
         let s = view.state.read(cx);
         (s.selected_range(), s.text().clone(), s.selections().len())
     };
     let p = *theme::palette(cx);
-    let task = if selection.is_empty() {
+    let task = if selection.is_empty() && !blank_at(&text, selection.start) {
         view.decor.selected.set(Vec::new(), cx);
         fetch(
             cx,
@@ -1893,6 +1931,13 @@ mod tests {
         assert_eq!(scan("a(b)c) x".chars(), '[', ']', &none), None);
         assert_eq!(scan("x(a(b)".chars().rev(), ')', '(', &none), Some((4, 1)));
         assert_eq!(scan("a)b)".chars(), '(', ')', &|passed, _| passed == 1), Some((3, 1)));
+    }
+
+    #[test]
+    fn only_whitespace_around_the_caret_is_no_element() {
+        let text = gpui_kit::component::input::Rope::from_str("a  b\n\n?");
+        let blank: Vec<usize> = (0..=text.len()).filter(|at| blank_at(&text, *at)).collect();
+        assert_eq!(blank, [2, 5]);
     }
 
     #[test]

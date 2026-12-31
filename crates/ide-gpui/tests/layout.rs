@@ -73,3 +73,35 @@ fn the_branch_popup_closes_on_escape_and_on_a_click_outside(cx: &mut TestAppCont
     });
     assert!(!bar.read_with(&rig.cx, |b, _| b.is_open()), "a click outside closes it");
 }
+
+#[gpui_kit::test]
+fn a_drag_where_the_gaps_meet_resizes_both_tool_windows(cx: &mut TestAppContext) {
+    use gpui_kit::Modifiers;
+    let mut rig = rig(cx);
+    assert!(rig.cx.debug_bounds("resize-corner-left").is_none(), "no corner without a bottom tool window");
+    rig.cx.update(|_, cx| {
+        rig.ws.update(cx, |w, cx| {
+            w.show_tool(ToolId::Terminal, cx);
+            w.show_tool(ToolId::Database, cx);
+        })
+    });
+    for _ in 0..3 {
+        rig.cx.run_until_parked();
+        rig.cx.update(|window, _| window.refresh());
+    }
+    let sizes = |rig: &Rig| [size_of(rig, false, 0), size_of(rig, false, 2), size_of(rig, true, 1)];
+    let mut drag = |corner: &'static str, dx: f32, dy: f32| {
+        let before = sizes(&rig);
+        let from = rig.cx.debug_bounds(corner).unwrap_or_else(|| panic!("{corner} is not shown")).center();
+        let to = from + point(px(dx), px(dy));
+        rig.cx.simulate_mouse_down(from, MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_mouse_move(from + point(px(dx / 2.), px(dy / 2.)), MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+        rig.cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::default());
+        rig.cx.run_until_parked();
+        let after = sizes(&rig);
+        [0, 1, 2].map(|i| (after[i] - before[i]).round())
+    };
+    assert_eq!(drag("resize-corner-left", 40., -30.), [40., 0., 30.]);
+    assert_eq!(drag("resize-corner-right", -24., 20.), [0., 24., -20.]);
+}

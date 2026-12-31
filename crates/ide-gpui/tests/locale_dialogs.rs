@@ -54,3 +54,19 @@ fn the_russian_commit_buttons_fit_the_default_commit_window(cx: &mut TestAppCont
     }
     ide_gpui::locale::set("en");
 }
+
+#[gpui_kit::test]
+fn find_in_files_counts_and_the_surround_templates_speak_russian(cx: &mut TestAppContext) {
+    let rig = rig_with(cx, &[("a.txt", b"x\n")]);
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.search_panel().clone());
+    ide_gpui::locale::set("ru");
+    let status = panel.read_with(&rig.cx, |p, _| p.status());
+    let labels = ide_gpui::search::SCOPES.iter().map(|s| s.1).chain(ide_gpui::search::CONTEXTS.iter().map(|c| c.1));
+    let same: Vec<_> = labels
+        .chain(["File mask", "Stash", "Resolve Conflicts ({count})", "Surround with <tag></tag>"])
+        .filter(|label| ide_gpui::locale::text(label).as_ref() == *label)
+        .collect();
+    ide_gpui::locale::set("en");
+    assert_eq!(status, "Совпадений: 0 (файлов: 0)");
+    assert!(same.is_empty(), "{same:?}");
+}

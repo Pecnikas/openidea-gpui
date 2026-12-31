@@ -256,6 +256,8 @@ impl AgentPanel {
         }
         if let Some(page) = self.skills_page_mut() {
             page.skills = Some(result);
+        } else if let Err(e) = result {
+            self.error = Some(e);
         }
         cx.notify();
     }

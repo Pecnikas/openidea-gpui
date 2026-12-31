@@ -217,8 +217,8 @@ fn saving_right_after_the_trigger_leaves_one_clean_result(cx: &mut TestAppContex
     let file = rig.project().join("a.ts");
     wait_for(&mut rig, "the saved file", |_| std::fs::read_to_string(&file).is_ok_and(|t| t.starts_with("LET")));
     settle(&mut rig);
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "LET a = 1;");
-    assert_eq!(text(&rig, &state), "LET a = 1;");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "LET a = 1;\n");
+    assert_eq!(text(&rig, &state), "LET a = 1;\n");
     assert_eq!(rig.asked("textDocument/formatting"), 1);
     assert_eq!(rig.asked("textDocument/onTypeFormatting"), 1);
     assert!(cancelled(&rig, &id));
@@ -295,9 +295,9 @@ fn a_save_from_the_second_view_drops_a_pending_request(cx: &mut TestAppContext) 
     rig.cx.update(|_, cx| second.update(cx, |v, cx| v.save(cx)));
     wait_for(&mut rig, "the cancellation", |r| cancelled(r, &id));
     let file = rig.project().join("a.ts");
-    wait_for(&mut rig, "the saved file", |_| std::fs::read_to_string(&file).is_ok_and(|t| t == "let a = 1;"));
+    wait_for(&mut rig, "the saved file", |_| std::fs::read_to_string(&file).is_ok_and(|t| t == "let a = 1;\n"));
     settle(&mut rig);
-    assert_eq!(texts(&rig), ["let a = 1;", "let a = 1;"]);
+    assert_eq!(texts(&rig), ["let a = 1;\n", "let a = 1;\n"]);
     assert!(!second.read_with(&rig.cx, |v, _| v.is_dirty()), "the late answer did not touch the saved file");
 }
 

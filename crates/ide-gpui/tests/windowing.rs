@@ -113,6 +113,25 @@ fn a_right_tool_window_comes_back_beside_an_open_file(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn shift_escape_hides_the_tool_window_with_the_focus(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    show(&mut rig, ToolId::Problems);
+    show(&mut rig, ToolId::Maven);
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let before = shown(&rig);
+    assert!(before.contains(&ToolId::Maven) && before.contains(&ToolId::Problems));
+    rig.cx.simulate_keystrokes("shift-escape");
+    rig.cx.run_until_parked();
+    let left: Vec<_> = before.into_iter().filter(|t| *t != ToolId::Maven).collect();
+    assert_eq!(shown(&rig), left, "only the active one goes");
+    rig.cx.simulate_keystrokes("shift-escape");
+    rig.cx.run_until_parked();
+    assert_eq!(shown(&rig), left, "the editor has the focus now");
+}
+
+#[gpui_kit::test]
 fn a_side_without_hidden_windows_opens_its_first_button(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     dispatch(&mut rig, ToggleBottomToolWindows);

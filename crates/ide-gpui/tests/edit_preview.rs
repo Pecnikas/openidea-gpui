@@ -21,7 +21,8 @@ fn row(label: &str, checked: bool, blocked: Option<&str>) -> Row {
 
 fn open(rig: &mut Rig, calls: &Rc<RefCell<Vec<Vec<usize>>>>, fail_first: bool) {
     let rows = vec![row("a", false, None), row("b", true, Some("covered by nativeMain")), row("c", true, None)];
-    let spec = Spec { title: "Preview".into(), note: None, action: "Apply".into(), extra: None, rows };
+    let spec =
+        Spec { title: "Preview".into(), note: None, action: "Apply".into(), extra: None, deliberate: false, rows };
     let (calls, tries) = (calls.clone(), Rc::new(Cell::new(0)));
     let handlers = Handlers {
         toggled: None,

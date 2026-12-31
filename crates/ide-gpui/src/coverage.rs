@@ -90,7 +90,7 @@ pub fn supports(config: &RunConfig) -> bool {
         "node" | "npx" | "tsx" | "ts-node" | "ruby" | "rspec" | "jest" | "vitest" | "bunx" => true,
         "uv" | "poetry" => args.first().is_some_and(|a| a == "run"),
         program => {
-            matches!(config.kind.as_str(), "python" | "pytest")
+            matches!(config.kind.as_str(), "python" | "pytest" | "django")
                 || matches!(program, "py" | "pytest" | "py.test")
                 || program.strip_prefix("python").is_some_and(|v| v.chars().all(|c| c.is_ascii_digit() || c == '.'))
         }

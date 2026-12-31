@@ -35,6 +35,8 @@ pub struct Spec {
     pub action: String,
     /// The label of a second button, e.g. "Copy"; it runs `Handlers::extra` and leaves the dialog open.
     pub extra: Option<String>,
+    /// Enter in the list does not confirm: the rows are known to leave something out.
+    pub deliberate: bool,
     pub rows: Vec<Row>,
 }
 
@@ -154,7 +156,12 @@ impl EditPreview {
             "down" if n > 0 => self.select((self.selected + 1).min(n - 1), cx),
             "up" => self.select(self.selected.saturating_sub(1), cx),
             "space" if own => self.toggle(self.selected, cx),
-            "enter" if own => self.apply(window, cx),
+            // A held Enter still belongs to the field that asked for the preview.
+            "enter" if own => {
+                if !self.spec.deliberate && !e.is_held {
+                    self.apply(window, cx);
+                }
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -299,8 +306,7 @@ impl Render for EditPreview {
                 .into_any_element(),
         ];
         if let Some(extra) = self.spec.extra.clone() {
-            buttons.insert(
-                0,
+            buttons.push(
                 Button::new("edit-preview-extra")
                     .debug_selector(|| "edit-preview-extra".to_owned())
                     .small()
@@ -318,7 +324,7 @@ impl Render for EditPreview {
             Button::new("edit-preview-apply")
                 .debug_selector(|| "edit-preview-apply".to_owned())
                 .small()
-                .primary()
+                .when(!self.spec.deliberate, |b| b.primary())
                 .label(if self.busy { "Working\u{2026}".to_owned() } else { self.spec.action.clone() })
                 .disabled(!ready)
                 .on_click(cx.listener(|this, _, window, cx| this.apply(window, cx)))

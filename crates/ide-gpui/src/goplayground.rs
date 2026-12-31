@@ -54,7 +54,7 @@ pub fn share(backend: &Backend, snippet: Snippet, overlay: &Entity<Overlay>, win
         body,
         input: None,
         choices: vec![
-            Choice::new("Share", move |_, _, cx: &mut App| upload(&backend, text, target, cx)).primary(),
+            Choice::new("Share", move |_, _, cx: &mut App| upload(&backend, text, target, cx)).grant(),
             Choice::cancel(),
         ],
     };

@@ -102,6 +102,38 @@ fn the_windows_and_dialogs_are_made_at_their_first_use(cx: &mut gpui_kit::TestAp
 }
 
 #[gpui_kit::test]
+fn without_an_account_sharing_and_a_new_merge_request_offer_the_accounts(cx: &mut gpui_kit::TestAppContext) {
+    let _m = mock(|_| {});
+    let mut rig = common::rig_prepared(cx, &[("main.rs", b"fn main() {}\n")], false, |dir| {
+        git(dir, &["init", "-q", "-b", "main"]);
+    });
+    rig.trust();
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the accounts", |cx| gitlab.read_with(cx, |g, _| g.loaded));
+    let git_entity = rig.ws.read_with(&rig.cx, |w, cx| w.git(cx));
+    rig.until("the branch", |cx| git_entity.read_with(cx, |g, _| g.branch_name().is_some()));
+    for merge_request in [false, true] {
+        rig.cx.update(|window, cx| {
+            rig.ws.update(cx, |w, cx| match merge_request {
+                true => w.show_create_merge_request(window, cx),
+                false => w.show_gitlab_share(window, cx),
+            })
+        });
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let accounts = rig.cx.debug_bounds("gitlab-add-account").expect("the button for accounts").center();
+        rig.cx.simulate_click(accounts, gpui_kit::Modifiers::none());
+        rig.cx.run_until_parked();
+        let opened = dialog(&mut rig);
+        assert!(opened.read_with(&rig.cx, |d, _| d.is_open()));
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        assert!(rig.cx.debug_bounds("gitlab-add-account").is_none(), "the form gave way");
+        rig.cx.update(|_, cx| opened.update(cx, |d, cx| d.close(cx)));
+    }
+}
+
+#[gpui_kit::test]
 fn merge_requests_are_read_when_their_window_is_first_shown(cx: &mut gpui_kit::TestAppContext) {
     let m = mock(|_| {});
     let mut rig = linked_rig(cx, &m);

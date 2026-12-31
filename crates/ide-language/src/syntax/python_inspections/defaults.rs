@@ -2,20 +2,17 @@
 
 use super::super::python_intentions::{line_end, line_start};
 use super::super::rewrites::{Edit, all_children, children, is_blank, operands};
-use super::names::bindings;
 use super::{Found, Source, has_comment};
-use std::collections::HashSet;
 use tree_sitter::Node;
 
 pub(super) fn mutable_defaults(source: &Source, out: &mut Vec<Found>) {
-    let mut bound: Option<HashSet<&str>> = None;
     source.each(|function| {
         if function.kind() != "function_definition" {
             return;
         }
         let Some(parameters) = function.child_by_field_name("parameters") else { return };
         for (name, default) in defaults(parameters) {
-            if !is_mutable(source, default, &mut bound) {
+            if !is_mutable(source, default) {
                 continue;
             }
             let found = Found::new(default.byte_range(), "Default argument value is mutable");
@@ -48,7 +45,7 @@ fn defaults(parameters: Node) -> Vec<(Node, Node)> {
         .collect()
 }
 
-fn is_mutable<'a>(source: &Source<'a>, default: Node<'a>, bound: &mut Option<HashSet<&'a str>>) -> bool {
+fn is_mutable<'a>(source: &Source<'a>, default: Node<'a>) -> bool {
     let mut value = default;
     while value.kind() == "parenthesized_expression" {
         let [inner] = operands(value)[..] else { return false };
@@ -62,34 +59,10 @@ fn is_mutable<'a>(source: &Source<'a>, default: Node<'a>, bound: &mut Option<Has
                 .child_by_field_name("arguments")
                 .is_some_and(|a| a.kind() == "argument_list" && all_children(a).len() == 2);
             let Some(name) = function.map(|f| source.of(f)).filter(|_| empty) else { return false };
-            matches!(name, "list" | "dict" | "set") && !bound.get_or_insert_with(|| names(source)).contains(name)
+            matches!(name, "list" | "dict" | "set") && !source.names().contains(name)
         }
         _ => false,
     }
-}
-
-/// Every name the file binds, imports included: a call of one of them is not a built-in.
-fn names<'a>(source: &Source<'a>) -> HashSet<&'a str> {
-    let mut out: HashSet<&str> = bindings(source).into_iter().map(|b| source.of(b.node)).collect();
-    source.each(|node| match node.kind() {
-        "import_statement" | "import_from_statement" => {
-            let mut cursor = node.walk();
-            for name in node.children_by_field_name("name", &mut cursor) {
-                let name = name.child_by_field_name("alias").or_else(|| name.named_child(0)).unwrap_or(name);
-                out.insert(source.of(name));
-            }
-        }
-        "case_pattern" | "type_parameter" | "type_alias_statement" => {
-            super::super::python_intentions::each(node, &mut |n| {
-                if n.kind() == "identifier" {
-                    out.insert(source.of(n));
-                }
-                true
-            });
-        }
-        _ => {}
-    });
-    out
 }
 
 /// The statements of one line, joined by semicolons.

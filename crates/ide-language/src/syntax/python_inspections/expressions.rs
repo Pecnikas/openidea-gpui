@@ -28,7 +28,7 @@ fn comparison<'t>(node: Node<'t>) -> (Vec<Node<'t>>, Vec<Node<'t>>) {
 
 /// `==` and `!=` with `True`, `False`, `[]` (and 0) in the conditions of `if`, `elif` and `while`.
 pub(super) fn boolean_checks(source: &Source, out: &mut Vec<Found>) {
-    let ignore_zero = (source.option)("ignoreComparisonToZero");
+    let ignore_zero = source.option("ignoreComparisonToZero");
     source.each(|node| {
         if matches!(node.kind(), "if_statement" | "elif_clause" | "while_statement")
             && let Some(condition) = node.child_by_field_name("condition").filter(|c| !c.has_error())
@@ -310,7 +310,7 @@ fn conjuncts<'t>(source: &Source, node: Node<'t>, out: &mut Vec<Node<'t>>) {
 
 /// `a < b and b < c`, which is `a < b < c`.
 pub(super) fn chained_comparisons(source: &Source, out: &mut Vec<Found>) {
-    let ignore_constant = (source.option)("ignoreConstantInTheMiddle");
+    let ignore_constant = source.option("ignoreConstantInTheMiddle");
     source.each(|node| {
         if !is_and(source, node) || node.has_error() || source.of(node).contains('\n') {
             return;
