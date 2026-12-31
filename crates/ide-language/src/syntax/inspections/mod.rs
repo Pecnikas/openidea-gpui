@@ -11,6 +11,7 @@ use std::ops::Range;
 
 mod html;
 mod javascript;
+mod kotlin;
 mod php;
 mod php_modern;
 mod php_statements;
@@ -97,6 +98,8 @@ const HTML: &[Rule] = &[
 const YAML: &[Rule] =
     &[rule("yaml-recursive-alias", yaml::recursive_alias), rule("yaml-incompatible-types", yaml::incompatible_types)];
 
+const KOTLIN: &[Rule] = &[rule("kotlin-throw-in-raise", kotlin::throw_in_raise)];
+
 const RUST: &[Rule] =
     &[rule("rust-blocking-in-async", rust::blocking), rule("rust-blocking-files-in-async", rust::blocking_files)];
 
@@ -106,6 +109,7 @@ fn rules(lang: &str) -> &'static [Rule] {
         "php" => PHP,
         "html" => HTML,
         "yaml" => YAML,
+        "kotlin" => KOTLIN,
         "rust" => RUST,
         _ => &[],
     }
