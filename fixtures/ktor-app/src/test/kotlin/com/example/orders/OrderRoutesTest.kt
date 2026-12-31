@@ -6,6 +6,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.HttpStatusCode
+import io.ktor.server.config.ApplicationConfig
 import io.ktor.server.testing.testApplication
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -29,6 +30,12 @@ class OrderRoutesTest {
     fun `adding needs a password`() = testApplication {
         application { module() }
         assertEquals(HttpStatusCode.Unauthorized, client.post(Paths.ORDERS) { setBody("x") }.status)
+    }
+
+    @Test
+    fun `the configuration gives the greeting`() = testApplication {
+        environment { config = ApplicationConfig("application.conf") }
+        assertEquals("Hello, Ada", client.get("/greeting/Ada").bodyAsText())
     }
 
     @Test
