@@ -163,7 +163,10 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             ))
             .section(Section::new(
                 "Gutter Icons",
-                vec![gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings")],
+                vec![
+                    gutter_icon(crate::decor::SPRING_REQUESTS, "Spring request mappings"),
+                    gutter_icon(crate::decor::AXUM_ROUTES, "Axum routes"),
+                ],
             ))
             .section(Section::new(
                 "Smart Keys",

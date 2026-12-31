@@ -1,5 +1,5 @@
 //! The Endpoints tool window: the HTTP endpoints the project declares (Spring, Micronaut, JAX-RS, Flask, FastAPI, Django,
-//! Laravel, Symfony, ASP.NET Core, Express, Gin, …) by module or by file, the request each one takes, and its callers. The
+//! Laravel, Symfony, ASP.NET Core, Express, Gin, Axum, …) by module or by file, the request each one takes, and its callers. The
 //! same actions are offered in the editor by the gutter icon of a Spring mapping and by Actions for URL.
 
 use crate::backend::{Backend, BackendEvent};
@@ -525,7 +525,7 @@ impl EndpointsPanel {
                 Some(ctxpop::menu("endpoints-filter", *at, &rows, pick, close, cx).into_any_element())
             }
             Menu::Row(endpoint, at) => {
-                let clients = matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS" | "Ktor");
+                let clients = has_clients(endpoint);
                 let rows = [
                     MenuRow::item(0, "Jump to Source"),
                     MenuRow::item(1, "Generate Request in HTTP Client"),
@@ -995,14 +995,15 @@ impl Workspace {
     pub fn url_actions(&mut self, endpoint: Endpoint, window: &mut Window, cx: &mut Context<Self>) {
         const ACTIONS: [&str; 4] =
             ["Generate Request in HTTP Client", "Show All Endpoints of Module", "Find Clients", "Copy Full URL"];
-        let items = ACTIONS.iter().map(|a| crate::chooser::Item::new(tr(a).to_string())).collect();
+        let offered: Vec<usize> = (0..ACTIONS.len()).filter(|i| *i != 2 || has_clients(&endpoint)).collect();
+        let items = offered.iter().map(|i| crate::chooser::Item::new(tr(ACTIONS[*i]).to_string())).collect();
         let title = format!("{} {}", endpoint.method, endpoint.url);
         let me = cx.weak_entity();
         self.chooser().clone().update(cx, |c, cx| {
             let pick = move |picked, window: &mut Window, cx: &mut App| {
                 let crate::chooser::Picked::Item(i) = picked else { return };
                 let e = endpoint.clone();
-                me.update(cx, |this, cx| match i {
+                me.update(cx, |this, cx| match offered[i] {
                     0 => this.generate_request(e, window, cx),
                     1 => {
                         this.open_tool(ToolId::Endpoints, window, cx);
@@ -1019,6 +1020,11 @@ impl Workspace {
             c.show(&title, "Actions for URL", items, false, pick, window, cx)
         });
     }
+}
+
+/// Whether Find Clients looks for calls of the endpoint.
+fn has_clients(endpoint: &Endpoint) -> bool {
+    matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS" | "Ktor")
 }
 
 /// The mappings of the file at `path` among the project's endpoints, by line.

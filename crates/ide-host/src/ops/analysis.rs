@@ -48,7 +48,7 @@ fn load(project: &Project, languages: &LanguageRegistry, path: &Path) -> Option<
         return None;
     }
     let text = ide_text::normalize_line_endings(&loaded.text).into_owned();
-    let language = languages.detect(path, text.lines().next());
+    let language = languages.detect(path, Some(&text));
     Some((language, text))
 }
 

@@ -1,0 +1,5 @@
+syntax = "proto3";
+package a.v1;
+enum E {
+  A = 1;
+}

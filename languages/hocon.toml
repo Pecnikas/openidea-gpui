@@ -1,0 +1,7 @@
+id = "hocon"
+name = "HOCON"
+# Other `.conf` files are HOCON by their content: `crates/ide-language/src/conf/detect.rs`.
+extensions = ["hocon"]
+filenames = ["application.conf", "application-*.conf", "application.*.conf", "reference.conf"]
+line-comment = "#"
+indent = { tab-size = 2, insert-spaces = true }
