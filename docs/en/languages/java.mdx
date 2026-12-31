@@ -141,6 +141,12 @@ What it cannot convert, such as a `case` that falls through or a chained assignm
 
 Each stub keeps the declaration's modifiers, visibility, annotations, type parameters with bounds, receiver, parameter names and types and return type. Default values and KDoc are left out, and bodies are `TODO("Not yet implemented")`. A stub goes to `<Name>.<set>.kt` in the same package folder of the set, or is added to `<Name>.kt` or that file when it is already there. Existing text is never replaced, and a file with another package is shown as disabled. **Generate** applies all files as one change, so a single **Undo** in the `expect` file's editor restores every file and removes the new ones. When the Gradle project is not loaded, the list comes from the folders under `src/` and the default source set hierarchy.
 
+### JSON to Kotlin Data Class
+
+**Code › JSON to Kotlin Data Class…**, the editor's context menu in a Kotlin file and Find Action (`kotlin.jsonToDataClass`, no default shortcut) turn a JSON sample into `@Serializable` data classes for kotlinx.serialization. The sample starts as the selected text when that is JSON; the clipboard is not read. The dialog shows the sample in an editable field (a syntax error is shown with its line and column), a name for each inferred class (renaming one renames every use; names the file already has are refused) and a preview.
+
+Keys become camelCase properties: `user_id` gives `userId` with `@SerialName("user_id")`, and a keyword such as `class` stays as it is, in backticks. A property that is `null` or missing somewhere in the sample is nullable with `= null`. Whole numbers are `Int`, or `Long` when one of the values needs it; numbers with a fraction are `Double`. What the sample does not decide (only `null`, an empty list, mixed types) is a `JsonElement`, and an empty object a `JsonObject`. Insert adds the classes after the declaration at the caret, or at a blank caret line, together with the imports the file does not have yet, as one edit. The project needs the kotlinx.serialization plugin and its JSON library; the action does not add them.
+
 ### Detekt
 
 **Code › Run Detekt** (also in the editor menu of a Kotlin file) runs `detekt` on the project and lists its findings in **Problems** under the source `detekt`, with the rule name as the code. Findings the baseline hides do not appear. Turn on **Settings › Languages & Frameworks › Detekt › Check a Kotlin file when it is saved** to check each saved Kotlin file alone. Detekt runs only in a trusted project.

@@ -68,6 +68,8 @@ pub struct Field {
     /// Missing from some of the objects merged into this one.
     pub optional: bool,
     pub duplicate: bool,
+    /// An [`Ty::Int`] of it, on its own or in its lists, is beyond 32 bits.
+    pub wide: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -168,7 +170,8 @@ pub struct Choice {
 enum Value {
     Null,
     Bool,
-    Int,
+    /// Whether it is beyond 32 bits.
+    Int(bool),
     Uint(String),
     Big(String),
     Float(bool),
@@ -389,8 +392,8 @@ impl Parser<'_> {
         let text = &self.text[start..self.i];
         Ok(if float || text == "-0" {
             Value::Float(false)
-        } else if text.parse::<i64>().is_ok() {
-            Value::Int
+        } else if let Ok(n) = text.parse::<i64>() {
+            Value::Int(i32::try_from(n).is_err())
         } else if text.parse::<u64>().is_ok() {
             Value::Uint(text.to_owned())
         } else if text.parse::<i128>().is_ok() {
@@ -414,7 +417,7 @@ fn position(text: &str, at: usize, message: &str) -> JsonError {
 enum Shape {
     Null,
     Bool,
-    Int,
+    Int(bool),
     Uint(String),
     Big(String),
     Float(bool),
@@ -442,7 +445,7 @@ fn slot(value: &Value) -> Slot {
     let shape = match value {
         Value::Null => return Slot { shape: Shape::Null, nullable: true },
         Value::Bool => Shape::Bool,
-        Value::Int => Shape::Int,
+        Value::Int(wide) => Shape::Int(*wide),
         Value::Uint(t) => Shape::Uint(t.clone()),
         Value::Big(t) => Shape::Big(t.clone()),
         Value::Float(huge) => Shape::Float(*huge),
@@ -477,14 +480,12 @@ fn merge(a: Shape, b: Shape) -> Shape {
         (Mixed, _) | (_, Mixed) => Mixed,
         (Bool, Bool) => Bool,
         (Str, Str) => Str,
-        (Int, Int) => Int,
+        (Int(a), Int(b)) => Int(a || b),
         (Float(a), Float(b)) => Float(a || b),
         (Uint(a), Uint(_)) => Uint(a),
         (Big(a), Big(_)) => Big(a),
-        (Big(t), Int) | (Int, Big(t)) | (Big(t), Uint(_)) | (Uint(_), Big(t)) | (Int, Uint(t)) | (Uint(t), Int) => {
-            Big(t)
-        }
-        (Float(huge), Int | Uint(_) | Big(_)) | (Int | Uint(_) | Big(_), Float(huge)) => Float(huge),
+        (Big(t), Int(_) | Uint(_)) | (Int(_) | Uint(_), Big(t)) | (Int(_), Uint(t)) | (Uint(t), Int(_)) => Big(t),
+        (Float(huge), Int(_) | Uint(_) | Big(_)) | (Int(_) | Uint(_) | Big(_), Float(huge)) => Float(huge),
         (List(a), List(b)) => List(match (a, b) {
             (None, x) | (x, None) => x,
             (Some(a), Some(b)) => Some(Box::new(merge_slot(*a, *b))),
@@ -667,7 +668,7 @@ impl Builder {
                 Ty::Unknown(Why::Mixed)
             }
             Shape::Bool => Ty::Bool,
-            Shape::Int => Ty::Int,
+            Shape::Int(_) => Ty::Int,
             Shape::Uint(t) => Ty::Uint(t.clone()),
             Shape::Big(t) => {
                 self.flag(path, Why::BigInteger);
@@ -698,7 +699,8 @@ impl Builder {
                 self.flag(&at, Why::DuplicateKey);
             }
             let node = self.node(&f.slot, &pascal(&f.key), &at);
-            out.push(Field { key: f.key.clone(), node, optional: f.optional, duplicate: f.duplicate });
+            let wide = is_wide(&f.slot.shape);
+            out.push(Field { key: f.key.clone(), node, optional: f.optional, duplicate: f.duplicate, wide });
         }
         if fields.is_empty() && !root {
             self.flag(path, Why::EmptyObject);
@@ -710,7 +712,12 @@ impl Builder {
                 continue;
             }
             match self.objects.iter().position(|o| o.name == candidate) {
-                Some(i) if same_fields(&self.objects[i].fields, &out) => return i,
+                Some(i) if same_fields(&self.objects[i].fields, &out) => {
+                    for (f, o) in self.objects[i].fields.iter_mut().zip(&out) {
+                        f.wide |= o.wide;
+                    }
+                    return i;
+                }
                 Some(_) => {}
                 None if self.objects.len() >= MAX_TYPES => {
                     self.overflow = true;
@@ -726,7 +733,16 @@ impl Builder {
     }
 }
 
-/// Whether two field lists are one shape: the sample text kept in `Uint` and `Big` does not tell shapes apart.
+fn is_wide(shape: &Shape) -> bool {
+    match shape {
+        Shape::Int(wide) => *wide,
+        Shape::List(Some(item)) => is_wide(&item.shape),
+        _ => false,
+    }
+}
+
+/// Whether two field lists are one shape: the sample text kept in `Uint` and `Big` does not tell shapes apart, nor
+/// does the size of an integer.
 fn same_fields(a: &[Field], b: &[Field]) -> bool {
     fn same(a: &Node, b: &Node) -> bool {
         a.nullable == b.nullable
