@@ -49,11 +49,13 @@ pub use syntax::{
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
 pub use syntax::{
+    EmbeddedSql, INJECTED_LANGUAGES, OutdatedToc, SQL_VALUE, heading_anchor, string_injections, takes_language_comments,
+};
+pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, heading_anchor, string_injections, takes_language_comments};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
