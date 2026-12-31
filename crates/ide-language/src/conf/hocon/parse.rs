@@ -438,19 +438,16 @@ impl<'a> Parser<'a> {
                     self.error(key_span.to(separator), "hocon-value", format!("`{written}` has no value"));
                     return Some(field);
                 }
-                match self.tok() {
-                    Some(tok @ (Tok::Colon | Tok::Equals | Tok::PlusEquals)) => {
-                        let span = self.span();
-                        let sign = span.of(self.text);
-                        let message = match tok {
-                            _ if sign == "=" => "`=` after a separator; HOCON sets a value with one `=`".to_owned(),
-                            _ => format!("A value is expected here, not `{sign}`"),
-                        };
-                        self.error(span, "hocon-value", message);
-                        self.at += 1;
-                        self.skip_space();
-                    }
-                    _ => {}
+                if let Some(tok @ (Tok::Colon | Tok::Equals | Tok::PlusEquals)) = self.tok() {
+                    let span = self.span();
+                    let sign = span.of(self.text);
+                    let message = match tok {
+                        _ if sign == "=" => "`=` after a separator; HOCON sets a value with one `=`".to_owned(),
+                        _ => format!("A value is expected here, not `{sign}`"),
+                    };
+                    self.error(span, "hocon-value", message);
+                    self.at += 1;
+                    self.skip_space();
                 }
                 field.value = self.value();
             }

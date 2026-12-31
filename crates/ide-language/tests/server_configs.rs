@@ -23,6 +23,8 @@ fn fixture(name: &str) -> PathBuf {
     dunce::canonicalize(root).unwrap().join(name)
 }
 
+type Check<'a> = &'a dyn Fn(&Path) -> Vec<Problem>;
+
 /// The numbers of the lines under a `# problem:` comment.
 fn marked(text: &str) -> Vec<u32> {
     let marks = text.lines().enumerate().filter(|(_, l)| l.trim_start().starts_with("# problem:"));
@@ -66,7 +68,7 @@ fn problems_are_where_they_are_marked() {
     let of_nginx = |path: &Path| nginx::Site::load(path, &Disk, &|| false).problems(path);
     let of_systemd = |path: &Path| systemd::Unit::load(path, &Disk).unwrap().problems();
     let resources = "hocon/src/main/resources";
-    let files: [(String, &dyn Fn(&Path) -> Vec<Problem>); 12] = [
+    let files: [(String, Check); 12] = [
         (format!("{resources}/application.conf"), &of_hocon),
         (format!("{resources}/application.prod.conf"), &of_hocon),
         (format!("{resources}/application-dev.conf"), &of_hocon),
