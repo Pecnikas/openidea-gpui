@@ -6426,8 +6426,9 @@ impl EditorArea {
                             return this.overlay.update(cx, |o, cx| o.notify(Level::Error, message, cx));
                         }
                     };
-                    if (info.id == doc && !restarted) || !this.tabs.contains(&tab) {
-                        // The document had its reference already, or its tab was closed meanwhile.
+                    // The server let go of this window's references when the connection ended, so the tab keeps the
+                    // new one. A tab closed meanwhile has closed `doc`, which is not the document opened now.
+                    if info.id != doc && !this.tabs.contains(&tab) {
                         this.docs.push(DocOp::Close(info.id));
                     }
                     let unsent = |v: &Entity<DocView>, cx: &App| !v.read(cx).sync.is_idle();

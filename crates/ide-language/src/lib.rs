@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod conf;
 pub mod django;
 pub mod jinja;
 mod markers;

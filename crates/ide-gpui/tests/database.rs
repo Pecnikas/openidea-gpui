@@ -933,6 +933,24 @@ fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppCon
     assert_eq!(names(&rig).unwrap(), ["order_items", "order_notes", "t1", "t2", "T10"]);
 }
 
+/// Show Table in Database, before the tree has listed anything.
+#[gpui_kit::test]
+fn a_column_is_shown_once_what_is_around_it_is_read(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let (mut rig, panel, _) = prepared(cx, &["create table book(id integer, title text)"]);
+    let id = source_id(&rig, &panel);
+    click(&mut rig, "db-refresh", 1);
+    let show = |rig: &mut common::Rig, node: Node, selected: Node| {
+        panel.update(&mut rig.cx, |p, cx| p.show_node(node, cx));
+        let p = panel.clone();
+        rig.until("the node", |cx| p.read_with(cx, |p, _| p.selection() == std::slice::from_ref(&selected)));
+    };
+    let column = |name: &str| Node::Column(id.clone(), "main".into(), "book".into(), name.into());
+    show(&mut rig, column("title"), column("title"));
+    // One that is gone leaves its table selected.
+    show(&mut rig, column("year"), Node::Table(id.clone(), "main".into(), "book".into()));
+}
+
 #[gpui_kit::test]
 fn a_script_runs_on_every_selected_source_and_closes_what_it_opened(cx: &mut TestAppContext) {
     let (mut rig, panel, _) = prepared(cx, &["create table t(id integer)"]);

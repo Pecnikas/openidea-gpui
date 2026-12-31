@@ -6,6 +6,7 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Focusable, TestAppContext};
+use ide_gpui::backend::BackendEvent;
 use ide_gpui::workspace::ToolId;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -65,14 +66,22 @@ fn a_connected_database_checks_and_completes_the_sql_of_rust(cx: &mut TestAppCon
     rig.until("the connection", |cx| panel.read_with(cx, |p, _| !p.connected.is_empty()));
     let id = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
     let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let events = backend.events.clone();
     rig.cx.update(|_, cx| {
         let text = "create table people(id integer primary key, name text)".into();
         let statement = ide_db::split::SqlStatement { text, from: 0, to: 0 };
         let run = backend.call_trusted(cx, move |host, w| async move {
             let (request, run) = (ide_core::RequestId::next(), ide_host::ops::db::db_execute);
-            run(&host, &w, request, id, vec![statement], 0, 10, None, None, None, None).await
+            let made = run(&host, &w, request, id.clone(), vec![statement], 0, 10, None, None, None, None).await;
+            // As a console does after a statement that changes tables.
+            ide_gpui::sqlstrings::forget(&host, &w, &id).await;
+            made
         });
-        run.detach();
+        cx.spawn(async move |cx| {
+            run.await.unwrap();
+            events.update(cx, |_, cx| cx.emit(BackendEvent::DatabaseRead));
+        })
+        .detach();
     });
     marked(&mut rig, &main, QUERIES, &["nme", "Person", "peopel"]);
 
