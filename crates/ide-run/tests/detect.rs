@@ -200,6 +200,17 @@ fn cargo_single_package() {
 }
 
 #[test]
+fn a_program_with_console_subscriber_runs_for_tokio_console() {
+    let manifest = "[package]\nname = \"app\"\n[dependencies]\nconsole-subscriber = \"0.5\"\n";
+    let dir = project(&[("Cargo.toml", manifest), ("src/main.rs", "")]);
+    let c = detect(dir.path());
+    let run = find(&c, "tokio-console:app:app");
+    assert_eq!(cmdline(run), "cargo run -p app --bin app");
+    assert_eq!(run.env.get("RUSTFLAGS").map(String::as_str), Some("--cfg tokio_unstable"));
+    assert_eq!(cmdline(find(&c, "tokio-console")), "tokio-console");
+}
+
+#[test]
 fn diesel_migrations_run_where_their_configuration_is() {
     let one = project(&[("Cargo.toml", "[package]\nname = \"app\"\n"), ("src/main.rs", ""), ("diesel.toml", "")]);
     let c = detect(one.path());

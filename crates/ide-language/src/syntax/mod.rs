@@ -90,6 +90,7 @@ mod selection;
 mod sfc;
 mod shell_command;
 mod sqlcalls;
+mod sqlx_rows;
 mod toc;
 mod unity_yaml;
 mod variable_roles;
@@ -161,6 +162,7 @@ pub use python_models::{
 pub use python_property::PythonMethod;
 pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
+pub use sqlx_rows::{SqlxQuery, SqlxStruct};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
