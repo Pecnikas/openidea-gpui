@@ -169,6 +169,7 @@ pub mod jvmagent;
 pub mod jvmfield;
 pub mod jvmimports;
 pub mod jvmmodules;
+pub mod jvmtargets;
 pub mod keymap;
 pub mod kmp;
 pub mod kmpactuals;
