@@ -41,7 +41,7 @@ pub use detect::cmake::{build_configs as cmake_build_configs, file_api as cmake_
 pub use detect::gpui::{arguments as gpui_arguments, dx_version as gpui_dx_version, has_library as gpui_has_library};
 pub use detect::meson::{APPLICATION as MESON_APPLICATION, BUILD_DIR as MESON_BUILD_DIR};
 pub use detect::{flask_app, uses_pytest, uses_rspec};
-pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, StartOptions};
+pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessManager, SecretEnv, StartOptions};
 #[cfg(windows)]
 pub use windows_console::{interrupt, let_children_be_interrupted, run_interrupt_helper};
 
