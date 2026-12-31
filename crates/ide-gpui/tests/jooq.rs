@@ -287,3 +287,35 @@ fn an_ignored_difference_is_not_shown_again(cx: &mut TestAppContext) {
     idle(&mut rig);
     assert_eq!(active_banner(&rig), None);
 }
+
+#[gpui_kit::test]
+fn related_symbol_shows_the_column_in_a_connected_database(cx: &mut TestAppContext) {
+    use ide_gpui::db::Node;
+    let mut rig = shop(cx, "");
+    load_build(&mut rig);
+    let file = rig.project().join("app.db");
+    let made = std::process::Command::new("python3")
+        .args(["-c", "import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute(sys.argv[2]); c.commit()"])
+        .arg(&file)
+        .arg("create table orders(id integer, status text)")
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.add_sqlite(file, cx)));
+    let p = panel.clone();
+    until(&mut rig, "the connection", move |cx| p.read_with(cx, |p, _| !p.connected.is_empty()));
+    let id = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
+
+    let source = rig.project().join("src/main/kotlin/com/example/orders/OrderRepository.kt");
+    put_caret(&mut rig, &source, "ORDERS.TOTAL, ORDERS.", "STATUS");
+    rig.cx.dispatch_action(GotoRelated);
+    let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
+    let q = quick.clone();
+    until(&mut rig, "the chooser", move |cx| q.read_with(cx, |q, _| q.items().len() == 2));
+    let labels = quick.read_with(&rig.cx, |q, _| q.items().iter().map(|i| i.label.clone()).collect::<Vec<_>>());
+    assert_eq!(labels, ["V2__add_status.sql", "orders.status"]);
+    rig.cx.simulate_keystrokes("down enter");
+    let column = Node::Column(id, "main".into(), "orders".into(), "status".into());
+    until(&mut rig, "the column", move |cx| panel.read_with(cx, |p, _| p.selection() == std::slice::from_ref(&column)));
+}
