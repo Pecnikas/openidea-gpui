@@ -1,0 +1,6 @@
+syntax = "proto3";
+package a.v1;
+message M {
+  reserved "a";
+  string a = 2;
+}
