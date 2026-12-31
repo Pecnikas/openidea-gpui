@@ -149,6 +149,16 @@ IDE 内置 `javac` 编译服务的 JVM 选项填在 **设置 › 构建、执行
 
 对于有基线的 detekt 1.x 项目，在 **问题** 中右键某条发现并选择 **Add to Detekt Baseline…**。预览会显示将添加到 `CurrentIssues` 的那一行 `<ID>`；点击 **添加** 后它作为可撤销的编辑写入，并重新检查该文件。如果文件或基线在检查之后发生变化，或基线不是 detekt 1.x 格式，则不会写入任何内容。
 
+同一设置页的 **规则 JAR** 用于添加规则集，每行一个 JAR，可用绝对路径或相对于项目的路径（即 detekt 的 `--plugins`）。
+
+detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`SleepInsteadOfDelay` 和 `SuspendFunSwallowedCancellation`。当 IDE 知道每个含 Kotlin 代码的模块的类路径时，这些规则才会运行（`--analysis-mode full`）；类路径来自已导入项目的 Java 语言服务器。在此之前，以及对于 Kotlin Multiplatform 和 Android 模块，detekt 以轻量模式运行，这些规则不会有任何发现，项目的第一次 **Run Detekt** 会给出提示。保存时检查单个文件还要求其模块已编译；如果文件中有无法解析的名称，则以轻量模式检查。完整分析耗时约为两倍，并且可能报告轻量模式下创建的基线中没有的发现。detekt 1.x 的运行方式不变。
+
+### Kotlin 中的协程与 Arrow
+
+调用 `suspend` 函数的行在行号栏有一个图标。哪些调用会挂起由 Kotlin 语言服务器给出：对 `suspend` 函数类型的值（例如 `suspend` lambda 参数）的调用，以及隐式调用（对挂起迭代器的 `for`、解构）没有图标。可在 **设置 › 编辑器 › 常规 › Gutter Icons › Kotlin suspend calls** 中关闭这些图标。
+
+检查 **Exception thrown in an Arrow Raise scope** 会标记直接位于 Arrow 的 `either`、`effect`、`ior` 或 `recover` 代码块中，以及带有 `Raise` 接收者或上下文参数的函数中的 `throw`、`require`、`check` 和 `error`；在这些位置，`raise` 或 `ensure` 可以把错误作为返回值。其中的 lambda 和函数、`catch` 块以及带 `catch` 的 `try` 块不受影响。当错误类型明确写为 `String`（`Raise<String>`、`either<String, Int>`）时，`error("…")` 和 `require(…) { "…" }` 提供快速修复，把消息保留为错误。
+
 ## 文档注释
 
 在方法、构造函数、record 或泛型类型上方输入 `/**`（或用于 Java 23 Markdown 文档注释的 `///`）后按回车，会按声明列出 `@param`、`@return` 和 `@throws`，光标停在摘要行。可用 **Settings › Editor › General › Smart Keys** 中的 **Insert documentation comment stub** 关闭。在注释中按回车会以 `*` 或 `///` 续行。标签、`@param` 的参数名、HTML 以及 Markdown 注释中的 `[链接]` 会高亮显示。
