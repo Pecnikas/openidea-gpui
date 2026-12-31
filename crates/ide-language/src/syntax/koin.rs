@@ -813,8 +813,8 @@ impl<'t> Reader<'t> {
             }
         }
         let Some((start, binds)) = found else { return };
-        let name = operands(node).into_iter().filter(|n| n.kind() == "identifier");
-        let Some(name) = node.child_by_field_name("name").or_else(|| name.last()) else { return };
+        let last = || operands(node).into_iter().rfind(|n| n.kind() == "identifier");
+        let Some(name) = node.child_by_field_name("name").or_else(last) else { return };
         let (at, line) = self.place(name);
         self.unit.definitions.push(KoinDefinition {
             span: start..name.end_byte(),

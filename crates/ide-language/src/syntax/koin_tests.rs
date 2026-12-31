@@ -256,6 +256,19 @@ fn test_sources_by_their_folder() {
 }
 
 #[test]
+fn cyrillic_names() {
+    assert_eq!(
+        module("single<Хранилище<Книга>>(named(\"память\")) { ХранилищеВПамяти<Книга>(get()) } bind Архив::class"),
+        ["Хранилище \"память\" +Архив"]
+    );
+    assert_eq!(asked("class Экран : KoinComponent { val а = get<Книга>(named(\"ж\")) }\n"), ["Книга \"ж\""]);
+    let (package, names) = kotlin_top_level("package магазин.книги\n\nclass Книга<Т>(val т: Т)\n");
+    assert_eq!((package.as_str(), names), ("магазин.книги", vec!["Книга".to_owned()]));
+    assert!(is_test_source(Path::new("модуль/src/test/kotlin/Книга.kt")));
+    assert!(!is_test_source(Path::new("тест/src/main/kotlin/Книга.kt")));
+}
+
+#[test]
 fn places_and_broken_code() {
     let found = unit(&format!("{HEAD}val é = \"é\"; val m = module {{ single {{ Impl() }} bind Api::class }}\n"));
     assert_eq!((found.definitions[0].at.line, found.definitions[0].at.col), (7, 30));

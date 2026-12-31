@@ -36,6 +36,7 @@ pub mod ios;
 pub mod java;
 pub mod jooq;
 pub mod jvm_icons;
+pub mod koin;
 pub(crate) mod ktor;
 pub(crate) mod library_classes;
 pub(crate) mod library_files;
@@ -138,6 +139,7 @@ ide_command::domains!(
     java: crate::ops::java,
     jooq: crate::ops::jooq,
     jvm_icons: crate::ops::jvm_icons,
+    koin: crate::ops::koin,
     lsp: crate::ops::lsp,
     mcp: crate::mcp::service,
     mcp_reports: crate::mcp::reports,
