@@ -23,6 +23,18 @@ pub async fn doc_open(host: &Host, window: &str, path: PathBuf) -> IdeResult<Doc
     .await
 }
 
+/// An editor shows the document for the first time. A restored tab nobody looks at never gets here, so what
+/// only starts for a file on screen can wait for it.
+#[command(trust = always)]
+pub async fn doc_shown(host: &Host, window: &str, doc: DocId) -> IdeResult<()> {
+    let project = host.project(window)?;
+    blocking(move || {
+        project.formats.shown(doc);
+        Ok(())
+    })
+    .await
+}
+
 #[command(trust = always)]
 pub async fn doc_close(host: &Host, window: &str, doc: DocId) -> IdeResult<()> {
     let project = host.project(window)?;
@@ -188,6 +200,7 @@ ide_command::domain!(
     doc_autosave,
     doc_save_all,
     doc_save_as,
+    doc_shown,
     doc_snapshot,
     doc_sync_from_disk,
 );

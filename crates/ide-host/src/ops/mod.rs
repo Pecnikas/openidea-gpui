@@ -16,6 +16,7 @@ pub mod debug;
 pub mod dependencies;
 pub mod deploy;
 pub mod devcontainer;
+pub mod diesel;
 pub mod django;
 pub mod doc;
 pub mod docker;
@@ -155,6 +156,7 @@ ide_command::domains!(
     search: crate::ops::search,
     search_commands: crate::ops::search::commands,
     spell: crate::ops::spell,
+    diesel: crate::ops::diesel,
     ssh: crate::ops::ssh,
     svn: crate::ops::svn,
     stream_trace: crate::ops::stream_trace,

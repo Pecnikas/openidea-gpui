@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod conf;
 pub mod django;
 pub mod jinja;
 mod markers;
@@ -43,6 +44,7 @@ pub use syntax::{
 };
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
+pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
@@ -351,6 +353,10 @@ pub struct LanguageServerConfig {
     /// it parses a document.
     #[serde(default)]
     pub resync_on_configuration: bool,
+    /// The IDE itself does what this server does for the language (`ide-formats`): the server stays off until
+    /// Settings › Language Servers turns it on, and then takes the IDE's place.
+    #[serde(default)]
+    pub native: bool,
     /// Server-created work-done tokens to ignore, including slash-delimited suffixes.
     /// Client-created request tokens are handled independently.
     #[serde(default)]

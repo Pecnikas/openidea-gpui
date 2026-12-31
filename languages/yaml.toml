@@ -11,6 +11,7 @@ tree-sitter = "yaml"
 
 [[language-servers]]
 name = "yaml-language-server"
+native = true
 command = "yaml-language-server"
 args = ["--stdio"]
 install-hint = "npm i -g yaml-language-server"

@@ -1049,6 +1049,8 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
         a::<crate::httpclient::RunHttpRequest>("Tools", "http.runRequest", "Run HTTP Request at Caret"),
         a::<crate::xmldtd::GenerateDtd>("Tools", "xml.generateDtd", "Generate DTD from XML File"),
         a::<crate::cargo::ShowPublishOrder>("Run", "cargo.showPublishOrder", "Show Publish Order"),
+        a::<crate::cargocheck::CheckDependencies>("Run", "cargo.checkDependencies", "Check Cargo Dependencies"),
+        a::<crate::diesel::NewDieselMigration>("File", "diesel.newMigration", "New Diesel Migration\u{2026}"),
         a::<crate::maven::GenerateMavenWrapper>("Tools", "maven.generateWrapper", "Generate Maven Wrapper"),
         a::<InstallCMake>("Run", "run.cmakeInstall", "CMake Install…"),
         a::<ImportIdeaRuns>("Run", "run.importJetBrains", "Import JetBrains Run Configurations…"),
