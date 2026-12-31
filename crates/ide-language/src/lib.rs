@@ -54,6 +54,7 @@ pub use syntax::{
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
 pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::sql_call_injections;
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
