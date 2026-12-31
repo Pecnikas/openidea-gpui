@@ -150,7 +150,7 @@ enum Test {
 }
 
 /// What a local name stands for.
-enum Declared<'a> {
+pub(super) enum Declared<'a> {
     /// Its type, when written, and the value of a `val`.
     Variable(Option<&'a str>, Option<Node<'a>>),
     /// The parameter of a lambda.
@@ -224,12 +224,12 @@ fn answered(index: &Index, request: &Request, endpoint: &Endpoint, all: &[Endpoi
     })
 }
 
-struct Reader<'a> {
-    index: &'a Index<'a>,
+pub(super) struct Reader<'a> {
+    pub index: &'a Index<'a>,
 }
 
 impl<'a> Reader<'a> {
-    fn file(&self, place: &Place) -> &'a KotlinFile<'a> {
+    pub(super) fn file(&self, place: &Place) -> &'a KotlinFile<'a> {
         &self.index.files[place.file]
     }
 
@@ -317,7 +317,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The call that is given a lambda.
-    fn taking(&self, place: &Place<'a>, lambda: Node<'a>) -> Option<(Node<'a>, Call<'a>)> {
+    pub(super) fn taking(&self, place: &Place<'a>, lambda: Node<'a>) -> Option<(Node<'a>, Call<'a>)> {
         let mut at = lambda.parent()?;
         while matches!(at.kind(), "annotated_lambda" | "value_argument" | "value_arguments") {
             at = at.parent()?;
@@ -597,7 +597,7 @@ impl<'a> Reader<'a> {
     }
 
     /// A string with holes for what is only known at run time.
-    fn text(&self, place: &Place<'a>, node: Node<'a>) -> String {
+    pub(super) fn text(&self, place: &Place<'a>, node: Node<'a>) -> String {
         self.text_at(place, node, 0)
     }
 
@@ -623,7 +623,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The variable or parameter that `name` is at a node; none for a property of a class or a file.
-    fn declared(&self, place: &Place<'a>, node: Node<'a>, name: &str) -> Option<Declared<'a>> {
+    pub(super) fn declared(&self, place: &Place<'a>, node: Node<'a>, name: &str) -> Option<Declared<'a>> {
         let file = self.file(place);
         let mut inner = node;
         while let Some(at) = inner.parent() {

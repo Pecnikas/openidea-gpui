@@ -36,6 +36,7 @@ pub mod ios;
 pub mod java;
 pub mod jooq;
 pub mod jvm_icons;
+pub(crate) mod ktor;
 pub(crate) mod library_classes;
 pub(crate) mod library_files;
 pub mod lsp;
