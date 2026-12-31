@@ -34,6 +34,16 @@ impl Fixture {
         host.install_from_dir(pkg, &Consent::all()).unwrap();
         Self { _tmp: tmp, root, host }
     }
+    /// The checked-in component of `plugins/official/<name>`.
+    fn official(name: &str) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        let host = PluginHost::new(root.join("plugins"), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        host.set_project_policy(Arc::new(|_| true));
+        let package = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/official").join(name);
+        host.install_from_dir(&package, &Consent::all()).unwrap();
+        Self { _tmp: tmp, root, host }
+    }
     fn index(&self, path: &str, text: &str, symbols: &[SymbolTag], version: Option<u32>, scope: &str) -> PathBuf {
         let path = self.root.join(path);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -669,4 +679,26 @@ fn edge_capped_graph_skips_uncovered_batch_files_without_running_wasm() {
         f.host.indexed_symbol_at(&f.root, &extra_a, Pos::new(0, 5), None).is_some(),
         "freeing net edges must allow new files to enter the graph"
     );
+}
+
+#[test]
+fn gpui_actions_lead_to_their_keys_and_handlers() {
+    let f = Fixture::official("gpui");
+    let actions = f.index("src/actions.rs", "gpui::actions!(app, [Open, Unused]);\n", &[], None, "app");
+    let keys =
+        f.index("src/keys.rs", "fn keys() {\n    KeyBinding::new(\"ctrl-o\", Open, None);\n}\n", &[], None, "app");
+    let view = f.index("src/view.rs", "fn view() {\n    div().on_action(|_: &Open, _, _| {});\n}\n", &[], None, "app");
+    let paths = [actions.clone(), keys.clone(), view.clone()];
+    let entries = f.host.navigation_markers(&f.root, &paths, None, |_| None);
+    let targets = |path: &Path| -> Vec<Vec<PathBuf>> {
+        let entry = entries.iter().find(|e| e.path == path).unwrap();
+        entry.markers.iter().map(|m| m.targets.iter().map(|t| t.path.0.clone()).collect()).collect()
+    };
+    let mut used = targets(&actions);
+    // An action nothing uses has no arrow.
+    assert_eq!(used.len(), 1);
+    used[0].sort();
+    assert_eq!(used[0], [keys.clone(), view.clone()]);
+    assert_eq!(targets(&keys), [[view]]);
+    assert_eq!(targets(&paths[2]), [[keys]]);
 }
