@@ -2766,6 +2766,8 @@ pub enum IntelEvent {
     /// A text that is not the user's to edit, such as a source the debug adapter supplied.
     OpenReadOnly(PathBuf, Option<Pos>),
     Show(ToolId),
+    /// Selects a table or column of a connected data source in the Database tool window.
+    ShowInDatabase(crate::db::Node),
     /// A short list to choose from: label, file, position.
     Pick(String, Vec<(String, PathBuf, Pos)>),
     /// A choice whose rows are made already.
