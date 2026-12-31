@@ -1,0 +1,8 @@
+id = "just"
+name = "Justfile"
+extensions = ["just"]
+filenames = ["justfile", "Justfile", "JUSTFILE", ".justfile"]
+first-line = "^#!.*\\bjust\\b"
+line-comment = "#"
+indent = { tab-size = 4, insert-spaces = true }
+tree-sitter = "just"

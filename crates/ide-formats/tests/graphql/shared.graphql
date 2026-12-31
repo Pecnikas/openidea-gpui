@@ -1,0 +1,4 @@
+fragment BookLine on Book {
+  id
+  title
+}
