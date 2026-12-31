@@ -1197,6 +1197,16 @@ fn outline_more_languages() {
         ",
     );
     check_outline(
+        "templ",
+        "package web\n\nimport \"strconv\"\n\n// Page lists the books.\ntempl Page(title string, books []Book) {\n\t<!-- the heading -->\n\t<h1 class=\"big\" id={ strconv.Itoa(1) }>{ title }</h1>\n\tif len(books) > 0 {\n\t\t@Row(books[0])\n\t}\n}\n\ncss box() {\n\tcolor: red;\n}\n\nfunc helper() int { return 1 }\n",
+        "
+        Package web
+        Function Page (title string, books []Book)
+        Function box
+        Function helper ()
+        ",
+    );
+    check_outline(
         "prisma",
         "datasource db {\n  provider = \"sqlite\"\n}\nmodel User {\n  id Int @id\n  @@map(\"users\")\n}\nenum Role {\n  ADMIN\n}\n",
         "
