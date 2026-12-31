@@ -30,7 +30,7 @@ fn marked(rig: &mut Rig, path: &PathBuf, text: &str, wanted: &[&str]) {
             let mut at: Vec<_> = found.iter().map(|d| (d.range.start, d.range.end)).collect();
             at.sort();
             let line = |n: u32| text.lines().nth(n as usize).unwrap();
-            at.iter().map(|(a, b)| &line(a.line)[a.character as usize..b.character as usize]).eq(wanted.iter().copied())
+            at.iter().map(|(a, b)| &line(a.line)[a.col as usize..b.col as usize]).eq(wanted.iter().copied())
         })
     });
 }
