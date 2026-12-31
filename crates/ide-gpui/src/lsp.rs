@@ -1997,6 +1997,10 @@ impl CompletionProvider for Provider {
         if c == '>' && matches!(language.as_str(), "c" | "cpp" | "objective-c" | "objective-cpp" | "php") {
             return self.view.upgrade().is_some_and(|v| v.read(cx).typed_after(at, '-'));
         }
+        // The address, the heading and the label of a link; elsewhere nothing is offered.
+        if language == "markdown" && matches!(c, '(' | '[' | '#' | '/') {
+            return true;
+        }
         if has_own_triggers(&language) || c.is_whitespace() {
             return false;
         }
@@ -2013,7 +2017,7 @@ impl CompletionProvider for Provider {
 fn has_own_triggers(language: &str) -> bool {
     const LANGUAGES: &str = "c cpp objective-c objective-cpp csharp fsharp razor java kotlin scala groovy gsp jsp go \
         gohtml rust python ruby erb php blade twig javascript javascriptreact typescript typescriptreact vue svelte \
-        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart mdx";
+        astro html css scss less sass xml json jsonc yaml toml properties sql swift dart markdown mdx";
     LANGUAGES.split_whitespace().any(|own| own == language)
 }
 
