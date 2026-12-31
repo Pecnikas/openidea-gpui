@@ -4,6 +4,10 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+### Languages
+
+- Go: SQL in strings is highlighted without a `language=` comment, in queries joined from constants too, and keeps its colours when gopls answers.
+
 ## [0.4.0] - 2026-12-31
 
 Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.

@@ -53,7 +53,7 @@ pub use syntax::{
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, heading_anchor, string_injections, takes_language_comments};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,

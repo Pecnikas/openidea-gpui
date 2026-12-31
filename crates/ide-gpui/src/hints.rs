@@ -197,6 +197,10 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
 
 /// The highlight of a token, an index into [`TOKEN_TYPES`]; `None` leaves the text to the syntax highlighting.
 pub(crate) fn token_name(t: &Token<'_>, file: &FileKind) -> Option<usize> {
+    // gopls names every line of a string, which would cover the colours of the language in it.
+    if file.grammar == "go" && t.kind == "string" {
+        return None;
+    }
     let declaration = (t.modifiers)("declaration") || (t.modifiers)("definition");
     let c_family = file.c_family;
     let name = refined(t, file).or_else(|| common(t.kind, declaration, c_family))?;
@@ -1802,6 +1806,9 @@ mod tests {
             ("java", "T", "typeParameter", &[], "type.parameter"),
             ("kotlin", "T", "typeParameter", &[], "type.parameter"),
             ("go", "T", "typeParameter", &[], "type"),
+            // The syntax colours them, and the SQL in them.
+            ("go", "`SELECT 1`", "string", &[], "none"),
+            ("rust", "\"a\"", "string", &[], "string"),
             ("java", "MAX", "property", &["static", "readonly"], "property.static.final"),
             ("java", "RED", "enumMember", &["static", "readonly"], "property.static.final"),
             ("java", "size", "property", &["readonly"], "property.final"),
