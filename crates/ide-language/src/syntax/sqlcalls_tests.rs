@@ -7,11 +7,11 @@ const JOOQ: &str = "import org.jooq.DSLContext\nimport org.jooq.impl.DSL\n";
 /// The SQL in the body of a function, its parts divided by `|`.
 fn sql_in(imports: &str, body: &str) -> Vec<String> {
     let text = format!("package com.example\n\n{imports}\nfun find(dsl: DSLContext, id: Long) {{\n    {body}\n}}\n");
-    // What a comment names is not found again.
-    let named = |root| comment_injections("kotlin", root, &text).into_iter().flat_map(|(_, ranges)| ranges).collect();
     let read = |p: crate::ParsedTree<'_>| {
-        let named: Vec<_> = named(p.tree.root_node());
-        find(p.tree.root_node(), &text, &named)
+        // What a comment names is not found again.
+        let root = p.tree.root_node();
+        let named = comment_injections("kotlin", root, &text).into_iter().flat_map(|(_, ranges)| ranges);
+        find(root, &text, &named.collect::<Vec<_>>())
     };
     let found = Syntax::new().with_parsed(&LanguageId::new("kotlin"), &text, &|| false, read).unwrap();
     let parts = |ranges: &[Range<usize>]| ranges.iter().map(|r| &text[r.clone()]).collect::<Vec<_>>().join("|");
@@ -70,7 +70,7 @@ fn margins_and_escapes_are_no_text() {
     assert_eq!(sql_in(JOOQ, first), ["select 1"]);
     // Two words that only a line break keeps apart are read on their own.
     assert_eq!(sql_in(JOOQ, r#"dsl.fetch("select 1\nfrom a \n where b")"#), ["select 1", "from a | where b"]);
-    assert_eq!(sql_in(JOOQ, r#"dsl.fetch("""select 1""".trimMargin("#"))"#), Vec::<String>::new());
+    assert_eq!(sql_in(JOOQ, r#"dsl.fetch("""select 1""".trimMargin("|"))"#), Vec::<String>::new());
 }
 
 #[test]
