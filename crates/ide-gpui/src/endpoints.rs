@@ -1024,7 +1024,7 @@ impl Workspace {
 
 /// Whether Find Clients looks for calls of the endpoint.
 fn has_clients(endpoint: &Endpoint) -> bool {
-    matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS")
+    matches!(endpoint.framework.as_str(), "Spring" | "JAX-RS" | "Ktor")
 }
 
 /// The mappings of the file at `path` among the project's endpoints, by line.

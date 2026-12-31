@@ -38,13 +38,14 @@ pub(super) fn page() -> PageSpec {
 }
 
 /// Formats the IDE serves itself, and the server that can do it instead (`native` in `languages/*.toml`).
-pub const NATIVE: [(&str, &str); 6] = [
+pub const NATIVE: [(&str, &str); 7] = [
     ("JSON", "vscode-json-language-server"),
     ("YAML", "yaml-language-server"),
     ("TOML", "taplo"),
     ("XML", "lemminx"),
     ("Dockerfile", "dockerfile-language-server"),
     ("Protocol Buffers", "buf"),
+    ("GraphQL", "graphql-lsp"),
 ];
 
 fn native((format, server): (&'static str, &'static str)) -> Opt {

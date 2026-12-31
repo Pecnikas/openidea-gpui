@@ -316,3 +316,29 @@ fn check_on_save_runs_for_the_saved_file_in_a_trusted_project_only(cx: &mut Test
     assert!(runs(&bin, &b) >= 1, "the file alone is the input");
     assert_eq!(runs(&bin, &root(&rig)), 0);
 }
+
+/// The rules of detekt 2 that need types run once the Java language server knows the classpath, and not before.
+#[gpui_kit::test]
+fn detekt_2_gets_the_classpath_the_java_server_knows(cx: &mut TestAppContext) {
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let jars = tempfile::tempdir().unwrap();
+    let stdlib = jars.path().join("kotlin-stdlib-2.2.0.jar");
+    std::fs::write(&stdlib, "").unwrap();
+    let files: Vec<(&str, &[u8])> =
+        FILES.iter().copied().chain([("build.gradle.kts", &b""[..]), ("src/C.java", b"class C {}")]).collect();
+    let (mut rig, _) = common::rig_java(cx, &files, &format!("FAKE_LS_CLASSPATH = '{}'", stdlib.display()));
+    let bin = install(&rig);
+    std::fs::write(bin.join("version"), "2.0.0-alpha.8\n").unwrap();
+    let all = root(&rig);
+    let typed = |rig: &mut Rig| {
+        let before = runs(&bin, &all);
+        rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.run_detekt(cx)));
+        rig.until("the run", |_| runs(&bin, &all) > before);
+        settle(rig);
+        std::fs::read_to_string(bin.join("args.log")).unwrap().lines().last().unwrap().contains(" @")
+    };
+    assert!(!typed(&mut rig), "the server has not started: nothing waits for it");
+    open(&mut rig, &all.join("src/C.java"));
+    settle(&mut rig);
+    assert!(typed(&mut rig));
+}
