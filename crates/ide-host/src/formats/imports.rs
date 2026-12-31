@@ -10,7 +10,7 @@ const MAX_FILES: usize = 5000;
 const MAX_BYTES: u64 = 4 << 20;
 
 /// `a/../b` → `b`: what a location reaches is judged by where it ends up.
-fn lexical(path: &Path) -> PathBuf {
+pub(super) fn lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     for part in path.components() {
         match part {
