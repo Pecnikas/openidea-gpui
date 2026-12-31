@@ -27,6 +27,7 @@ mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
 mod jooq;
+mod koin;
 mod kotlin_actual;
 mod kotlin_refactor;
 mod kotlin_replace;
@@ -123,6 +124,10 @@ pub use java_recursion::JavaRecursion;
 pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
 pub use jooq::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
+pub use koin::{
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
+    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+};
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
