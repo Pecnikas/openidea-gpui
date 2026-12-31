@@ -103,6 +103,8 @@ A `// language=<id>` or `/* language=<id> */` comment (`# language=<id>` in Pyth
 
 In Go, SQL needs no comment. A string is highlighted as SQL when it is a statement or a clause (`SELECT … FROM`, `LEFT JOIN …`), or is given to a query call of `database/sql`, pgx or sqlx, to a `Raw…` function of go-jet or to a builder of squirrel. Strings joined with `+` and the package's constants among them count as one query, and the `%s` of a format string stays outside it. Error messages, logs and test names are left as they are. [Rust](/en/languages/rust) needs no comment either. A comment still decides: `// language=text` keeps a string plain.
 
+Other Go strings show their parts too: the verbs of a format (`%s`, `%w`), raw strings that are JSON, the patterns given to `regexp`, the keys and options of struct tags, and the method and `{parameters}` of a route such as `"GET /books/{id}"`. In a SQL migration, the commands of goose (`-- +goose Up`) and dbmate (`-- migrate:up`) stand out from comments.
+
 In Kotlin, the calls of jOOQ and JDBC that take SQL need no comment either, see [jOOQ](/en/languages/java#jooq).
 
 With a data source connected in the **Database** tool window, tables, columns and aliases complete in SQL strings of every language above, whether the comment or the code names the SQL. A table or column the database doesn't have is marked **Unresolved table** or **Unresolved column**; what is only known at run time is not checked. OpenIDEA doesn't connect a data source for this. The inspection is **Settings › Editor › Inspections › SQL**.
