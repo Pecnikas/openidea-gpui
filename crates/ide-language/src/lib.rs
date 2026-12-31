@@ -48,6 +48,7 @@ pub use syntax::{
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{EmbeddedSql, SQL_VALUE, sql_tokens};
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
@@ -350,6 +351,10 @@ pub struct LanguageServerConfig {
     /// it parses a document.
     #[serde(default)]
     pub resync_on_configuration: bool,
+    /// The IDE itself does what this server does for the language (`ide-formats`): the server stays off until
+    /// Settings › Language Servers turns it on, and then takes the IDE's place.
+    #[serde(default)]
+    pub native: bool,
     /// Server-created work-done tokens to ignore, including slash-delimited suffixes.
     /// Client-created request tokens are handled independently.
     #[serde(default)]
