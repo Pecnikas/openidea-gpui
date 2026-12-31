@@ -1908,8 +1908,9 @@ impl DocView {
         );
     }
 
-    /// Navigate › Related Symbol: a C-family file's headers or sources; the migrations of a jOOQ name in a Kotlin
-    /// file (`jooq.rs`); else the files Rails relates to this one (`rails.rs`). A list when there are several.
+    /// Navigate › Related Symbol: a C-family file's headers or sources; in a Kotlin file the migrations of a jOOQ
+    /// name (`jooq.rs`), else the other side of a Koin definition or request (`koin.rs`); else the files Rails relates
+    /// to this one (`rails.rs`). A list when there are several.
     pub fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.related_task = None;
         if crate::headersource::applies(&self.path) {
