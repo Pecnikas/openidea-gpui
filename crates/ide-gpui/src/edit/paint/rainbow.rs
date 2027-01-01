@@ -229,12 +229,7 @@ impl Workspace {
             }
         };
         set_look(look, cx);
-        self.backend()
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(&host, &w, Global, key.into(), on.to_string()).map(drop)
-            })
-            .detach();
+        self.backend().save_setting(ide_workspace::SettingsScope::Global, key, on, cx);
         cx.refresh_windows();
     }
 }

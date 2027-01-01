@@ -1,4 +1,4 @@
-//! Go to Turn (`TurnRail.tsx`): the messages sent in the conversation as a list with a filter; picking one scrolls to it.
+//! Go to Turn: the messages sent in the conversation as a list with a filter; picking one scrolls to it.
 
 use crate::ai::agent::{AgentPanel, AgentPanelEvent};
 use gpui_kit::*;

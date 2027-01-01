@@ -15,3 +15,4 @@ mod remote_plugins;
 mod rpc;
 mod server_interrupt;
 mod ssh_terminal;
+mod utf8_names;
