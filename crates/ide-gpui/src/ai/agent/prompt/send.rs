@@ -112,8 +112,8 @@ impl AgentPanel {
                     cx.notify();
                     return;
                 };
-                let project = match self.backend.host.project(&self.backend.window) {
-                    Ok(project) => Arc::downgrade(&project),
+                let project = match OpenProject::of(&self.backend.host, &self.backend.window) {
+                    Ok(project) => project,
                     Err(e) => {
                         self.error = Some(e.message);
                         cx.notify();
@@ -199,7 +199,7 @@ impl AgentPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let project = self.backend.host.project(&self.backend.window).map(|p| Arc::downgrade(&p));
+        let project = OpenProject::of(&self.backend.host, &self.backend.window);
         self.after_or(
             call,
             move |this, value, _, cx| then(this, value, cx),
@@ -225,8 +225,12 @@ impl AgentPanel {
     }
 
     pub(in crate::ai::agent) fn pick_attachments(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
-        let expected = Arc::downgrade(&project);
+        if self.backend.is_remote() {
+            let why = "The agent runs on the project's machine and cannot read files of this computer.";
+            self.error = Some(crate::app::locale::text(why).to_string());
+            return cx.notify();
+        }
+        let Ok(expected) = OpenProject::of(&self.backend.host, &self.backend.window) else { return };
         let task = self.selected.clone();
         let provider = self.provider.clone();
         // Where a chooser picks files or folders but not both (Linux portals, Windows), Folder… asks for folders.
@@ -242,7 +246,7 @@ impl AgentPanel {
                     if this.selected == task
                         && (task.is_some() || this.provider == provider)
                         && this.same_project(&expected)
-                        && expected.upgrade().is_some_and(|p| p.is_trusted())
+                        && this.backend.host.require_trust(&this.backend.window).is_ok()
                     {
                         this.attach_paths(paths, cx);
                     }

@@ -6,7 +6,6 @@ use gpui_kit::*;
 use ide_agent::{AgentEvent, AgentMemoryOverrides, AgentSkillMode};
 use ide_host::ops;
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 #[derive(Clone)]
 pub(in crate::ai::agent) enum Overrides {
@@ -112,8 +111,7 @@ impl AgentPanel {
     }
 
     fn send_overrides(&mut self, task: String, overrides: Overrides, cx: &mut Context<Self>) {
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
-        let project = Arc::downgrade(&project);
+        let Ok(project) = crate::backend::OpenProject::of(&self.backend.host, &self.backend.window) else { return };
         let (id, sent) = (task.clone(), overrides.clone());
         let call = self.backend.call(cx, move |host, w| async move {
             match sent {

@@ -43,6 +43,7 @@ agent_grouped_changes trusted
 agent_handoff trusted
 agent_hermes_profiles trusted
 agent_import_listed_session trusted
+agent_import_replayed trusted
 agent_import_session trusted
 agent_listed_sessions trusted
 agent_login_spawn outside_restricted
@@ -168,6 +169,7 @@ db_approve_ducklake_source trusted
 db_approve_jdbc_source trusted
 db_catalog_table_details trusted
 db_catalog_table_page trusted
+db_check_source trusted
 db_completion trusted
 db_connect trusted
 db_connected trusted
@@ -192,6 +194,7 @@ db_history trusted
 db_jdbc_driver_classes trusted
 db_jdbc_drivers trusted
 db_object_ddl trusted
+db_related_page trusted
 db_release_console trusted
 db_release_cursor trusted
 db_release_result trusted
@@ -440,6 +443,7 @@ http_environments trusted
 http_execute trusted
 http_execute_stream trusted
 http_from_curl trusted
+http_globals_clear trusted
 http_history trusted
 http_history_clear trusted
 http_history_get trusted
