@@ -20,8 +20,8 @@ mod tests;
 
 use super::Shim;
 use crate::acp::AUTH_REQUIRED;
-use crate::provider::ProviderSpec;
-use crate::{BACKGROUND_TASKS_UPDATE, SESSION_STATE_UPDATE};
+use crate::acp::openidea::{BACKGROUND_TASKS_UPDATE, SESSION_STATE_UPDATE};
+use crate::providers::provider::ProviderSpec;
 use ide_jsonrpc::{Framing, Handler, Peer, RpcError, codes};
 use models::{ALLOW_ALL, CONTEXT_TIER, EFFORT, MODE, MODEL, Mode, ModelEntry, Settings, UserDefaults};
 use parking_lot::Mutex;
@@ -102,7 +102,7 @@ impl CatalogCache {
     /// Seeds the in-memory Copilot catalog cache from a persisted `models.json` snapshot when
     /// no in-memory entry exists yet, marked stale so `session/load` resumes immediately without
     /// blocking on `models.list` while refreshing in the background.
-    pub(crate) fn seed_from_saved(&self, spec: &ProviderSpec, catalog: &crate::catalogs::CatalogData) {
+    pub(crate) fn seed_from_saved(&self, spec: &ProviderSpec, catalog: &crate::providers::catalogs::CatalogData) {
         let key = catalog_cache_key(spec);
         let mut cache = self.entries.lock();
         if cache.contains_key(&key) {
@@ -169,7 +169,7 @@ pub(crate) fn catalog_cache_key(spec: &ProviderSpec) -> String {
 
 pub(crate) fn is_transient_timeout_or_network_text(text: &str) -> bool {
     let lower = text.to_lowercase();
-    crate::is_transient_network_text(&lower)
+    crate::task::turn::failure::is_transient_network_text(&lower)
         || ["timed out", "timeout", "the agent did not answer"].iter().any(|k| lower.contains(k))
 }
 
@@ -184,11 +184,11 @@ pub(crate) fn fallback_for_rpc_error(err: &RpcError, after_handshake: bool) -> A
             }
         }
         RpcError::Server { code, message, data } => {
-            let details = crate::with_details(message.clone(), data.as_ref());
+            let details = crate::task::turn::failure::with_details(message.clone(), data.as_ref());
             if crate::acp::auth_required(*code, message)
-                || crate::is_transient_network_error(err)
-                || crate::usage_limit(err).is_some()
-                || crate::is_usage_limit_text(&details)
+                || crate::task::turn::failure::is_transient_network_error(err)
+                || crate::task::turn::failure::usage_limit(err).is_some()
+                || crate::task::turn::failure::is_usage_limit_text(&details)
                 || is_transient_timeout_or_network_text(&details)
             {
                 AcpFallback::None
@@ -212,7 +212,7 @@ pub(crate) fn fallback_for_rpc_error(err: &RpcError, after_handshake: bool) -> A
 pub(crate) fn config_dir(env: &[(String, String)], home: Option<&Path>) -> Option<PathBuf> {
     env.iter()
         .find(|(key, value)| key == "COPILOT_HOME" && !value.is_empty())
-        .map(|(_, value)| PathBuf::from(crate::provider::expand_home(value)))
+        .map(|(_, value)| PathBuf::from(crate::providers::provider::expand_home(value)))
         .or_else(|| std::env::var_os("COPILOT_HOME").filter(|v| !v.is_empty()).map(PathBuf::from))
         .or_else(|| home.map(|home| home.join(".copilot")))
 }
@@ -279,7 +279,7 @@ pub(crate) fn acp_args(raw: &[String]) -> Vec<String> {
 /// Converts a `Driver::Copilot` provider spec into its `Driver::Acp` (`--acp`) fallback.
 pub(crate) fn acp_fallback_spec(spec: &ProviderSpec) -> ProviderSpec {
     let mut fallback = spec.clone();
-    fallback.driver = crate::provider::Driver::Acp;
+    fallback.driver = crate::providers::provider::Driver::Acp;
     fallback.args = acp_args(&spec.args);
     fallback
 }
@@ -309,8 +309,8 @@ pub(crate) async fn discover_with_timeout(
     let handshook = Arc::new(AtomicBool::new(false));
     let work_handshook = handshook.clone();
     tokio::time::timeout(timeout, async move {
-        let prefer_stored = crate::provider::prefer_stored_copilot_auth();
-        let has_ambient = crate::provider::has_unconfigured_copilot_ambient_token(&spec.env, &cwd);
+        let prefer_stored = crate::providers::provider::prefer_stored_copilot_auth();
+        let has_ambient = crate::providers::provider::has_unconfigured_copilot_ambient_token(&spec.env, &cwd);
         match discover_once(spec.clone(), cwd.clone(), prefer_stored, &work_handshook, &catalog_cache).await {
             Err(err)
                 if !prefer_stored
@@ -321,7 +321,7 @@ pub(crate) async fn discover_with_timeout(
                 work_handshook.store(false, Ordering::Release);
                 let retry = discover_once(spec, cwd, true, &work_handshook, &catalog_cache).await;
                 if retry.is_ok() {
-                    crate::provider::mark_prefer_stored_copilot_auth();
+                    crate::providers::provider::mark_prefer_stored_copilot_auth();
                 }
                 retry
             }
@@ -368,7 +368,7 @@ async fn discover_once(
         message: format!("Couldn't start {} (`{}`): {e}", launch.name, launch.command),
         acp_fallback: if is_missing_binary_error(&e) { AcpFallback::None } else { AcpFallback::Sticky },
     })?;
-    let _stop = crate::catalogs::KillPeer(peer.clone());
+    let _stop = crate::providers::catalogs::KillPeer(peer.clone());
     let cache_key = catalog_cache_key(&launch);
     let user_args = launch.args.clone();
     let work = async {
@@ -413,10 +413,10 @@ pub(crate) struct CliAuthStatus {
 /// Queries `auth.getStatus` on Copilot's headless server (ignoring any IDE-selected `gh`
 /// account override so the UI can show what the "Default" account resolves to).
 pub(crate) async fn probe_auth_status(mut spec: ProviderSpec, cwd: PathBuf) -> Option<CliAuthStatus> {
-    spec.env.retain(|(name, _)| name != crate::provider::COPILOT_GITHUB_ACCOUNT_ENV);
+    spec.env.retain(|(name, _)| name != crate::providers::provider::COPILOT_GITHUB_ACCOUNT_ENV);
     tokio::time::timeout(Duration::from_secs(8), async move {
-        let prefer_stored = crate::provider::prefer_stored_copilot_auth();
-        let has_ambient = crate::provider::has_unconfigured_copilot_ambient_token(&spec.env, &cwd);
+        let prefer_stored = crate::providers::provider::prefer_stored_copilot_auth();
+        let has_ambient = crate::providers::provider::has_unconfigured_copilot_ambient_token(&spec.env, &cwd);
         let first = probe_auth_once(spec.clone(), cwd.clone(), prefer_stored).await;
         if !prefer_stored
             && has_ambient
@@ -424,7 +424,7 @@ pub(crate) async fn probe_auth_status(mut spec: ProviderSpec, cwd: PathBuf) -> O
             && let Some(retry) = probe_auth_once(spec, cwd, true).await
         {
             if retry.authenticated {
-                crate::provider::mark_prefer_stored_copilot_auth();
+                crate::providers::provider::mark_prefer_stored_copilot_auth();
             }
             return Some(retry);
         }
@@ -810,7 +810,8 @@ fn invalid(message: impl Into<String>) -> ResponseError {
 }
 
 fn from_copilot(e: RpcError) -> ResponseError {
-    let transient_net = crate::is_transient_network_error(&e) || crate::usage_limit(&e).is_some();
+    let transient_net = crate::task::turn::failure::is_transient_network_error(&e)
+        || crate::task::turn::failure::usage_limit(&e).is_some();
     match e {
         RpcError::Server { code, message, data } => {
             let protocol = matches!(
@@ -819,12 +820,12 @@ fn from_copilot(e: RpcError) -> ResponseError {
             );
             let is_auth = !protocol && crate::acp::auth_required(code, &message);
             let code = if is_auth { AUTH_REQUIRED } else { code };
-            let details = crate::with_details(message.clone(), data.as_ref());
+            let details = crate::task::turn::failure::with_details(message.clone(), data.as_ref());
             let transient = !protocol
                 && !is_auth
                 && (transient_net
                     || is_transient_timeout_or_network_text(&details)
-                    || crate::is_usage_limit_text(&details));
+                    || crate::task::turn::failure::is_usage_limit_text(&details));
             ResponseError { code, message, data, transient }
         }
         RpcError::Timeout => ResponseError {
