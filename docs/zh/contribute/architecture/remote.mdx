@@ -28,9 +28,9 @@ flowchart LR
 | 部分                      | 位置                                                                       |
 | ------------------------- | -------------------------------------------------------------------------- |
 | 服务端二进制              | `crates/ide-host/src/bin/server.rs`（`openidea-server`）                   |
-| 持久化守护进程与连接桥接  | `crates/ide-host/src/daemon.rs`（`openidea-server --attach` / `--daemon`） |
+| 持久化守护进程与连接桥接  | `crates/ide-host/src/remote/daemon.rs`（`openidea-server --attach` / `--daemon`） |
 | 协议与 dispatcher         | `crates/ide-host/src/rpc.rs`                                               |
-| 容器内的端口中继          | `crates/ide-host/src/relay.rs`（`openidea-server --connect`）              |
+| 容器内的端口中继          | `crates/ide-host/src/remote/relay.rs`（`openidea-server --connect`）              |
 
 ## 服务端
 
