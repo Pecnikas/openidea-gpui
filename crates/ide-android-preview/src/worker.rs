@@ -872,7 +872,8 @@ mod tests {
     fn spawn_hanging_child() -> RunningChild {
         let mut cmd = if cfg!(windows) {
             let mut c = Command::new("cmd");
-            c.args(["/C", "ping -n 30 127.0.0.1 >nul"]);
+            // By its path: `cargo test` adds a folder per native library to PATH, and cmd reads none longer than 8191.
+            c.args(["/C", r"%SystemRoot%\System32\ping.exe -n 30 127.0.0.1 >nul"]);
             c
         } else {
             let mut c = Command::new("sh");
