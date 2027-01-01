@@ -1,5 +1,5 @@
 //! How often the terminal and Run console pumps hand output to the UI, from
-//! Settings › Tools › Terminal › Max FPS (#5897). The frontend paints at most that
+//! Settings › Tools › Terminal › Max FPS (#5897). The UI paints at most that
 //! often anyway; batching at half its frame interval keeps a fresh batch ready for
 //! every frame while cutting the IPC events (and their handling on the UI thread)
 //! that would only be buffered there.

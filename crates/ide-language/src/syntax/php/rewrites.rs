@@ -1,5 +1,4 @@
-//! PhpStorm's PHP rewrites at the caret, as the web version's `semantic/php/{shortArray,arrowFunction,promoteProperty,
-//! invertIf}.ts`: `array()` as `[]`, a closure as an arrow function and back, a property as a promoted constructor
+//! PhpStorm's PHP rewrites at the caret: `array()` as `[]`, a closure as an arrow function and back, a property as a promoted constructor
 //! parameter, and inverting an `if`.
 
 #[cfg(test)]
