@@ -5,7 +5,7 @@
 Please do not report security problems in public issues, pull requests or discussions.
 
 Report them privately through GitHub:
-[Report a vulnerability](https://github.com/l0ng-ai/openidea/security/advisories/new)
+[Report a vulnerability](https://github.com/Pecnikas/openidea-gpui/security/advisories/new)
 (repository **Security** tab → **Report a vulnerability**). Only the maintainers can see
 the report.
 

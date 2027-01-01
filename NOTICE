@@ -32,4 +32,7 @@ This distribution also adapts changes from https://github.com/l0ng-ai/openidea
 are 65686e246 (document selectors), 4e17de49d (nested project imports),
 efd6d96ed (CMake install) and 65e243f5f (plugin semantic queries). Changes here
 include GPUI controls, import collision handling, document lifecycle tests,
-and the OpenIDEA GPUI Plugin API 1.20 capability contract.
+and the OpenIDEA GPUI Plugin API 1.20 capability contract. Further changes adapted
+from that repository until December 2026 name their source revision in the commit
+message ("Ported from l0ng-ai/openidea <revision>"). OpenIDEA GPUI is developed
+independently since.
