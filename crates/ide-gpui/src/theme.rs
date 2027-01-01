@@ -1144,8 +1144,9 @@ fn scheme(id: &str, red_green: bool) -> Syn {
     };
     // The Islands schemes' red-green variants: no green-red and purple-blue pairs.
     if red_green && id == "dark" {
-        (syn.keyword, syn.string, syn.number, syn.property) = (0x597cc2, 0x94907f, 0x66a6ff, 0x828eba);
-        (syn.function, syn.attribute, syn.escape) = (0xd9af6c, 0x66a6ff, 0x597cc2);
+        // IDEA's keyword is #597cc2, a contrast of 4.2: a little lighter, it can be read.
+        (syn.keyword, syn.string, syn.number, syn.property) = (0x6082c6, 0x94907f, 0x66a6ff, 0x828eba);
+        (syn.function, syn.attribute, syn.escape) = (0xd9af6c, 0x66a6ff, 0x6082c6);
     } else if red_green && id == "light" {
         (syn.keyword, syn.string, syn.number, syn.property) = (0x00428c, 0x6a84db, 0x3777e6, 0x004b9f);
         (syn.function, syn.attribute) = (0x121314, 0x3381ff);
@@ -1172,7 +1173,7 @@ fn doc_tags(id: &str, keyword: u32, plain: u32) -> Vec<(&'static str, u32)> {
 /// the parameters in the path of a route, which IDEA does not tell apart.
 fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
     let [one, two, three, four, parameter] = match id {
-        "dark" if red_green => [0x597cc2, 0x66a6ff, 0x0da19e, 0xb3ae60, 0x828eba],
+        "dark" if red_green => [0x6082c6, 0x66a6ff, 0x0da19e, 0xb3ae60, 0x828eba],
         "light" if red_green => [0x00428c, 0x3777e6, 0x008080, 0x800000, 0x004b9f],
         "dark" => [0xcf8e6d, 0xc77dbb, 0x0da19e, 0xb3ae60, 0xc77dbb],
         "light" => [0x0033b3, 0x74118c, 0x008080, 0x800000, 0x871094],
