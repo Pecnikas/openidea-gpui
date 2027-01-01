@@ -16,6 +16,7 @@ mod opening;
 mod plugintools;
 mod projects;
 mod render;
+pub(crate) mod reported;
 mod services;
 mod toolwindows;
 mod trust;

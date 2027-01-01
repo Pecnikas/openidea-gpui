@@ -171,14 +171,8 @@ impl Workspace {
         let nextest = crate::exec::targets::nextest(&self.backend.host, &self.backend.window);
         let set = |runner: &'static str, backend: Backend| {
             move |_: Option<String>, _: &mut Window, cx: &mut App| {
-                backend
-                    .call(cx, move |host, w| async move {
-                        use ide_workspace::SettingsScope::Project;
-                        let runner = serde_json::Value::from(runner).to_string();
-                        ops::project::settings_set(&host, &w, Project, "languages.rust.testRunner".into(), runner)
-                            .map(drop)
-                    })
-                    .detach();
+                let project = ide_workspace::SettingsScope::Project;
+                backend.save_setting(project, "languages.rust.testRunner", serde_json::Value::from(runner), cx);
             }
         };
         let prompt = Prompt {
@@ -210,16 +204,15 @@ impl Workspace {
                 if let Some(args) = args {
                     values.push(("checkArgs", args.trim().into()));
                 }
-                backend
-                    .call(cx, move |host, w| async move {
-                        use ide_workspace::SettingsScope::Project;
-                        for (key, value) in values {
-                            let key = format!("languages.rust.{key}");
-                            ops::project::settings_set(&host, &w, Project, key, value.to_string())?;
-                        }
-                        Ok(())
-                    })
-                    .detach();
+                let task = backend.call(cx, move |host, w| async move {
+                    use ide_workspace::SettingsScope::Project;
+                    for (key, value) in values {
+                        let key = format!("languages.rust.{key}");
+                        ops::project::settings_set(&host, &w, Project, key, value.to_string())?;
+                    }
+                    Ok(())
+                });
+                backend.report(reported::SETTING_NOT_SAVED, task, cx);
             }
         };
         let command = |name: &'static str| vec![("checkCommand", serde_json::Value::from(name))];
