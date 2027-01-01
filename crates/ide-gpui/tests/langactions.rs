@@ -359,9 +359,9 @@ fn python_documentation_has_the_import_and_the_web_page(cx: &mut TestAppContext)
     );
     let shown = view.read_with(&rig.cx, |v, _| v.quick_doc()).unwrap().1;
     assert!(shown.contains("#### Parameters\n\n- `x`: the [`int`](<https://docs.python.org"), "{shown}");
-    rig.cx.run_until_parked();
-    let copy = rig.cx.debug_bounds("quick-doc-copy-import").expect("the copy button").center();
-    rig.cx.simulate_click(copy, gpui_kit::Modifiers::none());
+    // The popup is laid out again when the rest of the documentation comes.
+    let (left, none) = (gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
+    common::press(&mut rig.cx, "quick-doc-copy-import", left, none, 1);
     let copied = rig.cx.read_from_clipboard().and_then(|c| c.text());
     assert_eq!(copied.as_deref(), Some("from shop import total"));
 
