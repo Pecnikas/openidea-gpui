@@ -3,7 +3,7 @@
 
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;
-use crate::ui::quick::{QuickClose, QuickDown, QuickUp};
+use crate::navigate::quick::{QuickClose, QuickDown, QuickUp};
 use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
@@ -1051,7 +1051,7 @@ impl Everywhere {
                 let libraries = if outside { self.libraries.clone() } else { Vec::new() };
                 let (query, pos) = match sec {
                     Sec::Files => {
-                        let (name, pos) = crate::ui::quick::split_location(&query);
+                        let (name, pos) = crate::navigate::quick::split_location(&query);
                         (name.to_owned(), pos)
                     }
                     _ => (query, None),
@@ -1068,7 +1068,7 @@ impl Everywhere {
                             .collect(),
                         Sec::Files => {
                             let mut found =
-                                crate::ui::quick::find_files(&host, &w, query.clone(), latin, want_files as u32)
+                                crate::navigate::quick::find_files(&host, &w, query.clone(), latin, want_files as u32)
                                     .await?;
                             if !libraries.is_empty() {
                                 let roots = libraries.into_iter().map(Into::into).collect();
@@ -1086,7 +1086,7 @@ impl Everywhere {
                         _ => {
                             let filter = if sec == Sec::Classes { SymbolFilter::Types } else { SymbolFilter::All };
                             let over = if sec == Sec::Symbols { want * 2 } else { want };
-                            crate::ui::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
+                            crate::navigate::quick::find_symbols(&host, &w, query, latin, filter, over as u32)
                                 .await?
                                 .into_iter()
                                 .filter(|m| (sec == Sec::Classes || !is_type(m.kind)) && !off_kinds.contains(&m.kind))
