@@ -96,9 +96,11 @@ fn missing() -> IdeError {
 
 // .sln
 
-static HEAD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"Project\("\{([^}]+)\}"\)\s*=\s*"([^"]*)",\s*"([^"]*)",\s*"\{([^}]+)\}""#).unwrap());
-static NESTED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\{([^}]+)\}\s*=\s*\{([^}]+)\}\s*$").unwrap());
+static HEAD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"Project\("\{([^}]+)\}"\)\s*=\s*"([^"]*)",\s*"([^"]*)",\s*"\{([^}]+)\}""#).expect("a valid pattern")
+});
+static NESTED: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\s*\{([^}]+)\}\s*=\s*\{([^}]+)\}\s*$").expect("a valid pattern"));
 
 fn folder_head(kind: &str, name: &str, guid: &str) -> String {
     format!(r#"Project("{{{kind}}}") = "{name}", "{name}", "{{{guid}}}""#)
@@ -306,9 +308,10 @@ static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>|<(/?)([\w:.-]+)((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(/?)>"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
-static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(\sName\s*=\s*)("[^"]*"|'[^']*')"#).unwrap());
+static NAME: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(\sName\s*=\s*)("[^"]*"|'[^']*')"#).expect("a valid pattern"));
 
 fn parse_solution(text: &str) -> IdeResult<Xml> {
     let element = |tag: &str, start, end, self_closing| Xml {
@@ -322,10 +325,9 @@ fn parse_solution(text: &str) -> IdeResult<Xml> {
     };
     let mut stack = vec![element("", 0, 0, false)];
     let close = |stack: &mut Vec<Xml>, close_start, end| {
-        if stack.len() > 1 {
-            let mut open = stack.pop().unwrap();
+        if let Some(mut open) = stack.pop_if(|open| !open.tag.is_empty()) {
             (open.close_start, open.end) = (close_start, end);
-            stack.last_mut().unwrap().children.push(open);
+            stack.last_mut().expect("the document stays on the stack").children.push(open);
         }
     };
     for m in MARKUP.captures_iter(text) {
@@ -336,7 +338,7 @@ fn parse_solution(text: &str) -> IdeResult<Xml> {
         }
         let new = element(tag.as_str(), all.start(), all.end(), !m[4].is_empty());
         if new.self_closing {
-            stack.last_mut().unwrap().children.push(new);
+            stack.last_mut().expect("the document stays on the stack").children.push(new);
         } else {
             stack.push(new);
         }
