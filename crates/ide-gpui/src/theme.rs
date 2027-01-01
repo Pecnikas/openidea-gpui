@@ -1189,8 +1189,9 @@ fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
 }
 
 /// What IntelliJ IDEA tells apart in Kotlin by resolving names: a call with a DSL marker (`DslStyleUtils`, its style 4 is
-/// Gradle's), an extension function, an extension property, and the name of an argument.
-fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 4] {
+/// Gradle's), an extension function, an extension property and whether it can be set, and the name of an argument; in Groovy, a static
+/// method.
+fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 6] {
     let (marked, extension, argument) = match id {
         // CUSTOM_KEYWORD4_ATTRIBUTES, DEFAULT_STATIC_METHOD and KOTLIN_NAMED_ARGUMENT of Islands.
         "dark" if !red_green => (0xb3ae60, 0x57aaf7, 0x56c1d6),
@@ -1201,6 +1202,11 @@ fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::V
         ("dsl.style4", style(h(marked))),
         ("function.extension", italic(h(extension))),
         ("property.extension", italic(h(s.property))),
+        (
+            "property.extension.mutable",
+            serde_json::json!({ "color": hex(h(s.property)), "font_style": "italic", "underline": true }),
+        ),
+        ("function.static", italic(h(if id == "dark" && !red_green { 0xc77dba } else { s.plain }))),
         ("variable.argument", style(h(argument))),
     ]
 }
@@ -1292,6 +1298,11 @@ fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
     toml.insert("property".into(), keyword.clone());
     toml.insert("type".into(), keyword);
     out.insert("toml".into(), toml.into());
+    if id == "light" && !red_green {
+        let mut groovy = LanguageStyles::new();
+        groovy.insert("comment".into(), italic(h(scheme(id, red_green).comment)));
+        out.insert("groovy".into(), groovy.into());
+    }
     out.insert("java".into(), java.into());
     out.insert("kotlin".into(), kotlin.into());
     if !red_green && matches!(id, "dark" | "light") {
@@ -1557,7 +1568,9 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
 ];
 
 /// The syntax colours the words of a DSL take in a theme file that has none for them.
-const DSL_LIKE: [(&str, &str); 9] = [
+const DSL_LIKE: [(&str, &str); 11] = [
+    ("property.extension.mutable", "property"),
+    ("function.static", "variable"),
     ("dsl.style4", "attribute"),
     ("function.extension", "function"),
     ("property.extension", "property"),
