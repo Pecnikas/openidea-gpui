@@ -233,7 +233,7 @@ fn dependencies_list_the_lock_s_crates_and_open_their_source(cx: &mut TestAppCon
     let home = ide_gpui::project::modules::Caches::from_env().cargo_home.unwrap();
     let unpacked = ide_gpui::project::modules::registry_sources(&home, &[("serde_core".into(), "1.0.229".into())]);
     if unpacked.is_empty() {
-        eprintln!("skipped: serde_core 1.0.229 is not unpacked in {}", home.display());
+        common::skipped("serde-core-source", &format!("serde_core 1.0.229 is not unpacked in {}", home.display()));
         return;
     }
     let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN), ("Cargo.lock", LOCK.as_bytes())]);

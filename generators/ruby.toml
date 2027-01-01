@@ -40,11 +40,12 @@ args = ["gem", "{{name}}", "--test={{test}}", "--no-ci", "--no-linter", "--no-co
 when = { kind = "gem" }
 
 # `bundle gem` leaves a test that fails on purpose and TODO placeholders that older Bundlers refuse in the
-# gemspec: the new project's tests pass and its bundle installs.
+# gemspec: the new project's tests pass and its bundle installs. The author and the email address are such
+# placeholders when Git has no user.name and user.email.
 [[steps]]
 label = "Preparing the tests"
 program = "ruby"
-args = ["-e", '''
+args = ["-retc", "-e", '''
 Dir.glob("{spec,test}/**/*.rb").each do |f|
   t = File.read(f)
   n = t.sub(/\n\n  it "does something useful" do\n    expect\(false\)\.to eq\(true\)\n  end\n/, "\n")
@@ -53,8 +54,10 @@ Dir.glob("{spec,test}/**/*.rb").each do |f|
 end
 Dir.glob("*.gemspec").each do |f|
   t = File.read(f)
-  n = t.gsub(/^(\s*spec\.summary\s*=\s*)"TODO[^"]*"/) { "#{$1}#{File.basename(f, ".gemspec").inspect}" }
-       .gsub(/^(\s*)(spec\.(description|homepage)\s*=\s*"TODO|spec\.metadata\[[^\]]+\]\s*=\s*(spec\.homepage|"TODO))/) { "#{$1}# #{$2}" }
+  author = Etc.getlogin || File.basename(f, ".gemspec")
+  n = t.sub(/^(\s*spec\.authors\s*=\s*)\["TODO[^"]*"\]/) { "#{$1}[#{author.inspect}]" }
+       .gsub(/^(\s*spec\.summary\s*=\s*)"TODO[^"]*"/) { "#{$1}#{File.basename(f, ".gemspec").inspect}" }
+       .gsub(/^(\s*)(spec\.(description|homepage)\s*=\s*"TODO|spec\.email\s*=\s*\["TODO|spec\.metadata\[[^\]]+\]\s*=\s*(spec\.homepage|"TODO))/) { "#{$1}# #{$2}" }
   File.write(f, n) unless n == t
 end
 ''']

@@ -11,8 +11,16 @@ use ide_gpui::config::settings::{Draft, PageScope};
 use ide_gpui::edit::editor::DocView;
 use std::time::{Duration, Instant};
 
+fn gopls_dir() -> Option<String> {
+    let dir = std::env::var("OPENIDEA_GOPLS_BIN").ok().filter(|d| std::path::Path::new(d).join("gopls").exists());
+    if dir.is_none() {
+        common::skipped("gopls", "OPENIDEA_GOPLS_BIN names no folder with gopls");
+    }
+    dir
+}
+
 fn docs_after_down(cx: &mut TestAppContext, setting: bool) -> Option<Vec<Option<String>>> {
-    let gopls = std::env::var("OPENIDEA_GOPLS_BIN").ok().filter(|d| std::path::Path::new(d).join("gopls").exists())?;
+    let gopls = gopls_dir()?;
     let mut rig = rig_prepared(cx, &[], false, |project| {
         std::fs::write(project.join("go.mod"), "module demo\n\ngo 1.21\n").unwrap();
         std::fs::write(project.join("main.go"), "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.\n}\n")
@@ -130,7 +138,7 @@ const HINTS_SOURCE: &str = "package main\n\nfunc Map[T any, U any](x T, f func(T
     \t_ = Map(1, func(i int) string { return \"\" })\n\t_ = P{1, \"x\"}\n}\n";
 
 fn hints_session(cx: &mut TestAppContext, settings: &str) -> Option<(common::Rig, Entity<DocView>)> {
-    let gopls = std::env::var("OPENIDEA_GOPLS_BIN").ok().filter(|d| std::path::Path::new(d).join("gopls").exists())?;
+    let gopls = gopls_dir()?;
     let settings = settings.to_owned();
     let mut rig = rig_prepared(cx, &[], false, |project| {
         std::fs::write(project.join("go.mod"), "module demo\n\ngo 1.22\n").unwrap();

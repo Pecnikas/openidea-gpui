@@ -236,6 +236,15 @@ fn protobuf_nested_too_deep_is_not_read() {
 }
 
 #[test]
+fn an_rpc_is_checked_while_it_is_written() {
+    let text = "syntax = \"proto3\";\nmessage M {}\nservice S {\n  rpc Get(M) returns (M);\n}\n";
+    let at = text.find("rpc").unwrap();
+    for end in (at..text.len()).filter(|end| text.is_char_boundary(*end)) {
+        assert!(!messages(Format::Proto, &text[..end]).is_empty() || text[end..].trim().is_empty(), "{end}");
+    }
+}
+
+#[test]
 fn toml_reports_every_mistake() {
     let text = "[a]\nx = 1\nx = 2\ny = \n[a]\nz = tru\n";
     let found = problems(Format::Toml, text);

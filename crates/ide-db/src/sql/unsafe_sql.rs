@@ -154,6 +154,11 @@ fn is_word(t: Option<&Token>, word: &str) -> bool {
     t.is_some_and(|t| t.kind == Kind::Word && t.upper == word)
 }
 
+/// How deep parentheses may nest: the checks recurse into them.
+const MAX_DEPTH: usize = 100;
+/// The statements they look into, besides one in parentheses.
+const NESTING: [&str; 4] = ["DELETE", "EXPLAIN", "UPDATE", "WITH"];
+
 /// Depth of each token in parentheses (a token's own `(` / `)` counts outside).
 fn depths(tokens: &[Token]) -> Vec<usize> {
     let mut depth = 0usize;
@@ -199,7 +204,12 @@ fn wrapped(tokens: &[Token]) -> bool {
 /// Why `text` (one statement of `driver`'s SQL) needs a confirmation before it runs, as the console says it; `None`
 /// when it is safe.
 pub fn unsafe_statement(text: &str, driver: DbDriver) -> Option<String> {
-    check(&lex(text, driver))
+    let tokens = lex(text, driver);
+    let looked_into = tokens.first().is_some_and(|t| t.text == "(" || NESTING.contains(&t.upper.as_str()));
+    if looked_into && depths(&tokens).iter().any(|depth| *depth > MAX_DEPTH) {
+        return Some("Unsafe query: the statement is nested too deep to be checked".into());
+    }
+    check(&tokens)
 }
 
 const STATEMENT: [&str; 7] = ["DELETE", "UPDATE", "SELECT", "INSERT", "MERGE", "VALUES", "TABLE"];
@@ -224,15 +234,15 @@ const DROP_NOT_DATA: [&str; 17] = [
     "STATISTICS",
 ];
 
-fn check(tokens: &[Token]) -> Option<String> {
+fn check(mut tokens: &[Token]) -> Option<String> {
+    while is_word(tokens.first(), "EXPLAIN") {
+        tokens = explained(tokens)?;
+    }
     if tokens.is_empty() {
         return None;
     }
     if wrapped(tokens) {
         return check(&tokens[1..tokens.len() - 1]);
-    }
-    if is_word(tokens.first(), "EXPLAIN") {
-        return explained(tokens).and_then(check);
     }
     let depth = depths(tokens);
     let mut verb = 0;
@@ -389,6 +399,15 @@ fn value(tokens: &[Token]) -> Option<Value> {
     if wrapped(tokens) {
         return value(&tokens[1..tokens.len() - 1]);
     }
+    let signs = tokens.iter().take_while(|t| t.text == "-" || t.text == "+");
+    let (signs, minuses) = signs.fold((0, 0), |(all, minus), t| (all + 1, minus + usize::from(t.text == "-")));
+    if signs > 0 {
+        return match value(&tokens[signs..])? {
+            Value::Number(n) => Some(Value::Number(if minuses % 2 == 1 { -n } else { n })),
+            Value::Null => Some(Value::Null),
+            _ => None,
+        };
+    }
     match tokens {
         [t] => match t.kind {
             Kind::Number => {
@@ -405,11 +424,6 @@ fn value(tokens: &[Token]) -> Option<Value> {
                 "FALSE" => Some(Value::Bool(false)),
                 _ => None,
             },
-            _ => None,
-        },
-        [sign, rest @ ..] if sign.text == "-" || sign.text == "+" => match value(rest)? {
-            Value::Number(n) => Some(Value::Number(if sign.text == "-" { -n } else { n })),
-            Value::Null => Some(Value::Null),
             _ => None,
         },
         _ => None,
@@ -453,9 +467,13 @@ fn evaluate(tokens: &[Token]) -> Option<bool> {
 }
 
 fn term(tokens: &[Token]) -> Option<bool> {
-    let first = tokens.first()?;
-    if is_word(Some(first), "NOT") {
-        return term(&tokens[1..]).map(|t| !t);
+    let nots = tokens.iter().take_while(|t| is_word(Some(t), "NOT")).count();
+    truth(&tokens[nots..]).map(|truth| truth != (nots % 2 == 1))
+}
+
+fn truth(tokens: &[Token]) -> Option<bool> {
+    if tokens.is_empty() {
+        return None;
     }
     if wrapped(tokens) {
         return evaluate(&tokens[1..tokens.len() - 1]);
@@ -514,6 +532,17 @@ mod tests {
 
     fn flagged(sql: &str) -> bool {
         unsafe_statement(sql, DbDriver::Postgres).is_some()
+    }
+
+    #[test]
+    fn what_nests_too_deep_to_check_is_asked_about() {
+        let nested = |start: &str, n: usize| format!("{start} {}id = 1{}", "(".repeat(n), ")".repeat(n));
+        assert!(flagged(&nested("DELETE FROM t WHERE", 100_000)) && !flagged(&nested("DELETE FROM t WHERE", 50)));
+        assert!(!flagged(&nested("SELECT * FROM t WHERE", 1_000)));
+        let chain = |word: &str, n: usize| format!("DELETE FROM t WHERE {}1 = 1", word.repeat(n));
+        assert!(flagged(&chain("NOT ", 100_000)) && !flagged(&chain("NOT ", 100_001)));
+        assert!(flagged(&chain("- ", 100_000)) && !flagged(&chain("- ", 100_001)));
+        assert!(flagged(&format!("{}DELETE FROM t", "EXPLAIN ANALYZE ".repeat(1_000))));
     }
 
     #[test]
