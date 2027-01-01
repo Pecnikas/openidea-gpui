@@ -941,6 +941,8 @@ pub enum RouteMistake {
     NestAtRoot,
     /// Another route has the path: `GET /users`, and where it is registered.
     Overlap { route: String, path: ide_core::IpcPath, line: u32 },
+    /// The path has `path` parameters, and the `Path<…>` of the handler takes `handler`: every request fails.
+    Captures { path: u32, handler: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
@@ -962,9 +964,29 @@ pub async fn routes_problems(
     path: ide_core::IpcPath,
     text: String,
 ) -> IdeResult<Vec<RouteProblem>> {
+    let sources = rust_sources(host, window).await?;
+    host.blocking(move || Ok(problems_in(&sources, path, text))).await
+}
+
+/// The other side of an Axum route at `pos` in the file `path`, whose text is `text`: the function that answers the
+/// path the caret is in, or the paths the function around the caret answers.
+#[command(trust = trusted)]
+pub async fn routes_related(
+    host: &Host,
+    window: &str,
+    path: ide_core::IpcPath,
+    text: String,
+    pos: ide_core::Pos,
+) -> IdeResult<Vec<ide_core::Location>> {
+    let sources = rust_sources(host, window).await?;
+    host.blocking(move || Ok(related_in(&sources, path, text, pos))).await
+}
+
+/// The project's Rust files and manifests, read again after a change.
+async fn rust_sources(host: &Host, window: &str) -> IdeResult<Arc<Vec<RouteSource>>> {
     let root = host.project(window)?.root.clone();
     let cached = rust_cache().lock().ok().and_then(|c| c.get(&root).cloned());
-    let sources = match cached {
+    Ok(match cached {
         Some(sources) => sources,
         None => {
             let epoch = EPOCH.load(Ordering::SeqCst);
@@ -976,8 +998,40 @@ pub async fn routes_problems(
             }
             sources
         }
+    })
+}
+
+fn related_in(
+    sources: &[RouteSource],
+    path: ide_core::IpcPath,
+    text: String,
+    pos: ide_core::Pos,
+) -> Vec<ide_core::Location> {
+    let others = sources.iter().filter(|s| s.path != path).cloned();
+    let sources: Vec<RouteSource> = others.chain([RouteSource { path: path.clone(), text }]).collect();
+    let place = |file: &Path, range: &std::ops::Range<usize>| {
+        let source = sources.iter().find(|s| s.path.0 == file)?;
+        let source = source::Source::new(&source.text, source::Lang::Jvm);
+        let at = |byte| {
+            let (line, col) = source.position(byte);
+            ide_core::Pos::new(line, col)
+        };
+        Some(ide_core::Range::new(at(range.start), at(range.end)))
     };
-    host.blocking(move || Ok(problems_in(&sources, path, text))).await
+    let here = |file: &Path, range: &std::ops::Range<usize>| {
+        file == path.0 && place(file, range).is_some_and(|r| r.start <= pos && pos <= r.end)
+    };
+    let links = axum::read(&sources).links;
+    let mut found: Vec<_> = links.iter().filter(|l| here(&l.route.0, &l.route.1)).map(|l| l.handler.clone()).collect();
+    if found.is_empty() {
+        found = links.iter().filter(|l| here(&l.handler.0, &l.header)).map(|l| l.route.clone()).collect();
+    }
+    found.sort_by_key(|(file, range)| (file.clone(), range.start));
+    found.dedup();
+    let location = |(file, range): (PathBuf, std::ops::Range<usize>)| {
+        Some(ide_core::Location { range: place(&file, &range)?, path: file.into(), uri: None })
+    };
+    found.into_iter().filter_map(location).collect()
 }
 
 fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -> Vec<RouteProblem> {
@@ -997,6 +1051,9 @@ fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -
                 axum::Mistake::NoSlash => RouteMistake::NoSlash,
                 axum::Mistake::OldCapture => RouteMistake::OldCapture,
                 axum::Mistake::NestAtRoot => RouteMistake::NestAtRoot,
+                axum::Mistake::Captures { path, handler } => {
+                    RouteMistake::Captures { path: path as u32, handler: handler as u32 }
+                }
                 axum::Mistake::Overlap { route, file, line } => {
                     RouteMistake::Overlap { route, path: file.into(), line }
                 }
@@ -1006,7 +1063,7 @@ fn problems_in(sources: &[RouteSource], path: ide_core::IpcPath, text: String) -
         .collect()
 }
 
-ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems, routes_python_call);
+ide_command::domain!(routes: routes_search, routes_list, routes_clients, routes_request, routes_url, routes_problems, routes_related, routes_python_call);
 
 #[cfg(test)]
 mod tests {
