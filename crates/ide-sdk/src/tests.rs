@@ -3503,21 +3503,21 @@ fn build_zig_zon_dependencies_are_parsed() {
 }
 "#;
     assert_eq!(
-        crate::zig::zon_dependencies(zon),
+        crate::languages::zig::zon_dependencies(zon),
         [
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "zap".into(),
                 hash: Some("zap-0.1.0-AAA".into()),
                 path: None,
                 lazy: false
             },
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "weird name".into(),
                 hash: Some("weird-2.0.0-BBB".into()),
                 path: None,
                 lazy: true
             },
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "shared".into(),
                 hash: None,
                 path: Some("../shared".into()),
@@ -3525,18 +3525,18 @@ fn build_zig_zon_dependencies_are_parsed() {
             },
         ]
     );
-    assert!(crate::zig::zon_dependencies(".{ .name = .app, .dependencies = .{} }").is_empty());
-    assert!(crate::zig::zon_dependencies(".{ .name = .app }").is_empty());
-    assert!(crate::zig::zon_dependencies("{ broken").is_empty());
+    assert!(crate::languages::zig::zon_dependencies(".{ .name = .app, .dependencies = .{} }").is_empty());
+    assert!(crate::languages::zig::zon_dependencies(".{ .name = .app }").is_empty());
+    assert!(crate::languages::zig::zon_dependencies("{ broken").is_empty());
     assert_eq!(
-        crate::zig::zon_string_field(".{ .name = .probe_pkg, .version = \"0.1.0\" }", "name").as_deref(),
+        crate::languages::zig::zon_string_field(".{ .name = .probe_pkg, .version = \"0.1.0\" }", "name").as_deref(),
         Some("probe_pkg")
     );
 }
 
 #[test]
 fn zig_env_is_parsed_from_json_and_struct_literals() {
-    let env = crate::zig::parse_zig_env(
+    let env = crate::languages::zig::parse_zig_env(
         r#"{"zig_exe":"/opt/zig/zig","lib_dir":"/opt/zig/lib","std_dir":"/opt/zig/lib/std","global_cache_dir":"/home/u/.cache/zig","version":"0.14.1"}"#,
     )
     .unwrap();
@@ -3544,7 +3544,7 @@ fn zig_env_is_parsed_from_json_and_struct_literals() {
     assert_eq!(env.global_cache_dir.as_deref(), Some(std::path::Path::new("/home/u/.cache/zig")));
 
     // Zig ≥ 0.15 prints a struct literal; a relative std_dir resolves against the install dir.
-    let env = crate::zig::parse_zig_env(
+    let env = crate::languages::zig::parse_zig_env(
         r#".{
     .zig_exe = "/opt/zig/zig",
     .lib_dir = "/opt/zig/lib",
@@ -3559,7 +3559,7 @@ fn zig_env_is_parsed_from_json_and_struct_literals() {
     assert_eq!(env.std_sources().as_deref(), Some(std::path::Path::new("/opt/zig/lib/std")));
     assert_eq!(env.version.as_deref(), Some("0.16.0"));
     assert_eq!(env.global_cache_dir.as_deref(), Some(std::path::Path::new("/home/u/.cache/zig")));
-    assert!(crate::zig::parse_zig_env("error: nothing").is_none());
+    assert!(crate::languages::zig::parse_zig_env("error: nothing").is_none());
 }
 
 #[test]
@@ -5222,7 +5222,7 @@ fn vue_module_resolution_plugin_follows_the_vue_plugin() {
     let mut cfg = server("vtsls");
     crate::apply::merge_init_options(
         &mut cfg,
-        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::vue::tsserver_plugin(Path::new("/vue"))] } } }),
+        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::languages::javascript::vue::tsserver_plugin(Path::new("/vue"))] } } }),
     );
     assert!(configure_vue_module_resolution(&mut cfg, tmp.path()));
     let plugins = cfg
@@ -5239,7 +5239,7 @@ fn vue_module_resolution_plugin_follows_the_vue_plugin() {
     assert_eq!(plugins[0]["name"], "@vue/typescript-plugin");
     assert_eq!(plugins[1]["name"], "openidea-vue-module-resolution");
     let index = tmp.path().join("tsplugins/node_modules/openidea-vue-module-resolution/index.js");
-    assert_eq!(std::fs::read_to_string(&index).unwrap(), include_str!("vue-module-resolution.js"));
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), include_str!("languages/javascript/vue-module-resolution.js"));
     // Running again replaces its own entry instead of stacking copies.
     assert!(configure_vue_module_resolution(&mut cfg, tmp.path()));
     let plugins = cfg
@@ -5276,7 +5276,7 @@ fn vtsls_gets_the_path_alias_plugin_for_vite_aliases() {
     assert!(!crate::apply::configure_path_aliases(&mut native, &root, &data));
     crate::apply::merge_init_options(
         &mut cfg,
-        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::vue::tsserver_plugin(Path::new("/vue"))] } } }),
+        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::languages::javascript::vue::tsserver_plugin(Path::new("/vue"))] } } }),
     );
     for _ in 0..2 {
         assert!(crate::apply::configure_path_aliases(&mut cfg, &root, &data));
@@ -5534,7 +5534,7 @@ fn css_files_reach_vtsls_only_once_css_modules_kit_is_installed() {
     let css = reg.get(&ide_core::LanguageId::new("css")).unwrap().language_servers;
     let route = css.iter().find(|c| c.name == "vtsls").expect("css.toml routes CSS Modules to vtsls");
     assert!(route.require_root_marker);
-    assert_eq!(route.root_markers, [crate::css_modules::MARKER]);
+    assert_eq!(route.root_markers, [crate::languages::javascript::css_modules::MARKER]);
     // The rest of the definition is TypeScript's: whichever file starts the shared server, it runs the same.
     let ts = reg.get(&ide_core::LanguageId::new("typescript")).unwrap().language_servers;
     let ts = ts.iter().find(|c| c.name == "vtsls").unwrap();
