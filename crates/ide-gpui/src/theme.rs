@@ -1168,24 +1168,51 @@ fn doc_tags(id: &str, keyword: u32, plain: u32) -> Vec<(&'static str, u32)> {
     [("comment.doc.tag", tag), ("comment.doc.value", value)].into_iter().chain(markup).collect()
 }
 
-/// The words of Kotlin DSLs (`paintedhl.rs`): builders, their entries, calls, names, and the parameters of a path.
-/// Hues the other syntax colours of the scheme leave free, no brighter than those.
+/// The styles of Kotlin DSLs (`KOTLIN_DSL_STYLE1` to `4` of IDEA, which are its `CUSTOM_KEYWORD1_ATTRIBUTES` to `4`), and
+/// the parameters in the path of a route, which IDEA does not tell apart.
 fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
-    let [structure, entry, call, name, parameter] = match id {
-        "dark" if red_green => [0xa9b8e8, 0xd9af6c, 0x66a6ff, 0xd8cba6, 0x828eba],
-        "light" if red_green => [0x4a5d8f, 0x8a6100, 0x1f67c9, 0x6b5f3a, 0x004b9f],
-        "dark" => [0xa99cf0, 0xd5b778, 0x78aee0, 0x62b8a6, 0xc77dbb],
-        "light" => [0x6b4fbb, 0x935a00, 0x1f6bb0, 0x00766a, 0x871094],
-        "dark-hc" => [0xc8bdff, 0xf0d28c, 0xa6d2ff, 0x8fe0cf, 0xe0a0d6],
-        _ => [VIOLET, ORANGE, BLUE, YELLOW, MAGENTA],
+    let [one, two, three, four, parameter] = match id {
+        "dark" if red_green => [0x597cc2, 0x66a6ff, 0x0da19e, 0xb3ae60, 0x828eba],
+        "light" if red_green => [0x00428c, 0x3777e6, 0x008080, 0x800000, 0x004b9f],
+        "dark" => [0xcf8e6d, 0xc77dbb, 0x0da19e, 0xb3ae60, 0xc77dbb],
+        "light" => [0x0033b3, 0x74118c, 0x008080, 0x800000, 0x871094],
+        "dark-hc" => [0xe8a885, 0xe0a0d6, 0x4fd0cc, 0xd6d17a, 0xe0a0d6],
+        _ => [GREEN, MAGENTA, CYAN, ORANGE, VIOLET],
     };
     [
-        ("dsl.structure", structure),
-        ("dsl.entry", entry),
-        ("dsl.call", call),
-        ("dsl.name", name),
+        ("dsl.style1", one),
+        ("dsl.style2", two),
+        ("dsl.style3", three),
+        ("dsl.style4", four),
         ("dsl.parameter", parameter),
     ]
+}
+
+/// Kotlin's names as IDEA's `KotlinHighlightingColors` and the schemes of its Kotlin plugin have them.
+fn kotlin(id: &str, red_green: bool) -> LanguageStyles {
+    let s = scheme(id, red_green);
+    let (argument, label) = match id {
+        "dark" => (0x56c1d6, 0x32b8af),
+        "light" => (0x4a86e8, 0x4a86e8),
+        "dark-hc" => (0x7fd8ea, 0x5fd8cf),
+        _ => (BLUE, BLUE),
+    };
+    let extension = if id == "dark" && !red_green { 0x57aaf7 } else { s.function };
+    // `Darcula_Kotlin.xml`, the parent of the dark schemes, gives calls of top-level functions their font alone.
+    let package = if matches!(id, "dark" | "dark-hc") { s.plain } else { s.function };
+    let mut out = LanguageStyles::new();
+    out.insert("function.extension".into(), italic(h(extension)));
+    out.insert("function.package".into(), italic(h(package)));
+    out.insert("property.package".into(), italic(h(s.property)));
+    out.insert("property.mutable".into(), serde_json::json!({ "underline": true }));
+    out.insert("property.package.mutable".into(), serde_json::json!({ "underline": true }));
+    out.insert("variable.mutable".into(), serde_json::json!({ "underline": true }));
+    out.insert("argument.named".into(), style(h(argument)));
+    out.insert("label".into(), style(h(label)));
+    for bold in ["punctuation.lambda", "variable.implicit"] {
+        out.insert(bold.into(), serde_json::json!({ "font_weight": 700 }));
+    }
+    out
 }
 
 /// The colour of Java's and Kotlin's type parameters; `None` keeps the type colour.
@@ -1259,7 +1286,7 @@ fn rust_rover(dark: bool) -> LanguageStyles {
 /// What the languages colour in their own way in a scheme. The red-green variants keep to their own colours.
 fn language_styles(id: &str, red_green: bool) -> LanguageStyles {
     let mut java = LanguageStyles::new();
-    let mut kotlin = LanguageStyles::new();
+    let mut kotlin = kotlin(id, red_green);
     if let Some(color) = type_parameter(id) {
         java.insert("type.parameter".into(), style(h(color)));
         kotlin.insert("type.parameter".into(), style(h(color)));
@@ -1419,11 +1446,18 @@ pub const LANGUAGE_ATTRIBUTES: &[(&str, &str, &[&str], &[&str])] = &[
     ("jsonString", "String", JSON, &["string"]),
     ("jsonValidEscape", "Valid escape sequence", JSON, &["string.escape"]),
     ("jsonInvalidEscape", "Invalid escape sequence", JSON, &["string.escape.invalid"]),
-    ("kotlin.dslStructure", "DSL › Builder", KOTLIN, &["dsl.structure"]),
-    ("kotlin.dslEntry", "DSL › Route, definition", KOTLIN, &["dsl.entry"]),
-    ("kotlin.dslCall", "DSL › Request, answer", KOTLIN, &["dsl.call"]),
-    ("kotlin.dslName", "DSL › Plugin, qualifier", KOTLIN, &["dsl.name"]),
-    ("kotlin.dslParameter", "DSL › Path parameter", KOTLIN, &["dsl.parameter"]),
+    ("kotlin.dslStyle1", "DSL › Style 1", KOTLIN, &["dsl.style1"]),
+    ("kotlin.dslStyle2", "DSL › Style 2", KOTLIN, &["dsl.style2"]),
+    ("kotlin.dslStyle3", "DSL › Style 3", KOTLIN, &["dsl.style3"]),
+    ("kotlin.dslStyle4", "DSL › Style 4", KOTLIN, &["dsl.style4"]),
+    ("kotlin.pathParameter", "DSL › Path parameter", KOTLIN, &["dsl.parameter"]),
+    ("kotlin.extensionFunctionCall", "Functions › Extension function call", KOTLIN, &["function.extension"]),
+    ("kotlin.packageFunctionCall", "Functions › Package-level function call", KOTLIN, &["function.package"]),
+    ("kotlin.packageProperty", "Properties and Variables › Package-level property", KOTLIN, &["property.package"]),
+    ("kotlin.mutableVariable", "Properties and Variables › Var", KOTLIN, &["variable.mutable", "property.mutable"]),
+    ("kotlin.namedArgument", "Named argument", KOTLIN, &["argument.named"]),
+    ("kotlin.label", "Label", KOTLIN, &["label"]),
+    ("kotlin.lambdaBraces", "Lambda braces and arrow", KOTLIN, &["punctuation.lambda"]),
     ("kotlin.typeParameter", "Classes › Type parameter", KOTLIN, &["type.parameter"]),
     ("rust.macro", "Functions › Macro", RUST, &["function.call.macro", "function.macro"]),
     ("rust.self", "Parameters › Self parameter", RUST, &["variable.self", "variable.builtin"]),
@@ -1519,10 +1553,10 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
     ("--syn-regexp", &["string.regex"]),
     ("--syn-tag", &["tag"]),
     // A theme without these has the colours of what they are like (`DSL_LIKE`).
-    ("--syn-dsl-structure", &["dsl.structure"]),
-    ("--syn-dsl-entry", &["dsl.entry"]),
-    ("--syn-dsl-call", &["dsl.call"]),
-    ("--syn-dsl-name", &["dsl.name"]),
+    ("--syn-dsl-style1", &["dsl.style1"]),
+    ("--syn-dsl-style2", &["dsl.style2"]),
+    ("--syn-dsl-style3", &["dsl.style3"]),
+    ("--syn-dsl-style4", &["dsl.style4"]),
     ("--syn-dsl-parameter", &["dsl.parameter"]),
     ("--syn-link", &["link_text", "link_uri"]),
     ("--syn-markup-heading", &["title"]),
@@ -1532,10 +1566,10 @@ const SYNTAX_TOKENS: &[(&str, &[&str])] = &[
 
 /// The syntax colours the words of a DSL take in a theme file that has none for them.
 const DSL_LIKE: [(&str, &str); 5] = [
-    ("dsl.structure", "function"),
-    ("dsl.entry", "function"),
-    ("dsl.call", "function"),
-    ("dsl.name", "attribute"),
+    ("dsl.style1", "keyword"),
+    ("dsl.style2", "property"),
+    ("dsl.style3", "number"),
+    ("dsl.style4", "attribute"),
     ("dsl.parameter", "string.escape"),
 ];
 

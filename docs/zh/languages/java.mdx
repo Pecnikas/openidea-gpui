@@ -171,18 +171,18 @@ detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`Sleep
 
 **Secret in a string literal** 会标记赋给以 `password`、`secret`、`token`、`apiKey` 等结尾的名称的字符串字面量。该检查默认关闭，可在 **设置 › 编辑器 › 检查** 中开启。占位符、字符串模板和测试源码不会被标记。
 
-### Ktor、gRPC、Koin 和协程的颜色
+### Kotlin 的颜色
 
-使用 [Ktor](https://ktor.io)、[gRPC](https://grpc.io/docs/languages/kotlin/)、[kotlinx-rpc](https://github.com/Kotlin/kotlinx-rpc)、[Koin](https://insert-koin.io) 或协程的 Kotlin 文件会按用途区分这些 DSL 中的词。颜色不需要语言服务器，服务器响应后也保持不变：
+只要能从文本判断名称的含义，Kotlin 的颜色就与 IntelliJ IDEA 相同。它们不需要语言服务器，服务器响应后也保持不变。
 
-- 构建器：`routing`、`route`、`authenticate`、`install`、`HttpClient`、`module`、`startKoin`、`launch`、`withContext`、`flow`。
-- 条目：HTTP 方法、`webSocket`、`sse`、`staticResources`、StatusPages 的 `exception`，以及 Koin 的定义（`single`、`factoryOf`、`viewModel`）。
-- 请求与响应：`call.respond…`、`call.receive…`、`setBody`、`bearerAuth`、Koin 的 `get()` 和 `by inject()`、`collect`、`emit`。
-- 插件、引擎和限定符的名称，以及路由路径中非字面文本的部分：`{id}`、`{name?}`、`{path...}` 和 `*`。
+- DSL 中的调用使用其标记注解的样式：与 IDEA 一样为 **DSL › Style 1** 至 **4**。[Ktor](https://ktor.io) 3 和 [Koin](https://insert-koin.io) 为样式 1，Ktor 2 和 kotlinx.html 为样式 2，`startKoin` 为样式 3。
+- 扩展函数和顶层函数的调用为斜体，挂起函数的调用为普通颜色。
+- 属性、顶层属性、注解、标签和参数名有各自的颜色，`var` 带下划线，lambda 的花括号和 `it` 为粗体。
+- 路由路径中的 `{id}`、`{name?}`、`{path...}` 和 `*` 与字符串颜色不同。
 
-在 gRPC 代码中，生成的基类和 stub 按构建器着色，服务重写的方法和 stub 上的调用按条目着色，`@Rpc interface` 的函数也一样。
+Ktor 3.3.1 及之前的版本标记了路由函数。从 3.3.2 起，`get` 和 `route` 在 IDEA 中是扩展函数，这里也一样：版本从项目的版本目录、构建文件或 `pom.xml` 中读取。
 
-只有从这些库导入的词，或位于提供该词的代码块中的词才会着色：Map 或其他库的 `get` 与普通函数相同。`map`、`filter` 等 Flow 操作符保持普通颜色。可在 **设置 › 编辑器 › 配色方案** 中用属性 id `kotlin.dslStructure`、`kotlin.dslEntry`、`kotlin.dslCall`、`kotlin.dslName` 和 `kotlin.dslParameter` 修改颜色。
+名称的含义来自导入、所在的代码块和文件自身的声明，支持 Ktor、Koin、协程、kotlinx.html、kotlinx-rpc 和 Kotlin 的常用函数。其他名称保持普通颜色：Map 的 `get` 与普通函数相同。可在 **设置 › 编辑器 › 配色方案** 中用 `kotlin.dslStyle1`、`kotlin.extensionFunctionCall`、`kotlin.namedArgument` 等属性 id 修改颜色。
 
 实时模板可写出常见的开头：Ktor 的 `ktroute`、`ktget`、`ktpost`、`ktplugin` 和 `ktclient`，Koin 的 `kmodule` 和 `ksingle`。
 
