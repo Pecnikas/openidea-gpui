@@ -12,6 +12,10 @@ thiserror.workspace = true
 tokio = { workspace = true, features = ["net"] }
 tracing.workspace = true
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [dev-dependencies]
 proptest.workspace = true
 tempfile.workspace = true

@@ -1,0 +1,4 @@
+a[x,y]>=1.0,<2 ; python_version < "3.9" --hash=sha256:aa
+-r b.txt
+-e git+https://x/y@z#egg=w
+c @ file:///d
