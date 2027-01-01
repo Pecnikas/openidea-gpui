@@ -638,7 +638,9 @@ mod windows {
             let mut reader = pair.master.try_clone_reader().unwrap();
             let mut writer = pair.master.take_writer().unwrap();
             let mut command = portable_pty::CommandBuilder::new(std::env::current_exe().unwrap());
-            command.args(["--exact", "pty::windows::tests::conpty_output_child", "--nocapture"]);
+            // libtest names a test without the crate.
+            let (_, module) = module_path!().split_once("::").unwrap();
+            command.args(["--exact", &format!("{module}::conpty_output_child"), "--nocapture"]);
             command.env("OPENIDEA_CONPTY_TEST_CHILD", "1");
             let mut child = pair.slave.spawn_command(command).unwrap();
             drop(pair.slave);
@@ -661,7 +663,8 @@ mod windows {
                         writer.write_all(b"\x1b[1;1R").unwrap();
                         cursor_replied = true;
                     }
-                    if output.windows(7).any(|s| s == b"VT_DONE") {
+                    // The summary of the child comes after its VT_DONE.
+                    if output.windows(7).any(|s| s == b" passed") {
                         break;
                     }
                 }
@@ -672,6 +675,7 @@ mod windows {
             drop(pair.master);
             reading.join().unwrap();
             let output = String::from_utf8_lossy(&output);
+            assert!(output.contains("VT_DONE") && output.contains("1 passed"), "the child ran no test: {output:?}");
             assert!(output.contains("\x1b[?1049h"), "alternate screen entry missing: {output:?}");
             assert!(output.contains("\x1b[?1049l"), "alternate screen exit missing: {output:?}");
         }
