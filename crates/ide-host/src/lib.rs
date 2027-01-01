@@ -6,6 +6,7 @@
 pub mod agent_secrets;
 pub mod automations;
 mod back_ref;
+mod sealed;
 pub mod catalogue;
 pub mod data_dirs;
 mod diagnostics;
@@ -90,7 +91,26 @@ impl HostConfig {
     }
 }
 
-pub struct Host {
+/// The backend of the app or of `openidea-server`: what every window shares, and a project for each window.
+pub struct Host(sealed::Sealed<HostFields>);
+
+impl std::ops::Deref for Host {
+    type Target = HostFields;
+
+    fn deref(&self) -> &HostFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Host {
+    fn deref_mut(&mut self) -> &mut HostFields {
+        &mut self.0
+    }
+}
+
+/// The fields of [`Host`], reached through it (see [`sealed::Sealed`] for why they are apart).
+#[doc(hidden)]
+pub struct HostFields {
     /// The connection of a remote window's host: its commands run on the project's machine.
     remote_link: Option<Arc<remote_link::RemoteLink>>,
     pub(crate) local_desktop: bool,
@@ -305,7 +325,7 @@ impl Host {
         ssh.set_configs(global_settings.effective().ssh.configs);
         let boot_override = if cfg!(test) { Some(data_dir.join("boot-services-test")) } else { None };
         let automations = automations::AutomationService::new(&data_dir, boot_override);
-        let host = Self {
+        let host = Self(sealed::Sealed::new(HostFields {
             remote_link: None,
             plugin_host: Arc::default(),
             local_desktop: false,
@@ -371,7 +391,7 @@ impl Host {
             closing: Default::default(),
             agent_shutdown_reason: parking_lot::Mutex::new(ide_agent::AgentShutdownReason::Quit),
             open_locks: Default::default(),
-        };
+        }));
         host.apply_proxy();
         host.apply_added_jdks();
         host.apply_git_executable();
