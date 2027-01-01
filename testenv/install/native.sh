@@ -15,7 +15,6 @@ MESON=${MESON:-1.13.1}
 LLVM=${LLVM:-20} # Ubuntu's package; the remote debug test asks for lldb-server or lldb-server-20
 NODE=${NODE:-26.15.1}
 TSX=${TSX:-4.23.18}
-DENO=${DENO:-2.9.10}
 DEBUGPY=${DEBUGPY:-1.8.23}
 JS_DEBUG=${JS_DEBUG:-1.151.0}
 CODELLDB=${CODELLDB:-1.12.3}
@@ -101,13 +100,11 @@ tar xzf swift.tgz -C /opt/swift --strip-components=1 \
 rm swift.tgz
 find /opt/swift/usr -type f -size +1M \( -path '*/bin/*' -o -name '*.so' \) -exec strip {} +
 
-# --- JavaScript runtimes, for the programs js-debug runs.
+# --- Node.js, for the programs js-debug runs.
 mkdir -p /opt/node
 fetch "https://nodejs.org/dist/v$NODE/node-v$NODE-linux-x64.tar.xz" node.txz
 tar xJf node.txz -C /opt/node --strip-components=1 --exclude='*/include' --exclude='*/share' --exclude='*.md'
 for tool in node npm npx; do ln -sf "/opt/node/bin/$tool" "/usr/local/bin/$tool"; done
-fetch "https://github.com/denoland/deno/releases/download/v$DENO/deno-$target.zip" deno.zip
-unzip -qo deno.zip -d /usr/local/bin
 
 # --- Debug adapters, laid out as the app installs them. They stay off PATH: other tests expect them missing.
 fetch "https://github.com/vadimcn/codelldb/releases/download/v$CODELLDB/codelldb-linux-x64.vsix" codelldb.zip
@@ -132,7 +129,7 @@ unzip -qo debugpy.whl -d /usr/local/lib/python3.12/dist-packages
 # --- The programs of the ide-dap tests (OPENIDEA_DAP_FIXTURES). The tests stop at fixed lines: see LOOP_LINE,
 # PARSE_BODY and the `line`s of crates/ide-dap/tests/{real_adapters,script_debuggers}.rs before moving one.
 f=/opt/dap-fixtures
-rm -rf $f && mkdir -p $f/{py,node,ts,tsx,tsmap,npm,deno,go,goserver,rust/src,c,dotnet}
+rm -rf $f && mkdir -p $f/{py,node,ts,tsx,tsmap,npm,go,goserver,rust/src,c,dotnet}
 cat > $f/py/app.py <<'EOF'
 # The sum of some numbers.
 def parse(s):
@@ -184,7 +181,7 @@ setInterval(() => { n = tick(n); }, 100);
 EOF
 sed -e 's/parse(s)/parse(s: string): number/;t' -e 's/run(items)/run(items: string[]): number/' $f/node/app.js > $f/ts/app.ts
 sed -i 's/total += parse(s: string): number/total += parse(s)/' $f/ts/app.ts
-cp $f/ts/app.ts $f/tsx && cp $f/ts/app.ts $f/tsmap && cp $f/ts/app.ts $f/deno && cp $f/node/app.js $f/npm
+cp $f/ts/app.ts $f/tsx && cp $f/ts/app.ts $f/tsmap && cp $f/node/app.js $f/npm
 echo '{ "name": "app", "private": true, "scripts": { "start": "node app.js" } }' > $f/npm/package.json
 export npm_config_cache=$work/npm npm_config_update_notifier=false npm_config_fund=false npm_config_audit=false
 (cd $f/tsx && echo '{ "name": "app", "private": true }' > package.json && npm install --silent "tsx@$TSX")
