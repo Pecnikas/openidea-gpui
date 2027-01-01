@@ -80,7 +80,7 @@ A pull request that changes only documentation runs none of the tests. One that 
 
 - **Linux (ide-host and ide-lsp tests)**
 - **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`.
-- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them, and two more share the tests of `everything.rs`, the longest.
+- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them.
 - **Linux (the app without test features)**: `cargo check`, because the tests turn on features the app does not have.
 - **macOS arm64**: the `ide-gpui` tests listed in `.github/linux-test-skips.txt`.
 
