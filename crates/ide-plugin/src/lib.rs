@@ -8,6 +8,8 @@
 //! exhausted, permission violation, cancellation) poisons the instance; the
 //! host drops it. Each active plugin's runtime lives on its own [`Actor`] thread.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod actor;
 pub mod indexing;
 mod limiter;

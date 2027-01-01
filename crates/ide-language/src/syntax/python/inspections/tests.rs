@@ -1,4 +1,4 @@
-//! `cases.json` holds the texts of the web version's inspection tests with what its inspections said of them:
+//! `cases.json` holds texts with what the inspections say of them:
 //! `[producer, options that are on, text, [[from, to, text after the fix or null], …]]`, in UTF-16 offsets.
 
 use crate::{LanguageId, PythonFix, Syntax};

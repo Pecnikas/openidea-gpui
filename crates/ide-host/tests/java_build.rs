@@ -6,7 +6,7 @@ use ide_host::{Host, ops};
 use ide_run::BuildPolicy;
 use ide_workspace::{SettingsStore, settings::SettingsScope};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -21,9 +21,7 @@ fn write(root: &Path, rel: &str, text: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pom_launch_uses_dependency_classpath_without_a_java_project() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
-        eprintln!("skipped: needs JAVA_HOME and mvn");
+    if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
         return;
     }
     let _maven = MAVEN.lock().await;
@@ -122,9 +120,7 @@ async fn pom_launch_uses_dependency_classpath_without_a_java_project() {
 /// folders) and runs from them. Needs `mvn` and a JDK (`JAVA_HOME`), else it is skipped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maven_launch_compiles_with_the_ides_java_build() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
-        eprintln!("skipped: needs JAVA_HOME and mvn");
+    if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
         return;
     }
     let _maven = MAVEN.lock().await;
@@ -223,9 +219,7 @@ async fn maven_launch_compiles_with_the_ides_java_build() {
 /// Needs `mvn` and a JDK (`JAVA_HOME`), else it is skipped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn maven_launch_runs_process_classes_and_reuses_an_unchanged_build() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
-        eprintln!("skipped: needs JAVA_HOME and mvn");
+    if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
         return;
     }
     let _maven = MAVEN.lock().await;
@@ -334,11 +328,9 @@ async fn maven_launch_runs_process_classes_and_reuses_an_unchanged_build() {
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gradle_launch_compiles_with_the_ides_java_build() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    let Some(gradle) = std::env::var_os("OPENIDEA_TEST_GRADLE").filter(|_| has_jdk) else {
-        eprintln!("skipped: needs JAVA_HOME and OPENIDEA_TEST_GRADLE");
-        return;
-    };
+    let named = std::env::var_os("OPENIDEA_TEST_GRADLE").map(PathBuf::from);
+    let gradle = ide_core::needs::java_home().and_then(|_| named.or_else(|| ide_core::needs::program("gradle")));
+    let Some(gradle) = gradle else { return };
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
     let root = base.join("project");
@@ -346,7 +338,7 @@ async fn gradle_launch_compiles_with_the_ides_java_build() {
     write(&root, "build.gradle", "subprojects {\n  apply plugin: 'java'\n  group = 't'\n}\n");
     write(&root, "lib/build.gradle", "");
     write(&root, "app/build.gradle", "dependencies { implementation project(':lib') }\n");
-    write(&root, "gradlew", &format!("#!/bin/sh\nexec '{}' \"$@\"\n", Path::new(&gradle).display()));
+    write(&root, "gradlew", &format!("#!/bin/sh\nexec '{}' \"$@\"\n", gradle.display()));
     ide_core::script::make_executable(&root.join("gradlew"));
     write(
         &root,
@@ -425,9 +417,7 @@ async fn gradle_launch_compiles_with_the_ides_java_build() {
 /// project is built again. Needs `mvn` and a JDK (`JAVA_HOME`), else it is skipped.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn build_project_keeps_the_warnings_of_projects_it_leaves_out() {
-    let has_jdk = std::env::var_os("JAVA_HOME").is_some_and(|h| Path::new(&h).join("bin").is_dir());
-    if !has_jdk || ide_core::process::find_executable("mvn", &ide_core::tool_path::search_path()).is_none() {
-        eprintln!("skipped: needs JAVA_HOME and mvn");
+    if ide_core::needs::java_home().is_none() || ide_core::needs::program("mvn").is_none() {
         return;
     }
     let _maven = MAVEN.lock().await;

@@ -529,6 +529,7 @@ async fn interrupt_stops_a_stuck_inspection_and_keeps_state() {
 #[tokio::test]
 #[ignore = "requires OPENIDEA_TEST_JUPYTER_URL (and OPENIDEA_TEST_JUPYTER_TOKEN) of a running Jupyter server"]
 async fn remote_kernel_runs_interrupts_restarts_and_is_deleted() {
+    let _server = only_test_on_the_server();
     let (server, token, target) = remote(None).await;
     let before = server_kernels(&server, &token).await;
     let root = tempfile::tempdir().unwrap();
@@ -583,6 +584,14 @@ async fn remote(base: Option<String>) -> (String, String, ide_notebook::kernel::
     (server.clone(), token.clone(), KernelTarget::Remote(RemoteKernel { base, token, spec }))
 }
 
+/// Keeps the other tests, also those in other processes, off the test server until it is dropped: its kernels are
+/// counted, and every test's kernel is in the same list.
+fn only_test_on_the_server() -> std::fs::File {
+    let lock = std::fs::File::create(std::env::temp_dir().join("openidea-test-jupyter.lock")).unwrap();
+    lock.lock().unwrap();
+    lock
+}
+
 /// The ids of the server's kernels.
 async fn server_kernels(server: &str, token: &str) -> std::collections::HashSet<String> {
     let client = ide_http::client::shared_without_redirects().unwrap();
@@ -594,6 +603,7 @@ async fn server_kernels(server: &str, token: &str) -> std::collections::HashSet<
 #[tokio::test]
 #[ignore = "requires OPENIDEA_TEST_JUPYTER_URL (and OPENIDEA_TEST_JUPYTER_TOKEN) of a running Jupyter server"]
 async fn closing_a_notebook_while_its_remote_kernel_starts_deletes_the_kernel() {
+    let _server = only_test_on_the_server();
     let (server, token, target) = remote(None).await;
     let before = server_kernels(&server, &token).await;
     let root = tempfile::tempdir().unwrap();
@@ -621,6 +631,7 @@ async fn closing_a_notebook_while_its_remote_kernel_starts_deletes_the_kernel() 
 #[tokio::test]
 #[ignore = "requires OPENIDEA_TEST_JUPYTER_URL (and OPENIDEA_TEST_JUPYTER_TOKEN) of a running Jupyter server"]
 async fn a_dropped_connection_to_the_server_reconnects_and_keeps_the_kernel() {
+    let _server = only_test_on_the_server();
     // A forwarder in front of the server whose connections can be cut.
     let (server, token, _) = remote(None).await;
     let upstream = reqwest::Url::parse(&server).unwrap();
@@ -762,6 +773,7 @@ async fn a_cell_runs_under_the_kernels_debugger() {
 #[tokio::test]
 #[ignore = "requires OPENIDEA_TEST_JUPYTER_URL (and OPENIDEA_TEST_JUPYTER_TOKEN) of a running Jupyter server"]
 async fn a_cell_runs_under_a_remote_kernels_debugger() {
+    let _server = only_test_on_the_server();
     let (_, _, target) = remote(None).await;
     let root = tempfile::tempdir().unwrap();
     let manager = manager(root.path());
@@ -863,6 +875,7 @@ async fn a_debugger_opened_after_switching_kernels_survives_the_run() {
     let manager = manager(root.path());
     let notebook = root.path().join("switch.ipynb");
     assert_eq!(run(&manager, &notebook, &python(), "x = 1").await.0.unwrap().status, "ok");
+    let _server = only_test_on_the_server();
     // The drop-down now names a kernel on a server; Debug Cell starts it before attaching.
     let (_, _, remote) = remote(None).await;
     manager.start(&notebook, remote.clone()).await.unwrap();
@@ -927,10 +940,10 @@ fn timings(outputs: &[KernelOutput]) -> std::collections::BTreeMap<String, Strin
         .collect()
 }
 
-/// Not ignored: CI sets OPENIDEA_TEST_PYTHON; without it there is nothing to run against.
+/// Not ignored: without OPENIDEA_TEST_PYTHON there is nothing to run against.
 #[tokio::test]
 async fn real_kernel_times_successful_failed_and_interrupted_runs() {
-    if std::env::var_os("OPENIDEA_TEST_PYTHON").is_none() {
+    if ide_core::needs::variable("OPENIDEA_TEST_PYTHON", "ipykernel").is_none() {
         return;
     }
     let root = tempfile::tempdir().unwrap();

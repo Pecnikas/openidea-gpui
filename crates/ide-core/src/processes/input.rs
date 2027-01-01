@@ -1,8 +1,9 @@
 //! Bounded, ordered process input. Only the worker touches the OS writer.
 
+use parking_lot::{Condvar, Mutex};
 use std::collections::VecDeque;
 use std::io::{self, Write};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 #[cfg(any(not(unix), test))]
 use std::time::Duration;
@@ -44,9 +45,9 @@ impl InputWriter {
             let result = (|| {
                 loop {
                     let data = {
-                        let mut state = lock.lock().unwrap();
+                        let mut state = lock.lock();
                         while state.queue.is_empty() && !state.finished && !state.aborted {
-                            state = wake.wait(state).unwrap();
+                            wake.wait(&mut state);
                         }
                         if state.aborted {
                             return Ok(());
@@ -56,7 +57,7 @@ impl InputWriter {
                     };
                     let mut offset = 0;
                     loop {
-                        if lock.lock().unwrap().aborted {
+                        if lock.lock().aborted {
                             return Ok(());
                         }
                         let flushing = offset == data.len();
@@ -84,11 +85,11 @@ impl InputWriter {
                                 }
                                 #[cfg(not(unix))]
                                 {
-                                    let state = lock.lock().unwrap();
+                                    let mut state = lock.lock();
                                     if state.aborted {
                                         return Ok(());
                                     }
-                                    drop(wake.wait_timeout(state, RETRY).unwrap());
+                                    wake.wait_for(&mut state, RETRY);
                                 }
                             }
                             Err(e) => return Err(e),
@@ -96,12 +97,12 @@ impl InputWriter {
                     }
                     let len = data.len();
                     drop(data);
-                    let mut state = lock.lock().unwrap();
+                    let mut state = lock.lock();
                     state.bytes = state.bytes.saturating_sub(len);
                 }
             })();
             if let Err(e) = result {
-                let mut state = lock.lock().unwrap();
+                let mut state = lock.lock();
                 if state.aborted {
                     return;
                 }
@@ -117,7 +118,7 @@ impl InputWriter {
 
     pub fn write(&self, data: &[u8]) -> io::Result<()> {
         let (lock, wake) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock();
         if let Some(error) = &state.error {
             return Err(io::Error::new(io::ErrorKind::BrokenPipe, error.clone()));
         }
@@ -142,13 +143,13 @@ impl InputWriter {
     /// Send EOF after the accepted writes, without waiting for the child to read.
     pub fn finish(&self) {
         let (lock, wake) = &*self.shared;
-        lock.lock().unwrap().finished = true;
+        lock.lock().finished = true;
         wake.notify_one();
     }
 
     pub fn close(&self) {
         let (lock, wake) = &*self.shared;
-        let mut state = lock.lock().unwrap();
+        let mut state = lock.lock();
         state.aborted = true;
         state.queue.clear();
         wake.notify_one();
@@ -241,7 +242,7 @@ mod tests {
                 return Err(io::ErrorKind::WouldBlock.into());
             }
             let n = bytes.len().min(7);
-            self.output.lock().unwrap().extend_from_slice(&bytes[..n]);
+            self.output.lock().extend_from_slice(&bytes[..n]);
             Ok(n)
         }
 
@@ -278,9 +279,9 @@ mod tests {
         assert_eq!(writer.write(b"rejected").unwrap_err().kind(), io::ErrorKind::WouldBlock);
         writer.close();
         rx.recv_timeout(Duration::from_secs(1)).expect("worker stops while peer still refuses input");
-        assert!(output.lock().unwrap().is_empty());
+        assert!(output.lock().is_empty());
         assert!(writer.write(b"closed").is_err());
-        assert!(writer.shared.0.lock().unwrap().queue.is_empty());
+        assert!(writer.shared.0.lock().queue.is_empty());
     }
 
     #[test]
@@ -306,7 +307,7 @@ mod tests {
         assert!(writer.write(b"after EOF").is_err());
         ready.store(true, Ordering::Release);
         rx.recv_timeout(Duration::from_secs(1)).unwrap();
-        assert_eq!(*output.lock().unwrap(), format!("{paste}tail").as_bytes());
+        assert_eq!(*output.lock(), format!("{paste}tail").as_bytes());
     }
 
     #[cfg(unix)]
@@ -324,7 +325,7 @@ mod tests {
         writer.write(b"input").unwrap();
         assert_eq!(error.recv_timeout(Duration::from_secs(1)).unwrap(), Some(libc::EBADF));
         assert_eq!(writer.write(b"later").unwrap_err().kind(), io::ErrorKind::BrokenPipe);
-        let state = writer.shared.0.lock().unwrap();
+        let state = writer.shared.0.lock();
         assert!(state.queue.is_empty());
         assert_eq!(state.bytes, 0);
     }

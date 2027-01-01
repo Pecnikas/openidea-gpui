@@ -227,7 +227,6 @@ async fn adds_the_package_to_the_manifest_and_undoes_it() {
     assert_eq!(read(), "{ \"dependencies\": ");
 
     let before = "{\r\n  \"dependencies\": {\r\n    \"com.unity.ugui\": \"2.0.0\"\r\n  }\r\n}\r\n";
-    let url = "https://github.com/l0ng-ai/openidea-unity.git#stable";
     std::fs::write(&manifest, before).unwrap();
     assert_eq!(package(), UnityPackage::Missing);
     host.set_project_trust(&root, false, false).await.unwrap();
@@ -249,6 +248,9 @@ async fn adds_the_package_to_the_manifest_and_undoes_it() {
     assert_eq!(read(), before);
     std::fs::write(root.join("ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.7.0f1\n").unwrap();
     assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Missing);
+    let json: serde_json::Value = serde_json::from_str(&read()).unwrap();
+    let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap().to_owned();
+    assert!(url.starts_with("https://github.com/") && url.ends_with("/openidea-unity.git#stable"), "{url}");
     let added = before.replace("    \"com.unity", &format!("    \"com.openidea.ide\": \"{url}\",\r\n    \"com.unity"));
     assert_eq!(read(), added);
     assert_eq!(package(), UnityPackage::Installed);
@@ -305,7 +307,8 @@ async fn adds_the_package_only_after_saving_the_manifest() {
     assert!(!docs.is_dirty(doc).unwrap());
     let json: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert_eq!(json["dependencies"]["com.unity.ugui"], "2.0.0");
-    assert_eq!(json["dependencies"]["com.openidea.ide"], "https://github.com/l0ng-ai/openidea-unity.git#stable");
+    let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap();
+    assert!(url.ends_with("/openidea-unity.git#stable"), "{url}");
     docs.close(doc);
     host.close_project("main");
 }

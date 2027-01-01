@@ -1,5 +1,7 @@
 //! HotSpot `.hprof` heap-dump reading and analysis for the debugger's JVM Memory view.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod analysis;
 mod column;
 mod compare;

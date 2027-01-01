@@ -17,6 +17,8 @@
 //!
 //! Saved snapshots open too: V8 `.cpuprofile` files, cProfile / profile `pstats` files and Go pprof profiles.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod dotnet_diag;
 mod formats;
 #[cfg(any(test, feature = "fuzzing"))]
