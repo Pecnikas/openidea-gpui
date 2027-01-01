@@ -355,7 +355,11 @@ Some mistakes compile and make Axum panic when the program starts. They are mark
 - `nest` at `/` with Axum 0.8 or later, which wants `merge`,
 - two routes of one router with the same method and path, or with the same path but other parameter names. The message says where the first one is, also in another file or crate. Routes added under a condition are not compared.
 
+A path with more parameters than the handler's `Path<…>` takes (`/{org}/{id}` and `Path<Uuid>`) is marked too: Axum answers every such request with an error. Only tuples and single values are compared; structs, maps and types of your own are left alone.
+
 Turn the check off in **Settings › Editor › Inspections**: **Axum route that panics at startup**, under **Rust**.
+
+**Navigate › Related Symbol** on the path of a route opens the function that answers it, and on a handler's signature the routes it answers.
 
 Plugins can contribute endpoints of other frameworks; they get an **Open in HTTP Client** gutter icon.
 

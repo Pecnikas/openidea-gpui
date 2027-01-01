@@ -134,6 +134,9 @@ impl Drop for MockServer {
 }
 
 fn handle_connection(stream: &mut TcpStream, state: &Arc<Mutex<MockState>>) -> io::Result<()> {
+    // On macOS an accepted socket is non-blocking like its listener: a request that is still on its way would read as
+    // an error, and the client would see a cut connection.
+    stream.set_nonblocking(false)?;
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];

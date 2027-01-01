@@ -640,7 +640,7 @@ started in the container may keep running there. The container must be running (
 `devcontainer_up`). {WHICH}{OUTPUT}{SEQUENCE}{INTERVENTIONS}"
         ),
         |call| async move {
-            call.needs_window()?;
+            call.needs_window().await?;
             let name = tab_name(&call.str("name")?)?;
             let command = call.str("command")?;
             if command.trim().is_empty() {
