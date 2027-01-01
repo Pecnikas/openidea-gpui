@@ -70,7 +70,11 @@ fn a_file_and_a_module_open_expanded(cx: &mut TestAppContext) {
 
     // A program that does not compile says why.
     open(&mut rig, "src/shop.rs");
-    state.update_in(&mut rig.cx, |s, window, cx| s.set_value("mod missing;\n", window, cx));
+    state.update_in(&mut rig.cx, |s, window, cx| {
+        s.focus(window, cx);
+        s.set_cursor_position(Position::new(0, 0), window, cx);
+    });
+    rig.cx.simulate_input("mod missing; ");
     rig.cx.update(|window, cx| window.dispatch_action(ExpandMacrosInFile.boxed_clone(), cx));
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the error", |cx| {
