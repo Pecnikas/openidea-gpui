@@ -1,0 +1,25 @@
+name: Mac check (temporary)
+on:
+  push:
+    branches: [check/mac-runner]
+permissions:
+  contents: read
+concurrency:
+  group: mac-check
+  cancel-in-progress: true
+jobs:
+  gui:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Release app on screen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/mac-check/gui.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gui
+          path: mac-check-out/
+          retention-days: 5
