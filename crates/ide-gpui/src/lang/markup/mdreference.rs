@@ -1,5 +1,5 @@
-//! Convert to reference link and Convert to inline link on the Markdown link at the caret (`referenceLink.ts` of the
-//! web): `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
+//! Convert to reference link and Convert to inline link on the Markdown link at the caret:
+//! `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
 //! the same address and title, or with the same label, is converted with it.
 
 use ide_language::Intention;

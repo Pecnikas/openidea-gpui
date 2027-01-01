@@ -1,5 +1,5 @@
-//! C / C++ code the editor writes from the text alone (web `editor/lsp/semantic/cpp/generate.ts`,
-//! `unimplemented.ts`, `scan.ts`): Generate in a class or struct (a constructor, getters, setters, equality
+//! C / C++ code the editor writes from the text alone:
+//! Generate in a class or struct (a constructor, getters, setters, equality
 //! and stream output operators, written at the end of its body in a `public:` section), and the functions
 //! declared without a body, whose missing definitions Create Definition and Implement Inline write.
 //!
@@ -164,8 +164,6 @@ fn line_of(text: &str, at: usize) -> &str {
 fn indent_of(line: &str) -> &str {
     &line[..line.len() - line.trim_start().len()]
 }
-
-// ------------------------------------------------------------------ Generate
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Record {
@@ -869,8 +867,6 @@ pub fn entries(text: &str, caret: usize, c_language: bool) -> Vec<(Generator, Op
     let Some(site) = site(text, caret, c_language) else { return Vec::new() };
     Generator::ALL.iter().map(|&g| (g, g.disabled(&site))).collect()
 }
-
-// ------------------------------------------------------------------ functions declared but never defined
 
 /// A function declaration without a body. Offsets are in the text it was read from.
 #[derive(Clone, Debug, PartialEq)]

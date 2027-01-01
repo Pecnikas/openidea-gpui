@@ -1,4 +1,4 @@
-//! Enter in YAML where the end of the line says more than `key:` or `-` (`yamlIndent` of the web's `languages.ts`):
+//! Enter in YAML where the end of the line says more than `key:` or `-`:
 //! a list item's key, a comment after the key, a block scalar's header, and a key whose children are already below.
 
 use crate::edit::typing::doccomment::Enter;

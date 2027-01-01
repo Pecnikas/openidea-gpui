@@ -1,4 +1,4 @@
-//! The Node interpreter field of the npm and Node.js run forms (web `nodeInterpreter` of `features/run/types.ts`):
+//! The Node interpreter field of the npm and Node.js run forms:
 //! Project default, one of the detected installs, or a path typed in the field.
 
 use crate::project::homepath::home_relative;

@@ -1,4 +1,4 @@
-//! Rails by its conventions (web: `features/rails`): Navigate › Related Symbol between a controller (and the
+//! Rails by its conventions: Navigate › Related Symbol between a controller (and the
 //! action at the caret), its views, helper and model, a model's migrations; and Go to Declaration on the method
 //! symbols of callbacks (`before_action :load_user`) and of the conditions of any call (`validates :name, if: :admin?`),
 //! and on the controller actions of `config/routes.rb`.

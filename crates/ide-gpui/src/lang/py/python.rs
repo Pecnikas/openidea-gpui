@@ -1,4 +1,4 @@
-//! The project's Python interpreter as the status bar shows it (`PythonStatus.tsx` of the web version):
+//! The project's Python interpreter as the status bar shows it:
 //! the effective interpreter, the detected ones to choose from, and the choice written to
 //! `languages.python.interpreter`. The host restarts the Python language servers on that change and
 //! applies the interpreter to runs and terminals. Also the run targets of a Python file (its tests by
@@ -413,7 +413,7 @@ impl Interpreters {
     }
 }
 
-/// Whether the project has Python files, by the file index (as the web version asks it).
+/// Whether the project has Python files, by the file index.
 async fn has_python_files(host: &ide_host::Host, window: &str, root: &Path) -> bool {
     if host.remote_link().is_none() && MARKERS.iter().any(|m| root.join(m).is_file()) {
         return true;
@@ -427,8 +427,6 @@ async fn has_python_files(host: &ide_host::Host, window: &str, root: &Path) -> b
     }
     false
 }
-
-// --- Run targets (`pythonTargets` of `features/run/targets.ts`) ---
 
 struct Class {
     indent: usize,
@@ -557,7 +555,7 @@ fn in_unittest_class(text: &str, target: &Target) -> bool {
     false
 }
 
-/// A module of unittest tests and not pytest's (`isUnittestModule` of the web version).
+/// A module of unittest tests and not pytest's.
 pub(crate) fn is_unittest_module(text: &str) -> bool {
     let imports = |module: &str| {
         text.lines().any(|l| {
@@ -615,7 +613,7 @@ pub fn target_config(target: &Target, file: &Path, rel: &str, text: &str) -> Opt
         args,
         cwd: Some(cwd.to_path_buf().into()),
         env: Default::default(),
-        // Like the web version's implicit test runs: the host puts the project interpreter in.
+        // The host puts the project interpreter in.
         detected: test,
         is_test: test,
         debug_adapter: Some("debugpy".into()),
@@ -685,10 +683,8 @@ pub async fn with_project_interpreter(
     }
 }
 
-// --- pytest results (`withTestReporting` and `pytestParser` of `features/run/testing`) ---
-
 /// A pytest run reports a line per test only with `-v`: added when nothing after `pytest` chooses the
-/// verbosity, as the web version does.
+/// verbosity.
 pub fn pytest_verbose(mut config: RunConfig) -> RunConfig {
     let is_pytest = |a: &str| {
         let name = a.rsplit(['/', '\\']).next().unwrap_or(a);
@@ -749,8 +745,6 @@ pub fn result_of_target(leaf: &[String], file: &str, path: &[String]) -> bool {
     same && !path.is_empty() && names.starts_with(path)
 }
 
-// --- unittest and doctest results (`pythonUnittest.ts`, `pythonDoctest.ts`, `records.ts`) ---
-
 /// What the IDE's reporters print before each record; the test tree reads these lines, the console hides them.
 pub const RECORD_MARK: &str = "@@openidea:test@@";
 const UNITTEST_REPORTER: &str = include_str!("../../../data/unittestReporter.py");
@@ -801,7 +795,7 @@ struct Record {
     error: Option<String>,
 }
 
-/// The records of the IDE's reporters (`recordsParser` of the web version): a result per test, its
+/// The records of the IDE's reporters: a result per test, its
 /// declaration (`file`, else the path's first element) and its failure text.
 #[derive(Default)]
 pub struct RecordsParser;
@@ -922,8 +916,6 @@ pub fn rerun_args(args: &[String], failed: &[&Vec<String>]) -> Option<Vec<String
     Some(out)
 }
 
-// --- The Interpreter field of the Python run form (`interpreterField` of `features/run/pythonTypes.ts`) ---
-
 /// The Interpreter choice that shows the Command field (`uv`, `poetry`, a relative path).
 pub const CUSTOM_INTERPRETER: &str = "custom";
 
@@ -1018,8 +1010,6 @@ pub async fn interpreter_options(
     out
 }
 
-// --- Debugger settings (`debugpyLaunch` of `features/debugger/launch.ts`) ---
-
 /// Applies the debugger settings to a debugpy launch: Just My Code (`skipLibraryCode`), attaching to
 /// subprocesses and gevent. A Flask server runs without Werkzeug's in-browser debugger (it would catch
 /// exceptions first) and, without subprocess attach, without its reloader (whose child process serves
@@ -1097,8 +1087,6 @@ pub async fn missing_debugpy(host: &ide_host::Host, window: &str, error: &str) -
     list.into_iter().find(|t| t.name == ide_dap::adapter::DEBUGPY_TOOL && t.status != ide_tools::ToolStatus::Installed)
 }
 
-// --- pytest fixtures (`features/pytest/index.ts`) ---
-//
 // Go to Declaration on a fixture name (a test's or fixture's parameter, a `usefixtures` /
 // `getfixturevalue` string) opens the fixture pytest uses, completion offers the fixtures visible
 // there, and Find Usages / Rename on a fixture cover every place that gets it. The host resolves
