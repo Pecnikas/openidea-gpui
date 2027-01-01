@@ -924,12 +924,12 @@ impl Preview {
     }
 
     /// The picture shown (for tests).
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn drawn(&self) -> Option<&AndroidPreviewRenderResult> {
         self.picture.as_ref().map(|(_, result)| result)
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn error(&self) -> Option<&str> {
         self.error.as_deref()
     }

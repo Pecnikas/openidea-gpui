@@ -469,7 +469,7 @@ impl Grid {
     }
 
     /// The wash of a cell under the current settings.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn heat_of(&self, row: usize, col: usize) -> Option<super::heatmap::Heat> {
         self.heat.as_ref()?.1.as_ref()?.heat(col, self.rows[row][col].as_deref())
     }

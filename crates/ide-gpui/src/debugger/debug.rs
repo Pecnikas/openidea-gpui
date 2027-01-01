@@ -835,7 +835,7 @@ impl Debugger {
         self.missing.as_ref()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn end_session_for_test(&mut self, name: &str, config: ide_run::RunConfig, cx: &mut Context<Self>) {
         self.finished = Some(Finished {
             name: name.into(),
@@ -847,7 +847,7 @@ impl Debugger {
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn started_for_test(&mut self, id: DebugSessionId, config: ide_run::RunConfig, cx: &mut Context<Self>) {
         self.started(Ok(Started::Session(id, None, None)), Some(config), cx);
     }
@@ -3472,7 +3472,7 @@ impl Debugger {
     }
 
     /// An install of js-debug that offered `retry` ends with `result`, without downloading anything.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn finish_install_for_test(
         &mut self,
         retry: (PathBuf, ide_run::RunConfig),
