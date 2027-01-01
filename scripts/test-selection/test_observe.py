@@ -20,11 +20,16 @@ CARGO = f"""\ufeff{AT}##[group]ide-host --test svn
 {AT}error: could not compile `ide-lsp` (test "mock_server") due to 1 previous error
 {AT}error: could not compile `ide-vcs` (lib test) due to 1 previous error
 """
-NEXTEST = f"""{AT}        FAIL [   0.101s] ( 12/990) ide-host::vcs svn::commits
-{AT}   TRY 1 FAIL [   0.101s] (─────────) ide-host::vcs svn::updates
-{AT}   FLAKY 2/2 [   0.101s] ( 13/990) ide-host::vcs svn::updates
-{AT}     TIMEOUT [ 600.101s] ( 14/990) ide-host ops::waits
-{AT}        PASS [   0.101s] ( 15/990) ide-host::vcs svn::adds
+NEXTEST = f"""{AT}  TRY 1 ABRT [   0.006s] (───) ide-host::vcs svn::aborts
+{AT}   DELAY 2/2 by   1.000s (───) ide-host::vcs svn::aborts
+{AT}        PASS [   0.010s] (1/6) ide-host good
+{AT}\x1b[35;1m  TRY 1 FAIL\x1b[0m [   0.010s] (───) \x1b[35;1mide-host\x1b[0m \x1b[36mops::\x1b[0m\x1b[34;1mbad\x1b[0m
+{AT}  TRY 1 FAIL [   0.008s] (───) ide-host::vcs svn::flaky
+{AT}  TRY 2 ABRT [   0.007s] (2/6) ide-host::vcs svn::aborts
+{AT}  TRY 2 PASS [   0.010s] (4/6) ide-host::vcs svn::flaky
+{AT}TRY 2 TRMNTG [>  2.000s] (───) ide-host::vcs svn::hangs
+{AT}   TRY 2 TMT [   2.002s] (6/6) ide-host::vcs svn::hangs
+{AT} FLKY-FL 2/2 [   0.010s] (4/6) ide-host::vcs svn::flaky
 """
 
 
@@ -43,8 +48,8 @@ class FailuresTest(unittest.TestCase):
 
     def test_nextest(self):
         failed, flaky = observe.failures(NEXTEST)
-        self.assertEqual(failed, {("ide-host", "vcs", "svn::commits"), ("ide-host", "lib", "ops::waits")})
-        self.assertEqual(flaky, {("ide-host", "vcs", "svn::updates")})
+        self.assertEqual(failed, {("ide-host", "vcs", "svn::aborts"), ("ide-host", "vcs", "svn::hangs"), ("ide-host", "lib", "ops::bad")})
+        self.assertEqual(flaky, {("ide-host", "vcs", "svn::flaky")})
 
 
 def record(branch="a", tree="1", failed=(), planned=False, jobs=None, flaky=(), event="pull_request"):
