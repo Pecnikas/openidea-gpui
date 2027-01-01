@@ -354,6 +354,7 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
         if manifests::npm::applies(file) {
             problems.extend(manifests::npm::check(file, context));
         }
+        problems.extend(manifests::links::check(file));
     }
     problems.sort_by_key(|p| (p.span.start, p.span.end));
     problems
@@ -384,13 +385,20 @@ pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<T
         Format::Dockerfile => docker::definition(file, offset, context),
         Format::Dockerignore | Format::Ignore | Format::CodeOwners => rules::definition(file, offset, context),
         Format::Yaml => in_compose(file, |d| compose::definition(file, d, offset, context)).unwrap_or_default(),
-        Format::Json if manifests::npm::applies(file) => manifests::npm::definition(file.text, offset),
+        Format::Json if manifests::npm::applies(file) => {
+            let scripts = manifests::npm::definition(file.text, offset);
+            if scripts.is_empty() { manifests::links::definition(file, offset, context) } else { scripts }
+        }
+        Format::Toml | Format::Json | Format::Jsonc => manifests::links::definition(file, offset, context),
         format => format.support().map(|s| s.definition(file, offset, context)).unwrap_or_default(),
     }
 }
 
 /// The usages of the name at `offset`, when that takes more than [`names`].
 pub fn references(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
+    if file.format == Format::Toml {
+        return manifests::links::references(file, offset, context);
+    }
     file.format.support().map(|s| s.references(file, offset, context)).unwrap_or_default()
 }
 
@@ -505,6 +513,7 @@ pub fn names(file: File<'_>) -> Vec<names::Names> {
         Format::Xml => xml::names(file.text),
         Format::Yaml if too_deep(file.text).is_none() => yaml::names(file.text),
         Format::Json if manifests::npm::applies(file) => manifests::npm::names(file.text),
+        Format::Toml => manifests::links::names(file),
         Format::Dotenv => plain::names(file.format, file.path, file.text),
         _ => Vec::new(),
     }

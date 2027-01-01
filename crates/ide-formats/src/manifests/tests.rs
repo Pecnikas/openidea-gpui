@@ -214,11 +214,15 @@ fn cargo_dependencies_and_features() {
         "Package serde",
         "Package tokio",
         "Separator ?/",
+        "Package serde",
         "Version 1.0",
+        "Package anyhow",
         "Range =",
         "Version 1.0.5",
+        "Package core",
         "Source ../core",
         "Package my-core",
+        "Package log",
         "Package tokio",
         "Range >=",
         "Version 1",
@@ -226,7 +230,9 @@ fn cargo_dependencies_and_features() {
         "Range <",
         "Version 2",
         "Source https://a.b/c",
+        "Package nix",
         "Version 0.27",
+        "Package rand",
         "Version 0.8",
         "Source crates/*",
     ];
@@ -238,7 +244,10 @@ fn cargo_dependencies_and_features() {
 fn a_string_or_list_that_is_not_closed_ends_where_the_next_thing_starts() {
     let text =
         "[dependencies]\na = \"1.0\nb = \"2.0\"\n[workspace]\nmembers = [\n  \"x\",\n[package]\nversion = \"3.0\"\n";
-    assert_eq!(parts(Manifest::Cargo, text), ["Version 1.0", "Version 2.0", "Source x", "Version 3.0"]);
+    assert_eq!(
+        parts(Manifest::Cargo, text),
+        ["Package a", "Version 1.0", "Package b", "Version 2.0", "Source x", "Version 3.0"]
+    );
     let list = "[project]\ndependencies = [\n  \"a>1\",\nversion = \"2\"\n";
     assert_eq!(parts(Manifest::Pyproject, list), ["Package a", "Range >", "Version 1", "Version 2"]);
 }
@@ -280,10 +289,13 @@ fn pyproject_entry_points_and_tools() {
         "Version 3.11",
         "Separator :",
         "Program main",
+        "Package python",
         "Range ^",
         "Version 3.11",
+        "Package web",
         "Range ~",
         "Version 1",
+        "Package lib",
         "Source ../lib",
         "Source https://a.b/c",
     ];
