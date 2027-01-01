@@ -484,7 +484,8 @@ pub(super) fn user_input(prompt: &Value) -> Vec<Value> {
             }
             "resource" => {
                 let r = b.get("resource")?;
-                let path = crate::images::uri_path(r.get("uri").and_then(Value::as_str).unwrap_or_default());
+                let path =
+                    crate::conversation::images::uri_path(r.get("uri").and_then(Value::as_str).unwrap_or_default());
                 if let Some(text) = r.get("text").and_then(Value::as_str) {
                     Some(json!({ "type": "text", "text": format!("<file path=\"{path}\">\n{text}\n</file>") }))
                 } else if !path.is_empty() {
@@ -494,7 +495,7 @@ pub(super) fn user_input(prompt: &Value) -> Vec<Value> {
                 }
             }
             "resource_link" => {
-                Some(json!({ "type": "text", "text": crate::images::uri_path(b.get("uri")?.as_str()?) }))
+                Some(json!({ "type": "text", "text": crate::conversation::images::uri_path(b.get("uri")?.as_str()?) }))
             }
             _ => None,
         })
@@ -590,7 +591,7 @@ pub(super) fn tool_call(item: &Value, done: bool, cwd: Option<&str>, output: Opt
         "imageView" => {
             let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
             call.insert("locations".into(), json!([{ "path": path }]));
-            if done && let Some(image) = crate::images::from_file(std::path::Path::new(path)) {
+            if done && let Some(image) = crate::conversation::images::from_file(std::path::Path::new(path)) {
                 call.insert("content".into(), json!([image_content(&image)]));
             }
             (format!("View {}", display_path(path, cwd)), "read")
@@ -628,7 +629,7 @@ pub(super) fn tool_call(item: &Value, done: bool, cwd: Option<&str>, output: Opt
 }
 
 fn image_content(image: &crate::model::AgentImage) -> Value {
-    json!({ "type": "content", "content": crate::images::content(image) })
+    json!({ "type": "content", "content": crate::conversation::images::content(image) })
 }
 
 /// A generated image: inline (base64 PNG) or, when codex saved it, the file.
@@ -642,7 +643,7 @@ fn generated_image(item: &Value) -> Option<crate::model::AgentImage> {
         };
         return Some(crate::model::AgentImage { mime_type: image.media_type().into(), ..image });
     }
-    crate::images::from_file(std::path::Path::new(item.get("savedPath")?.as_str()?))
+    crate::conversation::images::from_file(std::path::Path::new(item.get("savedPath")?.as_str()?))
 }
 
 /// Ends the compaction `id` left open by a turn that ended with `status` and maybe an `error`.
@@ -702,7 +703,7 @@ fn command_title(item: &Value, cwd: Option<&str>) -> (String, &'static str, Vec<
     let line = item.get("command").and_then(Value::as_str).unwrap_or_default();
     // Codex classifies few of the commands it runs in PowerShell.
     if actions.iter().all(|a| ty(a) == "unknown")
-        && let Some(script) = crate::powershell_script(line)
+        && let Some(script) = crate::conversation::shell_script::powershell_script(line)
         && let Some(title) = powershell::title(&script, cwd)
     {
         return title;
@@ -1001,7 +1002,8 @@ pub(super) fn background_terminals(page: &Value) -> Vec<(String, String)> {
         .filter_map(|t| {
             let process = t.get("processId").and_then(Value::as_str).filter(|p| !p.is_empty())?;
             let command = t.get("command").and_then(Value::as_str).unwrap_or_default();
-            let description = crate::shell_script(command).unwrap_or_else(|| command.to_owned());
+            let description =
+                crate::conversation::shell_script::shell_script(command).unwrap_or_else(|| command.to_owned());
             Some((process.to_owned(), description))
         })
         .collect()
@@ -1040,7 +1042,10 @@ pub(super) fn command_approval_title(params: &Value, item: Option<&Value>) -> St
         return format!("Allow network access to {host}");
     }
     match approval_command(params, item) {
-        Some(command) => format!("Run {}", crate::shell_script(command).unwrap_or_else(|| command.to_owned())),
+        Some(command) => format!(
+            "Run {}",
+            crate::conversation::shell_script::shell_script(command).unwrap_or_else(|| command.to_owned())
+        ),
         None => "Run a command".to_owned(),
     }
 }
@@ -1069,17 +1074,17 @@ pub(super) fn history(thread: &Value, cwd: Option<&str>) -> Vec<Value> {
                             )),
                             Some("image") => {
                                 let url = c.get("url").and_then(Value::as_str).unwrap_or_default();
-                                let content = crate::images::from_uri(url).map_or_else(
+                                let content = crate::conversation::images::from_uri(url).map_or_else(
                                     || json!({ "type": "resource_link", "uri": url, "name": "image" }),
-                                    |image| crate::images::content(&image),
+                                    |image| crate::conversation::images::content(&image),
                                 );
                                 out.push(json!({ "sessionUpdate": "user_message_chunk", "content": content }));
                             }
                             Some("localImage") => {
                                 let path = c.get("path").and_then(Value::as_str).unwrap_or_default();
-                                out.push(match crate::images::from_file(std::path::Path::new(path)) {
+                                out.push(match crate::conversation::images::from_file(std::path::Path::new(path)) {
                                     Some(image) => json!({ "sessionUpdate": "user_message_chunk",
-                                        "content": crate::images::content(&image) }),
+                                        "content": crate::conversation::images::content(&image) }),
                                     None => chunk("user_message_chunk", path),
                                 });
                             }
@@ -1186,7 +1191,7 @@ fn str_of(v: &Value, key: &str) -> Option<String> {
 pub(super) fn mcp_config(params: &Value) -> Option<Value> {
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(std::path::PathBuf::from);
     let cwd = params.get("cwd").and_then(Value::as_str).map_or_else(|| std::path::Path::new("."), std::path::Path::new);
-    let external = crate::mcp::codex_external_server_names(home.as_deref(), cwd);
+    let external = crate::extensions::mcp::codex_external_server_names(home.as_deref(), cwd);
     mcp_config_with_external(params, &external)
 }
 
