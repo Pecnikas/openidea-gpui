@@ -1,7 +1,7 @@
 //! What Django and Jinja2 templates refer to in the project (templates, URL names, static files, tag libraries), read once and
 //! again after a file of theirs changes, and the answers for a template: completion, declarations, problems.
 
-use super::routes;
+use crate::ops::routes;
 use crate::{Host, Project};
 use ide_command::command;
 use ide_core::{IdeResult, IpcPath};
@@ -99,7 +99,7 @@ async fn project(host: &Host, window: &str) -> IdeResult<Arc<DjangoProject>> {
     let (names, endpoints) = routes::url_names(host, window).await?;
     let found = host
         .blocking(move || {
-            let packages = super::pytest_fixtures::interpreter_site_packages(&project);
+            let packages = crate::ops::pytest_fixtures::interpreter_site_packages(&project);
             let mut found = scan(&project, &packages);
             found.open_urls = names.open;
             found.urls = names

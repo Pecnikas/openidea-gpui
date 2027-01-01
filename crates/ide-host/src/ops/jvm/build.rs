@@ -4,15 +4,15 @@ mod container;
 #[cfg(test)]
 mod member_pom_tests;
 mod source_encoding;
-pub(super) mod workspace;
-pub(super) mod workspace_links;
+pub(in crate::ops) mod workspace;
+pub(in crate::ops) mod workspace_links;
 mod workspace_maven;
 
-use super::dependencies::{
+use crate::ops::Channel;
+use crate::ops::dependencies::{
     MavenCentralArtifacts, MavenCentralArtifactsByName, MavenCentralGroups, MavenCentralVersions,
 };
-use super::{blocking, blocking_value};
-use crate::ops::Channel;
+use crate::ops::{blocking, blocking_value};
 use crate::{Host, Project};
 use ide_command::command;
 
@@ -165,13 +165,13 @@ pub(crate) fn skip_build_dir<'a>(root: &'a Path, settings: &'a Settings) -> impl
     move |dir| dir.strip_prefix(root).is_ok_and(|rel| excludes.is_excluded(rel))
 }
 
-pub(super) fn has_maven_projects(root: &Path, settings: &Settings) -> bool {
+pub(in crate::ops) fn has_maven_projects(root: &Path, settings: &Settings) -> bool {
     ide_build::maven::has_projects_skipping(root, &settings.languages.java.maven, skip_build_dir(root, settings))
 }
 
 /// The build model as [`sync_options`] syncs it: a load that differs in the JDK or the linked
 /// projects finds its own last sync out of date.
-pub(super) fn load_synced(root: &Path, cache: &Path, settings: &Settings) -> BuildModel {
+pub(in crate::ops) fn load_synced(root: &Path, cache: &Path, settings: &Settings) -> BuildModel {
     ide_build::load_linked_with_jdk(
         root,
         cache,
@@ -187,7 +187,7 @@ pub(super) fn load_synced(root: &Path, cache: &Path, settings: &Settings) -> Bui
 
 /// Report directories are searched only in the projects of the launched build, not
 /// every nested build under the opened project. Maven's reactor may include siblings.
-pub(super) fn junit_report_modules(scope: &workspace::Scope, cwd: &Path, tool: BuildTool) -> Vec<PathBuf> {
+pub(in crate::ops) fn junit_report_modules(scope: &workspace::Scope, cwd: &Path, tool: BuildTool) -> Vec<PathBuf> {
     let cwd = ide_core::project_roots::resolve(&scope.root, cwd);
     match tool {
         BuildTool::Maven => {
@@ -211,7 +211,7 @@ pub(super) fn junit_report_modules(scope: &workspace::Scope, cwd: &Path, tool: B
 }
 
 /// The JDK `<activation><jdk>` profiles are matched against.
-pub(super) fn maven_jdk_version(root: &Path, settings: &Settings) -> Option<u32> {
+pub(in crate::ops) fn maven_jdk_version(root: &Path, settings: &Settings) -> Option<u32> {
     ide_sdk::apply::maven_jdk(root, settings, None).map(|jdk| jdk.major)
 }
 
@@ -243,7 +243,7 @@ fn sync_options(
 /// POM navigation follows the same profile choices as the last Maven sync and
 /// resolves JDK-activated profiles with the project's selected Maven runtime. `dir` is where Maven
 /// runs for the POM ([`workspace::maven_dir`]).
-pub(super) fn pom_navigation_options(scope: &workspace::Scope, dir: &Path) -> PomNavigationOptions {
+pub(in crate::ops) fn pom_navigation_options(scope: &workspace::Scope, dir: &Path) -> PomNavigationOptions {
     let maven = &scope.settings.languages.java.maven;
     // A relative file in Settings is in the project's folder, the one `-s` names in Maven's.
     let settings_dir = if maven.user_settings.trim().is_empty() { dir } else { &scope.root };
@@ -264,7 +264,7 @@ pub(super) fn pom_navigation_options(scope: &workspace::Scope, dir: &Path) -> Po
 /// The toolchain a CMake profile names, resolved at launch time. A name that no longer exists
 /// is an error: falling back to the default toolchain would build with another one, or on this
 /// machine, without saying so.
-pub(super) fn cmake_toolchain<'a>(
+pub(in crate::ops) fn cmake_toolchain<'a>(
     settings: &'a Settings,
     name: Option<&str>,
 ) -> IdeResult<Option<&'a ide_core::settings::Toolchain>> {
@@ -280,13 +280,13 @@ pub(super) fn cmake_toolchain<'a>(
 
 /// The toolchain a CMake configuration names, empty for the default one; `None` for a
 /// configuration of no CMake profile.
-pub(super) fn cmake_toolchain_of(config: &ide_run::RunConfig) -> Option<&str> {
+pub(in crate::ops) fn cmake_toolchain_of(config: &ide_run::RunConfig) -> Option<&str> {
     config.extras.params.get("cmakeToolchain").map(String::as_str)
 }
 
 /// The Docker toolchain a CMake profile names (`None` = the default one), when it is one: a
 /// build in it happens in a container, so what it produces stays there.
-pub(super) fn cmake_container<'a>(
+pub(in crate::ops) fn cmake_container<'a>(
     settings: &'a Settings,
     name: Option<&str>,
 ) -> IdeResult<Option<&'a ide_core::settings::Toolchain>> {
@@ -295,7 +295,7 @@ pub(super) fn cmake_container<'a>(
 
 /// Runs a CMake configuration in its profile's container when its toolchain is a Docker one:
 /// the binary a build there produced is only runnable there.
-pub(super) fn wrap_cmake_container(
+pub(in crate::ops) fn wrap_cmake_container(
     config: &mut ide_run::RunConfig,
     root: &Path,
     settings: &Settings,
@@ -735,8 +735,8 @@ pub async fn build_compile_database(
     let result = blocking(move || compile::compdb::generate(&root, &Default::default(), &token, |_, _| {})).await;
     host.end_request(request);
     let database = result?;
-    for server in super::lsp::lsp_servers(host, window)?.into_iter().filter(|s| s.name == "clangd") {
-        super::lsp::lsp_restart(host, window, server.id).await.ok();
+    for server in crate::ops::lsp::lsp_servers(host, window)?.into_iter().filter(|s| s.name == "clangd") {
+        crate::ops::lsp::lsp_restart(host, window, server.id).await.ok();
     }
     Ok(database)
 }
@@ -1357,7 +1357,7 @@ async fn refresh_library_archives(
 
 /// Shows open decompiled classes again whose class file or archive changed since it was read, or
 /// whose archive is one of `archives`.
-pub(super) async fn refresh_changed_classes(
+pub(in crate::ops) async fn refresh_changed_classes(
     lsp: &Arc<ide_lsp::LspManager>,
     documents: &Arc<ide_workspace::Documents>,
     archives: HashSet<PathBuf>,
@@ -1392,7 +1392,7 @@ pub(super) async fn refresh_changed_classes(
 
 /// The POM of the Maven module `pom` (project-relative) and its parents in the project, nearest
 /// first, with their texts.
-pub(super) fn pom_and_parents(
+pub(in crate::ops) fn pom_and_parents(
     project: &Project,
     config: &Path,
     pom: &str,
@@ -1762,7 +1762,7 @@ pub async fn maven_pom_model_problems(
 }
 
 /// Decodes the POM path carried by an `effective-pom:<hex of its JSON>/effective-pom.xml` URI.
-pub(super) fn effective_pom_uri_pom(uri: &str) -> Option<String> {
+pub(in crate::ops) fn effective_pom_uri_pom(uri: &str) -> Option<String> {
     let hex = uri.strip_prefix("effective-pom:")?.split('/').next()?;
     if hex.is_empty() || hex.len() % 2 != 0 {
         return None;
@@ -2493,11 +2493,11 @@ pub(crate) async fn run_menu_build(
         if single {
             let model = with_maven_sync_options(load(&root, &cache, &settings), &cache);
             let served = match file.as_deref() {
-                Some(module) => super::java::served_by_service(&root, &model, &settings, module),
-                None => super::java::project_served_by_service(&model, &settings),
+                Some(module) => crate::ops::java::served_by_service(&root, &model, &settings, module),
+                None => crate::ops::java::project_served_by_service(&model, &settings),
             };
             if served {
-                let service = super::java::ServiceBuild {
+                let service = crate::ops::java::ServiceBuild {
                     service: &service,
                     data_dir: &data_dir,
                     root: &root,
@@ -2567,11 +2567,11 @@ pub(crate) async fn run_menu_build(
         let _ = on_event.send(BuildEvent::Progress { message: "Preparing build…".into(), fraction: None });
         let plan = if let Some(id) = cmake {
             launch_caches.push(cache.clone());
-            let configs = super::run::cmake_configs(&root, &settings, &config_dir)?;
+            let configs = crate::ops::run::cmake_configs(&root, &settings, &config_dir)?;
             match cmake_plan(&root, kind, &configs, &id, &settings, &docker_dir) {
                 Ok(plan) => plan,
                 Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => {
-                    let configs = super::run::project_configs(&root, &settings, &config_dir)?;
+                    let configs = crate::ops::run::project_configs(&root, &settings, &config_dir)?;
                     cmake_plan(&root, kind, &configs, &id, &settings, &docker_dir)?
                 }
                 Err(e) => return Err(e),
@@ -2798,7 +2798,7 @@ pub(crate) async fn run_menu_build(
 /// `clear` clears earlier diagnostics once the service builds; its messages are published.
 #[allow(clippy::too_many_arguments)]
 fn service_build_result(
-    service: &super::java::ServiceBuild,
+    service: &crate::ops::java::ServiceBuild,
     target: Target,
     kind: BuildKind,
     clear: &dyn Fn(),
@@ -2849,7 +2849,7 @@ fn plan_compile_file(
     }
     let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let workspace::Scope { root, cache, settings } = scope;
-    let encoding = super::java::source_encoding(documents, file);
+    let encoding = crate::ops::java::source_encoding(documents, file);
     let model = with_maven_sync_options(load(root, cache, settings), cache);
     if compile::single_file_target(root, &model, file).is_ok() {
         on_progress(format!("Resolving classpath for {name}…"));
@@ -2915,8 +2915,8 @@ pub async fn build_compile_file(
             }
         };
         {
-            if super::java::served_by_service(&scope.root, &model, &scope.settings, &file) {
-                let service = super::java::ServiceBuild {
+            if crate::ops::java::served_by_service(&scope.root, &model, &scope.settings, &file) {
+                let service = crate::ops::java::ServiceBuild {
                     service: &service,
                     data_dir: &data_dir,
                     root: &scope.root,

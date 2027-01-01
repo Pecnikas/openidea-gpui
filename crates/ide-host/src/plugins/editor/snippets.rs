@@ -29,7 +29,7 @@ struct Snippet {
     description: Option<String>,
 }
 
-pub(super) fn declaration(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn declaration(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     pkg.manifest.needs_api("contributes.snippets", 4)?;
     let d: Decl = decode("snippets", decl)?;
     if d.language.is_empty()

@@ -1,8 +1,8 @@
 //! What Kotlin sources compile against, as far as the IDE knows it: from a Java language server that has imported the
 //! project. Nothing is started, built or resolved for it.
 
-use super::super::build::{load, workspace};
 use crate::Host;
+use crate::ops::build::{load, workspace};
 use ide_build::BuildModel;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::path::{Path, PathBuf};
@@ -31,7 +31,7 @@ pub async fn kotlin_classpath(
     host.require_trust(window)?;
     let project = host.project(window)?;
     let (owner, token) = (project.clone(), cancel.clone());
-    let (alone, modules, jdk) = super::super::blocking(move || {
+    let (alone, modules, jdk) = crate::ops::blocking(move || {
         let scope = workspace::scope_for(&owner, &path)?;
         let model = load(&scope.root, &scope.cache, &scope.settings);
         let alone = path.is_file();
@@ -60,7 +60,7 @@ pub async fn kotlin_classpath(
         let Some(found) = answers.get(&module) else { return Ok(None) };
         all.push((module, found.clone()));
     }
-    let entries = super::super::blocking(move || Ok(usable(all, alone))).await?;
+    let entries = crate::ops::blocking(move || Ok(usable(all, alone))).await?;
     let (jdk_home, jdk_major) = jdk.map_or((None, None), |j| (Some(j.home), Some(j.major)));
     Ok(entries.map(|entries| KotlinClasspath { entries, jdk_home, jdk_major }))
 }

@@ -332,7 +332,7 @@ fn granted_to(root: &Path, config: &RunConfig, source: String) -> Grant {
 }
 
 /// The variables of `config` that only its process may see; none for a run that was changed since it was granted them.
-pub(super) async fn secret_environment(project: &Project, config: &RunConfig) -> IdeResult<SecretEnv> {
+pub(in crate::ops) async fn secret_environment(project: &Project, config: &RunConfig) -> IdeResult<SecretEnv> {
     let Some(ticket) = config.extras.params.get(GRANT) else { return Ok(SecretEnv::default()) };
     let grant = GRANTS.lock().get(ticket).cloned();
     match grant.filter(|g| *g == granted_to(&project.root, config, g.source.clone())) {

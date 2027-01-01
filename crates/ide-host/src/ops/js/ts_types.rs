@@ -2,13 +2,13 @@
 //! tsserver's implementations give the subtypes, and the `extends` / `implements` clauses resolved by definition give
 //! the supertypes.
 
-use super::{doc, lsp};
 use crate::Host;
+use crate::ops::{doc, lsp};
 use ide_core::{DocId, IdeResult, Location, OutlineItem, Pos, Range, RequestId, SymbolKind};
 use ide_lsp::types::{GotoKind, HierarchyDirection, HierarchyItem};
 use std::path::Path;
 
-pub(super) fn applies(path: &Path) -> bool {
+pub(in crate::ops) fn applies(path: &Path) -> bool {
     matches!(
         path.extension().and_then(|e| e.to_str()),
         Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs")
@@ -42,7 +42,7 @@ fn item(name: String, kind: SymbolKind, path: ide_core::IpcPath, uri: Option<Str
 
 /// A name of a supertype clause and where its last segment starts (`ns.Base<T>`: `Base`).
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct Written {
+pub(in crate::ops) struct Written {
     pub name: String,
     pub at: Pos,
     /// Written after `implements`: an interface.
@@ -51,7 +51,7 @@ pub(super) struct Written {
 
 /// The types named in the `extends` and `implements` clauses of a declaration whose header starts at `from` in
 /// `text`, up to the `{` of its body; type arguments are skipped.
-pub(super) fn supertypes_written(text: &str, from: Pos) -> Vec<Written> {
+pub(in crate::ops) fn supertypes_written(text: &str, from: Pos) -> Vec<Written> {
     struct Scan {
         out: Vec<Written>,
         clause: Option<bool>,
@@ -117,7 +117,7 @@ pub(super) fn supertypes_written(text: &str, from: Pos) -> Vec<Written> {
 }
 
 /// The name of the class or interface declared at `range` of `text` (a file's text), and which of the two it is.
-pub(super) fn declared_at(text: &str, range: &Range) -> Option<(String, SymbolKind)> {
+pub(in crate::ops) fn declared_at(text: &str, range: &Range) -> Option<(String, SymbolKind)> {
     let line = text.lines().nth(range.start.line as usize)?;
     let mut byte = 0;
     let mut col = 0u32;
@@ -149,7 +149,7 @@ pub(super) fn declared_at(text: &str, range: &Range) -> Option<(String, SymbolKi
 
 /// Where the body of the declaration that starts at `from` ends: after the `}` that closes its first `{`. Strings,
 /// template literals and comments are skipped.
-pub(super) fn body_end(text: &str, from: Pos) -> Option<Pos> {
+pub(in crate::ops) fn body_end(text: &str, from: Pos) -> Option<Pos> {
     let mut depth = 0u32;
     let mut quote: Option<char> = None;
     let mut block_comment = false;
@@ -217,7 +217,12 @@ fn located(name: String, kind: SymbolKind, place: Location, text: Option<&str>) 
 }
 
 /// The class or interface at `pos` of `doc`, as the root of its hierarchy.
-pub(super) async fn prepare(host: &Host, window: &str, doc: DocId, pos: Pos) -> IdeResult<Option<HierarchyItem>> {
+pub(in crate::ops) async fn prepare(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    pos: Pos,
+) -> IdeResult<Option<HierarchyItem>> {
     let outline = doc::doc_outline(host, window, doc).await?;
     let Some(decl) = declaration_at(&outline, pos) else { return Ok(None) };
     let info = doc::doc_snapshot(host, window, doc).await?;
@@ -228,7 +233,7 @@ pub(super) async fn prepare(host: &Host, window: &str, doc: DocId, pos: Pos) -> 
 }
 
 /// The direct supertypes or subtypes of the class or interface at `pos` of `doc`.
-pub(super) async fn related(
+pub(in crate::ops) async fn related(
     host: &Host,
     window: &str,
     doc: DocId,

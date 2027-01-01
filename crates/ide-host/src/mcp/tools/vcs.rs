@@ -279,7 +279,7 @@ By default all Git repositories are returned.",
                 .map(|r| (r.root.into_path_buf(), (r.head, r.unavailable)))
                 .collect();
             let wanted = call.opt_str("repositoryPathRelativeToProject")?;
-            let paths = super::search::PathScope::of(&call)?;
+            let paths = crate::mcp::search::PathScope::of(&call)?;
             let git = git_executable(&call);
             // The repository asked for, or those holding the folders of `paths`.
             let targets: Vec<PathBuf> = match &wanted {
@@ -387,7 +387,7 @@ By default all Git repositories are returned.",
     ))
     .param(Param::optional("includeUntracked", ParamType::Boolean, "Whether to include untracked files"))
     .param(Param::optional("includeIgnored", ParamType::Boolean, "Whether to include ignored files"))
-    .param(super::search::paths_param())
+    .param(crate::mcp::search::paths_param())
     .param(Param::optional("limit", ParamType::Integer, "Entries to return per repository at most (default 100)"))
     .param(Param::optional("offset", ParamType::Integer, OFFSET))
 }

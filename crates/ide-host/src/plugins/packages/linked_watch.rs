@@ -4,9 +4,9 @@
 //! Every linked plugin folder is watched recursively. The watcher already coalesces a
 //! burst (a write-then-rename, a build touching many files) into one batch, so a batch
 //! with a relevant change marks its folder as changed and wakes the event pump
-//! ([`super::PluginHost::event_wake`]); [`super::PluginHost::flush_events_at`] then
+//! ([`crate::plugins::PluginHost::event_wake`]); [`crate::plugins::PluginHost::flush_events_at`] then
 //! reloads the plugin right away. Installed copies and project plugins are never watched.
-use super::event_wake::EventWake;
+use crate::plugins::event_wake::EventWake;
 use ide_core::NullSink;
 use ide_vfs::{FsBatch, Watcher};
 use parking_lot::Mutex;
@@ -18,7 +18,7 @@ use std::sync::Arc;
 const SKIPPED_DIRS: [&str; 3] = [".git", "target", "node_modules"];
 
 #[derive(Default)]
-pub(super) struct LinkedWatches {
+pub(in crate::plugins) struct LinkedWatches {
     watchers: Mutex<BTreeMap<PathBuf, Watcher>>,
     /// Folders with a change that has not been reloaded yet.
     changed: Arc<Mutex<BTreeSet<PathBuf>>>,

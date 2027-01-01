@@ -1,7 +1,7 @@
 //! Project-owned registrations, retained across idle instance reclamation.
-use super::api::{PluginApi, Shared};
-use super::{PluginEvent, PluginHost};
 use crate::Host;
+use crate::plugins::api::{PluginApi, Shared};
+use crate::plugins::{PluginEvent, PluginHost};
 use ide_command::command;
 use ide_core::{IdeError, IdeResult};
 use ide_plugin::{HostError, PluginRunTarget};
@@ -19,7 +19,7 @@ pub struct RegisteredRunTarget {
     pub prompt: bool,
 }
 
-pub(super) type Targets = std::collections::BTreeMap<(PathBuf, String), RegisteredRunTarget>;
+pub(in crate::plugins) type Targets = std::collections::BTreeMap<(PathBuf, String), RegisteredRunTarget>;
 fn selector(plugin: &str, id: &str) -> String {
     format!("plugin-target:{}:{plugin}{id}", plugin.len())
 }
@@ -28,7 +28,7 @@ impl Shared {
         let key = format!("{}\0{id}", root.display());
         self.data_dir.join(".run-target-answers").join(blake3::hash(key.as_bytes()).to_hex().as_str())
     }
-    pub(super) fn withdraw_run_targets(&self, plugin: Option<&str>, root: Option<&Path>) {
+    pub(in crate::plugins) fn withdraw_run_targets(&self, plugin: Option<&str>, root: Option<&Path>) {
         let mut targets = self.run_targets.lock();
         let before = targets.len();
         targets.retain(|(r, _), t| !(plugin.is_none_or(|p| p == t.plugin_id) && root.is_none_or(|path| path == r)));
@@ -39,7 +39,7 @@ impl Shared {
     }
 }
 impl PluginApi {
-    pub(super) fn register_target(
+    pub(in crate::plugins) fn register_target(
         &self,
         root: &Path,
         target: PluginRunTarget,
@@ -87,7 +87,7 @@ impl PluginApi {
         self.shared.sink.emit(None, PluginEvent::RunTargetsChanged);
         Ok(())
     }
-    pub(super) fn unregister_target(&self, root: &Path, id: &str) {
+    pub(in crate::plugins) fn unregister_target(&self, root: &Path, id: &str) {
         if self.shared.run_targets.lock().remove(&(root.into(), selector(self.pkg.id(), id))).is_some() {
             self.shared.sink.emit(None, PluginEvent::RunTargetsChanged);
         }

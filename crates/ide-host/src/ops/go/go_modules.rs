@@ -1,7 +1,7 @@
 //! Add Go Module: the public modules pkg.go.dev knows for a query, and the versions of one module as `go list`
 //! sees them. A query that Go's own settings call private is never sent to pkg.go.dev.
-use super::dependencies::{GoModules, go_source};
 use crate::Host;
+use crate::ops::dependencies::{GoModules, go_source};
 use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, RequestId};
 use ide_workspace::dependencies::go::listed_versions;

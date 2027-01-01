@@ -131,7 +131,7 @@ pub async fn xcode_bsp_generate(host: &Host, window: &str, tool: String, contain
     }
     let project = host.project(window)?;
     let root = project.root.clone();
-    super::blocking(move || {
+    crate::ops::blocking(move || {
         let search = ide_core::tool_path::search_path_in(&root);
         let exe = ide_core::tool_path::find_command(&tool, &search, &root)
             .ok_or_else(|| IdeError::unavailable(format!("{tool} is not installed")))?;
@@ -225,7 +225,7 @@ pub async fn xcode_index_build(host: &Host, window: &str) -> IdeResult<XcodeInde
         return Ok(XcodeIndexBuild::NotNeeded);
     };
     let sink = project.sink.clone();
-    let result = super::blocking(move || {
+    let result = crate::ops::blocking(move || {
         let result = index_build(&running.root, &build_root, &sink, &running.build.cancel);
         drop(running);
         result

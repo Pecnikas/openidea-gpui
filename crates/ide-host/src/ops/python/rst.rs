@@ -31,7 +31,7 @@ pub async fn rst_preview(
     let config_dir = host.config_dir.clone();
     let cancel = host.begin_project_request(window, request);
     let result = blocking(move || {
-        let python = super::sdk::effective_python(&config_dir, &project, path.parent()).ok_or_else(|| {
+        let python = crate::ops::sdk::effective_python(&config_dir, &project, path.parent()).ok_or_else(|| {
             IdeError::unavailable("Choose a Python interpreter for the project to preview reStructuredText.")
         })?;
         render(&python, &path, &text, Some(&cancel))

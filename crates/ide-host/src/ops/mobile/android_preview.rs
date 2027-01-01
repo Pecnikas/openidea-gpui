@@ -1,9 +1,9 @@
 //! Android XML layout and Jetpack Compose preview commands: status, verified engine installation,
 //! x64/native JDK 21+ download, PNG cache management, ASM `@Preview` discovery, and resident worker rendering.
 
-use super::blocking;
-use super::build as build_ops;
 use crate::ops::Channel;
+use crate::ops::blocking;
+use crate::ops::build as build_ops;
 use crate::{Host, Project};
 use ide_android_preview::cache::{CacheMeta, CacheStats, DEFAULT_MAX_CACHED_PNGS, PreviewCache};
 use ide_android_preview::compose::{

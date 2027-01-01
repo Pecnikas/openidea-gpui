@@ -50,14 +50,14 @@ struct Decl {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Agent {
+pub(in crate::plugins) struct Agent {
     /// The jar, resolved inside the package.
-    pub(super) jar: PathBuf,
-    pub(super) args: Option<String>,
-    pub(super) vm_options: Vec<String>,
-    pub(super) jdk: Option<String>,
+    pub(in crate::plugins) jar: PathBuf,
+    pub(in crate::plugins) args: Option<String>,
+    pub(in crate::plugins) vm_options: Vec<String>,
+    pub(in crate::plugins) jdk: Option<String>,
     /// The executor title: only launches through it get the agent.
-    pub(super) executor: Option<String>,
+    pub(in crate::plugins) executor: Option<String>,
 }
 
 /// Agents of enabled plugins.
@@ -68,7 +68,7 @@ pub struct JavaAgents {
 }
 
 impl JavaAgents {
-    pub(super) fn for_plugin(&self, plugin: &str) -> Option<Agent> {
+    pub(in crate::plugins) fn for_plugin(&self, plugin: &str) -> Option<Agent> {
         self.items.read().iter().find(|(_, id, _)| id == plugin).map(|(_, _, agent)| agent.clone())
     }
 
@@ -213,14 +213,14 @@ fn resolve(dir: &Path, rel: &Path) -> Result<PathBuf, String> {
 
 /// The jar the package at `dir` declares, for recording its hash when `java.agent`
 /// is granted (before the declaration has taken effect, as on install).
-pub(super) fn declared_jar(manifest: &Manifest, dir: &Path) -> Option<PathBuf> {
+pub(in crate::plugins) fn declared_jar(manifest: &Manifest, dir: &Path) -> Option<PathBuf> {
     let decl = manifest.declarations(POINT_ID).into_iter().next()?;
     let d: Decl = decode(POINT_ID, decl).ok()?;
     resolve(dir, &d.path).ok()
 }
 
 /// Declared `vmOptions` (for consent / Settings copy), if the package has a valid declaration.
-pub(super) fn declared_vm_options(manifest: &Manifest) -> Vec<String> {
+pub(in crate::plugins) fn declared_vm_options(manifest: &Manifest) -> Vec<String> {
     let decl = manifest.declarations(POINT_ID).into_iter().next();
     let Some(decl) = decl else { return Vec::new() };
     let Ok(d) = decode::<Decl>(POINT_ID, decl) else {
@@ -233,8 +233,8 @@ type Pins = Arc<RwLock<HashMap<(String, String), ProgramPin>>>;
 
 /// [`JavaAgentSource`] over the agents and the hashes granted for them.
 pub struct PluginJavaAgents {
-    pub(super) store: Arc<JavaAgents>,
-    pub(super) pins: Pins,
+    pub(in crate::plugins) store: Arc<JavaAgents>,
+    pub(in crate::plugins) pins: Pins,
 }
 
 impl JavaAgentSource for PluginJavaAgents {

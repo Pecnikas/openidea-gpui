@@ -87,7 +87,7 @@ const ALL_SDK_KINDS: [(&str, SdkKind); 14] = [
     ("xcode", SdkKind::Xcode),
 ];
 
-pub(super) fn parse_sdk_kind_list(kind: Option<&str>) -> Result<Vec<(&'static str, SdkKind)>, HostError> {
+pub(in crate::plugins) fn parse_sdk_kind_list(kind: Option<&str>) -> Result<Vec<(&'static str, SdkKind)>, HostError> {
     match kind {
         None => Ok(ALL_SDK_KINDS.to_vec()),
         Some(raw) => ALL_SDK_KINDS

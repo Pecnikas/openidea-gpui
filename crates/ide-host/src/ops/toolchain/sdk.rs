@@ -1,7 +1,7 @@
 //! Interpreters / toolchains (`ide-sdk`): discovery, Python virtualenvs and packages.
-use super::{blocking, blocking_value, join_error};
 use crate::Host;
 use crate::ops::Channel;
+use crate::ops::{blocking, blocking_value, join_error};
 use ide_command::command;
 
 use ide_core::{IdeError, IdeResult, RequestId};
@@ -401,7 +401,7 @@ pub async fn sdk_groups(
     found
 }
 
-type LibraryBuild = (super::build::workspace::Scope, ide_build::BuildModel);
+type LibraryBuild = (crate::ops::build::workspace::Scope, ide_build::BuildModel);
 
 /// Reports and Gradle user homes belong to individual workspace members.
 fn library_builds(
@@ -411,12 +411,12 @@ fn library_builds(
     settings: ide_core::settings::Settings,
     cancel: &ide_core::CancellationToken,
 ) -> Vec<LibraryBuild> {
-    super::build::workspace::scopes_in(root, cache, config, settings)
+    crate::ops::build::workspace::scopes_in(root, cache, config, settings)
         .unwrap_or_default()
         .into_iter()
         .take_while(|_| !cancel.is_cancelled())
         .map(|scope| {
-            let model = super::build::load(&scope.root, &scope.cache, &scope.settings);
+            let model = crate::ops::build::load(&scope.root, &scope.cache, &scope.settings);
             (scope, model)
         })
         .collect()

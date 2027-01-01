@@ -3,8 +3,8 @@
 //! type counts as used unless the references, the markup and configuration of the project and the string literals of
 //! its code were all searched to the end and none has it.
 
-use super::Channel;
-use super::search::search_project;
+use crate::ops::Channel;
+use crate::ops::search::search_project;
 use crate::{Host, Project};
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, IpcPath, Pos, Range, RequestId};
 use ide_language::CsharpType;
@@ -84,7 +84,7 @@ async fn usages(
     let syntax = host.syntax();
     let (path, language, text) = (snap.path.0.clone(), snap.language.clone(), snap.text.clone());
     let (types, library) =
-        super::blocking(move || Ok((syntax.csharp_types(&language, &text), in_library(&path)))).await?;
+        crate::ops::blocking(move || Ok((syntax.csharp_types(&language, &text), in_library(&path)))).await?;
     let mut out: Vec<CsharpTypeUse> = Vec::new();
     let mut left = limit;
     let mut scans_all = None;
@@ -120,7 +120,7 @@ async fn usage(
 ) -> IdeResult<CsharpUsage> {
     let asked = RequestId::next();
     let references =
-        super::lsp::lsp_references(host, window, asked, doc, t.at.start, false, true, false, Channel::new(|_| {}));
+        crate::ops::lsp::lsp_references(host, window, asked, doc, t.at.start, false, true, false, Channel::new(|_| {}));
     let found = tokio::select! {
         found = references => found,
         () = cancel.cancelled() => {

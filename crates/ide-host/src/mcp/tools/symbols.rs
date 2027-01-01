@@ -1,6 +1,6 @@
 //! Symbol information and navigation through the project's language services.
-use super::language::{Patience, ask, ask_within, not_final, stoppable, timeout_param};
-use super::tool::{Call, Output, Param, ParamType, Tool};
+use crate::mcp::language::{Patience, ask, ask_within, not_final, stoppable, timeout_param};
+use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, Location, OutlineItem, Pos, Range, SymbolKind};
 use ide_lsp::types::{
@@ -111,7 +111,7 @@ async fn get_info(call: Call) -> IdeResult<Output> {
         }
     }
     if call.project.index.status().indexing {
-        output["partialResultReason"] = super::util::INDEXING_PARTIAL_RESULT_REASON.into();
+        output["partialResultReason"] = crate::mcp::util::INDEXING_PARTIAL_RESULT_REASON.into();
     }
     Ok(Output::text(output.to_string()))
 }
@@ -233,9 +233,9 @@ pub fn find_references() -> Tool {
     .param(Param::required("line", ParamType::Integer, "1-based line"))
     .param(Param::required("column", ParamType::Integer, "1-based UTF-16 column"))
     .param(Param::optional("includeDeclaration", ParamType::Boolean, "Include declarations (default true)"))
-    .param(super::search::paths_param())
+    .param(crate::mcp::search::paths_param())
     .param(Param::optional("limit", ParamType::Integer, "References to return at most (default 100)"))
-    .param(Param::optional("offset", ParamType::Integer, super::page::OFFSET))
+    .param(Param::optional("offset", ParamType::Integer, crate::mcp::page::OFFSET))
     .param(timeout_param())
 }
 
@@ -255,14 +255,14 @@ struct ReferenceItem {
 
 async fn references(call: Call) -> IdeResult<Output> {
     let path = call.resolve_readable(&call.str("filePath")?).await?;
-    let page = super::page::Page::of(&call, REFERENCES_LIMIT)?;
-    let paths = super::search::PathScope::of(&call)?;
+    let page = crate::mcp::page::Page::of(&call, REFERENCES_LIMIT)?;
+    let paths = crate::mcp::search::PathScope::of(&call)?;
     let declarations = call.flag("includeDeclaration", true)?;
     let opened = open_at(&call, path).await?;
     let (asked, at) = (&call, &opened);
     let nothing = |found: &References| found.locations.is_empty();
     let found = ask(&call, opened.doc, "referencesProvider", nothing, |stop| async move {
-        let request = super::tool::request_id();
+        let request = crate::mcp::tool::request_id();
         let work = crate::ops::lsp::lsp_references(
             &asked.host,
             &asked.window,
@@ -333,7 +333,7 @@ fn reference_items(
             let Some(known) = known else { return ReferenceItem { at, kind: None, access: None } };
             // The only text there is of a library class.
             let col = range.start.col as usize;
-            at.line_text = known.text.map(|text| super::search::snippet(&text, col, col));
+            at.line_text = known.text.map(|text| crate::mcp::search::snippet(&text, col, col));
             ReferenceItem {
                 at,
                 kind: Some(known.kind).filter(|k| !matches!(k, ReferenceKind::Unknown)),
@@ -392,21 +392,21 @@ pub fn find_implementations() -> Tool {
     .param(Param::required("filePath", ParamType::String, "Project-relative or absolute file path"))
     .param(Param::required("line", ParamType::Integer, "1-based line"))
     .param(Param::required("column", ParamType::Integer, "1-based UTF-16 column"))
-    .param(super::search::paths_param())
+    .param(crate::mcp::search::paths_param())
     .param(Param::optional("limit", ParamType::Integer, "Items to return at most (default 100, maximum 1000)"))
-    .param(Param::optional("offset", ParamType::Integer, super::page::OFFSET))
+    .param(Param::optional("offset", ParamType::Integer, crate::mcp::page::OFFSET))
     .param(timeout_param())
 }
 
 async fn implementations(call: Call) -> IdeResult<Output> {
-    let page = super::page::Page::of(&call, 100)?;
-    let paths = super::search::PathScope::of(&call)?;
+    let page = crate::mcp::page::Page::of(&call, 100)?;
+    let paths = crate::mcp::search::PathScope::of(&call)?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let opened = open_at(&call, path).await?;
     let (asked, at) = (&call, &opened);
     let nothing = |found: &Vec<Location>| found.is_empty();
     let found = ask(&call, opened.doc, "implementationProvider", nothing, |stop| async move {
-        let request = super::tool::request_id();
+        let request = crate::mcp::tool::request_id();
         let work = crate::ops::lsp::lsp_goto_implementation(
             &asked.host,
             &asked.window,
@@ -459,7 +459,7 @@ async fn fill_snippets(call: &Call, items: &mut [&mut Place]) -> IdeResult<()> {
                     while lines.next_if(|(n, _)| *n < row as usize).is_some() {}
                     let Some((_, line)) = lines.peek() else { break };
                     // Even a range spanning an entire line only needs context around its start.
-                    snippets.push(super::search::snippet(line.trim_end_matches('\r'), col as usize, col as usize));
+                    snippets.push(crate::mcp::search::snippet(line.trim_end_matches('\r'), col as usize, col as usize));
                 }
                 Ok(snippets)
             })
@@ -508,9 +508,9 @@ pub fn get_type_hierarchy() -> Tool {
     .param(Param::required("line", ParamType::Integer, "1-based line"))
     .param(Param::required("column", ParamType::Integer, "1-based UTF-16 column"))
     .param(Param::optional("direction", ParamType::String, "subtypes (default) or supertypes"))
-    .param(super::search::paths_param())
+    .param(crate::mcp::search::paths_param())
     .param(Param::optional("limit", ParamType::Integer, "Items to return at most (default 100, maximum 1000)"))
-    .param(Param::optional("offset", ParamType::Integer, super::page::OFFSET))
+    .param(Param::optional("offset", ParamType::Integer, crate::mcp::page::OFFSET))
     .param(timeout_param())
 }
 
@@ -530,14 +530,14 @@ async fn type_hierarchy(call: Call) -> IdeResult<Output> {
         Some("supertypes") => HierarchyDirection::Incoming,
         Some(_) => return Err(IdeError::invalid("direction must be subtypes or supertypes")),
     };
-    let page = super::page::Page::of(&call, 100)?;
-    let paths = super::search::PathScope::of(&call)?;
+    let page = crate::mcp::page::Page::of(&call, 100)?;
+    let paths = crate::mcp::search::PathScope::of(&call)?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let opened = open_at(&call, path).await?;
     let (asked, at) = (&call, &opened);
     let nothing = |found: &Vec<HierarchyItem>| found.is_empty();
     let found = ask(&call, opened.doc, "typeHierarchyProvider", nothing, |stop| async move {
-        let request = super::tool::request_id();
+        let request = crate::mcp::tool::request_id();
         let work = crate::ops::lsp::lsp_type_hierarchy(&asked.host, &asked.window, request, at.doc, at.pos, direction);
         stoppable(asked, &stop, request, work).await
     })
@@ -603,9 +603,9 @@ pub fn get_call_hierarchy() -> Tool {
     .param(Param::required("line", ParamType::Integer, "1-based line"))
     .param(Param::required("column", ParamType::Integer, "1-based UTF-16 column"))
     .param(Param::optional("direction", ParamType::String, "incoming (callers, default) or outgoing (callees)"))
-    .param(super::search::paths_param())
+    .param(crate::mcp::search::paths_param())
     .param(Param::optional("limit", ParamType::Integer, "Items to return at most (default 100)"))
-    .param(Param::optional("offset", ParamType::Integer, super::page::OFFSET))
+    .param(Param::optional("offset", ParamType::Integer, crate::mcp::page::OFFSET))
     .param(timeout_param())
 }
 
@@ -620,8 +620,8 @@ async fn call_hierarchy(call: Call) -> IdeResult<Output> {
         Some("outgoing") => HierarchyDirection::Outgoing,
         Some(_) => return Err(IdeError::invalid("direction must be incoming or outgoing")),
     };
-    let page = super::page::Page::of(&call, CALLS_LIMIT)?;
-    let paths = super::search::PathScope::of(&call)?;
+    let page = crate::mcp::page::Page::of(&call, CALLS_LIMIT)?;
+    let paths = crate::mcp::search::PathScope::of(&call)?;
     let path = call.resolve_readable(&call.str("filePath")?).await?;
     let opened = open_at(&call, path).await?;
     let asked = &call;
@@ -631,7 +631,7 @@ async fn call_hierarchy(call: Call) -> IdeResult<Output> {
     let hierarchy_at = |pos| {
         let nothing = |found: &CallHierarchy| found.items.is_empty();
         ask_within(patience, asked, doc, "callHierarchyProvider", nothing, move |stop| async move {
-            let request = super::tool::request_id();
+            let request = crate::mcp::tool::request_id();
             let work = crate::ops::lsp::lsp_call_hierarchy(&asked.host, &asked.window, request, doc, pos, direction);
             stoppable(asked, &stop, request, work).await
         })
@@ -787,7 +787,7 @@ fn fill_line_texts(places: &mut [&mut Place], text: &str) {
         let line = line.strip_suffix('\r').unwrap_or(line);
         let start = place.start_column as usize - 1;
         let end = if place.end_line == place.start_line { place.end_column as usize - 1 } else { start };
-        place.line_text = Some(super::search::snippet(line, start, end));
+        place.line_text = Some(crate::mcp::search::snippet(line, start, end));
     }
 }
 

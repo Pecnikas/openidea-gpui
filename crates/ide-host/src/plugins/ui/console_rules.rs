@@ -76,10 +76,13 @@ fn validate_pattern(pattern: &str, ignore_case: bool) -> Result<(), String> {
     if pattern.is_empty() {
         return Err("empty pattern".into());
     }
-    if pattern.len() > super::icon_patterns::MAX_PATTERN_LEN {
-        return Err(format!("pattern {pattern:?} is too long (max {})", super::icon_patterns::MAX_PATTERN_LEN));
+    if pattern.len() > crate::plugins::icon_patterns::MAX_PATTERN_LEN {
+        return Err(format!(
+            "pattern {pattern:?} is too long (max {})",
+            crate::plugins::icon_patterns::MAX_PATTERN_LEN
+        ));
     }
-    if let Some(construct) = super::icon_patterns::unsupported_construct(pattern) {
+    if let Some(construct) = crate::plugins::icon_patterns::unsupported_construct(pattern) {
         return Err(format!("pattern {pattern:?}: {construct} is not supported"));
     }
     let parse = |p: &str| {

@@ -2,7 +2,7 @@
 //! then loads the project, and until it has, its answers are empty or partial. The tools wait for
 //! that as long as the call allows, and fail when it takes longer instead of answering early.
 
-use super::tool::{Call, Param, ParamType};
+use crate::mcp::tool::{Call, Param, ParamType};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, DocId, IdeError, IdeResult, RequestId};
 use std::time::Duration;
@@ -13,7 +13,7 @@ const DEFAULT_TIMEOUT_MS: usize = 60_000;
 /// The pause before an answer the server withdrew is asked for again.
 const RETRY_DELAY: Duration = Duration::from_millis(150);
 
-pub(super) fn timeout_param() -> Param {
+pub(in crate::mcp) fn timeout_param() -> Param {
     Param::optional(
         "timeout",
         ParamType::Integer,
@@ -23,26 +23,26 @@ pub(super) fn timeout_param() -> Param {
 }
 
 /// How long a call waits for the language servers in all, however often it asks them.
-pub(super) struct Patience {
+pub(in crate::mcp) struct Patience {
     started: Instant,
     deadline: Instant,
 }
 
 impl Patience {
     /// The call's `timeout`, from now on.
-    pub(super) fn of(call: &Call) -> IdeResult<Self> {
+    pub(in crate::mcp) fn of(call: &Call) -> IdeResult<Self> {
         let started = Instant::now();
-        Ok(Self { started, deadline: started + super::run::timeout(call, DEFAULT_TIMEOUT_MS)? })
+        Ok(Self { started, deadline: started + crate::mcp::run::timeout(call, DEFAULT_TIMEOUT_MS)? })
     }
 
     /// The outcome of `work`, unless the time runs out first.
-    pub(super) async fn within<T>(&self, work: impl Future<Output = T>) -> IdeResult<T> {
+    pub(in crate::mcp) async fn within<T>(&self, work: impl Future<Output = T>) -> IdeResult<T> {
         tokio::time::timeout_at(self.deadline, work).await.map_err(|_| not_ready(&[], self.started.elapsed()))
     }
 }
 
 /// [`ask_within`] the call's `timeout`, for a call that asks once.
-pub(super) async fn ask<T, Fut>(
+pub(in crate::mcp) async fn ask<T, Fut>(
     call: &Call,
     doc: DocId,
     capability: &str,
@@ -59,7 +59,7 @@ where
 /// `capability` have loaded the project, and again when one was still loading afterwards, withdrew
 /// the answer, or gave one that is `empty` before it settled. Fails when `patience` runs out
 /// first; the token given to `query` is then cancelled, as it is when the client cancels.
-pub(super) async fn ask_within<T, Fut>(
+pub(in crate::mcp) async fn ask_within<T, Fut>(
     patience: &Patience,
     call: &Call,
     doc: DocId,
@@ -112,12 +112,12 @@ where
 }
 
 /// Whether `error` is the server's "not now": it withdrew the request or took too long.
-pub(super) fn not_final(error: &IdeError) -> bool {
+pub(in crate::mcp) fn not_final(error: &IdeError) -> bool {
     matches!(error.kind, ErrorKind::Cancelled | ErrorKind::TimedOut)
 }
 
 /// `work`, the IDE request `request`, until it ends; `stop` cancels it and waits for its end.
-pub(super) async fn stoppable<T>(
+pub(in crate::mcp) async fn stoppable<T>(
     call: &Call,
     stop: &CancellationToken,
     request: RequestId,

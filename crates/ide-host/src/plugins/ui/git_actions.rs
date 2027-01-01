@@ -1,8 +1,8 @@
 //! Git context menu invocations and native revision comparisons for plugins.
 
-use super::api::PluginApi;
-use super::ui_points::{GIT_BRANCH_CONTEXT_MENU, GIT_BRANCHES_POPUP_MENU, GIT_LOG_CONTEXT_MENU, MENUS};
-use super::{PluginHost, WindowRequest};
+use crate::plugins::api::PluginApi;
+use crate::plugins::ui_points::{GIT_BRANCH_CONTEXT_MENU, GIT_BRANCHES_POPUP_MENU, GIT_LOG_CONTEXT_MENU, MENUS};
+use crate::plugins::{PluginHost, WindowRequest};
 use ide_core::{CancellationToken, IdeError, IdeResult, ipc_path::to_ipc};
 use ide_plugin::{GitActionBranch, GitActionContext, HostError, Invocation, RevisionComparison};
 use ide_vcs::{Repo, Repos};
@@ -92,7 +92,7 @@ fn validated_context(mut context: GitActionContext, repos: &Repos) -> IdeResult<
 }
 
 impl PluginHost {
-    pub(super) fn run_git_command(
+    pub(in crate::plugins) fn run_git_command(
         &self,
         plugin: &str,
         command: &str,
@@ -137,7 +137,7 @@ fn validated_comparison(mut comparison: RevisionComparison, repos: &Repos) -> Re
 }
 
 impl PluginApi {
-    pub(super) fn open_git_comparison(
+    pub(in crate::plugins) fn open_git_comparison(
         &self,
         invocation: &Invocation,
         comparison: RevisionComparison,

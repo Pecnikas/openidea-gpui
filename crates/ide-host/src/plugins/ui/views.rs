@@ -3,8 +3,8 @@
 //! `plugin_service_detail` / `plugin_service_log`) serve them —
 //! the desktop for local projects, `openidea-server` for remote ones.
 
-use super::{PluginEditor, PluginHost, PluginOutputLine};
 use crate::ops::blocking;
+use crate::plugins::{PluginEditor, PluginHost, PluginOutputLine};
 use ide_command::command;
 use ide_core::{DocId, IdeError, IdeResult};
 use ide_plugin::review::{ReviewReply, ReviewRequest};
@@ -96,7 +96,7 @@ impl PluginHost {
         Ok(ReviewWindow { client: window.to_owned(), lifetime })
     }
 
-    pub(super) fn close_reviews(&self, window: &str) {
+    pub(in crate::plugins) fn close_reviews(&self, window: &str) {
         // Queue the drop before a reopened window can acquire a new lifetime.
         let mut windows = self.review_windows.lock();
         let Some(lifetime) = windows.remove(window) else { return };
@@ -125,7 +125,7 @@ impl PluginHost {
             Invocation { client: Some(window.client), workspace_root: Some(root), ..Invocation::default() };
         if !self
             .ui
-            .items(super::ui_points::VIEWS, Some(id))
+            .items(crate::plugins::ui_points::VIEWS, Some(id))
             .iter()
             .any(|item| item.key == view && item.decl["review"] == true)
         {

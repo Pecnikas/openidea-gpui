@@ -1,7 +1,7 @@
 //! Go to Declaration and Find Usages between Kotlin code and what it names in strings: the keys and modules of
 //! `application.conf`, the routes that a client's URL reaches and the stubs of WireMock.
 
-use super::routes::{self, Code, RouteSource};
+use crate::ops::routes::{self, Code, RouteSource};
 use crate::{Host, Project};
 use ide_core::{DocId, IdeResult, Location, Pos};
 use ide_language::conf::hocon::{KeyPlace, Layers, parse_path, render_path};
@@ -18,7 +18,7 @@ struct Files<'a>(&'a Project);
 
 impl ConfFiles for Files<'_> {
     fn read(&self, path: &Path) -> Option<Arc<str>> {
-        super::string_keys::text_of(self.0, path).map(Into::into)
+        crate::ops::string_keys::text_of(self.0, path).map(Into::into)
     }
 
     fn list(&self, dir: &Path) -> Vec<String> {

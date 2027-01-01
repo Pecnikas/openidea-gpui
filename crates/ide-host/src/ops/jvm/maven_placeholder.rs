@@ -4,12 +4,12 @@
 //! poms the nearest pom declares itself are followed from there; a parent outside
 //! that walk that no pom declares is not.
 
-use super::blocking;
-use super::build::{
+use crate::Host;
+use crate::ops::blocking;
+use crate::ops::build::{
     pom_navigation_options,
     workspace::{maven_dir, pom_scope},
 };
-use crate::Host;
 use ide_build::maven;
 use ide_core::{DocId, Location, Pos};
 use std::collections::HashMap;

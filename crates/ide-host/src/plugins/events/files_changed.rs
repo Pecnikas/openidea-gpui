@@ -1,5 +1,5 @@
 //! Filesystem batches retain their project incarnation until delivery.
-use super::{PluginHost, WorkbenchEvent};
+use crate::plugins::{PluginHost, WorkbenchEvent};
 use ide_core::ipc_path::to_ipc;
 use ide_plugin::FilesChanged;
 use std::path::{Path, PathBuf};
@@ -9,7 +9,7 @@ use std::sync::{
 };
 
 #[derive(Clone)]
-pub(super) struct Source {
+pub(in crate::plugins) struct Source {
     active: Weak<AtomicBool>,
 }
 
@@ -22,7 +22,7 @@ impl Source {
     }
 }
 
-pub(super) fn retain_live(events: &mut Vec<WorkbenchEvent>, source: Option<&Source>) {
+pub(in crate::plugins) fn retain_live(events: &mut Vec<WorkbenchEvent>, source: Option<&Source>) {
     if source.is_some_and(|source| !source.live()) {
         events.retain(|e| !matches!(e, WorkbenchEvent::FilesChanged(_)));
     }
@@ -30,7 +30,7 @@ pub(super) fn retain_live(events: &mut Vec<WorkbenchEvent>, source: Option<&Sour
 
 /// Queues `incoming`, folding a filesystem batch into the queued one it continues:
 /// the project batch, or the watched-paths batch of the same project.
-pub(super) fn append(events: &mut Vec<WorkbenchEvent>, incoming: Vec<WorkbenchEvent>) {
+pub(in crate::plugins) fn append(events: &mut Vec<WorkbenchEvent>, incoming: Vec<WorkbenchEvent>) {
     for event in incoming {
         let previous = events.iter_mut().find_map(|queued| match (queued, &event) {
             (WorkbenchEvent::FilesChanged(previous), WorkbenchEvent::FilesChanged(_)) => Some(previous),
@@ -85,7 +85,7 @@ pub(super) fn append(events: &mut Vec<WorkbenchEvent>, incoming: Vec<WorkbenchEv
             events.push(event);
         }
     }
-    super::problems_changed::coalesce(events);
+    crate::plugins::problems_changed::coalesce(events);
 }
 
 impl PluginHost {
@@ -123,7 +123,7 @@ mod tests {
     use super::*;
 
     fn files_changed_host(root: &Path) -> PluginHost {
-        use super::super::Consent;
+        use crate::plugins::Consent;
         let host =
             PluginHost::new(root.join("plugins"), Arc::new(|_: Option<&str>, _| {}), Default::default()).unwrap();
         host.set_workspace(Some(Arc::new(Workspace(root.to_path_buf()))));
@@ -340,7 +340,7 @@ mod tests {
 
     #[test]
     fn files_changed_delivery_honors_filters_registered_during_activation() {
-        use super::super::Consent;
+        use crate::plugins::Consent;
         use std::time::{Duration, Instant};
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
@@ -367,7 +367,7 @@ mod tests {
 
     #[test]
     fn files_changed_rechecks_runtime_unsubscribe_on_busy_actor() {
-        use super::super::Consent;
+        use crate::plugins::Consent;
         use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
@@ -445,7 +445,7 @@ mod tests {
 
     #[test]
     fn files_changed_old_ticket_cannot_clear_successor_mailbox_or_running_state() {
-        use super::super::{BatchTicket, Batches, PendingFiles};
+        use crate::plugins::{BatchTicket, Batches, PendingFiles};
         let batches = Arc::new(parking_lot::Mutex::new(Batches::default()));
         let key = (Some("main".into()), Some(PathBuf::from("/project")));
         let old = Arc::new(());
@@ -459,7 +459,7 @@ mod tests {
             state.files_pending.insert(
                 key.clone(),
                 PendingFiles {
-                    queue: super::super::EventQueue {
+                    queue: crate::plugins::EventQueue {
                         since: std::time::Instant::now(),
                         last_event: std::time::Instant::now(),
                         events: vec![delta(0, "/project/new")],
@@ -524,7 +524,7 @@ mod tests {
         assert!(!source.same(&Source { active: Arc::downgrade(&Arc::new(AtomicBool::new(true))) }));
     }
     struct Workspace(PathBuf);
-    impl super::super::PluginWorkspace for Workspace {
+    impl crate::plugins::PluginWorkspace for Workspace {
         fn projects(&self) -> Vec<PathBuf> {
             vec![self.0.clone(), self.0.join("other")]
         }
@@ -565,7 +565,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn host_shutdown_discards_queued_filesystem_batches() {
-        use super::super::Consent;
+        use crate::plugins::Consent;
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap().join("project");
         std::fs::create_dir(&root).unwrap();
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn producer_respects_project_incarnation_window_and_dev_root() {
-        use super::super::{Consent, PluginSource};
+        use crate::plugins::{Consent, PluginSource};
         use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
@@ -655,7 +655,7 @@ mod tests {
     }
     #[test]
     fn queued_filter_replacement_and_pause_do_not_activate() {
-        use super::super::{Consent, event_paths::PathFilter};
+        use crate::plugins::{Consent, event_paths::PathFilter};
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
         let host =
@@ -694,7 +694,7 @@ mod tests {
 
     #[test]
     fn files_changed_debounce_coalesces_bursts_of_edits_without_repeated_delivery() {
-        use super::super::event_paths::PathFilter;
+        use crate::plugins::event_paths::PathFilter;
         use std::time::Duration;
         let tmp = tempfile::tempdir().unwrap();
         let root = dunce::canonicalize(tmp.path()).unwrap();
@@ -756,7 +756,7 @@ mod tests {
     }
 
     struct MultiWorkspace(std::sync::Mutex<Vec<PathBuf>>);
-    impl super::super::PluginWorkspace for MultiWorkspace {
+    impl crate::plugins::PluginWorkspace for MultiWorkspace {
         fn projects(&self) -> Vec<PathBuf> {
             self.0.lock().unwrap().clone()
         }
@@ -809,7 +809,7 @@ mod tests {
             ide_language::ProgramPin::approve(&dummy).unwrap(),
         );
         let plugin = host.get("files-events").unwrap();
-        let api = super::super::api::PluginApi { pkg: plugin.pkg.clone(), shared: host.shared.clone() };
+        let api = crate::plugins::api::PluginApi { pkg: plugin.pkg.clone(), shared: host.shared.clone() };
 
         let target = ide_plugin::PluginRunTarget {
             id: "target-1".into(),
@@ -858,7 +858,7 @@ mod tests {
             ide_language::ProgramPin::approve(&dummy).unwrap(),
         );
         let plugin = host.get("files-events").unwrap();
-        let api = super::super::api::PluginApi { pkg: plugin.pkg.clone(), shared: host.shared.clone() };
+        let api = crate::plugins::api::PluginApi { pkg: plugin.pkg.clone(), shared: host.shared.clone() };
 
         let active_a = Arc::new(AtomicBool::new(true));
         let active_b = Arc::new(AtomicBool::new(true));

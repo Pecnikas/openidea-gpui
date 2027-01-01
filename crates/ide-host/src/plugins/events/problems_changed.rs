@@ -1,24 +1,24 @@
 //! `problems-changed-paths` payloads: bounded, deduplicated paths, with a
 //! `full` fallback when the host cannot safely name the changed files.
-use super::WorkbenchEvent;
+use crate::plugins::WorkbenchEvent;
 use ide_plugin::ProblemsChangedPathsEvent;
 use std::collections::HashSet;
 use std::path::Path;
 
 /// Most paths one event may carry. Larger bursts become a `full` refresh.
-pub(super) const MAX_PATHS: usize = 256;
+pub(in crate::plugins) const MAX_PATHS: usize = 256;
 
-pub(super) fn full_payload() -> ProblemsChangedPathsEvent {
+pub(in crate::plugins) fn full_payload() -> ProblemsChangedPathsEvent {
     ProblemsChangedPathsEvent { paths: Vec::new(), full: true }
 }
 
-pub(super) fn full_event() -> WorkbenchEvent {
+pub(in crate::plugins) fn full_event() -> WorkbenchEvent {
     WorkbenchEvent::ProblemsChangedPaths(full_payload())
 }
 
 /// Bounds a payload: deduplicates paths, drops empty ones, and turns an empty,
 /// explicitly full or oversized result into a `full` refresh.
-pub(super) fn normalize(payload: ProblemsChangedPathsEvent) -> ProblemsChangedPathsEvent {
+pub(in crate::plugins) fn normalize(payload: ProblemsChangedPathsEvent) -> ProblemsChangedPathsEvent {
     if payload.full {
         return full_payload();
     }
@@ -62,7 +62,10 @@ fn merge_into(current: &mut ProblemsChangedPathsEvent, next: ProblemsChangedPath
 /// Validates paths against the invoking window's workspace root. Paths that
 /// escape the root (or cannot be resolved) downgrade the event to `full`
 /// instead of failing it, so the plugin still refreshes reliably.
-pub(super) fn sanitize(payload: &ProblemsChangedPathsEvent, root: Option<&Path>) -> ProblemsChangedPathsEvent {
+pub(in crate::plugins) fn sanitize(
+    payload: &ProblemsChangedPathsEvent,
+    root: Option<&Path>,
+) -> ProblemsChangedPathsEvent {
     let payload = normalize(payload.clone());
     if payload.full {
         return payload;
@@ -78,7 +81,7 @@ pub(super) fn sanitize(payload: &ProblemsChangedPathsEvent, root: Option<&Path>)
 
 /// Folds queued `problems-changed-paths` events into one bounded payload and
 /// keeps at most one legacy `problems-changed` notification.
-pub(super) fn coalesce(events: &mut Vec<WorkbenchEvent>) {
+pub(in crate::plugins) fn coalesce(events: &mut Vec<WorkbenchEvent>) {
     let mut merged: Option<ProblemsChangedPathsEvent> = None;
     let mut merged_at = None;
     let mut legacy = false;

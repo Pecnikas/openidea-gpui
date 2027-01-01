@@ -1,9 +1,9 @@
 //! An example of the JSON a FastAPI function takes: the fields of its Pydantic models with their defaults, or a value of
 //! their type. Read from the source, without running any of it.
 
-use super::Endpoint;
-use super::python::{File, module_paths};
-use super::python_calls::{Input, inputs, split_default};
+use crate::ops::routes::Endpoint;
+use crate::ops::routes::python::{File, module_paths};
+use crate::ops::routes::python_calls::{Input, inputs, split_default};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -52,9 +52,9 @@ impl Json {
 }
 
 /// The body of a request to `endpoint`; `None` when nothing is known of it.
-pub(super) fn sample(endpoint: &Endpoint, roots: &[PathBuf]) -> Option<String> {
+pub(in crate::ops::routes) fn sample(endpoint: &Endpoint, roots: &[PathBuf]) -> Option<String> {
     let path = &endpoint.path.0;
-    let text = super::read_source(path)?;
+    let text = crate::ops::routes::read_source(path)?;
     let file = File::new(path, &text);
     let open = file.function_at(endpoint.line, &endpoint.method_name)?;
     let reader = Reader { roots };
@@ -80,7 +80,7 @@ impl Reader<'_> {
     /// Calls `f` with the file that has the class `name` of the file at `path`, followed through its imports, and the
     /// name there.
     fn with_class<T>(&self, path: &Path, name: &str, hops: usize, f: &mut dyn FnMut(&File, &str) -> T) -> Option<T> {
-        let text = super::read_source(path)?;
+        let text = crate::ops::routes::read_source(path)?;
         let file = File::new(path, &text);
         if file.classes.contains_key(name) {
             return Some(f(&file, name));

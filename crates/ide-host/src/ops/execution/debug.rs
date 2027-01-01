@@ -65,23 +65,24 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
         && config.request == "launch"
         && let Ok(project) = host.project(window)
     {
-        let python = super::python::debug_python(&config);
-        let paths = super::python::with_user_paths(
-            super::python::paths(&project),
+        let python = crate::ops::python::debug_python(&config);
+        let paths = crate::ops::python::with_user_paths(
+            crate::ops::python::paths(&project),
             &host.config_dir,
             &project,
             python.as_deref(),
             config.cwd.as_deref(),
         );
-        let conda = super::python::conda_prefix(&host.config_dir, &project, python.as_deref(), config.cwd.as_deref());
-        let plots = super::plots::prepare(host, &project).await;
+        let conda =
+            crate::ops::python::conda_prefix(&host.config_dir, &project, python.as_deref(), config.cwd.as_deref());
+        let plots = crate::ops::plots::prepare(host, &project).await;
         // The debuggee inherits the IDE's environment as a run started in its folder does.
         let dir = config.cwd.as_deref().map(|c| c.to_path_buf()).unwrap_or_else(|| project.root.clone());
         // A conda environment's `activate.d` scripts run here.
         config = host
             .blocking(move || {
                 let plots = plots.as_ref().map(|p| (p, dir.as_path()));
-                super::python::prepare_debug(&mut config, &paths, plots, conda.as_deref())?;
+                crate::ops::python::prepare_debug(&mut config, &paths, plots, conda.as_deref())?;
                 Ok(config)
             })
             .await?;
@@ -103,7 +104,7 @@ pub async fn debug_start(host: &Host, window: &str, mut config: LaunchConfig) ->
     // A Docker toolchain builds binaries this machine has no debugger for: the program runs in
     // the container, where nothing is attached to it yet.
     if let Some(name) = take_cmake_toolchain(&mut config)?
-        && super::build::cmake_container(&settings, Some(&name))?.is_some()
+        && crate::ops::build::cmake_container(&settings, Some(&name))?.is_some()
     {
         return Err(ide_core::IdeError::unavailable(
             "Debugging a CMake configuration built by a Docker toolchain is not supported yet: run it, or choose a toolchain on this machine",
@@ -517,7 +518,7 @@ fn keep_vm_argfiles_on_command_line(mut config: LaunchConfig) -> LaunchConfig {
 }
 
 /// The project's source and test roots, as the IDE detects them (no Maven / Gradle import needed).
-pub(super) fn java_source_roots(project: &crate::project::Project) -> Vec<PathBuf> {
+pub(in crate::ops) fn java_source_roots(project: &crate::project::Project) -> Vec<PathBuf> {
     use ide_workspace::roots::RootKind;
     project
         .roots()
@@ -1190,11 +1191,11 @@ pub async fn debug_jvm_memory_classes(
 pub async fn debug_jvm_thread_dump(host: &Host, window: &str, session: DebugSessionId) -> IdeResult<JvmThreadsResult> {
     host.require_trust(window)?;
     let heap_root = host.heap.root().to_path_buf();
-    let dir = host.blocking(move || Ok(super::thread_dump::json_dir(&heap_root))).await?;
+    let dir = host.blocking(move || Ok(crate::ops::thread_dump::json_dir(&heap_root))).await?;
     let result = host.debugger.jvm_thread_dump(session, dir.clone()).await;
     let _ = host
         .blocking(move || {
-            super::thread_dump::discard_json_dir(dir);
+            crate::ops::thread_dump::discard_json_dir(dir);
             Ok(())
         })
         .await;

@@ -156,9 +156,9 @@ const DATABASE_SCHEMA_MENU: &str = "database.schema.context";
 const DATABASE_COLUMN_MENU: &str = "database.column.context";
 /// Toolbar of the Run and Debug consoles (API 1.21).
 const RUN_CONSOLE_TOOLBAR_MENU: &str = "runConsole.toolbar";
-pub(super) const GIT_BRANCHES_POPUP_MENU: &str = "git.branches.popup";
-pub(super) const GIT_BRANCH_CONTEXT_MENU: &str = "git.branch.context";
-pub(super) const GIT_LOG_CONTEXT_MENU: &str = "git.log.context";
+pub(in crate::plugins) const GIT_BRANCHES_POPUP_MENU: &str = "git.branches.popup";
+pub(in crate::plugins) const GIT_BRANCH_CONTEXT_MENU: &str = "git.branch.context";
+pub(in crate::plugins) const GIT_LOG_CONTEXT_MENU: &str = "git.log.context";
 /// Context menu of changed files in the Commit tool window, Commit dialog and Local Changes (API 1.26).
 const CHANGES_CONTEXT_MENU: &str = "changes.context";
 /// Context menu of the changed files list in Git Log and File History (API 1.26).
@@ -202,7 +202,7 @@ const MAX_PATTERNS: usize = 16;
 /// Command ids the package declares.
 fn commands(pkg: &Package) -> BTreeSet<String> {
     pkg.manifest
-        .declarations(super::COMMANDS)
+        .declarations(crate::plugins::COMMANDS)
         .iter()
         .filter_map(|d| d.get("id").and_then(|v| v.as_str()).map(str::to_owned))
         .collect()
@@ -240,7 +240,7 @@ struct ProjectViewPaneDecl {
     weight: i32,
 }
 
-pub(super) fn project_view_pane(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn project_view_pane(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let pane: ProjectViewPaneDecl = decode(PROJECT_VIEW_PANES, decl)?;
     pkg.manifest.needs_api("contributes.projectViewPanes", 21)?;
     validate_item_id(&pane.id, "project view pane id")?;
@@ -272,7 +272,7 @@ struct ToolsSubmenu {
     commands: Vec<String>,
 }
 
-pub(super) fn tools_submenu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn tools_submenu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: ToolsSubmenu = decode(TOOLS_SUBMENUS, decl)?;
     let ids = commands(pkg);
     if !ids.contains(&d.command)
@@ -307,7 +307,7 @@ struct MenuDecl {
     project_view_context: Option<bool>,
 }
 
-pub(super) fn menu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn menu(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: MenuDecl = decode(MENUS, decl)?;
     if !MENU_IDS.contains(&d.menu.as_str()) {
         return Err(format!("contributes.menus: unknown menu {:?} (one of {})", d.menu, MENU_IDS.join(", ")));
@@ -457,7 +457,7 @@ pub fn validate_binding(binding: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn keymap(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn keymap(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: KeymapDecl = decode(KEYMAPS, decl)?;
     declared_command(pkg, KEYMAPS, &d.command)?;
     let escape = d.key == ESCAPE || d.mac.as_deref() == Some(ESCAPE);
@@ -514,7 +514,7 @@ pub fn status_bar_icon_asset(id: &str, dark: bool) -> String {
     format!("statusBarIcon/{id}/{}", if dark { "dark" } else { "light" })
 }
 
-pub(super) fn status_item(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn status_item(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: StatusDecl = decode(STATUS_BAR, decl)?;
     validate_item_id(&d.id, "status bar item id")?;
     if d.icon.is_some() || d.icon_dark.is_some() || d.text.is_empty() {
@@ -544,7 +544,7 @@ pub(super) fn status_item(pkg: &Package, decl: toml::Value) -> Result<UiDecl, St
     if let Some(icon) = &d.icon {
         if icon.ends_with(".svg") {
             let path = PathBuf::from(icon);
-            let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+            let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
             files.push(path);
             assets.push((status_bar_icon_asset(&d.id, false), svg));
         } else if icon.trim().is_empty() || icon.len() > 128 || icon.chars().any(char::is_control) {
@@ -556,7 +556,7 @@ pub(super) fn status_item(pkg: &Package, decl: toml::Value) -> Result<UiDecl, St
             return Err(format!("status bar item {:?}: `iconDark` requires an .svg `icon` and an .svg path", d.id));
         }
         let path = PathBuf::from(dark);
-        let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
         files.push(path);
         assets.push((status_bar_icon_asset(&d.id, true), svg));
     }
@@ -1060,7 +1060,7 @@ fn setting_icons(pkg: &Package, settings: &[SettingSchema], out: &mut UiDecl) ->
                 if out.assets.len() >= MAX_SETTING_ICONS {
                     return Err(format!("settings: more than {MAX_SETTING_ICONS} option icons"));
                 }
-                let svg = super::icons::read_icon(pkg, path, super::icons::MAX_SVG)
+                let svg = crate::plugins::icons::read_icon(pkg, path, crate::plugins::icons::MAX_SVG)
                     .map_err(|e| format!("setting {:?}: {e}", s.key))?;
                 out.assets.push((setting_icon_asset(&s.key, index, dark), svg));
                 out.files.push(path.clone());
@@ -1087,7 +1087,7 @@ fn check_settings_actions(pkg: &Package, actions: &[SettingsAction], fields: &[S
     Ok(())
 }
 
-pub(super) fn settings(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn settings(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: SettingsDecl = decode(SETTINGS, decl)?;
     if d.schema.is_some() == !d.pages.is_empty() {
         return Err("settings: use either `schema` or nonempty `pages`".into());
@@ -1262,7 +1262,7 @@ fn frame_origin(frame: &str) -> Result<String, String> {
 /// The files of a `web` entry, or a check that the code renders the view.
 fn web_or_code(pkg: &Package, web: Option<&str>, what: &str) -> Result<Vec<PathBuf>, String> {
     match web {
-        Some(entry) => super::web::web_files(pkg, entry, what),
+        Some(entry) => crate::plugins::web::web_files(pkg, entry, what),
         None if pkg.manifest.wasm.is_none() => {
             Err(format!("{what}: give a web page (`web`) or the code that renders it (`wasm`)"))
         }
@@ -1270,7 +1270,7 @@ fn web_or_code(pkg: &Package, web: Option<&str>, what: &str) -> Result<Vec<PathB
     }
 }
 
-pub(super) fn view(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn view(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let mut d: ViewDecl = decode(VIEWS, decl)?;
     validate_item_id(&d.id, "view id")?;
     title(VIEWS, &d.title)?;
@@ -1337,7 +1337,7 @@ pub(super) fn view(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     out.files = files;
     if let Some(icon) = d.icon.as_deref().filter(|i| i.ends_with(".svg")) {
         let path = std::path::PathBuf::from(icon);
-        let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
         out.assets.push((view_icon_asset(&d.id), svg));
         out.files.push(path);
     }
@@ -1379,7 +1379,7 @@ fn default_layout() -> String {
 }
 
 /// File name globs (`*.csv`, `{a,b}.json`): no directories.
-pub(super) fn file_patterns(patterns: &[String], what: &str) -> Result<(), String> {
+pub(in crate::plugins) fn file_patterns(patterns: &[String], what: &str) -> Result<(), String> {
     if patterns.is_empty() || patterns.len() > MAX_PATTERNS {
         return Err(format!("{what}: 1–{MAX_PATTERNS} file name `patterns`"));
     }
@@ -1391,7 +1391,7 @@ pub(super) fn file_patterns(patterns: &[String], what: &str) -> Result<(), Strin
     Ok(())
 }
 
-pub(super) fn custom_editor(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn custom_editor(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let mut d: CustomEditorDecl = decode(CUSTOM_EDITORS, decl)?;
     validate_item_id(&d.id, "custom editor id")?;
     title(CUSTOM_EDITORS, &d.title)?;
@@ -1434,7 +1434,7 @@ const EDITOR_PANEL_WIDTH: std::ops::RangeInclusive<u32> = 40..=400;
 /// `[[contributes.editorPanels]]` (API 1.9): a web page at the right edge of every
 /// editor group, beside its text editor. It sees each file the group shows, so it
 /// needs `editor.read`.
-pub(super) fn editor_panel(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn editor_panel(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let mut d: EditorPanelDecl = decode(EDITOR_PANELS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{EDITOR_PANELS}"), 9)?;
     validate_item_id(&d.id, "editor panel id")?;
@@ -1448,7 +1448,7 @@ pub(super) fn editor_panel(pkg: &Package, decl: toml::Value) -> Result<UiDecl, S
     if !pkg.manifest.capabilities.all().any(|c| *c == ide_extension::Capability::EditorRead) {
         return Err(format!("{what}: needs the `editor.read` capability (the page sees the files editors show)"));
     }
-    let files = super::web::web_files(pkg, &d.web, &what)?;
+    let files = crate::plugins::web::web_files(pkg, &d.web, &what)?;
     d.frames = frame_origins(pkg, &d.frames, true, &what)?;
     let mut out = UiDecl::new(d.id.clone(), d.id.clone(), json(&d)?);
     out.files = files;
@@ -1496,7 +1496,7 @@ const OVERLAY_SIZE: std::ops::RangeInclusive<u32> = 40..=800;
 /// one of nine anchors, shown while `when` holds. It never takes the keyboard focus,
 /// sits under dialogs and popups, and sees nothing of the IDE, so it needs no
 /// capability.
-pub(super) fn overlay(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn overlay(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: OverlayDecl = decode(OVERLAYS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{OVERLAYS}"), 18)?;
     validate_item_id(&d.id, "overlay id")?;
@@ -1512,7 +1512,7 @@ pub(super) fn overlay(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String
     if let Some(when) = &d.when {
         validate_when(when).map_err(|e| format!("{what}: {e}"))?;
     }
-    let files = super::web::web_files(pkg, &d.web, &what)?;
+    let files = crate::plugins::web::web_files(pkg, &d.web, &what)?;
     let mut out = UiDecl::new(d.id.clone(), d.id.clone(), json(&d)?);
     out.files = files;
     Ok(out)
@@ -1539,7 +1539,7 @@ const DIALOG_HEIGHT: std::ops::RangeInclusive<u32> = 200..=1200;
 /// dialog with a title bar, opened by the plugin's code with `views.reveal(id)` in the
 /// invoking window. Like a web view it sees nothing of the IDE beyond its messages, so
 /// it needs no capability.
-pub(super) fn dialog(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn dialog(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: DialogDecl = decode(DIALOGS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{DIALOGS}"), 18)?;
     validate_item_id(&d.id, "dialog id")?;
@@ -1559,7 +1559,7 @@ pub(super) fn dialog(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String>
             return Err(format!("{what}: `{name}` is {}–{} pixels", range.start(), range.end()));
         }
     }
-    let files = super::web::web_files(pkg, &d.web, &what)?;
+    let files = crate::plugins::web::web_files(pkg, &d.web, &what)?;
     let mut out = UiDecl::new(d.id.clone(), d.title.clone(), json(&d)?);
     out.files = files;
     Ok(out)
@@ -1613,7 +1613,7 @@ const RUN_CONFIG_HEIGHT: std::ops::RangeInclusive<u32> = 120..=1200;
 
 /// `[[contributes.runConfigTypes]]` (API 1.20): a custom Run/Debug Configurations
 /// form rendered by a package web page (`openidea.runConfig`).
-pub(super) fn run_config_type(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn run_config_type(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: RunConfigTypeDecl = decode(RUN_CONFIG_TYPES, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{RUN_CONFIG_TYPES}"), 20)?;
     if d.owns_before_launch {
@@ -1690,12 +1690,12 @@ pub(super) fn run_config_type(pkg: &Package, decl: toml::Value) -> Result<UiDecl
         return Err(format!("{what}: `defaults` allows at most 64 entries"));
     }
 
-    let mut files = super::web::web_files(pkg, &d.web, &what)?;
+    let mut files = crate::plugins::web::web_files(pkg, &d.web, &what)?;
     let mut assets = Vec::new();
     if let Some(icon) = &d.icon {
         if icon.ends_with(".svg") {
             let path = PathBuf::from(icon);
-            let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+            let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
             files.push(path);
             assets.push((format!("runConfigIcon/{}", d.id), svg));
         } else if icon.trim().is_empty() || icon.len() > 128 || icon.chars().any(char::is_control) {
@@ -1707,7 +1707,7 @@ pub(super) fn run_config_type(pkg: &Package, decl: toml::Value) -> Result<UiDecl
             return Err(format!("{what}: `iconDark` requires an .svg `icon` and an .svg path"));
         }
         let path = PathBuf::from(dark);
-        let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
         files.push(path);
         assets.push((format!("runConfigIconDark/{}", d.id), svg));
     }
@@ -1732,7 +1732,7 @@ struct CloneSourceDecl {
     web: String,
 }
 
-pub(super) fn clone_source(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn clone_source(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: CloneSourceDecl = decode(CLONE_SOURCES, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{CLONE_SOURCES}"), 21)?;
     validate_item_id(&d.id, "clone source id")?;
@@ -1741,14 +1741,14 @@ pub(super) fn clone_source(pkg: &Package, decl: toml::Value) -> Result<UiDecl, S
     if d.icon.as_ref().is_some_and(|i| i.len() > 64) {
         return Err(format!("clone source {:?}: icon names are up to 64 bytes", d.id));
     }
-    let files = super::web::web_files(pkg, &d.web, &what)?;
+    let files = crate::plugins::web::web_files(pkg, &d.web, &what)?;
     // The key is namespaced with the point: a source's page is served, messaged
     // and sent view events under it, and it cannot collide with a view's id.
     let mut out = UiDecl::new(format!("{CLONE_SOURCES}/{}", d.id), d.label.clone(), json(&d)?);
     out.files = files;
     if let Some(icon) = d.icon.as_deref().filter(|i| i.ends_with(".svg")) {
         let path = std::path::PathBuf::from(icon);
-        let svg = super::icons::read_icon(pkg, &path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, &path, crate::plugins::icons::MAX_SVG)?;
         out.assets.push((clone_source_icon_asset(&d.id), svg));
         out.files.push(path);
     }
@@ -1780,7 +1780,7 @@ pub fn file_icon_asset(id: &str, dark: bool) -> String {
 /// assigned dynamically through `decorations.set-file-icon` when `patterns` is
 /// omitted in API 1.8), whatever icon theme is in use (the user's own file type
 /// icons still win).
-pub(super) fn file_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn file_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: FileIconDecl = decode(FILE_ICONS, decl)?;
     validate_item_id(&d.id, "file icon id")?;
     let what = format!("file icon {:?}", d.id);
@@ -1793,7 +1793,7 @@ pub(super) fn file_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, Stri
     let mut assets = Vec::new();
     for (path, dark) in [(Some(&d.icon), false), (d.icon_dark.as_ref(), true)] {
         let Some(path) = path else { continue };
-        let svg = super::icons::read_icon(pkg, path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, path, crate::plugins::icons::MAX_SVG)?;
         assets.push((file_icon_asset(&d.id, dark), svg));
         files.push(path.clone());
     }
@@ -1827,7 +1827,7 @@ struct MarkerIconDecl {
     tooltip: Option<String>,
 }
 
-pub(super) fn marker_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn marker_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     pkg.manifest.needs_api("contributes.markerIcons", 3)?;
     let d: MarkerIconDecl = decode(MARKER_ICONS, decl)?;
     validate_item_id(&d.id, "marker icon id")?;
@@ -1855,7 +1855,7 @@ pub(super) fn marker_icon(pkg: &Package, decl: toml::Value) -> Result<UiDecl, St
     );
     for (path, variant) in [(Some(&d.icon), "light"), (d.icon_dark.as_ref(), "dark")] {
         let Some(path) = path else { continue };
-        let svg = super::icons::read_icon(pkg, path, super::icons::MAX_SVG)?;
+        let svg = crate::plugins::icons::read_icon(pkg, path, crate::plugins::icons::MAX_SVG)?;
         out.assets.push((format!("markerIcon/{}/{variant}", d.id), svg));
         out.files.push(path.clone());
     }
@@ -1889,7 +1889,7 @@ struct FileTemplateVariable {
 const MAX_TEMPLATE: usize = 256 << 10;
 
 /// `[[contributes.fileTemplates]]`: an entry of the New menu.
-pub(super) fn file_template(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn file_template(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: FileTemplateDecl = decode(FILE_TEMPLATES, decl)?;
     validate_item_id(&d.id, "file template id")?;
     title(FILE_TEMPLATES, &d.name)?;
@@ -1971,7 +1971,7 @@ struct CommitCheckDecl {
 
 /// `[[contributes.commitChecks]]`: a before-commit check run by the plugin's
 /// `commit-checker` export, listed in Commit Options.
-pub(super) fn commit_check(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn commit_check(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: CommitCheckDecl = decode(COMMIT_CHECKS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{COMMIT_CHECKS}"), 3)?;
     validate_item_id(&d.id, "commit check id")?;
@@ -1997,7 +1997,7 @@ struct RunAnythingDecl {
 
 /// Whether `prefix` can start a Run Anything line: a lowercase word of letters, digits,
 /// `.`, `_` or `-` that commands begin with (`task`, `just`, `make`).
-pub(super) fn valid_run_anything_prefix(prefix: &str) -> bool {
+pub(in crate::plugins) fn valid_run_anything_prefix(prefix: &str) -> bool {
     (1..=32).contains(&prefix.len())
         && prefix.starts_with(|c: char| c.is_ascii_lowercase() || c.is_ascii_digit())
         && prefix.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '_' | '-'))
@@ -2005,7 +2005,7 @@ pub(super) fn valid_run_anything_prefix(prefix: &str) -> bool {
 
 /// `[[contributes.runAnything]]` (API 1.18): Run Anything lines starting with `prefix`
 /// are suggested and run by the plugin's `run-anything-provider` export.
-pub(super) fn run_anything(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn run_anything(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: RunAnythingDecl = decode(RUN_ANYTHING, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{RUN_ANYTHING}"), 18)?;
     if !valid_run_anything_prefix(&d.prefix) {
@@ -2027,17 +2027,17 @@ pub(super) fn run_anything(pkg: &Package, decl: toml::Value) -> Result<UiDecl, S
 /// leaves to the client, and the plugin command that runs it.
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ServerCommandDecl {
+pub(in crate::plugins) struct ServerCommandDecl {
     /// The server's name in its language definition.
-    pub(super) server: String,
-    pub(super) command: String,
+    pub(in crate::plugins) server: String,
+    pub(in crate::plugins) command: String,
     /// The plugin's command (`[[contributes.commands]]`); it gets the arguments as JSON.
-    pub(super) run: String,
+    pub(in crate::plugins) run: String,
 }
 
 /// `[[contributes.serverCommands]]` (API 1.9): routes a command no server executes
 /// itself to the plugin's own command.
-pub(super) fn server_command(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn server_command(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: ServerCommandDecl = decode(SERVER_COMMANDS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{SERVER_COMMANDS}"), 9)?;
     if d.command.is_empty() || d.command.len() > 256 {
@@ -2067,7 +2067,7 @@ struct MergeEditorDecl {
 
 /// `[[contributes.mergeEditor]]` (API 1.26): a merge editor offered in Settings › Version
 /// Control. Only the user's choice there makes the IDE open it; one per plugin.
-pub(super) fn merge_editor(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn merge_editor(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: MergeEditorDecl = decode(MERGE_EDITOR, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{MERGE_EDITOR}"), 26)?;
     if pkg.manifest.declarations(MERGE_EDITOR).len() > 1 {
@@ -2118,7 +2118,7 @@ fn valid_url_handler_path_prefix(raw: &str) -> Result<String, String> {
 /// `[[contributes.urlHandlers]]` (API 1.26): routes clicks on matching `http:`/`https:` URLs to
 /// one of the plugin's commands instead of launching the external browser. Returning `"unhandled"`
 /// (or failing) falls back to the browser.
-pub(super) fn url_handler(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn url_handler(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let mut d: UrlHandlerDecl = decode(URL_HANDLERS, decl)?;
     pkg.manifest.needs_api(&format!("contributes.{URL_HANDLERS}"), 26)?;
     if pkg.manifest.declarations(URL_HANDLERS).len() > MAX_URL_HANDLERS {
@@ -2177,7 +2177,7 @@ fn locale_tag_ok(tag: &str) -> bool {
 }
 
 /// `locales/<tag>.json`: English source text → translation, for the plugin's own strings.
-pub(super) fn locales(pkg: &Package, _decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn locales(pkg: &Package, _decl: toml::Value) -> Result<UiDecl, String> {
     let dir = Path::new(LOCALES_DIR);
     let mut names: Vec<String> = std::fs::read_dir(pkg.dir.join(dir))
         .map_err(|e| format!("{LOCALES_DIR}: {e}"))?
@@ -2479,7 +2479,8 @@ command='picker'"#;
     #[test]
     fn collections_validate_every_cell_and_keep_schema_order() {
         let schema =
-            parse_settings_schema(include_str!("../../../ide-plugin/tests/fixtures/settings-pages/llm.json")).unwrap();
+            parse_settings_schema(include_str!("../../../../ide-plugin/tests/fixtures/settings-pages/llm.json"))
+                .unwrap();
         let profiles = &schema[0];
         let item = profiles.items.as_ref().unwrap();
         assert_eq!(
@@ -2548,7 +2549,7 @@ command='picker'"#;
 
     #[test]
     fn settings_pages_validate_manifest_files_commands_and_api() {
-        let full = include_str!("../../../ide-plugin/tests/fixtures/settings-pages/plugin.toml");
+        let full = include_str!("../../../../ide-plugin/tests/fixtures/settings-pages/plugin.toml");
         let check = |s: &str| check_settings_fixture("settings-pages", s);
         check(full).unwrap();
         // Pages need API 1.3: without the fixture's 1.19 `[capabilities]`, that is the gate.
@@ -2596,7 +2597,7 @@ command='picker'"#;
 
     #[test]
     fn settings_actions_validate_single_schema_and_require_api_1_28() {
-        let source = include_str!("../../../ide-plugin/tests/fixtures/mcp-visibility/plugin.toml");
+        let source = include_str!("../../../../ide-plugin/tests/fixtures/mcp-visibility/plugin.toml");
         let check = |s: &str| check_settings_fixture("mcp-visibility", s);
         let action = "[[contributes.settings.actions]]\ntitle = \"Toggle\"\ncommand = \"toggle\"\n";
         let decl = check(&format!("{source}\n{action}")).unwrap();

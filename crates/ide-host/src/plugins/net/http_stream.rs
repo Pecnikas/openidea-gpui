@@ -1,7 +1,7 @@
 //! Plugin-owned HTTP response bodies read as they arrive (`net.fetch-stream`),
 //! closed on resource drop and plugin shutdown.
-use super::api::net_runtime;
-use super::http_secrets::ResponseSecrets;
+use crate::plugins::api::net_runtime;
+use crate::plugins::http_secrets::ResponseSecrets;
 use ide_core::CancellationToken;
 use ide_plugin::HostError;
 use parking_lot::Mutex;
@@ -30,7 +30,7 @@ struct Stream {
 }
 
 #[derive(Default)]
-pub(super) struct HttpStreams {
+pub(in crate::plugins) struct HttpStreams {
     next: AtomicU64,
     entries: Mutex<HashMap<(String, u64), Arc<Stream>>>,
 }

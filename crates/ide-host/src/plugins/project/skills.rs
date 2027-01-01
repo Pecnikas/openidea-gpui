@@ -10,7 +10,7 @@
 //! Invalid entries emit a plugin load warning (`Prepared::skipped`) rather than failing
 //! the whole plugin; `engines.openidea` compatibility (`^1.15`) remains a manifest check.
 
-use super::PluginHost;
+use crate::plugins::PluginHost;
 use ide_extension::{Disposable, ExtensionPoint, Package, Placement, Prepared, decode};
 use parking_lot::RwLock;
 use serde::Deserialize;

@@ -161,7 +161,7 @@ mod unix {
         Ok(data_dir.join(DIRECTORY).join(name).to_string_lossy().into_owned())
     }
 
-    pub(in crate::ops::term) fn store(data_dir: &Path, data: &[u8], mime: &str) -> IdeResult<String> {
+    pub(in crate::ops::execution::term) fn store(data_dir: &Path, data: &[u8], mime: &str) -> IdeResult<String> {
         store_with(data_dir, data, mime, SystemTime::now(), |file, bytes| file.write_all(bytes))
     }
 
@@ -338,7 +338,7 @@ mod windows {
         Ok(target.to_string_lossy().into_owned())
     }
 
-    pub(in crate::ops::term) fn store(data_dir: &Path, data: &[u8], mime: &str) -> IdeResult<String> {
+    pub(in crate::ops::execution::term) fn store(data_dir: &Path, data: &[u8], mime: &str) -> IdeResult<String> {
         store_with(data_dir, data, mime, SystemTime::now(), |file, bytes| file.write_all(bytes))
     }
 

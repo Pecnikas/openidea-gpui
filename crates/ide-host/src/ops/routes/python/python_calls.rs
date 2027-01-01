@@ -1,9 +1,9 @@
 //! A call of a test client or an HTTP client in Python (`client.get("/items/1")`) and the route of the project it asks,
 //! and what a FastAPI function takes from a request.
 
-use super::Endpoint;
-use super::matching::{Called, fit, hole};
-use super::source::{Lang, Source, is_word};
+use crate::ops::routes::Endpoint;
+use crate::ops::routes::matching::{Called, fit, hole};
+use crate::ops::routes::source::{Lang, Source, is_word};
 use std::ops::Range;
 
 const VERBS: &[&str] = &["get", "post", "put", "delete", "patch", "head", "options"];
@@ -11,7 +11,7 @@ const VERBS: &[&str] = &["get", "post", "put", "delete", "patch", "head", "optio
 const OWN_HOSTS: &[&str] = &["localhost", "127.0.0.1", "0.0.0.0", "[::1]", "test", "testserver"];
 
 #[derive(Debug, PartialEq)]
-pub(super) struct Call {
+pub(in crate::ops::routes) struct Call {
     method: String,
     called: Called,
     /// The path in the source, between its quotes.
@@ -19,7 +19,7 @@ pub(super) struct Call {
 }
 
 /// The call whose path the offset `at` is in: the first argument, or `url=`, of a method named by a verb.
-pub(super) fn call_at(text: &str, at: usize) -> Option<Call> {
+pub(in crate::ops::routes) fn call_at(text: &str, at: usize) -> Option<Call> {
     let line = text[..at].rfind('\n').map_or(0, |n| n + 1);
     let end = text[at..].find('\n').map_or(text.len(), |n| at + n);
     if !text[line..end].contains('/') {
@@ -47,7 +47,7 @@ fn call_of(src: &Source, literal: Range<usize>) -> Option<Call> {
         return None;
     }
     let method = match name {
-        "websocket_connect" => super::python::WEBSOCKET.to_owned(),
+        "websocket_connect" => crate::ops::routes::python::WEBSOCKET.to_owned(),
         _ if VERBS.contains(&name) => name.to_uppercase(),
         _ => return None,
     };
@@ -88,10 +88,10 @@ fn path_of(url: &str, formatted: bool) -> Option<String> {
 
 /// The endpoints that answer the call, the one that names the most of its path first; none that has to be guessed while
 /// another one fits.
-pub(super) fn answering(call: &Call, all: &[Endpoint]) -> Vec<Endpoint> {
+pub(in crate::ops::routes) fn answering(call: &Call, all: &[Endpoint]) -> Vec<Endpoint> {
     let fits = |e: &&Endpoint| e.path.0.extension().is_some_and(|x| x == "py");
     let method = |e: &Endpoint| match e.method.as_str() {
-        "ANY" => call.method != super::python::WEBSOCKET,
+        "ANY" => call.method != crate::ops::routes::python::WEBSOCKET,
         // Starlette answers `HEAD` where it answers `GET`, and so does Flask.
         "GET" => matches!(call.method.as_str(), "GET" | "HEAD"),
         own => own == call.method,
@@ -106,7 +106,7 @@ pub(super) fn answering(call: &Call, all: &[Endpoint]) -> Vec<Endpoint> {
 
 /// A parameter that is read from the body.
 #[derive(Debug)]
-pub(super) struct Input {
+pub(in crate::ops::routes) struct Input {
     pub name: String,
     /// Its type, and that with its default.
     pub kind: Range<usize>,
@@ -114,7 +114,7 @@ pub(super) struct Input {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct Inputs {
+pub(in crate::ops::routes) struct Inputs {
     /// `name`, or `name=default`.
     pub query: Vec<String>,
     pub body: Vec<Input>,
@@ -122,7 +122,7 @@ pub(super) struct Inputs {
 
 /// What a FastAPI function reads from a request besides its path: the query parameters and the JSON body. A parameter
 /// whose type says neither is left out.
-pub(super) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) -> bool) -> Inputs {
+pub(in crate::ops::routes) fn inputs(src: &Source, open: usize, url: &str, known: &dyn Fn(&str) -> bool) -> Inputs {
     const SIMPLE: &[&str] =
         &["str", "int", "float", "bool", "date", "datetime", "time", "timedelta", "UUID", "Decimal", "Literal"];
     let (mut query, mut body) = (Vec::new(), Vec::new());
@@ -175,7 +175,7 @@ fn encoded(text: &str) -> String {
 }
 
 /// `int = 5`: where the type and the default are.
-pub(super) fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>, Option<Range<usize>>) {
+pub(in crate::ops::routes) fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>, Option<Range<usize>>) {
     let b = src.bytes();
     let mut depth = 0i32;
     for i in range.clone() {
@@ -190,7 +190,7 @@ pub(super) fn split_default(src: &Source, range: Range<usize>) -> (Range<usize>,
 }
 
 /// A call of an endpoint, and the function it is in.
-pub(super) struct Caller {
+pub(in crate::ops::routes) struct Caller {
     pub name: String,
     pub method: String,
     pub url: String,
@@ -201,7 +201,7 @@ pub(super) struct Caller {
 }
 
 /// The calls in `text` that `endpoint`, one of `all`, answers.
-pub(super) fn callers(text: &str, endpoint: &Endpoint, all: &[Endpoint]) -> Vec<Caller> {
+pub(in crate::ops::routes) fn callers(text: &str, endpoint: &Endpoint, all: &[Endpoint]) -> Vec<Caller> {
     let src = Source::new(text, Lang::Python);
     let mut out = Vec::new();
     for literal in src.literal_ranges() {
@@ -257,7 +257,7 @@ mod tests {
 
     fn endpoint(method: &str, url: &str) -> Endpoint {
         let src = Source::new("", Lang::Python);
-        super::super::found(&src, Path::new("/p/main.py"), "FastAPI", method, url.to_owned(), "main", "f", 0)
+        crate::ops::routes::found(&src, Path::new("/p/main.py"), "FastAPI", method, url.to_owned(), "main", "f", 0)
     }
 
     /// What the call on the line asks, `|` being the caret.

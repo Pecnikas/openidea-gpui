@@ -6,7 +6,7 @@
 //!
 //! Nothing is converted here: the UI maps IntelliJ keys onto design tokens
 //! (`src/features/plugins/intellijTheme.ts`, shared with `pnpm
-//! theme:import-intellij`) and [`super::PluginHost::stage_package`] writes the
+//! theme:import-intellij`) and [`crate::plugins::PluginHost::stage_package`] writes the
 //! result for the install page, which validates it like any package.
 
 use ide_core::{IdeError, IdeResult, IpcPath};
@@ -235,7 +235,7 @@ type JsonObject = serde_json::Map<String, serde_json::Value>;
 
 /// The theme JSON, comments removed, and its fields, if it is an object.
 fn theme_json(bytes: &[u8]) -> Result<(String, JsonObject), String> {
-    let json = super::theme::strip_json_comments(&text(bytes));
+    let json = crate::plugins::theme::strip_json_comments(&text(bytes));
     match serde_json::from_str::<serde_json::Value>(&json) {
         Ok(serde_json::Value::Object(fields)) => Ok((json, fields)),
         Ok(_) => Err("not a theme: expected a JSON object".into()),
@@ -762,7 +762,7 @@ mod tests {
             themes: vec![
                 IntellijThemeFile {
                     id: "deep-sea-id".into(),
-                    theme: super::super::theme::strip_json_comments(DEEP),
+                    theme: crate::plugins::theme::strip_json_comments(DEEP),
                     editor_scheme: Some(SCHEME.into()),
                 },
                 IntellijThemeFile { id: "shallow-id".into(), theme: SHALLOW.into(), editor_scheme: None },

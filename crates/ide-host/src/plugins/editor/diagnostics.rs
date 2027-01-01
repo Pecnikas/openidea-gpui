@@ -1,5 +1,5 @@
 //! Versioned, project-scoped diagnostics for unsaved editor buffers.
-use super::{PluginHost, ProviderKind, editor_plugin_host};
+use crate::plugins::{PluginHost, ProviderKind, editor_plugin_host};
 use ide_core::{CancellationToken, Diagnostic, DocId, IdeEvent, SharedSink};
 use ide_plugin::ProviderDocument;
 use ide_text::AppliedChange;
@@ -20,7 +20,7 @@ struct Document {
 }
 
 #[derive(Default)]
-pub(super) struct State {
+pub(in crate::plugins) struct State {
     closed: bool,
     documents: HashMap<DocId, Document>,
     generations: HashMap<String, u64>,
@@ -117,7 +117,7 @@ impl Diagnostics {
 
                 let injections = host.providers.injection_generations(&snapshot.language);
                 let generations = host.providers.diagnostic_generations(&snapshot.language);
-                let results = if snapshot.text.len() <= super::navigation::MAX_DOCUMENT_BYTES {
+                let results = if snapshot.text.len() <= crate::plugins::navigation::MAX_DOCUMENT_BYTES {
                     host.provide_project_diagnostics(Some(&root), &snapshot, &cancel)
                 } else {
                     Vec::new()
@@ -227,10 +227,10 @@ impl Drop for Diagnostics {
     }
 }
 
-pub(super) type ProjectState = (Weak<Mutex<State>>, SharedSink);
+pub(in crate::plugins) type ProjectState = (Weak<Mutex<State>>, SharedSink);
 
 impl PluginHost {
-    pub(super) fn clear_provider_diagnostics(&self, plugin: &str) {
+    pub(in crate::plugins) fn clear_provider_diagnostics(&self, plugin: &str) {
         // Clone before taking a project's state lock (edits register in the other order).
         let injector = self.get(plugin).is_ok_and(|p| {
             p.manifest().declarations("providers").iter().any(|d| {

@@ -6,8 +6,8 @@
 //! Release builds pin the official publisher to the keys they were built
 //! with, so no index can sign `openidea.*` plugins with another key.
 
-use super::icons::{MAX_PLUGIN_ICON, sanitize_svg};
-use super::{PackageFile, PluginEvent, PluginHost, PluginSource, PluginStatus, PluginUpdate, install};
+use crate::plugins::icons::{MAX_PLUGIN_ICON, sanitize_svg};
+use crate::plugins::{PackageFile, PluginEvent, PluginHost, PluginSource, PluginStatus, PluginUpdate, install};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_extension::package::{self, Index, IndexEntry, PackageSignature, PluginIcon, SIGNATURE_FILE};
@@ -40,13 +40,13 @@ const MAX_SUGGESTIONS: usize = 8;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct CachedMarketIndex {
+pub(in crate::plugins) struct CachedMarketIndex {
     source_url: Option<String>,
     /// When it was read, which its file keeps as the time it was written.
     #[serde(skip)]
     read_at: Option<SystemTime>,
     #[serde(flatten)]
-    pub(super) index: Index,
+    pub(in crate::plugins) index: Index,
 }
 
 /// A marketplace entry with what is installed.
@@ -78,7 +78,7 @@ impl MarketPlugin {
 /// The official publisher's keys this IDE was built with
 /// (`OPENIDEA_OFFICIAL_PLUGIN_KEYS`: base64, comma-separated). Development
 /// builds have none: the index decides.
-pub(super) fn built_in_official_keys() -> Vec<String> {
+pub(in crate::plugins) fn built_in_official_keys() -> Vec<String> {
     let keys = option_env!("OPENIDEA_OFFICIAL_PLUGIN_KEYS").unwrap_or_default();
     keys.split(',').map(str::trim).filter(|k| !k.is_empty()).map(str::to_owned).collect()
 }
@@ -181,7 +181,7 @@ fn read_remote(url: &str, max: usize, deadline: Duration, watch: Option<Download
     });
     let client =
         ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), policy).map_err(|e| e.message)?;
-    super::api::net_runtime().block_on(async move {
+    crate::plugins::api::net_runtime().block_on(async move {
         let failed = |e: reqwest::Error| match e.is_timeout() {
             true => format!("{url}: no answer in time"),
             // With its cause: "error sending request" alone does not say what failed.
@@ -282,7 +282,7 @@ pub fn resolve(base: &str, href: &str) -> String {
 }
 
 impl PluginHost {
-    pub(super) fn load_market_index(dir: &Path, official_keys: &[String]) -> Option<CachedMarketIndex> {
+    pub(in crate::plugins) fn load_market_index(dir: &Path, official_keys: &[String]) -> Option<CachedMarketIndex> {
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct CacheSource {
@@ -403,7 +403,7 @@ impl PluginHost {
     /// Whether the package in `src` would replace the installed `id`'s copy
     /// with one signed by another key than that copy, without that key's
     /// endorsement: the user confirms the change of signer.
-    pub(super) fn signer_changed(&self, id: &str, src: &Path) -> bool {
+    pub(in crate::plugins) fn signer_changed(&self, id: &str, src: &Path) -> bool {
         let Some(current) = install::active_dir(&self.plugins_dir.join(id)) else { return false };
         let market = self.market.read();
         !package::signer_continues(
@@ -481,7 +481,7 @@ impl PluginHost {
         Err(error)
     }
 
-    pub(super) fn market_download_entry<'a>(
+    pub(in crate::plugins) fn market_download_entry<'a>(
         index: &'a Index,
         id: &str,
         version: Option<&str>,
@@ -698,7 +698,7 @@ impl PluginHost {
         self.package_files_in(dir)
     }
 
-    pub(super) fn package_files_in(&self, dir: &Path) -> IdeResult<Vec<PathBuf>> {
+    pub(in crate::plugins) fn package_files_in(&self, dir: &Path) -> IdeResult<Vec<PathBuf>> {
         let manifest = Manifest::load(dir).map_err(IdeError::invalid)?;
         let pkg = Package::new(manifest, dir.to_path_buf());
         self.package_files_and_contribution_capabilities(&pkg).map(|(files, _)| files)
@@ -716,7 +716,7 @@ impl PluginHost {
     }
 
     /// The publisher whose valid, trusted signature the package in `dir` carries.
-    pub(super) fn verified_publisher(&self, dir: &Path) -> Option<String> {
+    pub(in crate::plugins) fn verified_publisher(&self, dir: &Path) -> Option<String> {
         let sig = read_signature(dir)?;
         let cache = self.market.read().clone()?;
         let manifest = Manifest::load(dir).ok()?;
@@ -731,7 +731,7 @@ impl PluginHost {
 
     /// A signature that is present but doesn't verify (tampered, foreign prefix,
     /// revoked or unknown key): installing is refused.
-    pub(super) fn signature_problem(&self, dir: &Path) -> Option<String> {
+    pub(in crate::plugins) fn signature_problem(&self, dir: &Path) -> Option<String> {
         let sig = read_signature(dir)?;
         let manifest = Manifest::load(dir).ok()?;
         let files = self.package_files_in(dir).ok()?;
@@ -744,7 +744,7 @@ impl PluginHost {
     }
 
     /// Why an installed plugin must not run (index revocations, revoked signing key).
-    pub(super) fn revoked_reason(&self, id: &str, version: &str, dir: &Path) -> Option<String> {
+    pub(in crate::plugins) fn revoked_reason(&self, id: &str, version: &str, dir: &Path) -> Option<String> {
         let market = self.market.read();
         let index = &market.as_ref()?.index;
         if let Some(r) = index.revocation(id, version) {
@@ -756,7 +756,7 @@ impl PluginHost {
 
     /// Disables installed plugins the index revokes (telling the user once),
     /// and starts again those it no longer revokes.
-    pub(super) fn apply_revocations(&self) {
+    pub(in crate::plugins) fn apply_revocations(&self) {
         let installed: Vec<_> =
             self.plugins.read().values().filter(|p| p.source == PluginSource::Installed).cloned().collect();
         let mut changed = false;
@@ -776,7 +776,7 @@ impl PluginHost {
                     if was.is_none() {
                         self.emit(
                             None,
-                            super::PluginEvent::Notification {
+                            crate::plugins::PluginEvent::Notification {
                                 plugin_id: plugin.id().to_owned(),
                                 level: ide_plugin::NotificationLevel::Warning,
                                 title: format!("{} was disabled", plugin.manifest().name),
@@ -807,7 +807,7 @@ impl PluginHost {
     }
 }
 
-pub(super) fn read_signature(dir: &Path) -> Option<PackageSignature> {
+pub(in crate::plugins) fn read_signature(dir: &Path) -> Option<PackageSignature> {
     let text = std::fs::read_to_string(dir.join(SIGNATURE_FILE)).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -817,7 +817,7 @@ pub(super) fn read_signature(dir: &Path) -> Option<PackageSignature> {
 /// A mirror is a third party: when one fails, that failure is its own and the official host
 /// below still gets its turn. The official host is the last candidate, so its failure is the
 /// download's: returned as it is when nothing came before it, else with the mirrors' reasons.
-pub(super) fn try_sources<T>(
+pub(in crate::plugins) fn try_sources<T>(
     candidates: &[mirror::Candidate],
     mut attempt: impl FnMut(usize, &mirror::Candidate) -> IdeResult<T>,
 ) -> IdeResult<(T, usize)> {

@@ -1,6 +1,6 @@
 //! Host-owned background WebSocket connections for plugins.
 
-use super::{
+use crate::plugins::{
     PluginEvent, PluginEventSink,
     network_inbox::{Inbox, Payload, Push},
 };

@@ -1,6 +1,6 @@
 //! Read-only MCP tools for discovering and revealing enabled plugin tool windows.
 
-use super::tool::{Call, Output, Param, ParamType, Tool};
+use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
 use ide_core::{IdeError, IdeResult};
 use serde_json::json;
 

@@ -1,8 +1,8 @@
 //! Add Fixture Types: a test's parameters get the types of the fixtures pytest passes, which no language server knows, so
 //! that it completes and checks their use. A type is written only where its name can be imported.
 
-use super::pytest_fixtures::{import_search, layers_of};
 use crate::Project;
+use crate::ops::pytest_fixtures::{import_search, layers_of};
 use ide_core::{LanguageId, Pos};
 use ide_language::{PytestFixtureUseKind, PytestModule, Syntax, python_imports, resolve_fixture};
 use serde::{Deserialize, Serialize};
@@ -236,8 +236,8 @@ fn replace_word(text: &str, word: &str, with: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::super::pytest_fixtures::tests::{test_host, write_file};
     use super::*;
+    use crate::ops::pytest_fixtures::tests::{test_host, write_file};
 
     fn apply(text: &str, types: &FixtureTypes) -> String {
         let mut out = text.to_owned();

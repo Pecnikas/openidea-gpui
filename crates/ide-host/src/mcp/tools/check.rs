@@ -1,8 +1,8 @@
 //! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
 //! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
-use super::editors::problems;
 use crate::formats::Check;
+use crate::mcp::editors::problems;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
 use ide_core::error::ErrorKind;

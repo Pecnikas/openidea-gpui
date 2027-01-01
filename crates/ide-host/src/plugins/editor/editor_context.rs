@@ -1,6 +1,6 @@
 //! A semantic sample is valid only during the focused document lifetime which supplied it.
 //! The stamp is assigned by the host (never by IPC) and rechecked on the guest actor.
-use super::{PluginEditor, api::Shared};
+use crate::plugins::{PluginEditor, api::Shared};
 use ide_plugin::{EditorSyntaxSnapshot, WorkbenchEvent};
 use std::{
     collections::HashMap,
@@ -8,22 +8,22 @@ use std::{
 };
 
 #[derive(Default)]
-pub(super) struct FocusedContexts {
+pub(in crate::plugins) struct FocusedContexts {
     serial: u64,
     windows: HashMap<String, (PathBuf, EditorSyntaxSnapshot)>,
 }
 impl FocusedContexts {
-    pub(super) fn focus(&mut self, window: &str, path: Option<&str>) {
+    pub(in crate::plugins) fn focus(&mut self, window: &str, path: Option<&str>) {
         if self.windows.get(window).is_some_and(|(_, sample)| Some(sample.path.as_str()) != path) {
             self.clear(window);
         }
     }
 
-    pub(super) fn clear(&mut self, window: &str) {
+    pub(in crate::plugins) fn clear(&mut self, window: &str) {
         self.windows.remove(window);
     }
 
-    pub(super) fn observe(
+    pub(in crate::plugins) fn observe(
         &mut self,
         client: &str,
         root: Option<&Path>,
@@ -106,7 +106,7 @@ fn scoped_path(root: &Path, projects: Vec<PathBuf>, path: &Path) -> Option<Strin
     Some(ide_core::ipc_path::to_ipc(relative))
 }
 
-pub(super) fn current_relative(
+pub(in crate::plugins) fn current_relative(
     shared: &Shared,
     client: Option<&str>,
     s: &EditorSyntaxSnapshot,

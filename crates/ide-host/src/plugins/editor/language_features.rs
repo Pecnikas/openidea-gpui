@@ -1,5 +1,5 @@
 //! API 1.4 language features. Results are bounded and checked against the snapshot.
-use super::{PluginHost, ProviderKind};
+use crate::plugins::{PluginHost, ProviderKind};
 use ide_core::{IdeResult, Pos, Range};
 use ide_plugin::{ProviderDocument, language_features::*};
 use std::{path::Path, sync::Arc};
@@ -7,7 +7,7 @@ use std::{path::Path, sync::Arc};
 pub(crate) fn valid_range(doc: &ProviderDocument, range: Range) -> bool {
     valid_range_in(&ide_text::Document::new(&doc.text), range)
 }
-pub(super) fn valid_range_in(text: &ide_text::Document, range: Range) -> bool {
+pub(in crate::plugins) fn valid_range_in(text: &ide_text::Document, range: Range) -> bool {
     if range.start > range.end {
         return false;
     }
@@ -26,7 +26,7 @@ impl PluginHost {
         let candidates = if let Some(r) = range {
             self.feature_documents(doc, Some(r.start))
         } else {
-            vec![(doc.clone(), super::injections::Bounds::unrestricted())]
+            vec![(doc.clone(), crate::plugins::injections::Bounds::unrestricted())]
         };
         let (target, bounds) = candidates
             .into_iter()
@@ -119,7 +119,7 @@ impl PluginHost {
                 self.document_calls(ProviderKind::CodeLenses, &snapshot, move |rt, t| rt.language_code_lenses(&d, t));
             for (p, items) in results {
                 let commands: std::collections::HashSet<_> =
-                    self.ui.items(super::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
+                    self.ui.items(crate::plugins::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
                 for i in items {
                     if valid_range_in(&text, i.range) && bounds.contains(i.range) && commands.contains(&i.command) {
                         out.push((p.id().to_owned(), i));
@@ -312,7 +312,7 @@ impl PluginHost {
             });
             for (p, items) in results {
                 let commands: std::collections::HashSet<_> =
-                    self.ui.items(super::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
+                    self.ui.items(crate::plugins::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
                 for i in items {
                     let lines = text.line_count();
                     let anchor_ok = i.line < lines;
@@ -355,7 +355,7 @@ impl PluginHost {
             }
             for (p, items) in results {
                 let commands: std::collections::HashSet<_> =
-                    self.ui.items(super::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
+                    self.ui.items(crate::plugins::COMMANDS, Some(p.id())).into_iter().map(|c| c.key).collect();
                 for i in items {
                     if i.line < lines && bounds.lines(i.line, i.line) && commands.contains(&i.command) {
                         out.push((p.id().to_owned(), i));
@@ -375,7 +375,7 @@ impl PluginHost {
         argument: Option<&str>,
         invocation: ide_plugin::Invocation,
     ) -> IdeResult<()> {
-        if !self.ui.items(super::COMMANDS, Some(plugin)).iter().any(|c| c.key == command) {
+        if !self.ui.items(crate::plugins::COMMANDS, Some(plugin)).iter().any(|c| c.key == command) {
             return Err(ide_core::IdeError::not_found("The plugin did not declare this command"));
         }
         self.run_command(plugin, command, argument, invocation).map(|_| ())
@@ -388,14 +388,15 @@ impl PluginHost {
     /// and its command id. A plugin counts while it holds `lsp:<server>`; when several
     /// claim the same server and command, the first one loaded keeps it.
     pub(crate) fn server_command(&self, servers: &[String], command: &str) -> Option<(String, String)> {
-        let mut claims = self.ui.items(super::ui_points::SERVER_COMMANDS, None).into_iter().filter_map(|item| {
-            let decl: super::ui_points::ServerCommandDecl = serde_json::from_value(item.decl).ok()?;
-            let claimed = decl.command == command && servers.contains(&decl.server);
-            let grant = ide_extension::Capability::Lsp(decl.server.clone());
-            let granted = claimed
-                && self.get(&item.plugin_id).is_ok_and(|p| p.meta.lock().granted.iter().any(|g| g.covers(&grant)));
-            granted.then_some((item.plugin_id, decl.server, decl.run))
-        });
+        let mut claims =
+            self.ui.items(crate::plugins::ui_points::SERVER_COMMANDS, None).into_iter().filter_map(|item| {
+                let decl: crate::plugins::ui_points::ServerCommandDecl = serde_json::from_value(item.decl).ok()?;
+                let claimed = decl.command == command && servers.contains(&decl.server);
+                let grant = ide_extension::Capability::Lsp(decl.server.clone());
+                let granted = claimed
+                    && self.get(&item.plugin_id).is_ok_and(|p| p.meta.lock().granted.iter().any(|g| g.covers(&grant)));
+                granted.then_some((item.plugin_id, decl.server, decl.run))
+            });
         let (plugin, server, run) = claims.next()?;
         for (other, _, _) in claims.filter(|(other, s, _)| *other != plugin && *s == server) {
             static LOGGED: parking_lot::Mutex<std::collections::BTreeSet<(String, String, String)>> =
@@ -509,7 +510,10 @@ impl PluginHost {
             let Ok(p) = self.get(&id) else {
                 continue;
             };
-            if !matches!(p.meta.lock().status, super::PluginStatus::Active | super::PluginStatus::Inactive) {
+            if !matches!(
+                p.meta.lock().status,
+                crate::plugins::PluginStatus::Active | crate::plugins::PluginStatus::Inactive
+            ) {
                 continue;
             }
             out.entry(id.clone())

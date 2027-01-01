@@ -17,7 +17,7 @@ min-height:100vh;margin:0;background:#f7f8fa;color:#1e1f22}@media(prefers-color-
 body{background:#1e1f22;color:#dfe1e5}}main{text-align:center;padding:24px}</style></head>\
 <body><main><h2>Signed in</h2><p>You can close this tab and return to OpenIDEA.</p></main></body></html>";
 
-pub(super) trait Service: Send + Sync {
+pub(in crate::plugins) trait Service: Send + Sync {
     fn begin_on(&self, plugin: &str, window: &str, path: &str, port: u16) -> Result<(u64, String), HostError>;
     fn wait(
         &self,
@@ -37,7 +37,7 @@ struct Entry {
     cancel: CancellationToken,
 }
 #[derive(Default)]
-pub(super) struct Loopbacks {
+pub(in crate::plugins) struct Loopbacks {
     next: AtomicU64,
     entries: Mutex<HashMap<(String, u64), Arc<Entry>>>,
 }

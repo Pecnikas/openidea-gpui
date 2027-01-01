@@ -10,12 +10,12 @@
 //! Program output goes to the Debug tool window; `xdebug_get_console_output` returns its end, also
 //! after the session stopped.
 
-use super::page::{OFFSET, Page};
-use super::run::configs::{
+use crate::mcp::page::{OFFSET, Page};
+use crate::mcp::run::configs::{
     ExecutionTarget, apply_overrides, config_from_code_location, confirmation_detail, execution_target, launch_dir,
     load_configs, own_configs,
 };
-use super::tool::{Call, Output, Param, ParamType, Tool};
+use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
 use crate::ops;
 use futures::future::BoxFuture;
 use ide_core::event::McpUiRequest;
@@ -256,7 +256,7 @@ end of its console output (`output`); otherwise read the output with `xdebug_get
             let detail = confirmation_detail(&config, &call.display(&cwd), &stored_env, &overrides, &configs);
             call.confirm(&config.name, Some(detail)).await?;
             let config_value = serde_json::to_value(&config).map_err(|e| IdeError::invalid(e.to_string()))?;
-            let limit = super::run::timeout(&call, 60_000)?;
+            let limit = crate::mcp::run::timeout(&call, 60_000)?;
             let answer =
                 tokio::time::timeout(limit, call.ask_value(McpUiRequest::DebugConfiguration { config: config_value }))
                     .await

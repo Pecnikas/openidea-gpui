@@ -129,7 +129,7 @@ fn python() -> LanguageId {
     LanguageId::new("python")
 }
 
-pub(super) type Layer = (PathBuf, Arc<PytestModule>);
+pub(in crate::ops) type Layer = (PathBuf, Arc<PytestModule>);
 
 /// A project's installed layers: the parsed modules of pytest and its plugins, reused for a short
 /// TTL so each fixture request does not canonicalize and stat every one of them.
@@ -212,7 +212,7 @@ struct Scope {
 impl Scope {
     fn new(project: &Project) -> Self {
         let packages = interpreter_site_packages(project);
-        let mut search = super::python::recent_paths(project);
+        let mut search = crate::ops::python::recent_paths(project);
         search.extend(packages.iter().cloned());
         // `pytest_plugins = ["pytester"]` names pytest's own optional plugins by their short name.
         search.extend(packages.iter().map(|p| p.join("_pytest")));
@@ -326,7 +326,7 @@ impl Scope {
 
 /// The file of `module` imported from `path`: relative (`.fixtures`, `..`) from its folder, else
 /// from the import search path.
-pub(super) fn import_file(module: &str, path: &Path, search: &[PathBuf]) -> Option<PathBuf> {
+pub(in crate::ops) fn import_file(module: &str, path: &Path, search: &[PathBuf]) -> Option<PathBuf> {
     let rest = module.trim_start_matches('.');
     let dots = module.len() - rest.len();
     if dots == 0 {
@@ -389,7 +389,7 @@ fn target_at(
 }
 
 /// What a file sees, with `own` being its own module.
-pub(super) fn layers_of(project: &Project, syntax: &Syntax, path: &Path, own: Arc<PytestModule>) -> Vec<Layer> {
+pub(in crate::ops) fn layers_of(project: &Project, syntax: &Syntax, path: &Path, own: Arc<PytestModule>) -> Vec<Layer> {
     Scope::new(project).layers(project, syntax, path, own)
 }
 
@@ -814,15 +814,15 @@ fn glob_match(pattern: &str, name: &str) -> bool {
 }
 
 /// The folders a module of the project imports from: the project's sources, then the interpreter's `site-packages`.
-pub(super) fn import_search(project: &Project) -> Vec<PathBuf> {
-    let mut search = super::python::paths(project);
+pub(in crate::ops) fn import_search(project: &Project) -> Vec<PathBuf> {
+    let mut search = crate::ops::python::paths(project);
     search.extend(interpreter_site_packages(project));
     search
 }
 
 /// The `site-packages` of the project's interpreter: its virtualenv's, else its install prefix's.
-pub(super) fn interpreter_site_packages(project: &Project) -> Vec<PathBuf> {
-    super::python::recent_python(project).map(|environment| environment.site_packages).unwrap_or_default()
+pub(in crate::ops) fn interpreter_site_packages(project: &Project) -> Vec<PathBuf> {
+    crate::ops::python::recent_python(project).map(|environment| environment.site_packages).unwrap_or_default()
 }
 
 /// `pkg.mod` → `pkg/mod.py` or `pkg/mod/__init__.py` in the first folder that has it.
@@ -1054,7 +1054,7 @@ fn module_of(project: &Project, syntax: &Syntax, path: &Path) -> Option<Arc<Pyte
 }
 
 #[cfg(test)]
-pub(super) mod tests {
+pub(in crate::ops) mod tests {
     use super::*;
     use crate::{Host, HostConfig};
     use ide_core::{ChangeSet, TextChange};

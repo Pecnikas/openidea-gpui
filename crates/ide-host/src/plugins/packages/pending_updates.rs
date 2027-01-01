@@ -2,7 +2,7 @@
 //! automatically): the checked package waits in `<plugins>/.updates/<id>/package` until the
 //! IDE starts again, when the UI installs it ([`PluginHost::downloaded_plugin_updates`]).
 
-use super::{DownloadedPluginUpdate, PluginHost, install};
+use crate::plugins::{DownloadedPluginUpdate, PluginHost, install};
 use ide_core::{IdeError, IdeResult};
 use ide_extension::Manifest;
 use ide_extension::package;

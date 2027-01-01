@@ -10,7 +10,7 @@
 //! files through [`PluginHost::web_file`] (the desktop's `openidea-plugin`
 //! URL scheme); the page talks to the IDE only through the frame bridge.
 
-use super::PluginHost;
+use crate::plugins::PluginHost;
 use ide_core::{IdeError, IdeResult};
 use ide_extension::{Package, check_relative};
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,7 @@ const MAX_DEPTH: usize = 16;
 /// the package (the directory is what the page can load, so it can't be the
 /// package root), and everything under that directory. Returns those files,
 /// package-relative.
-pub(super) fn web_files(pkg: &Package, entry: &str, what: &str) -> Result<Vec<PathBuf>, String> {
+pub(in crate::plugins) fn web_files(pkg: &Package, entry: &str, what: &str) -> Result<Vec<PathBuf>, String> {
     let path = Path::new(entry);
     check_relative(path, "web")?;
     if entry.contains('\\') || !entry.to_ascii_lowercase().ends_with(".html") {
@@ -111,7 +111,7 @@ pub struct WebPtyCommand {
     pub rows: u16,
 }
 
-pub(super) struct WebPtySession {
+pub(in crate::plugins) struct WebPtySession {
     id: ide_core::TerminalId,
     host: std::sync::Weak<crate::Host>,
     window: String,
@@ -137,7 +137,7 @@ pub struct WebFile {
 /// re-handshake with the restarted plugin. Linked/dev packages without a package digest get
 /// a unique per-load stamp so both manual reloads and file-watcher reloads bust `WebView`'s
 /// URL check and the webview's cache.
-pub(super) fn make_web_revision(pkg: &Package, reloaded: bool) -> String {
+pub(in crate::plugins) fn make_web_revision(pkg: &Package, reloaded: bool) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT_LOAD_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -191,7 +191,7 @@ impl PluginHost {
     /// The PTY of a plugin, counted against its sessions and ended with its
     /// window, project or permission; `options` authorizes it.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn spawn_plugin_pty(
+    pub(in crate::plugins) fn spawn_plugin_pty(
         &self,
         host: &std::sync::Arc<crate::Host>,
         plugin_id: &str,
@@ -231,7 +231,7 @@ impl PluginHost {
         Ok(info)
     }
 
-    pub(super) fn forget_web_ptys(&self, window: &str) {
+    pub(in crate::plugins) fn forget_web_ptys(&self, window: &str) {
         self.shared.forget_log_tabs(None, Some(window));
         for sessions in self.web_ptys.lock().values_mut() {
             sessions.retain(|session| {
@@ -246,7 +246,7 @@ impl PluginHost {
         }
     }
 
-    pub(super) fn stop_web_ptys(&self, plugin: &str) {
+    pub(in crate::plugins) fn stop_web_ptys(&self, plugin: &str) {
         self.shared.forget_log_tabs(Some(plugin), None);
         if let Some(sessions) = self.web_ptys.lock().remove(plugin) {
             for session in sessions {
@@ -290,7 +290,7 @@ impl PluginHost {
 
     /// Checks `command` against the plugin's current grant, the limits and
     /// the window's trusted project.
-    pub(super) fn pty_options(
+    pub(in crate::plugins) fn pty_options(
         &self,
         plugin_id: &str,
         window: &str,
@@ -318,7 +318,7 @@ impl PluginHost {
         if command.env.len() > 64
             || command.env.iter().any(|(k, v)| {
                 k.is_empty()
-                    || super::execution::is_loader_env(k)
+                    || crate::plugins::execution::is_loader_env(k)
                     || k.len() > 256
                     || k.contains(['=', '\0'])
                     || v.len() > 4096
@@ -357,7 +357,7 @@ impl PluginHost {
 
     /// `frames` of the web pages whose directory holds `rel`, kept to those `granted`.
     fn web_frames(&self, plugin: &str, rel: &str, granted: &[ide_extension::Capability]) -> Option<Vec<String>> {
-        let declared: Vec<String> = super::ui_points::WEB_POINTS
+        let declared: Vec<String> = crate::plugins::ui_points::WEB_POINTS
             .iter()
             .flat_map(|point| self.ui.items(point, Some(plugin)))
             .filter(|item| {
@@ -383,7 +383,7 @@ impl PluginHost {
 
     /// The web roots `plugin` declares (entry directories, package-relative, `/`-terminated).
     fn web_dirs(&self, plugin: &str) -> Vec<String> {
-        super::ui_points::WEB_POINTS
+        crate::plugins::ui_points::WEB_POINTS
             .iter()
             .flat_map(|point| self.ui.items(point, Some(plugin)))
             .filter_map(|item| item.decl.get("web").and_then(|w| w.as_str()).map(str::to_owned))
@@ -392,7 +392,7 @@ impl PluginHost {
     }
 
     /// Changes whenever the installed package or loaded revision does (cache key of its web files).
-    fn web_revision<'a>(&self, plugin: &'a super::LoadedPlugin) -> &'a str {
+    fn web_revision<'a>(&self, plugin: &'a crate::plugins::LoadedPlugin) -> &'a str {
         &plugin.web_revision
     }
 
@@ -402,7 +402,7 @@ impl PluginHost {
         if !plugin.status().is_live() {
             return Err(IdeError::unavailable(format!("plugin {plugin_id:?} is not enabled")));
         }
-        let entry = super::ui_points::WEB_POINTS
+        let entry = crate::plugins::ui_points::WEB_POINTS
             .iter()
             .flat_map(|point| self.ui.items(point, Some(plugin_id)))
             .find(|item| item.key == view)

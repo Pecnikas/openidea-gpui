@@ -128,7 +128,7 @@ impl ExtensionPoint for RunDetectorsPoint {
 }
 
 type Pins = Arc<RwLock<HashMap<(String, String), ProgramPin>>>;
-pub(super) type DynamicConfigurations =
+pub(in crate::plugins) type DynamicConfigurations =
     Arc<RwLock<std::collections::BTreeMap<(String, PathBuf), Vec<ide_plugin::PluginRunConfiguration>>>>;
 
 /// [`ExternalDetection`] over the detectors and the approved programs.
@@ -136,7 +136,7 @@ pub struct PluginRunDetection {
     pub(crate) store: Arc<RunDetectors>,
     pub(crate) pins: Pins,
     pub(crate) dynamic: DynamicConfigurations,
-    pub(crate) project_pins: super::api::ProjectPins,
+    pub(crate) project_pins: crate::plugins::api::ProjectPins,
 }
 
 /// `RunConfig.extras.params` keys carrying an API 1.9 configuration's debugger.
@@ -144,15 +144,15 @@ pub const DEBUG_LANGUAGE: &str = "debugLanguage";
 pub const DEBUG_ATTACH: &str = "debugAttach";
 pub const DEBUG_ATTACH_CONTAINS: &str = "debugAttachContains";
 
-pub(super) fn config_id(plugin: &str, detector: &str) -> String {
+pub(in crate::plugins) fn config_id(plugin: &str, detector: &str) -> String {
     format!("{EXTERNAL_PREFIX}{plugin}:{detector}")
 }
 
 /// Whether `plugin` may run `program` in `root`: a `process:` grant pinned for that project or
 /// for every project. Dynamic run configurations of any other program are not listed.
-pub(super) fn program_pinned(
+pub(in crate::plugins) fn program_pinned(
     pins: &Pins,
-    project_pins: &super::api::ProjectPins,
+    project_pins: &crate::plugins::api::ProjectPins,
     plugin: &str,
     program: &str,
     root: &Path,
@@ -284,7 +284,7 @@ mod tests {
     fn a_program_is_pinned_for_its_project_or_for_every_project() {
         let pin = || ProgramPin { path: "/bin/tool".into(), hash: String::new() };
         let pins: Pins = Arc::default();
-        let project_pins: super::super::api::ProjectPins = Arc::default();
+        let project_pins: crate::plugins::api::ProjectPins = Arc::default();
         let (here, there) = (Path::new("/work/here"), Path::new("/work/there"));
         assert!(!program_pinned(&pins, &project_pins, "p", "tool", here));
         project_pins.write().insert(("p".into(), "process:tool".into(), here.into()), pin());

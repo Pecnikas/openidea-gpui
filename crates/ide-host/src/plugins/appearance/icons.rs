@@ -24,8 +24,8 @@
 //! asset; the client fetches the mapping and the icons only when the theme is
 //! selected, so installed icon themes cost nothing at start-up.
 
-use super::icon_extensions::{Choice, DARK_SUFFIX, Extensions, Group, IconDefinition, Pattern, check_icon_id};
-use super::icon_settings::{self, SettingsSection};
+use crate::plugins::icon_extensions::{Choice, DARK_SUFFIX, Extensions, Group, IconDefinition, Pattern, check_icon_id};
+use crate::plugins::icon_settings::{self, SettingsSection};
 use ide_extension::package::PluginIcon;
 use ide_extension::{Package, UiDecl, check_relative, decode, validate_item_id};
 use serde::Deserialize;
@@ -34,7 +34,7 @@ use std::path::PathBuf;
 
 pub const POINT_ID: &str = "iconThemes";
 const MAX_ICONS: usize = 5000;
-pub(super) const MAX_SVG: usize = 64 << 10;
+pub(in crate::plugins) const MAX_SVG: usize = 64 << 10;
 const MAX_MAPPINGS: usize = 20_000;
 /// A plugin's own icon is inline in every plugin listing and index entry.
 pub const MAX_PLUGIN_ICON: usize = 16 << 10;
@@ -94,7 +94,7 @@ pub fn svg_prefix(theme: &str) -> String {
 }
 
 /// An SVG icon of the package, size-checked (`max` bytes) and sanitised.
-pub(super) fn read_icon(pkg: &Package, path: &std::path::Path, max: usize) -> Result<String, String> {
+pub(in crate::plugins) fn read_icon(pkg: &Package, path: &std::path::Path, max: usize) -> Result<String, String> {
     check_relative(path, "icon")?;
     let svg = pkg.read_text(path)?;
     if svg.len() > max {
@@ -111,7 +111,7 @@ pub fn plugin_icon(pkg: &Package) -> Result<Option<PluginIcon>, String> {
     Ok(Some(PluginIcon { light: read(light)?, dark }))
 }
 
-pub(super) fn icon_theme(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
+pub(in crate::plugins) fn icon_theme(pkg: &Package, decl: toml::Value) -> Result<UiDecl, String> {
     let d: Decl = decode(POINT_ID, decl)?;
     validate_item_id(&d.id, "icon theme id")?;
     if d.label.trim().is_empty() {

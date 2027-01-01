@@ -4,8 +4,8 @@
 //! SSH / WSL / dev-container projects use the remote host's `gh` CLI, repository, and
 //! project's chosen account.
 
-use super::{Channel, blocking};
 use crate::Host;
+use crate::ops::{Channel, blocking};
 use ide_command::command;
 use ide_core::{IdeError, IdeResult, RequestId};
 use ide_github::{
