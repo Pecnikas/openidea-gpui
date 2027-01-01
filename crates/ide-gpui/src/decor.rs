@@ -1240,6 +1240,8 @@ fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 pub const SPRING_REQUESTS: &str = "springRequests";
 /// The group for Axum routes.
 pub const AXUM_ROUTES: &str = "axumRoutes";
+/// The group for the routes of Python's web frameworks.
+pub const PYTHON_ROUTES: &str = "pythonRoutes";
 /// The group for Ktor routes.
 pub const KTOR_ROUTES: &str = "ktorRoutes";
 
@@ -1248,14 +1250,21 @@ type EndpointIcons = (&'static str, &'static str, &'static [&'static str]);
 const SPRING_ICONS: EndpointIcons = ("Spring", SPRING_REQUESTS, &["Mapping"]);
 const AXUM_ICONS: EndpointIcons = ("Axum", AXUM_ROUTES, &["route", "nest"]);
 const KTOR_ICONS: EndpointIcons = ("Ktor", KTOR_ROUTES, &["io.ktor.server", "io.ktor.routing"]);
+const PYTHON_ICONS: &[EndpointIcons] = &[
+    ("FastAPI", PYTHON_ROUTES, &["fastapi"]),
+    ("Starlette", PYTHON_ROUTES, &["starlette"]),
+    ("Flask", PYTHON_ROUTES, &["flask"]),
+    ("Django", PYTHON_ROUTES, &["django", "rest_framework"]),
+];
 
-/// The request mappings of a Spring source or the routes of a Ktor or an Axum one, as the project's endpoint list has them: that list follows the saved
+/// The request mappings of a Spring source or the routes of a Ktor, an Axum or a Python one, as the project's endpoint list has them: that list follows the saved
 /// files, so a mapping being typed gets its icon when the file is saved.
 fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
     let kinds: &[EndpointIcons] = match view.path.extension().and_then(|e| e.to_str()) {
         Some("java") => &[SPRING_ICONS],
         Some("kt") => &[SPRING_ICONS, KTOR_ICONS],
         Some("rs") => &[AXUM_ICONS],
+        Some("py") => PYTHON_ICONS,
         _ => return,
     };
     let editor = view.backend.effective().editor;

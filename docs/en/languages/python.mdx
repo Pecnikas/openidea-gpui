@@ -46,8 +46,9 @@ The project interpreter is chosen in this order:
 1. The interpreter set in **Settings › Languages & Frameworks › Python Interpreter**.
 2. A virtualenv in the project: `.venv`, `venv`, `env` or `.env` (a folder with `pyvenv.cfg`), or a pixi environment in `.pixi/envs/`.
 3. The Pipenv environment for the nearest `Pipfile`, including one selected by a `.venv` file or `PIPENV_CUSTOM_VENV_NAME`.
-4. The `default` environment of a project with Hatch configuration, once Hatch has created it.
-5. The Python version the project pins for mise or asdf (`mise.toml`, `.tool-versions` and the other mise config files).
+4. The Poetry environment of a project with a `poetry.lock` or a `[tool.poetry]` table, once Poetry has created it in its cache folder.
+5. The `default` environment of a project with Hatch configuration, once Hatch has created it.
+6. The Python version the project pins for mise or asdf (`mise.toml`, `.tool-versions` and the other mise config files).
 
 The interpreter list on that page also shows what the IDE detects on the machine: the active `VIRTUAL_ENV`, virtualenvs made by virtualenvwrapper, pipenv and Poetry, Hatch environments, pyenv versions, Pythons installed by uv, mise and asdf installs, conda environments (Miniconda, Anaconda, Miniforge, Mambaforge, micromamba, and every env that `conda env list` shows), and the `python` executables on `PATH`.
 
@@ -147,9 +148,13 @@ In the editor, gutter icons run or debug:
 - pytest functions `test_*` and classes `Test*`,
 - `unittest.TestCase` subclasses and their test methods.
 
+**Run Context Configuration** also works in a file without any of these: a script runs as it is, a test module runs whole.
+
 A test file runs with pytest even when the project declares no test setup (`python -m pytest` with the project interpreter, so pytest must be installed there). In a Django project, `TestCase` tests can also run with `manage.py test`. Results of pytest and of Django's unittest runner appear in the test tree, where **Rerun Failed Tests** runs only the failures. For a failed `assertEqual`, **Show Diff** opens its two values side by side, labelled **First** and **Second**.
 
 You can also create **Python** (a script or module), **pytest** and **Django tests** configurations in **Run › Edit Configurations…**. See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
+
+In tests, fixture names complete in parameters, `usefixtures("…")` and `getfixturevalue("…")`, and **Go to Declaration**, **Find Usages** and **Rename** follow pytest's own rules: the test's class and the classes around it, the module, the `conftest.py` files above it, `pytest_plugins`, installed plugins (`mocker`, pytest-django's `client`) and pytest itself. After `pytest.mark.`, the markers registered in the pytest configuration, or by `addinivalue_line("markers", …)` in `conftest.py`, complete.
 
 | Action                      | macOS | Windows / Linux  |
 | --------------------------- | ----- | ---------------- |
@@ -192,11 +197,15 @@ Django has the `manage.py runserver` and `manage.py test` configurations, the **
 
 ### Flask and FastAPI
 
-The **Flask server** configuration runs `python -m flask run` with `FLASK_APP` and `FLASK_DEBUG` set, which every Flask version reads: **Application** is the `FLASK_APP` value (a module or file, optionally with the app or factory, `hello:create_app()`; empty finds `app.py` or `wsgi.py`), **Debug mode** sets `FLASK_DEBUG=1` (reloader and the in-browser debugger), and **Host**, **Port** and **Additional options** go to `flask run`. The **FastAPI** configuration runs `python -m uvicorn <module:app>` with **Reload on code changes** (`--reload`), **Host**, **Port** and further uvicorn options. Both use the Interpreter choice of Python configurations and debug with debugpy; Jinja2 template breakpoints work under Flask.
+The **Flask server** configuration runs `python -m flask run` with `FLASK_APP` and `FLASK_DEBUG` set, which every Flask version reads: **Application** is the `FLASK_APP` value (a module or file, optionally with the app or factory, `hello:create_app()`; empty finds `app.py` or `wsgi.py`), **Debug mode** sets `FLASK_DEBUG=1` (reloader and the in-browser debugger), and **Host**, **Port** and **Additional options** go to `flask run`. The **FastAPI** configuration, also for Starlette, runs `python -m uvicorn <module:app>` with **Reload on code changes** (`--reload`), **Host**, **Port** and further uvicorn options. Both use the Interpreter choice of Python configurations and debug with debugpy; Jinja2 template breakpoints work under Flask.
 
 Under the debugger, Flask runs with `--no-debugger`, so exceptions reach debugpy instead of the in-browser debugger. With a reloader, requests are served by a child process: breakpoints stop there while **Attach to subprocess automatically while debugging** is on (the default, under **Settings › Build, Execution, Deployment › Python Debugger**); with it off, debugging runs without the reloader (`--no-reload`, no `--reload`).
 
-A top-level `app.py`, `wsgi.py` or `main.py`, or `app/main.py`, also under `src/`, that assigns `Flask(...)` or `FastAPI(...)` (or `flask.Flask(...)`, `fastapi.FastAPI(...)`) to a module-level name gets one of these configurations detected (`flask run` with `FLASK_APP=app`, `uvicorn app.main:app --reload`). An app created inside a factory function is not detected; add the configuration by hand. Detection doesn't check that Flask or uvicorn is installed.
+A top-level `app.py`, `wsgi.py`, `main.py` or `api.py`, or `app/main.py`, `app/app.py` or `app/api.py`, also under `src/`, that assigns `Flask(...)`, `FastAPI(...)` or `Starlette(...)` (or `flask.Flask(...)`, `fastapi.FastAPI(...)`) to a module-level name gets one of these configurations detected (`flask run` with `FLASK_APP=app`, `uvicorn app.main:app --reload`), and so does the `entrypoint` of `[tool.fastapi]` in `pyproject.toml`. An app created inside a factory function is not detected; add the configuration by hand. Detection doesn't check that Flask or uvicorn is installed.
+
+A parameter in the path of a FastAPI route that its function does not take (`@app.get("/items/{id}")` over `def read()`) gets a warning, with a fix that adds it. It is the inspection **Path parameter missing from a FastAPI function**. Functions with a dependency, the request or a type the file does not define are left alone, since those may read the path themselves.
+
+See [HTTP client](/en/guide/http-client#flask-fastapi-and-starlette) for the list of routes, the requests made from them and navigation from a test client's call to its route.
 
 In `url_for("…")`, `flask.url_for` and `current_app.url_for`, the endpoint names of the project's Flask apps and blueprints complete, and **Go to Declaration** opens the view.
 
