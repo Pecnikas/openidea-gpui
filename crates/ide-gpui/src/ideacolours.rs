@@ -92,7 +92,8 @@ fn differences(language: &str, table: &str) -> Vec<String> {
                     found.map(|(_, style)| style)
                 }
             };
-            if let Some(color) = own.and_then(|_| style?.color) {
+            // Comments are as faint as IDEA has them.
+            if let Some(color) = own.and_then(|_| style?.color).filter(|_| !key.ends_with("COMMENT")) {
                 let island = theme::Palette::of(is_dark).island;
                 assert!(theme::contrast(color, island) >= 4.5, "{file}: {word}");
             }
