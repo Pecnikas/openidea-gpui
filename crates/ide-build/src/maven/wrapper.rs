@@ -21,7 +21,11 @@ pub fn generate_wrapper(
     if cancel.is_cancelled() {
         return Err(IdeError::cancelled());
     }
-    let goal = super::plugin_goal("wrapper:wrapper", repository, super::maven_version(&project.command));
+    let goal = crate::maven::goals::plugin_goal(
+        "wrapper:wrapper",
+        repository,
+        crate::maven::version::maven_version(&project.command),
+    );
     let mut args = vec!["-B".into(), "-N".into(), "-Dstyle.color=never".into()];
     args.extend(project.options.iter().cloned());
     args.push(goal);

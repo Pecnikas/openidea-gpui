@@ -13,7 +13,7 @@ This walkthrough creates a code plugin with two commands, tests it, builds it to
 <Steps>
   <Step title="Install the openidea-plugin tool">
     ```sh
-    cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+    cargo install --locked --git https://github.com/Pecnikas/openidea-gpui ide-host --bin openidea-plugin
     ```
 
     This builds the tool from the `main` branch. To match a released IDE, add `--tag v<version>` (for example `--tag v0.1.40`). Each release also attaches a Linux x64 binary, `openidea-plugin-linux-x86_64.gz`.
@@ -39,7 +39,7 @@ This walkthrough creates a code plugin with two commands, tests it, builds it to
 
     The id is `<publisher>.<name>`. The publisher part (`acme`) is what you sign with when you publish; without `--id` the id is derived from the folder name. `--name` sets the display name.
 
-    The SDK dependency points at this repository at the tool's release tag (`{ git = "https://github.com/l0ng-ai/openidea", tag = "v…" }`). Pass `--sdk <path to sdk/rust/openidea-plugin>` to use a local checkout instead.
+    The SDK dependency points at this repository at the tool's release tag (`{ git = "https://github.com/Pecnikas/openidea-gpui", tag = "v…" }`). Pass `--sdk <path to sdk/rust/openidea-plugin>` to use a local checkout instead.
 
     Other templates: `--template theme`, `--template icon-theme`, `--template language`. They need no code.
 
@@ -82,7 +82,7 @@ This walkthrough creates a code plugin with two commands, tests it, builds it to
     `link` adds the folder to `links.json` in the IDE's plugins directory. Linked plugins are read from the folder itself, so you never reinstall while developing. `openidea-plugin links` lists linked folders and `openidea-plugin unlink` removes one.
 
     <Note>
-    The plugins directory is `$OPENIDEA_PLUGINS_DIR`, or `ai.l0ng.openidea/plugins` in your system's app data directory. A development build of OpenIDEA from source uses its own data directory: point `OPENIDEA_PLUGINS_DIR` at its `plugins` folder when you link. See [Data directories](/en/reference/data-directories).
+    The plugins directory is `$OPENIDEA_PLUGINS_DIR`, or else `plugins` in OpenIDEA's data folder. `openidea-plugin` and the app find that folder the same way, also when `OPENIDEA_GPUI_DATA_DIR` moves it. See [Data directories](/en/reference/data-directories).
     </Note>
 
   </Step>

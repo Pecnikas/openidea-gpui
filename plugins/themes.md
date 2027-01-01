@@ -55,7 +55,7 @@ manifest fields are described in [`plugins/README.md`](README.md).
 }
 ```
 
-- **`tokens`** are the CSS variables of [`src/styles/tokens.css`](../src/styles/tokens.css),
+- **`tokens`** are named like CSS variables and are
   the IDE's single source of colours. Components never use colour literals, so
   every surface, border, text colour, syntax colour and status colour can be
   themed through them. The [reference](#token-reference) lists them all.
@@ -69,7 +69,7 @@ manifest fields are described in [`plugins/README.md`](README.md).
   tokens a keyword (`italic`, `normal`, `none`) or shadow list. `url()`,
   `image()`, `;`, braces, `<`, `>` and `\` are rejected.
 - `//` and `/* */` comments are allowed, as in VS Code theme files.
-- Tokens that tokens.css derives from others (for example `--bg-editor` is
+- Tokens that the IDE derives from others (for example `--bg-editor` is
   `var(--bg-island)`, and the coverage and flame graph colours are mixed from
   the status colours) follow automatically. You may still set them.
 - Metrics (`--fs-*`, `--h-*`, `--radius-*`) and fonts (`--font-ui`,
@@ -230,7 +230,7 @@ ship no `.icls` at all keep the built-in syntax colours.
 | `--bg-toggle-*` | `ToggleButton.onBackground`, `.offBackground`, `.buttonColor` |
 | `--bg-feedback-*`, `--border-feedback-*` | `Banner.infoBackground`, `Banner.errorBorderColor`, … |
 
-The full table is `UI_KEYS` in [`src/features/plugins/intellijTheme.ts`](../src/features/plugins/intellijTheme.ts).
+The full table is `UI_KEYS` in [`crates/ide-gpui/src/plugins.rs`](../crates/ide-gpui/src/plugins.rs).
 
 #### `.icls` → editor scheme
 
@@ -342,8 +342,7 @@ A `fontStyle: "italic"` on comments maps to `"--syn-comment-style": "italic"`.
   a diff, and the VCS colours in the Commit tool window.
 - *Settings › Plugins* shows a load error (with the file and line) if the JSON
   or a value is invalid. *Reload* re-reads a dev plugin.
-- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces. The
-  built-in themes are checked by `src/features/settings/__tests__/contrast.test.ts`.
+- Text should keep at least WCAG AA contrast (4.5:1) on its surfaces.
 - Repository checks (for changes to this repo): `cargo test -p ide-plugin` loads the template
   through the plugin host.
 

@@ -3,7 +3,7 @@ title: "Smoke tests"
 description: "Language smoke tests with real language servers on the fixtures projects."
 ---
 
-Smoke tests check each language end to end with the real tools the IDE uses: language servers, build tools, test runners and debuggers. They run on the sample projects in [`fixtures/`](https://github.com/l0ng-ai/openidea/tree/main/fixtures), which each have a few sources, passing tests, an opt-in failing test and an intentional warning.
+Smoke tests check each language end to end with the real tools the IDE uses: language servers, build tools, test runners and debuggers. They run on the sample projects in [`fixtures/`](https://github.com/Pecnikas/openidea-gpui/tree/main/fixtures), which each have a few sources, passing tests, an opt-in failing test and an intentional warning.
 
 They are not part of `cargo nextest run`, because they need the tools installed. CI runs them in the **Real-server e2e** workflow with pinned versions.
 
