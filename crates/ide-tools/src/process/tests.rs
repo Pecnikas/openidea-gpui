@@ -72,6 +72,17 @@ fn streams_lines_and_reports_failure() {
 #[test]
 fn a_curl_43_names_the_proxy_it_died_in() {
     use ide_core::proxy_settings::{ProxyMode, ProxySettings};
+    // A proxy of the environment comes before the system's: the test runs again in a process that has none.
+    if environment_proxy().is_some() {
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again.args(["--exact", "process::tests::a_curl_43_names_the_proxy_it_died_in", "--nocapture"]);
+        for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+            again.env_remove(name).env_remove(name.to_ascii_lowercase());
+        }
+        let status = again.status().unwrap();
+        assert!(status.success(), "{status}");
+        return;
+    }
     let url = "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz";
     let message = format!("download of {url} failed: curl: (43) A libcurl function was given a bad argument");
     // A manual proxy is in front of the download: the CONNECT reply was not HTTP, the server was never reached.
