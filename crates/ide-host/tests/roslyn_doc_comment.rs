@@ -80,7 +80,7 @@ const NONE: &[&str] = &[
 ];
 
 fn has_dotnet() -> bool {
-    Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("dotnet", "dotnet", &["--version"])
 }
 
 /// Installs a server as Settings does and puts it on `PATH` as the app does at startup.

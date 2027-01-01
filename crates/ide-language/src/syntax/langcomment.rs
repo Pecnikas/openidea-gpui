@@ -3,8 +3,8 @@
 //! are one fragment. [`comment_injections`] finds them for the editor's colours and [`sql_tokens`] the SQL that needs no
 //! comment (`gosql.rs`, `sqlcalls.rs`); [`Syntax::inject_language`] and [`Syntax::uninject_language`] write and remove the comment.
 
-use super::highlight::SyntaxHighlightKind;
-use super::java_embedded::sql_pieces;
+use super::java::embedded::sql_pieces;
+use super::structure::highlight::SyntaxHighlightKind;
 use super::{Change, LanguageId, Syntax};
 use std::borrow::Cow;
 use std::ops::Range;
@@ -608,7 +608,7 @@ fn detected_sql(language: &str, root: Node, text: &str, commented: &[Named]) -> 
     match language {
         "go" => gosql::find(root, text, &named),
         "rust" => rustsql::find(root, text, &named),
-        "kotlin" => super::sqlcalls::find(root, text, &named),
+        "kotlin" => super::sql::calls::find(root, text, &named),
         _ => Vec::new(),
     }
 }
@@ -892,17 +892,13 @@ impl Syntax {
 }
 
 #[cfg(test)]
-#[path = "langcomment_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "gosql_tests.rs"]
 mod gosql_tests;
 
 #[cfg(test)]
-#[path = "rustsql_tests.rs"]
 mod rustsql_tests;
 
 #[cfg(test)]
-#[path = "ruststrings_tests.rs"]
 mod ruststrings_tests;

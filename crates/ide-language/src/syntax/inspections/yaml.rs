@@ -77,7 +77,7 @@ impl Type {
             let decimal = r"(?:[0-9]+\.[0-9]*|\.[0-9]+|[0-9]+)(?:[eE][+-]?[0-9]+)?[fFdD]?";
             let hexadecimal = r"0[xX](?:[0-9a-fA-F]+(?:\.[0-9a-fA-F]*)?|\.[0-9a-fA-F]+)[pP][+-]?[0-9]+[fFdD]?";
             let float = format!("[+-]?(?:NaN|Infinity|{decimal}|{hexadecimal})");
-            Regex::new(&format!("^(?:{integer}|{float})$")).unwrap()
+            Regex::new(&format!("^(?:{integer}|{float})$")).expect("a valid pattern")
         });
         let boolean = || {
             let lower = text.to_ascii_lowercase();

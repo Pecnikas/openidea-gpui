@@ -111,10 +111,8 @@ fn fake_interpreter(root: &Path, rel: &str) -> std::path::PathBuf {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn project_venv_is_the_default_interpreter() {
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let tmp = tempfile::tempdir().unwrap();
     let s = Settings::default();
     assert_eq!(python_interpreter(tmp.path(), &s), None);
@@ -234,9 +232,17 @@ fn picked_venv_folders_and_executables_are_validated_without_resolving_symlinks(
     assert!(crate::python_interpreter_sdk(&tmp.path().join(".venv"), None).is_none());
 }
 
+fn any_python() -> Option<std::path::PathBuf> {
+    let python = crate::exec::which("python3").or_else(|| crate::exec::which("python"));
+    if python.is_none() {
+        ide_core::needs::skipped("python3", "python3 is not installed");
+    }
+    python
+}
+
 #[test]
 fn a_real_existing_virtualenv_resolves_from_its_folder_or_platform_executable() {
-    let Some(base) = crate::exec::which("python3").or_else(|| crate::exec::which("python")) else { return };
+    let Some(base) = any_python() else { return };
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("existing");
     let status =
@@ -1068,10 +1074,8 @@ fn the_repository_of_the_maven_installation_reaches_libraries_and_java_servers()
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn rust_analyzer_check_command_and_toolchain() {
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
     s.languages.rust.check_command = "clippy".into();
@@ -1177,10 +1181,8 @@ fn typescript_workspace_version() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn run_configs_use_selected_interpreter_and_package_manager() {
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
     let python = fake_interpreter(tmp.path(), "opt/py/bin/python3");
@@ -1272,10 +1274,8 @@ fn saved_python_configs_keep_their_explicit_interpreter() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn npm_config_runs_on_its_own_node_interpreter() {
-    if cfg!(windows) {
-        return; // Unix paths
-    }
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
     s.languages.node.interpreter = "/opt/node22/bin/node".into();
@@ -1336,10 +1336,8 @@ fn jar_application_runs_on_the_project_jdk_unless_a_jre_is_chosen() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn project_jdk_and_maven_settings() {
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let tmp = tempfile::tempdir().unwrap();
     let jdk = tmp.path().join("jdk17");
     fake_jdk(&jdk);
@@ -1803,10 +1801,8 @@ fn maven_options_carry_the_thread_count_into_the_command_line() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn saved_maven_goal_configs_take_the_configured_launcher() {
-    if cfg!(windows) {
-        return; // Unix paths
-    }
     let tmp = tempfile::tempdir().unwrap();
     let maven = tmp.path().join("maven");
     std::fs::create_dir_all(maven.join("bin")).unwrap();
@@ -2163,10 +2159,8 @@ fn ruff_configuration_directory_resolves_files_and_validates_pyproject() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn jdtls_jdk_setting() {
-    if cfg!(windows) {
-        return; // Unix paths
-    }
     let tmp = tempfile::tempdir().unwrap();
     fake_jdk(&tmp.path().join("jdk17"));
     let mut s = Settings::default();
@@ -2204,10 +2198,8 @@ fn jdtls_jdk_setting() {
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn terminal_activation_for_project_venv() {
-    if cfg!(windows) {
-        return; // Unix paths and shells
-    }
     let tmp = tempfile::tempdir().unwrap();
     let mut s = Settings::default();
     assert_eq!(terminal_activation(tmp.path(), &s, "/bin/zsh"), None);
@@ -2316,7 +2308,7 @@ fn shadowing_dir() -> tempfile::TempDir {
 
 #[test]
 fn venv_creation_ignores_modules_in_the_working_directory() {
-    let Some(python) = crate::exec::which("python3") else { return };
+    let Some(python) = ide_core::needs::program("python3") else { return };
     let shadow = shadowing_dir();
     // Precondition: without isolation the shadowing module is picked up.
     let plain =
@@ -2333,7 +2325,7 @@ fn venv_creation_ignores_modules_in_the_working_directory() {
 
 #[test]
 fn a_virtualenv_inherits_the_base_packages_only_when_asked() {
-    let Some(python) = crate::exec::which("python3") else { return };
+    let Some(python) = ide_core::needs::program("python3") else { return };
     let dir = tempfile::tempdir().unwrap();
     for inherit in [false, true] {
         let location = dir.path().join(format!("venv-{inherit}"));
@@ -3009,26 +3001,6 @@ fn excluded_folders_become_anchored_globs() {
     assert_eq!(globs.len(), s.file_excludes().len() + 1);
 }
 
-/// Prints what this machine has installed.
-#[test]
-#[ignore]
-fn detect_on_this_machine() {
-    for kind in [
-        crate::SdkKind::Python,
-        crate::SdkKind::Node,
-        crate::SdkKind::PackageManager,
-        crate::SdkKind::Rust,
-        crate::SdkKind::Go,
-    ] {
-        let t = std::time::Instant::now();
-        let found = crate::detect(kind, Some(Path::new(env!("CARGO_MANIFEST_DIR"))));
-        eprintln!("{kind:?} ({} ms)", t.elapsed().as_millis());
-        for sdk in found {
-            eprintln!("  {} {:?} [{}] {}", sdk.name, sdk.version, sdk.source, sdk.path.display());
-        }
-    }
-}
-
 #[test]
 fn custom_tool_path_replaces_the_command() {
     let tmp = tempfile::tempdir().unwrap();
@@ -3531,21 +3503,21 @@ fn build_zig_zon_dependencies_are_parsed() {
 }
 "#;
     assert_eq!(
-        crate::zig::zon_dependencies(zon),
+        crate::languages::zig::zon_dependencies(zon),
         [
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "zap".into(),
                 hash: Some("zap-0.1.0-AAA".into()),
                 path: None,
                 lazy: false
             },
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "weird name".into(),
                 hash: Some("weird-2.0.0-BBB".into()),
                 path: None,
                 lazy: true
             },
-            crate::zig::ZonDependency {
+            crate::languages::zig::ZonDependency {
                 name: "shared".into(),
                 hash: None,
                 path: Some("../shared".into()),
@@ -3553,18 +3525,18 @@ fn build_zig_zon_dependencies_are_parsed() {
             },
         ]
     );
-    assert!(crate::zig::zon_dependencies(".{ .name = .app, .dependencies = .{} }").is_empty());
-    assert!(crate::zig::zon_dependencies(".{ .name = .app }").is_empty());
-    assert!(crate::zig::zon_dependencies("{ broken").is_empty());
+    assert!(crate::languages::zig::zon_dependencies(".{ .name = .app, .dependencies = .{} }").is_empty());
+    assert!(crate::languages::zig::zon_dependencies(".{ .name = .app }").is_empty());
+    assert!(crate::languages::zig::zon_dependencies("{ broken").is_empty());
     assert_eq!(
-        crate::zig::zon_string_field(".{ .name = .probe_pkg, .version = \"0.1.0\" }", "name").as_deref(),
+        crate::languages::zig::zon_string_field(".{ .name = .probe_pkg, .version = \"0.1.0\" }", "name").as_deref(),
         Some("probe_pkg")
     );
 }
 
 #[test]
 fn zig_env_is_parsed_from_json_and_struct_literals() {
-    let env = crate::zig::parse_zig_env(
+    let env = crate::languages::zig::parse_zig_env(
         r#"{"zig_exe":"/opt/zig/zig","lib_dir":"/opt/zig/lib","std_dir":"/opt/zig/lib/std","global_cache_dir":"/home/u/.cache/zig","version":"0.14.1"}"#,
     )
     .unwrap();
@@ -3572,7 +3544,7 @@ fn zig_env_is_parsed_from_json_and_struct_literals() {
     assert_eq!(env.global_cache_dir.as_deref(), Some(std::path::Path::new("/home/u/.cache/zig")));
 
     // Zig ≥ 0.15 prints a struct literal; a relative std_dir resolves against the install dir.
-    let env = crate::zig::parse_zig_env(
+    let env = crate::languages::zig::parse_zig_env(
         r#".{
     .zig_exe = "/opt/zig/zig",
     .lib_dir = "/opt/zig/lib",
@@ -3587,7 +3559,7 @@ fn zig_env_is_parsed_from_json_and_struct_literals() {
     assert_eq!(env.std_sources().as_deref(), Some(std::path::Path::new("/opt/zig/lib/std")));
     assert_eq!(env.version.as_deref(), Some("0.16.0"));
     assert_eq!(env.global_cache_dir.as_deref(), Some(std::path::Path::new("/home/u/.cache/zig")));
-    assert!(crate::zig::parse_zig_env("error: nothing").is_none());
+    assert!(crate::languages::zig::parse_zig_env("error: nothing").is_none());
 }
 
 #[test]
@@ -4854,10 +4826,8 @@ fn go_modules_configure_gopls_in_place_and_commands_with_explicit_run_overrides(
 }
 
 #[test]
+#[cfg_attr(windows, ignore = "Unix paths and shells")]
 fn saving_a_loaded_run_configuration_drops_what_settings_derived() {
-    if cfg!(windows) {
-        return; // Unix paths
-    }
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path();
     let touch = |rel: &str| {
@@ -5252,7 +5222,7 @@ fn vue_module_resolution_plugin_follows_the_vue_plugin() {
     let mut cfg = server("vtsls");
     crate::apply::merge_init_options(
         &mut cfg,
-        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::vue::tsserver_plugin(Path::new("/vue"))] } } }),
+        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::languages::javascript::vue::tsserver_plugin(Path::new("/vue"))] } } }),
     );
     assert!(configure_vue_module_resolution(&mut cfg, tmp.path()));
     let plugins = cfg
@@ -5269,7 +5239,7 @@ fn vue_module_resolution_plugin_follows_the_vue_plugin() {
     assert_eq!(plugins[0]["name"], "@vue/typescript-plugin");
     assert_eq!(plugins[1]["name"], "openidea-vue-module-resolution");
     let index = tmp.path().join("tsplugins/node_modules/openidea-vue-module-resolution/index.js");
-    assert_eq!(std::fs::read_to_string(&index).unwrap(), include_str!("vue-module-resolution.js"));
+    assert_eq!(std::fs::read_to_string(&index).unwrap(), include_str!("languages/javascript/vue-module-resolution.js"));
     // Running again replaces its own entry instead of stacking copies.
     assert!(configure_vue_module_resolution(&mut cfg, tmp.path()));
     let plugins = cfg
@@ -5306,7 +5276,7 @@ fn vtsls_gets_the_path_alias_plugin_for_vite_aliases() {
     assert!(!crate::apply::configure_path_aliases(&mut native, &root, &data));
     crate::apply::merge_init_options(
         &mut cfg,
-        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::vue::tsserver_plugin(Path::new("/vue"))] } } }),
+        serde_json::json!({ "vtsls": { "tsserver": { "globalPlugins": [crate::languages::javascript::vue::tsserver_plugin(Path::new("/vue"))] } } }),
     );
     for _ in 0..2 {
         assert!(crate::apply::configure_path_aliases(&mut cfg, &root, &data));
@@ -5394,7 +5364,7 @@ fn server_command_paths_include_the_ruff_formatter_path() {
 
 #[test]
 fn unsatisfied_requirements_are_judged_by_the_interpreter() {
-    let Some(base) = crate::exec::which("python3").or_else(|| crate::exec::which("python")) else { return };
+    let Some(base) = any_python() else { return };
     let tmp = tempfile::tempdir().unwrap();
     let home = tmp.path().join("env");
     // System site packages: pip's vendored `packaging` when the base has pip.
@@ -5564,7 +5534,7 @@ fn css_files_reach_vtsls_only_once_css_modules_kit_is_installed() {
     let css = reg.get(&ide_core::LanguageId::new("css")).unwrap().language_servers;
     let route = css.iter().find(|c| c.name == "vtsls").expect("css.toml routes CSS Modules to vtsls");
     assert!(route.require_root_marker);
-    assert_eq!(route.root_markers, [crate::css_modules::MARKER]);
+    assert_eq!(route.root_markers, [crate::languages::javascript::css_modules::MARKER]);
     // The rest of the definition is TypeScript's: whichever file starts the shared server, it runs the same.
     let ts = reg.get(&ide_core::LanguageId::new("typescript")).unwrap().language_servers;
     let ts = ts.iter().find(|c| c.name == "vtsls").unwrap();

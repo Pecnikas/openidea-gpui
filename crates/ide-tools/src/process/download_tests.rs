@@ -91,7 +91,7 @@ impl Drop for Server {
 
 fn http() -> Option<Http> {
     let Ok(curl) = which::which("curl") else {
-        eprintln!("skipping download test: curl is not installed");
+        ide_core::needs::skipped("curl", "curl is not installed");
         return None;
     };
     let retry = retry_reports_failures(&curl);

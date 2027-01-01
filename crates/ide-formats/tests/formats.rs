@@ -221,6 +221,12 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
 }
 
 #[test]
+fn xml_completes_after_any_character() {
+    let text = "<a>\n<b x=\"1\"/>\n<b “";
+    let _ = complete(Format::Xml, text, text.len(), &|_| None, "  ");
+}
+
+#[test]
 fn toml_reports_every_mistake() {
     let text = "[a]\nx = 1\nx = 2\ny = \n[a]\nz = tru\n";
     let found = problems(Format::Toml, text);

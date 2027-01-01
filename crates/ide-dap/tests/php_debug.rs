@@ -53,12 +53,9 @@ fn listen_config(port: u16, served: &Path, local: &Path) -> LaunchConfig {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "needs PHP with Xdebug and the adapter: set PHP_DEBUG_ADAPTER"]
 async fn listens_for_xdebug_until_stopped_with_path_mappings() {
-    let Ok(adapter) = std::env::var("PHP_DEBUG_ADAPTER") else {
-        eprintln!("PHP_DEBUG_ADAPTER not set; skipping");
-        return;
-    };
+    let Some(adapter) = ide_core::needs::variable("PHP_DEBUG_ADAPTER", "php-debug") else { return };
     let php = std::env::var("PHP_BIN").unwrap_or_else(|_| "php".into());
     let dir = tempfile::tempdir().unwrap();
     // The project here, and the copy PHP runs from (a container's /var/www/html).

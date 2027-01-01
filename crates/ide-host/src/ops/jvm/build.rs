@@ -3309,7 +3309,7 @@ mod build_tool_settings_tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn build_project_compiles_deep_go_modules_without_a_workspace_file() {
-        if ide_core::process::find_executable("go", &ide_core::tool_path::search_path()).is_none() {
+        if ide_core::needs::program("go").is_none() {
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -4116,7 +4116,7 @@ mod structure_encoding_tests {
     #[test]
     fn a_launch_of_a_project_without_a_build_tool_compiles_its_project_structure() {
         if ide_sdk::java::installed_jdks().is_empty() {
-            eprintln!("skipped: no JDK installed");
+            ide_core::needs::skipped("jdk", "no JDK is installed");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();
@@ -4194,7 +4194,7 @@ mod structure_encoding_tests {
     #[test]
     fn a_project_structure_build_reads_a_source_mapped_to_gbk() {
         if ide_sdk::java::installed_jdks().is_empty() {
-            eprintln!("skipped: no JDK installed");
+            ide_core::needs::skipped("jdk", "no JDK is installed");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

@@ -704,7 +704,7 @@ mod tests {
             .output()
             .unwrap();
         if !String::from_utf8_lossy(&listed.stdout).contains("marker") {
-            return; // This git has no hooks named by a config.
+            return ide_core::needs::skipped("git-config-hooks", "this git has no hooks named by a config");
         }
         // The content it has in the index, with a time of its own that is not the index's.
         let touch = |seconds: u64| {

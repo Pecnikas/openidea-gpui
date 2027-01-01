@@ -3,7 +3,7 @@ title: "冒烟测试"
 description: "在 fixtures 示例项目上，用真实语言服务器跑语言冒烟测试。"
 ---
 
-冒烟测试用 IDE 实际使用的工具端到端地检查每种语言：语言服务器、构建工具、测试运行器和调试器。它们运行在 [`fixtures/`](https://github.com/l0ng-ai/openidea/tree/main/fixtures) 中的示例项目上，每个项目都有少量源文件、能通过的测试、一个可选开启的失败测试和一处有意保留的警告。
+冒烟测试用 IDE 实际使用的工具端到端地检查每种语言：语言服务器、构建工具、测试运行器和调试器。它们运行在 [`fixtures/`](https://github.com/Pecnikas/openidea-gpui/tree/main/fixtures) 中的示例项目上，每个项目都有少量源文件、能通过的测试、一个可选开启的失败测试和一处有意保留的警告。
 
 由于需要安装这些工具，冒烟测试不包含在 `cargo nextest run`中。CI 在 **Real-server e2e** 工作流里用固定版本运行它们。
 

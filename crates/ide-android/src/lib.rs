@@ -7,6 +7,8 @@
 //!
 //! Every function blocks; callers run them off the UI / command threads.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod avd;
 mod ios;
 mod model;

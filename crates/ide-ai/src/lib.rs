@@ -1,5 +1,6 @@
 //! Host-wide model services. Consumers keep their own model choices. Only the
 //! backend resolves credentials, and only for the saved endpoint.
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 mod client;
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
