@@ -47,7 +47,8 @@ fn real_black_reads_project_config_formats_stdin_ranges_and_exclusions() {
     let output = format(&tools, &path, "a  =  1\nb  =  2\n", Some(range)).unwrap();
     assert_eq!(output, "a  =  1\nb = 2\n");
 
-    // An excluded file comes back empty; the host keeps the document as it is.
-    let output = format(&tools, &project.join("gen/m.py"), "x = {  'a':1 }\n", None).unwrap();
-    assert_eq!(output, "");
+    // An excluded file comes back unchanged, or empty from Black before 25.11; the host keeps the document either way.
+    let excluded = "x = {  'a':1 }\n";
+    let output = format(&tools, &project.join("gen/m.py"), excluded, None).unwrap();
+    assert!(output.is_empty() || output == excluded, "{output}");
 }

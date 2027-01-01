@@ -155,6 +155,12 @@ fn npm_name(spec: &str) -> &str {
     }
 }
 
+/// The version an npm spec names exactly (`pkg@1.2.3`); `None` for `pkg` and for a range such as `pkg@6`.
+fn npm_exact_version(spec: &str) -> Option<&str> {
+    let version = spec[npm_name(spec).len()..].strip_prefix('@')?;
+    (version.split('.').count() == 3 && version.starts_with(|c: char| c.is_ascii_digit())).then_some(version)
+}
+
 pub fn tools_dir(app_data: &Path) -> PathBuf {
     app_data.join("tools")
 }
@@ -957,6 +963,12 @@ impl Tools {
                 _ => self.manifest(spec.name).and_then(|m| m.version),
             }
             .or_else(|| self.query_version(spec, &path));
+            // Another version than the pinned one is offered again, as a plugin's is.
+            if let Method::Npm { packages } = spec.method
+                && npm_exact_version(packages[0]).is_some_and(|pin| version.as_deref() != Some(pin))
+            {
+                return (ToolStatus::Missing, None, None);
+            }
             return (ToolStatus::Installed, Some(path), version);
         }
         if self.vue_version.is_some() {
