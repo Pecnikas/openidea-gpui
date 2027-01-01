@@ -26,7 +26,7 @@
     "@tanstack/react-query": ">=5.0.0 <6",
     "@fixture/core": "workspace:*",
     "lodash": "npm:lodash-es@4.17.21",
-    "tiny-logger": "github:example/tiny-logger#v2",
+    "tiny-logger": "git+https://example.com/tiny-logger.git#v2",
     "local-theme": "file:../theme"
   },
   "devDependencies": {
