@@ -92,7 +92,7 @@ fn ktor_and_koin_have_their_colours_without_a_server(cx: &mut TestAppContext) {
         ("get(\"/health\")", "get", "function.extension"),
         ("webSocket(\"/echo\")", "webSocket", "function.extension"),
         ("swaggerUI(path", "path", "argument.named"),
-        ("call.respondText(\"ok\")", "respondText", "function.call"),
+        ("call.respondText(\"ok\")", "respondText", "function.suspend"),
         ("call.respondText(\"ok\")", "call", "property"),
         ("/greeting/{name?}", "{name?}", "dsl.parameter"),
         ("/greeting/{name?}", "/greeting", "string"),
