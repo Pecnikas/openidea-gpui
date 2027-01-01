@@ -2,6 +2,10 @@
 //! Codex's own decision; only its config API writes the current project's trust entry.
 
 use super::*;
+use ide_jsonrpc::RpcError;
+use serde_json::{Value, json};
+use std::path::Path;
+use std::time::Duration;
 
 fn disabled_project<'a>(config: &'a Value, cwd: &str) -> Option<&'a Value> {
     let folder = Path::new(cwd).join(".codex");

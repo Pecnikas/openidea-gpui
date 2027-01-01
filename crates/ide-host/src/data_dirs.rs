@@ -854,6 +854,8 @@ mod tests {
         // Root ignores permission bits.
         if fs::write(dir.join("probe"), "").is_err() {
             assert!(resolve_local(Some(tmp.path().into()), None, "id").unwrap_err().contains("cannot write"));
+        } else {
+            ide_core::needs::skipped("not-root", "root ignores file permissions");
         }
         fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
     }

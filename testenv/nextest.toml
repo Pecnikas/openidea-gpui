@@ -10,5 +10,11 @@ fail-fast = false
 
 [profile.testenv.junit]
 path = "junit.xml"
-# A test that skipped itself says so in its output.
-store-success-output = true
+
+# They create and read tables of one server's tempdb at once, and its catalog deadlocks.
+[test-groups]
+sqlserver = { max-threads = 1 }
+
+[[profile.testenv.overrides]]
+filter = "binary(=sqlserver)"
+test-group = "sqlserver"

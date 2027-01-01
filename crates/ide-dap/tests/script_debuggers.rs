@@ -353,8 +353,7 @@ fn installed(case: &Case) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn script_debuggers() {
-    let Some(dir) = std::env::var_os("OPENIDEA_DAP_FIXTURES").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_DAP_FIXTURES not set");
+    let Some(dir) = ide_core::needs::variable("OPENIDEA_DAP_FIXTURES", "dap-fixtures").map(PathBuf::from) else {
         return;
     };
     let dir = dir.canonicalize().unwrap();
@@ -369,7 +368,7 @@ async fn script_debuggers() {
             continue;
         }
         if !installed(&case) {
-            println!("== {}: SKIPPED (adapter, runtime or fixture missing)", case.name);
+            ide_core::needs::skipped(case.runtime, &format!("no adapter, runtime or fixture for {}", case.name));
             continue;
         }
         match tokio::time::timeout(Duration::from_secs(180), scenario(&case)).await {

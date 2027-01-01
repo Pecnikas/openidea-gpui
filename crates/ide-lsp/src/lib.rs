@@ -6,6 +6,8 @@
 //! IDE coordinates (UTF-16, 0-based) and returns IDE types from [`types`],
 //! never `lsp-types`, so the IPC surface stays stable.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod features;
 mod languages;
 mod protocol;
@@ -214,7 +216,7 @@ struct SymbolsRequest {
     version: i32,
     /// The instances asked; a restart or another server becoming ready asks again.
     servers: Vec<(ide_core::ServerId, u64)>,
-    /// Weak: when every caller gives up, the request is dropped (and cancelled) as before.
+    /// Weak: when every caller gives up, the request is dropped (and cancelled).
     answer: futures::future::WeakShared<futures::future::BoxFuture<'static, SymbolsAnswer>>,
 }
 
@@ -622,7 +624,7 @@ fn read_jar_source(uri: &str, encoding: Option<&str>) -> Option<(String, ide_vfs
         Some(e) if !e.entry.ends_with(".class") => {
             library_source::read_entry(&e.jar, &e.entry, encoding).map(|loaded| (e.entry, loaded))
         }
-        Some(_) => library_source::class_source(uri, encoding)
+        Some(_) => library_source::class_source(uri, None, encoding)
             .and_then(|(source, loaded)| Some((library_source::parse(&source)?.entry, loaded))),
         None => None,
     }
@@ -659,7 +661,9 @@ async fn library_sources(snap: &DocSnap, root: &Path, pos: Pos, locs: Vec<Locati
                 let Some(uri) = loc.uri.as_deref().filter(|u| jar_class(u)) else {
                     return loc;
                 };
-                let Some((source, loaded)) = library_source::class_source(uri, None) else { return loc };
+                let Some((source, loaded)) = library_source::class_source(uri, name.as_deref(), None) else {
+                    return loc;
+                };
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: source.clone().into(), range, uri: Some(source) }
@@ -1761,6 +1765,7 @@ impl LspManager {
                     tracing::info!(server = ?server.id, generation, "{} initialized: {info}", server.name);
                 }
                 let mut caps_val = result.get("capabilities").cloned().unwrap_or_else(|| json!({}));
+                self.check_mdx_typescript(&server.name, &caps_val);
                 if server.name == arduino::SERVER {
                     arduino::sanitize_server_capabilities(&mut caps_val);
                 }
@@ -3320,8 +3325,10 @@ impl LspManager {
         if cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
-        if !results.is_empty() && results.iter().all(Result::is_err) {
-            return Err(results.into_iter().find_map(Result::err).expect("all failed"));
+        if results.iter().all(Result::is_err)
+            && let Some(Err(error)) = results.first()
+        {
+            return Err(error.clone());
         }
         Ok(results.into_iter().map(Result::unwrap_or_default).collect())
     }
@@ -3422,7 +3429,16 @@ impl LspManager {
                             .unwrap_or(loc.range)
                     }
                 }
-                (Some(name), Some(doc)) => library_source::declaration_range(&doc.text, name),
+                (Some(name), Some(doc)) => {
+                    let range = library_source::declaration_range(&doc.text, name);
+                    // Java cannot see every Kotlin declaration (a multi-file facade is empty): the
+                    // Kotlin server's signature says more than a class without it.
+                    if range == Range::default() {
+                        out.push(loc);
+                        continue;
+                    }
+                    range
+                }
                 _ if jdt => loc.range,
                 _ => Range::default(),
             };
@@ -3705,14 +3721,14 @@ impl LspManager {
                         return Err(IdeError::cancelled());
                     }
                     let params = snap.pos_params(t, pos);
-                    let mut arguments = json!([
-                        params["textDocument"]["uri"],
-                        params["position"]["line"],
-                        params["position"]["character"],
-                        include_declaration
-                    ]);
+                    let mut arguments = vec![
+                        params["textDocument"]["uri"].clone(),
+                        params["position"]["line"].clone(),
+                        params["position"]["character"].clone(),
+                        json!(include_declaration),
+                    ];
                     if sources {
-                        arguments.as_array_mut().expect("arguments").push(json!("sources"));
+                        arguments.push(json!("sources"));
                     }
                     #[derive(serde::Deserialize)]
                     struct JavaReference {
@@ -6393,7 +6409,7 @@ impl LspManager {
         let original = uri.to_owned();
         let archive = sources.clone();
         let found = tokio::task::spawn_blocking(move || {
-            library_source::source_in_archive(&original, &archive, None).map(|(uri, loaded)| {
+            library_source::source_in_archive(&original, &archive, name.as_deref(), None).map(|(uri, loaded)| {
                 let range =
                     name.as_deref().map(|n| library_source::declaration_range(&loaded.text, n)).unwrap_or_default();
                 Location { path: uri.clone().into(), uri: Some(uri), range }
@@ -6768,7 +6784,7 @@ impl LspManager {
                 // document change flow.
                 let (owned_uri, owned_path, owned_encoding) = (uri.to_owned(), path.clone(), encoding.to_owned());
                 let found = tokio::task::spawn_blocking(move || {
-                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), Some(&owned_encoding))
+                    library_source::source_in_archive(&owned_uri, Path::new(&owned_path), None, Some(&owned_encoding))
                 })
                 .await
                 .map_err(|e| IdeError::internal(e.to_string()))?;

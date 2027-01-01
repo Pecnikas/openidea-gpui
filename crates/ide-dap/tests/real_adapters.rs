@@ -556,8 +556,7 @@ fn line_bp_at(line: u32) -> Breakpoint {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn real_adapters() {
-    let Some(dir) = std::env::var_os("OPENIDEA_DAP_FIXTURES").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_DAP_FIXTURES not set");
+    let Some(dir) = ide_core::needs::variable("OPENIDEA_DAP_FIXTURES", "dap-fixtures").map(PathBuf::from) else {
         return;
     };
     find_managed_tools();
@@ -569,7 +568,7 @@ async fn real_adapters() {
         }
         let name = format!("{} ({})", case.adapter, case.source.file_name().unwrap().to_string_lossy());
         if !installed(case.adapter) {
-            println!("== {name}: SKIPPED (not installed)");
+            ide_core::needs::skipped(case.adapter, &format!("no adapter for {name}"));
             continue;
         }
         match tokio::time::timeout(Duration::from_secs(240), scenario(&case)).await {
@@ -606,7 +605,9 @@ struct AttachCase {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn attach_to_processes() {
-    let Some(dir) = std::env::var_os("OPENIDEA_DAP_FIXTURES").map(PathBuf::from) else { return };
+    let Some(dir) = ide_core::needs::variable("OPENIDEA_DAP_FIXTURES", "dap-fixtures").map(PathBuf::from) else {
+        return;
+    };
     find_managed_tools();
     let s = |p: &Path| p.display().to_string();
     let java_server = std::env::var("OPENIDEA_JAVA_DEBUG_SERVER").ok().and_then(|p| p.parse::<u16>().ok());

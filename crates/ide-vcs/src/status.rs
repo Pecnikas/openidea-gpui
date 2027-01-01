@@ -2504,7 +2504,7 @@ mod tests {
         let (dir, target) = repo_ignoring_build(tmp.path());
         // Without Developer Mode or elevation Windows refuses to create one.
         if let Err(e) = std::os::windows::fs::symlink_dir(&target, dir.join("build")) {
-            eprintln!("skipped: {e}");
+            ide_core::needs::skipped("links", &format!("this user may not make links: {e}"));
             return;
         }
 

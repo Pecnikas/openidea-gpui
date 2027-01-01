@@ -119,10 +119,7 @@ fn oracle_fixture_resolves_without_error() {
 #[test]
 #[ignore = "needs a real JDK >= 11: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn oracle_on_real_jdk() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let out = Command::new(java)
         .arg(fixtures().join("java/TraceOracle.java"))
         .args(["1", "20000"])
