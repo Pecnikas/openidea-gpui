@@ -10,10 +10,11 @@ use gpui_kit::{App, Global};
 use ide_core::{IdeError, IdeResult, Pos};
 use ide_host::Host;
 use ide_web::FileApiHandler;
+use parking_lot::Mutex;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// A question nobody answers is a no.
@@ -40,7 +41,7 @@ struct Handler {
 
 impl FileApiHandler for Handler {
     fn open_projects(&self) -> Vec<PathBuf> {
-        let front = self.front.lock().unwrap().clone();
+        let front = self.front.lock().clone();
         let mut roots: Vec<PathBuf> = self.host.projects().into_iter().map(|p| p.root.clone()).collect();
         roots.sort();
         roots.dedup();
@@ -105,7 +106,7 @@ pub fn apply(cx: &App) {
 /// The window of the project at `root` came to the front.
 pub fn front(root: Option<&Path>, cx: &App) {
     if let (Some(links), Some(root)) = (cx.try_global::<Links>(), root) {
-        *links.front.lock().unwrap() = Some(root.to_path_buf());
+        *links.front.lock() = Some(root.to_path_buf());
     }
 }
 

@@ -147,27 +147,28 @@ fn bench_target(rel: &str) -> Option<String> {
 }
 
 static GROUP: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(\w+)\s*=\s*\w+\s*\.\s*benchmark_group\(\s*"([^"]*)""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(\w+)\s*=\s*\w+\s*\.\s*benchmark_group\(\s*"([^"]*)""#).expect("a valid pattern"));
 static BENCH_FUNCTION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?:(\w+)\s*)?\.\s*bench_function\(\s*"([^"]*)""#).unwrap());
+    LazyLock::new(|| Regex::new(r#"(?:(\w+)\s*)?\.\s*bench_function\(\s*"([^"]*)""#).expect("a valid pattern"));
 
 /// An attribute that makes its function a test: `#[test]`, `#[tokio::test(…)]`, `#[rstest]`, `#[test_case(…)]`,
 /// `#[quickcheck]`, `#[proptest]`.
 static RUST_TEST_ATTR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^#\[(?:(?:[\w:]+::)?(?:test|rstest|quickcheck|proptest|property_test)|test_case(?:::\w+)?)\s*[\](]")
-        .unwrap()
+        .expect("a valid pattern")
 });
 /// An attribute that makes a test of every case, each in a module named like the function: `#[test_case(1)]`, and of
 /// rstest `#[case(1)]` and `#[case::name(1)]` above it, `#[values(1, 2)]` and `#[files("*.txt")]` before a parameter.
 static RUST_TEST_CASES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"#\[(?:test_case(?:::\w+)?|(?:rstest::)?(?:case(?:::\w+)?|values|files))\s*\(").unwrap()
+    Regex::new(r"#\[(?:test_case(?:::\w+)?|(?:rstest::)?(?:case(?:::\w+)?|values|files))\s*\(")
+        .expect("a valid pattern")
 });
 /// The start of an item, which no line inside an attribute's arguments looks like.
 static RUST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"^(?:pub\b|impl\b|(?:async|unsafe)\s+(?:extern|fn|unsafe)\b|(?:const|enum|extern|fn|mod|static|struct|trait|type|use)\s+[\w$":])"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 
 /// The module a file is in an integration test of several files: `tests/api/users.rs` is `users` of `tests/api/main.rs`.
@@ -785,7 +786,7 @@ fn kotest(text: &str) -> Vec<Target> {
         regex::Regex::new(
             r"^\s*(?:(?:public|internal|private|open|abstract)\s+)*class\s+(\w+)\s*(?:\([^)]*\))?\s*:\s*(?:io\.kotest\.core\.spec\.style\.)?(\w+)\b",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let package =
         text.lines().find_map(|l| l.trim().strip_prefix("package ")).map(|p| p.trim_end_matches(';').trim().to_owned());
@@ -1372,7 +1373,8 @@ pub fn script_in(rel: &str, text: &str) -> Option<Target> {
 /// Whether `text` has a JSX element: a closing tag (`</div`, `</>`), a self-closing one (`/>`) or a fragment (`<>`).
 /// Type arguments (`Array<T>`) and comparisons have none of these.
 pub fn has_jsx(text: &str) -> bool {
-    static JSX: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"</[A-Za-z>]|/>|<>").unwrap());
+    static JSX: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"</[A-Za-z>]|/>|<>").expect("a valid pattern"));
     text.lines().filter(|l| !l.trim_start().starts_with("//")).any(|l| JSX.is_match(l))
 }
 
@@ -1436,7 +1438,7 @@ pub fn needs_transform(text: &str) -> bool {
             r"|import\s+[\w$]+\s*=\s*require\s*\()|^\s*export\s*=",
             r"|\bconstructor\s*\([^)]*\b(?:public|private|protected|readonly|override)\s+[\w$]",
         ))
-        .unwrap()
+        .expect("a valid pattern")
     });
     RE.is_match(text)
 }
@@ -1746,8 +1748,9 @@ pub fn js_runner(file: &Path) -> Option<JsTestRunner> {
 /// The name filter of a test or suite: its full name (the describe chain and the name, joined by `separator`, a
 /// pattern) as a regular expression, `test.each` placeholders (`%s`, `$name`, `$user.name`) matching anything.
 pub fn js_name_pattern(target: &Target, separator: &str) -> String {
-    static PLACEHOLDER: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"%[sdifjo#p]|\\\$\\\{[^}]*\\\}|\\\$\w+(?:\\\.\w+)*").unwrap());
+    static PLACEHOLDER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"%[sdifjo#p]|\\\$\\\{[^}]*\\\}|\\\$\w+(?:\\\.\w+)*").expect("a valid pattern")
+    });
     let names = target.path.iter().map(|name| crate::testing::testtree::escape_regex(name));
     let names = names.map(|name| PLACEHOLDER.replace_all(&name, ".*").into_owned());
     let pattern = names.collect::<Vec<_>>().join(separator);

@@ -10,22 +10,24 @@ use gpui_kit::{AnyWindowHandle, App, Task, WeakEntity};
 use ide_core::{IdeResult, Pos, RequestId};
 use ide_host::{Host, ops};
 use ide_lsp::types::WorkspaceSymbol;
+use parking_lot::Mutex;
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 /// A lower-case package, in full or shortened, and a class.
 static CLASS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:^|[^\p{L}\p{M}\p{N}_$./\\-])((?:[\p{Ll}_][\p{L}\p{M}\p{N}_$]*\.)+\p{Lu}[\p{L}\p{M}\p{N}_$]*)")
-        .unwrap()
+        .expect("a valid pattern")
 });
 pub(crate) static LEVEL: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\b(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b").unwrap());
-static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*at\s").unwrap());
-static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.`]+)").unwrap());
-static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\n]*").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:TRACE|DEBUG|INFO|WARN|WARNING|ERROR|FATAL)\b").expect("a valid pattern"));
+static FRAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*at\s").expect("a valid pattern"));
+static PACKAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.`]+)").expect("a valid pattern"));
+static COMMENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\n]*").expect("a valid pattern"));
 
 /// The classes a log line names where `links`, its other links, leave room; not looked up yet.
 pub fn find(text: &str, links: &[Link]) -> Vec<Link> {
@@ -106,7 +108,7 @@ async fn library_classes(host: &Host, window: &str, name: &str) -> IdeResult<Vec
     host.require_trust(window)?;
     let key = (host.project(window)?.root.clone(), outer.to_owned());
     {
-        let mut cache = LIBRARY_CLASSES.lock().unwrap();
+        let mut cache = LIBRARY_CLASSES.lock();
         cache.retain(|_, (asked, _)| asked.elapsed() < LIBRARY_CLASS_TTL);
         if let Some((_, found)) = cache.get(&key) {
             return Ok(found.clone());
@@ -114,7 +116,7 @@ async fn library_classes(host: &Host, window: &str, name: &str) -> IdeResult<Vec
     }
     let symbols = ops::lsp::lsp_workspace_symbols(host, window, RequestId::next(), class.to_owned()).await?;
     let found = declared_in(symbols, package, class);
-    LIBRARY_CLASSES.lock().unwrap().insert(key, (Instant::now(), found.clone()));
+    LIBRARY_CLASSES.lock().insert(key, (Instant::now(), found.clone()));
     Ok(found)
 }
 
@@ -154,7 +156,7 @@ fn printed_line(logged: &str) -> Option<u32> {
     static LINE: LazyLock<fancy_regex::Regex> = LazyLock::new(|| {
         const NAME: &str = r"[\p{L}_$<][\p{L}\p{M}\p{N}_$>]*";
         fancy_regex::Regex::new(&format!(r"^(?:\.{NAME})?(?::(\d+)(?![\d:.])|\s*(?:-\s*)?\[{NAME}[,:]\s?(\d+)\])"))
-            .unwrap()
+            .expect("a valid pattern")
     });
     let found = LINE.captures(logged).ok()??;
     let line: u32 = found.get(1).or(found.get(2))?.as_str().parse().ok()?;

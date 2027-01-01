@@ -156,8 +156,10 @@ impl CovNode {
 
     /// `src` › `main` › `java` with one child folder each becomes `src/main/java`.
     fn compact(mut self) -> Self {
-        while self.dir && self.children.len() == 1 && self.children[0].dir {
-            let only = self.children.pop().unwrap();
+        while self.dir
+            && self.children.len() == 1
+            && let Some(only) = self.children.pop_if(|c| c.dir)
+        {
             self = CovNode { name: format!("{}/{}", self.name, only.name), ..only };
         }
         self.children = self.children.into_iter().map(CovNode::compact).collect();
@@ -840,8 +842,10 @@ impl CoveragePanel {
                     self.activate(r.path, r.dir, window, cx);
                 }
             }
-            "right" if row.as_ref().is_some_and(|r| r.dir && !r.open) => self.toggle(&row.unwrap().path, cx),
-            "left" if row.as_ref().is_some_and(|r| r.dir && r.open) => self.toggle(&row.unwrap().path, cx),
+            key @ ("right" | "left") => match row.filter(|r| r.dir && r.open == (key == "left")) {
+                Some(row) => self.toggle(&row.path, cx),
+                None => return,
+            },
             _ => return,
         }
         cx.stop_propagation();
