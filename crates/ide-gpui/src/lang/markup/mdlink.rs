@@ -13,10 +13,12 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 static ADDRESS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(?:[a-z][a-z\d+.-]*://|mailto:)[^\s<>]+$").unwrap());
-static BARE_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:https?://|ftp://|www\.)[^\s<]+").unwrap());
-static DEFINITION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[((?:[^\]\\\n]|\\.)+)\]:").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)^(?:[a-z][a-z\d+.-]*://|mailto:)[^\s<>]+$").expect("a valid pattern"));
+static BARE_URL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:https?://|ftp://|www\.)[^\s<]+").expect("a valid pattern"));
+static DEFINITION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?m)^(?:[ \t>]|[-*+][ \t]|\d+[.)][ \t])*\[((?:[^\]\\\n]|\\.)+)\]:").expect("a valid pattern")
+});
 
 /// `text` as a link's address when it is a URL.
 fn address(text: &str) -> Option<String> {

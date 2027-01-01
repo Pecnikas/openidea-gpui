@@ -9,12 +9,12 @@ mod checkout;
 mod conflict;
 mod incoming;
 mod info;
-mod merge;
+pub(crate) mod merge;
 mod properties;
 mod remote;
 #[cfg(test)]
 mod tests;
-mod update;
+pub(crate) mod update;
 
 use crate::cli::{args, target};
 use crate::workspace::{BATCH, WorkingCopy};

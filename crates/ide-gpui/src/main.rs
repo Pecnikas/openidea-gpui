@@ -41,13 +41,13 @@ fn main() {
     if let [_, flag] = raw.as_slice()
         && matches!(flag.as_str(), "--version" | "-V")
     {
-        println!("{}", ide_gpui::app::commands::version());
+        println!("{}", ide_gpui::shell::entry::commands::version());
         return;
     }
     if let [_, flag] = raw.as_slice()
         && matches!(flag.as_str(), "--help" | "-h")
     {
-        println!("{}", ide_gpui::app::commands::USAGE);
+        println!("{}", ide_gpui::shell::entry::commands::USAGE);
         return;
     }
     if let Ok(exe) = std::env::current_exe() {
@@ -65,10 +65,10 @@ fn main() {
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
     let dirs = Dirs::from_env();
-    let args = match ide_gpui::app::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from)) {
+    let args = match ide_gpui::shell::entry::commands::arguments(std::env::args_os().skip(1).map(PathBuf::from)) {
         Ok(args) => args,
         Err(e) => {
-            eprintln!("{e}\n\n{}", ide_gpui::app::commands::USAGE);
+            eprintln!("{e}\n\n{}", ide_gpui::shell::entry::commands::USAGE);
             std::process::exit(2);
         }
     };
@@ -91,10 +91,11 @@ fn main() {
     ide_tools::drop_moved_venvs(&dirs.data.join("tools"));
     let refresh_shell_path = ide_host::shell_env::inherit_login_shell_path(IDENTITY);
     ide_tools::extend_process_path(&dirs.data);
+    ide_core::locale::repair_process_env();
     if let Some(refresh) = refresh_shell_path {
         refresh();
     }
-    // Only now may another thread start: the PATH changes above assume there is none.
+    // Only now may another thread start: the changes of the environment above assume there is none.
     #[cfg(unix)]
     let core = Arc::new(OnceLock::<Arc<Core>>::new());
     #[cfg(unix)]
@@ -121,7 +122,7 @@ fn main() {
         #[cfg(unix)]
         core.set(Backend::core(cx)).ok();
         ide_gpui::ui::theme::init(cx);
-        ide_gpui::ui::look::show_splash(cx);
+        ide_gpui::shell::look::show_splash(cx);
         ide_gpui::shell::keymap::bind(cx);
         #[cfg(unix)]
         let ended = {
@@ -145,10 +146,10 @@ fn main() {
             }
         })
         .detach();
-        ide_gpui::app::commands::open_arguments(args, cx);
+        ide_gpui::shell::entry::commands::open_arguments(args, cx);
         ide_gpui::app::startup::mark("window");
         ide_gpui::ai::mcp::startup(&Backend::core(cx).host());
-        ide_gpui::app::filelinks::startup(cx);
+        ide_gpui::shell::entry::filelinks::startup(cx);
         if ide_gpui::shell::whatsnew::check_after_update(&Backend::core(cx).host()) {
             Workspace::show_whats_new_in_first(cx);
         }
@@ -156,13 +157,13 @@ fn main() {
         if let Some(mut rx) = instance {
             cx.spawn(async move |cx: &mut gpui_kit::AsyncApp| {
                 while let Some(args) = rx.next().await {
-                    cx.update(|cx| ide_gpui::app::commands::open_forwarded(args, cx));
+                    cx.update(|cx| ide_gpui::shell::entry::commands::open_forwarded(args, cx));
                 }
             })
             .detach();
         }
-        if let Some(file) = std::env::var_os(ide_gpui::app::commands::ENV_COMMANDS).map(PathBuf::from) {
-            ide_gpui::app::commands::watch(file, cx);
+        if let Some(file) = std::env::var_os(ide_gpui::shell::entry::commands::ENV_COMMANDS).map(PathBuf::from) {
+            ide_gpui::shell::entry::commands::watch(file, cx);
         }
         cx.activate(true);
     });
