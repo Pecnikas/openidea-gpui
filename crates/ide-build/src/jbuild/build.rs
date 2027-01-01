@@ -10,6 +10,7 @@ use crate::jbuild::reactors::{Linked, Nesting, WorkspaceOffer, workspace_offer};
 use crate::jbuild::sources::{java_sources, subdir};
 use ide_core::{CancellationToken, IdeError, IdeResult, Severity};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, TryLockError};
 use std::time::Duration;
@@ -511,16 +512,28 @@ impl JavaBuild<'_> {
                             (idx, s.completed as f32 / total.max(1) as f32)
                         };
                         let (project, tests) = projects[idx];
-                        on_event(BuildEvent::Progress {
-                            message: format!("Compiling {}", project.artifact_id),
-                            fraction: Some(fraction),
-                        });
                         let set = SetBuild { top, dir, project, test: tests, outputs, force };
                         let mut local_messages = Vec::new();
                         let mut local_written = Vec::new();
-                        let outcome = self.compile_set(&set, cancel, on_event, &mut local_messages, &mut local_written);
+                        let outcome = catch_unwind(AssertUnwindSafe(|| {
+                            on_event(BuildEvent::Progress {
+                                message: format!("Compiling {}", project.artifact_id),
+                                fraction: Some(fraction),
+                            });
+                            self.compile_set(&set, cancel, on_event, &mut local_messages, &mut local_written)
+                        }));
                         let mut s = state.lock().unwrap();
                         s.in_flight -= 1;
+                        let outcome = match outcome {
+                            Ok(outcome) => outcome,
+                            Err(panic) => {
+                                // The others wait as long as a set is being compiled.
+                                s.failed = true;
+                                drop(s);
+                                cv.notify_all();
+                                resume_unwind(panic);
+                            }
+                        };
                         match outcome {
                             Ok(failed) => {
                                 s.results[idx] = Some((local_messages, local_written));
