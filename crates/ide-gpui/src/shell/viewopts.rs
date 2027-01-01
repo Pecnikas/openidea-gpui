@@ -222,7 +222,7 @@ fn sets_bool(text: &str, key: &str) -> bool {
 /// The layer that sets the effective setting `key`, as `sets` tells of a file: the project's, else the user's.
 fn layer(backend: &crate::backend::Backend, sets: impl Fn(&str) -> bool) -> ide_workspace::SettingsScope {
     use ide_workspace::SettingsScope::{Global, Project};
-    let project = backend.host.project(&backend.window).ok();
+    let project = backend.local_project();
     let text = project.and_then(|p| std::fs::read_to_string(p.settings.file(Project)?).ok());
     if text.is_some_and(|t| sets(&t)) { Project } else { Global }
 }

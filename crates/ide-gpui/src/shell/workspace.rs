@@ -2041,7 +2041,7 @@ impl Workspace {
 
     /// Reads whether the project has a background image of its own; the window then shows it instead of the user's.
     fn read_own_background(&mut self, cx: &mut Context<Self>) {
-        let project = self.backend.host.project(&self.backend.window).ok();
+        let project = self.backend.local_project();
         let own = project
             .filter(|p| p.settings.project_has("appearance.backgroundImage").unwrap_or(false))
             .map(|p| p.settings.effective().appearance.background_image);

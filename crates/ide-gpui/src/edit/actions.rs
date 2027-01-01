@@ -715,12 +715,8 @@ fn home(view: &mut DocView, select: bool, window: &mut Window, cx: &mut Context<
     if !view.focused(window, cx) {
         return false;
     }
-    let host = &view.backend.host;
     let read = |s: &ide_core::settings::Settings| s.editor.smart_keys.smart_home;
-    let on = match host.project(&view.backend.window) {
-        Ok(project) => project.settings.read_effective(read),
-        Err(_) => host.global_settings.read_effective(read),
-    };
+    let on = view.backend.read_effective(read);
     if !on {
         return false;
     }

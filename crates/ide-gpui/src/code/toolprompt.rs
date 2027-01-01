@@ -129,10 +129,7 @@ impl ToolPrompts {
 
     /// The language servers the user defined in the settings and left on.
     fn added_servers(&self) -> HashSet<String> {
-        let settings = match self.backend.host.project(&self.backend.window) {
-            Ok(project) => project.settings.effective(),
-            Err(_) => self.backend.host.global_settings.effective(),
-        };
+        let settings = self.backend.effective();
         let servers = settings.language_servers.iter();
         servers.filter(|(_, s)| s.enabled && !s.languages.is_empty()).map(|(name, _)| name.clone()).collect()
     }

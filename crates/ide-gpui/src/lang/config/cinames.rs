@@ -32,7 +32,7 @@ struct Checked {
 
 impl Checked {
     fn new(backend: &Backend, path: &Path) -> Self {
-        let project = backend.host.project(&backend.window).ok();
+        let project = backend.local_project();
         Self {
             path: path.to_path_buf(),
             project: project.as_ref().map(|p| p.root.clone()).filter(|root| path.starts_with(root)),

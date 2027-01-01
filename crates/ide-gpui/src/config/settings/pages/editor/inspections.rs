@@ -283,11 +283,8 @@ fn rows(draft: &Draft, profile: &Profile) -> Vec<Row> {
     let row = |id: String, name: &str, group: &str| Row { id, name: name.to_owned(), group: group.to_owned() };
     let mut rows: Vec<Row> = BUILTINS.iter().map(|b| row(b.id.to_owned(), b.name, b.group)).collect();
     let backend = draft.backend();
-    let mut servers: Vec<String> = backend
-        .host
-        .project(&backend.window)
-        .map(|p| p.lsp.servers().into_iter().map(|s| s.name).collect())
-        .unwrap_or_default();
+    let mut servers: Vec<String> =
+        backend.local_project().map(|p| p.lsp.servers().into_iter().map(|s| s.name).collect()).unwrap_or_default();
     servers.extend(profile.keys().filter_map(|k| k.strip_prefix("lsp:").map(str::to_owned)));
     servers.sort();
     servers.dedup();

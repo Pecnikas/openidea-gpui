@@ -145,7 +145,7 @@ impl Tree {
         let mut caches = self.caches.clone();
         let task = self.backend.call(cx, move |host, w| async move {
             let build = ops::build::build_model(&host, &w).await.ok();
-            let project = host.project(&w).ok();
+            let project = crate::backend::local_project(&host, &w);
             caches.build_cache = project.as_ref().map(|p| p.build_cache_dir());
             Ok(tokio::task::spawn_blocking(move || {
                 // The last good roots stay while a manifest is half-typed or has merge markers.
@@ -177,7 +177,7 @@ impl Tree {
             let Some((libs, names, roots, locked)) = task.await.ok().flatten() else { return };
             this.update(cx, |this, cx| {
                 // The state of the document now, not the one the scan saw: scans may finish in any order.
-                let project = this.backend.host.project(&this.backend.window).ok();
+                let project = this.backend.local_project();
                 let editors = this.editors.read(cx);
                 for view in editors.views().into_iter().chain(editors.diff_views()) {
                     let doc = view.read(cx).doc;

@@ -1,3 +1,6 @@
+// Tests open their projects on this machine and may take them from the host; see `clippy.toml`.
+#![cfg_attr(not(test), warn(clippy::disallowed_methods))]
+
 pub mod ai;
 pub mod app;
 pub mod backend;

@@ -33,7 +33,7 @@ impl Run {
     /// Settings › CMake and › Toolchains as the configurations were last detected with: the profiles, presets
     /// and toolchains, not the active profile (the switcher reloads by itself).
     pub(super) fn cmake_settings(&self) -> Option<String> {
-        let settings = self.backend.host.project(&self.backend.window).ok()?.settings.effective();
+        let settings = self.backend.local_project()?.settings.effective();
         let cmake = &settings.cmake;
         serde_json::to_string(&(&cmake.profiles, cmake.ignore_presets, &cmake.enabled_presets, &settings.toolchains))
             .ok()

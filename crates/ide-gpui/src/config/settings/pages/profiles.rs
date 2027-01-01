@@ -257,7 +257,7 @@ impl Profiles {
         let Some(p) = self.preview.take() else { return };
         self.status = match p.confirm(&backend.host.global_settings) {
             Ok(()) if p.importing => {
-                if let Ok(project) = backend.host.project(&backend.window) {
+                if let Some(project) = backend.local_project() {
                     project.settings.reload();
                 }
                 self.draft.update(cx, |d, cx| {
