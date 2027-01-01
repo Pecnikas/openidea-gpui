@@ -5,32 +5,36 @@
 //! and merges what the last sync ([`sync_maven`] / [`sync_gradle`], which run
 //! Maven / Gradle in the background) cached for the project.
 
+pub use android::android_preview;
+use gradle::gradle_deps;
+pub use jbuild::{application_update, bytecode};
+pub use maven::{pom_edit, surefire};
 pub mod android;
-pub mod android_preview;
-pub mod application_update;
-pub mod bytecode;
+
 pub mod compile;
 pub mod gradle;
-mod gradle_deps;
+
 pub mod jbuild;
 pub mod kotlin_bridge;
 pub mod maven;
-pub mod pom_edit;
+
 mod process;
-#[cfg(test)]
-mod process_numbers;
+
 pub mod sbt;
-pub mod surefire;
+
 mod sync;
 pub mod web;
 mod xml;
 
+pub use gradle::gradle_deps::{
+    GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report,
+};
 pub use gradle::{
     GradleModel, GradleProject, GradleTask, KotlinCompilation, KotlinProject, KotlinSourceSet, KotlinTarget,
     NativeBinary,
 };
-pub use gradle_deps::{GradleDependency, GradleReport, gradle_dependencies, gradle_reports, save_gradle_report};
-pub use maven::{MavenDependency, MavenModel, MavenPlugin, MavenProfile, MavenProject, Omission};
+pub use maven::model::{MavenDependency, MavenPlugin, MavenProfile, Omission};
+pub use maven::{MavenModel, MavenProject};
 pub use sbt::{SbtBuild, SbtProject};
 pub use sync::{
     MissingPom, SyncOptions, SyncProgress, drop_own_missing_poms, maven_offline, maven_profiles, save_maven_offline,
@@ -122,11 +126,15 @@ pub fn load_linked_with_jdk(
 ) -> BuildModel {
     let poms = maven::project_poms(root, &settings.linked_projects, &skip_build_dir);
     let maven = (!poms.is_empty()).then(|| {
-        let activation =
-            maven::ProfileActivation::new(root, settings, &sync::maven_profiles(cache_dir), maven_jdk_version);
+        let activation = maven::model::activation::ProfileActivation::new(
+            root,
+            settings,
+            &sync::maven_profiles(cache_dir),
+            maven_jdk_version,
+        );
         let repo = maven_repo.or_else(maven::default_local_repo);
         let mut m = maven::load_from_poms(root, repo, &activation, &settings.linked_projects, poms);
-        maven::UnlinkedProjects::from_model(&m, settings).filter(&mut m);
+        maven::linked::UnlinkedProjects::from_model(&m, settings).filter(&mut m);
         // The user settings' profiles can be chosen too (`-P` applies to them as well).
         if let Some(settings_file) = maven::user_settings_file(root, settings) {
             for p in maven::settings_profiles(&settings_file) {
@@ -227,7 +235,8 @@ pub fn maven_modules_outside(
     if !trusted {
         return Vec::new();
     }
-    let activation = maven::ProfileActivation::new(root, settings, &sync::maven_profiles(cache_dir), None);
+    let activation =
+        maven::model::activation::ProfileActivation::new(root, settings, &sync::maven_profiles(cache_dir), None);
     maven::reactor_external_dirs(root, &activation, &settings.unlinked_projects)
 }
 
@@ -517,18 +526,15 @@ pub fn affects_build(rel: &Path) -> bool {
 #[cfg(test)]
 pub(crate) fn working_javac() -> Option<std::path::PathBuf> {
     let exe = if cfg!(windows) { "javac.exe" } else { "javac" };
-    let on_path = std::env::var_os("PATH").unwrap_or_default();
-    let Some(javac) = std::env::split_paths(&on_path).map(|d| d.join(exe)).find(|p| p.is_file()) else {
-        ide_core::needs::skipped("jdk", "javac is not on PATH");
-        return None;
-    };
+    let javac =
+        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(exe)).find(|p| p.is_file()))?;
     let out = std::process::Command::new(&javac).arg("-version").env_remove("JAVA_TOOL_OPTIONS").output().ok()?;
     // JDK 8 prints the version on stderr, later ones on stdout.
     let text = String::from_utf8_lossy(&out.stdout) + String::from_utf8_lossy(&out.stderr);
     let version =
         text.lines().any(|l| l.strip_prefix("javac ").is_some_and(|v| v.starts_with(|c: char| c.is_ascii_digit())));
     if !(out.status.success() && version) {
-        ide_core::needs::skipped("jdk", &format!("{} is not a JDK's javac", javac.display()));
+        eprintln!("skipped: needs a JDK's javac on PATH, {} is not one", javac.display());
         return None;
     }
     Some(javac)
