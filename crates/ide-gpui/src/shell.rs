@@ -1,8 +1,12 @@
 //! The window around the editors: the workspace root view, menus, key bindings, title bar, status bar and view modes.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod ctxmenu;
+pub mod entry;
 pub mod groups;
 pub mod keymap;
+pub mod look;
 pub mod memory;
 pub mod menus;
 pub mod modes;

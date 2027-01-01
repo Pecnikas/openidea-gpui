@@ -513,7 +513,7 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
             if view.language == "go" {
                 list = with_go_items(list, view.read_only);
             }
-            if crate::edit::typing::marktags::is_markup(&view.language) && view.language != "php" {
+            if ide_edit::marktags::is_markup(&view.language) && view.language != "php" {
                 list = with_markup_items(list, view.read_only);
             }
             if view.path.extension().is_some_and(|e| e == "http" || e == "rest") {

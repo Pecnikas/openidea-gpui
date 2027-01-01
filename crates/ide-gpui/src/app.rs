@@ -1,7 +1,7 @@
 //! The process and its project session: start-up, single instance, recovery and translations.
 
-pub mod commands;
-pub mod filelinks;
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 #[cfg(unix)]
 pub mod instance;
 pub mod locale;
@@ -11,4 +11,3 @@ pub mod session;
 #[cfg(unix)]
 pub mod signals;
 pub mod startup;
-pub mod trust;
