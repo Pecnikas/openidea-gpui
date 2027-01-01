@@ -23,12 +23,12 @@ use crate::edit::paint::lens::{self, Lens};
 use crate::edit::snippets::snippet::{self, Session};
 use crate::navigate::everywhere::SearchEverywhere;
 use crate::navigate::nav::{Edits, History, Place, Visit, Visits};
+use crate::navigate::quick::OpenFile;
 use crate::shell::groups::{Dir, Node};
 use crate::shell::workspace::Services;
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::icons;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
-use crate::ui::quick::OpenFile;
 use crate::ui::theme::{self, metrics};
 use crate::vcs::difftab::DiffTab;
 use gpui_kit::EntityInputHandler as _;
@@ -229,9 +229,9 @@ pub struct DocView {
     /// A Maven or Gradle build file: whether it changed since the last reload.
     load_changes: Option<Entity<crate::lang::jvm::build::loadchanges::LoadChanges>>,
     /// The window's queue of agent edits waiting for Keep or Undo, and the ones of this file.
-    pub(crate) reviews: Entity<crate::ai::agent::review::Queue>,
-    pub review: crate::ai::agent::review::Review,
-    pub send: crate::ai::agent::sendto::Button,
+    pub(crate) reviews: Entity<crate::ai::agent::changes::review::Queue>,
+    pub review: crate::ai::agent::changes::review::Review,
+    pub send: crate::ai::agent::prompt::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::lang::ruby::bundler::Bundle>>,
     /// A migration or a class of jOOQ's generator: how they differ (`jooq/stale.rs`).
@@ -266,9 +266,9 @@ pub struct DocView {
     /// Move of a Python module's top-level elements (`pymove.rs`).
     pub moving: Option<crate::lang::py::pymove::MoveCard>,
     pub intro: Option<crate::lang::jvm::java::javadlg::IntroduceCard>,
-    pub chooser: Option<crate::ui::memberchooser::Chooser>,
+    pub chooser: Option<crate::code::refactor::memberchooser::Chooser>,
     pub(crate) cpp: crate::lang::native::cppcode::State,
-    pub(crate) fields: Option<crate::ui::fieldchooser::FieldChooser>,
+    pub(crate) fields: Option<crate::code::refactor::fieldchooser::FieldChooser>,
     /// The file changed (`Some(false)`) or vanished (`Some(true)`) on disk under unsaved edits.
     pub conflict: Option<bool>,
     /// Recovered unsaved text of a file that no longer exists on disk.
@@ -367,8 +367,8 @@ pub struct DocView {
     /// Method bodies fold once too, when the outline is there as well.
     fold_bodies: bool,
     pub decor: Decor,
-    pub(crate) plugin_marks: crate::plugins::decorations::Marks,
-    pub(crate) tab_title: crate::plugins::tabtitles::TabTitle,
+    pub(crate) plugin_marks: crate::plugins::editor::decorations::Marks,
+    pub(crate) tab_title: crate::plugins::editor::tabtitles::TabTitle,
     /// What the plugin's gutter icon under the pointer means: where the pointer came over it, its row and slot.
     pub(crate) marker_tip: Option<(Point<Pixels>, usize, usize, String)>,
     pub lens: Lens,
@@ -841,9 +841,9 @@ impl DocView {
         Self::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
-        let plugin_marks = state.update(cx, crate::plugins::decorations::Marks::new);
+        let plugin_marks = state.update(cx, crate::plugins::editor::decorations::Marks::new);
         let lens = Lens::default();
-        let review = crate::ai::agent::review::Review::default();
+        let review = crate::ai::agent::changes::review::Review::default();
         state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
             debug::install_gutter(
@@ -925,10 +925,10 @@ impl DocView {
                 Self::fold_chip(&this.state, &this.decor.fold_tints, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
-                crate::ai::agent::review::hunks::recolour(this, cx);
+                crate::ai::agent::changes::review::hunks::recolour(this, cx);
             }),
-            crate::plugins::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
-            crate::plugins::decorations::observe_notices(cx),
+            crate::plugins::editor::decorations::observe(cx, |this, cx| this.load_plugin_marks(cx)),
+            crate::plugins::editor::decorations::observe_notices(cx),
         ];
         let load_changes = crate::lang::jvm::build::loadchanges::applies(&info.path).then_some(load_changes);
         if let Some(l) = &load_changes {
@@ -941,7 +941,8 @@ impl DocView {
             let (view, changes) = (cx.entity_id(), l.clone());
             subscriptions.push(cx.on_release(move |_, cx| changes.update(cx, |c, cx| c.set_unsaved(view, None, cx))));
         }
-        subscriptions.push(cx.observe(&reviews, |this, _, cx| crate::ai::agent::review::hunks::refresh(this, cx)));
+        subscriptions
+            .push(cx.observe(&reviews, |this, _, cx| crate::ai::agent::changes::review::hunks::refresh(this, cx)));
         if let Some(r) = &requirements {
             subscriptions.push(cx.subscribe(
                 r,
@@ -997,7 +998,7 @@ impl DocView {
             load_changes,
             reviews,
             review,
-            send: crate::ai::agent::sendto::Button::new(agent_button),
+            send: crate::ai::agent::prompt::sendto::Button::new(agent_button),
             bundle,
             jooq_stale,
             unlinked,
@@ -1148,7 +1149,7 @@ impl DocView {
         this.refresh_diags(cx);
         this.load_plugin_marks(cx);
         decor::open(&mut this, cx);
-        crate::ai::agent::review::hunks::refresh(&mut this, cx);
+        crate::ai::agent::changes::review::hunks::refresh(&mut this, cx);
         crate::project::depupdates::schedule(&mut this, true, cx);
         crate::lang::py::pydantic::schedule(&mut this, true, cx);
         crate::lang::dotnet::csharpunused::schedule(&mut this, cx);
@@ -1294,7 +1295,7 @@ impl DocView {
     }
 
     /// The labels plugins put over the text, as they were painted last.
-    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::decorations::DrawnLabel> {
+    pub fn drawn_plugin_labels(&self) -> Vec<crate::plugins::editor::decorations::DrawnLabel> {
         self.plugin_marks.drawn_labels()
     }
 
@@ -1545,14 +1546,14 @@ impl DocView {
             .or_else(|| self.java_card_view(cx))
             .or_else(|| self.move_card_view(cx))
             .or_else(|| self.chooser_view(cx))
-            .or_else(|| crate::ui::fieldchooser::render(self, cx))?;
+            .or_else(|| crate::code::refactor::fieldchooser::render(self, cx))?;
         let view = cx.weak_entity();
         let close = move |window: &mut Window, cx: &mut App| {
             view.update(cx, |this, cx| {
                 this.close_card(window, cx);
                 this.close_move_card(window, cx);
                 this.close_chooser(window, cx);
-                crate::ui::fieldchooser::close(this, window, cx);
+                crate::code::refactor::fieldchooser::close(this, window, cx);
             })
             .ok();
         };
@@ -1978,7 +1979,7 @@ impl DocView {
                             (i.path.clone(), ide_core::Range::new(i.pos.unwrap_or_default(), i.pos.unwrap_or_default()))
                         })
                         .collect();
-                    let find = crate::ui::quick::Item {
+                    let find = crate::navigate::quick::Item {
                         label: "Open in Find window".into(),
                         detail: format!("{n} usages"),
                         path: items[0].path.clone(),
@@ -2075,7 +2076,7 @@ impl DocView {
                     .iter()
                     .map(|t| {
                         let shown = root.as_ref().and_then(|r| t.path.strip_prefix(r).ok()).unwrap_or(&t.path);
-                        crate::ui::quick::Item {
+                        crate::navigate::quick::Item {
                             label: t.label.clone().unwrap_or_else(|| shown.display().to_string()),
                             detail: t.group.label().to_owned(),
                             path: t.path.clone(),
@@ -2646,7 +2647,9 @@ impl DocView {
             cx.stop_propagation();
             return;
         }
-        if event.button == MouseButton::Left && crate::ai::agent::review::click(self, event.position, window, cx) {
+        if event.button == MouseButton::Left
+            && crate::ai::agent::changes::review::click(self, event.position, window, cx)
+        {
             cx.stop_propagation();
             return;
         }
@@ -5356,12 +5359,12 @@ impl Render for DocView {
         crate::code::refactor::rename::tick(self, window, cx);
         decor::tick(self, cx);
         crate::edit::paint::rainbow::tick(self, cx);
-        crate::plugins::decorations::tick(self, cx);
+        crate::plugins::editor::decorations::tick(self, cx);
         crate::edit::vim::tick(self, window, cx);
         lens::tick(self, cx);
-        crate::ai::agent::review::hunks::tick(self, window, cx);
-        crate::ai::agent::sendto::tick(self, window, cx);
-        let send = crate::ai::agent::sendto::room(self, cx);
+        crate::ai::agent::changes::review::hunks::tick(self, window, cx);
+        crate::ai::agent::prompt::sendto::tick(self, window, cx);
+        let send = crate::ai::agent::prompt::sendto::room(self, cx);
         self.blame.update(cx, |b, _| b.room = send);
         crate::edit::find::tick(self, cx);
         let find_bar = crate::edit::find::bar(self, cx);
@@ -5448,14 +5451,14 @@ impl Render for DocView {
             }))
             .on_action(cx.listener(|this, _: &ApplyQuickFix, w, cx| this.apply_quick_fix(w, cx)))
             .on_action(cx.listener(|this, _: &GenerateCode, w, cx| this.actions_only(Only::Generate, w, cx)))
-            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::OverrideMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::refactor::memberchooser::OverrideMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Override, w, cx)
                 } else {
                     this.actions_only(Only::Generate, w, cx)
                 }
             }))
-            .on_action(cx.listener(|this, _: &crate::ui::memberchooser::ImplementMethods, w, cx| {
+            .on_action(cx.listener(|this, _: &crate::code::refactor::memberchooser::ImplementMethods, w, cx| {
                 if this.language == "java" {
                     this.start_generate(ide_lsp::jdtls::JavaGenerate::Implement, w, cx)
                 } else {
@@ -5710,7 +5713,7 @@ impl Render for DocView {
                     }
                 }
             }))
-            .children(crate::ai::agent::review::banner(self, cx))
+            .children(crate::ai::agent::changes::review::banner(self, cx))
             .children(note)
             .children(
                 (self.path.file_name().is_some_and(|p| p == "pubspec.yaml")
@@ -5732,7 +5735,7 @@ impl Render for DocView {
                     .filter(|_| !preview)
                     .and_then(|c| crate::lang::jvm::build::loadchanges::banner(&c, &self.path, cx)),
             )
-            .children(crate::plugins::decorations::notices(&self.path.clone(), cx))
+            .children(crate::plugins::editor::decorations::notices(&self.path.clone(), cx))
             .children(gone)
             .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::lang::ruby::bundler::banner(&b, cx)))
             .children(crate::vcs::blame::banner(&self.blame.clone(), cx))
@@ -5785,9 +5788,9 @@ impl Render for DocView {
                                     }
                                 }))
                                 .id("doc-text")
-                                .on_mouse_move(
-                                    cx.listener(|this, event, _, cx| crate::plugins::markers::hovered(this, event, cx)),
-                                )
+                                .on_mouse_move(cx.listener(|this, event, _, cx| {
+                                    crate::plugins::editor::markers::hovered(this, event, cx)
+                                }))
                                 .on_hover(cx.listener(|this, over: &bool, _, cx| {
                                     if !over && this.marker_tip.take().is_some() {
                                         cx.notify();
@@ -5803,8 +5806,8 @@ impl Render for DocView {
                                         .gutter_style(theme::gutter_style(theme::palette(cx))),
                                 )
                                 .child(lens::paint(self, cx))
-                                .child(crate::ai::agent::review::draw(self, cx))
-                                .children(crate::ai::agent::sendto::draw(self, cx))
+                                .child(crate::ai::agent::changes::review::draw(self, cx))
+                                .children(crate::ai::agent::prompt::sendto::draw(self, cx))
                                 .children(self.plugin_labels(cx))
                                 .child(self.hints.paint_bulb(&self.state, cx))
                                 .children(signature)
@@ -5813,7 +5816,7 @@ impl Render for DocView {
                                 .children(macro_popup)
                                 .children(token_panel)
                                 .children(deco_ui::overlays(self, cx))
-                                .children(crate::plugins::markers::tip(self, cx))
+                                .children(crate::plugins::editor::markers::tip(self, cx))
                                 .children(self.plugin_marks.more_menu(cx))
                                 .children(crate::shell::ctxmenu::menu_view(self, window, cx))
                                 .children(
@@ -7302,7 +7305,7 @@ impl EditorArea {
                 let secs = now.duration_since(v.at).map_or(0, |d| d.as_secs());
                 let name = v.place.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                 let changed = if v.changed { " \u{b7} changed" } else { "" };
-                crate::ui::quick::Item {
+                crate::navigate::quick::Item {
                     label: if v.text.is_empty() { format!("{name}:{}", v.place.line + 1) } else { v.text.clone() },
                     detail: format!("{} \u{b7} {}{changed}", v.place.line + 1, crate::navigate::nav::ago(secs)),
                     path: v.place.path.clone(),
@@ -9054,7 +9057,7 @@ impl EditorArea {
                 Box::new(move |_, window, cx| {
                     area.update(cx, |a, cx| {
                         a.menu = None;
-                        match crate::ai::agent::tab::tab_task(&key) {
+                        match crate::ai::agent::tasks::tab::tab_task(&key) {
                             Some(task) if id != cmd::CLOSE => cx.emit(AreaEvent::AgentTaskCommand(task.to_owned(), id)),
                             _ => a.close_extra_asking(&key, window, cx),
                         }
@@ -9675,8 +9678,8 @@ const EMPTY_HINTS: [(&str, Option<HintAction>); 6] = [
     ("Search Everywhere", Some(|| Box::new(SearchEverywhere))),
     ("Project", Some(|| Box::new(crate::shell::menus::ViewProject))),
     ("Go to File", Some(|| Box::new(OpenFile))),
-    ("Recent Files", Some(|| Box::new(crate::ui::quick::RecentFiles))),
-    ("Navigation Bar", Some(|| Box::new(crate::ui::quick::NavigationBar))),
+    ("Recent Files", Some(|| Box::new(crate::navigate::quick::RecentFiles))),
+    ("Navigation Bar", Some(|| Box::new(crate::navigate::quick::NavigationBar))),
     ("Drop files here to open them", None),
 ];
 

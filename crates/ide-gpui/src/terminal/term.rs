@@ -13,7 +13,7 @@ pub use replay::{replayed, without_queries};
 use crate::app::serial::Serial;
 use crate::backend::{Backend, BackendEvent};
 use crate::exec::links::{self, Link};
-use crate::plugins::console::Look;
+use crate::plugins::ui::console::Look;
 use crate::shell::workspace::Workspace;
 use crate::terminal::findbar::{Closed, FindBar};
 use crate::ui::ctxpop;
@@ -976,9 +976,9 @@ impl TermView {
         (!own).then_some(line)
     }
 
-    fn rules(&self, cx: &App) -> Option<Arc<crate::plugins::console::Rules>> {
+    fn rules(&self, cx: &App) -> Option<Arc<crate::plugins::ui::console::Rules>> {
         let window = self.plugin_rules.as_ref()?;
-        Some(crate::plugins::console::rules(window, cx)).filter(|r| !r.is_empty())
+        Some(crate::plugins::ui::console::rules(window, cx)).filter(|r| !r.is_empty())
     }
 
     /// How plugins want the cells on screen to look, by grid line and column.
