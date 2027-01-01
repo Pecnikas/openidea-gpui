@@ -112,7 +112,7 @@ kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	<reified K, V>	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	it.key is K	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	where K : Any =	K	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
-kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	.firstValue(): V?	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
+kotlin-coroutines/src/main/kotlin/com/example/orders/Discounts.kt	(): V? where	V	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	@file:Suppress("unused", 	@file:Suppress	KOTLIN_ANNOTATION	#b3ae60	#9e880d	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	typealias Loader<T>	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	
 kotlin-coroutines/src/main/kotlin/com/example/orders/Syntax.kt	(id: String) -> T	T	KOTLIN_TYPE_PARAMETER	#16baac	#007e8a	

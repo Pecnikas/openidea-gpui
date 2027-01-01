@@ -72,13 +72,6 @@ pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter>
     script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
 }
 
-/// The painted words of the manifest at `path`.
-#[cfg(test)]
-pub(crate) fn paints_of(path: &Path, text: &str) -> crate::paintedhl::Paints {
-    let found = Manifest::of(path).expect("a manifest").paints(text).into_iter();
-    found.map(|(span, role)| (span, name_of(role))).collect()
-}
-
 fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
     let found = Manifest::GradleKotlin.paints(text).into_iter();
     found.map(|(span, role)| (span, name_of(role))).collect()
