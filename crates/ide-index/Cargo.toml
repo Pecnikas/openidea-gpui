@@ -36,6 +36,8 @@ bench-support = []
 ide-index = { workspace = true, features = ["bench-support"] }
 tempfile.workspace = true
 criterion = { version = "0.5", default-features = false }
+# The queue of a parking_lot lock, to know that a reader waits in it.
+parking_lot_core = "0.9"
 
 [[bench]]
 name = "index"
