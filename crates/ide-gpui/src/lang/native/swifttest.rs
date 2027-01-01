@@ -1,5 +1,5 @@
-//! `swift test` output: XCTest's per-test lines and Swift Testing's JSON event stream, as the web version reads
-//! them (`features/run/testing/swift.ts`), and the filters that rerun failed tests (`testing/rerun.ts`).
+//! `swift test` output: XCTest's per-test lines and Swift Testing's JSON event stream, and
+//! the filters that rerun failed tests.
 
 use crate::exec::links::FileTarget;
 use crate::testing::testcompare::{Comparison, swift as compare};
@@ -721,7 +721,7 @@ mod tests {
     use crate::testing::testtree::Results;
 
     const LINUX: &str = include_str!("../../../tests/fixtures/swift-test-linux.txt");
-    /// The web version's recording of the same run on macOS.
+    /// The same run recorded on macOS.
     const MACOS: &str = include_str!("../../../data/swift-test.txt");
 
     fn fixture() -> PathBuf {

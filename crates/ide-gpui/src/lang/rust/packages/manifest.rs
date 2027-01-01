@@ -1,4 +1,4 @@
-//! `Cargo.toml` newer-version hints, as the web's `cargoCheck` (features/dependencies): an info problem on
+//! `Cargo.toml` newer-version hints: an info problem on
 //! each dependency whose requirement leaves out the latest release, and its "Update to X" quick fix. The host
 //! asks the crates.io index, and asks nothing when only the configured registries may be used.
 
@@ -11,7 +11,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// The producer of the problems, as the web's inspection names it.
+/// The producer of the problems.
 pub const PRODUCER: &str = "dependency-versions";
 /// How long the text rests before it is checked.
 const DELAY: Duration = Duration::from_millis(500);
@@ -339,7 +339,7 @@ pub async fn feature_target(
     Some((vec![ide_core::Location { path: found.manifest, range: feature.range, uri: None }], origin))
 }
 
-/// Version completion in a `package.json` (web `versionCompletions`): the registry's versions of the dependency whose
+/// Version completion in a `package.json`: the registry's versions of the dependency whose
 /// requirement holds the caret (`offset`, UTF-16), newest first, those that start with what was typed after the range
 /// operator; the operator (`^`, `~`, `>=`) stays in front of the chosen version.
 pub fn version_list(

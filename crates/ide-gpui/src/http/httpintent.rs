@@ -15,9 +15,6 @@ use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-// ---------------------------------------------------------------------------
-// Generate Request in HTTP Client
-
 /// Whether the URLs of `language` can be requests: not the requests themselves, nor XML, where most name a namespace.
 pub fn has_urls(language: &str) -> bool {
     !matches!(language, "http" | "xml" | "axaml" | "uxml")
@@ -209,7 +206,6 @@ impl CodeActionProvider for UrlRequest {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Parameters on separate lines. The request sent stays the same: `ide-http` joins the lines again.
 
 type Edits = Vec<(usize, usize, String)>;

@@ -1,4 +1,4 @@
-//! The property or array element at the caret of a JSON file (`jsonPathAt` of the web's `copyReference.ts`), for Copy
+//! The property or array element at the caret of a JSON file, for Copy
 //! Reference (`servers[0].port`) and Copy JSON Pointer (`/servers/0/port`).
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,4 +1,4 @@
-//! The Gradle tool window, as the web's `BuildToolView` (`GradleView`) and `build-tools/model.ts`: each linked build with
+//! The Gradle tool window: each linked build with
 //! its projects (included builds nested under the project that includes them), their tasks by group, the dependencies the
 //! build script declares and the Gradle run configurations of the build. A task runs in the Run window; the toolbar reloads
 //! the build, links and unlinks builds, and keeps the Offline and Skip Tests toggles of the project.
@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 
 actions!(gradle, [ReloadGradle, ToggleGradleOffline, ToggleGradleSkipTests]);
 
-/// The toggles of the Gradle tool window, kept per project like the web's `settings.gradle`.
+/// The toggles of the Gradle tool window, kept per project.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Options {
@@ -57,7 +57,7 @@ pub struct Row {
     pub expandable: bool,
 }
 
-/// Identity of a project within one independently linked build (`gradleProjectKey`).
+/// Identity of a project within one independently linked build.
 pub fn project_key(build: &GradleModel, project: &GradleProject) -> String {
     format!("gradle:{}|{}", build.dir, project.path)
 }
@@ -82,7 +82,7 @@ fn parent_path(path: &str) -> &str {
 }
 
 /// Direct subprojects of `path` (`:a` and `:b` under `:`, `:a:x` under `:a`); an `include(":a:b")` without `:a` stands
-/// under the root (`gradleSubprojects`). The root of an included build (`:lib`) stands under the root of the build that
+/// under the root. The root of an included build (`:lib`) stands under the root of the build that
 /// includes it.
 pub fn subprojects<'a>(model: &'a GradleModel, path: &str) -> Vec<(usize, &'a GradleProject)> {
     model
@@ -106,7 +106,7 @@ fn reached<'a>(model: &'a GradleModel, project: &GradleProject) -> impl Iterator
     model.projects.iter().filter(move |p| root && p.path != ":" && p.build.is_none())
 }
 
-/// Groups in alphabetical order with "other" last, tasks alphabetical (`gradleTaskGroups`). The root project lists
+/// Groups in alphabetical order with "other" last, tasks alphabetical. The root project lists
 /// each task of the whole build once.
 pub fn task_groups<'a>(model: &'a GradleModel, project: &'a GradleProject) -> Vec<(String, Vec<&'a GradleTask>)> {
     let mut groups: BTreeMap<String, Vec<&GradleTask>> = BTreeMap::new();
@@ -163,8 +163,7 @@ fn root_project(model: &GradleModel) -> Option<usize> {
     model.projects.iter().position(|p| p.path == ":").or((!model.projects.is_empty()).then_some(0))
 }
 
-/// The Gradle configurations of `build`: those whose folder is inside it and not inside a nested linked build
-/// (`gradleRunConfigs`).
+/// The Gradle configurations of `build`: those whose folder is inside it and not inside a nested linked build.
 pub fn run_configs<'a>(
     build: usize,
     models: &[GradleModel],
@@ -357,12 +356,12 @@ pub fn all_keys(models: &[GradleModel], configs: &[RunConfig], root: &Path) -> H
 }
 
 /// `:app:test` for a task of `:app`, `:test` for one of the root project: a bare `test` would also run the
-/// subprojects' tasks of that name (`gradleTaskPath`).
+/// subprojects' tasks of that name.
 pub fn task_path(project: &GradleProject, task: &str) -> String {
     if project.path == ":" { format!(":{task}") } else { format!("{}:{task}", project.path) }
 }
 
-/// Whether one of the builds has a task named `test`: `-x test` fails a build without one (`gradleHasTestTask`).
+/// Whether one of the builds has a task named `test`: `-x test` fails a build without one.
 pub fn has_test_task(models: &[GradleModel]) -> bool {
     models.iter().any(|m| m.projects.iter().any(|p| p.tasks.iter().any(|t| t.name == "test")))
 }
@@ -381,7 +380,7 @@ fn excludes_test(args: &[String]) -> bool {
     })
 }
 
-/// The configuration that runs `tasks` of `project` (`gradleTaskConfig`): task names are made project paths, Offline adds
+/// The configuration that runs `tasks` of `project`: task names are made project paths, Offline adds
 /// `--offline` and Skip Tests `-x test`.
 pub fn task_config(
     root: &Path,
@@ -443,7 +442,7 @@ fn row_config(
     config
 }
 
-/// A saved configuration started from the tree, with the toggles applied (`withGradleOptions`).
+/// A saved configuration started from the tree, with the toggles applied.
 pub fn with_options(mut config: RunConfig, options: Options, has_test: bool) -> RunConfig {
     if options.offline && !config.args.iter().any(|a| a == "--offline") {
         config.args.push("--offline".into());

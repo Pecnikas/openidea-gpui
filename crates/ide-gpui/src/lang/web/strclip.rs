@@ -1,4 +1,4 @@
-//! Copy and paste inside JavaScript and TypeScript strings (`stringClipboard.ts` of the web): what is pasted into a
+//! Copy and paste inside JavaScript and TypeScript strings: what is pasted into a
 //! quoted string is escaped, several lines become one string per line joined with `+` where a concatenation can stand,
 //! and what is copied from a string loses its escapes. JSX attributes have no escapes and stay as they are. In C# and
 //! Swift the same is done for plain strings, on one line; verbatim, raw, multi-line and interpolated ones stay as they
