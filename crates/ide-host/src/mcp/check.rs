@@ -29,8 +29,9 @@ server: the IDE checks them itself, by the inspection profile.
 
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
-- checkedByIde: the IDE checked the file itself, no server is needed; `problems` is complete. With `missingSchema`, \
-the JSON Schema at that address could not be loaded, and only the rest was checked.
+- checkedByIde: the IDE checked the whole file itself, no server is needed. With `missingSchema`, the JSON Schema at \
+that address could not be loaded, and only the rest was checked. Some inspections run only in the editor (names in CI \
+pipelines, Maven models, tables of contents): get_file_problems has those of an open file.
 - incomplete: some server or the IDE's own check was still analysing when the wait ended, or could not check; call \
 again or raise `timeout`.
 - serverUnavailable: no server could check. `servers` gives each one's `status` (missing: not installed; \
