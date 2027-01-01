@@ -227,6 +227,60 @@ async fn compose() {
     same_places(Ask::Goto, &[("compose.yaml", extends), ("base.yaml", base)]).await;
 }
 
+/// The name of a stage is the same in its Dockerfile and in every Compose file that builds it, wherever Rename starts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stage_is_renamed_with_the_targets_of_compose() {
+    let dockerfile = "# One\n\nFROM a:1 AS build\nRUN x\n\nFROM b:1\nCOPY --from=build /x /x\n";
+    let service = |context: &str| format!("    build:\n      context: {context}\n      target: build\n");
+    let compose = format!("# Shop\nservices:\n  web:\n{}  other:\n{}", service("."), service("other"));
+    let quoted = "services:\n  web:\n    build: { context: .., target: \"build\" }\n  job:\n    build:\n      context: ..\n      target: ${STAGE}\n";
+    let files = [
+        ("Dockerfile", dockerfile),
+        ("compose.yaml", &compose),
+        ("deploy/docker-compose.prod.yml", quoted),
+        ("other/Dockerfile", "FROM a:1 AS build\n"),
+        ("notes.yaml", "target: build\n"),
+    ];
+    let wanted = [
+        dockerfile.replace("AS build", "AS stage1").replace("--from=build", "--from=stage1"),
+        compose.replacen("target: build", "target: stage1", 1),
+        quoted.replace("\"build\"", "\"stage1\""),
+        files[3].1.to_owned(),
+        files[4].1.to_owned(),
+    ];
+    let starts = [("Dockerfile", Pos::new(2, 14)), ("Dockerfile", Pos::new(6, 14)), ("compose.yaml", Pos::new(5, 16))];
+    for (asked, pos) in starts {
+        for (own, other) in [(false, false), (true, true), (true, false), (false, true)] {
+            let end = |name: &str, text: &str| {
+                if if name == asked { own } else { other } { crlf(text) } else { text.to_owned() }
+            };
+            let written: Vec<_> = files.iter().map(|(name, text)| (*name, end(name, text))).collect();
+            let app = Open::new(&written);
+            let doc = app.open(asked).await;
+            let why = format!("{asked}:{pos:?}, CRLF there: {own}, in the others: {other}");
+            let range = ops::lsp::lsp_prepare_rename(&app.host, "main", doc, pos).await.unwrap().expect(&why);
+            assert_eq!(range.end.col - range.start.col, 5, "{why}");
+            let id = RequestId::next();
+            let renamed = ops::lsp::lsp_rename(&app.host, "main", id, doc, pos, "stage1".into()).await.unwrap();
+            ops::lsp::apply_workspace_edit(&app.host, "main", renamed.edit).await.unwrap();
+            app.project().documents.save_all().unwrap();
+            for ((name, _), wanted) in files.iter().zip(&wanted) {
+                let found = std::fs::read_to_string(app.root.join(name)).unwrap();
+                assert_eq!(found, end(name, wanted), "{name}; {why}");
+            }
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn usages_of_a_stage() {
+    let compose = "# Shop\nservices:\n  web:\n    build:\n      context: .\n      target: «build»\n";
+    same_places(Ask::Usages, &[("Dockerfile", "FROM a:1 AS bu¦ild\n"), ("compose.yaml", compose)]).await;
+    let asked = compose.replace("«build»", "bu¦ild");
+    let dockerfile = "# One\n\nFROM a:1 AS build\n\nFROM «build»\n";
+    same_places(Ask::Usages, &[("compose.yaml", &asked), ("Dockerfile", dockerfile)]).await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn dockerfile_and_its_ignore_file() {
     let copy = "FROM a:1\nCOPY no¦tes.txt /x/\n";
