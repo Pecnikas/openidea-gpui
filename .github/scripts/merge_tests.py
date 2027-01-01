@@ -96,7 +96,6 @@ SOURCES = {
 
 # Tests that start their own binary again and name a test in it: the name has the module in front now.
 REEXEC = {
-    ("ide-gpui", "debug"): ['"--exact", "skips_itself"'],
     ("ide-gpui", "quit"): ['"--exact", "fake_daemon_sleeps"'],
     ("ide-gpui", "recovery"): ['"holder_process", "--exact"'],
     ("ide-gpui", "remote"): ["--exact relay "],
@@ -146,6 +145,29 @@ def main():
         modules = sorted(p.stem for p in (tests / area).glob("*.rs") if p.stem != "main")
         common = '#[path = "../common/mod.rs"]\nmod common;\n\n' if (tests / "common/mod.rs").exists() else ""
         (tests / area / "main.rs").write_text(common + "".join(f"mod {m};\n" for m in modules))
+    lists(repo, {(crate, name): area for (crate, area), names in moves.items() for name in names})
+
+
+def lists(repo, area_of):
+    """Names the moved tests anew where a file lists them: `<crate> <target> <test>` and `<crate>:<target> <test>`."""
+    files = [*(repo / "testenv/suites").glob("*.tests"), repo / "testenv/suites/not-run.txt"]
+    for path in [*files, repo / ".github/linux-test-skips.txt"]:
+        lines = []
+        for line in path.read_text().splitlines():
+            m = re.match(r"([a-z-]+)([ :])(\w+) (\S+)(.*)", line)
+            if m and (area := area_of.get((m[1], m[3]))):
+                line = f"{m[1]}{m[2]}{area} {m[3]}::{m[4]}{m[5]}"
+            lines.append(line)
+        path.write_text("\n".join(lines) + "\n")
+    run = repo / "testenv/run.sh"
+    text, old = run.read_text(), """test = $3 == "*" ? "all()" : "test(/(^|::)" $3 "$/)\""""
+    if old in text:
+        new = old.replace(': "test(/(^', ': sub(/::\\*$/, "::", $3) ? "test(/^" $3 "/)" : "test(/(^')
+        text = text.replace(old, new).replace(
+            "the test * stands for all tests of the target;",
+            "the test * stands for all tests of the target, <module>::* for those of a module;",
+        )
+        run.write_text(text)
 
 
 def move(repo, tests, crate, area, name):
@@ -153,6 +175,10 @@ def move(repo, tests, crate, area, name):
     subprocess.run(["git", "-C", repo, "mv", old, new], check=True)
     text = old_text = new.read_text()
     text = re.sub(r"^(#\[[^\n]*\]\n)*mod common;$", "use crate::common;", text, flags=re.M)
+    # A folder of modules that only this file has goes along; common/ stays where it is.
+    for folder in set(re.findall(r'#\[path = "([^"/]+)/[^"]+"\]', text)) - {"common"}:
+        if (tests / folder).is_dir() and not (tests / folder / "main.rs").exists():
+            subprocess.run(["git", "-C", repo, "mv", tests / folder, tests / area / folder], check=True)
     # Paths of source files are relative to the file they stand in.
     def deeper(m):
         target = m[2]
