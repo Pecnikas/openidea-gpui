@@ -34,7 +34,8 @@ Selected text is limited to 65536 UTF-16 units.",
             "Returns the problems for a file as reported by the IDE's Problems view, including language servers
 and inspections after profile filtering. This reflects what the Problems view shows, rather than a fresh analysis.
 Configuration files and Markdown, which the IDE checks without a language server, are checked now, also when they are
-not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it.
+not open; `incomplete` is true when that check did not finish in time, `tooLarge` when the file is too long for it,
+and `checkedLines` tells how many lines of a JSON Lines file were checked when it was not all of them.
 Lines and UTF-16 columns are 1-based.",
             file_problems,
         )
@@ -94,10 +95,19 @@ async fn current_file(call: Call) -> IdeResult<Output> {
     })
 }
 
-pub(super) fn problem(d: Diagnostic, text: &str) -> Value {
+/// The problems in `text` as the tools list them.
+pub(super) fn problems(items: impl IntoIterator<Item = Diagnostic>, text: &str) -> Vec<Value> {
+    let lines: Vec<&str> = text.lines().collect();
+    let line = |d: &Diagnostic| lines.get(d.range.start.line as usize).copied().unwrap_or_default();
+    items.into_iter().map(|d| (line(&d), d)).map(|(line, d)| problem(d, line)).collect()
+}
+
+fn problem(d: Diagnostic, line: &str) -> Value {
+    let col = d.range.start.col as usize;
+    let line = super::search::snippet(line, col, col);
     json!({
         "severity": d.severity, "description": d.message,
-        "lineContent": text.lines().nth(d.range.start.line as usize).unwrap_or_default(),
+        "lineContent": line,
         "line": d.range.start.line + 1, "column": d.range.start.col + 1, "source": d.source, "code": d.code,
     })
 }
@@ -119,6 +129,7 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
     call.host.blocking(sync).await?;
     let own = call.project.formats.check_file(&path, call.host.syntax(), OWN_CHECK_LIMIT, &call.cancel).await;
     let too_large = own.as_ref().is_some_and(|own| own.too_large);
+    let checked_lines = own.as_ref().and_then(|own| own.checked_lines);
     let incomplete = own.as_ref().is_some_and(|own| !own.finished && !own.too_large);
     let text = match own {
         Some(own) => {
@@ -132,14 +143,14 @@ async fn file_problems(call: Call) -> IdeResult<Output> {
             call.host.blocking(move || project.text_of(&file)).await.unwrap_or_default()
         }
     };
-    let errors: Vec<_> = items
-        .into_iter()
-        .filter(|d| !errors_only || d.severity == Severity::Error)
-        .map(|d| problem(d, &text))
-        .collect();
+    let wanted = items.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
+    let errors = problems(wanted, &text);
     let mut out = json!({"filePath": call.display(&path), "errors": errors});
     if incomplete {
         out["incomplete"] = true.into();
+    }
+    if let Some(lines) = checked_lines {
+        out["checkedLines"] = lines.into();
     }
     if too_large {
         out["tooLarge"] = true.into();
