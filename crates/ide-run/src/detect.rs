@@ -799,7 +799,6 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
             out.push(run);
         }
     }
-    cargo_examples_and_benches(root, is_workspace, &packages, out);
     for (pkg, dir, m) in &packages {
         gpui::detect(root, &manifest, (pkg, dir, m), &cargo_bins(dir, m), out);
     }
@@ -861,6 +860,8 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
     let build_args: Vec<&str> = ["build"].iter().chain(ws_flag).copied().collect();
     out.push(config("cargo:test", "cargo test", "cargo", "cargo", &test_args).test().debug("codelldb"));
     out.push(config("cargo:build", "cargo build", "cargo", "cargo", &build_args));
+    // Last: the first configuration is the one a project starts with.
+    cargo_examples_and_benches(root, is_workspace, &packages, out);
 }
 
 // ---------------------------------------------------------------- gradle / maven

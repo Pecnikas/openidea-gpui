@@ -272,12 +272,12 @@ fn cargo_examples_and_benchmarks_run_with_their_features() {
         listed.iter().map(|(name, line)| (*name, line.as_str())).collect::<Vec<_>>(),
         [
             ("cargo run admin", "cargo run --features cli"),
+            ("cargo test", "cargo test"),
+            ("cargo build", "cargo build"),
             ("cargo run --example show", "cargo run --example show --features ui,net"),
             ("cargo run --example big", "cargo run --example big"),
             ("cargo run --example plain", "cargo run --example plain"),
             ("cargo bench speed", "cargo bench --bench speed"),
-            ("cargo test", "cargo test"),
-            ("cargo build", "cargo build"),
         ]
     );
     assert!(find(&c, "cargo:bench:app:speed").is_test);

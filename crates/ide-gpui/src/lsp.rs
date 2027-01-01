@@ -1116,6 +1116,10 @@ fn call_parens(item: &CompletionItem, text: &Rope, range: &Range<usize>) -> Opti
     if item.insert_text.contains(['(', '<', '[', '{']) {
         return None;
     }
+    // rust-analyzer gives the macro of `#[derive(Debug)]` or `#[test]` the kind of a function.
+    if item.detail.as_deref().is_some_and(|d| d.starts_with("macro ")) {
+        return None;
+    }
     let row = text.offset_to_point(range.start).row;
     let (line_start, line_end) = (text.line_start_offset(row), text.line_end_offset(row));
     let next = text.slice(range.end.min(line_end)..line_end).to_string().chars().next();
@@ -3317,6 +3321,9 @@ mod tests {
         let text = Rope::from("x.le");
         assert_eq!(super::insertion(&item, &text, 4, true).1.text, "len()");
         assert_eq!(super::insertion(&item, &text, 4, false).1.text, "len");
+        let derive =
+            ide_lsp::types::CompletionItem { insert_text: "Debug".into(), detail: Some("macro Debug".into()), ..item };
+        assert_eq!(super::insertion(&derive, &text, 4, true).1.text, "Debug", "a macro takes none");
     }
 
     #[test]

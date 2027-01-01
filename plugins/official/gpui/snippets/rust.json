@@ -48,7 +48,7 @@
   "GPUI background task": {
     "prefix": "gpuispawn",
     "body": [
-      "let task = cx.background_spawn(async move { $1 });",
+      "let task = cx.background_executor().spawn(async move { $1 });",
       "cx.spawn(async move |this, cx| {",
       "    let ${2:result} = task.await;",
       "    this.update(cx, |this, cx| {",

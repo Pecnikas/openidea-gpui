@@ -4099,8 +4099,7 @@ impl ConfigDialog {
         let root = workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         cx.new(|cx| {
             let mut form = ConfigForm::new(base, templates, all, backend, false, window, cx);
-            form.root = root;
-            form.detect_package_manager();
+            form.set_root(root);
             form
         })
     }
@@ -4223,7 +4222,7 @@ impl RunBar {
             if form.kind() == "shell" && form.base.is_none() {
                 form.set_kind("shell", window, cx);
             }
-            form.root = root;
+            form.set_root(root);
             form
         });
         self.form = Some(form.clone());
@@ -5110,9 +5109,7 @@ impl ConfigForm {
         let shown = |c: Control| {
             matches!(c, Control::Text | Control::Area | Control::NodeInterpreter | Control::NextestProfile)
         };
-        if self.kind == "cargo" {
-            self.nextest_profiles = self.root.as_deref().map(runtypes::nextest_profiles).unwrap_or_default();
-        }
+        self.read_nextest_profiles();
         for field in ty.fields.iter().filter(|f| shown(f.control)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -5172,6 +5169,21 @@ impl ConfigForm {
             })
             .ok();
         }));
+    }
+
+    /// The project's folder, from which some fields get what they offer.
+    fn set_root(&mut self, root: Option<PathBuf>) {
+        self.root = root;
+        // A template names a package manager only when it is chosen.
+        if !self.template {
+            self.detect_package_manager();
+        }
+        self.read_nextest_profiles();
+    }
+
+    fn read_nextest_profiles(&mut self) {
+        let root = self.root.as_deref().filter(|_| self.kind == "cargo");
+        self.nextest_profiles = root.map(runtypes::nextest_profiles).unwrap_or_default();
     }
 
     /// An npm configuration without a package manager shows the one of its package folder.
