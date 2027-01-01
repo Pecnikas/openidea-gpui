@@ -37,6 +37,7 @@ use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 const VERSION_TIMEOUT: Duration = Duration::from_secs(4);
+
 /// Installed SDKs of `kind`, project-local ones (`root`) first. Blocking: runs
 /// `--version` queries in parallel.
 pub fn detect(kind: SdkKind, root: Option<&Path>) -> Vec<Sdk> {

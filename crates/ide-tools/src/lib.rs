@@ -182,11 +182,11 @@ fn bin_dirs_in(root: &Path, platform: Platform) -> Vec<PathBuf> {
     dirs
 }
 
-/// The lock shared by every tool in the npm prefix, `<tools>/node_modules`.
 /// How long a tool may take to say its version, and whether it is there at all.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The same for Go and Ruby, which read what is installed.
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The lock shared by every tool in the npm prefix, `<tools>/node_modules`.
 const NPM_LOCK: &str = "npm";
 
 /// How many `npm view` runs an update check has going at once: each is a Node process.
