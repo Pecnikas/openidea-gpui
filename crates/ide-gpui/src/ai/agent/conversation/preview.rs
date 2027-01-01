@@ -203,7 +203,7 @@ impl AgentPanel {
                 div()
                     .id(SharedString::from(format!("agent-preview-{index}-{j}")))
                     .overflow_x_scroll()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_color(p.fg_secondary)
                     .child(div().flex().flex_col().min_w_full().children(rows)),
             )

@@ -190,7 +190,7 @@ pub fn view(view: &mut DocView, cx: &mut Context<DocView>) -> Option<AnyElement>
                 .flex_1()
                 .min_h_0()
                 .overflow_scroll()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_family())
                 .text_size(px(12.))
                 .whitespace_nowrap()
                 .children(lines),

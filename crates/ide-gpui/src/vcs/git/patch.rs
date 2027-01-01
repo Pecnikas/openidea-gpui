@@ -873,7 +873,7 @@ impl Render for ApplyPatchDialog {
                     .bg(p.island)
                     .border_1()
                     .border_color(p.border)
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(metrics::fs_small())
                     .children(self.failing.iter().map(|f| {
                         div()

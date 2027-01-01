@@ -343,7 +343,7 @@ impl Render for ContentView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(crate::shell::viewopts::code_size())
                     .child(Editor::new(&self.editor).h_full()),
             )

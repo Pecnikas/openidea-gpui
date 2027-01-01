@@ -88,7 +88,7 @@ impl Render for Welcome {
                     )
                     .child(
                         div()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_size(metrics::fs_small())
                             .text_color(p.fg_faint)
                             .child(env!("CARGO_PKG_VERSION")),
@@ -135,10 +135,9 @@ impl Render for Welcome {
                     .gap(px(10.))
                     .text_color(p.fg_faint)
                     .child(crate::app::locale::text("Open a folder"))
-                    .children(
-                        crate::shell::ctxmenu::keys(&crate::shell::workspace::OpenFolder, cx)
-                            .map(|keys| div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child(keys)),
-                    ),
+                    .children(crate::shell::ctxmenu::keys(&crate::shell::workspace::OpenFolder, cx).map(|keys| {
+                        div().font_family(theme::code_family()).text_size(metrics::fs_small()).child(keys)
+                    })),
             )
             .child(
                 div()

@@ -717,7 +717,7 @@ impl Render for ServicesPanel {
                 .on_scroll(cx.listener(|this, event, window, cx| this.log_scrolled(event, window, cx)))
                 .px_2()
                 .py_1()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_family())
                 .text_size(metrics::fs_ui())
                 .children(lines.iter().enumerate().map(|(i, l)| {
                     let marks = self.find.marks(i).map(|(range, current)| {

@@ -1067,7 +1067,7 @@ impl NotebookView {
                     .w(px(40.))
                     .flex_none()
                     .pt_1()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(metrics::fs_small())
                     .text_color(p.fg_muted)
                     .child(prompt),
@@ -1105,7 +1105,7 @@ impl NotebookView {
                                 .pt_1()
                                 .border_t_1()
                                 .border_color(p.border)
-                                .font_family(theme::CODE_FONT)
+                                .font_family(theme::code_family())
                                 .text_size(metrics::fs_code())
                                 .children(outputs),
                         )
@@ -1454,7 +1454,7 @@ impl Render for VariablesPanel {
                             .flex_1()
                             .min_w_0()
                             .truncate()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .child(v.value.lines().next().unwrap_or_default().to_owned()),
                     )
                     .into_any_element()
