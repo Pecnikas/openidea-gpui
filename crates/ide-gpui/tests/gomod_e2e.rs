@@ -48,7 +48,7 @@ fn gopls_dir() -> Option<PathBuf> {
 #[gpui_kit::test]
 #[ignore = "needs gopls and the Go module proxy"]
 fn go_mod_shows_upgrades_and_vulnerabilities_and_opens_replace_targets(cx: &mut TestAppContext) {
-    let Some(gopls) = gopls_dir() else { return eprintln!("skipped: no gopls") };
+    let Some(gopls) = gopls_dir() else { return common::skipped("gopls", "gopls is not installed") };
     let files: &[(&str, &[u8])] = &[
         ("go.mod", GO_MOD.as_bytes()),
         ("go.sum", GO_SUM.as_bytes()),

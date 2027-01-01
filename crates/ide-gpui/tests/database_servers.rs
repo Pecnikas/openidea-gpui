@@ -40,7 +40,8 @@ fn press(rig: &mut Rig, keys: &str) {
 
 /// Fills in the network form for the server `variable` names, and opens a console on it.
 fn connect(cx: &mut TestAppContext, variable: &str, driver: DbDriver, database: &str) -> Option<Client> {
-    let server = std::env::var(variable).ok()?;
+    let need = if driver == DbDriver::Mysql { "mysql" } else { "postgres" };
+    let server = ide_core::needs::variable(variable, need)?;
     let mut server = server.splitn(4, ':').map(str::to_owned);
     let mut part = || server.next().unwrap_or_default();
     let (host, port, user, password) = (part(), part(), part(), part());

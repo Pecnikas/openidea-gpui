@@ -22,8 +22,8 @@ fn linux_containers() -> bool {
     let os = os.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
     match os.as_deref() {
         Some("linux") => return true,
-        Some(_) => common::skipped("the Docker daemon runs Windows containers, and busybox is a Linux image"),
-        None => eprintln!("no Docker daemon: skipped"),
+        Some(_) => common::skipped("docker", "the Docker daemon runs Windows containers, and busybox is a Linux image"),
+        None => common::skipped("docker", "no Docker daemon answers"),
     }
     false
 }

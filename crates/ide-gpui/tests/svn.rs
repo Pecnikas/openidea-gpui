@@ -22,7 +22,7 @@ fn checkout(cx: &mut TestAppContext) -> Option<(Rig, Entity<Git>, PathBuf, Strin
     if Command::new("svnadmin").arg("--version").output().is_err()
         || Command::new("svn").arg("--version").output().is_err()
     {
-        common::skipped("Subversion is not installed");
+        common::skipped("svn", "Subversion is not installed");
         return None;
     }
     let server = tempfile::tempdir().unwrap();

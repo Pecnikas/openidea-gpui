@@ -316,7 +316,7 @@ fn the_php_page_shows_the_interpreter_and_writes_the_formatter(cx: &mut TestAppC
 fn the_dotnet_page_shows_the_sdk_and_pins_a_version(cx: &mut TestAppContext) {
     let installed = std::process::Command::new("dotnet").arg("--version").output();
     let Some(installed) = installed.ok().filter(|o| o.status.success()) else {
-        return common::skipped("dotnet is not installed");
+        return common::skipped("dotnet", "dotnet is not installed");
     };
     let installed = String::from_utf8_lossy(&installed.stdout).trim().to_owned();
     let json = b"{\n  // team policy\n  \"sdk\": { \"rollForward\": \"latestMajor\", \"version\": \"1.0.0\" }\n}\n";

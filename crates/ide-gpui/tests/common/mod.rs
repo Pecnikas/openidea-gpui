@@ -494,13 +494,4 @@ pub fn make_executable(path: &Path) {
     ide_core::script::make_executable(path);
 }
 
-/// Set where a test must not pass without running: the CI job that runs the tests excluded on Linux.
-pub const NO_SKIP: &str = "OPENIDEA_TEST_NO_SKIP";
-
-/// Says why the test skips itself (it then returns); where [`NO_SKIP`] is set, fails it instead.
-pub fn skipped(reason: &str) {
-    assert!(std::env::var_os(NO_SKIP).is_none(), "{reason}, and {NO_SKIP} is set: the test has to run here");
-    // Past the test harness, which keeps what a passing test prints to itself.
-    let test = std::thread::current().name().unwrap_or("a test").to_owned();
-    writeln!(std::io::stderr(), "SKIPPED {test}: {reason}").ok();
-}
+pub use ide_core::needs::skipped;

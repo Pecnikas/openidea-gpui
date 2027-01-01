@@ -143,10 +143,7 @@ fn tab_accepts_the_suggested_next_message(cx: &mut TestAppContext) {
 /// A real agent CLI, when `OPENIDEA_TEST_AGENT` names its provider (it must be installed and signed in).
 #[gpui_kit::test]
 fn a_real_agent_cli_replies(cx: &mut TestAppContext) {
-    let Ok(provider) = std::env::var("OPENIDEA_TEST_AGENT") else {
-        eprintln!("skipped: set OPENIDEA_TEST_AGENT to a provider id (claude, codex, gemini…) to run a real agent CLI");
-        return;
-    };
+    let Some(provider) = ide_core::needs::variable("OPENIDEA_TEST_AGENT", "agent-account") else { return };
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
     a.wait("the providers", |p| p.providers.iter().any(|q| q.id == provider));
     let installed = a.read(|p, _| p.providers.iter().any(|q| q.id == provider && q.installed));

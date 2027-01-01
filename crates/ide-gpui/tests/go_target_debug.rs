@@ -77,7 +77,7 @@ impl Fake {
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join(name)).find(|f| f.is_file()))
+    ide_core::process::find_executable(name, &std::env::var_os("PATH")?)
 }
 
 /// The stand-in, once per process (`OPENIDEA_DOCKER` is looked up once), cleaned for each test.
@@ -202,7 +202,7 @@ fn break_in_main(rig: &mut Rig, root: &Path) -> u32 {
 fn the_first_debug_run_asks_once_then_the_breakpoint_in_the_local_file_is_hit(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");
@@ -249,7 +249,7 @@ fn the_first_debug_run_asks_once_then_the_breakpoint_in_the_local_file_is_hit(cx
 fn a_target_without_delve_asks_before_installing_and_only_that_answer_lets_the_script_install(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("nodelve");
@@ -355,7 +355,7 @@ fn a_go_remote_configuration_is_not_started_on_its_target(cx: &mut TestAppContex
 fn debugging_again_does_not_ask_to_stop_the_run_of_the_session_it_replaces(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");
@@ -408,7 +408,7 @@ fn stop_right_after_debug_is_chosen_starts_nothing(cx: &mut TestAppContext) {
 fn the_before_launch_steps_run_once(cx: &mut TestAppContext) {
     let (_guard, fake) = fake();
     if on_path("dlv").is_none() || on_path("go").is_none() {
-        common::skipped("needs delve and go");
+        common::skipped("dlv", "needs delve and go");
         return;
     }
     fake.mode("ready");

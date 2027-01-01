@@ -395,7 +395,7 @@ fn the_gutter_debugs_a_pytest_test_and_stops_in_it(cx: &mut TestAppContext) {
 #[ignore = "needs python3 with debugpy"]
 fn an_interpreter_without_debugpy_offers_the_install(cx: &mut TestAppContext) {
     if ide_dap::adapter::tools_root().is_some_and(|r| r.join("debugpy/lib/debugpy/__init__.py").is_file()) {
-        println!("SKIPPED: OpenIDEA's own debugpy is installed on this machine");
+        common::skipped("no-debugpy", "OpenIDEA's own debugpy is installed on this machine");
         return;
     }
     let files: &[(&str, &[u8])] = &[("pyproject.toml", b"[project]\nname = \"app\"\nversion = \"0\"\n")];

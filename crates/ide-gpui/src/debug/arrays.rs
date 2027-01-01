@@ -520,11 +520,12 @@ mod tests {
         let program = format!(
             "import sys\nsys.stdout.reconfigure(encoding='utf-8')\n{setup}\ndef f(local):\n    return eval(sys.argv[1])\nprint(repr(f(3)))\n"
         );
+        ide_core::needs::works("python3", python, &["--version"]).then_some(())?;
         let out =
             std::process::Command::new(python).args(["-c", &program, &call(function, values, rest)]).output().ok()?;
         let problem = String::from_utf8_lossy(&out.stderr);
         if problem.contains("ModuleNotFoundError") {
-            eprintln!("skipped: {problem}");
+            ide_core::needs::skipped("pandas", problem.trim());
             return None;
         }
         assert!(out.status.success(), "{problem}");

@@ -15,7 +15,11 @@ const PRICE: &[u8] =
     b"package shop;\n\npublic class Price {\n    public static int total() {\n        return 4200 + 42;\n    }\n}\n";
 
 fn has_jshell() -> bool {
-    ide_core::process::find_executable("jshell", &ide_core::tool_path::search_path()).is_some()
+    let found = ide_core::process::find_executable("jshell", &ide_core::tool_path::search_path()).is_some();
+    if !found {
+        common::skipped("jdk", "no JDK with jshell");
+    }
+    found
 }
 
 fn shop(cx: &mut TestAppContext, price: &[u8]) -> Rig {
@@ -53,7 +57,7 @@ fn console_shows(rig: &mut Rig, what: &'static str) {
 #[gpui_kit::test]
 fn jshell_runs_on_the_chosen_modules_classes(cx: &mut TestAppContext) {
     if !has_jshell() {
-        return eprintln!("skipped: no JDK with jshell");
+        return;
     }
     let mut rig = shop(cx, PRICE);
     // No file tells the module: it is asked for.
@@ -75,7 +79,7 @@ fn jshell_runs_on_the_chosen_modules_classes(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_module_that_does_not_compile_opens_no_console(cx: &mut TestAppContext) {
     if !has_jshell() {
-        return eprintln!("skipped: no JDK with jshell");
+        return;
     }
     let mut rig = shop(cx, b"package shop;\n\npublic class Price {\n    int total = ;\n}\n");
     // The open file is in the module.
@@ -98,7 +102,7 @@ fn a_module_that_does_not_compile_opens_no_console(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn javadoc_documents_the_open_files_module_and_opens_its_pages(cx: &mut TestAppContext) {
     if ide_core::process::find_executable("javadoc", &ide_core::tool_path::search_path()).is_none() {
-        return eprintln!("skipped: no JDK with javadoc");
+        return common::skipped("jdk", "no JDK with javadoc");
     }
     let mut rig = shop(cx, PRICE);
     rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));

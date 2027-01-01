@@ -227,7 +227,7 @@ fn a_missing_evcxr_is_told_and_nothing_starts(cx: &mut TestAppContext) {
     env.set("PATH", "");
     env.set("CARGO_HOME", home.path());
     if evcxr_path().is_some() {
-        return eprintln!("skipped: evcxr is found in a standard folder");
+        return common::skipped("no-evcxr", "evcxr is found in a standard folder");
     }
     let mut rig = console_rig(cx, &mut env, None);
     rig.cx.dispatch_action(RunRustConsole);
@@ -242,7 +242,7 @@ fn a_missing_evcxr_is_told_and_nothing_starts(cx: &mut TestAppContext) {
 fn the_real_evcxr_evaluates_a_value_defined_before(cx: &mut TestAppContext) {
     let mut env = Env::new();
     if evcxr_path().is_none() {
-        return eprintln!("skipped: evcxr is not installed");
+        return common::skipped("evcxr", "evcxr is not installed");
     }
     let mut rig = console_rig(cx, &mut env, None);
     rig.cx.dispatch_action(RunRustConsole);
