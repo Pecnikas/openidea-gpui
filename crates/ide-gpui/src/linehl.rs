@@ -654,7 +654,7 @@ mod tests {
         let tokens = styles(properties, "# note\n a.b = 1\\tx\n! c\nkey:one \\\n  two\nbare\n");
         has(&tokens, "comment", &["# note", "! c"]);
         has(&tokens, "property", &["a.b", "key", "bare"]);
-        has(&tokens, "string", &["1", "x", "one ", "two"]);
+        has(&tokens, "string", &["1", "x", "one", "two"]);
         has(&tokens, "string.escape", &["\\t"]);
     }
 

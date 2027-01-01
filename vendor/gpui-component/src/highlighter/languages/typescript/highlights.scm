@@ -2,6 +2,10 @@
 ; Variables
 ;----------
 
+; OpenIDEA: before the pattern of any identifier, which would win.
+((identifier) @variable.builtin
+ (#match? @variable.builtin "^(module|console|window|document)$"))
+
 (identifier) @variable
 
 ; Properties

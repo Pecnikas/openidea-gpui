@@ -629,6 +629,7 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
             ("(method_invocation\n  name: (identifier) @function.method)", "(method_invocation\n  name: (identifier) @function.call)"),
         // OpenIDEA: what the editor of IDEA colours apart: primitive types, `this` and `super` are keywords, the `@` is a
         // part of the annotation, a constructor is declared like a method, and a field where it is declared is a field.
+            ("(identifier) @variable\n", "((identifier) @constant\n (#match? @constant \"^_*[A-Z][A-Z\\d_]+$\"))\n(identifier) @variable\n"),
             ("(super) @function.builtin", "(super) @keyword"),
             ("(this) @variable.builtin", "(this) @keyword"),
             ("\"@\" @operator", "(marker_annotation \"@\" @attribute)\n(annotation \"@\" @attribute)"),
@@ -644,6 +645,12 @@ fn declarations_and_calls<'a>(language: &str, query: &'a str) -> std::borrow::Co
             ("  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @operator", "] @operator\n\n[\n  \"and\"\n  \"in\"\n  \"is\"\n  \"not\"\n  \"or\"\n  \"is not\"\n  \"not in\"\n] @keyword"),
             ("(call\n  function: (attribute attribute: (identifier) @function.method))", "(call\n  function: (attribute attribute: (identifier) @function.call))"),
             ("(call\n  function: (identifier) @function)", "(call\n  function: (identifier) @function.call)"),
+        ],
+        // OpenIDEA: commands, their options and variables are plain text, as in IDEA.
+        "bash" => &[
+            ("(command_name) @function", "(command_name) @function.call"),
+            ("(variable_name) @property", "(variable_name) @variable"),
+            ("(command (_) @constant)\n  (#match? @constant", "(command (_) @variable)\n  (#match? @variable"),
         ],
         // OpenIDEA: a value without quotes is plain text.
         "yaml" => &[

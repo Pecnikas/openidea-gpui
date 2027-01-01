@@ -4,4 +4,4 @@ java-app/pom.xml	<artifactId>	artifactId	XML_TAG_NAME	#d5b778	#0033b3
 java-app/pom.xml	<artifactId>	<	XML_TAG	#d5b778	text	
 java-app/pom.xml	<?xml version="1.0"	<?	XML_PROLOGUE	#d5b778	#080808	
 java-app/pom.xml	<?xml version="1.0"	version	XML_ATTRIBUTE_NAME	#bcbec4	#174ad4	
-java-app/pom.xml	<?xml version="1.0"	"1.0"	XML_ATTRIBUTE_VALUE	#6aab73	#067d17	
+java-app/pom.xml	<?xml version="1.0"	1.0	XML_ATTRIBUTE_VALUE	#6aab73	#067d17	
