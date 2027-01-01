@@ -9,9 +9,10 @@ use std::sync::LazyLock;
 
 static USES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\s*(?:-\s+)*(?:uses|"uses"|'uses')\s*:\s+(?:"([^\s"'#][^\s"']*)"|'([^\s"'#][^\s"']*)'|([^\s"'#][^\s"']*))(?:\s+#.*|\s*)$"#)
-        .unwrap()
+        .expect("a valid pattern")
 });
-static REMOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\w.-]+/[\w.-]+)((?:/[^/@]+)*)@([^@]+)$").unwrap());
+static REMOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([\w.-]+/[\w.-]+)((?:/[^/@]+)*)@([^@]+)$").expect("a valid pattern"));
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {
