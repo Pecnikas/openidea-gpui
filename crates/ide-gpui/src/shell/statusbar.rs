@@ -575,13 +575,7 @@ impl StatusBar {
         let mut widgets = Backend::appearance(cx).map(|a| a.status_bar_widgets).unwrap_or_default();
         widgets.insert(crate::shell::memory::WIDGET.to_owned(), shown);
         let json = serde_json::to_string(&widgets).unwrap_or_else(|_| "{}".into());
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(&host, &w, Global, "appearance.statusBarWidgets".into(), json)
-                    .map(drop)
-            })
-            .detach();
+        self.backend.save_setting(ide_workspace::SettingsScope::Global, "appearance.statusBarWidgets", json, cx);
     }
 
     pub fn open_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
