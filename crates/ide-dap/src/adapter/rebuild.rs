@@ -290,6 +290,29 @@ mod tests {
         assert_eq!(run_metadata(&cargo, dir.path(), None).await.unwrap(), json!({"prepared": "yes"}));
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_debuggee_gets_time_to_end_and_is_killed_when_it_does_not() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::process::ExitStatusExt;
+        // Each says when it is ready for the signal. The short sleeps let the shell run its trap soon.
+        let start = |script: &str| {
+            let mut command = std::process::Command::new("sh");
+            let mut child = command.args(["-c", script]).stdout(std::process::Stdio::piped()).spawn().unwrap();
+            BufReader::new(child.stdout.take().unwrap()).read_line(&mut String::new()).unwrap();
+            child
+        };
+        let mut polite = start("trap 'exit 7' TERM; echo ready; while :; do sleep 0.05; done");
+        let mut stubborn = start("trap '' TERM; echo ready; while :; do sleep 0.05; done");
+        let mut bystander = start("echo ready; exec sleep 60");
+        stop_debuggees(vec![polite.id(), stubborn.id()], Duration::from_secs(1)).await.unwrap();
+        assert_eq!(polite.wait().unwrap().code(), Some(7), "it ended by itself");
+        assert_eq!(stubborn.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(bystander.try_wait().unwrap().is_none(), "nobody asked for this one");
+        bystander.kill().unwrap();
+        bystander.wait().unwrap();
+    }
+
     #[test]
     fn reads_the_target_from_cargo_arguments() {
         assert_eq!(

@@ -445,3 +445,26 @@ finally:
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The connection file has the key that lets a program run code in the kernel.
+    #[cfg(unix)]
+    #[test]
+    fn the_connection_file_is_for_the_user_alone_and_never_one_that_was_there() {
+        use std::os::unix::fs::{MetadataExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("connection.json");
+        write_private(&file, b"key").unwrap();
+        assert_eq!(std::fs::metadata(&file).unwrap().mode() & 0o777, 0o600);
+        assert!(write_private(&file, b"other").is_err());
+        assert_eq!(std::fs::read(&file).unwrap(), b"key");
+
+        let (link, target) = (dir.path().join("link"), dir.path().join("target"));
+        symlink(&target, &link).unwrap();
+        assert!(write_private(&link, b"key").is_err());
+        assert!(!target.exists());
+    }
+}
