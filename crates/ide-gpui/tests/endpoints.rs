@@ -225,3 +225,35 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
     open(&mut rig, "src/users.rs");
     marked(&mut rig, &[(3, "Axum panics at startup: conflicts with GET /health at src/lib.rs:7")]);
 }
+
+#[gpui_kit::test]
+fn python_routes_have_icons_and_a_client_s_call_leads_to_its_route(cx: &mut TestAppContext) {
+    let main = "from fastapi import FastAPI\n\napp = FastAPI()\n\n\n@app.get(\"/items/{id}\")\ndef one(id: int, full: bool = False):\n    return id\n\n\n@app.websocket(\"/ws\")\nasync def ws(socket): ...\n";
+    let test = "def test_one(client):\n    assert client.get(\"/items/5\").json() == 5\n";
+    let mut rig = rig_with(cx, &[("app/main.py", main.as_bytes()), ("tests/test_api.py", test.as_bytes())]);
+    rig.trust();
+    let ws = rig.ws.clone();
+    let open = |rig: &mut Rig, name: &str| {
+        let path = rig.project().join(name);
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(path, None, window, cx)));
+        let name = name.to_owned();
+        rig.until("the file", |cx| active(cx, &ws).ends_with(&name));
+        ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap()
+    };
+    let view = open(&mut rig, "app/main.py");
+    rig.until("the icons", |cx| {
+        cx.executor().advance_clock(std::time::Duration::from_millis(500));
+        let marks = view.read_with(cx, |v, _| v.decor.marks.endpoints());
+        marks.into_iter().map(|(row, e)| (row, e.method)).collect::<Vec<_>>() == [(5, "GET".into()), (10, "WS".into())]
+    });
+
+    let view = open(&mut rig, "tests/test_api.py");
+    let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
+    let at = text.find("items").unwrap();
+    let (host, window) = ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    let asked =
+        ide_gpui::django::definition(&host, &window, rig.project().join("tests/test_api.py"), text, at, "python");
+    let (found, bytes) = host.runtime.block_on(asked).expect("the route");
+    assert!(found[0].path.ends_with("app/main.py"), "{found:?}");
+    assert_eq!((found[0].range.start.line, bytes.len()), (5, "/items/5".len()));
+}

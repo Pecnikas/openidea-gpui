@@ -128,6 +128,8 @@ use types::*;
 const DART_SERVER: &str = "dart";
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(10);
 const COMPLETION_TIMEOUT: Duration = Duration::from_secs(5);
+/// rust-analyzer is asked for the semantic tokens of the lines on screen in a file longer than this.
+const SEMANTIC_TOKENS_LINES: usize = 3000;
 /// Usages that arrive in parts count it from the last part.
 const LONG_TIMEOUT: Duration = Duration::from_secs(30);
 /// Explicit project-wide Find/Show Usages (#7376): a large workspace (e.g. jdtls or Roslyn's
@@ -5959,6 +5961,10 @@ impl LspManager {
         };
         let by_range = |doc_state: Option<&DocState>| {
             !t.caps().semantic_tokens_full()
+                // The whole of a file of ten thousand lines takes it seconds after every edit, the lines on screen a moment.
+                || (t.server.name == "rust-analyzer"
+                    && t.caps().semantic_tokens_range()
+                    && snap.text.as_str().lines().nth(SEMANTIC_TOKENS_LINES).is_some())
                 || doc_state.and_then(|d| d.semantic_by_range) == Some((t.server.id, t.run.generation))
         };
         if by_range(self.docs.lock().get(&doc)) {
@@ -6001,7 +6007,9 @@ impl LspManager {
             .collect();
         let Some(t) = targets.first() else { return Ok(None) };
         let params = json!({ "textDocument": snap.ident(), "range": snap.range(t, range) });
-        let r = self.call_value(t, "textDocument/semanticTokens/range", params, Some(&cancel), DEFAULT_TIMEOUT).await?;
+        // The first answer waits for the analysis of the whole workspace; a scroll or an edit cancels it.
+        let timeout = Duration::from_secs(60);
+        let r = self.call_value(t, "textDocument/semanticTokens/range", params, Some(&cancel), timeout).await?;
         let Some(data) = semantic_token_array(&r) else { return Ok(None) };
         Ok(Some(self.decoded_semantic_tokens(t, &snap, &data, false)))
     }

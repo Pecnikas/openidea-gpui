@@ -60,6 +60,7 @@ something to show.
 | `requirements-app/` | Python 3.9+, pip                                             | `pip install -r requirements.txt`   | —                    | —                                     | `urllib3` conflicts with a constraint in `requirements/dev.txt` |
 | `markdown-app/` | — (Markdown with links; `notes/` has `[[…]]`)                  | —                                   | —                    | —                                     | `broken.md` is wrong on purpose; `[[Nobody]]` in `notes/index.md` |
 | `docker-app/`    | Docker with Compose                                             | `docker compose up`                 | —                    | —                                     | `TARGETARCH` without its `ARG` in `Dockerfile`; `broken/` is wrong on purpose |
+| `json-lines/`    | none (JSON Lines and a schema for its records)                  | —                                   | —                    | —                                     | `broken.ndjson`, listed in its README |
 | `server-configs/` | none (HOCON, nginx, systemd units, other `.conf`)                     | —                                   | —                    | —                                     | marked `problem:` in `hocon/broken/` `nginx/broken.conf` and `systemd/broken.service` |
 | `polyglot/`      | Go, TS, Python, C, shell, SQL, TOML/YAML/JSON, proto, Terraform | `make`                              | `make test`          | —                                     | unused variable in `native/hash.c`                       |
 

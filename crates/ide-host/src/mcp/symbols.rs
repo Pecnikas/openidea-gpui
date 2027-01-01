@@ -15,7 +15,7 @@ use std::sync::Arc;
 
 pub fn get_symbol_info() -> Tool {
     Tool::new("get_symbol_info", "Retrieves information about the symbol at the specified position in the specified file.
-Provides the same information as the Quick Documentation feature of the IDE does (the language server's hover).
+Provides the same information as the Quick Documentation feature of the IDE does (the hover of the language server, or of the IDE itself for configuration files and Markdown).
 
 This tool is useful for getting information about the symbol at the specified position in the specified file.
 The information may include the symbol's name, signature, type, documentation, etc. It depends on a particular language.
@@ -63,12 +63,19 @@ async fn get_info(call: Call) -> IdeResult<Output> {
     let pos = Pos::new((line - 1) as u32, (col - 1) as u32);
     let word = word_at(line_text, char_column(line_text, col as u32));
     let mut output = json!({"documentation":""});
-    let lsp = &call.project.lsp;
+    let (lsp, formats) = (&call.project.lsp, &call.project.formats);
     let nothing = |(hover, definitions): &(Option<Hover>, Vec<Location>)| hover.is_none() && definitions.is_empty();
     let (hover, definitions) = ask(&call, doc, "hoverProvider", nothing, |stop| async move {
         let work = async {
-            let hover = or_nothing(lsp.hover(doc, pos, stop.clone()).await)?;
-            Ok((hover, or_nothing(lsp.goto(doc, pos, GotoKind::Definition).await)?))
+            let hover = match or_nothing(lsp.hover(doc, pos, stop.clone()).await)? {
+                None => formats.hover(doc, pos).await,
+                found => found,
+            };
+            let definitions = match formats.declaration(doc, pos).await {
+                None => or_nothing(lsp.goto(doc, pos, GotoKind::Definition).await)?,
+                Some(own) => vec![own],
+            };
+            Ok((hover, definitions))
         };
         tokio::select! {
             found = work => found,

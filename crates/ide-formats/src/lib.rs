@@ -10,6 +10,7 @@ mod conf;
 mod docker;
 pub mod graphql;
 pub mod json;
+pub mod jsonl;
 pub mod just;
 mod make;
 pub mod manifests;
@@ -71,6 +72,8 @@ pub enum Format {
     Json,
     /// With comments and trailing commas.
     Jsonc,
+    /// A JSON document on every line.
+    JsonLines,
     Yaml,
     Dockerfile,
     Dockerignore,
@@ -107,6 +110,7 @@ impl Format {
             "json" if json_with_comments(path) => Self::Jsonc,
             "json" => Self::Json,
             "jsonc" => Self::Jsonc,
+            "jsonl" => Self::JsonLines,
             "yaml" => Self::Yaml,
             "dockerfile" => Self::Dockerfile,
             "ignore" => rules::format(path)?,
@@ -125,6 +129,7 @@ impl Format {
         match self {
             Self::Toml => "TOML",
             Self::Json | Self::Jsonc => "JSON",
+            Self::JsonLines => "JSON Lines",
             Self::Yaml => "YAML",
             Self::Dockerfile => "Dockerfile",
             Self::Dockerignore => ".dockerignore",
@@ -160,19 +165,19 @@ impl Format {
 
     /// Whether a JSON Schema can describe it.
     pub fn has_schemas(self) -> bool {
-        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Yaml)
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::JsonLines | Self::Yaml)
     }
 
     /// Whether [`format`] lays it out.
     pub fn can_format(self) -> bool {
-        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::Xml)
+        matches!(self, Self::Toml | Self::Json | Self::Jsonc | Self::JsonLines | Self::Xml)
             || self.support().is_some_and(Support::can_format)
     }
 
     /// How serious a value the schema does not accept is: what the format's server says.
     fn schema_severity(self) -> Severity {
         match self {
-            Self::Json | Self::Jsonc => Severity::Warning,
+            Self::Json | Self::Jsonc | Self::JsonLines => Severity::Warning,
             _ => Severity::Error,
         }
     }
@@ -181,7 +186,7 @@ impl Format {
     pub fn triggers(self) -> &'static [&'static str] {
         match self {
             Self::Toml => &[".", "=", "[", "\"", "{", ","],
-            Self::Json | Self::Jsonc => &["\"", ":"],
+            Self::Json | Self::Jsonc | Self::JsonLines => &["\"", ":"],
             Self::Yaml => &[":", "-"],
             Self::Dockerfile => &["$", "{", "-", "=", "/", ","],
             Self::Dockerignore | Self::Ignore => &["/"],
@@ -335,6 +340,7 @@ pub fn check(file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
         Format::Makefile => return make::check(text),
         Format::Proto => return proto::check(text, context),
         Format::Xml => return xml::check(text),
+        Format::JsonLines => return jsonl::check(text, context.schema, context.cancelled),
         Format::Dotenv | Format::Ini | Format::Properties => return plain::check(format, path, text),
         _ => {}
     }
@@ -375,6 +381,7 @@ pub fn format(format: Format, text: &str, indent: &str, config: Option<&str>) ->
     match format {
         Format::Toml => toml::format(text, indent, config),
         Format::Json | Format::Jsonc => json::format(text, indent),
+        Format::JsonLines => Some(jsonl::format(text)),
         Format::Xml => xml::format(text, indent),
         _ => None,
     }
@@ -435,6 +442,7 @@ pub fn complete(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Ite
         Format::Makefile => Vec::new(),
         Format::Proto => proto::complete(file.text, offset, context),
         Format::Xml => xml::complete(file.text, offset, context),
+        Format::JsonLines => jsonl::complete(file.text, offset, context.schema),
         Format::Dotenv | Format::Ini | Format::Properties => {
             plain::complete(file.format, file.path, file.text, offset, &(context.siblings)())
         }
@@ -464,6 +472,7 @@ pub fn hover(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Sp
         Format::Makefile => None,
         Format::Proto => proto::hover(file.text, offset, context),
         Format::Xml => xml::hover(file.text, offset, context),
+        Format::JsonLines => jsonl::hover(file.text, offset, context.schema),
         Format::Dotenv | Format::Ini | Format::Properties => plain::hover(file.format, file.path, file.text, offset),
         format => in_compose(file, |d| compose::hover(file.text, d, offset, context))
             .flatten()
@@ -489,6 +498,9 @@ const MAX_OUTLINE: usize = 20_000;
 
 /// The keys and items of a file whose format has them.
 pub fn outline(format: Format, text: &str) -> Vec<Outline> {
+    if format == Format::JsonLines {
+        return jsonl::outline(text);
+    }
     fn of(text: &str, node: &Node, left: &mut usize) -> Vec<Outline> {
         let mut out = Vec::new();
         let mut add = |name: String, name_span: Span, value: &Node| {
