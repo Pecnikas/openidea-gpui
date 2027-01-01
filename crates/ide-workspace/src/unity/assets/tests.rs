@@ -1,6 +1,7 @@
 use super::*;
-use crate::file_ops::{move_files, rename};
-use crate::{documents::Documents, file_moves::FileMoves};
+use crate::documents::Documents;
+use crate::files::file_moves::FileMoves;
+use crate::files::file_ops::{move_files, rename};
 use ide_core::{LanguageId, WorkspaceEdit};
 use std::sync::Arc;
 
@@ -140,7 +141,7 @@ fn deletion_groups_sidecar_and_restores_both_on_trash_failure() {
     assert!(error.message.contains("trash unavailable"));
     assert!(src.exists());
     assert_eq!(id(&src), A);
-    crate::file_ops::delete_permanently(&src).unwrap();
+    crate::files::file_ops::delete_permanently(&src).unwrap();
     assert!(!src.exists() && !meta_path(&src).exists());
 }
 
@@ -166,7 +167,7 @@ fn non_unity_operations_do_not_touch_adjacent_metadata() {
     let dst = tmp.path().join("copy.txt");
     fs::write(&src, "text").unwrap();
     fs::write(meta_path(&src), "unrelated").unwrap();
-    crate::file_ops::copy(&src, &dst).unwrap();
+    crate::files::file_ops::copy(&src, &dst).unwrap();
     assert!(!meta_path(&dst).exists());
     rename(&src, &tmp.path().join("moved.txt")).unwrap();
     assert!(meta_path(&src).exists());

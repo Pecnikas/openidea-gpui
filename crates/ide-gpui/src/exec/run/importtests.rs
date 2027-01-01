@@ -141,7 +141,7 @@ impl Run {
         let view = self.output_view(id.clone(), feed, false, root.clone(), cx);
         sink.try_send(whole);
         let (shared, wake) = testtree::Shared::in_dir(&config, root.as_deref());
-        shared.lock().unwrap().results = results;
+        shared.lock().results = results;
         let data = self.backend.dirs.data.clone();
         let panel = cx.new(|cx| TestPanel::new(shared.clone(), wake, config.clone(), data, cx));
         let base = root.clone();

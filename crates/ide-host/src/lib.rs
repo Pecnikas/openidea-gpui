@@ -4,52 +4,36 @@
 //! runs one on a remote machine and serves it over JSON-RPC ([`rpc`]).
 
 pub mod agent_secrets;
-pub mod android_env;
 pub mod automations;
-mod build_problems;
 pub mod catalogue;
-pub mod coalesce;
-pub mod daemon;
 pub mod data_dirs;
-pub mod devcontainer;
-pub mod devcontainer_built;
-pub mod diagnostics_store;
-mod direnv;
-pub mod environment;
+mod diagnostics;
+mod env;
 pub mod formats;
-mod formatter;
+mod language;
+mod remote;
+mod vcs;
 pub use formatter::sql_style;
-pub mod github_auth;
-pub mod gitlab;
-mod go_signature;
-mod inlined;
-pub mod inspections;
-mod java_runtime;
-mod kotlin_bridge;
 pub mod mcp;
 pub mod menu;
-mod metals;
 pub mod notebook;
 pub mod ops;
-mod phpstan;
 pub mod plugins;
 mod project;
-mod proxy;
-mod python_move;
-mod python_signature;
-pub mod relay;
-pub mod remote_link;
 mod requests;
 pub mod rpc;
-pub mod shell_env;
 pub(crate) mod singleflight;
-pub mod svn;
-mod swiftlint;
 pub mod trust;
-mod ts_code_style;
-mod tsc_watch;
 pub mod web_server;
-mod xcode_env;
+
+// The modules of the folders, under the paths the rest of the code names them by.
+use diagnostics::{build_problems, phpstan, swiftlint, tsc_watch};
+pub use diagnostics::{coalesce, diagnostics_store, inspections};
+pub use env::{android_env, devcontainer, devcontainer_built, environment, shell_env};
+use env::{direnv, java_runtime, xcode_env};
+use language::{formatter, go_signature, inlined, kotlin_bridge, metals, python_move, python_signature, ts_code_style};
+pub use remote::{daemon, relay, remote_link};
+pub use vcs::{github_auth, gitlab, svn};
 
 pub use project::{Project, history_retention};
 

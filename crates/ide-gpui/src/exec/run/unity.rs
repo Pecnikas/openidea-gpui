@@ -281,7 +281,7 @@ impl Run {
                 _ => None,
             })
             .collect();
-        feed.lock().unwrap().apply(events);
+        feed.lock().apply(events);
         if !lines.is_empty() {
             self.print(id, OutputChunk::Stderr { text: lines.concat() });
         }
