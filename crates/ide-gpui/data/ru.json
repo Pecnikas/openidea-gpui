@@ -3201,6 +3201,7 @@
   "Value must not be empty": "Значение не должно быть пустым",
   "Show component usages": "Показать использования компонента",
   "The language server did not accept the answers": "Языковой сервер не принял ответы",
+  "Variables › Mutable variable": "Переменные › Изменяемая переменная",
   "Variables › Reassigned local variable": "Переменные › Переприсвоенная локальная переменная",
   "A quick list opens from Search Everywhere, or with the shortcut you give it in Keymap.": "Быстрый список открывается из «Искать везде» или сочетанием клавиш, заданным в разделе «Сочетания клавиш».",
   "Add Separator": "Добавить разделитель",
