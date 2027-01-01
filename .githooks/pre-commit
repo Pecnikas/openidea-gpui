@@ -1,0 +1,3 @@
+#!/bin/sh
+check="$(git rev-parse --show-toplevel)/scripts/check-contribution.pl"
+perl "$check" author && perl "$check" staged

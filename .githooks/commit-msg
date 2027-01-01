@@ -1,0 +1,2 @@
+#!/bin/sh
+exec perl "$(git rev-parse --show-toplevel)/scripts/check-contribution.pl" message "$1"

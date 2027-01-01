@@ -76,3 +76,29 @@ jobs:
                 await github.rest.issues.removeLabel({ owner, repo, issue_number, name: LABEL }).catch(() => {});
               }
             }
+
+  rules:
+    name: Contribution rules
+    if: github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      # The checks of the base branch, so a pull request cannot loosen them for itself.
+      - name: Check the title, the description, the commits and the added lines
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          check="$RUNNER_TEMP/check-contribution.pl"
+          git show "$BASE:scripts/check-contribution.pl" > "$check" 2>/dev/null || cp scripts/check-contribution.pl "$check"
+          perl "$check" pr "$BASE" "$HEAD"
