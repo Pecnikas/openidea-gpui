@@ -438,7 +438,7 @@ fun main() {
 KT
 mkdir "$work/wrapper"
 touch "$work/wrapper/settings.gradle"
-(cd "$work/wrapper" && gradle -q wrapper --gradle-version "$GRADLE")
+(cd "$work/wrapper" && gradle --no-daemon -q wrapper --gradle-version "$GRADLE")
 mkdir -p $gshop/gradle
 cp -r "$work/wrapper/gradle/wrapper" $gshop/gradle/
 cp "$work/wrapper/gradlew" $gshop/
@@ -569,7 +569,7 @@ builds $warm/ktor gradle classes downloadDependencies
 # The protobuf plugins of ide-lsp's real_servers.
 for plugin in 0.8.19 0.9.4; do
   named $warm/protobuf-$plugin warm
-  echo "plugins { java; id(\"com.google.protobuf\") version \"$plugin\" }" | write $warm/protobuf-$plugin/build.gradle.kts
+  echo "plugins { \`java-library\`; id(\"com.google.protobuf\") version \"$plugin\" }" | write $warm/protobuf-$plugin/build.gradle.kts
   builds $warm/protobuf-$plugin gradle help
 done
 # SBT_OPTS and COURSIER_CACHE are in suites/jvm.env too.
@@ -582,6 +582,7 @@ libraryDependencies += "org.scalameta" %% "munit" % "1.2.1" % Test
 SCALA
 echo '@main def hello(): Unit = println("warm")' | write "$work/scala/src/main/scala/Main.scala"
 (cd "$work/scala" && again $root/sbt/bin/sbt -batch compile Test/update)
+rm -rf /tmp/.sbt # its sockets; the folder would stay root's
 rm -rf $GRADLE_USER_HOME/{daemon,notifications,.tmp} $probe/{.gradle,.kotlin}
 # Gradle deletes what it has not used for a month, counted from the day the image was built.
 write $GRADLE_USER_HOME/init.d/keep-caches.gradle <<'GRADLE'
