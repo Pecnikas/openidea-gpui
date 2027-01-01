@@ -79,7 +79,7 @@ static URL: LazyLock<Fancy> = LazyLock::new(|| {
         url_last!(),
         ")"
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
 static QUOTED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#""([^"\\\n]*)"|'([^'\\\n]*)'|`([^`\\\n]*)`"#).expect("a valid pattern"));

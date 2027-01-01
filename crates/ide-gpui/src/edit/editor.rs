@@ -8495,11 +8495,10 @@ impl EditorArea {
         before: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(view) = self.at(from).and_then(|i| self.groups[i].tabs.get(index).cloned()) else { return };
+        let Some(tabs) = self.at(from).map(|i| &self.groups[i].tabs) else { return };
+        let (Some(view), alone) = (tabs.get(index).cloned(), tabs.len() < 2) else { return };
         let id = self.next_group;
-        if (from == anchor && self.groups[self.at(from).unwrap()].tabs.len() < 2)
-            || !self.layout.split_side(anchor, dir, id, before)
-        {
+        if (from == anchor && alone) || !self.layout.split_side(anchor, dir, id, before) {
             return;
         }
         self.next_group += 1;
@@ -9511,7 +9510,7 @@ impl EditorArea {
             self.groups[gi].extra_front.and_then(|i| self.groups[gi].extras.get(i)).map(|e| e.view.clone());
         let body = match views.get(self.groups[gi].active) {
             _ if extra_body.is_some() => div().size_full().children(extra_body).into_any_element(),
-            _ if diff_body.is_some() => div().size_full().child(diff_body.unwrap()).into_any_element(),
+            _ if diff_body.is_some() => div().size_full().children(diff_body).into_any_element(),
             Some(view) if live => {
                 let shown = self.mirrors.get(&(id, view.entity_id())).unwrap_or(view).clone();
                 div().size_full().child(shown).into_any_element()
