@@ -802,7 +802,7 @@ impl Preview {
             }
             (Stage::Untrusted, _) => {
                 vec![button("android-preview-trust", text("Trusted Locations…")).primary().on_click(|_, window, cx| {
-                    window.dispatch_action(Box::new(crate::app::trust::ManageTrustedLocations), cx)
+                    window.dispatch_action(Box::new(crate::shell::entry::trust::ManageTrustedLocations), cx)
                 })]
             }
             (Stage::NoJdk, _) => vec![

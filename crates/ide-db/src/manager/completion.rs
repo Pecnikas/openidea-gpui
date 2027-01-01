@@ -49,7 +49,7 @@ impl DbManager {
         } else {
             // Read the default schema in full when visible (#6118). Other schemas share the cap.
             if !default_schema.is_empty() && selected.as_ref().is_none_or(|names| names.contains(&default_schema)) {
-                let only = sql::completion_columns(driver, sql::CompletionScope::Only(&default_schema));
+                let only = sql::completion_columns(driver, sql::CompletionScope::Only(&default_schema))?;
                 rows = pool.rows(&only, MAX_SCHEMA_COMPLETION_ROWS).await?;
             }
             let others: Vec<_>;
@@ -62,7 +62,7 @@ impl DbManager {
                 None => Some(sql::CompletionScope::Except(&default_schema)),
             };
             if let Some(scope) = rest {
-                rows.extend(pool.rows(&sql::completion_columns(driver, scope), MAX_META_ROWS).await?);
+                rows.extend(pool.rows(&sql::completion_columns(driver, scope)?, MAX_META_ROWS).await?);
             }
         }
         for r in rows {
@@ -98,7 +98,7 @@ impl DbManager {
                 Some(names) => {
                     sql::mysql_completion_foreign_keys(&names.iter().map(String::as_str).collect::<Vec<_>>())
                 }
-                None => sql::foreign_keys(driver).to_owned(),
+                None => sql::foreign_keys(driver)?.to_owned(),
             };
             pool.rows(&query, MAX_META_ROWS).await.unwrap_or_else(|e| {
                 tracing::warn!("foreign keys: {}", e.message);

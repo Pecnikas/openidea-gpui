@@ -4,7 +4,7 @@
 //! tables of a comment, nothing happens.
 
 use crate::edit::actions::{Out, Sel, comment_tokens};
-use crate::edit::literals::{Kind, literal_at};
+use ide_edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;

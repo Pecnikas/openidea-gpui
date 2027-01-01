@@ -19,7 +19,7 @@ use crate::sql::table::{CellValue, DbRowEdit, SortKey, binary_column, edit_state
 #[test]
 fn mysql_completion_limits_columns_and_both_sides_of_foreign_keys() {
     let names = ["claim-core", "shop's"];
-    let sql = completion_columns(DbDriver::Mysql, CompletionScope::Selected(&names));
+    let sql = completion_columns(DbDriver::Mysql, CompletionScope::Selected(&names)).unwrap();
     assert!(sql.contains("AND c.table_schema IN ('claim-core', 'shop''s') ORDER BY"));
     assert!(sql.ends_with("LIMIT 50000"));
     let keys = mysql_completion_foreign_keys(&names);
@@ -48,17 +48,17 @@ fn quoting() {
 
 #[test]
 fn comments_are_read_where_the_engine_keeps_them() {
-    assert!(columns(DbDriver::Postgres, "public", "t").contains("col_description("));
-    assert!(columns(DbDriver::Mysql, "db", "t").contains("column_comment"));
-    assert!(columns(DbDriver::Oracle, "S", "T").contains("all_col_comments"));
-    assert!(columns(DbDriver::Clickhouse, "db", "t").contains("is_in_primary_key, comment"));
-    assert!(tables(DbDriver::Postgres, "public").contains("obj_description(c.oid, 'pg_class')"));
-    assert!(tables(DbDriver::Mysql, "db").contains("table_comment"));
-    assert!(tables(DbDriver::Oracle, "S").contains("all_tab_comments"));
-    assert!(tables(DbDriver::Clickhouse, "db").contains("END, comment FROM system.tables"));
-    assert!(tables(DbDriver::SqlServer, "dbo").contains("sys.extended_properties"));
+    assert!(columns(DbDriver::Postgres, "public", "t").unwrap().contains("col_description("));
+    assert!(columns(DbDriver::Mysql, "db", "t").unwrap().contains("column_comment"));
+    assert!(columns(DbDriver::Oracle, "S", "T").unwrap().contains("all_col_comments"));
+    assert!(columns(DbDriver::Clickhouse, "db", "t").unwrap().contains("is_in_primary_key, comment"));
+    assert!(tables(DbDriver::Postgres, "public").unwrap().contains("obj_description(c.oid, 'pg_class')"));
+    assert!(tables(DbDriver::Mysql, "db").unwrap().contains("table_comment"));
+    assert!(tables(DbDriver::Oracle, "S").unwrap().contains("all_tab_comments"));
+    assert!(tables(DbDriver::Clickhouse, "db").unwrap().contains("END, comment FROM system.tables"));
+    assert!(tables(DbDriver::SqlServer, "dbo").unwrap().contains("sys.extended_properties"));
     // Completion (the hover card of a table or column) carries them too, as the ninth field.
-    let completion = |driver| completion_columns(driver, CompletionScope::All);
+    let completion = |driver| completion_columns(driver, CompletionScope::All).unwrap();
     assert!(completion(DbDriver::Postgres).contains("col_description(c.oid, a.attnum)"));
     assert!(completion(DbDriver::Mysql).contains("ELSE 0 END, c.column_comment"));
     assert!(
@@ -92,22 +92,22 @@ fn clickhouse_escapes_backslashes_and_delimiters() {
 #[test]
 fn clickhouse_metadata_preserves_types_defaults_and_nonunique_keys() {
     let driver = DbDriver::Clickhouse;
-    assert_eq!(schemas(driver, true), "SELECT name FROM system.databases ORDER BY name");
-    assert!(schemas(driver, false).contains("lower(name) NOT IN ('system', 'information_schema')"));
+    assert_eq!(schemas(driver, true).unwrap(), "SELECT name FROM system.databases ORDER BY name");
+    assert!(schemas(driver, false).unwrap().contains("lower(name) NOT IN ('system', 'information_schema')"));
     assert_eq!(current_schema(driver), Some("SELECT currentDatabase()"));
-    let relations = tables(driver, "event's\\db");
+    let relations = tables(driver, "event's\\db").unwrap();
     assert!(relations.contains("WHEN 'MaterializedView' THEN 'materialized view'"));
     assert!(relations.contains(r"END, comment FROM system.tables"));
     assert!(relations.contains(r"WHERE database = 'event''s\\db' AND is_temporary = 0"));
-    let fields = columns(driver, "default", "events");
+    let fields = columns(driver, "default", "events").unwrap();
     assert!(fields.starts_with("SELECT name, type, CASE WHEN startsWith(type, 'Nullable(')"));
     assert!(fields.contains("startsWith(type, 'LowCardinality(Nullable(')"));
     assert!(fields.contains("if(default_kind = '', NULL, default_expression), is_in_primary_key"));
     assert!(fields.ends_with("WHERE database = 'default' AND table = 'events' ORDER BY position"));
-    let keys = indexes(driver, "default", "events");
+    let keys = indexes(driver, "default", "events").unwrap();
     assert!(keys.contains("'PRIMARY KEY' AS index_name, 0 AS is_unique, primary_key AS expression"));
     assert!(keys.contains("SELECT name, 0, expr FROM system.data_skipping_indices"));
-    let completion = completion_columns(driver, CompletionScope::All);
+    let completion = completion_columns(driver, CompletionScope::All).unwrap();
     assert!(completion.contains("c.is_in_primary_key, 1"));
     assert!(completion.contains("c.database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')"));
     assert!(completion.contains("t.database NOT IN ('system', 'information_schema', 'INFORMATION_SCHEMA')"));
@@ -118,9 +118,9 @@ fn clickhouse_metadata_preserves_types_defaults_and_nonunique_keys() {
 #[test]
 fn clickhouse_has_no_foreign_key_trigger_or_schema_routine_catalogs() {
     let driver = DbDriver::Clickhouse;
-    assert_eq!(foreign_keys(driver), "SELECT '', '', '', '', '', '', '' WHERE 0");
-    assert_eq!(table_foreign_keys(driver, "default", "events"), foreign_keys(driver));
-    assert_eq!(triggers(driver, "default", "events"), "SELECT '', '', '' WHERE 0");
+    assert_eq!(foreign_keys(driver).unwrap(), "SELECT '', '', '', '', '', '', '' WHERE 0");
+    assert_eq!(table_foreign_keys(driver, "default", "events").unwrap(), foreign_keys(driver).unwrap());
+    assert_eq!(triggers(driver, "default", "events").unwrap(), "SELECT '', '', '' WHERE 0");
     assert!(routines(driver, "default").is_none());
     assert!(sequences(driver, "default").is_none());
     assert!(object_ddl(driver, "default", crate::model::DbObjectKind::Trigger, "t").is_none());
@@ -244,7 +244,7 @@ fn binary_columns_by_dialect() {
 #[test]
 fn postgres_lists_the_schemas_the_user_may_use() {
     for system in [false, true] {
-        let sql = schemas(DbDriver::Postgres, system);
+        let sql = schemas(DbDriver::Postgres, system).unwrap();
         assert!(sql.contains("FROM pg_catalog.pg_namespace"), "{sql}");
         assert!(sql.contains("has_schema_privilege(nspname, 'USAGE')"), "{sql}");
         assert!(sql.contains("NOT LIKE 'pg\\_toast%'"), "{sql}");
@@ -259,19 +259,24 @@ fn sqlserver_quoting_and_schema() {
     assert_eq!(qualified(DbDriver::SqlServer, "", "t"), "[t]");
     assert_eq!(current_schema(DbDriver::SqlServer), Some("SELECT SCHEMA_NAME()"));
     assert_eq!(crate::conn::begin_statement(DbDriver::SqlServer), "BEGIN TRAN");
-    assert_eq!(schemas(DbDriver::SqlServer, true), "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY 1");
-    assert!(schemas(DbDriver::SqlServer, false).contains("NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')"));
+    assert_eq!(
+        schemas(DbDriver::SqlServer, true).unwrap(),
+        "SELECT SCHEMA_NAME FROM INFORMATION_SCHEMA.SCHEMATA ORDER BY 1"
+    );
+    assert!(schemas(DbDriver::SqlServer, false).unwrap().contains("NOT IN ('sys', 'INFORMATION_SCHEMA', 'guest')"));
 }
 
 #[test]
 fn sqlserver_introspection_queries() {
-    assert!(tables(DbDriver::SqlServer, "dbo").contains("INFORMATION_SCHEMA.TABLES"));
-    assert!(tables(DbDriver::SqlServer, "dbo").contains("sys.extended_properties"));
-    assert!(columns(DbDriver::SqlServer, "dbo", "t").contains("INFORMATION_SCHEMA.COLUMNS"));
-    assert!(indexes(DbDriver::SqlServer, "dbo", "t").contains("sys.indexes"));
-    assert!(foreign_keys(DbDriver::SqlServer).contains("sys.foreign_key_columns"));
-    assert!(table_foreign_keys(DbDriver::SqlServer, "dbo", "t").contains("OBJECT_ID(N'[dbo].[t]')"));
-    assert!(completion_columns(DbDriver::SqlServer, CompletionScope::All).contains("INFORMATION_SCHEMA.COLUMNS"));
+    assert!(tables(DbDriver::SqlServer, "dbo").unwrap().contains("INFORMATION_SCHEMA.TABLES"));
+    assert!(tables(DbDriver::SqlServer, "dbo").unwrap().contains("sys.extended_properties"));
+    assert!(columns(DbDriver::SqlServer, "dbo", "t").unwrap().contains("INFORMATION_SCHEMA.COLUMNS"));
+    assert!(indexes(DbDriver::SqlServer, "dbo", "t").unwrap().contains("sys.indexes"));
+    assert!(foreign_keys(DbDriver::SqlServer).unwrap().contains("sys.foreign_key_columns"));
+    assert!(table_foreign_keys(DbDriver::SqlServer, "dbo", "t").unwrap().contains("OBJECT_ID(N'[dbo].[t]')"));
+    assert!(
+        completion_columns(DbDriver::SqlServer, CompletionScope::All).unwrap().contains("INFORMATION_SCHEMA.COLUMNS")
+    );
 }
 
 /// Under a case-sensitive or binary collation, catalog names only resolve as declared:
@@ -342,14 +347,14 @@ fn sqlserver_table_ddl_renders_columns_constraints_and_indexes() {
 fn sqlserver_catalog_names_keep_their_declared_case() {
     let d = DbDriver::SqlServer;
     let queries = [
-        schemas(d, true).to_owned(),
-        schemas(d, false).to_owned(),
-        tables(d, "dbo"),
-        columns(d, "dbo", "t"),
-        indexes(d, "dbo", "t"),
-        completion_columns(d, CompletionScope::All),
-        foreign_keys(d).to_owned(),
-        table_foreign_keys(d, "dbo", "t"),
+        schemas(d, true).unwrap().to_owned(),
+        schemas(d, false).unwrap().to_owned(),
+        tables(d, "dbo").unwrap(),
+        columns(d, "dbo", "t").unwrap(),
+        indexes(d, "dbo", "t").unwrap(),
+        completion_columns(d, CompletionScope::All).unwrap(),
+        foreign_keys(d).unwrap().to_owned(),
+        table_foreign_keys(d, "dbo", "t").unwrap(),
         routines(d, "dbo").unwrap(),
     ];
     const COLUMNS: [&str; 15] = [
@@ -403,21 +408,21 @@ fn oracle_quoting_pages_and_current_schema() {
 #[test]
 fn oracle_introspection_queries() {
     assert_eq!(DbDriver::Oracle.default_port(), Some(1521));
-    assert!(schemas(DbDriver::Oracle, true).contains("all_users"));
-    assert!(schemas(DbDriver::Oracle, false).contains("'MDSYS'"));
-    let relations = tables(DbDriver::Oracle, "hr");
+    assert!(schemas(DbDriver::Oracle, true).unwrap().contains("all_users"));
+    assert!(schemas(DbDriver::Oracle, false).unwrap().contains("'MDSYS'"));
+    let relations = tables(DbDriver::Oracle, "hr").unwrap();
     assert!(relations.contains("all_tab_comments"));
     assert!(relations.contains("table_type = 'VIEW'"));
     assert!(relations.contains("comments"));
-    let cols = columns(DbDriver::Oracle, "hr", "employees");
+    let cols = columns(DbDriver::Oracle, "hr", "employees").unwrap();
     assert!(cols.contains("all_tab_columns"));
     assert!(cols.contains("DECODE(c.nullable, 'Y', 'YES', 'NO')"));
     assert!(cols.contains("constraint_type = 'P'"));
-    assert!(indexes(DbDriver::Oracle, "hr", "t").contains("all_indexes"));
-    assert!(foreign_keys(DbDriver::Oracle).contains("constraint_type = 'R'"));
-    assert!(table_foreign_keys(DbDriver::Oracle, "hr", "t").contains("all_cons_columns"));
-    assert!(completion_columns(DbDriver::Oracle, CompletionScope::All).contains("all_tab_columns"));
-    assert!(triggers(DbDriver::Oracle, "hr", "t").contains("all_triggers"));
+    assert!(indexes(DbDriver::Oracle, "hr", "t").unwrap().contains("all_indexes"));
+    assert!(foreign_keys(DbDriver::Oracle).unwrap().contains("constraint_type = 'R'"));
+    assert!(table_foreign_keys(DbDriver::Oracle, "hr", "t").unwrap().contains("all_cons_columns"));
+    assert!(completion_columns(DbDriver::Oracle, CompletionScope::All).unwrap().contains("all_tab_columns"));
+    assert!(triggers(DbDriver::Oracle, "hr", "t").unwrap().contains("all_triggers"));
     assert!(routines(DbDriver::Oracle, "hr").unwrap().contains("all_objects"));
     assert!(packages(DbDriver::Oracle, "hr").unwrap().contains("object_type = 'PACKAGE'"));
     assert!(sequences(DbDriver::Oracle, "hr").unwrap().contains("all_sequences"));
@@ -797,13 +802,13 @@ fn snowflake_quotes_names_and_reads_its_information_schema() {
     assert_eq!(qualified(driver, "PUBLIC", "ORDERS"), "\"PUBLIC\".\"ORDERS\"");
     assert_eq!(current_schema(driver), Some("SELECT CURRENT_SCHEMA()"));
     assert_eq!(use_schema(driver, "Sales"), Some("USE SCHEMA \"Sales\"".into()));
-    assert!(schemas(driver, true).contains("information_schema.schemata"));
-    assert!(schemas(driver, false).contains("<> 'INFORMATION_SCHEMA'"));
-    assert!(tables(driver, "PUBLIC").contains("table_schema = 'PUBLIC'"));
-    let columns = columns(driver, "PUBLIC", "ORDERS");
+    assert!(schemas(driver, true).unwrap().contains("information_schema.schemata"));
+    assert!(schemas(driver, false).unwrap().contains("<> 'INFORMATION_SCHEMA'"));
+    assert!(tables(driver, "PUBLIC").unwrap().contains("table_schema = 'PUBLIC'"));
+    let columns = columns(driver, "PUBLIC", "ORDERS").unwrap();
     assert!(columns.contains("'NUMBER(' || numeric_precision"), "{columns}");
     assert!(columns.contains("table_name = 'ORDERS' ORDER BY ordinal_position"), "{columns}");
-    assert!(completion_columns(driver, CompletionScope::All).contains("LIMIT 50000"));
+    assert!(completion_columns(driver, CompletionScope::All).unwrap().contains("LIMIT 50000"));
     assert!(routines(driver, "PUBLIC").unwrap().contains("information_schema.procedures"));
     assert!(sequences(driver, "PUBLIC").unwrap().contains("information_schema.sequences"));
     assert_eq!(
@@ -819,12 +824,12 @@ fn snowflake_quotes_names_and_reads_its_information_schema() {
 fn completion_reads_the_default_schema_without_the_shared_cap() {
     // #6118: 5,000+ tables in one Oracle schema overflowed the shared cap, so tables
     // sorting last had no columns.
-    let only = completion_columns(DbDriver::Oracle, CompletionScope::Only("APP's"));
+    let only = completion_columns(DbDriver::Oracle, CompletionScope::Only("APP's")).unwrap();
     assert!(only.ends_with("AND c.owner = 'APP''s' ORDER BY c.owner, c.table_name, c.column_id"), "{only}");
-    let rest = completion_columns(DbDriver::Oracle, CompletionScope::Except("APP"));
+    let rest = completion_columns(DbDriver::Oracle, CompletionScope::Except("APP")).unwrap();
     assert!(rest.contains("AND c.owner <> 'APP' ORDER BY"), "{rest}");
     assert!(rest.ends_with(" FETCH FIRST 50000 ROWS ONLY"), "{rest}");
-    let all = completion_columns(DbDriver::Oracle, CompletionScope::All);
+    let all = completion_columns(DbDriver::Oracle, CompletionScope::All).unwrap();
     assert!(all.ends_with("'XS$NULL') ORDER BY c.owner, c.table_name, c.column_id FETCH FIRST 50000 ROWS ONLY"));
     for (driver, column) in [
         (DbDriver::Postgres, "n.nspname"),
@@ -834,10 +839,10 @@ fn completion_reads_the_default_schema_without_the_shared_cap() {
         (DbDriver::SqlServer, "c.TABLE_SCHEMA"),
         (DbDriver::Sqlite, "'main'"),
     ] {
-        let only = completion_columns(driver, CompletionScope::Only("app"));
+        let only = completion_columns(driver, CompletionScope::Only("app")).unwrap();
         assert!(only.contains(&format!(" AND {column} = 'app' ORDER BY ")), "{only}");
         assert!(!only.contains("LIMIT") && !only.contains("FETCH FIRST"), "{only}");
-        let rest = completion_columns(driver, CompletionScope::Except("app"));
+        let rest = completion_columns(driver, CompletionScope::Except("app")).unwrap();
         assert!(rest.contains(&format!(" AND {column} <> 'app' ORDER BY ")), "{rest}");
         let capped = !matches!(driver, DbDriver::Sqlite | DbDriver::SqlServer);
         assert_eq!(rest.ends_with(" LIMIT 50000"), capped, "{rest}");
@@ -850,15 +855,15 @@ fn postgres_catalog_queries_run_on_older_servers() {
     // Neither LATERAL (9.3), WITH ORDINALITY (9.4) nor attidentity (10) in any metadata query:
     // openGauss / GaussDB parse 9.2's grammar and catalog. `prokind` (11) has its legacy rerun.
     let queries = [
-        schemas(pg, false).to_owned(),
-        schemas(pg, true).to_owned(),
-        tables(pg, "s"),
-        columns(pg, "s", "t"),
-        indexes(pg, "s", "t"),
-        completion_columns(pg, CompletionScope::All),
-        foreign_keys(pg).to_owned(),
-        table_foreign_keys(pg, "s", "t"),
-        triggers(pg, "s", "t"),
+        schemas(pg, false).unwrap().to_owned(),
+        schemas(pg, true).unwrap().to_owned(),
+        tables(pg, "s").unwrap(),
+        columns(pg, "s", "t").unwrap(),
+        indexes(pg, "s", "t").unwrap(),
+        completion_columns(pg, CompletionScope::All).unwrap(),
+        foreign_keys(pg).unwrap().to_owned(),
+        table_foreign_keys(pg, "s", "t").unwrap(),
+        triggers(pg, "s", "t").unwrap(),
         routines(pg, "s").unwrap(),
         sequences(pg, "s").unwrap(),
     ];
@@ -866,10 +871,28 @@ fn postgres_catalog_queries_run_on_older_servers() {
         let upper = q.to_uppercase();
         assert!(!["LATERAL", "ORDINALITY", "ATTIDENTITY"].iter().any(|w| upper.contains(w)), "{q}");
     }
-    assert_eq!(postgres_legacy(&completion_columns(pg, CompletionScope::All)), None);
+    assert_eq!(postgres_legacy(&completion_columns(pg, CompletionScope::All).unwrap()), None);
     let routines = postgres_legacy(&routines(pg, "s").unwrap()).unwrap();
     assert!(!routines.contains("prokind") && routines.contains("NOT p.proisagg"));
-    assert_eq!(postgres_legacy(&indexes(pg, "s", "t")), None);
+    assert_eq!(postgres_legacy(&indexes(pg, "s", "t").unwrap()), None);
     let properties = postgres_legacy(&table_properties(pg, "s", "t").unwrap()).unwrap();
     assert!(!properties.contains("relam") && !properties.contains("partkeydef"), "{properties}");
+}
+
+/// Their callers ask the driver's metadata or a command first; one that forgets to gets an error, not a panic.
+#[test]
+fn drivers_without_a_sql_catalog_get_an_error() {
+    for d in [DbDriver::Jdbc, DbDriver::Mongodb] {
+        assert!(schemas(d, true).is_err());
+        assert!(foreign_keys(d).is_err());
+        assert!(completion_columns(d, CompletionScope::Only("s")).is_err());
+        let queries = [
+            tables(d, "s"),
+            columns(d, "s", "t"),
+            indexes(d, "s", "t"),
+            table_foreign_keys(d, "s", "t"),
+            triggers(d, "s", "t"),
+        ];
+        assert!(queries.iter().all(Result::is_err), "{d:?}: {queries:?}");
+    }
 }
