@@ -1,7 +1,6 @@
-//! Tools › Terminal, System Settings › HTTP Proxy and Settings Sync (web: `pages/tools.tsx`,
-//! `pages/proxy.tsx`, `pages/SettingsSync.tsx`). A new terminal tab starts with the terminal
-//! settings and open tabs take the view options at once; the proxy applies to the next request
-//! once written; automatic sync runs on startup and after a change (`settingsync.rs`).
+//! Tools › Terminal, System Settings › HTTP Proxy and Settings Sync. A new terminal tab starts with the terminal
+//! settings and open tabs take the view options at once; the proxy applies to the next request once written; automatic
+//! sync runs on startup and after a change (`settingsync.rs`).
 
 use crate::app::locale::Note;
 use crate::config::settings::rows::{Codec, Column, KEEPING_RECORDS, rows_with};

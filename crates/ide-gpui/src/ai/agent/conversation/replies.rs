@@ -1,5 +1,5 @@
-//! Actions on a conversation's messages (`AgentReply.tsx`, `replyActions.ts`): a reply is copied as Markdown, quoted
-//! into the composer, regenerated or forked into a new task; a sent message is copied or rolled back to.
+//! Actions on a conversation's messages: a reply is copied as Markdown, quoted into the composer, regenerated or forked
+//! into a new task; a sent message is copied or rolled back to.
 
 use crate::ai::agent::{AgentPanel, busy};
 use crate::ui::ctxpop;

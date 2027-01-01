@@ -216,7 +216,7 @@ impl SyncDialog {
         self.git.update(cx, |g, cx| g.ask(prompt, window, cx));
     }
 
-    /// The web offers no force push to a protected branch.
+    /// A protected branch gets no force push.
     fn protected_target(&self, cx: &App) -> bool {
         let Some(plan) = &self.plan else { return false };
         let target = self.target.read(cx).value().trim().to_owned();
