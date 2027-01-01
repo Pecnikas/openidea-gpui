@@ -7,7 +7,8 @@ platform's default for a keyword, a string and the like).
 
 `src/ideacolours.rs` checks the editor against the tables of every language but Kotlin and Gradle, which
 `src/paintedhl.rs` and `src/manifesthl.rs` check. A note `server: …`
-is the token of a language server the row is about.
+is the token of a language server the row is about; `owner => dark / light` are the colours the project's owner chose
+instead of IDEA's (`DIFFERENCES.md`).
 
 The tables come from the sources of IntelliJ IDEA 2026.3.2 (JetBrains/intellij-community, tag `idea/2026.3.2`, Apache
 2.0), not from a running IDE: the keys from the highlighters and analyzers of each plugin, the colours from the schemes,

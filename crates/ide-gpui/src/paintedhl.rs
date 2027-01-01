@@ -471,8 +471,6 @@ mod tests {
             "OrderRoutes.kt: order",
             "Library.kt: libraryModule",
             "Orders.kt: LAZY",
-            // `doctags.rs` colours documentation.
-            "Application.kt: Started",
         ];
         // Marked up to 3.3.1: https://github.com/ktorio/ktor/blob/3.3.2/ktor-server/ktor-server-core/common/src/io/ktor/server/routing/RoutingNode.kt
         let until_3_3_1 = ["OrderRoutes.kt: route", "OrderRoutes.kt: get", "OrderRoutes.kt: delete"];
@@ -523,7 +521,7 @@ suspend fun g() { return f(null, 'c') }
             let at = broken.rfind(word).unwrap();
             let want =
                 crate::theme::config(true).highlight.expect("highlight").syntax.style(name).and_then(|s| s.color);
-            let want = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(want.expect("a colour"))) >> 8);
+            let want = crate::ideacolours::hex(want.expect("a colour"));
             assert_eq!(&shown(broken, &none, at, true)[..7], want, "{word}");
         }
     }

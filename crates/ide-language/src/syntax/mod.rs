@@ -146,7 +146,9 @@ pub use kotlin_ts::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
 };
-pub use langcomment::{Generic, has_string_tokens, rust_doc_code, rust_generics, sql_tokens, string_tokens};
+pub use langcomment::{
+    Declared, Generic, declared_names, has_string_tokens, rust_doc_code, rust_generics, sql_tokens, string_tokens,
+};
 pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
