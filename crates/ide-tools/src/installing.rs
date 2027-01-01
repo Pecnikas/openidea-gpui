@@ -2,7 +2,7 @@
 
 use super::*;
 
-/// The same for a runtime that is slow to start: the .NET CLI, pip.
+/// How long a runtime that is slow to start may take to answer: the .NET CLI, pip.
 const SLOW_QUERY_TIMEOUT: Duration = Duration::from_secs(20);
 
 impl Tools {
