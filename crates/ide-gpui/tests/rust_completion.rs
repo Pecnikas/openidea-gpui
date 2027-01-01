@@ -66,10 +66,8 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
 
 #[gpui_kit::test]
 fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut TestAppContext) {
-    let on_path = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !on_path {
-        return common::skipped("rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
+        return;
     }
     let manifest: &[u8] = b"[package]\nname = \"list\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", MAIN.as_bytes())]);
@@ -84,6 +82,9 @@ fn the_list_imports_types_and_inserts_postfixes_derives_and_macros(cx: &mut Test
 
     let text = take(&mut rig, &state, body, "value.ma", "match");
     assert!(text.contains("\n    match value {\n") && !text.contains("value.ma"), "{text}");
+    // The server's arms once it knows the type, until then one for everything: the server's or the IDE's own template.
+    let arms = ["        Some(_) => {},\n        None => {},\n    }\n", "        _ => {},\n    }\n"];
+    assert!(arms.iter().any(|arms| text.contains(&format!("match value {{\n{arms}"))), "{text}");
 
     let text = take(&mut rig, &state, Position::new(0, 9), "Deb", "Debug");
     assert!(text.starts_with("#[derive(Debug)]\n"), "{text}");

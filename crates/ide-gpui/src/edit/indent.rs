@@ -8,11 +8,15 @@ use ide_workspace::editorconfig::{EditorConfigProps, IndentStyle};
 /// Svelte: so does an opening or branch tag of a block; a branch or closing tag after the caret goes back one.
 pub fn install_rules(cx: &mut gpui_kit::App) {
     use gpui_kit::base::input::{IndentationRules, LanguageConfig};
-    let rules = IndentationRules::new(regex::Regex::new(r"(:|-)\s*$").unwrap(), regex::Regex::new(r"a^").unwrap());
+    let rules = IndentationRules::new(
+        regex::Regex::new(r"(:|-)\s*$").expect("a valid pattern"),
+        regex::Regex::new(r"a^").expect("a valid pattern"),
+    );
     gpui_kit::component::input::set_language_config("yaml", LanguageConfig::default().indentation_rules(rules), cx);
     let rules = IndentationRules::new(
-        regex::Regex::new(r"[({\[]\s*$|\{\s*[#:](?:if|each|await|key|snippet|else|then|catch)\b.*\}\s*$").unwrap(),
-        regex::Regex::new(r"^\s*(?:[})\]]|\{\s*[:/][a-z])").unwrap(),
+        regex::Regex::new(r"[({\[]\s*$|\{\s*[#:](?:if|each|await|key|snippet|else|then|catch)\b.*\}\s*$")
+            .expect("a valid pattern"),
+        regex::Regex::new(r"^\s*(?:[})\]]|\{\s*[:/][a-z])").expect("a valid pattern"),
     );
     gpui_kit::component::input::set_language_config("svelte", LanguageConfig::default().indentation_rules(rules), cx);
 }
@@ -21,7 +25,7 @@ pub fn install_rules(cx: &mut gpui_kit::App) {
 /// the tag that opens its block. Returns the blank span to replace and the new indent.
 pub fn dedent_svelte(text: &str, at: usize) -> Option<(std::ops::Range<usize>, String)> {
     static TAG: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"\{\s*([#:/])([a-z]+)").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\{\s*([#:/])([a-z]+)").expect("a valid pattern"));
     let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
     let content = text[line..end].trim();

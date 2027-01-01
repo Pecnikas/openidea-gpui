@@ -87,6 +87,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github
+      - name: Check the script that decides
+        run: .github/scripts/what-to-test.test.sh
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -148,6 +150,9 @@ jobs:
       - name: Every ignored test is in a list
         if: '!cancelled()'
         run: cargo test --locked -p ide-core --test ignored_tests
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux:
     name: Linux (ide-host and ide-lsp tests)
@@ -194,6 +199,9 @@ jobs:
         if: always() && runner.environment == 'self-hosted'
         shell: bash
         run: .github/scripts/selfhosted/cleanup.sh
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux-rest:
     name: Linux (tests of the rest of the workspace)
@@ -245,6 +253,9 @@ jobs:
         with:
           path: ~/.m2/repository
           key: ${{ steps.maven-cache.outputs.cache-primary-key }}
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   linux-gpui:
     name: Linux (ide-gpui tests ${{ matrix.shard }})
@@ -284,6 +295,9 @@ jobs:
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   # The tests turn on features of 15 packages (`testing` of ide-core among them), so they do not show whether the
   # program that ships compiles. Checked, not built: nothing runs it here.
@@ -302,6 +316,9 @@ jobs:
           compiler-cache: "true"
       - name: Check
         run: cargo check --locked -p ide-gpui -p ide-host --bins
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   macos:
     name: macOS arm64 (Linux exclusions)
@@ -338,6 +355,9 @@ jobs:
             [ ! -d "$d" ] || sudo mv "$d" "$d.hidden"
           done
           "$(brew --prefix bash)/bin/bash" .github/scripts/cargo-test-each.sh --only .github/linux-test-skips.txt ide-gpui
+      - name: What the compiler cache did
+        if: always() && runner.environment == 'github-hosted'
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
 
   # `runs-on` cannot fall back: a job for a runner that is offline would wait for a day. Once everything else is done
   # it has waited for an hour, and is given up; the run ends as cancelled, never as passed.
@@ -364,7 +384,9 @@ jobs:
   # The one check to require: the jobs above may be skipped, which alone would leave a required check waiting or
   # count as passed.
   passed:
-    name: CI passed
+    # A run that does nothing (the condition of the job `where`) must not report under this name: GitHub takes a
+    # skipped check for a passed one, over a run of the same commit that failed or is not through.
+    name: ${{ needs.where.result == 'skipped' && 'CI did not run' || 'CI passed' }}
     needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
     if: always() && needs.where.result != 'skipped'
     runs-on: ubuntu-24.04

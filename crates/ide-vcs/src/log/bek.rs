@@ -117,7 +117,7 @@ pub(crate) fn sort(parents: &[Vec<usize>], times: &[i64], heads: &[usize]) -> Ve
     let mut result = vec![0; n];
     let mut offset = n;
     while let Some(Reverse((_, b))) = queue.pop() {
-        let start = prepared[b].take().unwrap();
+        let start = prepared[b].take().expect("a queued branch was prepared");
         let part = &branches[b][start..remaining[b]];
         offset -= part.len();
         result[offset..offset + part.len()].copy_from_slice(part);

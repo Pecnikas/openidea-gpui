@@ -47,10 +47,12 @@ const MODULE_FILES: [&str; 8] = [
     "pyproject.toml",
 ];
 
-static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\p{L}_$][\w$.]*)").unwrap());
-static CLASS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|\s)(?:class|object|interface|enum|record|trait)\s+([\p{L}_$][\w$]*)").unwrap());
-static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)//[^\n]*|/\*.*?\*/").unwrap());
+static PACKAGE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\p{L}_$][\w$.]*)").expect("a valid pattern"));
+static CLASS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:^|\s)(?:class|object|interface|enum|record|trait)\s+([\p{L}_$][\w$]*)").expect("a valid pattern")
+});
+static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)//[^\n]*|/\*.*?\*/").expect("a valid pattern"));
 
 /// `path` from `root`; a path outside it stays absolute.
 fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
@@ -300,13 +302,13 @@ impl Workspace {
             .map(|tool| {
                 let (this, tool) = (this.clone(), tool.clone());
                 let detail = if tool.description.is_empty() { tool.program.clone() } else { tool.description.clone() };
-                crate::ui::quick::Item {
+                crate::navigate::quick::Item {
                     label: tool.name.clone(),
                     detail,
                     path: PathBuf::new(),
                     pos: None,
                     find: None,
-                    run: Some(crate::ui::quick::ItemRun::new(move |_, cx| {
+                    run: Some(crate::navigate::quick::ItemRun::new(move |_, cx| {
                         this.update(cx, |w, cx| w.run_external_tool(&tool, cx)).ok();
                     })),
                     pinned: false,

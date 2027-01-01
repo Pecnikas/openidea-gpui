@@ -14,13 +14,13 @@ const ESC: char = '\u{e01b}';
 const BEL: char = '\u{e007}';
 
 static REFERENCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?is)<!\[CDATA\[.*?\]\]>|(?:&#(?:x[\da-f]+|\d+);)+").unwrap());
+    LazyLock::new(|| Regex::new(r"(?is)<!\[CDATA\[.*?\]\]>|(?:&#(?:x[\da-f]+|\d+);)+").expect("a valid pattern"));
 static SEQUENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new("\u{e01b}(?:\\][^\u{e007}\u{e01b}\n]*(?:\u{e007}|\u{e01b}\\\\)|\\[[0-?]*[ -/]*[@-~]|[@-Z\\\\^_])")
-        .unwrap()
+        .expect("a valid pattern")
 });
-static JAVA_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^java:\w+://([^/]+)").unwrap());
-static FILE_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^file://(.+?)(?::(\d+))?$").unwrap());
+static JAVA_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^java:\w+://([^/]+)").expect("a valid pattern"));
+static FILE_URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^file://(.+?)(?::(\d+))?$").expect("a valid pattern"));
 
 pub struct Imported {
     pub results: Results,

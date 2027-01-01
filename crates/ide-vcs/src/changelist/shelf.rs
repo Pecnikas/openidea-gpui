@@ -640,7 +640,7 @@ pub(crate) fn capture_stash(r: &Repo, options: AutomaticShelf, name: &str, stash
     let pack = run(r.root(), &["pack-objects", "--stdout", "--revs"], Some(revisions.as_bytes()))?.stdout;
     let mut archive = tempfile::Builder::new().prefix(".snapshot-").tempfile_in(&options.directory)?;
     archive.write_all(&pack)?;
-    let filename = archive.path().file_name().unwrap().to_string_lossy().into_owned();
+    let filename = archive.path().file_name().unwrap_or_default().to_string_lossy().into_owned();
     let mut saved = SavedShelves {
         directory: options.directory,
         entries: Vec::new(),

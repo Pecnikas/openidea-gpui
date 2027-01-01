@@ -8,7 +8,7 @@ use ide_gpui::lang::dotnet::assembly::{AssemblyView, tab_key};
 use std::path::PathBuf;
 
 fn on_path(name: &str) -> Option<PathBuf> {
-    std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join(name)).find(|p| p.is_file())
+    ide_core::process::find_executable(name, &std::env::var_os("PATH")?)
 }
 
 /// A framework assembly every .NET install brings.
@@ -27,7 +27,7 @@ fn view(rig: &common::Rig) -> gpui_kit::Entity<AssemblyView> {
 
 #[gpui_kit::test]
 fn an_assembly_opens_as_its_types_and_a_native_library_does_not(cx: &mut TestAppContext) {
-    let Some(source) = assembly() else { return common::skipped("the .NET SDK is not installed") };
+    let Some(source) = assembly() else { return common::skipped("dotnet", "the .NET SDK is not installed") };
     let bytes = std::fs::read(source).unwrap();
     let mut rig = rig_with(cx, &[("lib.dll", &bytes), ("native.dll", b"MZ\0\0not an assembly")]);
     rig.trust();
@@ -46,9 +46,9 @@ fn an_assembly_opens_as_its_types_and_a_native_library_does_not(cx: &mut TestApp
 
 #[gpui_kit::test]
 fn enter_decompiles_the_selected_type(cx: &mut TestAppContext) {
-    let Some(source) = assembly() else { return common::skipped("the .NET SDK is not installed") };
+    let Some(source) = assembly() else { return common::skipped("dotnet", "the .NET SDK is not installed") };
     if on_path("ilspycmd").is_none() {
-        return common::skipped("ilspycmd is not installed");
+        return common::skipped("ilspycmd", "ilspycmd is not installed");
     }
     let bytes = std::fs::read(source).unwrap();
     let mut rig = rig_with(cx, &[("lib.dll", &bytes)]);
