@@ -7,6 +7,8 @@ const CASE_FOLD: i32 = -200;
 const BY_WORD: i32 = -100;
 const NOT_START: i32 = -700;
 const GAP: i32 = -1100;
+/// Characters of a candidate that are looked at.
+const MAX_SCORED: usize = 200;
 
 #[derive(Debug, PartialEq)]
 pub struct Match {
@@ -80,7 +82,7 @@ pub fn fuzzy(pattern: &str, word: &str) -> Option<Match> {
     }
     let mut any = Vec::new();
     if direct.is_none() {
-        for (i, &next) in w.iter().enumerate().take(200) {
+        for (i, &next) in w.iter().enumerate().take(MAX_SCORED) {
             if any.len() >= len {
                 break;
             }
@@ -96,7 +98,7 @@ pub fn fuzzy(pattern: &str, word: &str) -> Option<Match> {
     let (mut adjacent_to, mut adjacent_start, mut adjacent_end) = (0, None, 0);
     let has_lower = w.iter().any(|c| c.is_ascii_lowercase());
     let mut prev = Kind::NonWord;
-    for (i, &next) in w.iter().enumerate().take(200) {
+    for (i, &next) in w.iter().enumerate().take(MAX_SCORED) {
         if by_word.len() >= len {
             break;
         }
