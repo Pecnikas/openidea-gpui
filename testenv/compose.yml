@@ -27,7 +27,7 @@ services:
       <<: *health
       test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
 
-  # One server connection per client is not kept: transaction pooling.
+  # Transaction pooling: a client gets any server connection for each transaction.
   pgbouncer:
     <<: *disposable
     image: testenv:services
@@ -163,7 +163,7 @@ configs:
   pgbouncer:
     content: |
       [databases]
-      * = host=postgres port=5432
+      * = host=postgres port=5432 user=postgres
       [pgbouncer]
       listen_addr = *
       listen_port = 6432
