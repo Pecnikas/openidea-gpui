@@ -35,6 +35,9 @@ impl Node {
     }
 }
 
+/// How deep elements may nest; svn uses about six levels. Dropping a [`Node`] recurses.
+const MAX_DEPTH: usize = 64;
+
 /// The document element of `xml`.
 pub(crate) fn parse(xml: &[u8]) -> IdeResult<Node> {
     let xml = std::str::from_utf8(xml).map_err(|e| IdeError::internal(format!("svn printed invalid UTF-8: {e}")))?;
@@ -43,6 +46,9 @@ pub(crate) fn parse(xml: &[u8]) -> IdeResult<Node> {
     let mut stack: Vec<Node> = vec![Node::default()];
     loop {
         match reader.read_event().map_err(invalid)? {
+            Event::Start(_) if stack.len() > MAX_DEPTH => {
+                return Err(IdeError::internal("unreadable svn XML: it nests too deep"));
+            }
             Event::Start(e) => stack.push(element(&e)?),
             Event::Empty(e) => {
                 let node = element(&e)?;
@@ -529,6 +535,15 @@ pub(crate) fn time_ms(text: &str) -> Option<f64> {
     let mut t = time.split(':');
     let (h, min) = (t.next()?.parse::<i64>().ok()?, t.next()?.parse::<i64>().ok()?);
     let secs: f64 = t.next()?.parse().ok()?;
+    let in_range = (0..=9999).contains(&y)
+        && (1..=12).contains(&m)
+        && (1..=31).contains(&day)
+        && (0..24).contains(&h)
+        && (0..60).contains(&min)
+        && (0.0..61.0).contains(&secs);
+    if !in_range {
+        return None;
+    }
     // Days from the civil date (Howard Hinnant's algorithm).
     let y = if m <= 2 { y - 1 } else { y };
     let era = y.div_euclid(400);
@@ -838,6 +853,27 @@ with body</msg>
             (lists[0].1[1].name.as_str(), lists[0].1[1].revision, lists[0].1[1].author.as_str(), lists[0].1[1].size),
             ("notes.txt", Some(14), "bob", Some(42))
         );
+    }
+
+    #[test]
+    fn a_date_that_cannot_be_is_no_time() {
+        for text in [
+            "443115055299-01-02T03:00:00Z",
+            "2024-13-02T03:00:00Z",
+            "2024-01-32T03:00:00Z",
+            "2024-01-02T24:00:00Z",
+            "2024-01-02T03:60:00Z",
+            "2024-01-02T03:00:NaNZ",
+        ] {
+            assert_eq!(time_ms(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn xml_nested_too_deep_is_refused() {
+        let nested = |n: usize| parse(format!("{}{}", "<a>".repeat(n), "</a>".repeat(n)).as_bytes());
+        assert!(nested(50).is_ok());
+        assert!(nested(100_000).unwrap_err().message.contains("too deep"));
     }
 
     #[test]
