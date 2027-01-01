@@ -110,3 +110,9 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/highlighter/input_adapter.rs` | `next_branch_row`: a Svelte block folds up to its next `{:else}`, `{:then}` or `{:catch}` | each branch folds on its own |
 | `src/setting/{group,item}.rs` | the part of an option's title that matches the search is highlighted | the search of Settings shows why an option is listed |
 | `src/menu/popup_menu.rs` | the menu height limit reads `viewport_size` (zoomed) instead of `window_bounds` (OS points) | menu height under IDE zoom |
+
+## tree-sitter-kotlin-ng 1.2.0
+
+| file | what | why |
+|---|---|---|
+| `grammar.js`, `src/scanner.c` (and the generated `src/parser.c`, `src/node-types.json`) | newer syntax, soft keywords as names, and where a line ends; listed in its `OPENIDEA.md` | one construct the grammar did not know left the rest of a file without colours and structure |

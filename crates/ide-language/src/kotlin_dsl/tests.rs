@@ -48,6 +48,7 @@ fn a_server_has_the_style_of_its_marker() {
             "ExtensionCall: install",
             "PackageProperty: StatusPages",
             "Dsl(1): exception",
+            "SuspendCall: respondText",
             "Dsl(1): routing",
             "Dsl(1): route",
             "PathParameter: {version}",
@@ -55,12 +56,16 @@ fn a_server_has_the_style_of_its_marker() {
             "PathParameter: {id}",
             "PathParameter: {name?}",
             "InstanceProperty: call",
+            "SuspendCall: respond",
             "InstanceProperty: call",
             "Dsl(1): post",
             "InstanceProperty: call",
+            "SuspendCall: respond",
             "InstanceProperty: call",
+            "SuspendCall: receive",
             "ExtensionCall: webSocket",
             "InstanceProperty: incoming",
+            "SuspendCall: send",
         ]
     );
 }
@@ -95,12 +100,14 @@ class Shop(private val cache: Map<String, String>) {
     assert_eq!(
         words(text),
         [
+            "InstanceProperty: cache",
             "InstanceProperty: web",
             "Dsl(1): HttpClient",
             "Dsl(1): install",
             "PackageProperty: HttpTimeout",
             "MutableProperty: requestTimeoutMillis",
             "InstanceProperty: web",
+            "SuspendCall: get",
             "ExtensionCall: header",
             "ExtensionCall: setBody",
             "InstanceProperty: cache",
@@ -179,10 +186,15 @@ suspend fun run() = supervisorScope {
         words(text),
         [
             "PackageCall: flow",
+            "SuspendCall: emit",
+            "SuspendCall: delay",
             "ExtensionCall: onEach",
+            "SuspendCall: supervisorScope",
             "ExtensionCall: launch",
             "PackageCall: ticks",
+            "SuspendCall: collect",
             "PackageCall: println",
+            "SuspendCall: withContext",
             "Label: @withContext",
         ]
     );
@@ -216,11 +228,12 @@ fun use() = "a".label("b", 1) { it }
     assert_eq!(
         words(text),
         [
-            "Annotation: JvmName",
+            "Annotation: @file:JvmName",
             "PackageProperty: LIMIT",
             "MutablePackageProperty: count",
             "Annotation: @Deprecated",
             "NamedArgument: message =",
+            "InstanceProperty: name",
             "MutableProperty: open",
             "InstanceProperty: all",
             "PackageCall: listOf",
@@ -285,6 +298,7 @@ fun Route.site() {
             "InstanceProperty: call",
             "ExtensionCall: header",
             "InstanceProperty: call",
+            "SuspendCall: respondHtml",
             "Dsl(2): head",
             "Dsl(2): title",
             "Dsl(2): body",
@@ -487,4 +501,86 @@ fn the_body_of_a_class_is_no_lambda() {
     let found = kotlin_paints(text, KtorVersion::default());
     let braces = found.iter().filter(|(_, role)| *role == KotlinRole::LambdaBrace);
     assert_eq!(braces.map(|(range, _)| range.start).collect::<Vec<_>>(), [text.find("{ 1").unwrap(), text.len() - 1]);
+}
+
+#[test]
+fn suspending_calls_have_a_role_of_their_own() {
+    let text = r#"
+import io.ktor.server.routing.*
+import io.ktor.server.sse.sse
+import io.ktor.sse.ServerSentEvent
+import io.ktor.utils.io.*
+import kotlinx.coroutines.*
+
+val bytes = "a".toByteArray()
+suspend fun load(): Int = 1
+suspend fun Int.twice() = load()
+
+fun Route.site() {
+    sse("/events") { send(ServerSentEvent("ready")) }
+    get("/x") { async { 1 }.await().twice(); launch { }.join(); job.join(); list.join() }
+}
+fun names(list: List<String>) = list.join()
+"#;
+    let found = words(text);
+    let suspends: Vec<&str> = found.iter().filter_map(|w| w.strip_prefix("SuspendCall: ")).collect();
+    assert_eq!(suspends, ["load", "send", "await", "twice", "join", "join"]);
+}
+
+#[test]
+fn infix_functions_of_the_file_and_of_libraries_are_known() {
+    let text = "import org.koin.dsl.bind\ninfix fun Int.plus2(b: Int) = this\nclass A { infix fun meet(b: A) = b }\n\
+                fun f(a: A) { a meet a; 1 plus2 2; x zip y; 1 and 2 shl 3; single { A() } bind B::class; if (a) to(b) }";
+    assert_eq!(words(text), ["ExtensionCall: plus2", "ExtensionCall: zip", "Dsl(1): bind"]);
+}
+
+#[test]
+fn type_parameters_are_known_in_what_they_are_declared_for() {
+    let text = "class Box<out T : Any>(val value: T) {\n    fun <R> map(f: (T) -> R): Box<R> = Box(f(value))\n\
+                \n    fun T.other(r: R) = T::class\n}\ninline fun <reified K, in V> f(k: K): Map<K, V>\n    where K : V = g<K>()\n\
+                val <E> List<E>.first: E get() = this[0]\nval x: T = E\ntypealias Of<A> = Map<A, T>\n";
+    let found = words(text);
+    let names = found.iter().filter_map(|w| w.strip_prefix("TypeParameter: "));
+    assert_eq!(names.collect::<String>(), "TTRTRRTTKVKKVKVKEEEAA");
+}
+
+#[test]
+fn an_annotation_is_whole() {
+    let text = "@file:Suppress(\"a\")\n@JvmInline value class A(@get:JvmName(\"b\") val b: List<@UnsafeVariance Int>)\n\
+                @a.b.Single class B";
+    let found = words(text);
+    let names: Vec<&str> = found.iter().filter_map(|w| w.strip_prefix("Annotation: ")).collect();
+    assert_eq!(names, ["@file:Suppress", "@JvmInline", "@get:JvmName", "@UnsafeVariance", "@a.b.Single"]);
+}
+
+#[test]
+fn lexemes_need_no_syntax() {
+    use super::{KotlinLexeme::*, kotlin_lexemes};
+    let text = "/** D */ data class A(\n  val s = \"a\\n${if (x) 'c' else 0x1F}\" }}} ((\n  // c\n  private fun f() = data.open.get(null)\n  \
+                get() = 1\n  value = object : B() {}";
+    let found: Vec<_> = kotlin_lexemes(text).into_iter().map(|(range, kind)| (&text[range], kind)).collect();
+    let want = [
+        ("/** D */", DocComment),
+        ("data", Keyword),
+        ("class", Keyword),
+        ("A", Type),
+        ("val", Keyword),
+        ("\"", String),
+        ("a", String),
+        ("\\n", Escape),
+        ("if", Keyword),
+        ("'c'", String),
+        ("else", Keyword),
+        ("0x1F", Number),
+        ("\"", String),
+        ("// c", Comment),
+        ("private", Keyword),
+        ("fun", Keyword),
+        ("f", Function),
+        ("null", Constant),
+        ("get", Keyword),
+        ("1", Number),
+        ("object", Keyword),
+    ];
+    assert_eq!(found, want);
 }
