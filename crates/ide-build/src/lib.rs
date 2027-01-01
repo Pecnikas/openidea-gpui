@@ -5,6 +5,8 @@
 //! and merges what the last sync ([`sync_maven`] / [`sync_gradle`], which run
 //! Maven / Gradle in the background) cached for the project.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub use android::android_preview;
 use gradle::gradle_deps;
 pub use jbuild::{application_update, bytecode};
