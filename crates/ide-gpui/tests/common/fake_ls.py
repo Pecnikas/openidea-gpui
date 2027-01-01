@@ -12,6 +12,8 @@ import pathlib
 import re
 import sys
 import time
+import urllib.parse
+import urllib.request
 
 docs = {}
 asked = {}
@@ -56,6 +58,11 @@ def publish(uri):
     if out or uri in published:
         published.add(uri)
         send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": out}})
+
+
+def path_of(uri):
+    # On Windows the path of a URI has a slash before the drive.
+    return pathlib.Path(urllib.request.url2pathname(urllib.parse.urlparse(uri).path))
 
 
 def lines_of(uri):
@@ -308,7 +315,7 @@ def handle(req):
         uri, pos = asked_at["textDocument"]["uri"], asked_at["range"]["start"]
         if "callers" in params["data"]["id"]:
             changes = {}
-            for path in pathlib.Path(uri[len("file://"):]).parent.glob("*.rs"):
+            for path in path_of(uri).parent.glob("*.rs"):
                 text = docs.get(path.as_uri()) or path.read_text()
                 new = re.sub(r"next\((\w)\)", r"\1 + 1", re.sub(r"fn next.*", "", text))
                 whole = {"start": {"line": 0, "character": 0}, "end": {"line": text.count("\n"), "character": 0}}
