@@ -21,7 +21,8 @@ fn logical_lines(text: &str) -> Vec<(usize, String)> {
 
 /// `command` without what may stand before it: spaces, colons and `silent!`.
 fn bare(command: &str) -> &str {
-    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:[\s:]|sil(?:ent)?!?\s)+").unwrap());
+    static LEAD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(?:[\s:]|sil(?:ent)?!?\s)+").expect("a valid pattern"));
     command[LEAD.find(command).map_or(0, |m| m.end())..].trim_end()
 }
 
@@ -58,7 +59,7 @@ fn block(statement: &str) -> Option<(Block, &str)> {
             (Block::End, r"^end(?:f[unction]*|for|w[hile]*|t(?:ry?)?)\b"),
             (Block::Finish, r"^fini(?:sh?)?\b"),
         ]
-        .map(|(b, re)| (b, Regex::new(re).unwrap()))
+        .map(|(b, re)| (b, Regex::new(re).expect("a valid pattern")))
         .into()
     });
     WORDS.iter().find_map(|(b, re)| Some((*b, &statement[re.find(statement)?.end()..])))
@@ -67,15 +68,17 @@ fn block(statement: &str) -> Option<(Block, &str)> {
 /// The commands of one line: `if has('ide') | set nu | endif` holds three, a line without a block is one.
 fn statements(line: &str) -> Vec<&str> {
     // Another line that closes a block after its own command: `call F() | endif`.
-    static CLOSING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"\|[\s:]*(?:endif|endfor|endw\w*|endt\w*)\s*(?:$|[|"])"#).unwrap());
+    static CLOSING: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\|[\s:]*(?:endif|endfor|endw\w*|endt\w*)\s*(?:$|[|"])"#).expect("a valid pattern")
+    });
     // Commands that take the rest of the line, bars included.
     static WHOLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:au(?:tocmd)?|com(?:mand)?|norm(?:al)?|lua|py\w*|(?:arg|buf|tab|win|c|cf|l|lf)do)\b").unwrap()
+        Regex::new(r"^(?:au(?:tocmd)?|com(?:mand)?|norm(?:al)?|lua|py\w*|(?:arg|buf|tab|win|c|cf|l|lf)do)\b")
+            .expect("a valid pattern")
     });
     // Commands with strings, where a bar or a comment's quote counts. In `nnoremap " x` a quote is a key.
     static STRINGS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:let|cons\w*|unl\w*|ec\w*|exe\w*|cal\w*)\b").unwrap());
+        LazyLock::new(|| Regex::new(r"^(?:let|cons\w*|unl\w*|ec\w*|exe\w*|cal\w*)\b").expect("a valid pattern"));
     let blocks = |s: &str| block(s).is_some_and(|(b, _)| !matches!(b, Block::Function | Block::Finish));
     if !blocks(line) && !CLOSING.is_match(line) {
         return vec![line];
@@ -113,7 +116,8 @@ fn statement_end(text: &str, strings: bool) -> usize {
 /// The line that ends the text started by `lua << EOF` or `let x =<< trim END`.
 fn heredoc(line: &str) -> Option<String> {
     static START: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"^(?:let\s[^='"]+=|(?:lua|py|rub|perl|tcl|mz)\w*\s*)<<\s*(?:(?:trim|eval)\s+)*(\S*)$"#).unwrap()
+        Regex::new(r#"^(?:let\s[^='"]+=|(?:lua|py|rub|perl|tcl|mz)\w*\s*)<<\s*(?:(?:trim|eval)\s+)*(\S*)$"#)
+            .expect("a valid pattern")
     });
     let marker = START.captures(line)?[1].to_owned();
     Some(if marker.is_empty() { ".".into() } else { marker })
@@ -289,7 +293,8 @@ fn has(feature: &str, os: &str) -> Option<bool> {
 
 /// `text =~ pattern` for patterns of plain words, `.`, `.*`, `\|`, `\c`, `^` and `$`.
 fn matches(text: &str, pattern: &str, ignore_case: bool) -> Option<bool> {
-    static PLAIN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\^?(?:[\w\s-]|\\[cC|]|\.\*?)*\$?$").unwrap());
+    static PLAIN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^\^?(?:[\w\s-]|\\[cC|]|\.\*?)*\$?$").expect("a valid pattern"));
     if !PLAIN.is_match(pattern) {
         return None;
     }

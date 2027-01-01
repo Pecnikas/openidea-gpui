@@ -975,8 +975,8 @@ impl InspectPanel {
     pub fn open_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let target = match &self.selected {
             Some(Node::Problem(_, _, path, at, _)) => Some((path.clone(), *at)),
-            Some(Node::File(..)) => {
-                let under = problems_under(&self.groups(), self.selected.as_ref().unwrap());
+            Some(file @ Node::File(..)) => {
+                let under = problems_under(&self.groups(), file);
                 under.into_iter().next().and_then(|(path, ds)| ds.first().map(|d| (path, d.range.start)))
             }
             Some(node) => {
