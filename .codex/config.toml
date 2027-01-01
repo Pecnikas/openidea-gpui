@@ -1,0 +1,24 @@
+#:schema https://raw.githubusercontent.com/openai/codex/rust-v0.180.0/codex-rs/core/config.schema.json
+# Codex reads this once the project is trusted. The hooks need a review in /hooks, again after each change.
+# Plugins are in .agents/plugins/marketplace.json, with the same commits as in .claude/settings.json.
+
+[mcp_servers.context7]
+url = "https://mcp.context7.com/mcp"
+enabled_tools = ["resolve-library-id", "query-docs"]
+
+# A Git alias runs in the shell that comes with Git and in the root of the checkout, on Windows too.
+[[hooks.SessionStart]]
+matcher = "startup|resume|clear|compact"
+
+[[hooks.SessionStart.hooks]]
+type = "command"
+command = 'git -c "alias.agent-hook=!sh .agents/hooks/session-start.sh" agent-hook'
+timeout = 20
+
+[[hooks.PostToolUse]]
+matcher = "apply_patch"
+
+[[hooks.PostToolUse.hooks]]
+type = "command"
+command = 'git -c "alias.agent-hook=!perl .agents/hooks/format-rust.pl" agent-hook'
+timeout = 10
