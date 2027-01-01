@@ -25,6 +25,7 @@ pub mod catalog;
 pub mod cataloglookup;
 pub mod checkregexp;
 pub mod chooser;
+pub mod cinames;
 pub mod clone;
 pub mod closetag;
 pub mod cmake;

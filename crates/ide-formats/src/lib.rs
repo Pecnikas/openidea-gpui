@@ -3,6 +3,7 @@
 //! Nothing here keeps state: a document is parsed for a check or a completion and dropped afterwards. The only thing
 //! worth keeping is a [`schema::Schema`], which the caller owns.
 
+pub mod ci;
 mod complete;
 pub mod compose;
 mod conf;
@@ -19,6 +20,7 @@ pub mod proto;
 pub mod requirements;
 mod rules;
 pub mod schema;
+mod stages;
 mod suggest;
 pub mod support;
 pub mod toml;
@@ -384,9 +386,29 @@ pub fn definition(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<T
     }
 }
 
-/// The usages of the name at `offset`, when that takes more than [`names`].
-pub fn references(file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
-    file.format.support().map(|s| s.references(file, offset, context)).unwrap_or_default()
+/// The usages of the name at `offset`, when that takes more than [`names`]. `declaration`: with the places that declare
+/// it, for a stage of a Dockerfile.
+pub fn references(file: File<'_>, offset: usize, context: &Context<'_>, declaration: bool) -> Vec<Target> {
+    match file.format {
+        Format::Dockerfile | Format::Yaml => stages::references(file, offset, context, declaration),
+        format => format.support().map(|s| s.references(file, offset, context)).unwrap_or_default(),
+    }
+}
+
+/// The name at `offset` that Rename changes with [`renamed`], also in other files.
+pub fn renamable(file: File<'_>, offset: usize, context: &Context<'_>) -> Option<Span> {
+    match file.format {
+        Format::Dockerfile | Format::Yaml => stages::renamable(file, offset, context),
+        format => format.support()?.renamable(file, offset, context),
+    }
+}
+
+/// What changes when the name at `offset` becomes `name`, when that takes more than [`names`].
+pub fn renamed(file: File<'_>, offset: usize, name: &str, context: &Context<'_>) -> Vec<Change> {
+    match file.format {
+        Format::Dockerfile | Format::Yaml => stages::renamed(file, offset, name, context),
+        format => format.support().map(|s| s.renamed(file, offset, name, context)).unwrap_or_default(),
+    }
 }
 
 /// What the caret can become.

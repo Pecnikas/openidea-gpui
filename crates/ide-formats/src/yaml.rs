@@ -43,6 +43,7 @@ enum Frame {
         start: usize,
         end: usize,
         anchor: usize,
+        tagged: bool,
         items: Vec<Node>,
     },
     Object {
@@ -345,8 +346,9 @@ impl Builder<'_> {
                 };
                 self.add(Node::new(place, data), anchor, raw);
             }
-            Event::SequenceStart(anchor, _) => {
-                self.frames.push(Frame::Array { start: span.start, end: span.end, anchor, items: Vec::new() });
+            Event::SequenceStart(anchor, tag) => {
+                let tagged = local(tag.as_ref());
+                self.frames.push(Frame::Array { start: span.start, end: span.end, anchor, tagged, items: Vec::new() });
             }
             Event::MappingStart(anchor, _) => self.frames.push(Frame::Object {
                 start: span.start,
@@ -357,9 +359,9 @@ impl Builder<'_> {
                 key: None,
             }),
             Event::SequenceEnd => {
-                if let Some(Frame::Array { start, end, anchor, items }) = self.frames.pop() {
+                if let Some(Frame::Array { start, end, anchor, tagged, items }) = self.frames.pop() {
                     let end = self.end_of(span, end.max(items.last().map_or(start, |n| n.span.end)));
-                    self.add(Node::new(start.min(end)..end, Data::Array(items)), anchor, None);
+                    self.add(Node { tagged, ..Node::new(start.min(end)..end, Data::Array(items)) }, anchor, None);
                 }
             }
             Event::MappingEnd => {
