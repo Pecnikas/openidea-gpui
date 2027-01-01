@@ -55,7 +55,7 @@ runs:
     # The cache above holds the crates of the registry. This one holds those of vendor/ and the workspace, each by what
     # went into it, so that a change compiles only what it touches. Every branch and pull request writes its own and
     # reads main's. The registry's thousand small crates stay out: GitHub takes 200 uploads a minute from a whole
-    # repository, which one job would use up, and loading such a crate takes about as long as compiling it.
+    # repository, and with them many entries, our own among them, would never be stored.
     - name: Install sccache
       if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
       shell: bash
