@@ -615,7 +615,7 @@ mod tests {
             "-Dstderr.encoding=UTF-8 -Dsun.stdout.encoding=UTF-8 -Dsun.stderr.encoding=UTF-8"
         );
         assert_eq!(java_analyzer_options("").matches("=UTF-8").count(), 4);
-        // What a pseudo-console in code page 936 makes of the UTF-8 bytes of 应用 (#9059).
+        // What a pseudo-console in code page 936 makes of the UTF-8 bytes of `应用` (#9059).
         let (mojibake, ..) = encoding_rs::GBK.decode("应用".as_bytes());
         assert_eq!(mojibake, "搴旂敤");
     }
