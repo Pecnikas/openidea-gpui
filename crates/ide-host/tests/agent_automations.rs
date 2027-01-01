@@ -600,13 +600,16 @@ fn setup_host_and_repo(base: &Path) -> (Arc<Host>, PathBuf) {
 }
 
 async fn wait_until(desc: &str, mut cond: impl FnMut() -> bool) {
-    for _ in 0..400 {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(60) {
         if cond() {
+            let took = started.elapsed();
+            assert!(took < Duration::from_secs(8), "late but there after {took:?}: {desc}");
             return;
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    panic!("timed out waiting for {desc}");
+    panic!("never: {desc}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
