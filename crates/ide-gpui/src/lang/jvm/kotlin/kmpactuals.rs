@@ -4,10 +4,10 @@
 
 use crate::code::refactor::editpreview::{self, Handlers, Row, Spec};
 use crate::edit::editor::DocView;
-use crate::lang::jvm::kotlin::kmp::{self, Dest, Landing};
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
+use ide_buildfiles::kmp::{self, Dest, Landing};
 use ide_core::{FileEdit, IdeError, LanguageId, Pos, Range, TextEdit, WorkspaceEdit};
 use ide_host::ops;
 use ide_language::ActualStub;
@@ -58,7 +58,7 @@ fn plan(ctx: &Ctx, overlay: &HashMap<PathBuf, String>) -> Result<Plan, String> {
     let read = |p: &Path| read_with(overlay, p);
     let text = read(&ctx.path).ok_or("The file is gone")?;
     let lang = LanguageId::new("kotlin");
-    let stub = match crate::edit::literals::SYNTAX.kotlin_actual_stub(&lang, &text, ctx.caret) {
+    let stub = match ide_edit::literals::SYNTAX.kotlin_actual_stub(&lang, &text, ctx.caret) {
         Ok(Some(stub)) => stub,
         Ok(None) => return Err(NOT_EXPECT.into()),
         Err(why) => return Err(format!("Cannot generate actuals: {why}")),
@@ -69,7 +69,7 @@ fn plan(ctx: &Ctx, overlay: &HashMap<PathBuf, String>) -> Result<Plan, String> {
         &ctx.set,
         &stub,
         &read,
-        &crate::edit::literals::SYNTAX,
+        &ide_edit::literals::SYNTAX,
         modelled.as_ref().map(|g| g.sets.as_slice()),
     )?;
     let from_folders = modelled.is_none();

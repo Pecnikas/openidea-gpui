@@ -1,11 +1,12 @@
 //! Passwords, tunnels and testing a connection.
 
+use super::route;
 use super::{DbManager, reject_duck_lake_password};
 use crate::conn::Pool;
 use crate::console::manual_session::Session;
 use crate::engine::snowflake;
 use crate::source::secrets::SecretStore;
-use crate::source::{DataSource, DbAuth, DbDriver, DbSsh, route, secrets};
+use crate::source::{DataSource, DbAuth, DbDriver, DbSsh, secrets};
 use crate::tools;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_ssh::{SshTarget, Tunnel};
@@ -252,8 +253,9 @@ impl DbManager {
             return version;
         }
         let version = match source.driver {
-            DbDriver::Jdbc => unreachable!("JDBC uses driver metadata"),
-            DbDriver::Mongodb => unreachable!("MongoDB answers a command"),
+            DbDriver::Jdbc | DbDriver::Mongodb => {
+                return Err(IdeError::internal(format!("{:?} tells its version without a query", source.driver)));
+            }
             DbDriver::Sqlite => "SELECT 'SQLite ' || sqlite_version()",
             DbDriver::Postgres | DbDriver::Clickhouse => "SELECT version()",
             DbDriver::Mysql => "SELECT CONCAT(@@version_comment, ' ', VERSION())",

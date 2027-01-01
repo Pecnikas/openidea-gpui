@@ -195,7 +195,7 @@ async fn binary_columns(
     if !carries_hex || !matches!(driver, DbDriver::Sqlite | DbDriver::Mysql | DbDriver::SqlServer) {
         return Ok(Vec::new());
     }
-    let rows = pool.rows(&sql::columns(driver, schema, table), MAX_META_ROWS).await?;
+    let rows = pool.rows(&sql::columns(driver, schema, table)?, MAX_META_ROWS).await?;
     Ok(rows
         .into_iter()
         .filter_map(|r| {

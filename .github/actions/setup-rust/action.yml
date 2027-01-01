@@ -9,6 +9,9 @@ inputs:
   save-cache:
     description: Whether this run saves the cache.
     default: "true"
+  nextest:
+    description: Whether the job runs tests with cargo-nextest. The project's own runner always has it.
+    default: "false"
   compiler-cache:
     description: >
       Whether sccache keeps what the compiler makes, crate by crate, in the cache of GitHub Actions. Only for
@@ -32,6 +35,10 @@ runs:
         rustup toolchain install "$version" --profile minimal --no-self-update
         rustup default "$version"
         rustc --version
+    - name: cargo-nextest
+      if: inputs.nextest == 'true' && runner.environment == 'github-hosted'
+      shell: bash
+      run: .github/scripts/install-nextest.sh
     - name: Linux libraries
       if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
@@ -45,9 +52,10 @@ runs:
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
-    # The cache above holds the crates of the registry, for one Cargo.lock. This one holds every crate by what went
-    # into it, so it also has those of vendor/ and the workspace, and the rest of another Cargo.lock. Every branch
-    # and pull request writes its own and reads main's.
+    # The cache above holds the crates of the registry. This one holds those of vendor/ and the workspace, each by what
+    # went into it, so that a change compiles only what it touches. Every branch and pull request writes its own and
+    # reads main's. The registry's thousand small crates stay out: GitHub takes 200 uploads a minute from a whole
+    # repository, and with them many entries, our own among them, would never be stored.
     - name: Install sccache
       if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
       shell: bash
@@ -78,4 +86,17 @@ runs:
     - name: Use sccache
       if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
       shell: bash
-      run: printf '\n[build]\nrustc-wrapper = "%s/sccache/sccache"\n' "$RUNNER_TEMP" >> .cargo/config.toml
+      run: |
+        cat > "$RUNNER_TEMP/sccache/own-crates" <<'SCRIPT'
+        #!/bin/bash
+        # Not sh: dash drops variables whose names have a hyphen, such as CARGO_BIN_EXE_openidea-server.
+        # Cargo starts it as `own-crates rustc <arguments>`, one of them the crate's main file.
+        for argument; do
+          case $argument in
+            */registry/src/*.rs | */git/checkouts/*.rs) exec "$@" ;;
+          esac
+        done
+        exec "${0%/*}/sccache" "$@"
+        SCRIPT
+        chmod +x "$RUNNER_TEMP/sccache/own-crates"
+        printf '\n[build]\nrustc-wrapper = "%s/sccache/own-crates"\n' "$RUNNER_TEMP" >> .cargo/config.toml

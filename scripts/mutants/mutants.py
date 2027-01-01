@@ -112,6 +112,14 @@ def check(plan):
         sys.exit("scripts/mutants/plan.toml names what is not there any more:\n  " + "\n  ".join(stale))
 
 
+def silent_targets(crate, name):
+    """Test targets of the crate that the plan does not name: what only they would catch counts as missed."""
+    named = {arg.removeprefix("--test=") for arg in crate.get("args", []) + crate.get("slow_args", [])}
+    tests = REPO / "crates" / name / "tests"
+    targets = [p.stem for p in tests.glob("*.rs")] + [p.parent.name for p in tests.glob("*/main.rs")]
+    return sorted(set(targets) - named)
+
+
 def command_plan(args):
     plan, out = load("plan.toml"), Path(args.out)
     check(plan)
@@ -151,7 +159,7 @@ def command_plan(args):
             found = [m for m in found if place(m) in in_diff]
         else:
             found = sample(found, args.sample or (None if files else crates[name].get("sample")), plan["seed"])
-        counts[name] = {"all": whole, "planned": len(found)}
+        counts[name] = {"all": whole, "planned": len(found), "silent": silent_targets(crates[name], name)}
         chosen += [{**m, "crate": name} for m in found]
     if args.select == "diff" and len(chosen) > plan["diff_limit"]:
         print(f"{len(chosen)} mutants in the diff: a fixed sample of {plan['diff_limit']}")
@@ -420,6 +428,9 @@ def command_report(args):
                      f"{sum(spent) / len(spent) if spent else 0:.1f} |")
     lines.append(f"| all | {sum(c['all'] for c in todo['counts'].values())} | {done} | {total['caught']} | {total['timeout']} | "
                  f"{total['missed']} | {total['equivalent']} | {total['unviable']} | {total['aborted']} | {score(total)} | |")
+    for name, counts in todo["counts"].items():
+        if counts["planned"] and counts.get("silent"):
+            lines += ["", f"{name} was not judged by its tests in {', '.join(counts['silent'])}."]
     for name, runs in baselines.items():
         for broken in [r["baseline"] for r in runs if not r["baseline"] or not r["baseline"]["ok"]][:1]:
             lines += ["", f"**{name}: the unchanged crate does not build or pass its tests here, so its mutants did not run.**"]

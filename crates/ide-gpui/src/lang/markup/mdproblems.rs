@@ -103,7 +103,7 @@ struct Labels<'t> {
 fn walk<'t>(text: &str, node: &'t Node, labels: &mut Labels<'t>, out: &mut Vec<Problem>) {
     // `#12` is an issue number, and `#` with U+FE0F or U+20E3 the start of a keycap emoji.
     static MISSING_SPACE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").unwrap());
+        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").expect("a valid pattern"));
     match node {
         Node::Paragraph(_) => {
             let at = span(node).start;
@@ -269,7 +269,7 @@ mod tests {
     use core::prelude::v1::test;
 
     fn found(text: &str) -> Vec<(&'static str, String)> {
-        let found = problems(&crate::edit::literals::SYNTAX, text);
+        let found = problems(&ide_edit::literals::SYNTAX, text);
         found.into_iter().map(|p| (p.producer, text[p.range].to_owned())).collect()
     }
 
@@ -277,7 +277,7 @@ mod tests {
     fn fixed(marked: &str) -> Option<String> {
         let at = marked.find('¦').unwrap();
         let text = marked.replacen('¦', "", 1);
-        let (_, carried) = fixes(&crate::edit::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
+        let (_, carried) = fixes(&ide_edit::literals::SYNTAX, &text, at..at, |_| true).into_iter().next()?;
         let edits: Vec<_> = carried.edits.into_iter().map(|(a, b, t)| (a..b, t)).collect();
         let mut out = crate::edit::actions::splice(&text, &edits);
         out.insert(carried.select.0, '¦');

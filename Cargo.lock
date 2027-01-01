@@ -6386,6 +6386,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-buildfiles"
+version = "0.1.56"
+dependencies = [
+ "dunce",
+ "ide-build",
+ "ide-core",
+ "ide-language",
+ "ide-run",
+ "ide-ssh",
+ "ide-vfs",
+ "ide-workspace",
+ "regex",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "ide-command"
 version = "0.1.56"
 dependencies = [
@@ -6485,7 +6502,6 @@ dependencies = [
  "ide-http",
  "ide-sdk",
  "ide-ssh",
- "ide-vfs",
  "libc",
  "mongodb",
  "notify",
@@ -6525,6 +6541,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "which",
+]
+
+[[package]]
+name = "ide-edit"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-language",
+ "ide-text",
+ "ide-workspace",
+ "regex",
+ "similar",
+ "tree-sitter",
 ]
 
 [[package]]
@@ -6639,11 +6668,13 @@ dependencies = [
  "ide-android",
  "ide-android-preview",
  "ide-build",
+ "ide-buildfiles",
  "ide-core",
  "ide-coverage",
  "ide-dap",
  "ide-db",
  "ide-docker",
+ "ide-edit",
  "ide-extension",
  "ide-formats",
  "ide-github",
@@ -7179,7 +7210,6 @@ dependencies = [
  "ide-core",
  "ide-jvm-attach",
  "ide-language",
- "ide-vfs",
  "ide-workspace",
  "libc",
  "parking_lot 0.12.5",

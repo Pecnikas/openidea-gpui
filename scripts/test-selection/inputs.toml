@@ -17,6 +17,7 @@ paths = [
   ".github/workflows/pr-check.yml", ".github/workflows/windows.yml",
   # Started by hand, by the nightly run or by the hooks, never by ci.yml.
   "deny.toml", "vendor/README.md", "testenv/**", "scripts/mutants/**", "scripts/flaky-hunt.py",
+  "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
   "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
 ]
 
@@ -47,6 +48,15 @@ paths = ["fixtures/**"]
 tests = [
   "ide-build", "ide-coverage", "ide-docker", "ide-formats", "ide-gpui", "ide-host", "ide-jdwp", "ide-language",
   "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
+]
+
+# The saved inputs of the fuzz targets, which the unit tests of the crates with targets run.
+[[input]]
+paths = ["fuzz/replay.rs", "fuzz/seeds/**", "fuzz/regressions/**"]
+tests = [
+  "ide-build", "ide-core", "ide-coverage", "ide-db", "ide-docker", "ide-extension", "ide-formats", "ide-heap",
+  "ide-http", "ide-jdwp", "ide-jsonrpc", "ide-notebook", "ide-profiler", "ide-ssh", "ide-svn", "ide-terminal",
+  "ide-text", "ide-vcs", "ide-vfs",
 ]
 
 [[input]]
@@ -87,11 +97,21 @@ tests = ["ide-host"]
 paths = ["crates/**/*.rs", "testenv/suites/**"]
 tests = ["ide-core:ignored_tests"]
 
+# Looks for test files that no test binary has.
+[[input]]
+paths = ["crates/**/*.rs"]
+tests = ["ide-core:test_modules"]
+
 # Source files that go to the root of the repository and choose from there what to read.
 [[computed]]
 file = "crates/ide-core/tests/ignored_tests.rs"
 target = "ignored_tests"
 reads = ["crates/**/*.rs", "testenv/suites/**"]
+
+[[computed]]
+file = "crates/ide-core/tests/test_modules.rs"
+target = "test_modules"
+reads = ["crates/**/*.rs"]
 
 [[computed]]
 file = "crates/ide-host/tests/**/distribution.rs"
@@ -136,7 +156,7 @@ packages = ["ide-host", "ide-lsp"]
 [jobs.linux-rest]
 except = ["ide-host", "ide-lsp", "ide-gpui"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
-ignore = ["ide-core:ignored_tests"]
+ignore = ["ide-core:ignored_tests", "ide-core:test_modules"]
 
 [jobs.linux-gpui]
 packages = ["ide-gpui"]

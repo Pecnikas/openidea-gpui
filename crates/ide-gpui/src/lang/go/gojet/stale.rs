@@ -22,10 +22,11 @@ pub struct Problem {
 }
 
 pub fn table(text: &str) -> Option<Table> {
-    static TABLE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)^var \w+ = new\w+\("([^"]*)", "([^"]*)", "[^"]*"\)"#).unwrap());
+    static TABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?m)^var \w+ = new\w+\("([^"]*)", "([^"]*)", "[^"]*"\)"#).expect("a valid pattern")
+    });
     static COLUMN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)^\s*\w+Column\s*=\s*\w+\.\w+\("([^"]*)"\)"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"(?m)^\s*\w+Column\s*=\s*\w+\.\w+\("([^"]*)"\)"#).expect("a valid pattern"));
     if !super::is_generated(text) {
         return None;
     }
@@ -43,8 +44,9 @@ pub fn table(text: &str) -> Option<Table> {
 /// The table that the names around the byte `caret` of `text` stand for, `table.Book.Title`, by its place in `files`,
 /// and the column. Anywhere else in one of the files it is that file's table.
 pub fn named_at<'a>(text: &str, caret: usize, files: impl Iterator<Item = &'a str>) -> Option<(usize, Option<String>)> {
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^var (\w+) = new\w+\(").unwrap());
-    static FIELD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*(\w+):\s*(\w+Column),\r?$").unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^var (\w+) = new\w+\(").expect("a valid pattern"));
+    static FIELD: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?m)^\s*(\w+):\s*(\w+Column),\r?$").expect("a valid pattern"));
     let files: Vec<&str> = files.collect();
     let part = |c: char| c.is_alphanumeric() || c == '_' || c == '.';
     let start = text[..caret].rfind(|c| !part(c)).map_or(0, |i| i + text[i..].chars().next().map_or(1, char::len_utf8));

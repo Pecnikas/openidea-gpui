@@ -1,6 +1,5 @@
-//! The Settings window (web: `features/settings/window/SettingsWindow.tsx`): a page tree with search,
-//! Global / This project scope, Apply / OK / Cancel and Reset, over the same `settings.toml` layers
-//! the web version writes (`ide_host::ops::project::settings_set`).
+//! The Settings window: a page tree with search, Global / This project scope, Apply / OK / Cancel and Reset, over the
+//! layers of `settings.toml` (`ide_host::ops::project::settings_set`).
 //!
 //! Pages come from a registry any feature adds to: build a [`PageSpec`] and call [`register`] from
 //! the feature's init (see `pages/` for the built-in ones). Edits stay in the dialog's [`Draft`]
@@ -484,7 +483,7 @@ impl Draft {
                     cx.notify();
                 });
                 if written.iter().any(|k| k.starts_with("debugger.builtInServer")) {
-                    crate::app::filelinks::apply(cx);
+                    crate::shell::entry::filelinks::apply(cx);
                 }
                 if !written.is_empty() {
                     draft.read(cx).backend.emit(IdeEvent::SettingsChanged { key: "settings.toml".into() });
@@ -516,12 +515,49 @@ fn write_config_file(config: &std::path::Path, name: &str, text: &str) -> std::i
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a file of the config directory"));
     }
     std::fs::create_dir_all(config)?;
+    let file = config.join(name);
+    // The pages show their defaults for a file that does not load: `text` lacks what it holds.
+    ide_core::user_file::keep_unless(&file, |bytes| loads(name, bytes))
+        .map_err(|e| std::io::Error::other(e.message))?;
     let tmp = config.join(format!(".{name}.tmp"));
     std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, config.join(name))
+    std::fs::rename(&tmp, file)
+}
+
+/// Whether the page of the config directory's file `name` could load `bytes`, else what is wrong with them.
+fn loads(name: &str, bytes: &[u8]) -> Result<(), String> {
+    use crate::edit::{snippets::templates, typing::emmet};
+    fn check<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<(), String> {
+        serde_json::from_slice::<T>(bytes).map(drop).map_err(|e| e.to_string())
+    }
+    match name {
+        templates::LIVE_FILE => check::<templates::Custom>(bytes),
+        templates::POSTFIX_FILE => check::<templates::Options>(bytes),
+        emmet::FILE => check::<emmet::Options>(bytes),
+        _ => check::<Json>(bytes),
+    }
 }
 
 /// Opens the Settings dialog over the workspace, at the page `page` (its id) if given.
 pub fn open(backend: Backend, page: Option<&str>, window: &mut Window, cx: &mut App) {
     dialog::open(backend, page, window, cx);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_damaged_config_file_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = crate::edit::snippets::templates::LIVE_FILE;
+        // Cut off, and JSON the page cannot load.
+        for (damaged, kept) in [("{\"templates\": {", "damaged"), ("{\"templates\": 1}", "damaged-2")] {
+            std::fs::write(dir.path().join(name), damaged).unwrap();
+            write_config_file(dir.path(), name, "{}").unwrap();
+            assert_eq!(std::fs::read_to_string(dir.path().join(name)).unwrap(), "{}");
+            assert_eq!(std::fs::read_to_string(dir.path().join(format!("{name}.{kept}"))).unwrap(), damaged);
+        }
+    }
 }

@@ -39,6 +39,15 @@ pub struct CodeActionItem {
     pub action: CodeAction,
 }
 
+/// OpenIDEA: quick fixes before the other actions and the preferred ones first, whichever provider they come from;
+/// the order of the providers otherwise.
+pub fn order_code_actions(items: &mut [CodeActionItem]) {
+    items.sort_by_key(|item| {
+        let fix = item.action.kind.as_ref().is_some_and(|kind| kind.as_str().starts_with("quickfix"));
+        (!fix, item.action.is_preferred != Some(true))
+    });
+}
+
 impl InputBaseState<EditorMode> {
     pub(crate) fn on_action_toggle_code_actions(
         &mut self,
@@ -72,6 +81,8 @@ impl InputBaseState<EditorMode> {
                     )
                 }
             }
+
+            order_code_actions(&mut code_actions);
 
             if code_actions.is_empty() {
                 editor.update(cx, |editor, cx| {

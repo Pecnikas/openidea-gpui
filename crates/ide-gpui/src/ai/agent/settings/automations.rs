@@ -1,10 +1,9 @@
-//! Agent automations (`AutomationsEditor.tsx`, `AutomationDialog.tsx`, `automationsModel.ts`) and session schedules
-//! (`SessionComposer.tsx`). The Automations page of the Agent window lists the project's automations with their
-//! schedule and next run, runs one now, pauses or resumes one or all, and lists their runs with unread marks; New
-//! Automation… and Edit… set the prompt, agent, schedule (with its next runs), workspace, session and permissions;
-//! automations import from and export to `.automation.md`. In a task, the composer's schedule button and `/after`,
-//! `/loop` and `/automate` send a message later, repeat it, or save it as an automation; the strip above the composer
-//! lists the task's schedules with Send Now, Pause and Cancel.
+//! Agent automations and session schedules. The Automations page of the Agent window lists the project's automations
+//! with their schedule and next run, runs one now, pauses or resumes one or all, and lists their runs with unread
+//! marks; New Automation… and Edit… set the prompt, agent, schedule (with its next runs), workspace, session and
+//! permissions; automations import from and export to `.automation.md`. In a task, the composer's schedule button and
+//! `/after`, `/loop` and `/automate` send a message later, repeat it, or save it as an automation; the strip above the
+//! composer lists the task's schedules with Send Now, Pause and Cancel.
 
 mod exchange;
 mod form;

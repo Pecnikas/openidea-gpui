@@ -25,10 +25,12 @@ gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages"] }
 ide-analysis.workspace = true
 ide-android.workspace = true
 ide-android-preview.workspace = true
+ide-buildfiles.workspace = true
 ide-core.workspace = true
 ide-coverage.workspace = true
 ide-profiler.workspace = true
 ide-dap.workspace = true
+ide-edit.workspace = true
 ide-jvm-inspect.workspace = true
 ide-github.workspace = true
 ide-gitlab.workspace = true
