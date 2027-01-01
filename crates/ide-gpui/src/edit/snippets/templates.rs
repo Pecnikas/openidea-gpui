@@ -587,8 +587,6 @@ pub fn postfix_for(user: &User, language: &str) -> Vec<Postfix> {
         .collect()
 }
 
-impl P<'_> {}
-
 #[derive(Default)]
 pub struct Fill<'a> {
     /// `$SELECTION$` and the indentation of its first line.
