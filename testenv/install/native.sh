@@ -319,33 +319,6 @@ apt_install dotnet-sdk-8.0
 (cd $f/dotnet && HOME=$work DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 dotnet build -v quiet && rm -rf obj)
 apt-get purge -y -qq --auto-remove dotnet-sdk-8.0
 
-# --- The Go project gopls_install.rs copies. The path is the one its author's Mac had; the code is a stand-in
-# with what the test reads: `Sum` on the thirteenth line of money.go.
-shop=/private/tmp/gpui-check/projects.orig/goshop/shop
-mkdir -p $shop/pkg/money
-printf 'module example.com/shop\n\ngo 1.21\n' > $shop/go.mod
-cat > $shop/pkg/money/money.go <<'EOF'
-// Package money adds up prices.
-package money
-
-// Amount is a price in cents.
-type Amount int64
-
-// Times returns the price of n items.
-func (a Amount) Times(n int64) Amount {
-	return a * Amount(n)
-}
-
-// Sum adds up amounts.
-func Sum(amounts ...Amount) Amount {
-	var total Amount
-	for _, a := range amounts {
-		total += a
-	}
-	return total
-}
-EOF
-
 # Shared caches, writable by whichever user runs the tests; the standard library is compiled once, here.
 export GOCACHE=/opt/gocache GOPATH=$work/gopath2
 mkdir -p std && printf 'package main\n\nimport (\n\t_ "encoding/json"\n\t_ "net/http"\n\t_ "testing"\n)\n\nfunc main() {}\n' > std/main.go
