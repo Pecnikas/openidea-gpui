@@ -463,7 +463,7 @@ mod imp {
     }
 
     fn memory_usage() -> Option<(u64, u64)> {
-        let total = crate::process::total_memory_bytes()?;
+        let total = crate::host::process::total_memory_bytes()?;
         let mut page_size: usize = 0;
         // SAFETY: `page_size` is writable.
         if unsafe { host_page_size(host_port(), &mut page_size) } != 0 || page_size == 0 {
@@ -537,7 +537,7 @@ mod imp {
     pub fn snapshot() -> RawSystemCounters {
         let (memory_used_bytes, memory_total_bytes) = match memory_usage() {
             Some((u, t)) => (Some(u), Some(t)),
-            None => (None, crate::process::total_memory_bytes()),
+            None => (None, crate::host::process::total_memory_bytes()),
         };
         RawSystemCounters {
             cpu: cpu_counters(),

@@ -1,42 +1,31 @@
 //! The project model that ties documents, settings and history together.
 
-pub mod caches;
-pub mod dependencies;
-pub mod devcontainer;
+pub mod files;
+mod host;
+mod project;
+
+pub use files::{file_moves, file_ops, file_refs, history, libraries, sass_members, text_refs};
+pub use host::{caches, devcontainer, memory, process, system};
+pub use project::{dependencies, project_discovery, recent, roots, window_groups, workspace};
+pub use settings::{editorconfig, file_defaults, settings_sync};
+
 pub mod documents;
-pub mod editorconfig;
-pub mod file_defaults;
-pub mod file_moves;
-pub mod file_ops;
-pub mod file_refs;
-pub mod history;
-pub mod libraries;
-pub mod memory;
-pub mod process;
-pub mod project_discovery;
-pub mod recent;
-pub mod roots;
-pub mod sass_members;
+
 pub mod settings;
-pub mod settings_sync;
-mod style_imports;
-pub mod system;
-pub mod text_refs;
+
 pub mod unity;
 pub mod unreal;
-pub mod window_groups;
-pub mod workspace;
 
 pub use documents::{
     DetectLanguage, DocumentEncoding, DocumentInfo, DocumentLanguage, Documents, SaveIoBlock, TextSnapshot,
 };
-pub use editorconfig::{EditorConfig, EditorConfigProps};
-pub use file_defaults::FileDefaults;
-pub use file_moves::{FileMove, FileMoves, FolderCleanup, UndoOutcome};
-pub use history::{DeletionUndo, DirectoryHistory, HistoryEntry, HistoryKind, LocalHistory, Retention};
-pub use libraries::LibraryRoots;
-pub use recent::{RecentProject, RecentProjectGroup, RecentProjects};
-pub use roots::{ProjectRoots, RootKind, SourceFolder};
+pub use files::file_moves::{FileMove, FileMoves, FolderCleanup, UndoOutcome};
+pub use files::history::{DeletionUndo, DirectoryHistory, HistoryEntry, HistoryKind, LocalHistory, Retention};
+pub use files::libraries::LibraryRoots;
+pub use project::recent::{RecentProject, RecentProjectGroup, RecentProjects};
+pub use project::roots::{ProjectRoots, RootKind, SourceFolder};
+pub use settings::editorconfig::{EditorConfig, EditorConfigProps};
+pub use settings::file_defaults::FileDefaults;
 pub use settings::{ProjectSettingsReader, SettingsScope, SettingsStore};
 
 #[cfg(test)]

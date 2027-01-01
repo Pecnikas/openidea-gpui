@@ -3,7 +3,7 @@
 //! file system operation. Undo moves the files back and reverts the edits.
 
 use crate::documents::Documents;
-use crate::history::LocalHistory;
+use crate::files::history::LocalHistory;
 pub use ide_core::FileMove;
 use ide_core::{FileEdit, IdeError, IdeResult, WorkspaceEdit};
 use parking_lot::Mutex;
@@ -185,7 +185,7 @@ impl FileMoves {
         if moves.is_empty() {
             return Err(IdeError::invalid("nothing to move"));
         }
-        let expanded = crate::file_ops::expand_moves(moves)?;
+        let expanded = crate::files::file_ops::expand_moves(moves)?;
         let moves = expanded.as_slice();
         for m in moves {
             // The entry itself: a link whose target is gone still moves.
@@ -283,7 +283,7 @@ impl FileMoves {
 
 fn move_files(documents: &Documents, moves: &[FileMove]) -> IdeResult<()> {
     documents.while_moving(|| {
-        crate::file_ops::move_files(moves)?;
+        crate::files::file_ops::move_files(moves)?;
         documents.notify_moved(moves);
         Ok(())
     })

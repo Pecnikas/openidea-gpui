@@ -4,7 +4,7 @@
 //! roots (`public/`, `src/main/resources`), which web servers serve at `/`. Imports of a Less or
 //! Sass file also follow the preprocessor's rules (`style_imports`).
 
-use crate::style_imports;
+use super::style_imports;
 use std::path::{Component, Path, PathBuf};
 
 /// Whether `value` names a local file at all (not a URL, an anchor, a data URI
