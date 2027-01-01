@@ -82,7 +82,7 @@ This walkthrough creates a code plugin with two commands, tests it, builds it to
     `link` adds the folder to `links.json` in the IDE's plugins directory. Linked plugins are read from the folder itself, so you never reinstall while developing. `openidea-plugin links` lists linked folders and `openidea-plugin unlink` removes one.
 
     <Note>
-    The plugins directory is `$OPENIDEA_PLUGINS_DIR`, or `io.github.pecnikas.openidea-gpui/plugins` in your system's app data directory. A development build of OpenIDEA from source uses its own data directory: point `OPENIDEA_PLUGINS_DIR` at its `plugins` folder when you link. See [Data directories](/en/reference/data-directories).
+    The plugins directory is `$OPENIDEA_PLUGINS_DIR`, or else `plugins` in OpenIDEA's data folder. `openidea-plugin` and the app find that folder the same way, also when `OPENIDEA_GPUI_DATA_DIR` moves it. See [Data directories](/en/reference/data-directories).
     </Note>
 
   </Step>
