@@ -15,6 +15,8 @@
 //! to curl over stdin, never stored in tool manifests or command arguments, and
 //! are not sent to other download origins. CLI lookup is cancellable and bounded.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod archive;
 mod bundled;
 mod dotnet;
