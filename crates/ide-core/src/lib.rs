@@ -25,6 +25,7 @@ pub mod memory;
 #[doc(hidden)]
 pub mod needs;
 pub mod platform;
+pub mod redact;
 pub mod task;
 pub mod updates;
 
