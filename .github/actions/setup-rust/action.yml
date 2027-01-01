@@ -88,7 +88,8 @@ runs:
       shell: bash
       run: |
         cat > "$RUNNER_TEMP/sccache/own-crates" <<'SCRIPT'
-        #!/bin/sh
+        #!/bin/bash
+        # Not sh: dash drops variables whose names have a hyphen, such as CARGO_BIN_EXE_openidea-server.
         # Cargo starts it as `own-crates rustc <arguments>`, one of them the crate's main file.
         for argument; do
           case $argument in

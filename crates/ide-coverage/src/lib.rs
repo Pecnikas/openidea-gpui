@@ -29,6 +29,8 @@ mod cobertura;
 mod coveragepy;
 mod deno;
 mod dotnet;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod goprofile;
 mod import;
 mod jacoco;

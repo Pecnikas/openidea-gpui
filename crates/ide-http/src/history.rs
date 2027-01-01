@@ -3,7 +3,7 @@
 
 use crate::exec::{HttpResponse, PreparedRequest};
 use crate::script::{HttpPreScriptResult, HttpScriptResult};
-use ide_core::{IdeError, IdeResult, IpcPath};
+use ide_core::{IdeError, IdeResult, IpcPath, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
@@ -237,6 +237,7 @@ impl History {
         let exchange = &redacted(exchange);
         let json = serde_json::to_string(exchange).map_err(|e| IdeError::internal(e.to_string()))?;
         write_private(&self.file(&exchange.entry.id)?, json.as_bytes())?;
+        user_file::keep_damaged::<Vec<HistoryEntry>>(&self.dir.join(INDEX))?;
         let mut index = self.read_index();
         index.insert(0, exchange.entry.clone());
         for old in index.drain(MAX_ENTRIES.min(index.len())..) {
@@ -538,5 +539,15 @@ mod tests {
         ex.response.as_mut().unwrap().stopped = true;
         let round_trip: HttpExchange = serde_json::from_str(&serde_json::to_string(&ex).unwrap()).unwrap();
         assert!(round_trip.response.as_ref().unwrap().stopped);
+    }
+
+    #[test]
+    fn a_damaged_index_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(INDEX), "[{\"id\": \"1").unwrap();
+        let history = History::new(dir.path().to_path_buf());
+        history.add(&exchange("2")).unwrap();
+        assert_eq!(history.list().len(), 1);
+        assert_eq!(std::fs::read_to_string(dir.path().join("index.json.damaged")).unwrap(), "[{\"id\": \"1");
     }
 }
