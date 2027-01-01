@@ -5,7 +5,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::gradle::GradlePanel;
+use ide_gpui::lang::jvm::build::gradle::GradlePanel;
 use std::time::Duration;
 
 /// Notes each reload in `runs`, takes until `hold` is gone, and reports the root project.

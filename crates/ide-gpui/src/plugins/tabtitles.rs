@@ -1,7 +1,7 @@
 //! The titles and tooltips plugins give the tabs of files. The path stays what the tab is about.
 
 use crate::backend::BackendEvent;
-use crate::editor::DocView;
+use crate::edit::editor::DocView;
 use gpui_kit::{Context, Task};
 use ide_core::IdeEvent;
 use ide_host::plugins::PluginEvent;

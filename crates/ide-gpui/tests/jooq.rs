@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::lsp::{GotoRelated, IntelEvent};
+use ide_gpui::code::lsp::{GotoRelated, IntelEvent};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -43,7 +43,7 @@ fn shop(cx: &mut TestAppContext, tasks: &str) -> Rig {
         std::fs::write(project.join("gradlew"), GRADLEW).unwrap();
         ide_core::script::make_executable(&project.join("gradlew"));
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     rig
 }
@@ -132,7 +132,7 @@ fn related_symbol_goes_from_generated_names_to_their_migrations(cx: &mut TestApp
                 w.active_editor(cx).is_some_and(|v| {
                     let v = v.read(cx);
                     let s = v.state.read(cx);
-                    v.path == want && ide_gpui::lsp::pos_at(s.text(), s.cursor()).line == line
+                    v.path == want && ide_gpui::code::lsp::pos_at(s.text(), s.cursor()).line == line
                 })
             })
         });
@@ -167,7 +167,7 @@ fn regenerate_runs_the_only_code_generation_task(cx: &mut TestAppContext) {
     load_build(&mut rig);
     idle(&mut rig);
     assert_eq!(ran(&rig), Vec::<String>::new(), "nothing runs on its own");
-    rig.cx.dispatch_action(ide_gpui::jooq::RegenerateJooqSources);
+    rig.cx.dispatch_action(ide_gpui::lang::jvm::jooq::RegenerateJooqSources);
     let marks: PathBuf = rig.project().join("ran");
     until(&mut rig, "the task", move |_| marks.exists());
     assert_eq!(ran(&rig), [":jooqCodegen"]);
@@ -182,7 +182,7 @@ fn regenerate_asks_which_of_several_tasks_and_says_when_there_is_none(cx: &mut T
     until(&mut rig, "the static model", |cx| panel.read_with(cx, |p, _| !p.models().is_empty()));
     let known = panel.read_with(&rig.cx, |p, _| p.models().iter().any(|m| m.synced_at.is_some()));
     if !known {
-        rig.cx.dispatch_action(ide_gpui::jooq::RegenerateJooqSources);
+        rig.cx.dispatch_action(ide_gpui::lang::jvm::jooq::RegenerateJooqSources);
         let o = overlay.clone();
         until(&mut rig, "the offer", move |cx| {
             o.read_with(cx, |o, _| {
@@ -194,7 +194,7 @@ fn regenerate_asks_which_of_several_tasks_and_says_when_there_is_none(cx: &mut T
         });
     }
     load_build(&mut rig);
-    rig.cx.dispatch_action(ide_gpui::jooq::RegenerateJooqSources);
+    rig.cx.dispatch_action(ide_gpui::lang::jvm::jooq::RegenerateJooqSources);
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
     let q = quick.clone();
     until(&mut rig, "the chooser", move |cx| q.read_with(cx, |q, _| q.items().len() == 2));
@@ -307,7 +307,7 @@ fn an_ignored_difference_is_not_shown_again(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn related_symbol_shows_the_column_in_a_connected_database(cx: &mut TestAppContext) {
-    use ide_gpui::db::Node;
+    use ide_gpui::database::db::Node;
     let mut rig = shop(cx, "");
     load_build(&mut rig);
     let file = rig.project().join("app.db");

@@ -2,9 +2,9 @@
 
 use super::ui::{self, RunCommand};
 use super::when;
-use crate::ctxpop::{self, Row};
-use crate::statusbar::StatusBar;
-use crate::theme::{self, metrics};
+use crate::shell::statusbar::StatusBar;
+use crate::ui::ctxpop::{self, Row};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_plugin::{StatusItem, StatusMenuEntry};

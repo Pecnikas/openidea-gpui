@@ -5,8 +5,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::sbt::SbtPanel;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::lang::jvm::build::sbt::SbtPanel;
+use ide_gpui::shell::workspace::ToolId;
 use std::os::unix::fs::PermissionsExt;
 
 const FILES: &[(&str, &[u8])] = &[

@@ -11,7 +11,11 @@
 //! query runs on its target. A page that finds no cursor at its position (jumping
 //! to another page, going back, a closed cursor) starts a new one.
 
-use super::{Cells, Fetched, Held, Pool, Reader, drain, looks_like_query, statement_columns};
+use super::Pool;
+use crate::conn::cells::{Cells, Reader, drain};
+use crate::conn::fetch::Fetched;
+use crate::conn::fetch::backend_id;
+use crate::conn::lease::{Held, looks_like_query, statement_columns};
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
 use parking_lot::Mutex;
 use sqlx::{Executor, SqlSafeStr};
@@ -51,7 +55,7 @@ impl Key {
         self
     }
 
-    pub(crate) fn with_console(mut self, console: Option<crate::ConsoleId<'_>>) -> Self {
+    pub(crate) fn with_console(mut self, console: Option<crate::manager::ConsoleId<'_>>) -> Self {
         self.console = console.map(|console| (console.window.to_owned(), console.path.to_owned()));
         self
     }
@@ -206,7 +210,7 @@ impl Cursors {
         self.registry.lock().slots.retain(|s| s.key.load.as_deref() != Some(load));
     }
 
-    pub(crate) fn release_console(&self, console: crate::ConsoleId<'_>, target: Option<&str>) {
+    pub(crate) fn release_console(&self, console: crate::manager::ConsoleId<'_>, target: Option<&str>) {
         self.registry.lock().slots.retain(|slot| {
             let key = &slot.key;
             !target.is_none_or(|target| key.target == target)
@@ -313,8 +317,9 @@ async fn serve(mut held: Held, pool: Arc<Pool>, sql: String, mut reads: mpsc::Re
 
 #[cfg(test)]
 mod tests {
-    use super::super::ROWS_PULLED;
-    use crate::{ConsoleId, DataSource, DbDriver, DbManager};
+    use crate::conn::cells::ROWS_PULLED;
+    use crate::manager::{ConsoleId, DbManager};
+    use crate::{DataSource, DbDriver};
     use ide_core::{CancellationToken, error::ErrorKind};
 
     const PAGE: usize = 100;

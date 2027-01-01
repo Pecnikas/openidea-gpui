@@ -4,8 +4,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
-use ide_gpui::db::{Console, DatabasePanel, TableView};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::database::db::{Console, DatabasePanel, TableView};
+use ide_gpui::shell::workspace::ToolId;
 
 fn click(rig: &mut common::Rig, selector: &'static str, count: usize) {
     rig.cx.update(|window, _| window.refresh());
@@ -64,7 +64,7 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
 
     // The console runs statements against the file.
     click(&mut rig, "db-console", 1);
-    let key = ide_gpui::db::console_key(&source.id);
+    let key = ide_gpui::database::db::console_key(&source.id);
     let console: Entity<Console> = rig
         .ws
         .read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key))
@@ -104,11 +104,11 @@ fn a_sqlite_file_connects_runs_queries_keeps_errors_in_the_console_edits_cells_a
     click(&mut rig, "db-refresh", 1);
     let p = panel.clone();
     rig.until("the sources", |cx| p.read_with(cx, |p, _| !p.sources.is_empty()));
-    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::db::Node::Source(source.id.clone()), cx));
+    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::database::db::Node::Source(source.id.clone()), cx));
     let (p, id) = (panel.clone(), source.id.clone());
     rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| !t.is_empty())));
     click(&mut rig, "db-node-app.db/main/people", 2);
-    let key = ide_gpui::db::table_key(&source.id, "main", "people");
+    let key = ide_gpui::database::db::table_key(&source.id, "main", "people");
     let table: Entity<TableView> =
         rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the table tab").downcast().unwrap();
     let t = table.clone();
@@ -149,7 +149,7 @@ fn console_on(rig: &mut common::Rig, panel: &Entity<DatabasePanel>) -> Entity<Co
     let id = panel.read_with(&rig.cx, |p, _| p.sources[0].id.clone());
     click(rig, "db-console", 1);
     rig.ws
-        .read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&ide_gpui::db::console_key(&id)))
+        .read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&ide_gpui::database::db::console_key(&id)))
         .expect("the console tab")
         .downcast()
         .unwrap()
@@ -194,9 +194,9 @@ fn adding_a_source_keeps_the_sources_the_project_has_now(cx: &mut TestAppContext
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     let panel: Entity<DatabasePanel> = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
-    let stale = ide_gpui::db::sqlite_source(&rig.project().join("a.db"), &[]);
+    let stale = ide_gpui::database::db::sqlite_source(&rig.project().join("a.db"), &[]);
     panel.update(&mut rig.cx, |p, _| p.sources = vec![stale.clone()]);
-    let current = ide_gpui::db::sqlite_source(&rig.project().join("b.db"), &[]);
+    let current = ide_gpui::database::db::sqlite_source(&rig.project().join("b.db"), &[]);
     futures::executor::block_on(ide_host::ops::db::db_save_sources(&backend.host, &backend.window, vec![current]))
         .unwrap();
     let added = rig.project().join("c.db");
@@ -281,7 +281,7 @@ fn export_writes_a_long_value_whole_not_the_prefix_the_grid_shows(cx: &mut TestA
     let whole = done.lock().unwrap().take().unwrap().expect("rows read again");
     assert!(whole.truncated.is_empty());
     assert_eq!(whole.rows[1][1].as_deref(), Some(long.as_str()));
-    let csv = ide_gpui::db::to_csv(&["id".into(), "body".into()], &whole.rows);
+    let csv = ide_gpui::database::db::to_csv(&["id".into(), "body".into()], &whole.rows);
     assert!(csv.contains(&long), "the exported row carries the whole value");
 }
 
@@ -349,7 +349,7 @@ fn sources_read_for_the_previous_project_do_not_land_in_the_next(cx: &mut TestAp
 #[gpui_kit::test]
 fn csv_edits_and_column_drags_use_the_same_undo_history_as_text(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("data.csv", b"a,b\n1,2\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("data.csv");
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
@@ -402,7 +402,7 @@ fn related_rows_restore_selection_and_diagram_nodes_open_data(cx: &mut TestAppCo
         run(&mut rig, &console, sql);
     }
     let source = panel.read_with(&rig.cx, |p, _| p.sources[0].clone());
-    let key = ide_gpui::db::table_key(&source.id, "main", "child");
+    let key = ide_gpui::database::db::table_key(&source.id, "main", "child");
     rig.cx.update(|window, cx| {
         ws.update(cx, |w, cx| {
             w.open_db_table(source, "main".into(), "child".into(), window, cx);
@@ -439,12 +439,12 @@ fn open_table(rig: &mut common::Rig, panel: &Entity<DatabasePanel>, id: &str, ta
     click(rig, "db-refresh", 1);
     let p = panel.clone();
     rig.until("the sources", |cx| p.read_with(cx, |p, _| !p.sources.is_empty()));
-    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::db::Node::Source(id.to_owned()), cx));
+    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::database::db::Node::Source(id.to_owned()), cx));
     let (p, i, t) = (panel.clone(), id.to_owned(), table.to_owned());
     rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&i, "main").is_some_and(|ts| ts.contains(&t))));
     let node: &'static str = format!("db-node-app.db/main/{table}").leak();
     click(rig, node, 2);
-    let key = ide_gpui::db::table_key(id, "main", table);
+    let key = ide_gpui::database::db::table_key(id, "main", table);
     let view: Entity<TableView> =
         rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the table tab").downcast().unwrap();
     let v = view.clone();
@@ -532,7 +532,7 @@ fn reload_reads_foreign_keys_added_since_the_table_opened(cx: &mut TestAppContex
 fn prepared(cx: &mut TestAppContext, sql: &[&str]) -> (common::Rig, Entity<DatabasePanel>, Entity<Console>) {
     let mut rig = rig_with(cx, &[("app.db", b"")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     let panel = ws.read_with(&rig.cx, |w, _| w.database_panel());
@@ -680,17 +680,17 @@ fn where_and_order_by_filter_the_rows_and_come_back_from_the_history(cx: &mut Te
         rows_of(rig, &table).into_iter().map(|r| r[0].clone().unwrap()).collect()
     };
     click(&mut rig, "db-cell-0-0", 1);
-    rig.cx.dispatch_action(ide_gpui::db::EditFilterCriteria);
+    rig.cx.dispatch_action(ide_gpui::database::db::EditFilterCriteria);
     // Escape goes back to the grid, where the arrow keys move the selection.
     press(&mut rig, "escape");
     press(&mut rig, "down");
     assert_eq!(table.read_with(&rig.cx, |t, cx| t.grid().read(cx).selected), Some((1, 0)));
-    rig.cx.dispatch_action(ide_gpui::db::EditFilterCriteria);
+    rig.cx.dispatch_action(ide_gpui::database::db::EditFilterCriteria);
     rig.cx.simulate_input("v >= 50");
     press(&mut rig, "enter");
     loaded(&mut rig, &table);
     assert_eq!(ids(&rig), ["2", "3"]);
-    rig.cx.dispatch_action(ide_gpui::db::EditOrdering);
+    rig.cx.dispatch_action(ide_gpui::database::db::EditOrdering);
     rig.cx.simulate_input("v desc");
     press(&mut rig, "enter");
     loaded(&mut rig, &table);
@@ -701,14 +701,14 @@ fn where_and_order_by_filter_the_rows_and_come_back_from_the_history(cx: &mut Te
         rig.cx.update(|window, cx| table.update(cx, |t, cx| t.set_filter(field, text, window, cx)));
         loaded(rig, &table);
     };
-    set(&mut rig, ide_gpui::db::Field::Where, "nope = 1");
+    set(&mut rig, ide_gpui::database::db::Field::Where, "nope = 1");
     assert!(on_screen(&mut rig, "db-table-error"));
     assert_eq!(ids(&rig), ["3", "2"]);
-    set(&mut rig, ide_gpui::db::Field::Where, "");
+    set(&mut rig, ide_gpui::database::db::Field::Where, "");
     assert_eq!(ids(&rig), ["3", "2", "1"]);
-    set(&mut rig, ide_gpui::db::Field::OrderBy, "v; drop table n");
+    set(&mut rig, ide_gpui::database::db::Field::OrderBy, "v; drop table n");
     assert!(on_screen(&mut rig, "db-table-error"));
-    set(&mut rig, ide_gpui::db::Field::OrderBy, "");
+    set(&mut rig, ide_gpui::database::db::Field::OrderBy, "");
     assert_eq!(ids(&rig), ["1", "2", "3"]);
 
     // The history holds the one condition that worked, also in a tab opened anew.
@@ -748,12 +748,12 @@ fn go_to_related_rows_follows_the_only_link_and_asks_between_several(cx: &mut Te
     let id = source_id(&rig, &panel);
     let b = open_table(&mut rig, &panel, &id, "b");
     click(&mut rig, "db-cell-0-0", 1);
-    rig.cx.dispatch_action(ide_gpui::db::GoToRelatedRows);
+    rig.cx.dispatch_action(ide_gpui::database::db::GoToRelatedRows);
     loaded(&mut rig, &b);
     assert_eq!(rows_of(&rig, &b), [[Some("2".into())]], "the row of a that b refers to");
     let a = open_table(&mut rig, &panel, &id, "a");
     click(&mut rig, "db-cell-1-0", 1);
-    rig.cx.dispatch_action(ide_gpui::db::GoToRelatedRows);
+    rig.cx.dispatch_action(ide_gpui::database::db::GoToRelatedRows);
     rig.cx.run_until_parked();
     assert!(on_screen(&mut rig, "db-related-0") && on_screen(&mut rig, "db-related-1"));
     click(&mut rig, "db-related-1", 1);
@@ -776,7 +776,7 @@ fn a_table_unfolds_into_columns_that_open_the_table_and_drop_into_the_console(cx
     );
     let id = source_id(&rig, &panel);
     click(&mut rig, "db-refresh", 1);
-    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::db::Node::Source(id.clone()), cx));
+    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::database::db::Node::Source(id.clone()), cx));
     let (p, i) = (panel.clone(), id.clone());
     rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&i, "main").is_some()));
     // The arrow keys unfold the table.
@@ -799,7 +799,7 @@ fn a_table_unfolds_into_columns_that_open_the_table_and_drop_into_the_console(cx
 
     // A double-click on a column opens the table at it.
     click(&mut rig, "db-node-app.db/main/n/v", 2);
-    let key = ide_gpui::db::table_key(&id, "main", "n");
+    let key = ide_gpui::database::db::table_key(&id, "main", "n");
     let table: Entity<TableView> =
         rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the table tab").downcast().unwrap();
     loaded(&mut rig, &table);
@@ -868,12 +868,12 @@ fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppCo
     );
     let id = source_id(&rig, &panel);
     click(&mut rig, "db-refresh", 1);
-    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::db::Node::Source(id.clone()), cx));
+    panel.update(&mut rig.cx, |p, cx| p.toggle(ide_gpui::database::db::Node::Source(id.clone()), cx));
     let p = panel.clone();
     rig.until("the tables", |cx| p.read_with(cx, |p, _| p.tables(&id, "main").is_some_and(|t| t.len() == 3)));
     click(&mut rig, "db-node-app.db/main/b", 1);
     panel.update(&mut rig.cx, |p, cx| {
-        p.pick(ide_gpui::db::Node::Table(id.clone(), "main".into(), "w".into()), true, false, cx)
+        p.pick(ide_gpui::database::db::Node::Table(id.clone(), "main".into(), "w".into()), true, false, cx)
     });
     press(&mut rig, "delete");
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
@@ -888,7 +888,7 @@ fn selected_tables_and_views_are_dropped_together_views_first(cx: &mut TestAppCo
 /// around what is selected.
 #[gpui_kit::test]
 fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppContext) {
-    use ide_gpui::db::Node;
+    use ide_gpui::database::db::Node;
     let (mut rig, panel, _) = prepared(
         cx,
         &[
@@ -936,7 +936,7 @@ fn the_tree_groups_tables_by_prefix_and_sorts_them_naturally(cx: &mut TestAppCon
 /// Show Table in Database, before the tree has listed anything.
 #[gpui_kit::test]
 fn a_column_is_shown_once_what_is_around_it_is_read(cx: &mut TestAppContext) {
-    use ide_gpui::db::Node;
+    use ide_gpui::database::db::Node;
     let (mut rig, panel, _) = prepared(cx, &["create table book(id integer, title text)"]);
     let id = source_id(&rig, &panel);
     click(&mut rig, "db-refresh", 1);
@@ -963,7 +963,7 @@ fn a_script_runs_on_every_selected_source_and_closes_what_it_opened(cx: &mut Tes
     let other = ids.iter().find(|i| i.contains("other")).unwrap().clone();
     rig.until("the tables", |cx| p.read_with(cx, |p, _| ids.iter().all(|i| p.tables(i, "main").is_some())));
     panel.update(&mut rig.cx, |p, cx| {
-        p.pick(ide_gpui::db::Node::Source(other.clone()), false, false, cx);
+        p.pick(ide_gpui::database::db::Node::Source(other.clone()), false, false, cx);
         p.disconnect_selected(cx);
     });
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
@@ -976,8 +976,8 @@ fn a_script_runs_on_every_selected_source_and_closes_what_it_opened(cx: &mut Tes
         .unwrap();
     panel.update(&mut rig.cx, |p, cx| {
         let first = ids.iter().find(|i| **i != other).unwrap().clone();
-        p.pick(ide_gpui::db::Node::Source(first), false, false, cx);
-        p.pick(ide_gpui::db::Node::Source(other.clone()), true, false, cx);
+        p.pick(ide_gpui::database::db::Node::Source(first), false, false, cx);
+        p.pick(ide_gpui::database::db::Node::Source(other.clone()), true, false, cx);
     });
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.ask_script(window, cx)));
     rig.cx.simulate_path_prompt_response(move |_| Some(vec![script]));
@@ -1002,7 +1002,7 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
     let ws = rig.ws.clone();
     // The answer of the question a project's first open asks.
     let root = ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
-    ws.update(&mut rig.cx, |w, cx| w.decide_trust(root, ide_gpui::trust::Decision::TrustProject, cx));
+    ws.update(&mut rig.cx, |w, cx| w.decide_trust(root, ide_gpui::app::trust::Decision::TrustProject, cx));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let offer = |cx: &mut gpui_kit::VisualTestContext| {
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|n| n.1.contains("orders")))
@@ -1023,7 +1023,7 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
 
     // Removed again and ignored, it is not offered any more.
     panel.update(&mut rig.cx, |p, cx| {
-        p.pick(ide_gpui::db::Node::Source("jetbrains-aa".into()), false, false, cx);
+        p.pick(ide_gpui::database::db::Node::Source("jetbrains-aa".into()), false, false, cx);
         p.remove_selected(cx);
     });
     let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
@@ -1046,13 +1046,13 @@ fn go_to_ddl_shows_what_creates_a_table(cx: &mut TestAppContext) {
     let (mut rig, panel, console) = prepared(cx, &["create table n(id integer primary key, v text)"]);
     let id = source_id(&rig, &panel);
     open_table(&mut rig, &panel, &id, "n");
-    let key = ide_gpui::db::ddl_key(&id, "main", "n");
+    let key = ide_gpui::database::db::ddl_key(&id, "main", "n");
     let shown = |rig: &mut common::Rig, wanted: &'static str| {
         rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.open_ddl(cx)));
         let (ws, key) = (rig.ws.clone(), key.clone());
         rig.until("the statement", |cx| {
             let view = ws.read_with(cx, |w, cx| w.editors().read(cx).extra(&key));
-            let view = view.and_then(|v| v.downcast::<ide_gpui::db::DdlView>().ok());
+            let view = view.and_then(|v| v.downcast::<ide_gpui::database::db::DdlView>().ok());
             view.is_some_and(|v| {
                 v.read_with(cx, |v, cx| !v.loading && v.error.is_none() && v.text(cx).contains(wanted))
             })
@@ -1118,7 +1118,7 @@ fn virtual_foreign_keys_lead_to_related_rows(cx: &mut TestAppContext) {
     let audit = open_table(&mut rig, &panel, &id, "audit");
     assert!(on_screen(&mut rig, "db-link-0-0") && !on_screen(&mut rig, "db-link-1-0"));
     click(&mut rig, "db-cell-0-0", 1);
-    rig.cx.dispatch_action(ide_gpui::db::GoToRelatedRows);
+    rig.cx.dispatch_action(ide_gpui::database::db::GoToRelatedRows);
     loaded(&mut rig, &audit);
     assert_eq!(rows_of(&rig, &audit), [[Some("2".into())]]);
 }
@@ -1130,12 +1130,12 @@ fn export_starts_in_the_folder_of_the_last_export(cx: &mut TestAppContext) {
     std::fs::create_dir(&folder).unwrap();
     let file = folder.join("one.csv");
     let target = file.clone();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::database::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     rig.cx.simulate_new_path_selection(move |_| Some(target));
     rig.until("the export", |_| file.exists());
     rig.cx.run_until_parked();
-    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::db::Format::Csv, window, cx)));
+    rig.cx.update(|window, cx| console.update(cx, |c, cx| c.export(ide_gpui::database::db::Format::Csv, window, cx)));
     rig.cx.run_until_parked();
     let asked = std::rc::Rc::new(std::cell::RefCell::new(None));
     let seen = asked.clone();
@@ -1332,7 +1332,7 @@ fn stop_cancels_the_running_statement(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_status_bar_shows_the_path_of_the_table_in_front(cx: &mut TestAppContext) {
-    use ide_gpui::db::Node;
+    use ide_gpui::database::db::Node;
     let (mut rig, panel, _) = prepared(cx, &NUMBERS);
     let id = source_id(&rig, &panel);
     assert!(!on_screen(&mut rig, "crumb-0"), "a console has no path");
@@ -1414,7 +1414,7 @@ fn load_all_rows_continues_a_query_and_never_runs_a_change_again(cx: &mut TestAp
 
 #[gpui_kit::test]
 fn stop_cancels_a_filter_that_never_ends_and_keeps_the_rows(cx: &mut TestAppContext) {
-    use ide_gpui::db::Field;
+    use ide_gpui::database::db::Field;
     let (mut rig, panel, _) = prepared(cx, &NUMBERS);
     let id = source_id(&rig, &panel);
     let table = open_table(&mut rig, &panel, &id, "n");
@@ -1489,12 +1489,12 @@ fn auto_refresh_shows_rows_written_elsewhere_until_it_is_paused_or_a_load_fails(
 
 #[gpui_kit::test]
 fn a_source_of_a_newer_version_is_named_and_mongodb_is_only_browsed(cx: &mut TestAppContext) {
-    use ide_gpui::db::Node;
+    use ide_gpui::database::db::Node;
     let sources = b"[[data-source]]\nid = \"m\"\nname = \"shop\"\ndriver = \"mongodb\"\nhost = \"localhost\"\nssl = \"disable\"\n\n\
         [[data-source]]\nid = \"network-1\"\nname = \"New\"\ndriver = \"futuredb\"\n";
     let mut rig = rig_with(cx, &[("app.db", b""), (".openidea/data-sources.toml", sources)]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.database_panel());
@@ -1514,7 +1514,7 @@ fn a_source_of_a_newer_version_is_named_and_mongodb_is_only_browsed(cx: &mut Tes
         p.open_console_for_selected(cx);
     });
     rig.cx.run_until_parked();
-    let console = ide_gpui::db::console_key("m");
+    let console = ide_gpui::database::db::console_key("m");
     assert!(ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&console)).is_none());
 
     // Adding a source keeps the entry this version can't read.
@@ -1530,7 +1530,7 @@ fn a_source_of_a_newer_version_is_named_and_mongodb_is_only_browsed(cx: &mut Tes
 fn a_mongodb_source_is_tested_with_the_url_typed_as_its_host(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     click(&mut rig, "db-network", 1);
