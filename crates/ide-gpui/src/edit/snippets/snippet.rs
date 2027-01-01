@@ -251,7 +251,9 @@ impl Session {
 /// The name `tag` begins with, `h{{ level }}` too, without attributes and type arguments.
 fn tag_name(tag: &str) -> &str {
     static NAME: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let name = NAME.get_or_init(|| regex::Regex::new(r"^(?:\{\{.*?\}\}|\{%.*?%\}|<%.*?%>|<\?.*?\?>|[^\s<])*").unwrap());
+    let name = NAME.get_or_init(|| {
+        regex::Regex::new(r"^(?:\{\{.*?\}\}|\{%.*?%\}|<%.*?%>|<\?.*?\?>|[^\s<])*").expect("a valid pattern")
+    });
     name.find(tag.lines().next().unwrap_or_default()).map_or("", |m| m.as_str())
 }
 

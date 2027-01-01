@@ -363,6 +363,8 @@ fn mcp_servers_follow_server_state_and_agent_capabilities() {
         "args":["--mcp-stdio","--project","/project"],
         "env":[{"name": ide_mcp::SESSION_NONCE_ENV, "value":"nonce_secret_abc"}]})]
     );
+    let moved = crate::task::session::open::bridge_env(|name| (name == "OPENIDEA_GPUI_DATA_DIR").then(|| "/d".into()));
+    assert_eq!(moved, vec![json!({"name":"OPENIDEA_GPUI_DATA_DIR","value":"/d"})], "the app's own data folder");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -27,7 +27,8 @@ pub fn project_root(path: &Path) -> Option<PathBuf> {
     path.ancestors().find_map(|p| {
         (p.file_name().is_some_and(|n| if cfg!(windows) { n.eq_ignore_ascii_case("Assets") } else { n == "Assets" })
             && p.parent().is_some_and(super::is_project))
-        .then(|| p.parent().unwrap().to_path_buf())
+        .then(|| p.parent().map(Path::to_path_buf))
+        .flatten()
     })
 }
 
@@ -186,7 +187,7 @@ fn delete_with(path: &Path, remove: &dyn Fn(&Path) -> IdeResult<()>) -> IdeResul
     fs::create_dir(&payload)?;
     let moves: Vec<_> = paths
         .iter()
-        .map(|p| FileMove { from: p.clone().into(), to: payload.join(p.file_name().unwrap()).into() })
+        .map(|p| FileMove { from: p.clone().into(), to: payload.join(p.file_name().unwrap_or_default()).into() })
         .collect();
     // Recycle-bin restore returns the group to staging. Keep its destinations
     // with it so originals can also be recovered without the IDE's history.

@@ -55,11 +55,14 @@ fn part(value: &str, max: usize) -> bool {
         && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '~'))
 }
 
+/// Maven Central.
+pub(crate) const CENTRAL: &str = "https://repo1.maven.org/maven2";
+const CENTRAL_SEARCH: &str = "https://search.maven.org/solrsearch/select";
+
 /// The search endpoint querying the group ids matching a typed prefix
 /// (`g:org.apache.ma*`), most recently updated first.
 pub fn groups_url(prefix: &str) -> Option<String> {
-    part(prefix, 100)
-        .then(|| format!("https://search.maven.org/solrsearch/select?q=g:{}*&rows=40&wt=json", encoded(prefix)))
+    part(prefix, 100).then(|| format!("{CENTRAL_SEARCH}?q=g:{}*&rows=40&wt=json", encoded(prefix)))
 }
 
 /// The search endpoint querying the artifacts of one group matching a typed
@@ -68,20 +71,19 @@ pub fn groups_url(prefix: &str) -> Option<String> {
 pub fn artifacts_url(group: &str, prefix: &str) -> Option<String> {
     (part(group, 200) && (prefix.is_empty() || part(prefix, 100))).then(|| {
         let tail = if prefix.is_empty() { String::new() } else { format!("%20AND%20a:{}*", encoded(prefix)) };
-        format!("https://search.maven.org/solrsearch/select?q=g:%22{}%22{tail}&rows=30&wt=json", encoded(group))
+        format!("{CENTRAL_SEARCH}?q=g:%22{}%22{tail}&rows=30&wt=json", encoded(group))
     })
 }
 
 /// The search endpoint querying artifacts across all groups matching a typed
 /// `artifactId` prefix (`a:lombok*`), used when `<groupId>` is not filled yet.
 pub fn artifacts_by_prefix_url(prefix: &str) -> Option<String> {
-    part(prefix, 100)
-        .then(|| format!("https://search.maven.org/solrsearch/select?q=a:{}*&rows=40&wt=json", encoded(prefix)))
+    part(prefix, 100).then(|| format!("{CENTRAL_SEARCH}?q=a:{}*&rows=40&wt=json", encoded(prefix)))
 }
 
 /// The published version metadata of one artifact on Central.
 pub fn metadata_url(group: &str, artifact: &str) -> Option<String> {
-    metadata_url_in("https://repo1.maven.org/maven2", group, artifact)
+    metadata_url_in(CENTRAL, group, artifact)
 }
 
 /// The published version metadata of one artifact in the Maven repository at `base`.

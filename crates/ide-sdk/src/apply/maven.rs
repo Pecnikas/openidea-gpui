@@ -1247,6 +1247,32 @@ mod maven_linkage_tests {
         assert!(env.get("JAVA_HOME").is_none_or(|home| !home.ends_with("jdk25")), "{env:?}");
     }
 
+    /// The launcher of an installed tool is a `/bin/sh` script, and dash drops a variable with dots in its name.
+    #[cfg(unix)]
+    #[test]
+    fn kotlin_lsp_gets_the_toolchains_past_the_launcher_of_the_install() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let script = |path: &Path, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let (server, launcher) = (dir.path().join("it's dist/intellij-server"), dir.path().join("bin/kotlin-lsp"));
+        script(&server, "");
+        let quoted = server.to_string_lossy().replace('\'', r"'\''");
+        for (text, command) in [
+            (format!("#!/bin/sh\nexec '{quoted}' \"$@\"\n"), &*server),
+            ("#!/bin/sh\nexport A=1\nexec kotlin \"$@\"\n".to_owned(), &*launcher),
+        ] {
+            script(&launcher, &text);
+            let mut cfg = custom_server("kotlin-lsp", &LanguageServerSettings::default());
+            cfg.command = launcher.to_string_lossy().into_owned();
+            configure_gradle_toolchains(&mut cfg);
+            assert_eq!(Path::new(&cfg.command), command);
+        }
+    }
+
     #[test]
     fn gradle_imports_see_every_installed_jdk_and_stale_buildship_arguments_are_rewritten() {
         let mut jdtls = custom_server("jdtls", &LanguageServerSettings::default());
