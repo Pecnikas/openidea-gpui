@@ -5471,6 +5471,8 @@ impl Render for DocView {
                         .min_h_0()
                         .flex()
                         .flex_row()
+                        .relative()
+                        .child(crate::swipe::layer(&self.state))
                         .children(crate::blame::Blame::strip(&self.blame, cx))
                         .child(
                             div()
