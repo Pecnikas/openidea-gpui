@@ -2,6 +2,7 @@
 
 use super::text::Encoding;
 use globset::{GlobBuilder, GlobMatcher};
+use ide_core::json::object_at;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -405,6 +406,7 @@ fn truthy(v: Option<&Value>) -> bool {
 
 impl ServerCaps {
     pub fn parse(raw: Value) -> Self {
+        let raw = if raw.is_object() { raw } else { json!({}) };
         let encoding = Encoding::parse(raw.get("positionEncoding").and_then(Value::as_str));
         let (open_close, sync, save) = match raw.get("textDocumentSync") {
             Some(Value::Number(n)) => (true, sync_kind(n.as_u64()), None),
@@ -455,10 +457,7 @@ impl ServerCaps {
                     o.remove("codeActionProvider");
                 }
             } else {
-                if !self.raw["codeActionProvider"].is_object() {
-                    self.raw["codeActionProvider"] = json!({});
-                }
-                self.raw["codeActionProvider"]["codeActionKinds"] = json!(kinds);
+                object_at(&mut self.raw, &["codeActionProvider"]).insert("codeActionKinds".into(), json!(kinds));
             }
         }
         if !restriction.allows("semanticTokensProvider") {
@@ -573,22 +572,13 @@ impl ServerCaps {
         if let Some(op) = file_operation_key(method)
             && let Some(opts) = options
         {
-            if !self.raw.get("workspace").is_some_and(Value::is_object) {
-                self.raw["workspace"] = json!({});
-            }
-            if !self.raw["workspace"].get("fileOperations").is_some_and(Value::is_object) {
-                self.raw["workspace"]["fileOperations"] = json!({});
-            }
-            self.raw["workspace"]["fileOperations"][op] = opts.clone();
+            object_at(&mut self.raw, &["workspace", "fileOperations"]).insert(op.into(), opts.clone());
             return;
         }
         if method == "workspace/textDocumentContent"
             && let Some(opts) = options
         {
-            if !self.raw.get("workspace").is_some_and(Value::is_object) {
-                self.raw["workspace"] = json!({});
-            }
-            self.raw["workspace"]["textDocumentContent"] = opts.clone();
+            object_at(&mut self.raw, &["workspace"]).insert("textDocumentContent".into(), opts.clone());
             return;
         }
         if let Some(key) = capability_key(method)
@@ -611,19 +601,17 @@ impl ServerCaps {
         if method == "workspace/executeCommand"
             && let Some(added) = options.and_then(|o| o.get("commands")).and_then(Value::as_array)
         {
-            if !self.raw.get("executeCommandProvider").is_some_and(Value::is_object) {
-                self.raw["executeCommandProvider"] = json!({ "commands": [] });
-            }
-            let provider = &mut self.raw["executeCommandProvider"];
-            if !provider.get("commands").is_some_and(Value::is_array) {
-                provider["commands"] = json!([]);
-            }
-            let commands = provider["commands"].as_array_mut().expect("commands");
+            let provider = object_at(&mut self.raw, &["executeCommandProvider"]);
+            let mut commands = match provider.remove("commands") {
+                Some(Value::Array(commands)) => commands,
+                _ => Vec::new(),
+            };
             for command in added {
                 if !commands.contains(command) {
                     commands.push(command.clone());
                 }
             }
+            provider.insert("commands".into(), commands.into());
             return;
         }
         if method == "textDocument/didSave" {
@@ -738,6 +726,21 @@ fn sync_kind(n: Option<u64>) -> SyncKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server may answer `initialize` with anything; the registrations after it must not panic.
+    #[test]
+    fn registrations_work_without_a_capabilities_object() {
+        for raw in [json!([]), json!("none"), json!(true)] {
+            let mut caps = ServerCaps::parse(raw);
+            caps.register("workspace/textDocumentContent", Some(&json!({ "schemes": ["x"] })));
+            caps.register("workspace/willRenameFiles", Some(&json!({ "filters": [] })));
+            caps.register("workspace/executeCommand", Some(&json!({ "commands": ["run"] })));
+            caps.register("textDocument/hover", None);
+            assert!(caps.has("hoverProvider"));
+            assert_eq!(caps.raw["workspace"]["textDocumentContent"]["schemes"], json!(["x"]));
+            assert_eq!(caps.raw["executeCommandProvider"]["commands"], json!(["run"]));
+        }
+    }
 
     #[test]
     fn parses_sync_and_features() {

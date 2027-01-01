@@ -134,8 +134,7 @@ fn rooted(raw: &str, repository: &str) -> IdeResult<(String, Vec<String>)> {
         }
         if header && let Some((marker, rest)) = bare.split_at_checked(4).filter(|(m, _)| *m == "--- " || *m == "+++ ") {
             let (path, label) = rest.split_once('\t').map_or((rest, ""), |(p, l)| (p, l));
-            let side = &path[..path.len().min(2)];
-            if let Some(path) = path.strip_prefix("a/").or_else(|| path.strip_prefix("b/")) {
+            if let Some((side, path)) = path.split_at_checked(2).filter(|(side, _)| *side == "a/" || *side == "b/") {
                 let tab = if label.is_empty() { "" } else { "\t" };
                 out.push_str(&format!("{marker}{side}{}{tab}{label}{end}", local(path)?));
                 continue;

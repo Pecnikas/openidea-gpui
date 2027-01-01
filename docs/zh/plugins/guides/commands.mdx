@@ -48,7 +48,7 @@ when = "editorFocus"                  # 可选：启用条件
 
 ## 执行命令
 
-实现 [`Plugin::run_command`](https://github.com/l0ng-ai/openidea/blob/main/sdk/rust/openidea-plugin/src/lib.rs)
+实现 [`Plugin::run_command`](https://github.com/Pecnikas/openidea-gpui/blob/main/sdk/rust/openidea-plugin/src/lib.rs)
 （WIT 导出 `commands.run`）。`ctx` 代表发起调用的窗口：`ctx.project()`、`ctx.editor()`
 和 `ctx.selected_paths()`。
 
@@ -82,7 +82,7 @@ register_plugin!(WordTools);
 
 这段代码需要在 `[capabilities]` 中声明 `editor.read` 和 `editor.write`
 （见 [权限](/zh/plugins/capabilities)）。完整示例可参考
-[String Tools](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/string-tools)，它有 26 个命令。
+[String Tools](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/string-tools)，它有 26 个命令。
 
 返回值的含义：
 
@@ -365,8 +365,8 @@ API 1.5 新增 `Project::notify(level, title, body, actions)`：只在该项目�
 不递归，最多 32 个路径），以绝对路径发送 `watched-files-changed`；项目、窗口关闭或授权撤销时监听随之结束，
 不监听任何远程内容。比 SDK 新的事件类型以
 `Event::Other { kind, data }` 送达；这个枚举标记了 `#[non_exhaustive]`，匹配时要加 `_` 分支。
-可运行的示例见 [Key Promoter](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/key-promoter)
-（`action-performed`）和 [Git Toolbox](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/git-toolbox)
+可运行的示例见 [Key Promoter](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/key-promoter)
+（`action-performed`）和 [Git Toolbox](https://github.com/Pecnikas/openidea-gpui/tree/main/plugins/official/git-toolbox)
 （`on-schedule`、`vcs-changed`）。
 
 ## 提交

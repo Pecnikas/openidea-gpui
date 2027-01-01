@@ -155,7 +155,7 @@ fn front_matter(text: &str) -> usize {
 /// The mark of a code fence at the start of `source`, on its own or as the start of a list item.
 fn fence(source: &str) -> Option<&str> {
     static FENCE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}|~{3,})(.*)$").expect("a valid pattern"));
     let found = FENCE.captures(source)?;
     let mark = found.get(1)?.as_str();
     (!mark.starts_with('`') || !found[2].contains('`')).then_some(mark)

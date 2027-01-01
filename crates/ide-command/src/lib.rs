@@ -7,6 +7,8 @@
 //! The examples below build against a stand-in for `ide-host` (`src/doctest_host.rs`). Every
 //! `compile_fail` example differs from the example before it only by the mistake it names.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 use heck::ToLowerCamelCase;
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as T2;

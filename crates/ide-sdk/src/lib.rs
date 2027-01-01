@@ -5,6 +5,8 @@
 //! - applying the selected toolchains from settings to language-server launch
 //!   configs, run configurations and new terminal sessions ([`apply`]).
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod languages;
 
 pub mod apply;

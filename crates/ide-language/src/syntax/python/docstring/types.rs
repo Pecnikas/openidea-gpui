@@ -30,7 +30,7 @@ impl Types {
 
 /// `text` when it reads as a type: `int | None`, `list[str]`, `(A, B) -> C` and `'A'` do, `the width of it` does not.
 fn type_expression(text: &str) -> Option<String> {
-    static OPTIONAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i),\s*optional\s*$").unwrap());
+    static OPTIONAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i),\s*optional\s*$").expect("a valid pattern"));
     let found = OPTIONAL.replace(text.trim(), "").trim().to_owned();
     if found.is_empty() || found.chars().count() > 200 {
         return None;
@@ -87,11 +87,13 @@ fn is_name(text: &str) -> bool {
 /// `:type name: T`, `:param T name:`, `:rtype: T` and the same with Epytext's `@`.
 fn tagged(lines: &[&str], types: &mut Types) {
     static TYPE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[ \t]*[:@]type[ \t]+(\w+)[ \t]*:[ \t]*(.*)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^[ \t]*[:@]type[ \t]+(\w+)[ \t]*:[ \t]*(.*)$").expect("a valid pattern"));
     static PARAMETER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^[ \t]*(?::(?:parameter|param|argument|arg|keyword|key)|@param)[ \t]+([^:]+?)[ \t]*:").unwrap()
+        Regex::new(r"^[ \t]*(?::(?:parameter|param|argument|arg|keyword|key)|@param)[ \t]+([^:]+?)[ \t]*:")
+            .expect("a valid pattern")
     });
-    static RETURN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[ \t]*[:@]rtype[ \t]*:[ \t]*(.*)$").unwrap());
+    static RETURN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^[ \t]*[:@]rtype[ \t]*:[ \t]*(.*)$").expect("a valid pattern"));
     for line in lines {
         if let Some(found) = TYPE.captures(line).filter(|f| is_name(&f[1])) {
             types.parameter(&found[1], &found[2]);

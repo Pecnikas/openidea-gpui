@@ -294,7 +294,7 @@ fn build_tree(g: &Grammar, raws: Vec<Raw>) -> Vec<Built> {
             if raw.start >= top.raw.start && raw.end <= top.raw.end {
                 break;
             }
-            let done = stack.pop().unwrap();
+            let done = stack.pop().expect("the item just looked at");
             push_child(&mut stack, &mut roots, done);
         }
         if stack.len() == MAX_DEPTH

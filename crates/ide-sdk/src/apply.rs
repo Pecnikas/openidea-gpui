@@ -13,6 +13,8 @@ use crate::{
     languages::javascript::{angular, astro, svelte, vue},
     pinned,
 };
+pub use ide_core::json::merge;
+use ide_core::json::object_at;
 use ide_core::settings::{
     DependencyScope, InspectionLevel, InspectionSettings, LanguageServerSettings, ProjectLibrary, Settings, TsServerLog,
 };
@@ -1362,22 +1364,6 @@ pub(crate) fn native_tsdk_in(
 const PYTHON_SERVERS: [&str; 8] =
     ["basedpyright", "pyright", "ty", "pyrefly", "pylsp", "jedi-language-server", "ruff", "djlsp"];
 
-pub fn merge(base: &mut Value, layer: Value) {
-    match (base, layer) {
-        (Value::Object(base), Value::Object(layer)) => {
-            for (k, v) in layer {
-                match base.get_mut(&k) {
-                    Some(existing) => merge(existing, v),
-                    None => {
-                        base.insert(k, v);
-                    }
-                }
-            }
-        }
-        (base, layer) => *base = layer,
-    }
-}
-
 /// Excludes project-relative Maven POM paths and the project's excluded folders (everything
 /// below them, such as checkouts in `.worktrees`) from JDTLS import, preserving user exclusions.
 /// `build_files` (`file:` URIs), when given, are the only build files jdtls imports: the
@@ -1575,11 +1561,8 @@ pub fn configure_python_extra_paths(cfg: &mut LanguageServerConfig, roots: &[Pat
     let Some(section) = python_analysis_section(&cfg.name) else { return };
     let mut current =
         cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok()).unwrap_or_else(|| json!({}));
-    let mut node = &mut current;
-    for key in ["settings", section, "analysis"] {
-        node = object_entry(node, key);
-    }
-    let analysis = node.as_object_mut().expect("made an object above").entry("extraPaths").or_insert_with(|| json!([]));
+    let analysis =
+        object_at(&mut current, &["settings", section, "analysis"]).entry("extraPaths").or_insert_with(|| json!([]));
     let mut paths: Vec<String> = analysis
         .as_array()
         .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
@@ -1595,18 +1578,6 @@ pub fn configure_python_extra_paths(cfg: &mut LanguageServerConfig, roots: &[Pat
         Ok(v) => cfg.initialization_options = Some(v),
         Err(e) => tracing::warn!("{}: cannot add extraPaths to initialization options: {e}", cfg.name),
     }
-}
-
-/// `value[key]`, made an empty object when it is missing or not an object; `value` too.
-fn object_entry<'a>(value: &'a mut Value, key: &str) -> &'a mut Value {
-    if !value.is_object() {
-        *value = json!({});
-    }
-    let entry = value.as_object_mut().expect("made an object above").entry(key).or_insert_with(|| json!({}));
-    if !entry.is_object() {
-        *entry = json!({});
-    }
-    entry
 }
 
 /// Editor › Inspections › Java: "Serializable class without 'serialVersionUID'" (off by default,
@@ -1780,8 +1751,9 @@ pub fn configure_java_analyzer_libraries(cfg: &mut LanguageServerConfig, root: &
     // Absent, not empty, without libraries: a server nobody configured is left alone.
     if !entries.is_empty() {
         let settings = cfg.settings.get_or_insert_with(|| json!({}));
-        settings["openidea"]["libraries"] = Value::Array(entries);
-        settings["openidea"]["modules"] = json!(build_module_dirs(root));
+        let own = object_at(settings, &["openidea"]);
+        own.insert("libraries".into(), Value::Array(entries));
+        own.insert("modules".into(), json!(build_module_dirs(root)));
     }
 }
 
@@ -1973,7 +1945,7 @@ pub fn configure_server_with_trust(
     }
 
     if name == "yaml-language-server" && !s.files.compose_file_overrides.is_empty() {
-        let mut settings = cfg.settings.take().filter(Value::is_object).unwrap_or_else(|| json!({}));
+        let mut settings = cfg.settings.take().unwrap_or_else(|| json!({}));
         let mut kept = Vec::new();
         let mut excluded = Vec::new();
         for (path, status) in &s.files.compose_file_overrides {
@@ -1985,14 +1957,7 @@ pub fn configure_server_with_trust(
                 ide_core::settings::ComposeFileOverride::Excluded => excluded.push(normalized),
             }
         }
-        let yaml = settings
-            .as_object_mut()
-            .expect("object")
-            .entry("yaml")
-            .or_insert_with(|| json!({}))
-            .as_object_mut()
-            .expect("object");
-        let schemas = yaml.entry("schemas").or_insert_with(|| json!({})).as_object_mut().expect("object");
+        let schemas = object_at(&mut settings, &["yaml", "schemas"]);
         let entry = schemas.entry(ide_language::COMPOSE_SCHEMA_URL).or_insert_with(|| json!([]));
         if let Value::String(single) = entry {
             *entry = json!([single.clone()]);
@@ -2101,7 +2066,7 @@ pub fn configure_server_with_trust(
         for (key, default) in defaults {
             if settings.get(key).is_none() {
                 let explicit = user_init.and_then(|v| v.get(key)).or_else(|| init.as_ref()?.get(key));
-                settings[key] = explicit.cloned().unwrap_or(default);
+                object_at(&mut settings, &[]).insert(key.into(), explicit.cloned().unwrap_or(default));
             }
         }
         merge(&mut settings, build);
@@ -2109,16 +2074,13 @@ pub fn configure_server_with_trust(
         // from the user or the server definition, leaves the others to the Go setting. `all_settings`
         // lets `settings` win over the initialization options, so the override is copied here.
         let user_settings = s.language_servers.get(&cfg.name).and_then(|ls| ls.settings.as_ref());
-        if !settings["hints"].is_object() {
-            settings["hints"] = json!({});
-        }
         for (key, on) in s.languages.go.inlay_hints.categories() {
             let hint = |v: Option<&Value>| v?.get("hints")?.get(key)?.as_bool();
             let explicit = hint(user_settings)
                 .or_else(|| hint(user_init))
                 .or_else(|| hint(Some(&settings)))
                 .or_else(|| hint(init.as_ref()));
-            settings["hints"][key] = json!(explicit.unwrap_or(on));
+            object_at(&mut settings, &["hints"]).insert(key.into(), json!(explicit.unwrap_or(on)));
         }
         cfg.settings = Some(settings);
         if let Some(goroot) = goroot(root, s) {
@@ -2479,12 +2441,7 @@ fn push_global_plugin(cfg: &mut LanguageServerConfig, plugin: Value) {
 fn insert_global_plugin(cfg: &mut LanguageServerConfig, plugin: Value, before: Option<&str>) {
     let mut current =
         cfg.initialization_options.as_ref().and_then(|v| serde_json::to_value(v).ok()).unwrap_or_else(|| json!({}));
-    let mut node = &mut current;
-    for key in ["vtsls", "tsserver"] {
-        node = object_entry(node, key);
-    }
-    let plugins =
-        node.as_object_mut().expect("made an object above").entry("globalPlugins").or_insert_with(|| json!([]));
+    let plugins = object_at(&mut current, &["vtsls", "tsserver"]).entry("globalPlugins").or_insert_with(|| json!([]));
     if !plugins.is_array() {
         *plugins = json!([]);
     }
