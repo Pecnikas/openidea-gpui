@@ -3,7 +3,7 @@
 use super::{Finding, fixed};
 use crate::syntax::intentions::Ask;
 use crate::syntax::markup::is_void;
-use crate::syntax::python_intentions::{indent_at, line_end, line_start};
+use crate::syntax::python::intentions::{indent_at, line_end, line_start};
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, is_blank};
 use tree_sitter::Node;
 
