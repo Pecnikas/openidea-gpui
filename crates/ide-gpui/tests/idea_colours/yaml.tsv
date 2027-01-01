@@ -1,0 +1,10 @@
+# yaml in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/config/settings.yaml	  level: info	level	YAML_SCALAR_KEY	#cf8e6d	#0033b3	
+polyglot/config/settings.yaml	  level: info	info	YAML_TEXT	#bcbec4	#080808	
+polyglot/config/settings.yaml	concurrency: 4	4	YAML_TEXT	#bcbec4	#080808	
+polyglot/config/settings.yaml	  - name: email	-	YAML_SIGN	#bcbec4	text	
+docker-app/compose.yaml	ports: ["${PORT:-8080}:8080"]	"${	YAML_SCALAR_DSTRING	#6aab73	#067d17	
+docker-app/compose.yaml	image: redis:7	redis:7	YAML_TEXT	#bcbec4	#080808	
+yaml/config.yaml	# Settings shared	Settings	YAML_COMMENT	#5f826b italic	#8c8c8c italic	
+yaml/config.yaml	 &defaults	defaults	YAML_ANCHOR	#bcbec4	#0000e6	

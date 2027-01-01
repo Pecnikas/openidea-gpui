@@ -1,0 +1,10 @@
+# html in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+polyglot/web/index.html	<!doctype html>	<!doctype	HTML_TAG	#d5b778	text	
+polyglot/web/index.html	<html lang="en">	<	HTML_TAG	#d5b778	text	
+polyglot/web/index.html	<html lang="en">	html	HTML_TAG_NAME	#d5b778	#0033b3	
+polyglot/web/index.html	<html lang="en">	lang	HTML_ATTRIBUTE_NAME	#bcbec4	#174ad4	
+polyglot/web/index.html	<html lang="en">	=	HTML_ATTRIBUTE_VALUE	#6aab73	#067d17	
+polyglot/web/index.html	<html lang="en">	"en"	HTML_ATTRIBUTE_VALUE	#6aab73	#067d17	
+polyglot/web/index.html	<title>Acme</title>	Acme	HTML_CODE	#bcbec4	#080808	
+polyglot/web/index.html	<meta charset="UTF-8" />	/>	HTML_TAG	#d5b778	text	

@@ -191,6 +191,35 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     assert_eq!(code, Some(100), "{out}");
     assert_eq!(tree(&out).counts(), Counts { passed: 0, failed: 1, skipped: 0, running: 0 }, "{out}");
 
+    // A profile of the project, a filter and a test that passes only when it is tried again.
+    std::fs::create_dir_all(root.join(".config")).unwrap();
+    std::fs::write(root.join(".config/nextest.toml"), "[profile.ci]\nretries = 1\nfail-fast = false\n").unwrap();
+    let flaky = "#[test]\nfn second_time_lucky() {\n    let mark = std::env::temp_dir().join(std::env::var(\"FLAKY\").unwrap());\n    \
+                 let tried = mark.exists();\n    std::fs::write(&mark, \"\").unwrap();\n    assert!(tried);\n}\n\n\
+                 #[test]\nfn never_lucky() {\n    panic!(\"no\");\n}\n";
+    std::fs::write(root.join("tests/luck.rs"), flaky).unwrap();
+    assert_eq!(runtypes::nextest_profiles(&root), ["ci"]);
+    let mut q = cargo.new_params();
+    for (key, value) in [("command", "nextest"), ("nextestProfile", "ci"), ("filterset", "test(lucky)")] {
+        q.insert(key.into(), value.into());
+    }
+    let mut luck = cargo.apply(base(&root), q);
+    luck.env.insert("FLAKY".into(), root.join("target/flaky").display().to_string());
+    assert_eq!(luck.args, ["nextest", "run", "--profile", "ci", "-E", "test(lucky)"]);
+    let (code, out) = run_to_end(&host, luck.clone(), &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(100), "{out}");
+    let results = tree(&out);
+    assert_eq!(results.counts(), Counts { passed: 1, failed: 1, skipped: 0, running: 0 }, "a flaky test passed: {out}");
+    // Rerun Failed keeps the profile and the filter, and runs the failed test alone.
+    let again = rerun_failed(&luck, &results.failed_paths()).unwrap();
+    assert_eq!(again.args[..6], luck.args[..]);
+    let (code, out) = run_to_end(&host, again, &events).await;
+    println!("{out}");
+    assert_eq!(code, Some(100), "{out}");
+    assert_eq!(tree(&out).counts(), Counts { passed: 0, failed: 1, skipped: 0, running: 0 }, "{out}");
+    std::fs::remove_file(root.join("tests/luck.rs")).unwrap();
+
     // A gutter test with nextest as the runner.
     let lib = root.join("src/lib.rs");
     let text = std::fs::read_to_string(&lib).unwrap();

@@ -21,6 +21,7 @@ pub mod caretmove;
 pub mod carets;
 pub mod cargo;
 pub mod cargocheck;
+pub mod cargoexpand;
 pub mod cargofeatures;
 pub mod cargotargets;
 pub mod catalog;
@@ -137,6 +138,8 @@ pub mod httpmove;
 pub mod httpnav;
 pub mod humps;
 pub mod icons;
+#[cfg(test)]
+mod ideacolours;
 pub mod identcase;
 pub mod ignoredadd;
 pub mod importhint;

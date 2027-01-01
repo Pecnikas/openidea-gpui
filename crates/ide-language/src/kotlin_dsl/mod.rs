@@ -131,27 +131,97 @@ const TOP_LEVEL: &[&str] = &[
 const EXTENSIONS: &[&str] = &[
     "also",
     "apply",
+    "asReversed",
+    "asSequence",
+    "associateBy",
+    "associateByTo",
+    "associateWith",
+    "chunked",
+    "coerceAtLeast",
+    "coerceAtMost",
+    "coerceIn",
+    "contentToString",
+    "decodeToString",
+    "drop",
+    "dropLast",
+    "elementAtOrNull",
+    "encodeToByteArray",
+    "filterIndexed",
+    "filterKeys",
     "filterNotNull",
+    "filterNotTo",
+    "filterValues",
+    "first",
+    "firstOrNull",
+    "flatten",
+    "getOrElse",
+    "getOrPut",
+    "groupingBy",
     "ifEmpty",
     "isNotBlank",
+    "isNotEmpty",
     "isNullOrBlank",
     "isNullOrEmpty",
     "joinToString",
+    "last",
+    "lastOrNull",
     "let",
+    "lineSequence",
+    "lowercase",
+    "lowercaseChar",
+    "mapKeys",
+    "mapValues",
+    "maxOrNull",
+    "maxWithOrNull",
+    "minOrNull",
+    "minWithOrNull",
+    "minusElement",
+    "onEachIndexed",
     "orEmpty",
+    "padEnd",
+    "padStart",
+    "plusElement",
     "removePrefix",
     "removeSuffix",
+    "removeSurrounding",
+    "replaceAfter",
+    "replaceBefore",
+    "replaceFirstChar",
+    "singleOrNull",
+    "sortedDescending",
+    "sortedWith",
     "substringAfter",
     "substringAfterLast",
     "substringBefore",
     "substringBeforeLast",
     "takeIf",
+    "takeLast",
     "takeUnless",
+    "toBigDecimal",
+    "toBigInteger",
+    "toBooleanStrict",
+    "toBooleanStrictOrNull",
+    "toDoubleOrNull",
+    "toFloatOrNull",
+    "toIntArray",
     "toIntOrNull",
     "toLongOrNull",
     "toMutableList",
+    "toMutableMap",
+    "toMutableSet",
+    "toRegex",
+    "toSet",
+    "toSortedSet",
+    "toTypedArray",
+    "trimEnd",
     "trimIndent",
     "trimMargin",
+    "trimStart",
+    "uppercase",
+    "uppercaseChar",
+    "windowed",
+    "withIndex",
+    "zipWithNext",
 ];
 
 /// Extensions of collections, sequences and flows, which other classes have as well: known with a block behind them.
@@ -288,6 +358,10 @@ struct Reader<'t> {
     /// The properties at its top level, and those of classes by the place of their bodies.
     top: Names<'t>,
     classes: HashMap<usize, Names<'t>>,
+    /// The bodies of its classes by name; `None` for a name of several.
+    bodies: HashMap<&'t str, Option<usize>>,
+    /// The types of the parameters of the function being read.
+    types: HashMap<&'t str, &'t str>,
     /// Values known to be HTTP clients.
     clients: HashSet<&'t str>,
     found: Vec<(Range<usize>, KotlinRole)>,
@@ -333,6 +407,8 @@ impl<'t> Reader<'t> {
             own: HashMap::new(),
             top: HashMap::new(),
             classes: HashMap::new(),
+            bodies: HashMap::new(),
+            types: HashMap::new(),
             clients: HashSet::new(),
             found: Vec::new(),
             declared: Vec::new(),
@@ -394,6 +470,7 @@ impl<'t> Reader<'t> {
                 "class" | "object" | "interface" if !self.is(at.wrapping_sub(1), "::") => {
                     if let Some((body, names)) = self.body(at) {
                         bodies.insert(body, names);
+                        self.bodies.entry(self.word(at + 1)).and_modify(|known| *known = None).or_insert(Some(body));
                     }
                 }
                 "HttpClient" if self.is(at.wrapping_sub(1), ":") || self.is(at.wrapping_sub(1), "=") => {
@@ -606,6 +683,18 @@ impl<'t> Reader<'t> {
                     None => break,
                 },
                 Kind::Symbol if self.is(before, "!!") => at = before,
+                // `listOf<Int>(3)`
+                Kind::Symbol if at != dot && self.is(before, ">") => {
+                    let mut depth = 0;
+                    let open = (before.saturating_sub(40)..=before).rev().find(|n| {
+                        depth += i32::from(self.is(*n, ">")) - i32::from(self.is(*n, "<"));
+                        depth == 0
+                    });
+                    match open {
+                        Some(open) => at = open,
+                        None => break,
+                    }
+                }
                 _ => break,
             }
         }
@@ -698,7 +787,12 @@ impl<'t> Reader<'t> {
                         }
                         let (receiver, name) = self.function(at);
                         let class = receiver.and_then(|ty| self.library_class(ty));
+                        // A function in another one sees the parameters of that as well.
+                        if frame.bracket == 0 || frame.class.is_some() {
+                            self.types.clear();
+                        }
                         body = Some((depth, class, self.parameters(name + 1)));
+                        self.take_types(name + 1);
                         // An anonymous function has no name to pass over.
                         at = if self.word(name).is_empty() { name - 1 } else { name };
                     }
@@ -739,6 +833,30 @@ impl<'t> Reader<'t> {
             at = self.tokens[at].pair.filter(|pair| *pair > at).unwrap_or(at) + 1;
         }
         names
+    }
+
+    /// Keeps the types of the parameters in the parentheses that open at `open`.
+    fn take_types(&mut self, open: usize) {
+        let Some(close) = self.tokens.get(open).filter(|t| t.kind == Kind::Open(b'(')).and_then(|t| t.pair) else {
+            return;
+        };
+        for at in open + 1..close {
+            if self.is(at + 1, ":") && !self.word(at).is_empty() && !self.is(at + 3, ".") {
+                self.types.insert(self.word(at), self.word(at + 2));
+            }
+        }
+    }
+
+    /// What `name` is in the class of the file that the parameter before the dot at `dot` has as its type.
+    fn of_parameter(&self, name: &str, dot: usize) -> Option<KotlinRole> {
+        let at =
+            dot.checked_sub(1).filter(|at| !self.is(at.wrapping_sub(1), ".") && !self.is(at.wrapping_sub(1), "?."))?;
+        let body = (*self.bodies.get(self.types.get(self.word(at))?)?)?;
+        match self.classes.get(&body)?.get(name)? {
+            Declared::Value => Some(KotlinRole::InstanceProperty),
+            Declared::Mutable => Some(KotlinRole::MutableProperty),
+            Declared::Unclear => None,
+        }
     }
 
     /// Reads what `val` or `var` declares; the place of the name.
@@ -861,7 +979,8 @@ impl<'t> Reader<'t> {
             return;
         }
         let Some(used) = self.called(at) else {
-            if let Some(role) = self.property(name, receiver, frames) {
+            let of_parameter = || self.of_parameter(name, before).filter(|_| after_dot);
+            if let Some(role) = self.property(name, receiver, frames).or_else(of_parameter) {
                 self.add(at, role);
             }
             return;

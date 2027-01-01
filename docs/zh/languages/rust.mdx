@@ -44,9 +44,15 @@ rust-analyzer 加载项目期间暂时无法回答跳转请求。OpenIDEA 会等
 
 在警告上按 `Alt+Enter`，先列出 rust-analyzer 提供的修复，然后是 **Suppress 'clippy::…'**：为语句、所在的函数或其他条目、或整个文件添加 `#[allow(…)]`。**Open documentation of '…'** 打开该 Clippy 规则或编译错误的说明页面。
 
+**Set 'clippy::…' to 'allow'**、**'warn'** 或 **'deny'** 把规则级别写入包的 `Cargo.toml` 的 `[lints.clippy]`；包中有 `lints.workspace = true` 时写入 `[workspace.lints.clippy]`；rustc 的规则写入 `[lints.rust]`。文件的注释和格式保持不变。清单为整个规则组设置了级别时，该规则会得到更高的优先级，使其生效。
+
+代码超出限制时（`too_many_arguments`、`too_many_lines`、`cognitive_complexity`）还有 **Set '…-threshold' to … in clippy.toml**；测试中的 `unwrap_used`、`expect_used`、`panic`、`dbg_macro`、`print_stdout` 和 `indexing_slicing` 有 **Set 'allow-…-in-tests' to true in clippy.toml**。修改的是最近的 `clippy.toml` 或 `.clippy.toml`；没有时在工作区的 `Cargo.toml` 旁边新建。
+
 ### 宏
 
 编辑器右键菜单中的 **Expand Macro Recursively** 显示光标处的宏调用或 derive 的展开结果，可以 **Copy** 或 **Open in Scratch File**。
+
+**Expand Macros in File**（也在右键菜单中）和 **Expand Macros in Module**（光标处最内层的 `mod … { }`）在只读标签页中显示展开了宏和 derive 的整个文件；它们在 **导航** 菜单和 Find Action 中（`rust.expandFile`、`rust.expandModule`，无默认快捷键）。它们对文件所属的目标运行 `cargo expand`，使用 Cargo 工具窗口中选择的特性，并会编译该包。未保存的文件会先保存。缺少 cargo-expand 时，提示中有安装命令；IDE 不会安装任何东西。
 
 依赖的 crate 和 Rust 标准库会出现在项目视图的 **外部库** 下。
 
@@ -61,9 +67,13 @@ OpenIDEA 读取 `Cargo.toml`（以及 `[workspace]` 的成员），自动识别�
 | 配置                   | 条件                                                                                       |
 | ---------------------- | ------------------------------------------------------------------------------------------ |
 | `cargo run <bin>`      | 每个二进制目标一个：`src/main.rs`、`src/bin/*` 和 `[[bin]]`（工作区中会带 `-p <package>`） |
+| `cargo run --example <name>` | `examples/` 或 `[[example]]` 中的每个程序一个，总数不超过十个时 |
+| `cargo bench <name>`   | `benches/` 或 `[[bench]]` 中的每个基准测试一个，总数不超过十个时 |
 | `cargo test <package>` | 每个工作区成员一个                                                                         |
 | `cargo test`           | 总是生成（工作区中带 `--workspace`）                                                       |
 | `cargo build`          | 总是生成                                                                                   |
+
+带 `required-features` 的目标会加上 `--features` 运行。示例超过十个的项目只列出根包的示例，根包也超过十个时则不列出：其余的从 `fn main` 旁的图标运行。基准测试遵循同样的规则，并有一个运行全部基准测试的 **cargo bench**。
 
 编辑器左侧栏的图标可以运行或调试：
 
@@ -72,6 +82,8 @@ OpenIDEA 读取 `Cargo.toml`（以及 `[workspace]` 的成员），自动识别�
 - `mod tests` 以及标注了 `#[cfg(test)]` 的模块，会运行其中所有测试。
 
 单个测试以 `cargo test -- <path> --exact` 运行；有多个用例的测试（`#[case]`、`#[values]`、`#[test_case]`）会运行全部用例。只构建文件所属的目标：带名称的 `--lib`、`--bin`、`--test` 或 `--example`。结果显示在测试树中，**重新运行失败的测试** 只重跑失败的用例。详见[运行配置](/zh/guide/run)和[测试](/zh/guide/testing)。
+
+命令为 **nextest run** 的 Cargo 配置有自己的字段：**Nextest profile**（列出 `.config/nextest.toml` 中的配置）、**Retries** 和 **Test filter (-E)**（例如 `test(parse) & !package(slow)`）。nextest 的配置（`--profile`）不是 cargo 的配置：**Profile** 在 dev 和 release 之间选择。
 
 | 操作           | macOS | Windows / Linux  |
 | -------------- | ----- | ---------------- |
@@ -107,7 +119,7 @@ OpenIDEA 读取 `Cargo.toml`（以及 `[workspace]` 的成员），自动识别�
 - 修改结构体字段后需要重新启动。
 - `dx` 的遥测已关闭（配置的环境变量中有 `DX_TELEMETRY_ENABLED=false`）。
 
-**GPUI Actions** 插件（[`plugins/official/gpui`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/gpui)）提供从动作到其按键绑定、处理函数和菜单项，从按键绑定到处理函数，以及从处理函数到按键的装订区箭头，还有实时模板（`gpuiview`、`gpuicomp`、`gpuiactions`、`gpuikey`、`gpuion`、`gpuispawn`、`gpuitest`）和文件模板 **GPUI View**。
+**GPUI Actions** 插件（[`plugins/official/gpui`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/gpui)）提供从动作到其按键绑定、处理函数和菜单项，从按键绑定到处理函数，以及从处理函数到按键的装订区箭头，还有实时模板（`gpuiview`、`gpuicomp`、`gpuiactions`、`gpuikey`、`gpuion`、`gpuispawn`、`gpuitest`）和文件模板 **GPUI View**。它还会标出在同一个按键映射函数的同一上下文中绑定到两个动作的按键。带 `cfg` 的绑定，以及共用多个按键的两个动作不会被标出。
 
 GPUI 的检查器以 `路径:行:列` 显示元素的创建位置，把它粘贴到 **转到文件** 即可打开。
 

@@ -44,7 +44,17 @@ pub fn register_grammars() {
             },
             spans: |language, root, text| {
                 let found = ide_language::string_tokens(language, root, text).into_iter();
-                found.map(|(range, kind)| (range, crate::hints::embedded_name(kind).into())).collect()
+                let mut found: Vec<_> =
+                    found.map(|(range, kind)| (range, crate::hints::embedded_name(kind).into())).collect();
+                if language == "rust" {
+                    let generics = ide_language::rust_generics(root, text).into_iter();
+                    found.extend(generics.map(|(range, kind)| match kind {
+                        ide_language::Generic::Type => (range, "type.parameter".into()),
+                        ide_language::Generic::Const => (range, "constant".into()),
+                    }));
+                    found.sort_by_key(|(range, _)| range.start);
+                }
+                found
             },
         });
     });

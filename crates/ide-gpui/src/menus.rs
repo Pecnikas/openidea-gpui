@@ -233,6 +233,11 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
             let v = v.read(cx);
             v.language == "rust" && !v.read_only
         });
+        let expands = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "rust");
+        on!(expands, crate::cargoexpand::ExpandMacrosInFile, |this, _, cx| crate::cargoexpand::expand(this, false, cx));
+        on!(expands, crate::cargoexpand::ExpandMacrosInModule, |this, _, cx| crate::cargoexpand::expand(
+            this, true, cx
+        ));
         on!(rust, crate::jsonstructs::PasteJsonAsStructs, |this, window, cx| {
             if let Some(view) = this.active_editor(cx) {
                 let lang = crate::jsonrust::Rust::for_file(&view.read(cx).path);
@@ -1553,6 +1558,8 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Test", crate::gototest::GotoTest),
                 MenuItem::action("Create Test\u{2026}", crate::gototest::CreateTest),
                 MenuItem::action("Expand Macro Recursively", crate::lsp::ExpandMacroRecursively),
+                MenuItem::action("Expand Macros in File", crate::cargoexpand::ExpandMacrosInFile),
+                MenuItem::action("Expand Macros in Module", crate::cargoexpand::ExpandMacrosInModule),
                 MenuItem::action("Switch Header/Source", crate::lsp::SwitchHeaderSource),
                 MenuItem::action("TypeScript Project Configuration", crate::lsp::GotoProjectConfig),
                 MenuItem::action("TypeScript Server Log", crate::lsp::OpenTsServerLog),

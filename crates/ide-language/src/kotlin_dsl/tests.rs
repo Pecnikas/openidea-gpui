@@ -545,6 +545,23 @@ fn type_parameters_are_known_in_what_they_are_declared_for() {
 }
 
 #[test]
+fn a_parameter_whose_class_is_in_the_file_has_its_properties() {
+    let text = "class Box(val item: Int, var count: Int) { fun f(other: Box) = other.count + other.item + other.a.count }\n\
+                fun g(other: Int) = other.count";
+    let found = words(text);
+    assert_eq!(found[2..], ["MutableProperty: count", "InstanceProperty: item"]);
+}
+
+#[test]
+fn common_extensions_are_known_without_their_imports() {
+    let text = "val a = listOf<Int>(3).plus(4).first()\nval b = m.filterKeys { it > 1 }\nval c = s.trim().uppercase()\n\
+                val d = queue.take() + 1.plus(2)";
+    let found = words(text);
+    let names = found.iter().filter_map(|w| w.strip_prefix("ExtensionCall: "));
+    assert_eq!(names.collect::<Vec<_>>(), ["plus", "first", "filterKeys", "uppercase"]);
+}
+
+#[test]
 fn an_annotation_is_whole() {
     let text = "@file:Suppress(\"a\")\n@JvmInline value class A(@get:JvmName(\"b\") val b: List<@UnsafeVariance Int>)\n\
                 @a.b.Single class B";
