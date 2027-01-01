@@ -189,6 +189,19 @@ Options:
 - **Settings › Build, Execution, Deployment › Python Debugger**: **Attach to subprocess automatically while debugging** and **Gevent compatible**.
 - **Settings › Build, Execution, Deployment › Debugger › Stepping**: **Do not step into library scripts** (debugpy's `justMyCode`).
 
+### Arrays, data frames and tensors
+
+While the program is paused, NumPy arrays, pandas and polars data frames and series, and PyTorch tensors show their shape and element type next to their type in **Variables**, such as `ndarray (3, 4) float64` or `Tensor (32, 3, 224, 224) float32 cuda:0 grad`.
+
+**View as Table** next to such a value, in its context menu and that of a watch, or in Find Action for the selected row, opens it in an editor tab:
+
+- Only the part shown is read from the program: 200 rows and 100 columns at a time, with **Previous** and **Next** for the others. A tensor on a GPU is copied to main memory one part at a time.
+- Rows and columns are counted from 0. A data frame shows its column names, and its index as the first column unless it only counts the rows.
+- A value with more than two dimensions shows its last two. Type the indexes of the others in **Slice**, for example `0, 3, :, :` or `-1`, and press Enter.
+- The tab follows the program: at the next stop it reads the same part of the expression in the selected frame. While the program runs and after it ends, the values of the last stop stay.
+
+Sparse tensors have no table. Reading a value calls its own `shape`, slicing and conversion to text, as the program would; other objects are not asked.
+
 See [Debugging](/en/guide/debugging) for breakpoints, stepping and the debugger tool window.
 
 ## Framework support

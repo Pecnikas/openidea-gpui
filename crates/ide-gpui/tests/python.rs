@@ -3023,3 +3023,77 @@ fn completion_asked_for_again_before_its_list_came_lists_the_names_of_the_projec
     });
     assert!(labels.contains(&"OrderBook".to_owned()), "{labels:?}");
 }
+
+const ARRAYS: &str = "import numpy as np\r\nimport pandas as pd\r\n\r\n\r\ndef work(куб):\r\n    df = pd.DataFrame({'имя': ['я', 'б'], 'x': [1.5, 2.5]}, index=['р1', 'р2'])\r\n    for step in range(2):\r\n        куб = куб + 1\r\n    return df\r\n\r\n\r\nwork(np.zeros((2, 300, 4), dtype='float32'))\r\n";
+
+/// The file has CRLF line ends, and its names are not ASCII.
+#[gpui_kit::test]
+#[ignore = "needs python3 with debugpy, numpy and pandas"]
+fn arrays_show_their_shape_and_open_as_a_table_that_follows_the_program(cx: &mut TestAppContext) {
+    let files: &[(&str, &[u8])] =
+        &[("pyproject.toml", b"[project]\nname = \"app\"\nversion = \"0\"\n"), ("app.py", ARRAYS.as_bytes())];
+    let mut rig = rig_prepared(cx, files, false, |project| {
+        venv_with(&project.join(".venv"), None, true);
+    });
+    rig.trust();
+    let file = rig.project().canonicalize().unwrap().join("app.py");
+    breakpoint(&mut rig, &file, 7, None);
+    let dbg = debugger(&rig);
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start_with(Some(python_debug(&["app.py"])), cx)));
+    wait_stop(&mut rig, &dbg, "the first step", "step");
+    let typed = |d: &Debugger, name: &str| d.current_rows().into_iter().find(|r| r.name == name)?.type_name;
+    let d = dbg.clone();
+    rig.until("the shapes", move |cx| {
+        d.read_with(cx, |d, _| {
+            typed(d, "куб").as_deref() == Some("ndarray (2, 300, 4) float32")
+                && typed(d, "df").as_deref() == Some("DataFrame (2, 2)")
+        })
+    });
+
+    let open = |rig: &mut Rig, name: &str| {
+        let ws = rig.ws.clone();
+        let (dbg, text) = (dbg.clone(), name.to_owned());
+        rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_array(dbg, text, window, cx)));
+        let key = ide_gpui::debug::array_tab_key(name);
+        let view = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).extra(&key)).expect("the tab");
+        view.downcast::<ide_gpui::debug::ArrayView>().unwrap()
+    };
+    let cell = |cx: &mut gpui_kit::VisualTestContext, view: &Entity<ide_gpui::debug::ArrayView>| {
+        let grid = view.read_with(cx, |v, _| v.grid().clone());
+        grid.read_with(cx, |g, _| (g.columns.clone(), g.rows.len(), g.rows.first().cloned().unwrap_or_default()))
+    };
+    let text = |t: &str| Some(t.to_owned());
+    let cube = open(&mut rig, "куб");
+    let v = cube.clone();
+    rig.until("the cube", move |cx| {
+        cell(cx, &v) == (["0", "1", "2", "3"].map(String::from).into(), 200, vec![text("0.0"); 4])
+    });
+    rig.cx.update(|_, cx| cube.update(cx, |v, cx| v.turn(1, 0, cx)));
+    let v = cube.clone();
+    rig.until("the rest of the rows", move |cx| cell(cx, &v).1 == 100);
+    rig.cx.update(|_, cx| cube.update(cx, |v, cx| v.choose("-1, :, :", cx)));
+    let v = cube.clone();
+    rig.until("the other slice", move |cx| {
+        v.read_with(cx, |v, _| v.part.as_ref().unwrap().at == [1]) && cell(cx, &v).1 == 200
+    });
+    rig.cx.update(|_, cx| cube.update(cx, |v, cx| v.choose("7", cx)));
+    let error = cube.read_with(&rig.cx, |v, _| v.error.clone());
+    assert_eq!(error.as_deref(), Some("'7' is not an index of a dimension of size 2"));
+
+    let frame = open(&mut rig, "df");
+    let v = frame.clone();
+    rig.until("the data frame", move |cx| {
+        cell(cx, &v) == (["index", "имя", "x"].map(String::from).into(), 2, vec![text("р1"), text("я"), text("1.5")])
+    });
+
+    // At the next stop the table shows the new values, in the slice that was chosen.
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    let v = cube.clone();
+    rig.until("the next step", move |cx| {
+        cell(cx, &v).2 == vec![text("1.0"); 4] && v.read_with(cx, |v, _| v.part.as_ref().unwrap().at == [1])
+    });
+    rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.resume(cx)));
+    let d = dbg.clone();
+    rig.until("the end", move |cx| d.read_with(cx, |d, _| !d.is_live()));
+    assert_eq!(cell(&mut rig.cx, &cube).2, vec![text("1.0"); 4], "the last values stay");
+}

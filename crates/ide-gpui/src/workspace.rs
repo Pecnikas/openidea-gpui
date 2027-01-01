@@ -2590,6 +2590,28 @@ impl Workspace {
         }
     }
 
+    /// Opens the value of `expression` in the stopped Python program as a table.
+    pub fn open_array(
+        &mut self,
+        debugger: Entity<crate::debug::Debugger>,
+        expression: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use crate::debug::ArrayView;
+        let key = crate::debug::array_tab_key(&expression);
+        let view = self.editors.update(cx, |a, cx| {
+            let title = expression.clone();
+            let make =
+                |cx: &mut Context<EditorArea>| cx.new(|cx| ArrayView::new(debugger, expression, window, cx)).into();
+            a.open_extra(&key, title, "db-table", make, cx)
+        });
+        if let Ok(view) = view.downcast::<ArrayView>() {
+            view.update(cx, |v, cx| v.reopen(cx));
+            window.focus(&view.focus_handle(cx), cx);
+        }
+    }
+
     pub fn open_assembly(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let title = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let (key, backend, weak) = (crate::assembly::tab_key(&path), self.backend.clone(), cx.weak_entity());
