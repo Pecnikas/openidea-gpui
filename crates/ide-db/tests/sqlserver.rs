@@ -267,27 +267,31 @@ async fn sqlserver_introspection_works_under_a_case_sensitive_collation() {
     let cells = |rows: Vec<Vec<Option<String>>>| -> Vec<Vec<String>> {
         rows.into_iter().map(|r| r.into_iter().map(Option::unwrap_or_default).collect()).collect()
     };
-    let schemas = cells(pool.rows(sql::schemas(d, false), 100).await.unwrap());
+    let schemas = cells(pool.rows(sql::schemas(d, false).unwrap(), 100).await.unwrap());
     assert!(schemas.contains(&vec!["dbo".to_owned()]));
     assert!(!schemas.iter().any(|s| s[0] == "INFORMATION_SCHEMA" || s[0] == "sys"));
     assert!(
-        cells(pool.rows(sql::schemas(d, true), 100).await.unwrap()).contains(&vec!["INFORMATION_SCHEMA".to_owned()])
+        cells(pool.rows(sql::schemas(d, true).unwrap(), 100).await.unwrap())
+            .contains(&vec!["INFORMATION_SCHEMA".to_owned()])
     );
     assert_eq!(
-        cells(pool.rows(&sql::tables(d, "dbo"), 100).await.unwrap()),
+        cells(pool.rows(&sql::tables(d, "dbo").unwrap(), 100).await.unwrap()),
         [["Child", "table", ""], ["Kids", "view", ""], ["Parent", "table", ""]]
     );
     assert_eq!(
-        cells(pool.rows(&sql::columns(d, "dbo", "Child"), 100).await.unwrap())
+        cells(pool.rows(&sql::columns(d, "dbo", "Child").unwrap(), 100).await.unwrap())
             .iter()
             .map(|c| (c[0].as_str(), c[4].as_str()))
             .collect::<Vec<_>>(),
         [("Id", "1"), ("ParentId", "0")]
     );
     let fk = ["dbo", "Child", "FK_Child_Parent", "ParentId", "dbo", "Parent", "Id"];
-    assert_eq!(cells(pool.rows(&sql::table_foreign_keys(d, "dbo", "Child"), 100).await.unwrap()), [fk]);
-    assert_eq!(cells(pool.rows(sql::foreign_keys(d), 100).await.unwrap()), [fk]);
-    assert_eq!(cells(pool.rows(&sql::completion_columns(d, sql::CompletionScope::All), 100).await.unwrap()).len(), 4);
+    assert_eq!(cells(pool.rows(&sql::table_foreign_keys(d, "dbo", "Child").unwrap(), 100).await.unwrap()), [fk]);
+    assert_eq!(cells(pool.rows(sql::foreign_keys(d).unwrap(), 100).await.unwrap()), [fk]);
+    assert_eq!(
+        cells(pool.rows(&sql::completion_columns(d, sql::CompletionScope::All).unwrap(), 100).await.unwrap()).len(),
+        4
+    );
     assert_eq!(cells(pool.rows(&sql::routines(d, "dbo").unwrap(), 100).await.unwrap())[0][..2], ["Touch", "procedure"]);
     drop(pool);
     master
