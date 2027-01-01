@@ -405,6 +405,7 @@ fn truthy(v: Option<&Value>) -> bool {
 
 impl ServerCaps {
     pub fn parse(raw: Value) -> Self {
+        let raw = if raw.is_object() { raw } else { json!({}) };
         let encoding = Encoding::parse(raw.get("positionEncoding").and_then(Value::as_str));
         let (open_close, sync, save) = match raw.get("textDocumentSync") {
             Some(Value::Number(n)) => (true, sync_kind(n.as_u64()), None),
@@ -738,6 +739,21 @@ fn sync_kind(n: Option<u64>) -> SyncKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A server may answer `initialize` with anything; the registrations after it must not panic.
+    #[test]
+    fn registrations_work_without_a_capabilities_object() {
+        for raw in [json!([]), json!("none"), json!(true)] {
+            let mut caps = ServerCaps::parse(raw);
+            caps.register("workspace/textDocumentContent", Some(&json!({ "schemes": ["x"] })));
+            caps.register("workspace/willRenameFiles", Some(&json!({ "filters": [] })));
+            caps.register("workspace/executeCommand", Some(&json!({ "commands": ["run"] })));
+            caps.register("textDocument/hover", None);
+            assert!(caps.has("hoverProvider"));
+            assert_eq!(caps.raw["workspace"]["textDocumentContent"]["schemes"], json!(["x"]));
+            assert_eq!(caps.raw["executeCommandProvider"]["commands"], json!(["run"]));
+        }
+    }
 
     #[test]
     fn parses_sync_and_features() {
