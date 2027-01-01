@@ -77,12 +77,9 @@ fn godot_processes(project: &Path) -> usize {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "needs Godot 4: set GODOT_BIN"]
 async fn breakpoints_stepping_and_variables_in_a_real_godot() {
-    let Ok(godot) = std::env::var("GODOT_BIN") else {
-        eprintln!("GODOT_BIN not set; skipping");
-        return;
-    };
+    let Some(godot) = ide_core::needs::variable("GODOT_BIN", "godot") else { return };
     let dir = std::env::temp_dir().join(format!("openidea-godot-dap-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let root = std::fs::canonicalize(&dir).unwrap();

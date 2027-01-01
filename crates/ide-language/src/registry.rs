@@ -2116,7 +2116,9 @@ mod tests {
             let result =
                 std::process::Command::new(&server.command).args(&server.args).env("PSES_BUNDLE_PATH", path).output();
             let output = match result {
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return, // PowerShell is optional.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    return ide_core::needs::skipped("pwsh", "PowerShell is not installed");
+                }
                 other => other.unwrap(),
             };
             assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));

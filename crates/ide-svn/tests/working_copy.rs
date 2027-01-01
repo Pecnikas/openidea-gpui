@@ -1131,7 +1131,9 @@ fn a_base_size_without_pristine_copies() {
     let version = String::from_utf8_lossy(&version.stdout).trim().to_owned();
     let minor: u32 = version.split('.').nth(1).and_then(|m| m.parse().ok()).unwrap_or(0);
     if minor < 15 {
-        return; // `--store-pristine` is svn 1.15's.
+        // `--store-pristine` is svn 1.15's.
+        ide_core::needs::skipped("svn-1.15", &format!("svn is {version}, older than 1.15"));
+        return;
     }
     let wc = repo.checkout("wc");
     let a = write(&wc, "a.bin", "1234567");

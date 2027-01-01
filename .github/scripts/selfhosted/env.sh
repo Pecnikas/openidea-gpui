@@ -9,6 +9,8 @@ CI_USER=openidea-ci
 CI_HOME=$CI_ROOT/home
 CI_TARGET=$CI_ROOT/target
 CI_TOOLS=$CI_ROOT/tools
+# GB. One job of the ide-host tests from scratch makes about 33.
+TARGET_LIMIT=45
 # Short: the path of a Unix socket has at most 107 bytes.
 CI_TMP=/tmp/openidea-ci
 

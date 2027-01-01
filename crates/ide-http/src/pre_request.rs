@@ -273,11 +273,12 @@ fn eval_script(
     context.with(|ctx| {
         bind_natives(&ctx, snap, &flags)?;
         let program = program_js(snap, source);
-        ctx.store_userdata(Rejections::default()).unwrap();
+        ctx.store_userdata(Rejections::default()).expect("nothing borrows the data of a new context");
         let evaled = ctx.eval::<Value, _>(program.as_str());
         // A failed job stops the drain; the ones after it still run.
         while evaled.is_ok() && !interrupted() && ctx.drain_jobs().is_err() {}
-        let rejections = ctx.remove_userdata::<Rejections>().unwrap().unwrap();
+        let rejections =
+            ctx.remove_userdata::<Rejections>().ok().flatten().expect("stored above, and no borrow outlives the tracker");
         // Checked again here: the interrupt handler does not run inside a native call.
         if cancel.is_cancelled() {
             return Err(PreRequestError::Cancelled);
