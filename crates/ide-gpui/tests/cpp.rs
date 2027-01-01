@@ -65,8 +65,6 @@ fn a_cmake_project_configures_itself_and_follows_its_cmakelists(cx: &mut TestApp
     let run = run(&rig);
     assert_eq!(run.read_with(&rig.cx, |r, _| r.tab_name(0).map(str::to_owned)).as_deref(), Some("CMake Configure"));
 
-    // For two seconds after a configure the IDE takes changes for CMake's own.
-    std::thread::sleep(Duration::from_millis(2100));
     std::fs::write(root.join("second.cpp"), MAIN).unwrap();
     let cmake = [CMAKE, b"add_executable(second second.cpp)\n".as_slice()].concat();
     std::fs::write(root.join("CMakeLists.txt"), cmake).unwrap();
@@ -94,15 +92,25 @@ fn an_edit_while_cmake_configures_configures_once_more(cx: &mut TestAppContext) 
     let root = rig.project();
     let runs = root.join("build/runs");
     until(&mut rig, "the first configure", |_| runs.is_file());
-    let edited = [SLOW_CMAKE, b"add_executable(second main.cpp)\n".as_slice()].concat();
-    std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
-    wait_config(&mut rig, "cmake-application", "second");
+    let count = || std::fs::read_to_string(&runs).unwrap().len();
+    let save = |target: &str| {
+        let edited = [SLOW_CMAKE, format!("add_executable({target} main.cpp)\n").as_bytes()].concat();
+        std::fs::write(root.join("CMakeLists.txt"), edited).unwrap();
+    };
+    // Saved again and again: one configure follows for all of it.
+    for target in ["one", "two", "three", "four"] {
+        save(target);
+        rig.settle(Duration::from_millis(500));
+    }
+    assert_eq!(count(), 1, "the first configure still runs");
+    until(&mut rig, "the second configure", |_| count() == 2);
+    save("five");
+    wait_config(&mut rig, "cmake-application", "five");
 
     // What a configure writes itself does not configure for ever.
     let quiet = Instant::now() + Duration::from_secs(12);
     until(&mut rig, "the quiet time", |_| Instant::now() > quiet);
-    let count = std::fs::read_to_string(&runs).unwrap().len();
-    assert!((2..=3).contains(&count), "{count} configures");
+    assert!((3..=4).contains(&count()), "{} configures", count());
 }
 
 const TWO_TARGETS: &[u8] = b"cmake_minimum_required(VERSION 3.16)\nproject(demo CXX)\nadd_executable(app main.cpp)\nadd_executable(other other.cpp)\n";
