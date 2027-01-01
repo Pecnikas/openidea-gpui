@@ -653,6 +653,13 @@ pub const BUILTINS: &[Builtin] = &[
         Some(InspectionLevel::WeakWarning),
     ),
     builtin(
+        "builtin:ktor-path-parameter",
+        "ktor-path-parameter",
+        "Ktor path parameter that the route does not have",
+        "Kotlin",
+        Some(InspectionLevel::Warning),
+    ),
+    builtin(
         "builtin:kotlin-hardcoded-secret",
         crate::textinspect::KOTLIN_SECRET,
         "Secret in a string literal",

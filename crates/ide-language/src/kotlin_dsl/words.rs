@@ -28,6 +28,12 @@ pub(super) mod inside {
     pub const KOIN: u32 = 1 << 15;
     pub const FLOW: u32 = 1 << 16;
     pub const SESSIONS: u32 = 1 << 17;
+    /// The block of `rpc("/x")` of kotlinx-rpc.
+    pub const RPC: u32 = 1 << 18;
+    /// The body of a class that serves the calls of a gRPC service, or intercepts them: what it overrides is one.
+    pub const SERVICE: u32 = 1 << 19;
+    /// The body of an `@Rpc interface`: every function is a call.
+    pub const CALLS: u32 = 1 << 20;
 }
 use inside::*;
 
@@ -319,6 +325,8 @@ const MEMBERS: &[Member] = &[
     (DEFINITION, &["getProperty", "getPropertyOrNull"], (Call, 0), false),
     (OPTIONS, &["bind", "binds", "createdAtStart", "onClose"], (Structure, 0), false),
     (OPTIONS, &["named", "qualifier"], (Name, 0), false),
+    (RPC, &["rpcConfig", "serialization"], (Structure, 0), true),
+    (RPC, &["registerService"], (Entry, 0), false),
     (KOIN, KOIN_SETUP, (Structure, KOIN), false),
     (FLOW, &["awaitClose", "emit", "emitAll", "send", "trySend"], (Call, 0), false),
 ];
@@ -420,6 +428,38 @@ pub(super) fn coroutines(package: &str, name: &str) -> Option<Meaning> {
         | "coroutineScope" | "supervisorScope" | "select" | "actor" => (Structure, 0),
         "collect" | "collectLatest" | "launchIn" | "stateIn" | "shareIn" | "flowOn" if rest == ".flow" => (Call, 0),
         "delay" | "awaitAll" | "joinAll" | "awaitClose" | "await" => (Call, 0),
+        _ => return None,
+    })
+}
+
+/// A function of kotlinx-rpc, whose services Ktor or gRPC carry.
+pub(super) fn rpc(package: &str, name: &str) -> Option<Meaning> {
+    let rest = package.strip_prefix("kotlinx.rpc")?;
+    Some(match name {
+        "rpc" | "grpc" if rest.contains("server") => (Entry, ROUTE | RPC),
+        "rpc" => (Entry, REQUEST | RPC),
+        "GrpcServer" | "GrpcClient" | "KtorRpcClient" => (Structure, RPC),
+        "installKrpc" | "rpcConfig" => (Structure, RPC),
+        "registerService" => (Entry, 0),
+        "withService" => (Call, 0),
+        _ => return None,
+    })
+}
+
+/// The classes of gRPC that servers and channels are built with.
+pub(super) fn grpc_builder(name: &str) -> bool {
+    matches!(name, "Grpc" | "InProcessServerBuilder" | "InProcessChannelBuilder" | "ManagedChannelBuilder")
+        || matches!(name, "NettyServerBuilder" | "NettyChannelBuilder" | "OkHttpChannelBuilder" | "ServerBuilder")
+        || name == "ServerInterceptors"
+}
+
+/// A method of gRPC's builders, stubs and `Status`, whose receivers are not imported.
+pub(super) fn grpc_member(name: &str) -> Option<DslRole> {
+    Some(match name {
+        "addService" => Entry,
+        "asException" | "asRuntimeException" | "withCause" | "withDescription" => Call,
+        "forAddress" | "forPort" | "forTarget" | "forName" | "intercept" | "interceptForward" | "usePlaintext" => Call,
+        "useTransportSecurity" | "withDeadlineAfter" | "withInterceptors" | "withWaitForReady" => Call,
         _ => return None,
     })
 }

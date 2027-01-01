@@ -331,3 +331,245 @@ fn roles_are_of_the_words_alone() {
     assert_eq!(found.len(), 1);
     assert_eq!((&text[found[0].0.clone()], found[0].1), ("routing", DslRole::Structure));
 }
+
+fn outline(text: &str) -> Vec<String> {
+    let line = |i: &ide_core::OutlineItem| format!("{} {}-{}", i.name, i.range.start.line, i.range.end.line);
+    super::ktor_outline(text).iter().map(line).collect()
+}
+
+#[test]
+fn routes_are_entries_of_the_structure() {
+    let text = r#"import io.ktor.server.http.content.staticResources
+import io.ktor.server.resources.get
+import io.ktor.server.routing.*
+import io.ktor.server.websocket.webSocket
+
+fun Application.site() {
+    routing {
+        authenticate("a") {
+            route("orders") {
+                get { }
+                post<Order> {
+                    call.respond(1)
+                }
+                delete("/{id}") { client.get("/x") }
+            }
+        }
+        get(Paths.STOCK, { summary = "a" }) { }
+        get<Articles.Id> { }
+        method(HttpMethod.Put) { handle { } }
+        webSocket(path = "/echo") { }
+        staticResources("/assets", "static")
+    }
+}
+"#;
+    assert_eq!(
+        outline(text),
+        [
+            "route /orders 8-14",
+            "GET 9-9",
+            "POST Order 10-12",
+            "DELETE /{id} 13-13",
+            "GET Paths.STOCK 16-16",
+            "GET Articles.Id 17-17",
+            "PUT 18-18",
+            "ANY 18-18",
+            "WS /echo 19-19",
+            "staticResources /assets 20-20",
+        ]
+    );
+    assert!(outline("import com.example.get\nval a = get(\"/a\") { }").is_empty());
+    assert!(outline("import io.ktor.client.request.get\nval a = client.get(\"/a\") { }").is_empty());
+}
+
+/// The names read that their path does not have, each with the one that is meant.
+fn unknown(handler: &str) -> Vec<(String, Option<String>)> {
+    let text = format!(
+        "import io.ktor.server.routing.*\nfun Application.a() {{ routing {{ route(\"/shops/{{shopId}}\") {{ {handler} }} }} }}"
+    );
+    super::unknown_path_parameters(&text).into_iter().map(|p| (p.name, p.meant)).collect()
+}
+
+#[test]
+fn a_mistyped_parameter_of_the_path_is_found() {
+    let sku = |name: &str| vec![(name.to_owned(), Some("sku".to_owned()))];
+    assert_eq!(unknown("get(\"/{sku}\") { call.parameters[\"skuu\"] }"), sku("skuu"));
+    assert_eq!(unknown("get(\"/{sku?}\") { call.parameters.getOrFail<Int>(\"sk\") }"), []);
+    assert_eq!(unknown("get(\"/{sku...}\") { call.parameters.getOrFail(\"suk\") }"), sku("suk"));
+    let shop = vec![("shopID_".to_owned(), Some("shopId".to_owned()))];
+    assert_eq!(unknown("get { launch { call.parameters[\"shopID_\"] } }"), shop);
+}
+
+#[test]
+fn a_name_that_may_be_of_the_query_is_left_alone() {
+    for handler in [
+        "get(\"/{sku}\") { call.parameters[\"sku\"]; call.parameters[\"shopId\"] }",
+        // The query's.
+        "get(\"/{sku}\") { call.parameters[\"page\"] }",
+        // The one of the path is read: this is another.
+        "get(\"/{sku}\") { call.parameters[\"sku\"]; call.parameters[\"skus\"] }",
+        "get(\"/{sku}\") { call.request.queryParameters[\"skuu\"] }",
+        "get(\"/{sku}\") { other.parameters[\"skuu\"]; call.parameters[name]; call.parameters[\"sku$n\"] }",
+        "get(\"/{id}\") { call.parameters[\"ids\"] }",
+        // Of the route inside, which has it.
+        "route(\"/{sku}\") { get(\"/{skuu}\") { call.parameters[\"skuu\"] } }",
+    ] {
+        assert_eq!(unknown(handler), [], "{handler}");
+    }
+}
+
+#[test]
+fn path_parameters_are_those_of_the_path_alone() {
+    let none = |name: &str| vec![(name.to_owned(), None)];
+    assert_eq!(unknown("get(\"/{sku}\") { call.pathParameters[\"page\"] }"), none("page"));
+    assert_eq!(unknown("get(Paths.ITEM) { call.pathParameters[\"page\"] }"), [], "the constant may have it");
+    assert_eq!(unknown("get(\"$base/{sku}\") { call.pathParameters[\"page\"] }"), []);
+    let mounted =
+        "import io.ktor.server.routing.*\nfun Route.a() { get(\"/{sku}\") { call.pathParameters[\"page\"] } }";
+    assert_eq!(super::unknown_path_parameters(mounted), [], "where it is mounted may have it");
+}
+
+#[test]
+fn a_grpc_service_its_server_and_its_client_have_their_colours() {
+    let text = r#"
+import com.example.GreeterGrpcKt
+import io.grpc.ManagedChannelBuilder
+import io.grpc.ServerBuilder
+import io.grpc.ServerInterceptor
+import io.grpc.Status
+import kotlinx.coroutines.flow.flow
+
+class Greeter(val log: Log) : GreeterGrpcKt.GreeterCoroutineImplBase() {
+    override suspend fun sayHello(request: HelloRequest): HelloReply {
+        if (bad) throw Status.NOT_FOUND.withDescription("x").asException()
+        return helloReply { message = "a" }
+    }
+    override fun many(request: HelloRequest) = flow { emit(1) }
+    private fun helper() = 1
+}
+
+class Auth : ServerInterceptor {
+    override fun interceptCall(call: Call) = next(call)
+}
+
+fun main() {
+    ServerBuilder.forPort(8080).addService(Greeter(log)).intercept(Auth()).build().start()
+    val channel = ManagedChannelBuilder.forAddress("localhost", 8080).usePlaintext().build()
+    val stub = GreeterGrpcKt.GreeterCoroutineStub(channel)
+    stub.withDeadlineAfter(1, SECONDS)
+    println(stub.sayHello(request))
+}
+"#;
+    assert_eq!(
+        words(text),
+        [
+            "Name: GreeterGrpcKt",
+            "Structure: GreeterCoroutineImplBase",
+            "Entry: sayHello",
+            "Name: Status",
+            "Call: withDescription",
+            "Call: asException",
+            "Entry: many",
+            "Structure: flow",
+            "Call: emit",
+            "Entry: interceptCall",
+            "Structure: ServerBuilder",
+            "Call: forPort",
+            "Entry: addService",
+            "Call: intercept",
+            "Structure: ManagedChannelBuilder",
+            "Call: forAddress",
+            "Call: usePlaintext",
+            "Name: GreeterGrpcKt",
+            "Structure: GreeterCoroutineStub",
+            "Call: withDeadlineAfter",
+            "Entry: sayHello",
+        ]
+    );
+    assert_eq!(words("import a.Status\nclass AGrpc\nval a = Status.OK.withDescription(1)"), [""; 0]);
+}
+
+#[test]
+fn kotlinx_rpc_has_its_services_and_their_calls() {
+    let text = r#"
+import io.ktor.server.application.install
+import io.ktor.server.routing.routing
+import kotlinx.rpc.annotations.Rpc
+import kotlinx.rpc.krpc.ktor.server.Krpc
+import kotlinx.rpc.krpc.ktor.server.rpc
+import kotlinx.rpc.withService
+
+@Rpc
+interface Shop {
+    suspend fun order(item: String): Receipt
+}
+
+fun Application.module() {
+    install(Krpc)
+    routing {
+        rpc("/shop") {
+            rpcConfig { serialization { } }
+            registerService<Shop> { ShopImpl() }
+        }
+    }
+}
+
+suspend fun buy() {
+    val shop = client.withService<Shop>()
+    shop.order("a")
+}
+"#;
+    assert_eq!(
+        words(text),
+        [
+            "Annotation: Rpc",
+            "Entry: order",
+            "Structure: install",
+            "Name: Krpc",
+            "Structure: routing",
+            "Entry: rpc",
+            "Structure: rpcConfig",
+            "Structure: serialization",
+            "Entry: registerService",
+            "Call: withService",
+            "Entry: order",
+        ]
+    );
+    assert_eq!(outline(text), ["RPC /shop 16-19"]);
+}
+
+#[test]
+fn a_class_names_the_service_it_serves_and_its_calls() {
+    let text = r#"
+import com.example.v1.GreeterGrpcKt
+import com.example.v2.ShopGrpcKt.ShopCoroutineImplBase
+
+class Greeter(val log: Log) : GreeterGrpcKt.GreeterCoroutineImplBase(), Closeable {
+    override suspend fun sayHello(request: HelloRequest) = object : Base() { override fun other() = 1 }
+    private fun helper() = 1
+}
+class Shop : ShopCoroutineImplBase() {
+    override fun list(request: Query): Flow<Item> = flow { }
+}
+class Old : OldGrpc.OldImplBase() { override fun call(a: A, b: StreamObserver<B>) { } }
+class Empty : EmptyGrpcKt.EmptyCoroutineImplBase()
+class None : MyImplBase() { override fun a() { } }
+"#;
+    let word = |r: &std::ops::Range<usize>| text[r.clone()].to_owned();
+    let found = super::grpc_services(text);
+    let found: Vec<_> = found
+        .iter()
+        .map(|s| {
+            let methods: Vec<_> = s.methods.iter().map(word).collect();
+            format!("{} {} {:?} {methods:?}", word(&s.class), s.service, s.package.as_deref().unwrap_or(""))
+        })
+        .collect();
+    assert_eq!(
+        found,
+        [
+            r#"Greeter Greeter "com.example.v1" ["sayHello"]"#,
+            r#"Shop Shop "com.example.v2" ["list"]"#,
+            r#"Old Old "" ["call"]"#,
+        ]
+    );
+}
