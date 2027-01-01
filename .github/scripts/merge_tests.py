@@ -18,17 +18,17 @@ AREAS = {
             editormenu export_html fixes format hiddenkeys imagediff inb_fixes indent inlay inline intentions javamove
             langactions lens linked_formats macros modes ontype pullup quickdoc rainbow readonly_typing rearrange
             refactor rename semantic showdoc smart_keys smartkeys snippet templates typing vim viewopts""",
-        "navigate": """assembly bookmarks chooser_e2e doclinks everywhere file_links find findfiles hierarchy hover
+        "navigation": """external_libraries newproject trust localhistory filetypes trash assembly bookmarks chooser_e2e doclinks everywhere file_links find findfiles hierarchy hover
             inspect lane layout nav occlude problems runanything structural structure tabs splits todo toolheader treeui""",
-        "workspace": """closed_window_frame everything external_libraries external_tools filetypes gfx keymap_contexts
-            locale_dialogs localhistory look memory menukeys menus newproject platform_cases quicklists quit races
+        "window": """closed_window_frame everything external_tools gfx keymap_contexts
+            locale_dialogs look memory menukeys menus platform_cases quicklists quit races
             recovery reqsync save_clean settings_keymap settings_pages settings_servers settings_sync
-            settings_warning settings_watch settings_window statusbar tbdialog titlebar toolprompt trash trust ui
+            settings_warning settings_watch settings_window statusbar tbdialog titlebar toolprompt ui
             windowing windows windows_console workbench askpass""",
         "vcs": """blame branchcompare clone commit diff2 difftext dircompare git git_log git_remotes github
             github_actions github_pulls gitlab patch rebaseplan restricted_diff submodules svn worktrees""",
         "debugger": "debug debug_rerun go_target_debug gradle_debug_e2e cpp swift unity xcode_e2e xcode_mac xcode_mac_e2e",
-        "exec": """coverage coverage_e2e docker_menu docker_ops compose deploy profiler remote remote_host run services
+        "tools": """coverage coverage_e2e docker_menu docker_ops compose deploy profiler remote remote_host run services
             ssh_session term gototest logcat android_run android_preview lspconsole notebook http_client endpoints
             database database_servers csv_preview""",
         "jvm": """bytecode_e2e cucumber depanalyzer_e2e gradle_assists_e2e gradle_gutter gradle_init_scripts
@@ -80,6 +80,20 @@ AREAS = {
     },
 }
 
+# The folders of ide-gpui/src that a binary tests, written to tests/areas.txt for the selection of tests by what a
+# change touches. Every folder is in one line.
+SOURCES = {
+    "editing": "edit code",
+    "navigation": "navigate project",
+    "window": "app ui shell config",
+    "vcs": "vcs",
+    "debugger": "debugger",
+    "tools": "exec testing terminal database http infra",
+    "agents": "ai plugins",
+    "jvm": "lang/jvm",
+    "lang": "lang",
+}
+
 # Tests that start their own binary again and name a test in it: the name has the module in front now.
 REEXEC = {
     ("ide-gpui", "debug"): ['"--exact", "skips_itself"'],
@@ -119,6 +133,11 @@ def main():
         sys.exit("\n".join(problems))
     if dry:
         return
+    assert set(SOURCES) == {a for a in AREAS["ide-gpui"] if a}
+    (repo / "crates/ide-gpui/tests/areas.txt").write_text(
+        "# <test binary> <folders of src/ it tests>. A folder inside another one's belongs to the longer path.\n"
+        + "".join(f"{area} {folders}\n" for area, folders in SOURCES.items())
+    )
     for (crate, area), names in moves.items():
         tests = repo / "crates" / crate / "tests"
         (tests / area).mkdir(exist_ok=True)
