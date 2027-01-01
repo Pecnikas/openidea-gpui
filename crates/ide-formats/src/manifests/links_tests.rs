@@ -153,7 +153,7 @@ fn a_catalog_is_linked_with_the_scripts() {
         assert_eq!(p.problems(name), wrong);
         let used = |at: &str| {
             let offset = text.find(at).unwrap();
-            let found = p.with(name, |file, context| references(file, offset, context)).into_iter();
+            let found = p.with(name, |file, context| references(file, offset, context, false)).into_iter();
             let lines = found.map(|t| match t.file {
                 Some((_, script)) => script[..t.span.start].matches('\n').count() + 1,
                 None => 0,
