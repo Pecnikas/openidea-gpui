@@ -6,7 +6,8 @@
 //! `OPENIDEA_DAP_FIXTURES=<dir> cargo test -p ide-dap --test real_adapters -- --ignored --nocapture`
 //! where `<dir>` holds `py/app.py`, `node/app.js`, `go/demo` (built with `-N -l`),
 //! `rust/target/debug/demo` and `c/main` (whose loop function also has a `char msg[]` local, for
-//! the Memory View). Adapters not found on `PATH` are skipped.
+//! the Memory View). Adapters found neither on `PATH` nor in `OPENIDEA_DAP_TOOLS` (the app's `tools`
+//! folder) are skipped.
 
 use ide_core::event::DebugEvent;
 use ide_core::{DebugSessionId, IdeEvent, SharedSink};
@@ -213,13 +214,13 @@ impl Run {
     }
 }
 
-/// Bin dirs of the IDE's managed tools (the app prepends them to `PATH` at startup).
-fn add_managed_tools_to_path() {
+/// Like the app, finds the adapters OpenIDEA installed without having them on PATH.
+fn find_managed_tools() {
     // `RUST_LOG=ide_dap::wire=trace` prints the DAP traffic.
     let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else { return };
-    // Like the app: adapters installed by OpenIDEA are found without being on PATH.
-    adapter::set_tools_root(home.join("Library/Application Support/ai.l0ng.openidea/tools"));
+    if let Some(tools) = std::env::var_os("OPENIDEA_DAP_TOOLS") {
+        adapter::set_tools_root(tools.into());
+    }
 }
 
 /// The debuggee interpreter (`OPENIDEA_PYTHON`, e.g. one without debugpy).
@@ -559,7 +560,7 @@ async fn real_adapters() {
         eprintln!("OPENIDEA_DAP_FIXTURES not set");
         return;
     };
-    add_managed_tools_to_path();
+    find_managed_tools();
     let only = std::env::var("OPENIDEA_DAP_ONLY").ok();
     let mut failures = Vec::new();
     for case in cases(&dir) {
@@ -606,7 +607,7 @@ struct AttachCase {
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn attach_to_processes() {
     let Some(dir) = std::env::var_os("OPENIDEA_DAP_FIXTURES").map(PathBuf::from) else { return };
-    add_managed_tools_to_path();
+    find_managed_tools();
     let s = |p: &Path| p.display().to_string();
     let java_server = std::env::var("OPENIDEA_JAVA_DEBUG_SERVER").ok().and_then(|p| p.parse::<u16>().ok());
     let mut cases = vec![

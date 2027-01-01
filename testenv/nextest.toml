@@ -10,3 +10,5 @@ fail-fast = false
 
 [profile.testenv.junit]
 path = "junit.xml"
+# A test that skipped itself says so in its output.
+store-success-output = true
