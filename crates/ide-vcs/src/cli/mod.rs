@@ -6,6 +6,7 @@ mod errors;
 pub(crate) mod execution;
 mod git_binary;
 mod index_lock;
+pub(crate) mod index_writes;
 mod restrict;
 mod session;
 mod stream;
@@ -114,8 +115,6 @@ fn command_with_transport(root: &Path, settings_transport: bool) -> IdeResult<Co
         .arg("-c")
         .arg("color.ui=false")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("LC_ALL", "C")
-        .env("LANG", "C")
         .env("GIT_PAGER", "cat")
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true")
@@ -123,6 +122,7 @@ fn command_with_transport(root: &Path, settings_transport: bool) -> IdeResult<Co
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
         .env_remove("GIT_INDEX_FILE");
+    ide_core::locale::c_with_utf8(&mut cmd);
     // The unit tests read no user's `~/.gitconfig`: signing turned on there needs a key and shows in their results.
     #[cfg(all(test, unix))]
     if std::env::var_os("GIT_CONFIG_GLOBAL").is_none() {

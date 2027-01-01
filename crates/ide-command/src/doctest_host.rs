@@ -59,25 +59,6 @@ pub mod catalogue {
         OutsideRestricted,
         Trusted,
     }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Placement {
-        Desktop,
-        ProjectHost,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub enum Mode {
-        Sync,
-        Async,
-        Spawn,
-    }
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Command {
-        pub name: &'static str,
-        pub trust: TrustClass,
-        pub placement: Placement,
-        pub bindings: bool,
-        pub mode: Mode,
-    }
 }
 
 pub mod ops {
@@ -106,13 +87,15 @@ pub mod rpc {
     #[derive(Default)]
     pub struct Dispatcher(pub Vec<(&'static str, TrustClass)>);
 
+    /// The stand-in has no JSON: a reply is only checked to be `Serialize`.
+    pub type CommandFuture = std::pin::Pin<Box<dyn Future<Output = IdeResult<()>> + Send>>;
+
+    pub fn reply<T: serde::Serialize>(_value: T) -> IdeResult<()> {
+        Ok(())
+    }
+
     impl Dispatcher {
-        pub fn add<F, Fut, T>(&mut self, name: &'static str, trust: TrustClass, _f: F) -> &mut Self
-        where
-            F: Fn(Call) -> Fut + Send + Sync + 'static,
-            Fut: Future<Output = IdeResult<T>> + Send + 'static,
-            T: serde::Serialize,
-        {
+        pub fn add_command(&mut self, name: &'static str, trust: TrustClass, _rpc: fn(Call) -> CommandFuture) -> &mut Self {
             self.0.push((name, trust));
             self
         }

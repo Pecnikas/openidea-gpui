@@ -178,7 +178,7 @@ pub fn apply_gradle_cache(root: &Path, cache_dir: &Path, model: &mut GradleModel
             || !cache.kotlin
             || !cache.test_tasks
             || (!cache.included_tasks && cache.projects.iter().any(has_included_tasks))
-            || (!cache.android && crate::android::build_names_android_plugin(&root.join(&model.dir)))
+            || (!cache.android && gradle::android_plugin::build_names_android_plugin(&root.join(&model.dir)))
             || cache.projects.iter().any(no_unit_test_tasks));
     model.synced_at = Some(cache.at_ms);
     model.sync_error = cache.error;
@@ -209,7 +209,7 @@ pub fn sync_gradle_model(
     if cancel.is_cancelled() {
         return Err(IdeError::cancelled());
     }
-    crate::compile::with_build_slot(
+    crate::build_turn::with_build_slot(
         root,
         cancel,
         || progress(SyncProgress::step("Waiting for the running build of this project", None)),

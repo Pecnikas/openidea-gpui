@@ -9,6 +9,8 @@ mod backend;
 mod changelist;
 mod cli;
 mod commit;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod log;
 mod model;
 mod remote;
@@ -26,6 +28,7 @@ pub use changelist::patch::mapping::{MappedPatch, PatchPathMapping, PatchPlaceme
 pub use changelist::patch::{ProjectPatch, rebase_patch};
 pub use changelist::{changelists, shelf};
 pub use cli::execution::with_git_executable;
+pub use cli::index_writes::is_own_index_write;
 pub use cli::{
     GitCommandObserver, askpass_env, detected_git_executable, filter_overrides_from, git_version, restrict,
     set_askpass_env, set_default_git_executable, set_git_command_observer,
@@ -33,8 +36,7 @@ pub use cli::{
 #[cfg(target_os = "linux")]
 pub use cli::{git_http_transport, git_lfs_program};
 pub use commit::commit_message::{
-    ApplyCommitOptions, ApplyCommitReview, CommitApplyKind, CommitApplySource, CommitMessageWatch, CommitMessages,
-    PendingCommitApply,
+    ApplyCommitOptions, ApplyCommitReview, CommitMessageWatch, CommitMessages, PendingCommitApply,
 };
 pub use commit::manage::{MergeOptions, MergeOutcome, RebaseOptions, RemoteEdit, Worktree};
 pub use commit::ops::UNSTAGED_CHANGES_PREVENT_REBASE;
@@ -55,6 +57,7 @@ pub use model::commit::{
     AmendTarget, CommitOptions, LargeCommitFile, PartialCommitFile, PartialCommitHunk, PreparedPartialCommit,
     PushBranchOptions, PushOptions, PushTags, Stash, StashApplyOutcome, StashApplyResult,
 };
+pub use model::commit::{CommitApplyKind, CommitApplySource};
 pub use model::conflict::{ConflictDetail, ConflictKind, ConflictSide, MergeSides, MergeVersions};
 pub use model::history::{
     BlameLine, BlockHistory, BlockHistoryAnchor, BlockHistorySummary, BlockRevision, BlockRevisionSpot,
@@ -82,7 +85,6 @@ pub use worktree::checked_out::{Checkout, CheckoutRecord};
 pub use worktree::diff::build_partial_patch;
 pub use worktree::external_diff::{ExternalDiffSide, launch_external_diff};
 pub use worktree::ignore::{IgnoreDestination, add_to_ignore};
-pub use worktree::index_writes::is_own_index_write;
 pub use worktree::lfs::LfsStatus;
 pub use worktree::metadata_watch::MetadataWatch;
 pub use worktree::staged_text::{StagedText, StagedTextEdit, StagingLineHunk, StagingLineHunks};

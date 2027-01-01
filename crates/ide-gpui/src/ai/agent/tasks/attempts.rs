@@ -109,7 +109,9 @@ impl AgentPanel {
         let input = review.text.clone();
         let compare = source.is_none();
         self.error = None;
-        self.review.as_mut().unwrap().submitting = true;
+        if let Some(review) = &mut self.review {
+            review.submitting = true;
+        }
         let call = self.backend.call_trusted(cx, move |host, w| async move {
             // The window can change projects while the trust prompt or worker is pending.
             if !Arc::ptr_eq(&project, &host.project(&w)?) {

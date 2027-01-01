@@ -1,6 +1,7 @@
 //! Making a commit: what goes into it, the checks before it, the questions they raise, and what follows it.
 
 use crate::vcs::git::*;
+use std::sync::{Mutex, PoisonError};
 
 impl Git {
     /// Why Commit is disabled, if it is.
@@ -461,13 +462,13 @@ pub(in crate::vcs::git) struct Commits {
 
 /// Collects what the hooks of successful commits print, as plain text.
 #[derive(Clone, Default)]
-pub(in crate::vcs::git) struct HookOutput(Arc<std::sync::Mutex<String>>);
+pub(in crate::vcs::git) struct HookOutput(Arc<Mutex<String>>);
 
 impl HookOutput {
     pub(in crate::vcs::git) fn channel(&self) -> Channel<String> {
         let text = self.0.clone();
         Channel::new(move |printed: String| {
-            let mut text = text.lock().unwrap();
+            let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
             if !text.is_empty() {
                 text.push('\n');
             }
@@ -476,7 +477,7 @@ impl HookOutput {
     }
 
     pub(in crate::vcs::git) fn take(&self) -> String {
-        std::mem::take(&mut self.0.lock().unwrap())
+        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
     }
 }
 

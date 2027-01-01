@@ -1,5 +1,5 @@
 //! How the session view shows: the "View Options" menu over the agent display settings, the meters it turns on or off,
-//! and the line Claude Code's own `statusLine` command prints, under the composer (`ClaudeStatusline.tsx`).
+//! and the line Claude Code's own `statusLine` command prints, under the composer.
 
 use crate::ai::agent::{AgentPanel, busy, icon_button};
 use crate::backend::Backend;

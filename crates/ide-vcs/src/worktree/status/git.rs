@@ -25,7 +25,7 @@ fn network_args(r: &Repo) -> Vec<String> {
 
 /// Runs `git status`; when rename detection needs a blob that cannot be fetched (Restricted Mode
 /// sets `GIT_NO_LAZY_FETCH`, or the promisor remote is unreachable), retries once without it.
-/// The message is stable because `cli::command` pins `LC_ALL=C`.
+/// The message is stable because `cli::command` pins the C locale.
 fn run_status(r: &Repo, mut args: Vec<&str>, cancel: Option<&CancellationToken>) -> IdeResult<crate::cli::Output> {
     let fallback = CancellationToken::new();
     let token = cancel.unwrap_or(&fallback);
