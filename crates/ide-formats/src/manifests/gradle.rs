@@ -1,7 +1,7 @@
 //! Gradle build scripts in Kotlin and Groovy: what is declared in `dependencies`, `plugins` and `repositories`.
 //!
 //! The Kotlin grammar colours the rest of a `.gradle.kts`, but it takes the words of Gradle's own language for any call:
-//! blocks, tasks and infix words get the colour of a function here. Groovy has no grammar here, so a `.gradle` is coloured
+//! blocks, calls and infix words get the colours of a DSL here, those that Ktor's and Koin's words have in other files. Groovy has no grammar here, so a `.gradle` is coloured
 //! whole. Both look the same, at once and without a language server.
 
 use super::{Paints, Role, versions};
@@ -213,6 +213,22 @@ fn whole_string(span: Span, parts: Paints, templates: &[Span], out: &mut Paints)
     out.push((at..span.end, Role::Text));
 }
 
+/// The word before a bracket: a block, or a call with arguments.
+fn opened(bracket: &str) -> Role {
+    if bracket.starts_with('{') { Role::Block } else { Role::Call }
+}
+
+/// Whether `after` a word is the `=` that assigns to it.
+fn assigns(after: &str) -> bool {
+    after.starts_with('=') && !after.starts_with("==")
+}
+
+/// Whether a word is a plugin by itself, as Kotlin has them for Gradle's own ones: `application`.
+fn is_plugin(name: &str, after: &str, open: &[Open<'_>]) -> bool {
+    let alone = after.is_empty() || after.starts_with(['\r', '\n', ';', '}']) || after.starts_with("//");
+    alone && !name.is_empty() && open.last().is_some_and(|o| o.brace && o.of == "plugins")
+}
+
 /// Whether a call or a string ends right before the word after `before`.
 fn closes_call(before: &str) -> bool {
     before.len() > before.trim_end_matches([' ', '\t']).len()
@@ -331,6 +347,15 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                 label = "";
                 len
             }
+            // `maven-publish` in the quotes Kotlin needs for it.
+            '`' if !groovy => {
+                let line = rest.find('\n').unwrap_or(rest.len());
+                let len = rest[1..line.max(1)].find('`').map_or(1, |end| end + 2);
+                if was_first && is_plugin(&rest[..len], rest[len..].trim_start_matches([' ', '\t']), &open) {
+                    out.push((at..at + len, Role::Package));
+                }
+                len
+            }
             '(' | '[' | '{' => {
                 open.push(Open { brace: c == '{', of: word, commas: 0 });
                 (word, label, first) = ("", "", c == '{');
@@ -374,19 +399,25 @@ pub(super) fn paint(text: &str, groovy: bool, out: &mut Paints) {
                     Some(scope(name))
                 } else if !member && matches!(name, "version" | "apply") && closes_call(&text[..at]) {
                     // `id("…") version "…" apply false`
-                    Some(Role::Scope)
+                    Some(Role::Call)
+                } else if was_first && is_plugin(name, after, &open) {
+                    Some(Role::Package)
+                } else if assigns(after) && (member || was_first) && !c.is_ascii_digit() && c != '@' {
+                    Some(Role::Property)
                 } else if member && path_of_catalog(&text[..at]) && groovy {
                     Some(Role::Package)
                 } else if !groovy {
                     // A type with brackets is a constructor, and a name after `fun` is declared.
                     let call = opens && c.is_lowercase() && !KOTLIN_KEYWORDS.contains(&name) && word != "fun";
-                    call.then_some(Role::Scope)
+                    call.then_some(opened(generic))
                 } else if c.is_ascii_digit() {
                     Some(Role::Version)
                 } else if c == '@' {
                     Some(Role::ScopeTest)
-                } else if opens || was_first && calls && !after.starts_with("instanceof") {
-                    Some(Role::Scope)
+                } else if opens {
+                    Some(opened(generic))
+                } else if was_first && calls && !after.starts_with("instanceof") {
+                    Some(Role::Call)
                 } else {
                     None
                 };
