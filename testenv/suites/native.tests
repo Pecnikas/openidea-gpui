@@ -82,7 +82,7 @@ ide-host language_smoke go
 ide-host language_smoke rust
 ide-host language_smoke swift
 ide-host mcp rust_references_and_rename_through_mcp
-ide-lsp lib launch::proxy_tests::broken_rustup_proxy_falls_back_to_a_toolchain RUSTUP_TOOLCHAIN=stable-2026-11-12
+ide-lsp lib server::launch::proxy_tests::broken_rustup_proxy_falls_back_to_a_toolchain RUSTUP_TOOLCHAIN=stable-2026-11-12
 ide-lsp real_servers gopls_large_file_semantic_tokens_by_range
 ide-lsp real_servers rust_analyzer_end_to_end
 ide-run process cmake_configure_discovers_builds_and_runs_a_multifile_target

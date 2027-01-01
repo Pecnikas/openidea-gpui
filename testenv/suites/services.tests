@@ -36,11 +36,11 @@ ide-host docker_run_targets_real debugs_go_in_docker_and_compose_containers
 ide-host docker_run_targets_real debugs_go_over_ssh
 ide-host docker_run_targets_real debugs_python_in_a_container
 ide-host docker_run_targets_real runs_in_docker_and_compose_containers
-ide-host lib formatter::tests::php_cs_fixer_fixes_the_copy_in_a_container_run_target
-ide-host lib formatter::tests::pint_fixes_the_copy_in_a_container_run_target
+ide-host lib language::formatter::tests::php_cs_fixer_fixes_the_copy_in_a_container_run_target
+ide-host lib language::formatter::tests::pint_fixes_the_copy_in_a_container_run_target
 ide-host lib ops::db::tests::postgres_console_commands_keep_commit_result_reads_and_release_scoped
 ide-host lib ops::db::tests::workspace_join_stops_when_its_project_closes
-ide-host lib phpstan::tests::a_container_run_target_checks_the_files_and_names_them_here
+ide-host lib diagnostics::phpstan::tests::a_container_run_target_checks_the_files_and_names_them_here
 ide-host remote_daemon compose_service_survives_disconnect_and_is_removed_on_stop
 ide-ssh os_credential_store saves_moves_and_forgets_in_the_os_store
 # Not ignored: without the variables of services.env that name a server they pass and test nothing.
