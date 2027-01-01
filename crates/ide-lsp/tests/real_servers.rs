@@ -1196,7 +1196,7 @@ async fn svelte_plugin_goes_from_typescript_to_components() {
     }
 }
 
-/// The path-alias tsserver plugin (`ide-sdk/src/path-aliases.js`) on vtsls: a Vite alias the
+/// The path-alias tsserver plugin (`ide-sdk/src/languages/javascript/path-aliases.js`) on vtsls: a Vite alias the
 /// tsconfig doesn't define resolves, completes and isn't reported; one it defines keeps the
 /// tsconfig's target. Set `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @vtsls/language-server typescript@6`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1211,7 +1211,8 @@ async fn bundler_path_aliases_resolve_below_tsconfig_paths() {
     }
     // What the settings hook writes for `alias: { '@': path.resolve(__dirname, 'src') }`.
     let plugin = root.join("plugin/node_modules/openidea-path-aliases");
-    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/path-aliases.js")).unwrap();
+    std::fs::write(plugin.join("index.js"), include_str!("../../ide-sdk/src/languages/javascript/path-aliases.js"))
+        .unwrap();
     let src = slash(&root.join("src"));
     let paths = serde_json::json!({ slash(&root): { "@": [src], "@/*": [format!("{src}/*")] } });
     std::fs::write(plugin.join("paths.json"), paths.to_string()).unwrap();
@@ -1715,7 +1716,7 @@ const MDX_BUTTON: &str =
 const MDX_DOC: &str = "import { Button } from \"./Button\"\n\nexport const count = 2\n\n# Hello\n\n<Button label=\"hi\" />\n\n<Button label={count} />\n\n{count.toFixed()}\n";
 
 /// The MDX Language Server with the `typescript.tsdk` the launcher adds. Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server@0.6.4
 /// typescript@6 @types/react`; the project is created inside it, so that it
 /// resolves the React types.
 #[tokio::test(flavor = "multi_thread")]

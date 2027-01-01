@@ -5,11 +5,12 @@
 //! path and modification time, so repeated lookups only stat files.
 
 use crate::exec::{query, search_path};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 /// One looked-up executable.
@@ -59,13 +60,11 @@ fn version_of(path: &Path) -> Option<String> {
     static CACHE: OnceLock<VersionCache> = OnceLock::new();
     let cache = CACHE.get_or_init(Default::default);
     let mtime = std::fs::metadata(path).and_then(|m| m.modified()).ok();
-    if let Some((_, version)) = cache.lock().ok()?.get(path).filter(|(cached, _)| *cached == mtime) {
+    if let Some((_, version)) = cache.lock().get(path).filter(|(cached, _)| *cached == mtime) {
         return version.clone();
     }
     let version = query(path, &["--version"], VERSION_TIMEOUT).as_deref().and_then(parse_tool_version);
-    if let Ok(mut c) = cache.lock() {
-        c.insert(path.to_path_buf(), (mtime, version.clone()));
-    }
+    cache.lock().insert(path.to_path_buf(), (mtime, version.clone()));
     version
 }
 

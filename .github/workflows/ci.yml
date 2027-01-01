@@ -70,11 +70,94 @@ jobs:
           fi
           printf 'own=%s\nrunner=%s\n' "$own" "$runner" | tee -a "$GITHUB_OUTPUT"
 
-  linux:
-    name: Linux (build, ide-host and ide-lsp tests)
+  # What a pull request changes decides what runs; a push and a run by hand test everything.
+  changes:
+    name: What to test
     needs: where
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.changes.outputs.run }}
+      targets: ${{ steps.changes.outputs.targets }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - id: changes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILES: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files
+        run: |
+          set -o pipefail
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            gh api --paginate "$FILES?per_page=100" \
+              --jq '.[] | "\(.status)\t\(.filename)", (.previous_filename // empty | "removed\t\(.)")' |
+              .github/scripts/what-to-test.sh
+          else
+            printf 'run=all\ntargets=\n'
+          fi | tee -a "$GITHUB_OUTPUT"
+
+  # Instead of the jobs below, when a pull request changes only test files.
+  linux-targets:
+    name: Linux (the changed tests)
+    needs: changes
+    if: needs.changes.outputs.run == 'targets'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: ci-linux-gpui
+          save-cache: "false"
+      - uses: ./.github/actions/maven-mirror
+      - name: Restore the Maven repository
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/java_build.rs') }}
+          restore-keys: maven-${{ runner.os }}-
+      - uses: ./.github/actions/dotnet-tools
+      - name: rust-analyzer
+        run: rustup component add rust-analyzer rust-src
+      # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
+      - name: Allow ptrace
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
+      # In this checkout's config and not in the environment, which the programs the debug tests build would
+      # inherit: lldb needs their debug info.
+      - name: Keep the dev profile to this checkout
+        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      - name: Test
+        env:
+          TARGETS: ${{ needs.changes.outputs.targets }}
+        run: |
+          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
+      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
+      - name: Every ignored test is in a list
+        if: '!cancelled()'
+        run: cargo test --locked -p ide-core --test ignored_tests
+
+  linux:
+    name: Linux (ide-host and ide-lsp tests)
+    needs: [where, changes]
+    if: needs.changes.outputs.run == 'all'
     runs-on: ${{ fromJSON(needs.where.outputs.runner) }}
     timeout-minutes: 150
+    # What the tests may count on: one that misses any of these fails instead of skipping itself
+    # (crates/ide-core/src/needs.rs). The action dotnet-tools adds its own.
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     # Steps written for GitHub's disposable machines, which delete things or change the system, are for them only.
     defaults:
       run:
@@ -92,8 +175,6 @@ jobs:
         with:
           cache-key: ci-linux
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
       - uses: ./.github/actions/maven-mirror
       # Saved by the job below.
       - name: Restore the Maven repository
@@ -114,9 +195,12 @@ jobs:
 
   linux-rest:
     name: Linux (tests of the rest of the workspace)
-    needs: where
+    needs: [where, changes]
+    if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -138,7 +222,12 @@ jobs:
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
-        run: cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp
+        run: |
+          export OPENIDEA_SKIP_LOG="$PWD/target/test-skips/rest.jsonl"
+          status=0
+          cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
+          scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
+          exit "$status"
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.
@@ -156,9 +245,12 @@ jobs:
 
   linux-gpui:
     name: Linux (ide-gpui tests ${{ matrix.shard }})
-    needs: where
+    needs: [where, changes]
+    if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
+    env:
+      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     strategy:
       fail-fast: false
       matrix:
@@ -187,47 +279,29 @@ jobs:
       - name: Test ide-gpui
         run: |
           unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard ${{ matrix.shard }} --skips .github/linux-test-skips.txt ide-gpui
 
-  # tests/everything.rs takes longer than all the other targets of a shard together.
-  linux-everything:
-    name: Linux (ide-gpui tests everything.rs ${{ matrix.part }})
-    needs: where
+  # The tests turn on features of 15 packages (`testing` of ide-core among them), so they do not show whether the
+  # program that ships compiles. Checked, not built: nothing runs it here.
+  app:
+    name: Linux (the app without test features)
+    needs: [where, changes]
+    if: needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1/2, 2/2]
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Free disk space
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          df -h /
       - uses: ./.github/actions/setup-rust
         with:
-          cache-key: ci-linux-gpui
-          save-cache: "false"
-      - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
-      # The debug test attaches lldb-dap to the program it starts; Ubuntu's default (1) lets only a parent attach.
-      - name: Allow ptrace
-        run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
-      # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
-      - name: Test ide-gpui
-        run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
-          xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --shard alone:${{ matrix.part }} --alone ide-gpui:everything --skips .github/linux-test-skips.txt ide-gpui
+          cache-key: ci-linux-app
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check
+        run: cargo check --locked -p ide-gpui -p ide-host --bins
 
   macos:
-    name: macOS arm64 (build and Linux exclusions)
-    needs: where
+    name: macOS arm64 (Linux exclusions)
+    needs: [where, changes]
+    if: needs.changes.outputs.run == 'all'
     runs-on: macos-15
     timeout-minutes: 150
     steps:
@@ -236,8 +310,6 @@ jobs:
         with:
           cache-key: ci-macos
           save-cache: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build
-        run: cargo build --locked -p ide-gpui
       # In this checkout's config and not in the environment, which the programs the debug tests build would
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
@@ -265,8 +337,8 @@ jobs:
   # it has waited for an hour, and is given up; the run ends as cancelled, never as passed.
   own-runner-limit:
     name: Give up on an absent runner
-    needs: [where, linux-rest, linux-gpui, linux-everything, macos]
-    if: always() && needs.where.outputs.own == 'true'
+    needs: [where, changes, linux-rest, linux-gpui, macos]
+    if: always() && needs.where.outputs.own == 'true' && needs.changes.outputs.run == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -277,8 +349,32 @@ jobs:
           RUN: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}
           BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
-          status=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Linux (build, ide-host and ide-lsp tests)").status')
+          status=$(gh api "$RUN/jobs?per_page=100" --jq '.jobs[] | select(.name == "Linux (ide-host and ide-lsp tests)").status')
           echo "ide-host and ide-lsp: $status"
           [ "$status" = queued ] || exit 0
           echo "::error::The project's runner has not taken the tests of ide-host and ide-lsp. To run them on GitHub: gh workflow run ci.yml --ref $BRANCH -f runner=github"
           gh api -X POST "$RUN/cancel"
+
+  # The one check to require: the jobs above may be skipped, which alone would leave a required check waiting or
+  # count as passed.
+  passed:
+    name: CI passed
+    needs: [where, changes, linux, linux-rest, linux-gpui, app, macos, linux-targets]
+    if: always() && needs.where.result != 'skipped'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          RUN: ${{ needs.changes.outputs.run }}
+          JOBS: ${{ toJSON(needs) }}
+        run: |
+          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$JOBS"
+          case $RUN in
+            all) skipped='["linux-targets"]' ;;
+            targets) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos"]' ;;
+            nothing) skipped='["linux", "linux-rest", "linux-gpui", "app", "macos", "linux-targets"]' ;;
+            *) skipped='[]' ;;
+          esac
+          jq -e --argjson skipped "$skipped" 'all(to_entries[]; .value.result ==
+            (if (.key | IN($skipped[])) then "skipped" else "success" end))' <<< "$JOBS"

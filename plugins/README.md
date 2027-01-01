@@ -4301,7 +4301,7 @@ and reclaims. The IDE itself is never affected.
 }
 ```
 
-Tokens are the CSS variables of `src/styles/tokens.css` (`--bg-*`, `--fg-*`,
+Tokens are named like CSS variables (`--bg-*`, `--fg-*`,
 `--border*`, `--accent`, `--syn-*`, `--vcs-*`, `--gutter-*`, …). Unlisted tokens
 keep the values of the built-in base named by `kind`. Values must be plain CSS
 values (no `url()`, `;`, braces); `//` and `/* */` comments are allowed. A

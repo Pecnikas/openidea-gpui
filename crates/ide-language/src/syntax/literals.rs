@@ -1,7 +1,7 @@
 //! Comments and string literals of a text, for Find in Files' search context
 //! filter ("In comments", "Except string literals", …).
 
-use super::{TreeError, folding::is_comment};
+use super::{TreeError, structure::folding::is_comment};
 use regex_lite::Regex;
 use std::{collections::HashSet, sync::LazyLock};
 use tree_sitter::{Node, Tree, TreeCursor};
@@ -190,7 +190,8 @@ fn string_parts(grammar: &str, node: Node<'_>, text: &str, r: SpellingRegion, ou
             )
         )
     {
-        static FORMAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{|\{\w+(?::[^{}\n]*)?\}").unwrap());
+        static FORMAT: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"\{\{|\{\w+(?::[^{}\n]*)?\}").expect("a valid pattern"));
         let holes = FORMAT.find_iter(&text[node.byte_range()]).map(|m| r.start + m.start()..r.start + m.end());
         without(r, holes, out);
         return;
@@ -231,7 +232,7 @@ fn documentation(r: SpellingRegion, text: &str, out: &mut Vec<SpellingRegion>) {
             r"(?::[\w:]+:)?`+[^`\n]+`+|\]\([^)\n]+\)|",
             r"\w+://\S+|www\.\S+|[\w.+-]+@[\w.-]+\.\w+"
         ))
-        .unwrap()
+        .expect("a valid pattern")
     });
     let holes = MARKUP.find_iter(body).map(|m| r.start + m.start()..r.start + m.end());
     without(r, holes, out);

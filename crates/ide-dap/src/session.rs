@@ -1083,8 +1083,10 @@ async fn on_event(mgr: &Arc<DebugManager>, s: &Arc<Session>, event: &str, mut bo
         // `process` is the DAP event; java-debug announces the same thing as `processid`.
         // A core dump's pid is the crashed program's: here it may be any other process.
         "process" | "processid" if !s.core_dump => {
-            if let Some(pid) = int("systemProcessId").or_else(|| int("processId")).filter(|p| *p > 0) {
-                s.debuggee_pid.store(pid, Ordering::Release);
+            let pid = int("systemProcessId").or_else(|| int("processId"));
+            // Stop signals this process and what it started.
+            if let Some(pid) = pid.and_then(ide_core::process::signal_target) {
+                s.debuggee_pid.store(pid.into(), Ordering::Release);
             }
         }
         "thread" => {
