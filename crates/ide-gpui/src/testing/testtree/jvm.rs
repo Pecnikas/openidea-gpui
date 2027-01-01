@@ -14,8 +14,6 @@ fn alternatives(patterns: Vec<String>) -> String {
 pub(super) const GRADLE_VALUE_FLAGS: &[&str] =
     &["--tests", "-x", "--exclude-task", "-p", "--project-dir", "--init-script", "-I"];
 
-// --- Gradle and Maven ---
-
 static GRADLE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(\S[^>]*?(?:\s>\s[^>]+?)+)\s+(PASSED|FAILED|SKIPPED)(?:\s+\(([\d.]+\s*m?s)\))?$")
         .expect("a valid pattern")

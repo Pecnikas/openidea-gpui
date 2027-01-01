@@ -2,8 +2,6 @@
 
 use super::*;
 
-// --- go test (plain and -v) ---
-
 static GO_RUN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^=== (?:RUN|CONT|PAUSE)\s+(\S+)").expect("a valid pattern"));
 static GO_RESULT: LazyLock<Regex> =

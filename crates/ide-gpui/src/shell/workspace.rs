@@ -868,7 +868,7 @@ impl Workspace {
                     if !created.is_empty() || !removed.is_empty() {
                         this.check_bookmarks(cx);
                     }
-                    // The web closes the unmodified tabs of removed files; a path that is back (an atomic save) keeps its tab.
+                    // The unmodified tabs of removed files close; a path that is back (an atomic save) keeps its tab.
                     let back: Vec<PathBuf> = created.iter().chain(modified).map(|p| p.to_path_buf()).collect();
                     // Java conversion removes the source before its callback can report warnings and open
                     // the Kotlin file. Only suppress the watcher close, not an explicit close or project switch.
@@ -1480,7 +1480,7 @@ impl Workspace {
         (trusted && selected.is_some(), selected.is_some(), run.stop_target().is_some())
     }
 
-    /// The CMake build of the selected run configuration (a target's), which Build Project runs (web: `run.cmakeBuild`).
+    /// The CMake build of the selected run configuration (a target's), which Build Project runs.
     pub fn selected_cmake_build(&self, cx: &App) -> Option<String> {
         let run = self.run_bar.read(cx).run().read(cx);
         crate::lang::native::cmake::build_id(run.selected_config(), run.configs())
@@ -1734,8 +1734,8 @@ impl Workspace {
         self.editors.read(cx).active().cloned()
     }
 
-    /// A menu item for the editor while the focus is elsewhere (a tool window): the web version acts on the
-    /// active tab then. Not while a text field or a dialog has the focus: the web suspends the editor keys there.
+    /// A menu item for the editor while the focus is elsewhere (a tool window): it acts on the active tab then. Not
+    /// while a text field or a dialog has the focus: those keys are theirs.
     pub fn forward_to_editor(&self, action: &dyn Action, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_editor(cx) else { return };
         let focus = view.read(cx).state.read(cx).focus_handle(cx);
@@ -1901,7 +1901,7 @@ impl Workspace {
         self.absent_tools[[1, 0, 3, 2][at]] = None;
     }
 
-    /// Switches the theme in every window and stores it as `appearance.theme`, as the web does; an explicit choice ends "Sync with OS".
+    /// Switches the theme in every window and stores it as `appearance.theme`; an explicit choice ends "Sync with OS".
     pub fn choose_theme(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let mut setting = cx.global::<theme::Setting>().clone();
         setting.theme = id.to_owned();
