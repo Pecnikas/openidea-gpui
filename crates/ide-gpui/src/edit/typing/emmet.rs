@@ -131,7 +131,7 @@ fn stylesheet(language: &str) -> Option<&'static str> {
 }
 
 pub fn applies(language: &str) -> bool {
-    is_markup(language) || crate::lang::web::jsxtags::is_jsx(language) || stylesheet(language).is_some()
+    is_markup(language) || ide_edit::jsxtags::is_jsx(language) || stylesheet(language).is_some()
 }
 
 /// The text before the caret that is scanned.
@@ -253,7 +253,7 @@ pub fn expand(language: &str, text: &str, at: usize, options: &Options) -> Optio
     if text[start..at].trim().is_empty() {
         return None;
     }
-    let jsx = crate::lang::web::jsxtags::is_jsx(language);
+    let jsx = ide_edit::jsxtags::is_jsx(language);
     let syntax = if jsx { Syntax::Markup("jsx") } else { syntax_at(language, &text[..at])? };
     let (kind, name) = match syntax {
         Syntax::Markup(name) => ("markup", name),

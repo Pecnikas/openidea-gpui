@@ -29,6 +29,7 @@ ide-core.workspace = true
 ide-coverage.workspace = true
 ide-profiler.workspace = true
 ide-dap.workspace = true
+ide-edit.workspace = true
 ide-jvm-inspect.workspace = true
 ide-github.workspace = true
 ide-gitlab.workspace = true

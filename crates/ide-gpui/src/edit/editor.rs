@@ -16,11 +16,9 @@ use crate::code::lsp::{
 };
 use crate::debugger::breakpoints::{Breakpoints, RowEdit};
 use crate::debugger::debug;
-use crate::edit::docsync::{DocSync, Replace, Request};
 use crate::edit::paint::deco_ui;
 use crate::edit::paint::decor::{self, Decor};
 use crate::edit::paint::lens::{self, Lens};
-use crate::edit::snippets::snippet::{self, Session};
 use crate::navigate::everywhere::SearchEverywhere;
 use crate::navigate::nav::{Edits, History, Place, Visit, Visits};
 use crate::navigate::quick::OpenFile;
@@ -42,6 +40,8 @@ use gpui_kit::component::input::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::{DocId, FileEdit, IdeEvent, Pos, Severity, WorkspaceEdit};
+use ide_edit::docsync::{DocSync, Replace, Request};
+use ide_edit::snippet::{self, Session};
 use ide_host::ops;
 use ide_workspace::DocumentInfo;
 use std::cell::Cell;
@@ -3478,8 +3478,7 @@ impl DocView {
             // Only matched tags follow each other. Capture the deleted text before updating the mirror.
             if !own
                 && event.edits().len() == 1
-                && (crate::lang::web::jsxtags::is_jsx(&self.language)
-                    || crate::edit::typing::marktags::is_markup(&self.language))
+                && (ide_edit::jsxtags::is_jsx(&self.language) || ide_edit::marktags::is_markup(&self.language))
                 && !self.sync.has_echoes()
                 && let Some(deleted) = self.sync.byte_slice(edit.start_byte..edit.old_end_byte)
             {
@@ -3604,12 +3603,12 @@ impl DocView {
         if self.read_only || self.save_idle || busy || automatic || !unsaved {
             return None;
         }
-        Some(self.text(cx)).filter(|text| crate::edit::saveclean::may_clean(text))
+        Some(self.text(cx)).filter(|text| ide_edit::saveclean::may_clean(text))
     }
 
     /// Takes the spaces out before the file is written; `true` when the text changed. The carets keep their place, and
     /// the change is undone together with the edit before it.
-    fn clean(&mut self, found: &crate::edit::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
+    fn clean(&mut self, found: &ide_edit::saveclean::Cleaning, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let text = self.text(cx);
         let ends = |state: &EditorState| {
             crate::edit::actions::selections(state).into_iter().flat_map(|s| [s.anchor, s.head]).collect::<Vec<_>>()
@@ -3618,7 +3617,7 @@ impl DocView {
         for view in self.sibling_views.iter().filter_map(|v| v.upgrade()) {
             carets.extend(ends(view.read(cx).state.read(cx)));
         }
-        let (edits, left) = crate::edit::saveclean::plan(found, &text, &carets, self.save_auto);
+        let (edits, left) = ide_edit::saveclean::plan(found, &text, &carets, self.save_auto);
         self.spaces_left = left;
         if edits.is_empty() {
             return false;
@@ -3628,7 +3627,7 @@ impl DocView {
         self.idle_skip = true;
         let before = self.edits;
         self.state.update(cx, |state, cx| {
-            let land = |at| crate::edit::saveclean::caret_after(&edits, at);
+            let land = |at| ide_edit::saveclean::caret_after(&edits, at);
             let sels = crate::edit::actions::selections(state)
                 .into_iter()
                 .map(|s| crate::edit::actions::Sel { anchor: land(s.anchor), head: land(s.head) })
@@ -3824,8 +3823,8 @@ impl DocView {
         let lang = self.language.as_str();
         let end = start + inserted.len();
         let follow = match inserted {
-            ">" => crate::lang::web::jsxtags::close_on_gt(lang, &text, end),
-            "/" => crate::lang::web::jsxtags::complete_close(lang, &text, end),
+            ">" => ide_edit::jsxtags::close_on_gt(lang, &text, end),
+            "/" => ide_edit::jsxtags::complete_close(lang, &text, end),
             _ => None,
         };
         let follow = follow.or_else(|| {
@@ -3835,8 +3834,8 @@ impl DocView {
                 Err(_) => self.backend.host.global_settings.read_effective(read),
             };
             on.then(|| {
-                crate::lang::web::jsxtags::rename_partner(lang, &text, start, end, deleted)
-                    .or_else(|| crate::edit::typing::marktags::rename_partner(lang, &text, start, end, deleted))
+                ide_edit::jsxtags::rename_partner(lang, &text, start, end, deleted)
+                    .or_else(|| ide_edit::marktags::rename_partner(lang, &text, start, end, deleted))
             })
             .flatten()
         });
@@ -4070,7 +4069,7 @@ impl DocView {
         let selection = text[from..to].to_owned();
         let inline = selected && line_start(to) == first && !selection.trim().is_empty();
         let user = t::User::load(&self.backend.dirs.config);
-        let jsx = crate::lang::web::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
+        let jsx = ide_edit::jsxtags::is_part(&self.language, &text, from..to).then_some("jsx");
         let indented = !indent.is_empty();
         let mut entries = t::surround_entries(&user, &self.language, lines, inline, indented, templates_only, jsx);
         let json = (!templates_only && matches!(self.language.as_str(), "json" | "jsonc")).then(|| {
@@ -4142,7 +4141,7 @@ impl DocView {
                 let wrapped = syntax.and_then(|s| crate::edit::typing::emmet::wrap::wrap(&abbreviation, &selection, s));
                 let Some(wrapped) = wrapped else { return this.ask_emmet_wrap(pop, abbreviation, window, cx) };
                 let snippet = crate::edit::snippets::templates::reindent(&wrapped, &pop.indent, &this.indent.unit());
-                this.replace_with_snippet(pop.range, crate::edit::snippets::snippet::parse(&snippet), window, cx);
+                this.replace_with_snippet(pop.range, ide_edit::snippet::parse(&snippet), window, cx);
             };
             view.update(cx, done).ok();
         });
@@ -4238,7 +4237,7 @@ impl DocView {
             unit: &unit,
             go_return: None,
         };
-        let snippet = crate::edit::snippets::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
+        let snippet = ide_edit::snippet::parse(&t::surround_snippet(entry, &selection, &indent, &site));
         provider.extras.expect(range.start, snippet.clone());
         self.state.update(cx, |s, cx| {
             let units = |b: usize| text.offset_to_offset_utf16(b);
@@ -4413,7 +4412,7 @@ impl DocView {
         let Some((at, snippet)) = found else { return false };
         let line = &text[text[..at.start].rfind('\n').map_or(0, |i| i + 1)..];
         let indent = t::indentation(line);
-        let snippet = crate::edit::snippets::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
+        let snippet = ide_edit::snippet::parse(&t::reindent(&snippet, indent, &self.indent.unit()));
         self.replace_with_snippet(at, snippet, window, cx);
         true
     }
@@ -4422,7 +4421,7 @@ impl DocView {
     fn replace_with_snippet(
         &mut self,
         at: std::ops::Range<usize>,
-        snippet: crate::edit::snippets::snippet::Snippet,
+        snippet: ide_edit::snippet::Snippet,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -5864,7 +5863,7 @@ pub(crate) enum SaveStep {
     /// The first source action of this kind (or below it) of the n-th server that offers one.
     Source(&'static str, usize),
     Reformat,
-    /// Settings › Files: trailing spaces and the last line break ([`crate::edit::saveclean`]).
+    /// Settings › Files: trailing spaces and the last line break ([`ide_edit::saveclean`]).
     Clean,
 }
 
@@ -5983,13 +5982,13 @@ async fn save_cleaning(
     text: String,
     language: String,
     path: PathBuf,
-) -> ide_core::IdeResult<crate::edit::saveclean::Cleaning> {
+) -> ide_core::IdeResult<ide_edit::saveclean::Cleaning> {
     let info = ops::doc::doc_snapshot(host, window, doc).await?;
     let settings = crate::backend::effective_settings(host, window);
-    let rules = crate::edit::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
+    let rules = ide_edit::saveclean::Rules::new(&settings, info.editorconfig.as_ref());
     host.blocking(move || {
         let extension = path.extension().unwrap_or_default().to_string_lossy();
-        Ok(crate::edit::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
+        Ok(ide_edit::saveclean::cleaning(&base.to_string(), &text, &language, &extension, rules))
     })
     .await
 }

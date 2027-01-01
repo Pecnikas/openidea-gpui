@@ -6527,6 +6527,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-edit"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-language",
+ "ide-text",
+ "ide-workspace",
+ "regex",
+ "similar",
+ "tree-sitter",
+]
+
+[[package]]
 name = "ide-extension"
 version = "0.1.56"
 dependencies = [
@@ -6643,6 +6656,7 @@ dependencies = [
  "ide-dap",
  "ide-db",
  "ide-docker",
+ "ide-edit",
  "ide-extension",
  "ide-formats",
  "ide-github",
