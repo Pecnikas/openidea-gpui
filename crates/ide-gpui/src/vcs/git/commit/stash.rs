@@ -1,11 +1,11 @@
 //! The Stash tab of the Commit window (`StashesPanel.tsx`): the stashes of the repository, the files of the
 //! selected one, Stash Changes, Apply, Pop and Drop.
 
-use super::Git;
-use super::commit::tool;
+use super::tool;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Prompt};
 use crate::ui::theme::{self, metrics};
+use crate::vcs::git::Git;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_host::ops::vcs::commands as vcs;
@@ -322,7 +322,7 @@ impl Render for StashPanel {
                                     cx,
                                 ))
                                 .child(div().truncate().child(path))
-                                .child(note(super::commit::file_count(files)))
+                                .child(note(super::file_count(files)))
                         }
                         FileRow::File { index, depth } => {
                             let file = self.files[index].clone();

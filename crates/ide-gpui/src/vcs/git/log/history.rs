@@ -1,6 +1,6 @@
 //! History tabs of the Git tool window: the commits of one file, or of the lines selected in it.
 
-use super::{Git, LogFilter};
+use crate::vcs::git::{Git, LogFilter};
 use gpui_kit::*;
 use ide_core::RequestId;
 use ide_host::ops::vcs::commands as vcs;

@@ -1021,10 +1021,10 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     svn!(SvnCleanup, SVN_CLEANUP);
     let copies = !ws.git(cx).read(cx).svn_roots().is_empty();
     on!(copies, SvnIncoming, |this, window, cx| {
-        crate::vcs::git::svnview::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
+        crate::vcs::git::svn::view::open_incoming(this.git(cx), cx.weak_entity(), window, cx);
     });
     on!(copies, SvnWorkingCopies, |this, window, cx| {
-        crate::vcs::git::svnview::open_working_copies(this.git(cx), window, cx);
+        crate::vcs::git::svn::view::open_working_copies(this.git(cx), window, cx);
     });
     on!(true, SvnBrowse, |this, window, cx| this.browse_subversion(window, cx));
     on!(true, LocalHistoryShow, |this, window, cx| {
