@@ -2060,6 +2060,15 @@ impl HoverProvider for Provider {
     }
 }
 
+/// The description, latest version and license of the package at the UTF-16 offset `at` of a manifest.
+async fn package_hover(host: &ide_host::Host, w: &str, doc: DocId, at: u32) -> Option<ide_lsp::types::Hover> {
+    const WAIT: Duration = Duration::from_secs(2);
+    let about = ide_host::ops::dependencies::package_about(host, w, doc, at, RequestId::next());
+    let about = tokio::time::timeout(WAIT, about).await.ok()?.ok()??;
+    let contents = ide_lsp::types::Markup { kind: "markdown".into(), value: about.markdown };
+    Some(ide_lsp::types::Hover { contents, range: None })
+}
+
 impl Provider {
     /// The card a plugin put at the pointer.
     fn plugin_card(&self, text: &Rope, offset: usize, window: &Window, cx: &App) -> Option<lsp_types::Hover> {
@@ -2085,7 +2094,18 @@ impl Provider {
         let (text, pos) = (text.clone(), pos_at(text, offset));
         // Only the pointer's documentation grows after it opened; what a key asked for is complete.
         let pointer = std::ptr::eq(slot, &self.hover) && self.view.read_with(cx, |v, _| !v.key_hover).unwrap_or(false);
+        // A package of a manifest: what its registry says, unless it does not answer soon.
+        let about = self
+            .view
+            .read_with(cx, |v, _| crate::depupdates::applies(&v.path) || crate::manifest::is_manifest(&v.path))
+            .unwrap_or(false)
+            .then(|| text.slice(..offset.min(text.len())).chars().map(|c| c.len_utf16() as u32).sum::<u32>());
         let ask = self.ask(slot, text.len(), cx, move |host, w, id, doc| async move {
+            if let Some(at) = about.filter(|_| !host.background_requests_blocked())
+                && let Some(hover) = package_hover(&host, &w, doc, at).await
+            {
+                return Ok((Some(hover), None));
+            }
             match pointer {
                 true => ide_host::ops::lsp::lsp_mouse_hover(&host, &w, id, doc, pos).await,
                 false => Ok((ide_host::ops::lsp::lsp_hover(&host, &w, id, doc, pos).await?, None)),
@@ -2370,6 +2390,21 @@ impl Provider {
             Err(_) => crate::golang::module_cache(),
         };
         let dir = crate::golang::go_mod_target(&full, row, col, &path, &cache?)?;
+        self.link_to(dir, text, offset)
+    }
+
+    /// Cmd+click on a path in a Vite configuration: its file or folder.
+    fn vite_path(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
+        let path = self.view.upgrade()?.read(cx).path.clone();
+        let name = path.file_name()?.to_str()?;
+        if !name.starts_with("vite") {
+            return None;
+        }
+        self.link_to(crate::buildtargets::vite_path(&path, &text.to_string(), offset)?, text, offset)
+    }
+
+    /// The link from the word at `offset` to the start of a file, or to a folder.
+    fn link_to(&self, dir: PathBuf, text: &Rope, offset: usize) -> Option<lsp_types::LocationLink> {
         let zero = ide_core::Range::new(Pos::new(0, 0), Pos::new(0, 0));
         self.note.set(None);
         *self.definitions.borrow_mut() = vec![Location { path: dir.clone().into(), range: zero, uri: None }];
@@ -2517,7 +2552,7 @@ impl Provider {
         let (text, pos) = (text.clone(), pos_at(text, offset));
         let python = self.python;
         let pydantic = python && crate::python::maybe_pydantic_slot(&text_before(&text, offset));
-        if let Some(link) = self.go_mod_folder(&text, offset, cx) {
+        if let Some(link) = self.go_mod_folder(&text, offset, cx).or_else(|| self.vite_path(&text, offset, cx)) {
             return Task::ready(Ok(vec![link]));
         }
         let path = self.view.upgrade().map(|v| v.read(cx).path.clone()).unwrap_or_default();
