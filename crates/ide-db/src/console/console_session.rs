@@ -227,7 +227,7 @@ impl ConsoleSession {
         let schema = schema.filter(|s| !s.is_empty());
         let driver = pool.driver();
         // A verified SQLite metadata PRAGMA reads on a pooled cursor while the console holds no
-        // session. The finite-paging path keeps opening a session for PRAGMA as before.
+        // session. The finite-paging path opens a session for PRAGMA.
         let pooled_pragma = force_cursor && crate::conn::sqlite_read_only_pragma(statement);
         // All-rows chunks need the pooled cursor path; never run the statement on a console
         // session first and only then discover it cannot continue there.
