@@ -778,7 +778,7 @@ impl MrPanel {
                     .gap(px(8.))
                     .px(px(6.))
                     .py(px(2.))
-                    .child(div().text_color(p.fg_muted).font_family(theme::CODE_FONT).child(c.short_id.clone()))
+                    .child(div().text_color(p.fg_muted).font_family(theme::code_family()).child(c.short_id.clone()))
                     .child(div().flex_1().min_w_0().truncate().child(c.title.clone()))
                     .child(div().text_color(p.fg_muted).child(format!("{} \u{b7} {when}", c.author_name)))
             }))
