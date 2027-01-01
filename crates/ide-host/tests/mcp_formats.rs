@@ -64,6 +64,8 @@ impl Fixture {
         host.global_settings.set(SettingsScope::Global, "general.blockBackgroundRequests", json!(true)).unwrap();
         host.trust.decide(&root, true, false).unwrap();
         host.open_project("main", &root).unwrap();
+        // The window has opened its project and takes no requests, so that no call waits for it to open.
+        host.mcp_requests.set_ready("main", false);
         Self { host, root, reported, _dir: dir }
     }
 
