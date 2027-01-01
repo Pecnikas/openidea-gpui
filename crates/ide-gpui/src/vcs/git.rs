@@ -407,7 +407,7 @@ impl Git {
             let status = ops::vcs::vcs_status(&host, &w).await?;
             let info = vcs::vcs_branch_info(&host, &w, None).await?;
             let branches = vcs::vcs_branches(&host, &w, None).await?;
-            let lists = vcs::vcs_changelists_load(&host, &w).await.unwrap_or_else(|_| ChangelistState::initial());
+            let lists = vcs::vcs_changelists_load(&host, &w).await;
             let stashes = vcs::vcs_stashes(&host, &w, None).await.unwrap_or_default();
             let shelves = vcs::vcs_shelves(&host, &w).await;
             Ok((status, info, branches, lists, stashes, shelves))
@@ -439,8 +439,15 @@ impl Git {
                             Err(e) => this.shelf_error = Some(e.message),
                         }
                         this.branches_version += 1;
-                        if edits == this.lists_edits {
-                            this.lists = lists;
+                        match lists {
+                            Ok(lists) if edits == this.lists_edits => this.lists = lists,
+                            Ok(_) => {}
+                            // The lists shown stay. What another operation said is not replaced.
+                            Err(e) if this.output.is_empty() => {
+                                this.refresh_error = Some(e.message.clone());
+                                this.output = e.message;
+                            }
+                            Err(e) => tracing::warn!("{}", e.message),
                         }
                         if let Some(auto) = auto {
                             this.drop_auto_list(&auto, cx);

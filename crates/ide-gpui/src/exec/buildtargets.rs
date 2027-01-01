@@ -44,8 +44,9 @@ pub fn targets(rel: &str, text: &str) -> Vec<Target> {
         Some(File::Pyproject) => scripts(text),
         Some(File::Gradle) => tasks(text),
         Some(File::Vite) => {
-            static CONFIG: LazyLock<Regex> =
-                LazyLock::new(|| Regex::new(r"^\s*(?:export\s+default\b|module\.exports\s*=)").unwrap());
+            static CONFIG: LazyLock<Regex> = LazyLock::new(|| {
+                Regex::new(r"^\s*(?:export\s+default\b|module\.exports\s*=)").expect("a valid pattern")
+            });
             let row = text.lines().position(|line| CONFIG.is_match(line));
             row.map(|row| target(row, VITE[0], &["vite"])).into_iter().collect()
         }
@@ -112,7 +113,7 @@ fn tasks(text: &str) -> Vec<Target> {
         Regex::new(
             r#"^\s*(?:tasks\.(?:register|create)(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']|task(?:\s*\(\s*|\s+)["']?(\w[\w-]*)["']?|(?:val|def)\s+(\w+)\s+by\s+tasks\.(?:registering|creating)|tasks\.(?:named(?:<[^>]*>)?\s*\(\s*["']([\w.-]+)["']\s*\)|(test|build|check|jar|run))\s*\{)"#,
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let mut comment = false;
     let mut out: Vec<Target> = Vec::new();
@@ -219,9 +220,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
 pub fn gradle_project(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
     static NAMED: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r#"\b(?:project|include)\b(?:\s*\(?\s*(?:path\s*[:=]\s*)?)((?:["'][\w:./-]*["']\s*,?\s*)+)"#)
-            .unwrap()
+            .expect("a valid pattern")
     });
-    static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w:./-]+)["']"#).unwrap());
+    static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w:./-]+)["']"#).expect("a valid pattern"));
     if file_of(file.file_name()?.to_str()?) != Some(File::Gradle) {
         return None;
     }
@@ -242,7 +243,7 @@ pub fn gradle_project(file: &Path, text: &str, offset: usize) -> Option<PathBuf>
 /// `input`. Nothing of the configuration is run, so only paths that are written out are followed.
 pub fn vite_path(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
     static ROOT: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r#"(?m)^\s*root\s*:\s*["'`]([^"'`$\n]+)["'`]"#).unwrap());
+        LazyLock::new(|| Regex::new(r#"(?m)^\s*root\s*:\s*["'`]([^"'`$\n]+)["'`]"#).expect("a valid pattern"));
     let name = file.file_name()?.to_str()?;
     if !["vite.config.", "vitest.config.", "vitest.workspace."].iter().any(|start| name.starts_with(start)) {
         return None;

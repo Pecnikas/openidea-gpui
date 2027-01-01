@@ -254,7 +254,7 @@ fn dotnet_target(plan: &BuildPlan) -> Option<PathBuf> {
 }
 
 /// Project files listed in a `.sln` or `.slnx` solution; `None` when the file cannot be read or
-/// lists a project kind this check cannot follow, so the build runs as before.
+/// lists a project kind this check cannot follow, so the build runs.
 fn solution_projects(root: &Path, solution: &Path, cancel: &CancellationToken) -> IdeResult<Option<Vec<PathBuf>>> {
     if cancel.is_cancelled() {
         return Err(IdeError::cancelled());
@@ -581,7 +581,7 @@ fn dotnet_record_path(cache: &Path, root: &Path, target: &Path) -> PathBuf {
 }
 
 /// The target, project set and input fingerprint of a .NET menu build; `None` when the inputs
-/// cannot be resolved safely (the build then runs as before).
+/// cannot be resolved safely (the build then runs).
 fn dotnet_snapshot(
     root: &Path,
     plan: &BuildPlan,
