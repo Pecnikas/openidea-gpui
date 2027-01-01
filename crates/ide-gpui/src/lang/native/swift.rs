@@ -896,6 +896,7 @@ func launch() {}"#;
     #[test]
     fn the_swift_testing_helper_is_found_in_the_selected_toolchain() {
         if xcrun_find("swift").is_none() {
+            ide_core::needs::skipped("swift", "xcrun finds no swift");
             return;
         }
         let pkg = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/swiftpm-app").canonicalize().unwrap();
