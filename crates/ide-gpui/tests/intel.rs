@@ -84,7 +84,7 @@ fn rig(cx: &mut TestAppContext, files: &[(&str, &str)]) -> Rig {
     // The host reports canonical paths (/private/var on macOS), on Windows without the `\\?\` prefix.
     let start_dir = dunce::canonicalize(&project).unwrap();
     let (base, start) = (dir.path().to_path_buf(), project.clone());
-    ide_gpui::app::trust::record_restricted(&Dirs::under(&base).data, &project);
+    ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     let (handle, ws) = cx.update(|cx| {
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();

@@ -16,7 +16,7 @@ pub(crate) use jvm::{jdk, maven};
 pub(crate) use native::{dotnet, dotnet_sdks, go, rust, xcode, zig};
 #[cfg(test)]
 pub(crate) use node::node_source;
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) use node::nvm_windows_nodes;
 pub(crate) use node::package_managers;
 pub use node::{detect_node, node_version};

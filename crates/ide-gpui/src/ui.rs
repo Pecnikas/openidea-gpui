@@ -9,7 +9,6 @@ pub mod filecolor;
 pub mod fuzzy;
 pub mod gfx;
 pub mod icons;
-pub mod look;
 pub mod prompt;
 pub mod theme;
 pub mod typedlayout;

@@ -13,6 +13,10 @@ run = "cargo build --workspace"
 description = "Run the Rust workspace tests (needs 32 GB of memory; CI does it)"
 run = "cargo test --workspace"
 
+[tasks."test:plugins"]
+description = "Run the tests of the plugin SDK and of the official plugins, which the workspace leaves out"
+run = ".github/scripts/plugin-tests.sh"
+
 [tasks.flaky]
 description = "Run tests again and again, alone and under load: mise run flaky ide-gpui:debug <part of the test's name>"
 run = "python3 scripts/flaky-hunt.py"
@@ -25,6 +29,16 @@ run = [
   "cargo clippy -p {{usage.crate | quote}} --all-targets -- -D warnings",
   "cargo test -p {{usage.crate | quote}}",
 ]
+
+[tasks.fuzz]
+description = "Feed damaged input to the readers of foreign files: all targets, or the named ones"
+tools = { "cargo:cargo-fuzz" = "0.13.2" }
+run = "python3 scripts/fuzz.py"
+
+[tasks.coverage]
+description = "List the lines and functions of a crate that its tests do not run: mise run coverage ide-vfs"
+tools = { "cargo:cargo-llvm-cov" = "0.9.4" }
+run = "python3 scripts/coverage.py"
 
 [tasks.mutants]
 description = "Change the code in small ways and list the changes no test notices (Docker): a crate, a tier, or the diff"
