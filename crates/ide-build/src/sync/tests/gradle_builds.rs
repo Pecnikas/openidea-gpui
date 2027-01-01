@@ -587,10 +587,7 @@ fn gradle_cache_replaces_tasks_per_project() {
 /// Needs `JAVA_HOME` and Gradle (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path).
 #[test]
 fn gradle_sync_keeps_isolated_projects_and_reports_the_same_build() {
-    let Some((gradle, _)) = gradle::test_gradle() else {
-        eprintln!("skipped: needs JAVA_HOME and gradle (OPENIDEA_TEST_GRADLE)");
-        return;
-    };
+    let Some((gradle, _)) = gradle::test_gradle() else { return };
     let temp = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(temp.path()).unwrap();
     let files = [

@@ -42,7 +42,7 @@ fn paste_into_go(cx: &mut TestAppContext, at: (u32, u32), linewise: bool) -> (St
         });
         let text = "s := strings.ToUpper(\"x\")\n_ = s\n";
         if linewise {
-            cx.default_global::<ide_gpui::actions::ClipHistory>().record(text.into(), true);
+            cx.default_global::<ide_gpui::edit::actions::ClipHistory>().record(text.into(), true);
         }
         cx.write_to_clipboard(ClipboardItem::new_string(text.into()));
     });

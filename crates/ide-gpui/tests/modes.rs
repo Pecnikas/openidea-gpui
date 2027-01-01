@@ -4,12 +4,12 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::TestAppContext;
-use ide_gpui::modes::{self, Mode};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::modes::{self, Mode};
+use ide_gpui::shell::workspace::ToolId;
 
 fn setup(cx: &mut TestAppContext) -> Rig {
     let mut rig = rig_with(cx, &[("main.rs", b"fn main() {}\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("main.rs");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -58,14 +58,14 @@ fn distraction_free_mode_hides_the_chrome_centres_the_editor_and_leaving_restore
 #[gpui_kit::test]
 fn presentation_mode_enlarges_the_font_and_shows_the_shortcut_of_each_action(cx: &mut TestAppContext) {
     let mut rig = setup(cx);
-    let before = ide_gpui::viewopts::code_size();
+    let before = ide_gpui::shell::viewopts::code_size();
     rig.cx.simulate_keystrokes("cmd-shift-o");
     rig.cx.run_until_parked();
     assert!(rig.ws.read_with(&rig.cx, |w, _| w.presented().is_none()), "no assistant outside presentation mode");
     rig.cx.simulate_keystrokes("escape");
 
     toggle(&mut rig, Mode::Presentation);
-    assert!(ide_gpui::viewopts::code_size() > before, "a larger editor font");
+    assert!(ide_gpui::shell::viewopts::code_size() > before, "a larger editor font");
     assert!(!shown(&mut rig, "status-bar"));
     rig.cx.simulate_keystrokes("cmd-shift-o");
     rig.cx.run_until_parked();
@@ -79,7 +79,7 @@ fn presentation_mode_enlarges_the_font_and_shows_the_shortcut_of_each_action(cx:
     assert!(!shown(&mut rig, "presentation-assistant"), "the popup goes after a few seconds");
 
     toggle(&mut rig, Mode::Presentation);
-    assert_eq!(ide_gpui::viewopts::code_size(), before, "the font size from before");
+    assert_eq!(ide_gpui::shell::viewopts::code_size(), before, "the font size from before");
     assert!(shown(&mut rig, "status-bar"));
 }
 

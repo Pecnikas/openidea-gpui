@@ -4,9 +4,9 @@
 mod common;
 
 use gpui_kit::{Action, AppContext as _, Entity, TestAppContext};
-use ide_gpui::quick::GoToLine;
-use ide_gpui::settings::keymap::{KeymapView, keystroke_to_web, web_to_gpui};
-use ide_gpui::settings::{Draft, SettingsView};
+use ide_gpui::config::settings::keymap::{KeymapView, keystroke_to_web, web_to_gpui};
+use ide_gpui::config::settings::{Draft, SettingsView};
+use ide_gpui::navigate::quick::GoToLine;
 
 fn keys_for(rig: &mut common::Rig, action: &dyn Action) -> Vec<String> {
     rig.cx.update(|_, cx| {
@@ -20,7 +20,7 @@ fn keys_for(rig: &mut common::Rig, action: &dyn Action) -> Vec<String> {
 
 fn setup(cx: &mut TestAppContext) -> (common::Rig, Entity<Draft>, Entity<KeymapView>) {
     let mut rig = common::rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
     let settings = rig.cx.update(|window, cx| cx.new(|cx| SettingsView::new(backend, window, cx)));
     let draft = settings.read_with(&rig.cx, |v, _| v.draft.clone());
@@ -96,7 +96,7 @@ fn an_assigned_shortcut_asks_and_remove_takes_it_from_the_other_action(cx: &mut 
     assert_eq!(overrides["navigate.gotoLine"], ["Meta+L", "Meta+T"]);
     assert!(overrides["vcs.update"].is_empty());
     apply(&mut rig, &draft);
-    assert!(keys_for(&mut rig, &ide_gpui::menus::GitPull).is_empty());
+    assert!(keys_for(&mut rig, &ide_gpui::shell::menus::GitPull).is_empty());
 }
 
 #[gpui_kit::test]
@@ -118,7 +118,7 @@ fn reset_to_default_restores_the_original_key(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_save_all_row_is_bound_to_save_all(cx: &mut TestAppContext) {
     let (mut rig, _draft, _view) = setup(cx);
-    let mut keys = keys_for(&mut rig, &ide_gpui::workspace::SaveAll);
+    let mut keys = keys_for(&mut rig, &ide_gpui::shell::workspace::SaveAll);
     keys.sort();
     let expected: &[&str] = if cfg!(target_os = "macos") { &["Meta+S"] } else { &["Ctrl+S", "Meta+S"] };
     assert_eq!(keys, expected);
@@ -129,7 +129,7 @@ fn the_selected_custom_keymap_supplies_and_receives_the_overrides(cx: &mut TestA
     let (mut rig, draft, view) = setup(cx);
     rig.cx.update(|_, cx| {
         draft.update(cx, |d, cx| {
-            let scope = ide_gpui::settings::PageScope::Global;
+            let scope = ide_gpui::config::settings::PageScope::Global;
             d.set("keymap", serde_json::json!("custom.mine"), scope, cx);
             let mine = serde_json::json!({"custom.mine": {"name": "Mine", "parent": "intellij-macos",
                 "overrides": {"navigate.gotoLine": ["Ctrl+Alt+G"]}}});
@@ -171,7 +171,7 @@ fn applying_from_a_second_settings_window_keeps_the_first_windows_shortcut(cx: &
 #[gpui_kit::test]
 fn reset_ide_zoom_has_the_menu_id_and_keeps_a_shortcut_saved_under_the_old_one(cx: &mut TestAppContext) {
     let (mut rig, _, _) = setup(cx);
-    let ids: Vec<&str> = ide_gpui::keymap::keymap_actions().iter().map(|a| a.id).collect();
+    let ids: Vec<&str> = ide_gpui::shell::keymap::keymap_actions().iter().map(|a| a.id).collect();
     assert!(ids.contains(&"view.resetZoom") && !ids.contains(&"view.zoomReset"), "{ids:?}");
 
     let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
@@ -184,12 +184,12 @@ fn reset_ide_zoom_has_the_menu_id_and_keeps_a_shortcut_saved_under_the_old_one(c
         old,
     )
     .unwrap();
-    rig.cx.update(|_, cx| ide_gpui::settings::keymap::sync(cx));
-    assert_eq!(keys_for(&mut rig, &ide_gpui::viewopts::ZoomIdeReset), ["Ctrl+Alt+9"]);
+    rig.cx.update(|_, cx| ide_gpui::config::settings::keymap::sync(cx));
+    assert_eq!(keys_for(&mut rig, &ide_gpui::shell::viewopts::ZoomIdeReset), ["Ctrl+Alt+9"]);
 }
 
 fn choose(rig: &mut common::Rig, draft: &Entity<Draft>, keymap: &str) {
-    let scope = ide_gpui::settings::PageScope::Global;
+    let scope = ide_gpui::config::settings::PageScope::Global;
     rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.set("keymap", serde_json::json!(keymap), scope, cx)));
     apply(rig, draft);
 }
@@ -210,15 +210,15 @@ fn choosing_a_keymap_rebinds_the_actions_and_default_brings_the_own_keys_back(cx
     apply(&mut rig, &draft);
     assert_eq!(keys_for(&mut rig, &GoToLine), ["Ctrl+G", "Ctrl+Alt+F9"]);
     rig.cx.update(|_, cx| view.update(cx, |v, cx| v.reset("navigate.gotoLine", cx)));
-    choose(&mut rig, &draft, ide_gpui::settings::keymap::PRESETS[0].0);
+    choose(&mut rig, &draft, ide_gpui::config::settings::keymap::PRESETS[0].0);
     assert_eq!(keys_for(&mut rig, &GoToLine), ["Meta+L"]);
 }
 
 #[gpui_kit::test]
 fn every_offered_keymap_is_bundled(cx: &mut TestAppContext) {
     let (mut rig, draft, view) = setup(cx);
-    for (id, name) in &ide_gpui::settings::keymap::PRESETS[1..] {
-        let scope = ide_gpui::settings::PageScope::Global;
+    for (id, name) in &ide_gpui::config::settings::keymap::PRESETS[1..] {
+        let scope = ide_gpui::config::settings::PageScope::Global;
         rig.cx.update(|_, cx| draft.update(cx, |d, cx| d.set("keymap", serde_json::json!(id), scope, cx)));
         let keys = |action: &str, rig: &mut common::Rig| rig.cx.update(|_, cx| view.read(cx).keys(action, cx));
         assert!(!keys("navigate.declaration", &mut rig).is_empty(), "{name}: the keymap is in the bundled data");
@@ -228,7 +228,7 @@ fn every_offered_keymap_is_bundled(cx: &mut TestAppContext) {
 
 #[test]
 fn the_editing_and_font_size_ids_of_idea_name_actions_of_the_keymap() {
-    let actions = ide_gpui::keymap::keymap_actions();
+    let actions = ide_gpui::shell::keymap::keymap_actions();
     for idea in ["Duplicate", "JoinLines", "ToggleCase", "IncreaseFontSize", "DecreaseFontSize", "ResetFontSize"] {
         let id = ide_host::ops::settings_import::action_id(&format!("Editor{idea}"));
         assert!(actions.iter().any(|a| Some(a.id) == id), "Editor{idea}: {id:?}");
@@ -237,7 +237,7 @@ fn the_editing_and_font_size_ids_of_idea_name_actions_of_the_keymap() {
 
 #[gpui_kit::test]
 fn an_abbreviation_finds_its_action_first_in_search_everywhere(cx: &mut TestAppContext) {
-    use ide_gpui::everywhere::{Sec, Tab};
+    use ide_gpui::navigate::everywhere::{Sec, Tab};
     let (mut rig, draft, _) = setup(cx);
     let d = draft.clone();
     let (window, view) = rig.cx.update(|_, cx| {

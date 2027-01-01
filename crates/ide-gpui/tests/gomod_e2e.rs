@@ -9,7 +9,7 @@ mod common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -48,7 +48,7 @@ fn gopls_dir() -> Option<PathBuf> {
 #[gpui_kit::test]
 #[ignore = "needs gopls and the Go module proxy"]
 fn go_mod_shows_upgrades_and_vulnerabilities_and_opens_replace_targets(cx: &mut TestAppContext) {
-    let Some(gopls) = gopls_dir() else { return eprintln!("skipped: no gopls") };
+    let Some(gopls) = gopls_dir() else { return common::skipped("gopls", "gopls is not installed") };
     let files: &[(&str, &[u8])] = &[
         ("go.mod", GO_MOD.as_bytes()),
         ("go.sum", GO_SUM.as_bytes()),
@@ -124,8 +124,8 @@ fn go_mod_shows_upgrades_and_vulnerabilities_and_opens_replace_targets(cx: &mut 
     let text = std::fs::read_to_string(&file).unwrap();
     let row = text.lines().position(|l| l.starts_with("replace")).unwrap();
     let col = text.lines().nth(row).unwrap().find("./lib").unwrap() + 2;
-    let cache = ide_gpui::golang::module_cache().unwrap();
-    let dir = ide_gpui::golang::go_mod_target(&text, row, col, &file, &cache).unwrap();
+    let cache = ide_gpui::lang::go::golang::module_cache().unwrap();
+    let dir = ide_gpui::lang::go::golang::go_mod_target(&text, row, col, &file, &cache).unwrap();
     assert_eq!(dir, lib);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_folder(dir, window, cx)));
     rig.cx.run_until_parked();

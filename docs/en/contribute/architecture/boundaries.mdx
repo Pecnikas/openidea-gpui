@@ -43,4 +43,4 @@ Keep it in `ide-gpui` if it is about how something looks or responds to input, a
 
 When it lands in the backend, place it by domain: logic in the crate that owns the domain (or a new `crates/ide-<domain>`), and an operation shared with the server declared on its implementation in `ide-host::ops` with `#[command(trust = …)]` and its module's `domain!` list. No domain logic in `ide-gpui`.
 
-When it lands in `ide-gpui`, it is a module in `crates/ide-gpui/src/` that registers its actions in `actions.rs` and its default shortcuts in `keymap.rs`.
+When it lands in `ide-gpui`, it is a module in the folder of its feature area under `crates/ide-gpui/src/` (`src/<area>.rs` says what each holds) that registers its actions in `edit/actions.rs` and its default shortcuts in `shell/keymap.rs`.

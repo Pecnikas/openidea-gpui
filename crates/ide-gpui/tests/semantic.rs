@@ -5,8 +5,8 @@ mod common;
 use common::{rig_fake, rig_fake_with};
 use gpui_kit::component::input::Position;
 use gpui_kit::{Entity, Modifiers, TestAppContext};
-use ide_gpui::editor::DocView;
-use ide_gpui::tokeninfo::{Applied, InspectSemanticToken, Name, Outcome, Source};
+use ide_gpui::edit::editor::DocView;
+use ide_gpui::edit::paint::tokeninfo::{Applied, InspectSemanticToken, Name, Outcome, Source};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -109,7 +109,7 @@ fn open_panel(rig: &mut common::Rig, view: &Entity<DocView>) {
     assert!(view.read_with(&rig.cx, |v, _| v.inspecting_token()));
 }
 
-fn token_here(rig: &mut common::Rig, view: &Entity<DocView>) -> ide_gpui::tokeninfo::Found {
+fn token_here(rig: &mut common::Rig, view: &Entity<DocView>) -> ide_gpui::edit::paint::tokeninfo::Found {
     let v = view.clone();
     let mut last = String::new();
     rig.until_clocked("the token", |cx| {
@@ -169,7 +169,7 @@ fn escape_in_the_find_bar_leaves_the_inspector_open(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", SOURCE)]);
     let view = open_file(&mut rig, "a.fk", 1);
     open_panel(&mut rig, &view);
-    rig.cx.dispatch_action(ide_gpui::find::FindInFile);
+    rig.cx.dispatch_action(ide_gpui::edit::find::FindInFile);
     rig.cx.run_until_parked();
     assert!(view.read_with(&rig.cx, |v, _| v.find.open));
     rig.cx.simulate_keystrokes("escape");
@@ -296,10 +296,7 @@ fn token_here_without_panel(rig: &mut common::Rig, view: &Entity<DocView>) {
 
 #[gpui_kit::test]
 fn a_real_rust_analyzer_gives_its_own_type_names(cx: &mut TestAppContext) {
-    let installed = std::env::var_os("PATH")
-        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join("rust-analyzer").is_file()));
-    if !installed {
-        println!("skipped: rust-analyzer is not on PATH");
+    if ide_core::needs::on_path("rust-analyzer").is_none() {
         return;
     }
     let manifest: &[u8] = b"[package]\nname = \"tokens\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
@@ -350,7 +347,7 @@ fn a_spring_query_is_coloured_as_jpql(cx: &mut TestAppContext) {
 /// A `suspend` call has an icon on its line, one however many there are, which moves with an edit and goes with the call.
 #[gpui_kit::test]
 fn suspend_calls_have_a_gutter_icon_that_follows_the_text(cx: &mut TestAppContext) {
-    use ide_gpui::decor::MarkKind;
+    use ide_gpui::edit::paint::decor::MarkKind;
     const KOTLIN: &[u8] = b"import shop.load\n\nsuspend fun load() = 1\nsuspend fun main() {\n    load() + load()\n    val f = ::load\n    println()\n    load()\n}\n";
     let (mut rig, _) = rig_fake_with(cx, &[("src/Main.kt", KOTLIN)], |project| {
         let languages = project.parent().unwrap().join("config/languages");

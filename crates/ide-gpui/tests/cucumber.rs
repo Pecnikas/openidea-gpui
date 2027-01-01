@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use std::time::Duration;
 
 const FEATURE: &[u8] = b"Feature: Cart
@@ -22,7 +22,7 @@ When(/^I add (\\d+) apples$/, function (n) {});
 fn rig_cart(cx: &mut TestAppContext) -> Rig {
     let mut rig = rig_with(cx, &[("features/cart.feature", FEATURE), ("features/steps/cart.steps.js", STEPS)]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig
 }
 
@@ -94,7 +94,7 @@ fn an_undefined_step_is_marked_and_its_definition_created(cx: &mut TestAppContex
         messages(cx).is_empty()
     });
 }
-fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::editor::DocView>, title: &'static str) {
+fn context_action(rig: &mut Rig, view: &Entity<ide_gpui::edit::editor::DocView>, title: &'static str) {
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     rig.cx.simulate_keystrokes("alt-enter");
     let s = state.clone();

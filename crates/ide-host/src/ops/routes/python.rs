@@ -2,8 +2,13 @@
 //! with, across modules. A route whose path or prefix is known only at run time is left out rather than listed under
 //! a wrong URL. Django's routes are read in `django.rs`, from the same parsed files.
 
+pub(in crate::ops::routes) mod django;
+pub(in crate::ops::routes) mod drf;
+pub(in crate::ops::routes) mod python_body;
+pub(in crate::ops::routes) mod python_calls;
+
 use super::source::{Lang, Source, is_word};
-use super::{Endpoint, RouteSource, django, found};
+use super::{Endpoint, RouteSource, found};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
