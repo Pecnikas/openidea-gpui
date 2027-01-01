@@ -9,8 +9,9 @@
 
 use super::*;
 use crate::conversation::Conversation;
+use crate::conversation::timeline::Timeline;
 use crate::model::{AgentSubagentContext, AgentSubagentStatus};
-use crate::{AgentEntry, AgentToolStatus, timeline::Timeline};
+use crate::{AgentEntry, AgentToolStatus};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
@@ -2049,7 +2050,7 @@ fn api_retries_are_announced() {
     assert_eq!(out[0].session, "s");
     assert_eq!(
         out[0].update,
-        json!({"sessionUpdate": crate::RETRY_UPDATE, "attempt": 3, "maxRetries": 10, "retryDelayMs": 4000,
+        json!({"sessionUpdate": crate::acp::openidea::RETRY_UPDATE, "attempt": 3, "maxRetries": 10, "retryDelayMs": 4000,
             "error": "Connection error."})
     );
 }
@@ -2082,11 +2083,14 @@ fn background_tasks_are_announced_wholesale() {
     assert_eq!(out.len(), 1);
     assert_eq!(out[0].session, "s");
     let mut reported = tasks;
-    reported[0][crate::OUTPUT_PATH] = Value::Null;
-    assert_eq!(out[0].update, json!({"sessionUpdate": crate::BACKGROUND_TASKS_UPDATE, "tasks": reported}));
+    reported[0][crate::acp::openidea::OUTPUT_PATH] = Value::Null;
+    assert_eq!(
+        out[0].update,
+        json!({"sessionUpdate": crate::acp::openidea::BACKGROUND_TASKS_UPDATE, "tasks": reported})
+    );
     // The list is replaced with every report: an empty one says every task is done.
     let out = t.on_message(&json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []}));
-    assert_eq!(out[0].update, json!({"sessionUpdate": crate::BACKGROUND_TASKS_UPDATE, "tasks": []}));
+    assert_eq!(out[0].update, json!({"sessionUpdate": crate::acp::openidea::BACKGROUND_TASKS_UPDATE, "tasks": []}));
 }
 
 #[test]
@@ -2299,7 +2303,7 @@ fn rate_limits_and_cost() {
     }});
     let limits = t.on_rate_limit(&info).unwrap();
     assert_eq!(limits.session, "s");
-    assert_eq!(limits.update["sessionUpdate"], crate::LIMITS_UPDATE);
+    assert_eq!(limits.update["sessionUpdate"], crate::acp::openidea::LIMITS_UPDATE);
     let windows: Vec<(&str, i64, f64)> = limits.update["limits"]
         .as_array()
         .unwrap()
@@ -2476,9 +2480,15 @@ fn a_background_command_gets_its_output_file_from_the_tool_result() {
     let mut t = Translator::new("root", PathBuf::from("/w"), true);
     let file = if cfg!(windows) { r"C:\tmp\b1.output" } else { "/tmp/b1.output" };
     let listed = |updates: Vec<Update>| {
-        let update = updates.into_iter().find(|u| u.update["sessionUpdate"] == crate::BACKGROUND_TASKS_UPDATE);
+        let update =
+            updates.into_iter().find(|u| u.update["sessionUpdate"] == crate::acp::openidea::BACKGROUND_TASKS_UPDATE);
         update.map(|u| {
-            u.update["tasks"].as_array().unwrap().iter().map(|t| t[crate::OUTPUT_PATH].clone()).collect::<Vec<_>>()
+            u.update["tasks"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t[crate::acp::openidea::OUTPUT_PATH].clone())
+                .collect::<Vec<_>>()
         })
     };
     let list = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
@@ -3033,10 +3043,10 @@ for line in sys.stdin:
     )
     .unwrap();
     ide_core::script::make_executable(&script);
-    let spec = crate::provider::ProviderSpec {
+    let spec = crate::providers::provider::ProviderSpec {
         id: "claude".into(),
         name: "Claude Code".into(),
-        driver: crate::provider::Driver::Claude,
+        driver: crate::providers::provider::Driver::Claude,
         command: script.to_string_lossy().into_owned(),
         args: Vec::new(),
         additional_args_len: 0,
@@ -3139,10 +3149,10 @@ for line in sys.stdin:
     )
     .unwrap();
     ide_core::script::make_executable(&script);
-    let spec = crate::provider::ProviderSpec {
+    let spec = crate::providers::provider::ProviderSpec {
         id: "claude".into(),
         name: "Claude Code".into(),
-        driver: crate::provider::Driver::Claude,
+        driver: crate::providers::provider::Driver::Claude,
         command: script.to_string_lossy().into_owned(),
         args: Vec::new(),
         additional_args_len: 0,
