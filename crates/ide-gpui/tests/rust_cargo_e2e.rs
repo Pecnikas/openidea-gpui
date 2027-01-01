@@ -5,8 +5,8 @@
 //! `cargo test -p ide-gpui --test rust_cargo_e2e -- --ignored --nocapture`
 
 use ide_core::IdeEvent;
-use ide_gpui::testtree::{CargoParser, Counts, Results, rerun_failed};
-use ide_gpui::{runtypes, targets};
+use ide_gpui::testing::testtree::{CargoParser, Counts, Results, rerun_failed};
+use ide_gpui::{exec::runtypes, exec::targets};
 use ide_host::{Host, HostConfig, ops};
 use ide_workspace::SettingsScope;
 use std::path::{Path, PathBuf};
@@ -131,12 +131,14 @@ fn setup_with(make: impl FnOnce(&Path)) -> Env {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs cargo and cargo-nextest"]
 async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
-    // Only a configuration's own backtrace setting may reach the runs: with one set here, the test runs again in a
-    // process without it.
-    if std::env::var_os("RUST_BACKTRACE").is_some() {
+    // Only a configuration's own backtrace setting and profile may reach the runs: with one set here (nextest sets
+    // `NEXTEST_PROFILE` for the tests it runs), the test runs again in a process without them.
+    let own = ["RUST_BACKTRACE", "NEXTEST_PROFILE"];
+    if own.iter().any(|name| std::env::var_os(name).is_some()) {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "cargo_form_and_nextest_runs_of_the_rust_fixture", "--ignored", "--nocapture"])
-            .env_remove("RUST_BACKTRACE")
+            .env_remove(own[0])
+            .env_remove(own[1])
             .status()
             .unwrap();
         assert!(status.success(), "{status}");
@@ -170,6 +172,9 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     )
     .unwrap();
     assert!(targets::nextest(&host, WINDOW));
+    // Every test runs, however many others were under way when one failed.
+    std::fs::create_dir_all(root.join(".config")).unwrap();
+    std::fs::write(root.join(".config/nextest.toml"), "[profile.default]\nfail-fast = false\n").unwrap();
     let mut q = config.extras.params.clone();
     q.insert("command".into(), "nextest".into());
     q.insert("backtrace".into(), String::new());
@@ -192,7 +197,6 @@ async fn cargo_form_and_nextest_runs_of_the_rust_fixture() {
     assert_eq!(tree(&out).counts(), Counts { passed: 0, failed: 1, skipped: 0, running: 0 }, "{out}");
 
     // A profile of the project, a filter and a test that passes only when it is tried again.
-    std::fs::create_dir_all(root.join(".config")).unwrap();
     std::fs::write(root.join(".config/nextest.toml"), "[profile.ci]\nretries = 1\nfail-fast = false\n").unwrap();
     let flaky = "#[test]\nfn second_time_lucky() {\n    let mark = std::env::temp_dir().join(std::env::var(\"FLAKY\").unwrap());\n    \
                  let tried = mark.exists();\n    std::fs::write(&mark, \"\").unwrap();\n    assert!(tried);\n}\n\n\
@@ -257,7 +261,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     assert_eq!(code, Some(0), "{out}");
     let results = tree(&out);
     assert_eq!(results.counts().passed, 1, "{out}");
-    assert_eq!(results.state_of(&doctest.path), Some(ide_gpui::testtree::Status::Passed));
+    assert_eq!(results.state_of(&doctest.path), Some(ide_gpui::testing::testtree::Status::Passed));
 
     // A failing doctest is a node at its code block, and Rerun Failed runs it alone.
     std::fs::write(&lib, text.replace("format_price(1234), \"$12.34\"", "format_price(1234), \"$12.3\"")).unwrap();
@@ -306,7 +310,7 @@ async fn doctest_and_benchmark_gutter_runs() {
     println!("{out}");
     assert_eq!(code, Some(0), "{out}");
     let results = tree(&out);
-    assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testtree::Status::Passed), "{out}");
+    assert_eq!(results.state_of(&found[0].path), Some(ide_gpui::testing::testtree::Status::Passed), "{out}");
     assert_eq!(results.counts().passed, 1, "{out}");
 }
 
@@ -351,8 +355,8 @@ async fn cargo_window_reads_the_workspace_and_its_choices_reach_the_runs() {
     assert!(core.targets.iter().any(|t| (t.name.as_str(), t.kind.as_str()) == ("demo", "example")));
 
     // Double-click on the `app` binary, with nothing chosen.
-    let run = |config: ide_run::RunConfig| ide_gpui::targets::with_project_cargo_options(config, &host, WINDOW);
-    let bin = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[0]);
+    let run = |config: ide_run::RunConfig| ide_gpui::exec::targets::with_project_cargo_options(config, &host, WINDOW);
+    let bin = ide_gpui::lang::rust::packages::cargo::target_config(&workspace.root, app, &app.targets[0]);
     assert_eq!(bin.args, ["run", "-p", "app", "--bin", "app"]);
     let (code, out) = run_to_end(&host, run(bin.clone()), &events).await;
     println!("{out}");
@@ -373,12 +377,14 @@ async fn cargo_window_reads_the_workspace_and_its_choices_reach_the_runs() {
     assert!(out.contains("loud=true release=true"), "{out}");
 
     // A target with required features names them; a typed command runs as typed.
-    let tool = ide_gpui::cargo::target_config(&workspace.root, app, &app.targets[1]);
+    let tool = ide_gpui::lang::rust::packages::cargo::target_config(&workspace.root, app, &app.targets[1]);
     assert_eq!(tool.args, ["run", "-p", "app", "--bin", "tool", "--features", "app/loud"]);
     let (code, out) = run_to_end(&host, run(tool), &events).await;
     assert_eq!(code, Some(0), "{out}");
     assert!(out.lines().any(|l| l == "tool"), "{out}");
-    let typed = ide_gpui::cargo::command_config(&workspace.root, "cargo build -p core --features simd").unwrap();
+    let typed =
+        ide_gpui::lang::rust::packages::cargo::command_config(&workspace.root, "cargo build -p core --features simd")
+            .unwrap();
     let typed = run(typed);
     assert_eq!(typed.args, ["build", "-p", "core", "--features", "simd"]);
     let (code, out) = run_to_end(&host, typed, &events).await;

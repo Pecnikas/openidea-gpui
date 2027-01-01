@@ -1,9 +1,9 @@
 //! Newer versions of installed plugins (Settings › Updates › Plugins): announced when the marketplace offers them, or
 //! downloaded first and installed at the next start. The marketplace is read once a day either way.
 
-use crate::locale::{message, text};
-use crate::prompt::{Level, NoticeAction};
-use crate::workspace::Workspace;
+use crate::app::locale::{message, text};
+use crate::shell::workspace::Workspace;
+use crate::ui::prompt::{Level, NoticeAction};
 use gpui_kit::*;
 use ide_core::IdeResult;
 use ide_host::plugins::{DownloadedPluginUpdate, InstallPreview, PluginHost, PluginUpdate};

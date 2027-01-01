@@ -1,7 +1,7 @@
 //! The init scripts of Gradle debug and profile launches in a build with and without Isolated Projects.
 //! Needs `JAVA_HOME` and Gradle 8.8+ (`OPENIDEA_TEST_GRADLE`, else `gradle` on the search path); skipped without them.
 
-use ide_gpui::{jvmagent, profiler};
+use ide_gpui::{exec::profiler, lang::jvm::jvmagent};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

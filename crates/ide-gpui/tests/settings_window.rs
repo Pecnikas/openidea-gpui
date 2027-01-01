@@ -5,7 +5,7 @@ mod common;
 
 use gpui_kit::TestAppContext;
 use gpui_kit::component::WindowExt as _;
-use ide_gpui::settings::{self, Draft, Opt, PageScope, PageSpec, Section, SettingsView};
+use ide_gpui::config::settings::{self, Draft, Opt, PageScope, PageSpec, Section, SettingsView};
 use serde_json::json;
 
 fn open_with_keys(rig: &mut common::Rig) -> gpui_kit::Entity<SettingsView> {
@@ -13,7 +13,7 @@ fn open_with_keys(rig: &mut common::Rig) -> gpui_kit::Entity<SettingsView> {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
@@ -77,9 +77,9 @@ fn apply_writes_settings_toml_and_the_ui_font_follows(cx: &mut TestAppContext) {
             d.set("appearance.uiFontSize", json!(16.0), PageScope::Global, cx);
         })
     });
-    assert_eq!(ide_gpui::theme::ui_font().1, 13.0, "nothing changes before Apply");
+    assert_eq!(ide_gpui::ui::theme::ui_font().1, 13.0, "nothing changes before Apply");
     rig.cx.update(|window, cx| Draft::apply(&draft, window, cx).detach());
-    rig.until("the font size", |_| ide_gpui::theme::ui_font().1 == 16.0);
+    rig.until("the font size", |_| ide_gpui::ui::theme::ui_font().1 == 16.0);
     let text = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
     assert!(text.contains("uiFontSize = 16"), "{text}");
     assert!(text.contains("useCustomFont = true"), "{text}");
@@ -260,7 +260,7 @@ fn language_and_region_changes_display_and_only_the_global_profile(cx: &mut Test
             draft.update(cx, |d, cx| d.set("appearance.locale", json!(locale), PageScope::Global, cx));
             Draft::apply(&draft, window, cx).detach();
         });
-        rig.until("the UI language", |_| ide_gpui::locale::text("Settings").as_ref() == label);
+        rig.until("the UI language", |_| ide_gpui::app::locale::text("Settings").as_ref() == label);
         assert_eq!(std::fs::read(&project_file).ok(), project_before);
         if locale == "ru" {
             let saved = std::fs::read_to_string(rig.dir.path().join("config/settings.toml")).unwrap();
@@ -300,7 +300,7 @@ fn the_php_page_shows_the_interpreter_and_writes_the_formatter(cx: &mut TestAppC
     });
     rig.until("the interpreter's version", |cx| {
         cx.update(|window, _| window.refresh());
-        cx.update(|_, cx| ide_gpui::settings::pages::php::version_for_test(cx))
+        cx.update(|_, cx| ide_gpui::config::settings::pages::php::version_for_test(cx))
             == Some(Ok(("8.3.7".into(), Some("3.4.1".into()))))
     });
     assert!(rig.cx.debug_bounds("php-version").is_some());
@@ -326,7 +326,7 @@ fn the_dotnet_page_shows_the_sdk_and_pins_a_version(cx: &mut TestAppContext) {
     view.update_in(&mut rig.cx, |v, window, cx| v.search("Installed SDKs", window, cx));
     rig.cx.run_until_parked();
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.selected(cx)).as_deref(), Some("languages.dotnet"));
-    use ide_gpui::settings::pages::dotnet;
+    use ide_gpui::config::settings::pages::dotnet;
     let shown = |cx: &mut gpui_kit::VisualTestContext| {
         cx.update(|window, _| window.refresh());
         cx.update(|_, cx| dotnet::shown_for_test(cx))
@@ -409,7 +409,7 @@ fn balloons_leave_the_buttons_of_settings_free(cx: &mut TestAppContext) {
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     overlay.update(&mut rig.cx, |o, cx| {
         for i in 0..3 {
-            o.notify(ide_gpui::prompt::Level::Error, format!("Failure {i}"), cx);
+            o.notify(ide_gpui::ui::prompt::Level::Error, format!("Failure {i}"), cx);
         }
     });
     rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1000.), gpui_kit::px(700.)));

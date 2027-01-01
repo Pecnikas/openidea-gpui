@@ -7,8 +7,8 @@ mod common;
 
 use common::Rig;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::debug::Debugger;
-use ide_gpui::run::Run;
+use ide_gpui::debugger::debug::Debugger;
+use ide_gpui::exec::run::Run;
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};

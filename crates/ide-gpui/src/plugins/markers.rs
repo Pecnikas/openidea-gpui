@@ -2,9 +2,9 @@
 //! save of a file that can change them, and when a plugin asks. They keep their lines in between.
 
 use crate::backend::BackendEvent;
-use crate::decor::{self, Mark, MarkKind, Slot};
-use crate::editor::DocView;
-use crate::theme::{self, metrics};
+use crate::edit::editor::DocView;
+use crate::edit::paint::decor::{self, Mark, MarkKind, Slot};
+use crate::ui::theme::{self, metrics};
 use gpui_kit::component::input::{GutterColumn, InputHitArea, RopeExt as _};
 use gpui_kit::*;
 use ide_core::Pos;
@@ -55,10 +55,15 @@ impl PluginMark {
     fn fresh_look(&self, cx: &App) -> (SharedString, Hsla) {
         let p = theme::palette(cx);
         let icon = match self.icon.as_str() {
-            "run" => return (crate::icons::GUTTER_RUN.into(), p.success),
-            "implemented" | "overridden" => crate::icons::GUTTER_IMPLEMENTED,
-            "implementing" | "overriding" => crate::icons::GUTTER_OVERRIDING,
-            name => return (crate::icons::path(name).map_or(crate::icons::GUTTER_STUB.into(), Into::into), p.fg_icon),
+            "run" => return (crate::ui::icons::GUTTER_RUN.into(), p.success),
+            "implemented" | "overridden" => crate::ui::icons::GUTTER_IMPLEMENTED,
+            "implementing" | "overriding" => crate::ui::icons::GUTTER_OVERRIDING,
+            name => {
+                return (
+                    crate::ui::icons::path(name).map_or(crate::ui::icons::GUTTER_STUB.into(), Into::into),
+                    p.fg_icon,
+                );
+            }
         };
         (icon.into(), p.fg_icon)
     }
@@ -234,8 +239,8 @@ fn kept_marks(shown: &[Mark]) -> Vec<Mark> {
 /// A click on a plugin's button.
 pub fn run(view: &mut DocView, action: &Action, cx: &mut Context<DocView>) {
     if action.stale {
-        let text = crate::locale::text("Plugin actions are updating for the edited text");
-        return view.say(crate::prompt::Level::Info, text.to_string(), cx);
+        let text = crate::app::locale::text("Plugin actions are updating for the edited text");
+        return view.say(crate::ui::prompt::Level::Info, text.to_string(), cx);
     }
     let command = ide_lsp::types::Command {
         title: action.tooltip.clone(),
@@ -250,9 +255,11 @@ pub fn run(view: &mut DocView, action: &Action, cx: &mut Context<DocView>) {
         let result = task.await;
         this.update(cx, |v, cx| {
             if let Err(e) = result {
-                let said =
-                    crate::locale::messages("'{title}' failed: {reason}", &[("title", &title), ("reason", &e.message)]);
-                v.say(crate::prompt::Level::Error, said, cx);
+                let said = crate::app::locale::messages(
+                    "'{title}' failed: {reason}",
+                    &[("title", &title), ("reason", &e.message)],
+                );
+                v.say(crate::ui::prompt::Level::Error, said, cx);
             }
             actions_later(v, Duration::ZERO, LATE_RETRIES, cx);
         })
@@ -403,10 +410,10 @@ pub fn hovered(view: &mut DocView, event: &MouseMoveEvent, cx: &mut Context<DocV
             let slot = state.gutter_icon_slot_at(event.position)?;
             match view.decor.marks.nth(row as u32, slot)?.kind {
                 MarkKind::Plugin(mark) => Some((row, slot, mark.tooltip())).filter(|t| !t.2.is_empty()),
-                MarkKind::Suspend => Some((row, slot, crate::locale::text("Suspend function call").to_string())),
+                MarkKind::Suspend => Some((row, slot, crate::app::locale::text("Suspend function call").to_string())),
                 MarkKind::Koin { defines, .. } => {
                     let text = if defines { "Go to the places that ask for it" } else { "Go to the Koin definition" };
-                    Some((row, slot, crate::locale::text(text).to_string()))
+                    Some((row, slot, crate::app::locale::text(text).to_string()))
                 }
                 _ => None,
             }

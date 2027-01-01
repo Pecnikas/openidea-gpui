@@ -8,7 +8,7 @@ use common::{Rig, rig};
 use gpui_kit::{
     AppContext as _, ClipboardItem, Entity, Focusable as _, TestAppContext, VisualTestContext, WindowOptions,
 };
-use ide_gpui::term::{SCROLLBACK, TermPanel, TermView, pipe};
+use ide_gpui::terminal::term::{SCROLLBACK, TermPanel, TermView, pipe};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -324,7 +324,8 @@ fn key_table() {
     let shift = Modifiers { shift: true, ..none };
     let cmd = Modifiers { platform: true, ..none };
     let ctrl_shift = Modifiers { control: true, shift: true, ..none };
-    let k = |key: &str, ch: Option<&str>, m: &Modifiers, app: bool| ide_gpui::term::encode_key(key, ch, m, app);
+    let k =
+        |key: &str, ch: Option<&str>, m: &Modifiers, app: bool| ide_gpui::terminal::term::encode_key(key, ch, m, app);
     type Row<'a> = (&'a str, Option<&'a str>, &'a Modifiers, bool, Option<&'a str>);
     let table: &[Row] = &[
         ("a", Some("a"), &none, false, Some("a")),
@@ -403,7 +404,7 @@ fn composition_is_shown_until_it_is_committed(cx: &mut TestAppContext) {
 #[test]
 fn sigterm_runs_the_handler_instead_of_dying() {
     let (tx, rx) = std::sync::mpsc::channel();
-    ide_gpui::signals::on_terminate(move || tx.send(()).unwrap()).unwrap();
+    ide_gpui::app::signals::on_terminate(move || tx.send(()).unwrap()).unwrap();
     unsafe { libc::kill(libc::getpid(), libc::SIGTERM) };
     rx.recv_timeout(std::time::Duration::from_secs(5)).expect("the handler ran");
 }
@@ -437,7 +438,7 @@ fn shells_with_one_name_show_their_path() {
         "C:\\x\\pwsh.exe".to_owned(),
     ];
     assert_eq!(
-        ide_gpui::term::shell_labels(&paths),
+        ide_gpui::terminal::term::shell_labels(&paths),
         ["zsh", "bash (/bin/bash)", "bash (/opt/homebrew/bin/bash)", "pwsh"]
     );
 }
@@ -473,7 +474,7 @@ fn tabs_rename_reorder_and_offer_shells(cx: &mut TestAppContext) {
 fn right_click_on_a_tab_offers_rename_session(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     rig.trust();
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Terminal, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.terminal().clone());
     let p = panel.clone();
     rig.until("a tab", |cx| p.read_with(cx, |p, _| p.tab_title(0).is_some()));
@@ -494,7 +495,7 @@ fn right_click_on_a_tab_offers_rename_session(cx: &mut TestAppContext) {
 
 fn shown_panel(rig: &mut Rig) -> Entity<TermPanel> {
     rig.trust();
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Terminal, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.terminal().clone());
     let p = panel.clone();
     rig.until("a tab", |cx| p.read_with(cx, |p, _| p.terminal_id(0).is_some()));
@@ -509,7 +510,7 @@ fn settle(rig: &mut Rig) {
 #[gpui_kit::test]
 fn split_right_makes_a_second_group_and_a_dragged_tab_keeps_its_shell(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = shown_panel(&mut rig);
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.new_tab(None, window, cx)));
     let p = panel.clone();
@@ -585,7 +586,7 @@ fn the_chevron_of_a_group_opens_its_shell_in_that_group_and_a_body_drop_on_its_o
     cx: &mut TestAppContext,
 ) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = shown_panel(&mut rig);
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.new_tab(None, window, cx)));
     let p = panel.clone();
@@ -850,7 +851,7 @@ fn scroll_to_end_is_latched_until_the_user_scrolls_up(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn cmd_f_in_the_terminal_finds_in_real_shell_output_and_escape_closes(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = shown_panel(&mut rig);
     let view = view(&rig, &panel);
     type_line(&mut rig, &view, r"printf '%smarker\n%smarker\n%smarker\n' $((6*7)) $((6*7)) $((6*7))");
@@ -885,7 +886,7 @@ fn cmd_f_in_the_terminal_finds_in_real_shell_output_and_escape_closes(cx: &mut T
 #[gpui_kit::test]
 fn cmd_t_in_the_terminal_opens_a_tab(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let panel = shown_panel(&mut rig);
     let view = view(&rig, &panel);
     rig.cx.update(|window, cx| window.focus(&view.focus_handle(cx), cx));
@@ -899,7 +900,7 @@ fn cmd_t_in_the_terminal_opens_a_tab(cx: &mut TestAppContext) {
 fn the_scrollback_setting_bounds_the_history(cx: &mut TestAppContext) {
     let mut s = standalone(cx);
     let settings = ide_core::workflow_settings::TerminalSettings { scrollback_lines: 100, ..Default::default() };
-    let prefs = ide_gpui::term::Prefs::of(&settings);
+    let prefs = ide_gpui::terminal::term::Prefs::of(&settings);
     s.cx.update(|_, cx| s.view.update(cx, |v, cx| v.set_prefs(prefs, cx)));
     let lines: String = (0..500).map(|i| format!("line {i}\r\n")).collect();
     s.feed(&lines);
@@ -982,7 +983,7 @@ fn inline_images_follow_the_grid_and_release_on_reflow_and_reset(cx: &mut TestAp
 #[cfg(unix)]
 #[gpui_kit::test]
 fn applying_a_terminal_shell_starts_the_next_tab_without_replacing_the_running_one(cx: &mut TestAppContext) {
-    use ide_gpui::settings::{Draft, PageScope};
+    use ide_gpui::config::settings::{Draft, PageScope};
     if !std::path::Path::new("/bin/bash").is_file() {
         return common::skipped("bash", "there is no /bin/bash");
     }
@@ -1094,7 +1095,7 @@ fn a_url_wrapped_onto_the_next_rows_is_one_link(cx: &mut TestAppContext) {
     s.cx.update(|_, cx| {
         s.view.update(cx, |v, _| {
             v.on_link(Rc::new(move |link, _| {
-                if let ide_gpui::links::Link::Url { url, .. } = link {
+                if let ide_gpui::exec::links::Link::Url { url, .. } = link {
                     sink.borrow_mut().push(url);
                 }
             }))
@@ -1113,7 +1114,7 @@ fn a_url_wrapped_onto_the_next_rows_is_one_link(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_url_a_program_broke_into_rows_itself_is_one_link(cx: &mut TestAppContext) {
-    use ide_gpui::links::Link;
+    use ide_gpui::exec::links::Link;
     let mut s = standalone(cx);
     let (cols, _) = s.view.read_with(&s.cx, |v, _| v.size());
     let width = usize::from(cols) - 4;
@@ -1171,15 +1172,15 @@ fn ctrl_shift_c_copies_and_asks_a_program_with_its_own_selection(cx: &mut TestAp
 #[gpui_kit::test]
 fn a_copied_text_is_pasted_from_history_into_the_shell(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Terminal, cx)));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Terminal, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.terminal().clone());
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.new_tab(common::test_shell(), window, cx)));
     let p = panel.clone();
     rig.until("the shell", |cx| p.read_with(cx, |p, _| p.active_view().is_some() && p.terminal_id(0).is_some()));
     let view = view(&rig, &panel);
     rig.cx.update(|window, cx| {
-        let history = cx.default_global::<ide_gpui::actions::ClipHistory>();
+        let history = cx.default_global::<ide_gpui::edit::actions::ClipHistory>();
         history.record("echo older-$((20+1))".into(), false);
         history.record("newer".into(), false);
         window.focus(&view.focus_handle(cx), cx);
@@ -1199,16 +1200,16 @@ fn a_copied_text_is_pasted_from_history_into_the_shell(cx: &mut TestAppContext) 
 /// lines looked up are returned too.
 fn prompted(
     cx: &mut TestAppContext,
-    popups: ide_gpui::term::completion::Popups,
+    popups: ide_gpui::terminal::term::completion::Popups,
 ) -> (Standalone, Rc<RefCell<Vec<String>>>) {
     use ide_terminal::{TerminalSuggestion, TerminalSuggestionKind::*};
     let mut s = standalone(cx);
-    s.cx.update(|_, cx| ide_gpui::theme::init(cx));
+    s.cx.update(|_, cx| ide_gpui::ui::theme::init(cx));
     let asked = Rc::new(RefCell::new(Vec::new()));
     let log = asked.clone();
     s.cx.update(|_, cx| {
         s.view.update(cx, |v, cx| {
-            v.set_prefs(ide_gpui::term::Prefs { popups, ..Default::default() }, cx);
+            v.set_prefs(ide_gpui::terminal::term::Prefs { popups, ..Default::default() }, cx);
             v.completes_with(Rc::new(move |lookup, _| {
                 log.borrow_mut().push(lookup.line.clone());
                 let name = |name: &str, kind| TerminalSuggestion { name: name.into(), kind, description: None };
@@ -1263,7 +1264,7 @@ fn ctrl_space_completes_the_word_at_the_prompt(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_completion_popup_opens_while_a_parameter_is_typed(cx: &mut TestAppContext) {
-    let (mut s, asked) = prompted(cx, ide_gpui::term::completion::Popups::Parameters);
+    let (mut s, asked) = prompted(cx, ide_gpui::terminal::term::completion::Popups::Parameters);
     s.types("m");
     assert!(asked.borrow().is_empty(), "the command itself is left alone");
     s.types(" ");
@@ -1346,7 +1347,7 @@ fn powershell_answers_what_completes_the_line(cx: &mut TestAppContext) {
         let data = base64::engine::general_purpose::STANDARD.encode(text);
         format!("\x1b]133;OpenIDEA;Completion;{data}\x07")
     };
-    let (mut s, asked) = prompted(cx, ide_gpui::term::completion::Popups::Parameters);
+    let (mut s, asked) = prompted(cx, ide_gpui::terminal::term::completion::Popups::Parameters);
     s.feed("\x1b]133;OpenIDEA;History;powershell;C:\\h.txt\x07");
     s.types("Get-ChildItem -Rec");
     assert_eq!(s.sent.borrow().last().map(String::as_str), Some("\x1b[21;8~"), "PowerShell is asked");

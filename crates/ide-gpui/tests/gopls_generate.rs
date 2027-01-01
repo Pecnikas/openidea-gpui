@@ -7,8 +7,8 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_core::{DocId, IdeResult, Pos, Range};
-use ide_lsp::types::CodeAction;
+use ide_core::{DocId, IdeResult, Pos, Range, RequestId};
+use ide_lsp::types::{CodeAction, FormAnswer};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -70,10 +70,10 @@ fn actions(rig: &mut Rig, doc: DocId, at: Pos) -> Vec<CodeAction> {
     .unwrap_or_default()
 }
 
-/// Asks at `at` until gopls offers an action starting with `title` (it loads the package first), then applies it.
-fn apply(rig: &mut Rig, doc: DocId, at: Pos, title: &str) {
+/// Asks at `at` until gopls offers an action starting with `title` (it loads the package first).
+fn offered(rig: &mut Rig, doc: DocId, at: Pos, title: &str) -> CodeAction {
     let end = Instant::now() + Duration::from_secs(90);
-    let action = loop {
+    loop {
         let found = actions(rig, doc, at);
         if let Some(a) = found.iter().find(|a| a.title.starts_with(title)) {
             break a.clone();
@@ -81,9 +81,31 @@ fn apply(rig: &mut Rig, doc: DocId, at: Pos, title: &str) {
         let titles: Vec<&str> = found.iter().map(|a| a.title.as_str()).collect();
         assert!(Instant::now() < end, "no '{title}' at {at:?}: {titles:?}");
         std::thread::sleep(Duration::from_millis(500));
-    };
+    }
+}
+
+fn apply(rig: &mut Rig, doc: DocId, at: Pos, title: &str) {
+    let action = offered(rig, doc, at, title);
     call(rig, move |host, w| {
         Box::pin(async move { ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, action).await })
+    })
+    .unwrap();
+    rig.cx.run_until_parked();
+}
+
+/// Runs the action's command with the defaults of the questions gopls asks for it.
+fn apply_with_defaults(rig: &mut Rig, doc: DocId, at: Pos, title: &str) {
+    let action = offered(rig, doc, at, title);
+    call(rig, move |host, w| {
+        Box::pin(async move {
+            use ide_host::ops::lsp::{lsp_execute_code_action, lsp_resolve_command};
+            let (server, command) = (action.server, action.command.clone().expect("a command"));
+            let form = lsp_resolve_command(&host, &w, RequestId::next(), doc, server, command, Vec::new())
+                .await?
+                .expect("a form");
+            let answers = form.form_fields.into_iter().map(|f| FormAnswer { id: f.id, value: f.default.unwrap() });
+            lsp_execute_code_action(&host, &w, RequestId::next(), doc, action, answers.collect()).await
+        })
     })
     .unwrap();
     rig.cx.run_until_parked();
@@ -132,7 +154,7 @@ fn gopls_generators_insert_methods_fields_tags_and_tests(cx: &mut TestAppContext
     assert!(now.contains("s := Square{\n\t\tSide:  0,\n\t\tLabel: \"\",\n\t}"), "{now}");
 
     // Add struct tags: JSON tags on each field.
-    apply(&mut rig, doc, pos_of(&now, "Side  float64", 1), "Add struct tags");
+    apply_with_defaults(&mut rig, doc, pos_of(&now, "Side  float64", 1), "Add struct tags");
     let now = text(&mut rig, doc);
     assert!(now.contains("`json:\"side\"`") && now.contains("`json:\"label\"`"), "{now}");
 

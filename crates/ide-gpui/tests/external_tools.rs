@@ -47,13 +47,16 @@ fn an_external_tool_runs_with_the_macros_of_the_active_file(cx: &mut TestAppCont
     rig.until("the tool's output", |cx| {
         run.read_with(cx, |r, cx| r.view(0).is_some_and(|v| v.read(cx).text().contains(&expected)))
     });
-    assert!(rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::workspace::ToolId::Run)), "it opens its console");
+    assert!(
+        rig.ws.read_with(&rig.cx, |w, _| w.tool_shown(ide_gpui::shell::workspace::ToolId::Run)),
+        "it opens its console"
+    );
 }
 
 #[gpui_kit::test]
 fn the_external_tools_action_without_tools_says_where_to_add_one(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[]);
-    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::exttools::ExternalTools), cx));
+    rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::exec::exttools::ExternalTools), cx));
     rig.cx.run_until_parked();
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let texts: Vec<String> = overlay.read_with(&rig.cx, |o, _| o.balloons().iter().map(|e| e.text.clone()).collect());
@@ -83,7 +86,7 @@ fn the_context_menus_run_a_tool_on_their_own_file(cx: &mut TestAppContext) {
     .unwrap();
     let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
     assert_eq!(
-        ide_gpui::exttools::grouped(&backend.effective().external_tools),
+        ide_gpui::exec::exttools::grouped(&backend.effective().external_tools),
         [("External Tools".to_owned(), names(&["Format"])), ("Checks".to_owned(), names(&["Lint"]))]
     );
     let root = dunce::canonicalize(rig.project()).unwrap();
@@ -107,7 +110,7 @@ fn the_context_menus_run_a_tool_on_their_own_file(cx: &mut TestAppContext) {
 
     // The editor's menu.
     rig.cx.update(|window, cx| {
-        window.dispatch_action(Box::new(ide_gpui::exttools::RunExternalTool("Format".into())), cx)
+        window.dispatch_action(Box::new(ide_gpui::exec::exttools::RunExternalTool("Format".into())), cx)
     });
     rig.until("Format on a.txt", |cx| {
         run.read_with(cx, |r, cx| (0..4).filter_map(|i| r.view(i)).any(|v| v.read(cx).text().contains("on a.txt")))

@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::TestAppContext;
-use ide_gpui::javadoc::JavadocDialog;
-use ide_gpui::jshell::ShowJshellConsole;
+use ide_gpui::lang::jvm::java::javadoc::JavadocDialog;
+use ide_gpui::lang::jvm::java::jshell::ShowJshellConsole;
 use std::time::Duration;
 
 const PARENT: &[u8] = b"<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>shop</artifactId><version>1</version><packaging>pom</packaging><modules><module>app</module><module>core</module></modules></project>";
@@ -72,7 +72,10 @@ fn jshell_runs_on_the_chosen_modules_classes(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.send_input(0, "shop.Price.total()\r".into(), cx)));
     console_shows(&mut rig, "4242");
     let saved = run.read_with(&rig.cx, |r, _| r.selected_config().map(|c| c.id.clone()));
-    assert!(saved.is_none_or(|id| !id.starts_with(ide_gpui::jshell::CONFIG_ID)), "no saved configuration");
+    assert!(
+        saved.is_none_or(|id| !id.starts_with(ide_gpui::lang::jvm::java::jshell::CONFIG_ID)),
+        "no saved configuration"
+    );
     rig.cx.update(|_, cx| run.update(cx, |r, cx| r.stop(0, cx)));
 }
 
@@ -105,10 +108,10 @@ fn javadoc_documents_the_open_files_module_and_opens_its_pages(cx: &mut TestAppC
         return common::skipped("jdk", "no JDK with javadoc");
     }
     let mut rig = shop(cx, PRICE);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "app/src/main/java/shop/Price.java");
     let dialog = |rig: &mut Rig| {
-        rig.cx.dispatch_action(ide_gpui::javadoc::GenerateJavadoc);
+        rig.cx.dispatch_action(ide_gpui::lang::jvm::java::javadoc::GenerateJavadoc);
         let ws = rig.ws.clone();
         rig.until("the dialog", move |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<JavadocDialog>().is_some()));
         rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<JavadocDialog>()).unwrap()

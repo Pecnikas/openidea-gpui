@@ -4,7 +4,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::assembly::{AssemblyView, tab_key};
+use ide_gpui::lang::dotnet::assembly::{AssemblyView, tab_key};
 use std::path::PathBuf;
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -52,7 +52,7 @@ fn enter_decompiles_the_selected_type(cx: &mut TestAppContext) {
     }
     let bytes = std::fs::read(source).unwrap();
     let mut rig = rig_with(cx, &[("lib.dll", &bytes)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join("lib.dll");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));

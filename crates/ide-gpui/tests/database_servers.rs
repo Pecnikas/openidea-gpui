@@ -7,8 +7,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_db::DbDriver;
-use ide_gpui::db::{Console, DatabasePanel, Node, TableView, console_key, table_key};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::database::db::{Console, DatabasePanel, Node, TableView, console_key, table_key};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::{Duration, Instant};
 
 const SCHEMA: &str = "oi_gui";
@@ -47,7 +47,7 @@ fn connect(cx: &mut TestAppContext, variable: &str, driver: DbDriver, database: 
     let (host, port, user, password) = (part(), part(), part(), part());
     let mut rig = rig_with(cx, &[("a.txt", b"")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     let panel = ws.read_with(&rig.cx, |w, _| w.database_panel());

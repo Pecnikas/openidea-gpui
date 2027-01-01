@@ -123,7 +123,7 @@ def helper(x):
 
 
 # The thing to move.
-# 中文注释 🎉
+# `中文注释` 🎉
 @staticmethod
 def double(x) -> "int":
     return helper(x) * 2
@@ -166,7 +166,7 @@ async fn moves_into_a_new_module_and_updates_every_spelling_then_undoes_it() {
     assert!(lib.contains("from pkg.shapes.box import Box\n"), "{lib}");
     assert!(!lib.contains("def double") && !lib.contains("class Box") && !lib.contains("中文"), "{lib}");
     let moved = p.text("pkg/shapes/box.py").await;
-    assert!(moved.contains("# The thing to move.\n# 中文注释 🎉\n@staticmethod\ndef double"), "{moved}");
+    assert!(moved.contains("# The thing to move.\n# `中文注释` 🎉\n@staticmethod\ndef double"), "{moved}");
     assert!(moved.contains("from pkg.lib import LIMIT\n") && moved.contains("from pkg.lib import helper\n"), "{moved}");
     assert_eq!(p.text("pkg/__init__.py").await, "from .shapes.box import Box\n");
     // The two modules now import each other, which is the one warning.
@@ -288,6 +288,20 @@ async fn reports_what_it_leaves_alone() {
     assert!(p.text("use.py").await.ends_with("def g(a):\n    return a.f\n"));
     assert_eq!(p.text("a.py").await, "");
     assert_eq!(p.text("b.py").await, "def f():\n    return __name__\n");
+}
+
+/// The project is read in parallel, yet Continue accepts the warnings shown: the order they come in is part of the token.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs python3"]
+async fn warnings_of_many_files_keep_their_order() {
+    let names: Vec<String> = (0..60).map(|i| format!("pkg{}/broken{i:02}.py", i % 6)).collect();
+    let mut files: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "import a\ndef (:\n")).collect();
+    files.push(("a.py", "def f():\n    return 1\n"));
+    let p = Project::new(&files).await;
+    // `try_move` sends the token of the first answer back and expects the edit.
+    let warnings = p.try_move("a.py", &["f"], "b.py").await.unwrap();
+    assert_eq!(warnings.len(), 60);
+    assert!(warnings.is_sorted(), "{warnings:?}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

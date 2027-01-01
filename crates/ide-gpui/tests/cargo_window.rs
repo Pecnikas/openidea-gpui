@@ -5,7 +5,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{KeyUpEvent, Keystroke, Modifiers, TestAppContext};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::shell::workspace::ToolId;
 
 const MANIFEST: &[u8] = b"[package]\nname = \"app\"\nversion = \"0.3.0\"\nedition = \"2021\"\n\n[features]\ndefault = [\"fast\"]\nfast = []\nloud = []\n";
 const MAIN: &[u8] =
@@ -230,8 +230,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 
 #[gpui_kit::test]
 fn dependencies_list_the_lock_s_crates_and_open_their_source(cx: &mut TestAppContext) {
-    let home = ide_gpui::modules::Caches::from_env().cargo_home.unwrap();
-    let unpacked = ide_gpui::modules::registry_sources(&home, &[("serde_core".into(), "1.0.229".into())]);
+    let home = ide_gpui::project::modules::Caches::from_env().cargo_home.unwrap();
+    let unpacked = ide_gpui::project::modules::registry_sources(&home, &[("serde_core".into(), "1.0.229".into())]);
     if unpacked.is_empty() {
         common::skipped("serde-core-source", &format!("serde_core 1.0.229 is not unpacked in {}", home.display()));
         return;
@@ -374,7 +374,7 @@ fn the_action_without_a_selected_package_shows_the_cargo_window_and_says_what_to
     let files: Vec<(&str, &[u8])> = owned.iter().map(|(p, t)| (*p, t.as_bytes())).collect();
     let mut rig = rig_with(cx, &files);
     rig.trust();
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the Cargo window", |cx| cx.debug_bounds("cargo-publish-order").is_some());
     rig.until("the packages", |cx| cx.debug_bounds("cargo-package-a").is_some());
     assert!(rig.cx.debug_bounds("publish-step-0").is_none());
@@ -391,7 +391,7 @@ fn the_action_takes_the_only_package(cx: &mut TestAppContext) {
     rig.trust();
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
     rig.until("the package", |cx| cx.debug_bounds("cargo-package-app").is_some());
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the dialog", |cx| cx.debug_bounds("publish-step-0").is_some());
     assert!(rig.cx.debug_bounds("publish-step-1").is_none());
 }
@@ -400,7 +400,7 @@ fn the_action_takes_the_only_package(cx: &mut TestAppContext) {
 fn the_action_before_the_window_was_opened_opens_the_dialog_for_the_only_package(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("Cargo.toml", MANIFEST), ("src/main.rs", MAIN)]);
     rig.trust();
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the dialog", |cx| cx.debug_bounds("publish-step-0").is_some());
 }
 
@@ -429,7 +429,7 @@ fn a_request_before_a_failed_load_does_not_open_the_dialog_on_a_later_reload(cx:
         ],
     );
     rig.trust();
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the error", |cx| cx.debug_bounds("cargo-error").is_some());
     rig.cx.run_until_parked();
     std::fs::write(rig.project().join("Cargo.toml"), MANIFEST).unwrap();
@@ -454,10 +454,10 @@ fn the_action_after_a_failed_load_reads_the_project_again(cx: &mut TestAppContex
         ],
     );
     rig.trust();
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the error", |cx| cx.debug_bounds("cargo-error").is_some());
     rig.cx.run_until_parked();
     std::fs::write(rig.project().join("Cargo.toml"), MANIFEST).unwrap();
-    rig.cx.dispatch_action(ide_gpui::cargo::ShowPublishOrder);
+    rig.cx.dispatch_action(ide_gpui::lang::rust::packages::cargo::ShowPublishOrder);
     rig.until("the dialog", |cx| cx.debug_bounds("publish-step-0").is_some());
 }
