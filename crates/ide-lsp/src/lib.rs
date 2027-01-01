@@ -173,6 +173,8 @@ struct DocState {
     helm_schema: Option<String>,
     /// The notebook a code cell belongs to: synced through `notebookDocument/*`, not as a file.
     notebook: Option<PathBuf>,
+    /// When the document was opened: diagnostics published before belong to an earlier opening.
+    opened: std::time::Instant,
     /// When the servers last got new text (open or change): diagnostics published before are stale.
     changed: std::time::Instant,
     flutter_outline: Option<FlutterOutline>,
@@ -289,6 +291,8 @@ struct DocSnap {
     language: LanguageId,
     text: Arc<DocText>,
     servers: Vec<Arc<Server>>,
+    /// [`DocState::opened`].
+    opened: std::time::Instant,
     /// [`DocState::changed`].
     changed: std::time::Instant,
 }
@@ -2142,6 +2146,7 @@ impl LspManager {
         } else {
             None
         };
+        let now = std::time::Instant::now();
         let mut state = DocState {
             path,
             canonical,
@@ -2153,7 +2158,8 @@ impl LspManager {
             detected_schema: detected_schema.clone(),
             helm_schema,
             notebook: None,
-            changed: std::time::Instant::now(),
+            opened: now,
+            changed: now,
             flutter_outline: None,
             symbols: None,
             closing_labels: None,
@@ -2488,6 +2494,7 @@ impl LspManager {
             language: d.language.clone(),
             text: d.text.clone(),
             servers,
+            opened: d.opened,
             changed: d.changed,
         })
     }
