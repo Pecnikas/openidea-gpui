@@ -63,7 +63,7 @@ impl LogPanel {
         );
     }
 
-    /// The inline form of the web's "Filter by Date" dialog: From and To, `YYYY-MM-DD`, either may be empty.
+    /// Filter by Date, inline: From and To, `YYYY-MM-DD`, either may be empty.
     pub fn apply_range(&mut self, cx: &mut Context<Self>) {
         let (from, to) = (self.from.read(cx).value().to_string(), self.to.read(cx).value().to_string());
         match day_range(&from, &to) {
