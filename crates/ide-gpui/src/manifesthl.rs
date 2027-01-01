@@ -1,6 +1,7 @@
 //! Highlighting of dependency and build files: the grammar of the file (JSON, TOML, Kotlin) with the packages, versions
 //! and commands in it coloured on their own. What those parts are is `ide_formats::manifests`'.
 
+use crate::paintedhl::painted_factory;
 use gpui_kit::component::highlighter::input_highlighter_factory;
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope,
@@ -11,6 +12,7 @@ use ide_formats::manifests::{Manifest, Paints, Role};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The editor's highlighter for the file at `path` when it is one of these. Another `language` was chosen by the user.
 pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
@@ -27,7 +29,11 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
         return None;
     }
     Some(Rc::new(move |language| {
-        let base = input_highlighter_factory()(language);
+        // A build script has the lexemes of Kotlin where its grammar gives up.
+        let base = match language {
+            "kotlin" => painted_factory("kotlin", Arc::new(|_| Vec::new()))(language),
+            _ => input_highlighter_factory()(language),
+        };
         let language = SharedString::from(language.to_owned());
         Some(Box::new(ManifestHighlighter { manifest, language, base, paints: Vec::new() }) as Box<dyn InputHighlighter>)
     }))
@@ -64,13 +70,6 @@ fn name_of(role: Role) -> &'static str {
 pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter> {
     let script = language == "kotlin" && Manifest::of(path) == Some(Manifest::GradleKotlin);
     script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
-}
-
-/// The painted words of the manifest at `path`.
-#[cfg(test)]
-pub(crate) fn paints_of(path: &Path, text: &str) -> crate::paintedhl::Paints {
-    let found = Manifest::of(path).expect("a manifest").paints(text).into_iter();
-    found.map(|(span, role)| (span, name_of(role))).collect()
 }
 
 fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
@@ -265,9 +264,6 @@ mod tests {
     /// Every word of the table `tests/idea_colours/gradle.tsv`, in both themes, with its font and its line.
     #[test]
     fn gradle_scripts_match_the_table_of_idea() {
-        /// Kotlin calls the extension `ProjectExtensionsKt.repositories` for a lambda: the method of `Project` takes a
-        /// Groovy closure, as that of `dependencies` does, which the table has right.
-        const WRONG_THERE: &str = "repositories";
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let table = std::fs::read_to_string(crate_dir.join("tests/idea_colours/gradle.tsv")).unwrap();
         crate::syntax::register_grammars();
@@ -288,7 +284,7 @@ mod tests {
             let kotlin = manifest == Manifest::GradleKotlin;
             let at = text.find(line).unwrap_or_else(|| panic!("{line} in {file}")) + line.find(word).unwrap();
             // The parts of a coordinate are told apart on purpose.
-            if word.contains(':') || word == WRONG_THERE && kotlin {
+            if word.contains(':') {
                 continue;
             }
             read += 1;

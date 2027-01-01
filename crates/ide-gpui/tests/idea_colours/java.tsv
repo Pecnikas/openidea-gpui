@@ -1,0 +1,25 @@
+# java in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+java-app/src/main/java/com/example/orders/OrderBook.java	package com.example.orders;	package	JAVA_KEYWORD	#cf8e6d	#0033b3	
+java-app/src/main/java/com/example/orders/OrderBook.java	/** Places an order and returns it. */	Places	JAVA_DOC_COMMENT	#5f826b italic	#8c8c8c italic	role: comment.doc
+java-app/src/main/java/com/example/orders/OrderBook.java	// TODO: discounts	// 	JAVA_LINE_COMMENT	#7a7e85	#8c8c8c italic	
+java-app/src/main/java/com/example/orders/OrderBook.java	private final List<Order> orders = new	orders	INSTANCE_FINAL_FIELD_ATTRIBUTES	#c77dbb	#871094	
+java-app/src/main/java/com/example/orders/OrderBook.java	private final List<Order> orders = new	List	INTERFACE_NAME_ATTRIBUTES	#bcbec4	#080808	
+java-app/src/main/java/com/example/orders/OrderBook.java	public Order place(String customer, String product, int quantity,	place	METHOD_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	
+java-app/src/main/java/com/example/orders/OrderBook.java	public Order place(String customer, String product, int quantity,	int	JAVA_KEYWORD	#cf8e6d	#0033b3	
+java-app/src/main/java/com/example/orders/OrderBook.java	public Order place(String customer, String product, int quantity,	customer	PARAMETER_ATTRIBUTES	#bcbec4	#080808	
+java-app/src/main/java/com/example/orders/OrderBook.java	public Order place(String customer, String product, int quantity,	String	CLASS_NAME_ATTRIBUTES	#bcbec4	#080808	
+java-app/src/main/java/com/example/orders/OrderBook.java	orders.add(order);	add	ABSTRACT_METHOD_ATTRIBUTES	#bcbec4	text	
+java-app/src/main/java/com/example/orders/OrderBook.java	Comparator.comparingLong(Order::totalCents)	comparingLong	STATIC_METHOD_ATTRIBUTES	#57aaf7 italic	text italic	server: method+static
+java-app/src/main/java/com/example/orders/App.java	public static void main(String[] args)	void	JAVA_KEYWORD	#cf8e6d	#0033b3	
+java-app/src/main/java/com/example/orders/App.java	public static void main(String[] args)	main	METHOD_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	
+java-app/src/main/java/com/example/orders/App.java	book.place("bob", "Wireless mouse", 2, 2999);	"bob"	JAVA_STRING	#6aab73	#067d17	
+java-app/src/main/java/com/example/orders/App.java	book.place("bob", "Wireless mouse", 2, 2999);	2999	JAVA_NUMBER	#2aacb8	#1750eb	
+java-app/src/main/java/com/example/orders/App.java	System.out.printf("%d orders	out	STATIC_FINAL_FIELD_ATTRIBUTES	#c77dbb italic	#871094 italic	server: property+static+readonly
+java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	record	JAVA_KEYWORD	#cf8e6d	#0033b3	
+java-app/src/main/java/com/example/orders/Order.java	    public Order {	Order	CONSTRUCTOR_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	
+java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	customer	RECORD_COMPONENT_ATTRIBUTES	#c77dbb	#871094	
+java-app/src/main/java/com/example/orders/App.java	public static void main(String[] args)	String	CLASS_NAME_ATTRIBUTES	#bcbec4	#080808	server: class+public+readonly
+java-app/src/main/java/com/example/orders/Order.java	    public Order {	Order	CONSTRUCTOR_DECLARATION_ATTRIBUTES	#56a8f5	#00627a	server: record+declaration+public+constructor
+java-app/src/main/java/com/example/orders/Order.java	public record Order(String customer,	customer	RECORD_COMPONENT_ATTRIBUTES	#c77dbb	#871094	server: recordComponent+declaration
+java-app/src/main/java/com/example/orders/Order.java	throw new IllegalArgumentException(	IllegalArgumentException	CONSTRUCTOR_CALL_ATTRIBUTES	#bcbec4	text	

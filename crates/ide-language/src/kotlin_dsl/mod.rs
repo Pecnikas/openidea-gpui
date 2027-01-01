@@ -8,6 +8,7 @@
 //! A word that may be something else is left alone: `get` of a map or of another library is an ordinary function.
 
 mod api;
+mod lexical;
 mod routes;
 mod scan;
 mod services;
@@ -15,6 +16,8 @@ mod services;
 mod tests;
 
 use api::{Api, Function};
+pub(crate) use lexical::kotlin_declarations;
+pub use lexical::{KotlinLexeme, kotlin_lexemes};
 pub use routes::ktor_outline;
 pub(crate) use routes::unknown_path_parameters;
 use scan::{Kind, Token};
@@ -40,6 +43,10 @@ pub enum KotlinRole {
     ExtensionCall,
     /// A call of a function at the top level of a file.
     PackageCall,
+    /// A call of a `suspend` function (`KOTLIN_SUSPEND_FUNCTION_CALL`): plain in IDEA, here it stands out on purpose.
+    SuspendCall,
+    /// `T` where it is declared and in what it is declared for.
+    TypeParameter,
     InstanceProperty,
     /// At the top level of a file, or an extension.
     PackageProperty,
@@ -74,6 +81,12 @@ pub fn kotlin_paints(text: &str, ktor: KtorVersion) -> Vec<(Range<usize>, Kotlin
 fn of_library(name: &str, library: &str) -> bool {
     name.strip_prefix(library).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
+
+/// Extensions of Kotlin itself written between two values. `and`, `or`, `xor` and `shl` are members, and so plain.
+const INFIX: &[&str] = &["downTo", "intersect", "step", "subtract", "to", "union", "until", "zip"];
+
+/// Suspending members of coroutines, which a value of them has without an import of its own.
+const SUSPENDING: &[&str] = &["await", "emit", "join"];
 
 /// Functions of Kotlin itself that need no import. At the top level of a file:
 const TOP_LEVEL: &[&str] = &[
@@ -118,27 +131,97 @@ const TOP_LEVEL: &[&str] = &[
 const EXTENSIONS: &[&str] = &[
     "also",
     "apply",
+    "asReversed",
+    "asSequence",
+    "associateBy",
+    "associateByTo",
+    "associateWith",
+    "chunked",
+    "coerceAtLeast",
+    "coerceAtMost",
+    "coerceIn",
+    "contentToString",
+    "decodeToString",
+    "drop",
+    "dropLast",
+    "elementAtOrNull",
+    "encodeToByteArray",
+    "filterIndexed",
+    "filterKeys",
     "filterNotNull",
+    "filterNotTo",
+    "filterValues",
+    "first",
+    "firstOrNull",
+    "flatten",
+    "getOrElse",
+    "getOrPut",
+    "groupingBy",
     "ifEmpty",
     "isNotBlank",
+    "isNotEmpty",
     "isNullOrBlank",
     "isNullOrEmpty",
     "joinToString",
+    "last",
+    "lastOrNull",
     "let",
+    "lineSequence",
+    "lowercase",
+    "lowercaseChar",
+    "mapKeys",
+    "mapValues",
+    "maxOrNull",
+    "maxWithOrNull",
+    "minOrNull",
+    "minWithOrNull",
+    "minusElement",
+    "onEachIndexed",
     "orEmpty",
+    "padEnd",
+    "padStart",
+    "plusElement",
     "removePrefix",
     "removeSuffix",
+    "removeSurrounding",
+    "replaceAfter",
+    "replaceBefore",
+    "replaceFirstChar",
+    "singleOrNull",
+    "sortedDescending",
+    "sortedWith",
     "substringAfter",
     "substringAfterLast",
     "substringBefore",
     "substringBeforeLast",
     "takeIf",
+    "takeLast",
     "takeUnless",
+    "toBigDecimal",
+    "toBigInteger",
+    "toBooleanStrict",
+    "toBooleanStrictOrNull",
+    "toDoubleOrNull",
+    "toFloatOrNull",
+    "toIntArray",
     "toIntOrNull",
     "toLongOrNull",
     "toMutableList",
+    "toMutableMap",
+    "toMutableSet",
+    "toRegex",
+    "toSet",
+    "toSortedSet",
+    "toTypedArray",
+    "trimEnd",
     "trimIndent",
     "trimMargin",
+    "trimStart",
+    "uppercase",
+    "uppercaseChar",
+    "windowed",
+    "withIndex",
+    "zipWithNext",
 ];
 
 /// Extensions of collections, sequences and flows, which other classes have as well: known with a block behind them.
@@ -247,6 +330,7 @@ struct Own {
     member: bool,
     suspends: bool,
     extension: bool,
+    infix: bool,
     style: u8,
 }
 
@@ -274,6 +358,10 @@ struct Reader<'t> {
     /// The properties at its top level, and those of classes by the place of their bodies.
     top: Names<'t>,
     classes: HashMap<usize, Names<'t>>,
+    /// The bodies of its classes by name; `None` for a name of several.
+    bodies: HashMap<&'t str, Option<usize>>,
+    /// The types of the parameters of the function being read.
+    types: HashMap<&'t str, &'t str>,
     /// Values known to be HTTP clients.
     clients: HashSet<&'t str>,
     found: Vec<(Range<usize>, KotlinRole)>,
@@ -319,6 +407,8 @@ impl<'t> Reader<'t> {
             own: HashMap::new(),
             top: HashMap::new(),
             classes: HashMap::new(),
+            bodies: HashMap::new(),
+            types: HashMap::new(),
             clients: HashSet::new(),
             found: Vec::new(),
             declared: Vec::new(),
@@ -359,7 +449,7 @@ impl<'t> Reader<'t> {
                 around.push((token.pair.unwrap_or(self.tokens.len()), class));
             }
             match self.word(at) {
-                "import" if token.first => at = self.import(at),
+                "import" if token.first || self.is(at.wrapping_sub(1), ";") => at = self.import(at),
                 "fun" => {
                     let member = around.last().is_some_and(|(_, class)| class.is_some());
                     if around.is_empty() || member {
@@ -380,6 +470,7 @@ impl<'t> Reader<'t> {
                 "class" | "object" | "interface" if !self.is(at.wrapping_sub(1), "::") => {
                     if let Some((body, names)) = self.body(at) {
                         bodies.insert(body, names);
+                        self.bodies.entry(self.word(at + 1)).and_modify(|known| *known = None).or_insert(Some(body));
                     }
                 }
                 "HttpClient" if self.is(at.wrapping_sub(1), ":") || self.is(at.wrapping_sub(1), "=") => {
@@ -426,6 +517,11 @@ impl<'t> Reader<'t> {
                     next = close;
                 }
                 Kind::Close(_) => return None,
+                // `<T : Any>` has no supertypes.
+                Kind::Symbol if self.is(next, "<") => {
+                    next = self.type_arguments(next).unwrap_or(next + 1);
+                    continue;
+                }
                 Kind::Symbol if self.is(next, ":") => constructor = true,
                 Kind::Symbol if self.is(next, "=") => return None,
                 Kind::Word if matches!(self.word(next), "fun" | "val" | "var" | "class" | "interface" | "import") => {
@@ -456,10 +552,11 @@ impl<'t> Reader<'t> {
         if style == 0 {
             style = receiver.and_then(|ty| self.library_class(ty)).map_or(0, |class| self.api.style(class));
         }
-        let own = Own { member, suspends, extension: receiver.is_some(), style };
+        let infix = (at.saturating_sub(5)..at).any(|n| self.word(n) == "infix");
+        let own = Own { member, suspends, extension: receiver.is_some(), infix, style };
         let same = |known: &Own| {
-            (known.member, known.suspends, known.extension, known.style)
-                == (own.member, own.suspends, own.extension, own.style)
+            (known.member, known.suspends, known.extension, known.infix, known.style)
+                == (own.member, own.suspends, own.extension, own.infix, own.style)
         };
         let name = self.word(name);
         if !name.is_empty() {
@@ -586,6 +683,18 @@ impl<'t> Reader<'t> {
                     None => break,
                 },
                 Kind::Symbol if self.is(before, "!!") => at = before,
+                // `listOf<Int>(3)`
+                Kind::Symbol if at != dot && self.is(before, ">") => {
+                    let mut depth = 0;
+                    let open = (before.saturating_sub(40)..=before).rev().find(|n| {
+                        depth += i32::from(self.is(*n, ">")) - i32::from(self.is(*n, "<"));
+                        depth == 0
+                    });
+                    match open {
+                        Some(open) => at = open,
+                        None => break,
+                    }
+                }
                 _ => break,
             }
         }
@@ -673,18 +782,32 @@ impl<'t> Reader<'t> {
                         }
                     }
                     "fun" => {
+                        if self.is(at + 1, "<") {
+                            self.type_parameters(at + 1);
+                        }
                         let (receiver, name) = self.function(at);
                         let class = receiver.and_then(|ty| self.library_class(ty));
+                        // A function in another one sees the parameters of that as well.
+                        if frame.bracket == 0 || frame.class.is_some() {
+                            self.types.clear();
+                        }
                         body = Some((depth, class, self.parameters(name + 1)));
+                        self.take_types(name + 1);
                         // An anonymous function has no name to pass over.
                         at = if self.word(name).is_empty() { name - 1 } else { name };
                     }
                     word @ ("val" | "var") => {
                         body.take_if(|(d, ..)| *d == depth);
+                        if self.is(at + 1, "<") {
+                            self.type_parameters(at + 1);
+                        }
                         at = self.declaration(at, word == "var", &mut frames);
                     }
-                    "class" | "interface" | "object" => {
+                    "class" | "interface" | "object" | "typealias" => {
                         body.take_if(|(d, ..)| *d == depth);
+                        if self.is(at + 2, "<") && !self.word(at + 1).is_empty() {
+                            self.type_parameters(at + 2);
+                        }
                         // Its name is no call, though parentheses and a block may follow.
                         at += usize::from(!self.word(at + 1).is_empty());
                     }
@@ -712,6 +835,30 @@ impl<'t> Reader<'t> {
         names
     }
 
+    /// Keeps the types of the parameters in the parentheses that open at `open`.
+    fn take_types(&mut self, open: usize) {
+        let Some(close) = self.tokens.get(open).filter(|t| t.kind == Kind::Open(b'(')).and_then(|t| t.pair) else {
+            return;
+        };
+        for at in open + 1..close {
+            if self.is(at + 1, ":") && !self.word(at).is_empty() && !self.is(at + 3, ".") {
+                self.types.insert(self.word(at), self.word(at + 2));
+            }
+        }
+    }
+
+    /// What `name` is in the class of the file that the parameter before the dot at `dot` has as its type.
+    fn of_parameter(&self, name: &str, dot: usize) -> Option<KotlinRole> {
+        let at =
+            dot.checked_sub(1).filter(|at| !self.is(at.wrapping_sub(1), ".") && !self.is(at.wrapping_sub(1), "?."))?;
+        let body = (*self.bodies.get(self.types.get(self.word(at))?)?)?;
+        match self.classes.get(&body)?.get(name)? {
+            Declared::Value => Some(KotlinRole::InstanceProperty),
+            Declared::Mutable => Some(KotlinRole::MutableProperty),
+            Declared::Unclear => None,
+        }
+    }
+
     /// Reads what `val` or `var` declares; the place of the name.
     fn declaration(&mut self, at: usize, mutable: bool, frames: &mut [Frame<'t>]) -> usize {
         let Some(name) = self.declared_name(at + 1) else { return at };
@@ -721,8 +868,10 @@ impl<'t> Reader<'t> {
             (0, _) => KotlinRole::PackageProperty,
             (_, Some(_)) if mutable => KotlinRole::MutableProperty,
             (_, Some(_)) => KotlinRole::InstanceProperty,
-            // A parameter of a constructor; its own grammar rule colours it.
-            (b'(', _) => return at + 1,
+            // `when (val a = …)` declares a variable, which is plain.
+            (b'(', _) if !self.is(at + 2, ":") => return at + 1,
+            (b'(', _) if mutable => KotlinRole::MutableProperty,
+            (b'(', _) => KotlinRole::InstanceProperty,
             _ => {
                 declare(&mut frame.locals, name, mutable);
                 if mutable {
@@ -823,17 +972,15 @@ impl<'t> Reader<'t> {
         }
         let after_dot = self.is(before, ".") || self.is(before, "?.");
         let receiver = after_dot.then(|| self.receiver(before));
-        // `"a" to 1`, an infix extension.
-        if matches!(name, "to" | "until" | "downTo" | "step") && !after_dot && at > 0 && !self.tokens[at].first {
-            let value = |token: &Token| matches!(token.kind, Kind::Word | Kind::Number | Kind::Quote);
-            let left = value(&self.tokens[before]) || matches!(self.tokens[before].kind, Kind::Close(_));
-            let right = self.tokens.get(at + 1).is_some_and(|t| value(t) || matches!(t.kind, Kind::Open(b'(')));
-            if left && right && !KEYWORDS.contains(&self.word(before)) {
-                return self.add(at, KotlinRole::ExtensionCall);
+        if !after_dot && let Some(role) = self.infix(at, name) {
+            if let Some(role) = role {
+                self.add(at, role);
             }
+            return;
         }
         let Some(used) = self.called(at) else {
-            if let Some(role) = self.property(name, receiver, frames) {
+            let of_parameter = || self.of_parameter(name, before).filter(|_| after_dot);
+            if let Some(role) = self.property(name, receiver, frames).or_else(of_parameter) {
                 self.add(at, role);
             }
             return;
@@ -862,6 +1009,110 @@ impl<'t> Reader<'t> {
         }
     }
 
+    /// What `name` at `at` is between two values, `"a" to 1`; `None` when it does not stand there or isn't known.
+    fn infix(&self, at: usize, name: &str) -> Option<Option<KotlinRole>> {
+        let before = at.checked_sub(1).filter(|_| !self.tokens[at].first)?;
+        let value = |token: &Token| matches!(token.kind, Kind::Word | Kind::Number | Kind::Quote);
+        let left = value(&self.tokens[before]) || matches!(self.tokens[before].kind, Kind::Close(_));
+        let right = self.tokens.get(at + 1).is_some_and(|t| value(t) || matches!(t.kind, Kind::Open(b'(' | b'{')));
+        let word = self.word(before);
+        // `if (a) zip(b)`: parentheses behind a keyword are no value.
+        let condition = self.tokens[before].pair.filter(|_| self.tokens[before].kind == Kind::Close(b')'));
+        let condition = condition.is_some_and(|open| matches!(self.word(open.wrapping_sub(1)), "if" | "while" | "for"));
+        let keyword = KEYWORDS.contains(&word) && !matches!(word, "this" | "true" | "false" | "null");
+        if !left || !right || keyword || condition {
+            return None;
+        }
+        if let Some(Some(own)) = self.own.get(name).filter(|own| own.is_some_and(|own| own.infix)) {
+            return Some(own.extension.then_some(KotlinRole::ExtensionCall));
+        }
+        let library = self.names.get(name).into_iter().flatten().find_map(|(package, own)| {
+            self.api.functions(own).iter().find(|f| f.package == modern(package) && f.extension)
+        });
+        if let Some(found) = library {
+            return Some(Some(if found.style > 0 { KotlinRole::Dsl(found.style) } else { KotlinRole::ExtensionCall }));
+        }
+        (INFIX.contains(&name) && !self.taken.contains(name)).then_some(Some(KotlinRole::ExtensionCall))
+    }
+
+    /// Paints the type parameters that open at `open` there and in the declaration they belong to.
+    fn type_parameters(&mut self, open: usize) {
+        let Some(behind) = self.type_arguments(open) else { return };
+        let mut names = Vec::new();
+        // The name follows the bracket or a comma, behind modifiers and annotations.
+        let (mut depth, mut expected) = (0, false);
+        for at in open..behind {
+            match self.word(at) {
+                "" => match &self.text[self.tokens[at].range.clone()] {
+                    "<" | "(" => {
+                        depth += 1;
+                        expected = depth == 1;
+                    }
+                    ">" | ")" => depth -= 1,
+                    "," => expected = depth == 1,
+                    _ => {}
+                },
+                "in" | "out" | "reified" => {}
+                name if expected && !self.is(at - 1, "@") => {
+                    names.push(name);
+                    expected = false;
+                }
+                _ => {}
+            }
+        }
+        // To the end of the body, or of a declaration without one: where the next one starts.
+        let mut at = open;
+        let mut end = self.tokens.len();
+        while let Some(token) = self.tokens.get(at) {
+            let starts = || {
+                matches!(
+                    self.word(at),
+                    "class"
+                        | "interface"
+                        | "object"
+                        | "fun"
+                        | "val"
+                        | "var"
+                        | "typealias"
+                        | "import"
+                        | "private"
+                        | "public"
+                        | "internal"
+                        | "protected"
+                        | "override"
+                        | "suspend"
+                        | "inline"
+                        | "open"
+                        | "abstract"
+                        | "data"
+                        | "sealed"
+                        | "operator"
+                        | "companion"
+                        | "init"
+                ) || self.is(at, "@")
+            };
+            match token.kind {
+                Kind::Close(_) => end = at,
+                Kind::Open(bracket) => match token.pair {
+                    Some(pair) if bracket == b'{' && !self.is(at.wrapping_sub(1), "=") => end = pair,
+                    Some(pair) => at = pair,
+                    None => {}
+                },
+                _ if at > behind && token.first && starts() => end = at,
+                _ => {}
+            }
+            if end < self.tokens.len() {
+                break;
+            }
+            at += 1;
+        }
+        for at in open..end {
+            if names.contains(&self.word(at)) && !self.is(at.wrapping_sub(1), ".") {
+                self.add(at, KotlinRole::TypeParameter);
+            }
+        }
+    }
+
     /// What the block behind `install(X)` has as its receiver.
     fn configures(&self, open: usize) -> Option<&'static str> {
         let name = self.word(self.tokens[open].pair?.wrapping_sub(1));
@@ -886,7 +1137,8 @@ impl<'t> Reader<'t> {
         while self.is(last + 1, ".") && !self.word(last + 2).is_empty() {
             last += 2;
         }
-        let start = if self.is(before, "@") { before } else { at };
+        // With the sign and `file:`.
+        let start = if self.is(before, "@") { before } else { at - 3 };
         self.found.push((self.tokens[start].range.start..self.tokens[last].range.end, KotlinRole::Annotation));
         let of_ktor = self.names.get(name).into_iter().flatten().any(|(package, _)| *package == "io.ktor.resources")
             || self.stars.contains(&"io.ktor.resources") && !self.taken.contains(name);
@@ -913,7 +1165,7 @@ impl<'t> Reader<'t> {
         let of = |f: &Function| Called {
             role: match f {
                 Function { style: 1.., .. } => Some(KotlinRole::Dsl(f.style)),
-                Function { suspends: true, .. } => None,
+                Function { suspends: true, .. } => Some(KotlinRole::SuspendCall),
                 Function { extension: true, .. } => Some(KotlinRole::ExtensionCall),
                 Function { owner: "", .. } => Some(KotlinRole::PackageCall),
                 _ => None,
@@ -950,7 +1202,7 @@ impl<'t> Reader<'t> {
             let own = (*own)?;
             let role = match own {
                 Own { style: 1.., .. } => Some(KotlinRole::Dsl(own.style)),
-                Own { suspends: true, .. } => None,
+                Own { suspends: true, .. } => Some(KotlinRole::SuspendCall),
                 Own { extension: true, .. } => Some(KotlinRole::ExtensionCall),
                 Own { member: false, .. } => Some(KotlinRole::PackageCall),
                 _ => None,
@@ -987,11 +1239,23 @@ impl<'t> Reader<'t> {
         if receiver.is_none() && TOP_LEVEL.contains(&name) {
             return known(KotlinRole::PackageCall);
         }
+        let coroutines = || {
+            let of = |package: &str| of_library(package, "kotlinx.coroutines");
+            self.stars.iter().any(|star| of(star)) || self.names.values().flatten().any(|(package, _)| of(package))
+        };
+        // Lists of strings are joined too.
+        let of_job = || receiver.is_some_and(|r| name != "join" || r.to_lowercase().ends_with("job") || r == "launch");
+        if SUSPENDING.contains(&name) && of_job() && used.arguments.is_some() && coroutines() {
+            return known(KotlinRole::SuspendCall);
+        }
         let block = used.block.is_some() && used.arguments.is_none() && WITH_BLOCK.contains(&name);
+        let of_collection = matches!(name, "plus" | "minus")
+            && receiver
+                .is_some_and(|r| matches!(r, "listOf" | "setOf" | "mapOf" | "emptyList" | "emptySet" | "emptyMap"));
         // `getString().toInt()`: that of a number is a member.
         let of_string = matches!(name, "toInt" | "toLong" | "toDouble" | "toBoolean" | "trim" | "lowercase")
             && receiver.is_some_and(|r| r.ends_with("String") || r.ends_with("Text"));
-        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string) {
+        if receiver.is_some() && (EXTENSIONS.contains(&name) || block || of_string || of_collection) {
             return known(KotlinRole::ExtensionCall);
         }
         None
@@ -1025,6 +1289,10 @@ impl<'t> Reader<'t> {
             "send" | "close" => plain || on(&["session", "socket", "outgoing"]),
             // A stream of Java collects too, and not in a block.
             "collect" | "single" => plain || used.block.is_some(),
+            // Strings have it too, and every other class its builder.
+            "toByteArray" => on(&["channel"]),
+            "join" => on(&["job", "launch", "writer", "reader"]),
+            "build" => plain || function.style > 0,
             _ => true,
         }
     }

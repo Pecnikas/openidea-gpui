@@ -53,7 +53,7 @@ fn take(rig: &mut Rig, state: &Entity<EditorState>, at: Position, typed: &str, l
     rig.cx.simulate_keystrokes("enter");
     rig.until("the inserted item", |cx| {
         cx.executor().advance_clock(Duration::from_millis(100));
-        state.read_with(cx, |s, _| s.text().to_string() != before)
+        state.read_with(cx, |s, _| *s.text() != before)
     });
     // An import may come a moment after the name.
     let deadline = Instant::now() + Duration::from_secs(1);

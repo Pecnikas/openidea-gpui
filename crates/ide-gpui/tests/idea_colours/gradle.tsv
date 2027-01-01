@@ -14,7 +14,7 @@ dependency-files/gradle/build.gradle.kts	    `maven-publish`	`maven-publish`	KOT
 dependency-files/gradle/build.gradle.kts	group = "org.example.library"	group	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb italic underline #84868c	#871094 italic underline #000000	
 dependency-files/gradle/build.gradle.kts	version = "1.2.0"	version	KOTLIN_SYNTHETIC_EXTENSION_PROPERTY+KOTLIN_MUTABLE_VARIABLE	#c77dbb italic underline #84868c	#871094 italic underline #000000	
 dependency-files/gradle/build.gradle.kts	val junitVersion = "5.11.3"	junitVersion	KOTLIN_LOCAL_VARIABLE	#bcbec4	#080808	may be a package property: how K2 places the top level of a script was not run
-dependency-files/gradle/build.gradle.kts	repositories {	repositories	KOTLIN_FUNCTION_CALL	#bcbec4	text	the Java member of Project wins over the extension
+dependency-files/gradle/build.gradle.kts	repositories {	repositories	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	the method of Project takes a Closure only
 dependency-files/gradle/build.gradle.kts	mavenCentral()	mavenCentral	KOTLIN_FUNCTION_CALL	#bcbec4	text	
 dependency-files/gradle/build.gradle.kts	maven("https://repo.example.com/releases")	maven	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	
 dependency-files/gradle/build.gradle.kts	dependencies {	dependencies	KOTLIN_EXTENSION_FUNCTION_CALL	#57aaf7 italic	#00627a italic	

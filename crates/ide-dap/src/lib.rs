@@ -744,7 +744,7 @@ pub(crate) fn take_debug_server(arguments: &mut Value) -> IdeResult<Option<Debug
 /// debug info. Opening it would show an error tab; without a path the stop selects the
 /// first frame with source instead. Non-file paths (`jdt://`, `<node_internals>`) stay.
 /// Rooted rather than absolute: on Windows a `/usr/…` path has a root but no drive.
-fn is_pseudo_path(source: Option<&Value>, path: &str) -> bool {
+pub(crate) fn is_pseudo_path(source: Option<&Value>, path: &str) -> bool {
     let reference = source.and_then(|s| s.get("sourceReference")).and_then(Value::as_i64).unwrap_or(0);
     reference > 0 && Path::new(path).has_root() && !Path::new(path).exists()
 }
@@ -1425,6 +1425,9 @@ impl DebugManager {
         if let Some(spm) = arguments.as_object_mut().and_then(|o| o.remove("swiftpm")) {
             let built = swiftpm::program(&cwd, &spm, &cancel).await?;
             swiftpm::apply(&mut arguments, &spm, &built);
+            if config.adapter == "lldb-dap" {
+                swiftpm::stop_at_the_source(&mut arguments);
+            }
         }
         // Attach to a Node process started without `--inspect`: open its inspector first.
         if config.adapter == "js-debug" && config.request == "attach" && arguments.get("port").is_none() {

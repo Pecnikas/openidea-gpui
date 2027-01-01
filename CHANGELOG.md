@@ -36,7 +36,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Koin: Related Symbol goes from a request (`by inject()`, `get()`, `koinViewModel()`) to its definitions, and from a definition to the places that ask for it.
 - Koin and gRPC: icons lead from a definition to the places that ask for it and back, and from an `rpc` in a `.proto` file to the Kotlin method that serves it and back.
 - Ktor: the whole path of a route stands beside its line and in Structure. A parameter that the path does not have is marked, and Alt+Enter mends it.
-- Kotlin has the colours of IntelliJ IDEA at once, without a language server: the calls of the DSLs of Ktor, Koin and Gradle, extensions, properties, named arguments, labels and annotations. The parameters in a route's path stand out.
+- Kotlin has the colours of IntelliJ IDEA at once, without a language server: the calls of the DSLs of Ktor, Koin and Gradle, extensions, properties, named arguments, type parameters, labels and annotations. The parameters in a route's path stand out, and calls of `suspend` functions have a colour of their own.
 - Coroutines: lines that call `suspend` functions have an icon. Exceptions thrown inside an Arrow `either` or `Raise` scope are marked.
 - New inspections: blocking calls in coroutines, with a fix that turns `Thread.sleep` into `delay`; `Either` results dropped in an Arrow Raise scope, with a fix that adds `.bind()`; secrets in string literals, off by default.
 - Gradle version catalogs: `libs.…` completes in build scripts, and newer versions of the plugins are offered. They are looked up in the repositories of `pluginManagement`, else on the Gradle Plugin Portal, in trusted projects only.
@@ -56,7 +56,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 ### Rust
 
 - Axum: routes in Endpoints and Search Everywhere with their whole paths, across modules and crates, and an icon that makes a request. Routes that would stop the program at its start are errors while you type.
-- Axum: go from a route to its handler and back. A `Path` with another number of parameters than the route has is marked.
+- Axum: Related Symbol goes from a route to its handler and back. A path with more parameters than the handler's `Path<…>` takes is marked.
 - Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
 - Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
 - GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
@@ -67,6 +67,10 @@ Configuration files without language servers, and toolkits for the libraries Kot
 
 - Keywords, attributes, lifetimes, macros, format strings and documentation comments have their colours before rust-analyzer answers.
 - Alt+Enter on a lint of clippy or rustc suppresses it or opens its documentation. Inlay hints, the linter's arguments and the test runner have settings.
+- Alt+Enter on a lint also sets its level in `Cargo.toml` for the package or the workspace, or the limit it checks in `clippy.toml`.
+- Run configurations for examples and benchmarks. Those of cargo-nextest have its profile, retries and filter.
+- Expand Macros in File and Expand Macros in Module show the code that `cargo expand` makes, in a tab of its own.
+- The GPUI Actions plugin marks a key bound to two actions in one context.
 - A test builds and debugs only the target of its file.
 
 ### Python
@@ -111,6 +115,8 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Running a Python file through MCP no longer starts the project's entry point instead. Run Context Configuration works in scripts without a `__main__` block, and a script no longer opens an empty test tree.
 - pytest: fixtures of plugins and of nested classes complete and lead to their definition. Rerun Failed Tests no longer runs a whole folder again.
 - The environment Poetry keeps in its cache is used without choosing it by hand.
+- Kotlin: a construct the highlighter does not know, such as `[]` as a default value, no longer leaves the rest of the file without colours and Structure.
+- Figures of matplotlib that the IDE missed while a program ran are in Plots when it ends.
 - Rust: Inline on a function adds the brackets that keep the value the same. Blocking calls are no longer marked in tests, examples and builders.
 - Rerunning a debug session no longer asks whether to stop the program that is just ending.
 - MCP tools wait for a window that is still opening its project, instead of finding nothing in it.

@@ -1,0 +1,37 @@
+# python in IntelliJ IDEA 2026.3.2, from its sources (JetBrains/intellij-community, tag idea/2026.3.2, Apache 2.0)
+# file	line	word	IDEA key	Islands Dark	Islands Light	note
+python-app/src/tasks/models.py	from __future__ import annotations	from	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	from __future__ import annotations	annotations	TEXT	#bcbec4	#080808	
+python-app/src/tasks/models.py	class Priority(IntEnum):	Priority	PY.CLASS_DEFINITION	#bcbec4	#080808	
+python-app/src/tasks/models.py	    LOW = 1	LOW	TEXT	#bcbec4	#080808	
+python-app/src/tasks/models.py	    LOW = 1	1	PY.NUMBER	#2aacb8	#1750eb	
+python-app/src/tasks/models.py	@dataclass	@	PY.DECORATOR	#b3ae60	#9e880d	
+python-app/src/tasks/models.py	@dataclass	dataclass	PY.DECORATOR	#b3ae60	#9e880d	
+python-app/src/tasks/models.py	    title: str	title	TEXT	#bcbec4	#080808	
+python-app/src/tasks/models.py	    title: str	str	PY.BUILTIN_NAME	#bcbec4	#080808	
+python-app/src/tasks/models.py	due: date | None = None	None	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	done: bool = False	False	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	set[str] = field(default_factory=set)	field	PY.FUNCTION_CALL	#bcbec4	text	
+python-app/src/tasks/models.py	set[str] = field(default_factory=set)	default_factory	PY.KEYWORD_ARGUMENT	#bcbec4	#080808	
+python-app/src/tasks/models.py	def is_overdue(self, today: date) -> bool:	is_overdue	PY.FUNC_DEFINITION	#56a8f5	#00627a	
+python-app/src/tasks/models.py	def is_overdue(self, today: date) -> bool:	self	PY.SELF_PARAMETER	#bcbec4	#080808	
+python-app/src/tasks/models.py	def is_overdue(self, today: date) -> bool:	today	PY.PARAMETER	#bcbec4	#080808	
+python-app/src/tasks/models.py	return not self.done and self.due is not None	not	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	return not self.done and self.due is not None	and	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	return not self.done and self.due is not None	is not	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	return not self.done and self.due is not None	done	TEXT	#bcbec4	#080808	
+python-app/src/tasks/models.py	def __init__(self) -> None:	__init__	PY.PREDEFINED_DEFINITION	#bcbec4	#080808	not ours: a function like any other, see DIFFERENCES.md
+python-app/src/tasks/models.py	for task in self._tasks:	in	PY.KEYWORD	#cf8e6d	#0033b3	
+python-app/src/tasks/models.py	for task in self._tasks:	_tasks	TEXT	#bcbec4	#080808	
+python-app/src/tasks/models.py	raise KeyError(title)	KeyError	PY.BUILTIN_NAME	#bcbec4	#080808	
+python-app/src/tasks/models.py	return sorted((t for t	sorted	PY.BUILTIN_NAME	#bcbec4	#080808	
+python-app/src/tasks/models.py	# TODO: stable	# 	PY.LINE_COMMENT	#7a7e85	#8c8c8c italic	
+python-app/src/tasks/models.py	return len(self._tasks)	len	PY.BUILTIN_NAME	#bcbec4	#080808	
+python-app/src/tasks/models.py	@dataclass	dataclass	PY.DECORATOR	#b3ae60	#9e880d	server: decorator
+python-app/src/tasks/models.py	return not self.done and self.due is not None	done	TEXT	#bcbec4	#080808	server: property+static+classMember
+python-app/src/tasks/models.py	    LOW = 1	LOW	TEXT	#bcbec4	#080808	server: enumMember
+python-app/src/tasks/cli.py	parser.parse_args(argv)	parse_args	PY.METHOD_CALL	#bcbec4	text	
+python-app/src/tasks/cli.py	print(f"{flag} {task.title}	print	PY.BUILTIN_NAME	#bcbec4	#080808	
+python-app/src/tasks/cli.py	print(f"{flag} {task.title}	{	PY.FSTRING_FRAGMENT_BRACES	#cf8e6d	#0037a6	
+python-app/src/tasks/cli.py	print(f"{flag} {task.title}	flag	TEXT	#bcbec4	#080808	
+python-app/src/tasks/cli.py	if __name__ == "__main__":	"__main__"	PY.STRING.U	#6aab73	#067d17	
