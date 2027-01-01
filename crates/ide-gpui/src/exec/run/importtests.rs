@@ -156,6 +156,7 @@ impl Run {
             TestEvt::ShowDiff { name, comparison } => {
                 show_values(&this.workspace, this.window.get(), name, comparison.clone(), cx)
             }
+            TestEvt::Failed(why) => this.tell(why.clone(), cx),
             _ => cx.notify(),
         });
         let (san_feed, _, woken) = sanitizers::feed(root.clone(), root);

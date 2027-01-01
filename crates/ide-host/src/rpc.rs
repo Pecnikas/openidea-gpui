@@ -245,9 +245,7 @@ impl Dispatcher {
         let f = Arc::new(f);
         Arc::new(move |call| {
             let fut = f(call);
-            Box::pin(async move {
-                reply(fut.await?)
-            })
+            Box::pin(async move { reply(fut.await?) })
         })
     }
 
