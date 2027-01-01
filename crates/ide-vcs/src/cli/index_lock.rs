@@ -105,7 +105,7 @@ pub(super) fn run_raw_env_once(
     tracing::debug!(?args, "git");
     let refresh = IndexRefresh::before(root, args, env);
     let mut session = CommandSession::start(&mut cmd);
-    // Uncapped, as before: a mutating command's output is its result.
+    // Uncapped: a mutating command's output is its result.
     let mut out =
         capture_with_stdout(cmd, stdin, cancel, StdoutSink::Buffer { max: usize::MAX }, usize::MAX, true, "git")?;
     session.finish(out.code == Some(0), &String::from_utf8_lossy(&out.stderr));

@@ -6,7 +6,7 @@
 use super::sync::{Sync, load_options, store_options};
 use crate::backend::Backend;
 use crate::lang::jvm::build::loadchanges::LoadTool;
-use crate::plugins::buildtools::{self, BuildNode};
+use crate::plugins::ui::buildtools::{self, BuildNode};
 use crate::shell::workspace::Workspace;
 use crate::ui::icons;
 use crate::ui::theme::{self, metrics};

@@ -1,13 +1,16 @@
 //! The tool windows plugins add (`contributes.views`): the plugin says what a view holds, this draws it and tells the
 //! plugin what the user does in it. A view that is a web page (`web`) has no window here.
 
-use super::change_review::ChangeReview;
+pub mod change_review;
+pub mod content;
+
 use super::ui::{self, MenuEntry, RunCommand};
 use crate::backend::Backend;
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::ctxpop::{self, Row as MenuRow};
 use crate::ui::icons;
 use crate::ui::theme::{self, metrics};
+use change_review::ChangeReview;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -97,7 +100,7 @@ pub fn tools(backend: &Backend, cx: &App) -> Vec<ToolId> {
     let mut out = Vec::new();
     for (i, v) in views.iter().enumerate() {
         let first = !views[..i].iter().any(|o| o.key == v.key);
-        if first && views.iter().any(|o| o.key == v.key && super::when::holds(o.when.as_deref(), &facts)) {
+        if first && views.iter().any(|o| o.key == v.key && super::ui::when::holds(o.when.as_deref(), &facts)) {
             out.push(ToolId::Plugin(intern(PluginTool {
                 key: v.key.clone(),
                 plugin: v.plugin.clone(),
@@ -116,7 +119,7 @@ pub fn tools(backend: &Backend, cx: &App) -> Vec<ToolId> {
 pub fn views_of(key: &str, backend: &Backend, cx: &App) -> Vec<DeclaredView> {
     let facts = ui::facts(backend, cx);
     let mut views = declared(backend, cx);
-    views.retain(|v| v.key == key && super::when::holds(v.when.as_deref(), &facts));
+    views.retain(|v| v.key == key && super::ui::when::holds(v.when.as_deref(), &facts));
     views
 }
 

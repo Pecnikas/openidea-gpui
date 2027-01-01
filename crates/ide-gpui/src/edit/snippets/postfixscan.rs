@@ -518,11 +518,11 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
     let mut i = 0;
     while i < t.len() && t[i].0 < at {
         let (from, c) = t[i];
-        if let (Some(s), Some(None)) = (strings.last(), holes.last()) {
+        if let (Some(s), Some(hole @ None)) = (strings.last(), holes.last_mut()) {
             if s.escapes && c == '\\' || s.interpolated && c == '{' && is(i + 1, '{') {
                 i += 2;
             } else if s.interpolated && c == '{' {
-                *holes.last_mut().unwrap() = Some(0);
+                *hole = Some(0);
                 i += 1;
             } else if c == '"' && !s.escapes && s.quotes == 1 && is(i + 1, '"') {
                 i += 2;
@@ -582,10 +582,12 @@ fn inside_literal(text: &str, at: usize, language: &str) -> bool {
             i += quotes;
             continue;
         }
-        if let Some(Some(depth)) = holes.last_mut() {
+        if let Some(hole) = holes.last_mut()
+            && let Some(depth) = hole
+        {
             match c {
                 '{' | '(' | '[' => *depth += 1,
-                '}' if *depth == 0 => *holes.last_mut().unwrap() = None,
+                '}' if *depth == 0 => *hole = None,
                 '}' | ')' | ']' => *depth = depth.saturating_sub(1),
                 _ => {}
             }
@@ -691,7 +693,8 @@ fn c_declaration(text: &str) -> bool {
     use std::sync::OnceLock;
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"(?s)^[\w:]+(?:\s*[*&]+|<.*>\s*[*&]*)\s*(?:const\s+)?\w+\s*=(?:[^=]|$)").unwrap()
+        regex::Regex::new(r"(?s)^[\w:]+(?:\s*[*&]+|<.*>\s*[*&]*)\s*(?:const\s+)?\w+\s*=(?:[^=]|$)")
+            .expect("a valid pattern")
     })
     .is_match(text)
 }

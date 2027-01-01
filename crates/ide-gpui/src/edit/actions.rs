@@ -5,9 +5,9 @@
 
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdstyle::Style;
+use crate::navigate::quick::Item;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::Level;
-use crate::ui::quick::Item;
 use gpui_kit::base::actions::{SelectDown, SelectLeft, SelectRight, SelectUp};
 use gpui_kit::base::input::Enter;
 use gpui_kit::base::input::{
@@ -532,7 +532,7 @@ fn reopened(text: &str) -> Option<usize> {
 /// tokens are escaped, as in IDEA.
 fn nest_comments(body: &str, open: &str, flat: bool) -> String {
     static TOKEN: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new("<!--|-->|&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+        LazyLock::new(|| Regex::new("<!--|-->|&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").expect("a valid pattern"));
     if is_markup_pair(open) {
         let escape = |m: &regex::Captures| match &m[0] {
             "<!--" => "&lt;!&ndash;".to_owned(),
@@ -546,7 +546,8 @@ fn nest_comments(body: &str, open: &str, flat: bool) -> String {
 
 /// Takes `nest_comments` back; `None` when `body`, the text between two tokens, is not one comment.
 fn unnest_comments(body: &str, open: &str, flat: bool) -> Option<String> {
-    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new("&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").unwrap());
+    static TOKEN: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new("&(?:amp;)*(?:lt;!&ndash;|ndash;&gt;)").expect("a valid pattern"));
     if is_markup_pair(open) {
         let unescape = |m: &regex::Captures| match &m[0] {
             "&lt;!&ndash;" => "<!--".to_owned(),
@@ -896,7 +897,7 @@ pub fn reindent_paste(t: &str, sel: &Sel, text: &str, indent: &crate::edit::inde
 /// [`reindent_paste`] where indentation alone ends a block: the text keeps the column it is pasted at, except below a
 /// line that opens a block, whose body it becomes.
 fn paste_at_column(t: &str, sel: &Sel, text: &str, indent: &crate::edit::indent::Indent) -> Option<Out> {
-    static OPENS_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*(?:#.*)?$").unwrap());
+    static OPENS_BLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r":\s*(?:#.*)?$").expect("a valid pattern"));
     let text = text.replace("\r\n", "\n");
     let r = sel.range();
     if !text.contains('\n') || text.trim().is_empty() {

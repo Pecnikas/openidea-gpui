@@ -814,7 +814,7 @@ impl CodeActionProvider for Fixes {
             && self.provider.view().upgrade().is_some_and(|v| v.read(cx).language == "java");
         let plan_cache = self.rust.clone();
         plan_cache.take();
-        let planned = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let planned = std::sync::Arc::new(parking_lot::Mutex::new(None));
         let plan_slot = planned.clone();
         let rust_problems = (only.is_none() && self.provider.rust.get())
             .then(|| self.provider.view().upgrade())
@@ -825,7 +825,7 @@ impl CodeActionProvider for Fixes {
             let mut found = ide_host::ops::lsp::lsp_code_actions(&host, &w, doc, range, kinds).await;
             if let (Some(item), Ok(actions)) = (rust, found.as_mut()) {
                 let plan = crate::lang::rust::rustgenerate::plan(&host, &w, doc, source, item, actions).await?;
-                *plan_slot.lock().unwrap() = Some(plan);
+                *plan_slot.lock() = Some(plan);
             }
             let suppress = match ide_host::ops::doc::doc_snapshot(&host, &w, doc).await {
                 Ok(snap) => {
@@ -889,7 +889,8 @@ impl CodeActionProvider for Fixes {
                 Err(e) => return Err(e),
             };
             if let Some(only) = only {
-                actions.retain(|a| only.keeps(a) && !(native && crate::ui::memberchooser::replaced(&a.title)));
+                actions
+                    .retain(|a| only.keeps(a) && !(native && crate::code::refactor::memberchooser::replaced(&a.title)));
             }
             if only.is_some() {
                 *provider.refusal.borrow_mut() = actions.iter().find_map(|a| a.disabled_reason.clone());
@@ -921,8 +922,8 @@ impl CodeActionProvider for Fixes {
                 diagnostics: Some(judged_by(a.diagnostics.iter().map(|d| d.severity), line_error)),
                 ..Default::default()
             });
-            let first = if native { crate::ui::memberchooser::generate_entries() } else { Vec::new() };
-            let plan = planned.lock().unwrap().take();
+            let first = if native { crate::code::refactor::memberchooser::generate_entries() } else { Vec::new() };
+            let plan = planned.lock().take();
             let first = first
                 .into_iter()
                 .chain(plan.iter().flat_map(crate::lang::rust::rustgenerate::entries))
@@ -948,7 +949,7 @@ impl CodeActionProvider for Fixes {
             });
             return Task::ready(Ok(()));
         }
-        if let Some(what) = crate::ui::memberchooser::entry(&action) {
+        if let Some(what) = crate::code::refactor::memberchooser::entry(&action) {
             // The kit calls this inside `state.update`: the chooser opens once that is over.
             let view = self.provider.view();
             window.defer(cx, move |window, cx| {
@@ -1177,7 +1178,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
     use ide_host::plugins::PluginEvent;
     let crate::backend::BackendEvent::Plugin(event) = event else { return };
     let PluginEvent::InlayHintsChanged { root, path, languages, .. } = &**event else { return };
-    if !crate::plugins::markers::covers(view, root, path.as_deref(), languages) {
+    if !crate::plugins::editor::markers::covers(view, root, path.as_deref(), languages) {
         return;
     }
     let Some(provider) = view.provider.clone() else { return };
@@ -1692,7 +1693,7 @@ pub fn goto_items(found: &[ide_core::Location]) -> Vec<(String, std::path::PathB
 }
 
 /// The usages as chooser rows: the text of the line, then file and line; the files are read once each.
-pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::ui::quick::Item> {
+pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<crate::navigate::quick::Item> {
     let mut files: std::collections::HashMap<std::path::PathBuf, Vec<String>> = Default::default();
     found
         .iter()
@@ -1706,7 +1707,7 @@ pub fn usage_items(host: &ide_host::Host, found: &[ide_core::Location]) -> Vec<c
             });
             let label = lines.get(l.range.start.line as usize).map_or(String::new(), |t| t.trim().to_owned());
             let name = path.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
-            crate::ui::quick::Item {
+            crate::navigate::quick::Item {
                 label,
                 detail: format!("{name}:{}", l.range.start.line + 1),
                 path,
@@ -1829,7 +1830,7 @@ pub const GOTO_TYPE: GotoKind = GotoKind::TypeDefinition;
 fn parameter_at(label: &str, parameters: &[(u32, u32)], index: usize) -> usize {
     let Some(&(from, to)) = parameters.last().filter(|_| index >= parameters.len()) else { return index };
     static PARAMS: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"[(\[,]\s*params\s").unwrap());
+        std::sync::LazyLock::new(|| regex::Regex::new(r"[(\[,]\s*params\s").expect("a valid pattern"));
     let last = label.get(utf16_to_byte(label, from)..utf16_to_byte(label, to)).unwrap_or_default();
     let variadic = last.contains("...") || last.trim_start().starts_with('*') || PARAMS.is_match(label);
     if variadic { parameters.len() - 1 } else { index }

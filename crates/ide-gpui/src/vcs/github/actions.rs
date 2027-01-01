@@ -421,7 +421,7 @@ impl ActionsPanel {
     /// Another repository or branch: the runs shown are dropped and read again (once the window was shown).
     fn follow_git(&mut self, cx: &mut Context<Self>) {
         let git = self.git.read(cx);
-        let repo = crate::vcs::git::checks::github_repos(&git.remotes).into_iter().next();
+        let repo = crate::vcs::git::log::checks::github_repos(&git.remotes).into_iter().next();
         let branch = git.branch_name().map(str::to_owned);
         if repo != self.repo {
             self.repo = repo;

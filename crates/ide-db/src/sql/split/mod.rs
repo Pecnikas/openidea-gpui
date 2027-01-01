@@ -245,7 +245,7 @@ fn split_with(
                     && matches!(body, Body::None | Body::Blocks)
                     && tracker.should_split_at(text, i, driver) =>
                 {
-                    let cut = tracker.split_cut.unwrap();
+                    let cut = tracker.split_cut.unwrap_or(i);
                     push(&mut out, start, start_u16, cut, has_code);
                     next_statement!(cut);
                     continue;

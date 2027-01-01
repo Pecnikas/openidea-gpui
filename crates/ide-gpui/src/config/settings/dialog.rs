@@ -401,7 +401,7 @@ fn default_of(key: &str) -> Json {
         static DEFAULTS: Json = serde_json::to_value(ide_core::settings::Settings::default()).unwrap_or_default();
     }
     let default = DEFAULTS.with(|d| d.pointer(&super::pointer(key)).cloned().unwrap_or(Json::Null));
-    if default.is_null() { super::pages::code_style::unset(key) } else { default }
+    if default.is_null() { super::pages::editor::code_style::unset(key) } else { default }
 }
 
 impl Render for SettingsView {
@@ -425,21 +425,17 @@ impl Render for SettingsView {
             .on_click(|_, window, cx| window.close_dialog(cx));
         let apply = {
             let draft = self.draft.clone();
-            Button::new("settings-apply")
-                .label(tr("Apply"))
-                .small()
-                .disabled(!modified || applying)
-                .on_click(move |_, window, cx| crate::plugins::settings::apply(&draft, false, window, cx).detach())
+            Button::new("settings-apply").label(tr("Apply")).small().disabled(!modified || applying).on_click(
+                move |_, window, cx| crate::plugins::page::settings::apply(&draft, false, window, cx).detach(),
+            )
         };
-        let ok = {
-            let draft = self.draft.clone();
-            Button::new("settings-ok")
-                .label(tr("OK"))
-                .primary()
-                .small()
-                .disabled(applying)
-                .on_click(move |_, window, cx| crate::plugins::settings::apply(&draft, true, window, cx).detach())
-        };
+        let ok =
+            {
+                let draft = self.draft.clone();
+                Button::new("settings-ok").label(tr("OK")).primary().small().disabled(applying).on_click(
+                    move |_, window, cx| crate::plugins::page::settings::apply(&draft, true, window, cx).detach(),
+                )
+            };
         div()
             .key_context("SettingsDialog")
             .flex()

@@ -2,8 +2,8 @@
 //! is told names only, never how to connect.
 
 use super::{DatabasePanel, Node};
+use crate::plugins::ui::when::Facts;
 use crate::plugins::ui::{self, MenuEntry};
-use crate::plugins::when::Facts;
 use gpui_kit::*;
 use ide_db::TableDetails;
 use serde_json::{Value, json};

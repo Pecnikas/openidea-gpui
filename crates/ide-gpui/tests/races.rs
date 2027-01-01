@@ -7,7 +7,7 @@ use gpui_kit::{AppContext as _, TestAppContext};
 use ide_core::IdeEvent;
 use ide_gpui::backend::BackendEvent;
 use ide_gpui::navigate::everywhere::{Sec, Tab};
-use ide_gpui::ui::quick::{Mode, QuickOpen};
+use ide_gpui::navigate::quick::{Mode, QuickOpen};
 
 #[gpui_kit::test]
 fn quick_open_asks_again_when_the_index_is_ready(cx: &mut TestAppContext) {
@@ -24,7 +24,7 @@ fn quick_open_asks_again_when_the_index_is_ready(cx: &mut TestAppContext) {
     rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(index_state(false))));
     assert!(quick.read_with(&rig.cx, |q, _| q.generation()) > before, "indexing finished: ask again");
 
-    let list = vec![ide_gpui::ui::quick::Item {
+    let list = vec![ide_gpui::navigate::quick::Item {
         label: "one".into(),
         detail: String::new(),
         path: rig.project().join("main.rs"),

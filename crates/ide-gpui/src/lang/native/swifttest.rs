@@ -1008,13 +1008,13 @@ mod tests {
         assert!(!path.exists());
         assert!(EventFile::prepare(&mut launch, || true).unwrap().is_none());
         let (feed, _) = crate::testing::testtree::Shared::new(&original);
-        let push = |line: &str| feed.lock().unwrap().push_record(line);
+        let push = |line: &str| feed.lock().push_record(line);
         let mut file = std::fs::File::create(&path).unwrap();
         let started = r#"{"kind":"event","payload":{"kind":"testStarted","testID":"M.S/check()"},"version":0}"#;
         file.write_all(&started.as_bytes()[..30]).unwrap();
         stream.drain(push).unwrap();
         let check = ["M", "S", "check()"].map(String::from);
-        let state = || feed.lock().unwrap().results.state_of(&check);
+        let state = || feed.lock().results.state_of(&check);
         assert_eq!(state(), None);
         writeln!(file, "{}", &started[30..]).unwrap();
         file.write_all(&vec![b'x'; MAX_RECORD + 1]).unwrap();
