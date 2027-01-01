@@ -16,6 +16,8 @@ pub mod curl;
 pub mod env;
 pub mod exec;
 pub mod filename;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod grpc;
 pub mod history;
 mod import_run;

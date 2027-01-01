@@ -407,7 +407,7 @@ fn trusting_in_the_first_open_question_fills_the_window(cx: &mut TestAppContext)
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
     rig.until("the refusal", |cx| panel.read_with(cx, |p, _| p.error().is_some()));
     let root = rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
-    let trust = ide_gpui::app::trust::Decision::TrustProject;
+    let trust = ide_gpui::shell::entry::trust::Decision::TrustProject;
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.decide_trust(root, trust, cx)));
     rig.until("the POMs", |cx| {
         panel.read_with(cx, |p, _| p.error().is_none() && p.model().is_some_and(|m| m.projects.len() == 2))
