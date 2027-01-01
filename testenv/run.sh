@@ -20,7 +20,7 @@ meta=$repo/target/testenv
 image=testenv:$suite name=testenv-$suite
 docker image inspect "$image" > /dev/null 2>&1 ||
   docker build --network host --target "$suite" -t "$image" --build-arg BASE="${TESTENV_BASE:-ubuntu:24.04}" "$here"
-[ "$suite" != services ] || docker compose -f "$here/compose.yml" up --wait --quiet-pull
+[ "$suite" != services ] || docker compose -f "$here/compose.yml" up -d --wait --quiet-pull
 
 cleanup() { [ -n "${TESTENV_KEEP:-}" ] || docker rm -f "$name" > /dev/null 2>&1 || true; }
 trap cleanup EXIT
