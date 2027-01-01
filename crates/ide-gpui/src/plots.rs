@@ -41,7 +41,8 @@ impl PlotsPanel {
 
     /// Lists and selects a new figure; false when it is already listed (the watcher reports a file more than once).
     pub fn add(&mut self, path: PathBuf, cx: &mut Context<Self>) -> bool {
-        if self.plots.contains(&path) {
+        // By name, which is unique: on macOS the watcher reports the real path of a folder behind a link.
+        if self.plots.iter().any(|known| known.file_name() == path.file_name()) {
             return false;
         }
         self.plots.push(path.clone());

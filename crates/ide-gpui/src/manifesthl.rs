@@ -1,6 +1,7 @@
 //! Highlighting of dependency and build files: the grammar of the file (JSON, TOML, Kotlin) with the packages, versions
 //! and commands in it coloured on their own. What those parts are is `ide_formats::manifests`'.
 
+use crate::paintedhl::painted_factory;
 use gpui_kit::component::highlighter::input_highlighter_factory;
 use gpui_kit::component::input::{
     EditorState, FoldRange, HighlightStyleResolver, InputEdit, InputHighlighter, InputHighlighterFactory, Rope,
@@ -11,6 +12,7 @@ use ide_formats::manifests::{Manifest, Paints, Role};
 use std::ops::Range;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The editor's highlighter for the file at `path` when it is one of these. Another `language` was chosen by the user.
 pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
@@ -27,7 +29,11 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
         return None;
     }
     Some(Rc::new(move |language| {
-        let base = input_highlighter_factory()(language);
+        // A build script has the lexemes of Kotlin where its grammar gives up.
+        let base = match language {
+            "kotlin" => painted_factory("kotlin", Arc::new(|_| Vec::new()))(language),
+            _ => input_highlighter_factory()(language),
+        };
         let language = SharedString::from(language.to_owned());
         Some(Box::new(ManifestHighlighter { manifest, language, base, paints: Vec::new() }) as Box<dyn InputHighlighter>)
     }))
