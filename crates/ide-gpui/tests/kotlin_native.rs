@@ -6,7 +6,7 @@ mod common;
 
 use common::{Rig, rig_fake_with};
 use gpui_kit::{Modifiers, MouseButton, TestAppContext, point, px};
-use ide_gpui::kotlinnative::host;
+use ide_gpui::lang::jvm::kotlin::kotlinnative::host;
 use serde_json::json;
 use std::path::Path;
 
@@ -192,7 +192,7 @@ fn run_context_with_several_choices_asks_in_a_list_the_keyboard_answers(cx: &mut
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.dispatch_action(ide_gpui::menus::RunContext);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::RunContext);
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     rig.until("the list", |cx| chooser.read_with(cx, |c, _| c.is_open()));
     rig.cx.simulate_keystrokes("enter");
@@ -241,7 +241,7 @@ fn debug_context_of_a_native_only_main_says_it_is_not_supported(cx: &mut TestApp
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
-    rig.cx.dispatch_action(ide_gpui::menus::DebugContext);
+    rig.cx.dispatch_action(ide_gpui::shell::menus::DebugContext);
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until("the message", |cx| {
         overlay.read_with(cx, |o, _| o.balloons().iter().any(|b| b.text.contains("Debugging Kotlin/Native")))

@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{ClipboardItem, Focusable, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 fn open(rig: &mut Rig, name: &str) -> gpui_kit::Entity<DocView> {
     let file = rig.project().join(name);
@@ -56,7 +56,7 @@ fn show_context_menu_opens_it_at_the_caret(cx: &mut TestAppContext) {
             s.focus_handle(cx).focus(window, cx);
         })
     });
-    rig.cx.dispatch_action(ide_gpui::actions::ShowContextMenu);
+    rig.cx.dispatch_action(ide_gpui::edit::actions::ShowContextMenu);
     let menu = shown(&mut rig, "editor-menu-0").expect("the menu");
     let line = state.read_with(&rig.cx, |s, _| s.row_bounds(1).unwrap());
     assert!(menu.top() >= line.bottom(), "under the line of the caret");
@@ -98,12 +98,12 @@ fn the_menu_shows_the_shortcut_of_each_item_that_has_one(cx: &mut TestAppContext
     rig.cx.run_until_parked();
     let focus = rig.cx.update(|_, cx| state.read(cx).focus_handle(cx));
     let label = |rig: &mut Rig, action: &dyn gpui_kit::Action| {
-        rig.cx.update(|window, _| ide_gpui::ctxmenu::shortcut(window, action, Some(&focus)))
+        rig.cx.update(|window, _| ide_gpui::shell::ctxmenu::shortcut(window, action, Some(&focus)))
     };
     let paste = if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" };
     assert_eq!(label(&mut rig, &gpui_kit::component::input::Paste).as_deref(), Some(paste));
     let outside =
-        rig.cx.update(|window, _| ide_gpui::ctxmenu::shortcut(window, &gpui_kit::component::input::Paste, None));
+        rig.cx.update(|window, _| ide_gpui::shell::ctxmenu::shortcut(window, &gpui_kit::component::input::Paste, None));
     assert_eq!(outside, None, "the lookup without the editor's focus finds nothing, which hid the hints");
 }
 
@@ -153,7 +153,7 @@ fn generate_and_refactor_items_list_only_their_own_server_actions(cx: &mut TestA
 #[gpui_kit::test]
 fn safe_delete_removes_an_unused_declaration_and_asks_before_deleting_a_used_one(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake(cx, &[("a.fk", b"fn alpha() {}\n\nfn beta() {}\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open_fk(&mut rig);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let v = view.clone();
@@ -181,7 +181,7 @@ fn safe_delete_keeps_a_declaration_whose_usages_were_not_all_searched(cx: &mut T
     let text = "fn alpha() {}\n\nfn beta() {} //stream\n";
     let (mut rig, log) = common::rig_fake(cx, &[("a.fk", text.as_bytes())]);
     std::fs::write(format!("{}.refs_cut", log.display()), "").unwrap();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let view = open_fk(&mut rig);
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     let v = view.clone();
@@ -210,9 +210,9 @@ fn releasing_the_dragged_right_button_over_a_row_runs_it(cx: &mut TestAppContext
     });
     let at = gpui_kit::point(code + gpui_kit::px(40.), row.center().y);
     rig.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("X".into())));
-    let paste = ide_gpui::ctxmenu::entries(false, false, false)
+    let paste = ide_gpui::shell::ctxmenu::entries(false, false, false)
         .iter()
-        .filter(|e| matches!(e, ide_gpui::ctxmenu::Entry::Item(..)))
+        .filter(|e| matches!(e, ide_gpui::shell::ctxmenu::Entry::Item(..)))
         .position(|e| e.label() == Some("Paste"))
         .unwrap();
     let paste: &'static str = Box::leak(format!("editor-menu-{paste}").into_boxed_str());

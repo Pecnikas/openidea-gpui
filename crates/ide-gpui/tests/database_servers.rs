@@ -7,8 +7,8 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, TestAppContext};
 use ide_db::DbDriver;
-use ide_gpui::db::{Console, DatabasePanel, Node, TableView, console_key, table_key};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::database::db::{Console, DatabasePanel, Node, TableView, console_key, table_key};
+use ide_gpui::shell::workspace::ToolId;
 use std::time::{Duration, Instant};
 
 const SCHEMA: &str = "oi_gui";
@@ -40,13 +40,14 @@ fn press(rig: &mut Rig, keys: &str) {
 
 /// Fills in the network form for the server `variable` names, and opens a console on it.
 fn connect(cx: &mut TestAppContext, variable: &str, driver: DbDriver, database: &str) -> Option<Client> {
-    let server = std::env::var(variable).ok()?;
+    let need = if driver == DbDriver::Mysql { "mysql" } else { "postgres" };
+    let server = ide_core::needs::variable(variable, need)?;
     let mut server = server.splitn(4, ':').map(str::to_owned);
     let mut part = || server.next().unwrap_or_default();
     let (host, port, user, password) = (part(), part(), part(), part());
     let mut rig = rig_with(cx, &[("a.txt", b"")]);
     rig.trust();
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_tool(ToolId::Database, window, cx)));
     let panel = ws.read_with(&rig.cx, |w, _| w.database_panel());

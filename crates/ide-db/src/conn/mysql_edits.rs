@@ -1,6 +1,11 @@
 //! One transaction per table-editor submission, including MySQL-compatible
 //! endpoints that acknowledge START TRANSACTION without SERVER_STATUS_IN_TRANS.
-use super::{DbDriver, IdeError, IdeResult, MySqlConnection, MysqlHandle, begin_statement, db_err};
+use crate::conn::errors::db_err;
+use crate::conn::lease::begin_statement;
+use crate::conn::server_pool::MysqlHandle;
+use crate::source::DbDriver;
+use ide_core::{IdeError, IdeResult};
+use sqlx::mysql::MySqlConnection;
 
 pub(super) async fn submit(handle: &mut MysqlHandle, statements: &[(String, bool)]) -> IdeResult<u64> {
     if statements.is_empty() {

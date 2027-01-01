@@ -135,6 +135,69 @@ pub async fn build(
     }
 }
 
+/// The test binary to debug and what its harness gets to run the tests that nextest selects.
+#[derive(Debug, PartialEq)]
+pub struct Selected {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    /// Other test binaries with selected tests: one program is debugged at a time.
+    pub others: Vec<String>,
+}
+
+/// Reads the output of `cargo nextest list --message-format json`; `None` when no test is selected.
+fn selected(list: &Value) -> Option<Selected> {
+    let suites = list.get("rust-suites")?.as_object()?;
+    let mut found: Option<Selected> = None;
+    for (id, suite) in suites {
+        let Some(tests) = suite.get("testcases").and_then(Value::as_object) else { continue };
+        let matches = |t: &Value| t.pointer("/filter-match/status").and_then(Value::as_str) == Some("matches");
+        let chosen: Vec<_> = tests.iter().filter(|(_, t)| matches(t)).collect();
+        if chosen.is_empty() {
+            continue;
+        }
+        if let Some(found) = &mut found {
+            found.others.push(id.clone());
+            continue;
+        }
+        let Some(program) = suite.get("binary-path").and_then(Value::as_str) else { continue };
+        let mut args = Vec::new();
+        // Thousands of names may not fit on a command line; all of them need none.
+        if chosen.len() < tests.len() {
+            args.extend(chosen.iter().map(|(name, _)| (*name).clone()));
+            args.push("--exact".to_owned());
+        }
+        if chosen.iter().any(|(_, t)| t.get("ignored").and_then(Value::as_bool) == Some(true)) {
+            args.push("--include-ignored".to_owned());
+        }
+        found = Some(Selected { program: program.into(), args, others: Vec::new() });
+    }
+    found
+}
+
+/// Asks nextest which tests its filters select: `args` is the whole `nextest list … --message-format json` line.
+pub async fn nextest_selection(
+    cwd: &Path,
+    args: &[String],
+    cancel: &ide_core::CancellationToken,
+) -> IdeResult<Selected> {
+    let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
+    let mut cmd = tokio::process::Command::new(cargo);
+    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).kill_on_drop(true);
+    ide_core::process::prepare(cmd.as_std_mut());
+    let out = tokio::select! {
+        biased;
+        _ = cancel.cancelled() => return Err(IdeError::cancelled()),
+        out = cmd.output() => out.map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?,
+    };
+    if !out.status.success() {
+        let said = ide_core::output_encoding::decode_tool_output(&out.stderr);
+        return Err(IdeError::invalid(format!("cargo nextest list failed ({}):\n{}", out.status, said.trim())));
+    }
+    let list: Value =
+        serde_json::from_slice(&out.stdout).map_err(|e| IdeError::internal(format!("cargo nextest list: {e}")))?;
+    selected(&list).ok_or_else(|| IdeError::invalid("No test matches the filter of this nextest configuration"))
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -145,6 +208,7 @@ mod tests {
     }
 
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn picks_executables_with_filters() {
@@ -159,5 +223,20 @@ mod tests {
         assert_eq!(artifact_executable(line, &other), None);
         let bin = CargoFilter { name: None, kind: Some("bin".into()) };
         assert!(artifact_executable(line, &bin).is_some());
+    }
+    #[test]
+    fn the_tests_nextest_selects_reach_the_harness_by_name() {
+        let test = |ignored: bool, status: &str| json!({ "ignored": ignored, "filter-match": { "status": status } });
+        let suite = |path: &str, tests: Value| json!({ "binary-path": path, "testcases": tests });
+        let list = |suites: Value| json!({ "rust-suites": suites });
+        let none = suite("/t/none", json!({ "x": test(false, "mismatch") }));
+        let some = suite("/t/app", json!({ "a": test(false, "matches"), "b": test(false, "mismatch") }));
+        let all = suite("/t/it", json!({ "c": test(true, "matches"), "d": test(false, "matches") }));
+        let found = selected(&list(json!({ "app": none, "app::bin/app": some, "app::it": all }))).unwrap();
+        assert_eq!((found.program, found.args), ("/t/app".into(), vec!["a".to_owned(), "--exact".to_owned()]));
+        assert_eq!(found.others, ["app::it"]);
+        let found = selected(&list(json!({ "app::it": all }))).unwrap();
+        assert_eq!(found.args, ["--include-ignored"], "every test of the binary");
+        assert_eq!(selected(&list(json!({ "app": none }))), None);
     }
 }

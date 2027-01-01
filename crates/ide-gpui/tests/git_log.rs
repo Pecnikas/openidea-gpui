@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::git::{Git, LogPanel, RepoState};
+use ide_gpui::vcs::git::{Git, LogPanel, RepoState};
 use std::path::{Path, PathBuf};
 
 fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
@@ -32,7 +32,7 @@ fn log(rig: &mut Rig, fill: impl FnOnce(&Path)) -> (Entity<Git>, PathBuf, Entity
     }
     fill(&dir);
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
         git.update(cx, |g, cx| {
             g.refresh(cx);
             g.load_log(true, cx)
@@ -41,7 +41,7 @@ fn log(rig: &mut Rig, fill: impl FnOnce(&Path)) -> (Entity<Git>, PathBuf, Entity
     wait(rig, &git, "the log", |g| !g.log.is_empty() && !g.branches.is_empty());
     rig.cx.run_until_parked();
     rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1200.)));
-    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_maximized(ide_gpui::workspace::ToolId::Git, cx)));
+    rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.toggle_maximized(ide_gpui::shell::workspace::ToolId::Git, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.log_panel());
     (git, dir, panel)
 }
@@ -396,7 +396,7 @@ fn several_users_of_the_log_filter_each_stand_for_all_their_identities(cx: &mut 
 #[gpui_kit::test]
 fn copy_in_the_changed_files_takes_the_names_of_the_selected_rows(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (git, _, _) = log(&mut rig, |dir| {
         std::fs::create_dir_all(dir.join("src/app")).unwrap();
         std::fs::write(dir.join("src/app/a.ts"), "a").unwrap();
