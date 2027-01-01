@@ -11,6 +11,7 @@
 
 use crate::ProfileMode;
 use crate::tree::{FrameKey, TreeBuilder};
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -23,6 +24,17 @@ const EXECUTION_SAMPLE: &str = "jdk.ExecutionSample";
 const ALLOCATION_SAMPLE: &str = "jdk.ObjectAllocationSample";
 const NEW_TLAB: &str = "jdk.ObjectAllocationInNewTLAB";
 const OUTSIDE_TLAB: &str = "jdk.ObjectAllocationOutsideTLAB";
+
+/// How deep metadata elements and the fields of a value may nest; the JDK's use about five levels.
+const MAX_DEPTH: usize = 64;
+/// Values a chunk may hold for each of its bytes. A value of a type without fields takes none, so the
+/// size of the file alone is no limit.
+const VALUES_PER_BYTE: usize = 8;
+/// The largest `stackdepth` the JVM records.
+const MAX_FRAMES: usize = 2048;
+
+const CUT_SHORT: &str = "the recording is cut short";
+const TOO_DEEP: &str = "the recording is damaged: its types nest too deep";
 
 type Result<T> = std::result::Result<T, String>;
 
@@ -41,15 +53,15 @@ enum Value {
 
 #[derive(Debug)]
 struct Field {
-    name: String,
+    name: Rc<str>,
     class: u64,
     constant_pool: bool,
     array: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Type {
-    name: String,
+    name: Rc<str>,
     fields: Vec<Field>,
 }
 
@@ -58,6 +70,8 @@ struct Chunk {
     types: HashMap<u64, Type>,
     pools: HashMap<(u64, u64), Value>,
     string_type: Option<u64>,
+    /// How many more values may be read.
+    values_left: Cell<usize>,
 }
 
 struct Reader<'a> {
@@ -72,7 +86,7 @@ impl<'a> Reader<'a> {
     }
 
     fn bytes(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).filter(|e| *e <= self.buf.len()).ok_or("the recording is cut short")?;
+        let end = self.pos.checked_add(n).filter(|e| *e <= self.buf.len()).ok_or(CUT_SHORT)?;
         let out = &self.buf[self.pos..end];
         self.pos = end;
         Ok(out)
@@ -108,7 +122,7 @@ impl<'a> Reader<'a> {
         let n = self.int(4)? as usize;
         // Every element takes at least one byte: a larger count is a corrupt file.
         if n > self.buf.len() - self.pos {
-            return Err("the recording is cut short".into());
+            return Err(CUT_SHORT.into());
         }
         Ok(n)
     }
@@ -142,12 +156,15 @@ impl<'a> Reader<'a> {
 
 /// One element of the metadata tree.
 struct Element {
-    name: String,
-    attributes: HashMap<String, String>,
+    name: Rc<str>,
+    attributes: HashMap<Rc<str>, Rc<str>>,
     children: Vec<Element>,
 }
 
-fn element(r: &mut Reader, strings: &[String]) -> Result<Element> {
+fn element(r: &mut Reader, strings: &[Rc<str>], depth: usize) -> Result<Element> {
+    if depth > MAX_DEPTH {
+        return Err(TOO_DEEP.into());
+    }
     let string = |i: u64| strings.get(i as usize).cloned().ok_or_else(|| "bad metadata string".to_string());
     let name = string(r.int(4)?)?;
     let mut attributes = HashMap::new();
@@ -157,7 +174,7 @@ fn element(r: &mut Reader, strings: &[String]) -> Result<Element> {
     }
     let mut children = Vec::new();
     for _ in 0..r.len()? {
-        children.push(element(r, strings)?);
+        children.push(element(r, strings, depth + 1)?);
     }
     Ok(Element { name, attributes, children })
 }
@@ -171,40 +188,46 @@ impl Chunk {
         let mut strings = Vec::new();
         for _ in 0..r.len()? {
             strings.push(match r.string(None)? {
-                Value::Str(s) => s,
-                _ => String::new(),
+                Value::Str(s) => Rc::from(s),
+                _ => Rc::from(""),
             });
         }
-        let root = element(r, &strings)?;
-        let classes = root.children.iter().filter(|e| e.name == "metadata").flat_map(|m| &m.children);
-        for class in classes.filter(|c| c.name == "class") {
-            let attr = |k: &str| class.attributes.get(k).map(String::as_str).unwrap_or_default();
+        let root = element(r, &strings, 0)?;
+        let classes = root.children.iter().filter(|e| &*e.name == "metadata").flat_map(|m| &m.children);
+        for class in classes.filter(|c| &*c.name == "class") {
+            let attr = |k: &str| class.attributes.get(k).map(|v| &**v).unwrap_or_default();
+            let name = class.attributes.get("name").cloned().unwrap_or_default();
             let Ok(id) = attr("id").parse::<u64>() else { continue };
             let fields = class
                 .children
                 .iter()
-                .filter(|f| f.name == "field")
+                .filter(|f| &*f.name == "field")
                 .map(|f| {
-                    let attr = |k: &str| f.attributes.get(k).map(String::as_str).unwrap_or_default();
+                    let attr = |k: &str| f.attributes.get(k).map(|v| &**v).unwrap_or_default();
                     Field {
-                        name: attr("name").to_owned(),
+                        name: f.attributes.get("name").cloned().unwrap_or_default(),
                         class: attr("class").parse().unwrap_or(u64::MAX),
                         constant_pool: attr("constantPool") == "true",
                         array: attr("dimension") == "1",
                     }
                 })
                 .collect();
-            if attr("name") == "java.lang.String" {
+            if &*name == "java.lang.String" {
                 self.string_type = Some(id);
             }
-            self.types.insert(id, Type { name: attr("name").to_owned(), fields });
+            self.types.insert(id, Type { name, fields });
         }
         Ok(())
     }
 
-    fn value(&self, r: &mut Reader, ty: u64) -> Result<Value> {
+    fn value(&self, r: &mut Reader, ty: u64, depth: usize) -> Result<Value> {
+        if depth > MAX_DEPTH {
+            return Err(TOO_DEEP.into());
+        }
+        let left = self.values_left.get().checked_sub(1);
+        self.values_left.set(left.ok_or("the recording is damaged: it holds more values than fit in it")?);
         let t = self.types.get(&ty).ok_or_else(|| format!("unknown type {ty}"))?;
-        Ok(match t.name.as_str() {
+        Ok(match &*t.name {
             "boolean" | "byte" => Value::Int(i64::from(r.u8()?)),
             "short" | "char" => Value::Int(r.int(2)? as i64),
             "int" => Value::Int(r.int(4)? as i64),
@@ -223,13 +246,13 @@ impl Chunk {
                 for f in &t.fields {
                     fields.push(if f.array {
                         let n = r.len()?;
-                        let mut items = Vec::with_capacity(n);
+                        let mut items = Vec::new();
                         for _ in 0..n {
-                            items.push(self.field_value(r, f)?);
+                            items.push(self.field_value(r, f, depth + 1)?);
                         }
                         Value::Array(items)
                     } else {
-                        self.field_value(r, f)?
+                        self.field_value(r, f, depth + 1)?
                     });
                 }
                 Value::Struct(ty, fields)
@@ -237,8 +260,8 @@ impl Chunk {
         })
     }
 
-    fn field_value(&self, r: &mut Reader, f: &Field) -> Result<Value> {
-        if f.constant_pool { Ok(Value::Ref(f.class, r.int(8)?)) } else { self.value(r, f.class) }
+    fn field_value(&self, r: &mut Reader, f: &Field, depth: usize) -> Result<Value> {
+        if f.constant_pool { Ok(Value::Ref(f.class, r.int(8)?)) } else { self.value(r, f.class, depth) }
     }
 
     fn read_checkpoint(&mut self, r: &mut Reader) -> Result<()> {
@@ -251,7 +274,7 @@ impl Chunk {
             let ty = r.int(8)?;
             for _ in 0..r.len()? {
                 let key = r.int(8)?;
-                let value = self.value(r, ty)?;
+                let value = self.value(r, ty, 0)?;
                 self.pools.insert((ty, key), value);
             }
         }
@@ -270,7 +293,7 @@ impl Chunk {
             Value::Struct(ty, values) => self
                 .types
                 .get(ty)
-                .and_then(|t| t.fields.iter().position(|f| f.name == name))
+                .and_then(|t| t.fields.iter().position(|f| &*f.name == name))
                 .and_then(|i| values.get(i))
                 .map_or(&Value::Null, |v| self.deref(v)),
             _ => &Value::Null,
@@ -281,8 +304,10 @@ impl Chunk {
     fn text(&self, v: &Value) -> Option<String> {
         match self.deref(v) {
             Value::Str(s) => Some(s.clone()),
-            v @ Value::Struct(..) => self.text(self.get(v, "string")),
-            _ => None,
+            symbol => match self.get(symbol, "string") {
+                Value::Str(s) => Some(s.clone()),
+                _ => None,
+            },
         }
     }
 
@@ -302,6 +327,7 @@ impl Chunk {
         let Value::Array(frames) = self.get(trace, "frames") else { return Vec::new() };
         frames
             .iter()
+            .take(MAX_FRAMES)
             .filter_map(|f| {
                 let method = self.get(f, "method");
                 let name = self.text(self.get(method, "name"))?;
@@ -375,10 +401,11 @@ fn read_chunk(buf: &[u8], mode: ProfileMode, out: &mut Samples) -> Result<usize>
     // A chunk still being written (size 0) runs to the end of the file.
     let size = if size == 0 { buf.len() } else { size };
     if size < HEADER_SIZE || size > buf.len() {
-        return Err("the recording is cut short".into());
+        return Err(CUT_SHORT.into());
     }
     let buf = &buf[..size];
-    let mut chunk = Chunk::default();
+    let values_left = Cell::new(size.saturating_mul(VALUES_PER_BYTE));
+    let mut chunk = Chunk { values_left, ..Chunk::default() };
     chunk.read_metadata(&mut Reader::new(buf, metadata, compressed))?;
     let wanted = |name: &str| match mode {
         ProfileMode::Cpu => name == EXECUTION_SAMPLE,
@@ -395,31 +422,32 @@ fn read_chunk(buf: &[u8], mode: ProfileMode, out: &mut Samples) -> Result<usize>
             return Err("an event of size 0".into());
         }
         let ty = r.int(8)?;
+        let end = pos.checked_add(len).ok_or("the recording is damaged: an event longer than the file")?.min(size);
         match ty {
             METADATA_EVENT => {}
             CHECKPOINT_EVENT => {
-                let mut r = Reader::new(&buf[..(pos + len).min(size)], pos, compressed);
+                let mut r = Reader::new(&buf[..end], pos, compressed);
                 r.int(4)?;
                 r.int(8)?;
                 chunk.read_checkpoint(&mut r)?;
             }
-            _ if chunk.types.get(&ty).is_some_and(|t| wanted(&t.name)) => events.push((pos, ty)),
+            _ if chunk.types.get(&ty).is_some_and(|t| wanted(&t.name)) => events.push((pos, end, ty)),
             _ => {}
         }
-        pos += len;
+        pos = end;
     }
 
     // Samples share stack traces: resolve each once.
     let mut stacks: HashMap<(u64, u64), Stack> = HashMap::new();
-    for (pos, ty) in events {
-        let mut r = Reader::new(buf, pos, compressed);
+    for (pos, end, ty) in events {
+        let mut r = Reader::new(&buf[..end], pos, compressed);
         r.int(4)?;
         r.int(8)?;
         // An event of a type with no fields would be a bare marker; every sampled event has some.
-        let event = chunk.value(&mut r, ty)?;
-        let name = chunk.types[&ty].name.as_str();
+        let event = chunk.value(&mut r, ty, 0)?;
+        let name = &*chunk.types[&ty].name;
         let Value::Struct(_, values) = &event else { continue };
-        let at = chunk.types[&ty].fields.iter().position(|f| f.name == "stackTrace");
+        let at = chunk.types[&ty].fields.iter().position(|f| &*f.name == "stackTrace");
         let stack = match at.and_then(|i| values.get(i)) {
             Some(Value::Ref(t, key)) => {
                 stacks.entry((*t, *key)).or_insert_with(|| chunk.stack(&Value::Ref(*t, *key)).into()).clone()
@@ -566,5 +594,150 @@ mod tests {
         let mut b = TreeBuilder::new();
         add_recording(&mut b, &two, ProfileMode::Cpu).unwrap();
         assert_eq!(b.finish("JFR", "samples", ProfileMode::Cpu).total, 56.0);
+    }
+
+    /// Writes the events of a compressed chunk.
+    #[derive(Default)]
+    struct Recording {
+        strings: Vec<&'static str>,
+        body: Vec<u8>,
+    }
+
+    fn varlong(mut n: u64) -> Vec<u8> {
+        let mut out = Vec::new();
+        for _ in 0..8 {
+            if n < 0x80 {
+                out.push(n as u8);
+                return out;
+            }
+            out.push(n as u8 | 0x80);
+            n >>= 7;
+        }
+        out.push(n as u8);
+        out
+    }
+
+    impl Recording {
+        fn string(&mut self, s: &'static str) -> u8 {
+            let at = self.strings.iter().position(|have| *have == s).unwrap_or_else(|| {
+                self.strings.push(s);
+                self.strings.len() - 1
+            });
+            at as u8
+        }
+
+        fn element(
+            &mut self,
+            name: &'static str,
+            attributes: &[(&'static str, &'static str)],
+            children: &[Vec<u8>],
+        ) -> Vec<u8> {
+            let mut out = vec![self.string(name), attributes.len() as u8];
+            for (key, value) in attributes {
+                let pair = [self.string(key), self.string(value)];
+                out.extend(pair);
+            }
+            out.push(children.len() as u8);
+            out.extend(children.concat());
+            out
+        }
+
+        fn class(&mut self, name: &'static str, id: &'static str, fields: &[Vec<u8>]) -> Vec<u8> {
+            self.element("class", &[("name", name), ("id", id)], fields)
+        }
+
+        fn field(&mut self, name: &'static str, class: &'static str, pool: bool) -> Vec<u8> {
+            let pool = if pool { "true" } else { "false" };
+            self.element("field", &[("name", name), ("class", class), ("constantPool", pool)], &[])
+        }
+
+        fn event(&mut self, ty: u64, payload: &[u8]) {
+            let ty = varlong(ty);
+            self.body.push((1 + ty.len() + payload.len()) as u8);
+            self.body.extend(ty);
+            self.body.extend(payload);
+        }
+
+        fn read(mut self, root: Vec<u8>) -> Result<HashMap<String, u32>> {
+            let mut metadata = vec![0; 4];
+            metadata.extend(varlong(self.strings.len() as u64));
+            for s in &self.strings {
+                metadata.extend([3, s.len() as u8]);
+                metadata.extend(s.as_bytes());
+            }
+            metadata.extend(root);
+            let at = (HEADER_SIZE + self.body.len()) as u64;
+            // The chunk ends the event when its length, which counts its own bytes, says more.
+            self.body.extend(varlong(metadata.len() as u64 + 9));
+            self.body.extend(metadata);
+            let size = (HEADER_SIZE + self.body.len()) as u64;
+            let mut file = MAGIC.to_vec();
+            file.extend([0, 2, 0, 0]);
+            for n in [size, 0, at, 0, 0, 0, 0] {
+                file.extend(n.to_be_bytes());
+            }
+            file.extend(1u32.to_be_bytes());
+            file.extend(self.body);
+            add_recording(&mut TreeBuilder::new(), &file, ProfileMode::Cpu)
+        }
+    }
+
+    #[test]
+    fn an_event_longer_than_the_file_ends_the_chunk() {
+        for len in [1 << 20, u64::MAX, u64::MAX - 1] {
+            let mut file = Recording { body: [varlong(len), varlong(99)].concat(), ..Recording::default() };
+            let root = file.element("root", &[], &[]);
+            let _ = file.read(root);
+        }
+    }
+
+    #[test]
+    fn a_type_that_holds_itself_is_refused() {
+        let mut file = Recording::default();
+        file.event(10, &[]);
+        let inner = file.field("self", "10", false);
+        let class = file.class(EXECUTION_SAMPLE, "10", &[inner]);
+        let metadata = file.element("metadata", &[], &[class]);
+        let root = file.element("root", &[], &[metadata]);
+        assert_eq!(file.read(root).unwrap_err(), TOO_DEEP);
+    }
+
+    #[test]
+    fn types_that_multiply_without_taking_bytes_are_refused() {
+        const IDS: [&str; 41] = [
+            "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27",
+            "28", "29", "30", "31", "32", "33", "34", "35", "36", "37", "38", "39", "40", "41", "42", "43", "44", "45",
+            "46", "47", "48", "49", "50",
+        ];
+        let mut file = Recording::default();
+        file.event(10, &[]);
+        let mut classes = Vec::new();
+        for pair in IDS.windows(2) {
+            let fields = [file.field("a", pair[1], false), file.field("b", pair[1], false)];
+            classes.push(file.class(if pair[0] == "10" { EXECUTION_SAMPLE } else { "T" }, pair[0], &fields));
+        }
+        classes.push(file.class("T", "50", &[]));
+        let metadata = file.element("metadata", &[], &classes);
+        let root = file.element("root", &[], &[metadata]);
+        assert!(file.read(root).unwrap_err().contains("more values"));
+    }
+
+    #[test]
+    fn metadata_nested_too_deep_is_refused() {
+        let mut file = Recording::default();
+        let name = file.string("e");
+        // Each level: its name, no attributes, one child.
+        let mut root = [name, 0, 1].repeat(200_000);
+        root.extend([name, 0, 0]);
+        assert_eq!(file.read(root).unwrap_err(), TOO_DEEP);
+    }
+
+    #[test]
+    fn a_symbol_that_refers_to_itself_has_no_text() {
+        let mut chunk = Chunk::default();
+        let field = Field { name: "string".into(), class: 7, constant_pool: true, array: false };
+        chunk.types.insert(7, Type { name: "jdk.types.Symbol".into(), fields: vec![field] });
+        chunk.pools.insert((7, 1), Value::Struct(7, vec![Value::Ref(7, 1)]));
+        assert_eq!(chunk.text(&Value::Ref(7, 1)), None);
     }
 }
