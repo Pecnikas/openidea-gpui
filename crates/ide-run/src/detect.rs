@@ -646,6 +646,109 @@ fn cargo_bins(dir: &Path, manifest: &toml::Table) -> Vec<String> {
     bins
 }
 
+/// The `required-features` the manifest gives the target `name` of `table` (`bin`, `example`, `bench`).
+fn required_features(manifest: &toml::Table, table: &str, name: &str) -> Vec<String> {
+    let entries = manifest.get(table).and_then(toml::Value::as_array).into_iter().flatten();
+    let named = |e: &&toml::Value| e.get("name").and_then(toml::Value::as_str) == Some(name);
+    entries.into_iter().find(named).map(|e| string_list(e.get("required-features"))).unwrap_or_default()
+}
+
+/// The examples (`table` is `example`) or benchmarks (`bench`) of the package in `dir`, as cargo names them: those of
+/// the manifest, then the files and folders with a `main.rs` in `folder`, unless the manifest turns that off.
+fn cargo_folder_targets(dir: &Path, manifest: &toml::Table, table: &str, folder: &str) -> Vec<String> {
+    let entries: Vec<&toml::Table> = (manifest.get(table).and_then(toml::Value::as_array).into_iter().flatten())
+        .filter_map(toml::Value::as_table)
+        .collect();
+    let text = |e: &toml::Table, key: &str| e.get(key).and_then(toml::Value::as_str).map(str::to_owned);
+    let paths: HashSet<String> = (entries.iter().filter_map(|e| text(e, "path")))
+        .map(|p| p.trim_start_matches("./").replace('\\', "/"))
+        .collect();
+    // An example built as a library has nothing to run.
+    let library = |e: &toml::Table| {
+        let kinds = string_list(e.get("crate-type").or_else(|| e.get("crate_type")));
+        !kinds.is_empty() && !kinds.iter().any(|k| k == "bin")
+    };
+    let mut names: Vec<String> = entries.iter().filter(|e| !library(e)).filter_map(|e| text(e, "name")).collect();
+    let libraries: Vec<String> = entries.iter().filter(|e| library(e)).filter_map(|e| text(e, "name")).collect();
+    let auto = manifest.get("package").and_then(|p| p.get(format!("auto{folder}"))).and_then(toml::Value::as_bool);
+    if auto != Some(false) {
+        let mut found: Vec<String> = fs::read_dir(dir.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+                let (stem, file) = if path.is_file() {
+                    (name.strip_suffix(".rs")?.to_owned(), name.clone())
+                } else {
+                    path.join("main.rs").is_file().then(|| (name.clone(), format!("{name}/main.rs")))?
+                };
+                (!stem.starts_with('.') && !paths.contains(&format!("{folder}/{file}"))).then_some(stem)
+            })
+            .filter(|name| !names.contains(name) && !libraries.contains(name))
+            .collect();
+        found.sort();
+        names.extend(found);
+    }
+    names
+}
+
+/// The examples or benchmarks a project may have and still get a configuration for each.
+const FOLDER_TARGETS: usize = 10;
+
+/// A configuration for each example and each benchmark. A project with more than [`FOLDER_TARGETS`] of a kind has
+/// those of its root package, when they are few enough: the list stays short, and the others run from their gutter.
+/// The benchmarks left out run together with `cargo bench`.
+fn cargo_examples_and_benches(
+    root: &Path,
+    is_workspace: bool,
+    packages: &[(String, PathBuf, toml::Table)],
+    out: &mut Vec<RunConfig>,
+) {
+    for (command, table, folder) in [("run", "example", "examples"), ("bench", "bench", "benches")] {
+        let mut found: Vec<(&str, &Path, String, Vec<String>)> = Vec::new();
+        for (pkg, dir, m) in packages {
+            for name in cargo_folder_targets(dir, m, table, folder) {
+                let features = required_features(m, table, &name);
+                found.push((pkg, dir, name, features));
+            }
+        }
+        let all = found.len();
+        if all > FOLDER_TARGETS {
+            found.retain(|(_, dir, ..)| *dir == root);
+        }
+        if found.len() > FOLDER_TARGETS {
+            found.clear();
+        }
+        for (pkg, dir, name, features) in &found {
+            let twice = found.iter().filter(|(_, _, other, _)| other == name).count() > 1;
+            let (option, features) = (format!("--{table}"), features.join(","));
+            let mut args = vec![command];
+            if is_workspace {
+                args.extend(["-p", pkg]);
+            }
+            args.extend([option.as_str(), name.as_str()]);
+            if !features.is_empty() {
+                args.extend(["--features", features.as_str()]);
+            }
+            let label = if table == "example" { "run --example" } else { "bench" };
+            let suffix = if twice { format!(" ({pkg})") } else { String::new() };
+            let id = format!("cargo:{table}:{pkg}:{name}");
+            let mut run =
+                config(id, format!("cargo {label} {name}{suffix}"), "cargo", "cargo", &args).debug("codelldb");
+            run.is_test = table == "bench";
+            if *dir != root {
+                run.extras.module = Some(ide_core::ipc_path::to_ipc(&relative(root, dir)));
+            }
+            out.push(run);
+        }
+        if table == "bench" && found.len() < all {
+            let args: &[&str] = if is_workspace { &["bench", "--workspace"] } else { &["bench"] };
+            out.push(config("cargo:bench", "cargo bench", "cargo", "cargo", args).test());
+        }
+    }
+}
+
 fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
     let Some(manifest) = read_toml(&root.join("Cargo.toml")) else { return };
     let workspace = manifest.get("workspace").and_then(toml::Value::as_table);
@@ -680,6 +783,10 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
             if is_workspace || bins.len() > 1 {
                 args.extend(["--bin", bin.as_str()]);
             }
+            let features = required_features(m, "bin", bin).join(",");
+            if !features.is_empty() {
+                args.extend(["--features", features.as_str()]);
+            }
             let id = if used.insert(format!("cargo:run:{bin}")) {
                 format!("cargo:run:{bin}")
             } else {
@@ -692,6 +799,7 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
             out.push(run);
         }
     }
+    cargo_examples_and_benches(root, is_workspace, &packages, out);
     for (pkg, dir, m) in &packages {
         gpui::detect(root, &manifest, (pkg, dir, m), &cargo_bins(dir, m), out);
     }

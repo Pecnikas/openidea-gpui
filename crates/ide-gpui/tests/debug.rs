@@ -665,6 +665,57 @@ fn a_missing_adapter_offers_its_install_and_leaves_no_session(cx: &mut TestAppCo
     });
 }
 
+/// Debug of one test from its gutter: the binary of its own target is built and only that test runs in it, beside a
+/// program and another test that would stop as well.
+#[gpui_kit::test]
+fn one_test_of_the_library_or_of_tests_is_debugged_from_the_gutter(cx: &mut TestAppContext) {
+    if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none() {
+        common::skipped("lldb-dap is not installed on this machine");
+        return;
+    }
+    let lib = "pub fn twice(n: u32) -> u32 {\n    n * 2\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn first() {\n        \
+               assert_eq!(super::twice(1), 2);\n    }\n\n    #[test]\n    fn second() {\n        assert_eq!(super::twice(21), 42);\n    }\n}\n";
+    let api = "#[test]\nfn first() {\n    assert_eq!(shop::twice(1), 2);\n}\n\n#[test]\nfn second() {\n    \
+               assert_eq!(shop::twice(21), 42);\n}\n";
+    let manifest = "[package]\nname = \"shop\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+    let main = "fn main() {\n    println!(\"{}\", shop::twice(3));\n}\n";
+    let files: [(&str, &[u8]); 4] = [
+        ("Cargo.toml", manifest.as_bytes()),
+        ("src/lib.rs", lib.as_bytes()),
+        ("src/main.rs", main.as_bytes()),
+        ("tests/api.rs", api.as_bytes()),
+    ];
+    let mut rig = common::rig_with(cx, &files);
+    rig.trust();
+    let root = rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
+    let called = root.join("src/lib.rs");
+    let bps = breakpoints(&mut rig);
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&called, 1, cx)));
+    let dbg = debugger(&mut rig);
+    for (rel, text, option) in [("src/lib.rs", lib, "--lib"), ("tests/api.rs", api, "--test")] {
+        let found = ide_gpui::targets::find(rel, text);
+        let target = found.iter().find(|t| t.name == "second").unwrap();
+        let mut one = ide_gpui::targets::config(target, &root.join(rel), rel).unwrap();
+        assert!(one.args.iter().any(|a| a == option), "{:?}", one.args);
+        one.debug_adapter = Some("lldb-dap".into());
+        select(&mut rig, one);
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.start(cx)));
+        let d = dbg.clone();
+        rig.until("a stop", |cx| d.read_with(cx, |d, _| d.is_stopped() || d.message().is_some()));
+        assert_eq!(dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned)), None, "{rel}");
+        let d = dbg.clone();
+        rig.until("the variables", |cx| d.read_with(cx, |d, _| has_var(d, "n")));
+        let (location, vars, frames) =
+            dbg.read_with(&rig.cx, |d, _| (d.location(), d.variable_rows(), format!("{:?}", d.frames())));
+        assert_eq!(location, Some((called.clone(), 1)), "{rel}");
+        assert!(vars.iter().any(|v| v.1 == "n" && v.2 == "21"), "{rel}: the chosen test alone: {vars:?}");
+        assert!(frames.contains("second"), "{rel}: {frames}");
+        rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.stop(cx)));
+        let d = dbg.clone();
+        rig.until("the end", |cx| d.read_with(cx, |d, _| !d.is_live()));
+    }
+}
+
 #[gpui_kit::test]
 fn a_detected_codelldb_configuration_runs_under_lldb_dap_when_codelldb_is_missing(cx: &mut TestAppContext) {
     if ide_dap::adapter::resolve_binary("lldb-dap", Path::new("/")).is_none()
@@ -1088,6 +1139,33 @@ fn a_late_output_of_an_ended_session_does_not_bring_it_back(cx: &mut TestAppCont
         rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(id, &event, cx)));
     }
     assert!(!dbg.read_with(&rig.cx, |d, _| d.is_live()));
+}
+
+#[gpui_kit::test]
+fn a_program_that_fails_before_any_breakpoint_says_why_in_the_window(cx: &mut TestAppContext) {
+    use ide_core::event::DebugEvent as E;
+    let mut rig = rig(cx);
+    rig.trust();
+    let file = write_project(&rig);
+    let bps = breakpoints(&mut rig);
+    let dbg = debugger(&mut rig);
+    let session = |rig: &mut Rig, id: u32, code: i32| {
+        let events = [
+            E::Started { name: "Test total".into(), adapter: "lldb-dap".into(), parent: None },
+            E::Output { category: "stderr".into(), output: "Failure: No test bundle found at path /x.xctest\n".into() },
+            E::Exited { code, signal: None },
+            E::Terminated,
+        ];
+        for event in events {
+            rig.cx.update(|_, cx| dbg.update(cx, |d, cx| d.deliver(ide_core::DebugSessionId(id), &event, cx)));
+        }
+        dbg.read_with(&rig.cx, |d, _| d.message().map(str::to_owned))
+    };
+    assert_eq!(session(&mut rig, 1, 1), None, "no breakpoint was waited for");
+    rig.cx.update(|_, cx| bps.update(cx, |b, cx| b.toggle(&file, LOOP_LINE, cx)));
+    assert_eq!(session(&mut rig, 2, 0), None, "a program that succeeds says nothing");
+    let why = "Test total ended with exit code 1 before it reached a breakpoint: Failure: No test bundle found at path /x.xctest";
+    assert_eq!(session(&mut rig, 3, 1).as_deref(), Some(why));
 }
 
 #[gpui_kit::test]

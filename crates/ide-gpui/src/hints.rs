@@ -72,7 +72,7 @@ const HOVER_DELAY: Duration = Duration::from_millis(500);
 const BULB_DELAY: Duration = Duration::from_millis(500);
 const SIGNATURE_DELAY: Duration = Duration::from_millis(120);
 
-pub(crate) const TOKEN_TYPES: [&str; 38] = [
+pub(crate) const TOKEN_TYPES: [&str; 43] = [
     "keyword",
     "comment",
     "string",
@@ -113,6 +113,11 @@ pub(crate) const TOKEN_TYPES: [&str; 38] = [
     "attribute.lifetime",
     "string.escape",
     "variable.mutable",
+    "variable.builtin",
+    "constant.builtin",
+    "function.builtin",
+    "function.call.static",
+    "attribute.member",
 ];
 
 /// What the highlighting knows of a file besides the server's tokens.
@@ -158,6 +163,7 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
             "keyword.type"
         }
         ("csharp", "keyword") if CSHARP_CONTROL.contains(&t.word) => "keyword.control",
+        ("java", "class" | "enum" | "record") if is("constructor") && is("declaration") => "function",
         ("csharp" | "java", "interface") => "type.interface",
         ("csharp" | "java" | "rust", "enum") => "type.enum",
         ("csharp", "struct") => "type.struct",
@@ -171,11 +177,25 @@ fn refined(t: &Token<'_>, file: &FileKind) -> Option<&'static str> {
             (false, true) => "property.final",
             (false, false) => "property",
         },
+        ("java", "recordComponent") => "property",
+        ("java", "annotationMember") => "attribute.member",
+        ("java", "method") if is("static") && !is("declaration") => "function.call.static",
         ("java", "variable" | "parameter") => match role()? {
             ReassignedLocal => "variable.reassigned",
             ReassignedParameter => "variable.parameter.reassigned",
             Exported => return None,
         },
+        ("go", "namespace") => "type.namespace",
+        ("go", "type") if is("defaultLibrary") => "type.builtin",
+        ("go", "function") if is("defaultLibrary") => "function.builtin",
+        ("go", "variable") if is("defaultLibrary") => "constant.builtin",
+        ("go", "variable") if is("readonly") => "constant",
+        // `console` and `document`; the names of classes keep the colour of a type.
+        ("javascript" | "typescript" | "tsx", "variable")
+            if is("defaultLibrary") && t.word.starts_with(|c: char| c.is_lowercase()) =>
+        {
+            "variable.builtin"
+        }
         // The server marks what is declared inside a function `local`: the rest belongs to the module.
         ("javascript" | "typescript" | "tsx", "variable")
             if !is("local") && !is("defaultLibrary") && role() == Some(Exported) =>
@@ -239,8 +259,8 @@ fn common(lsp_type: &str, declaration: bool, c_family: bool) -> Option<&'static 
         "string" | "regexp" => "string",
         "number" => "number",
         "operator" => "operator",
-        "class" | "struct" | "enum" | "interface" | "type" | "typeParameter" | "namespace" | "builtinType"
-        | "decorator" => "type",
+        "class" | "struct" | "enum" | "interface" | "type" | "typeParameter" | "namespace" | "builtinType" => "type",
+        "decorator" => "attribute",
         "function" | "method" if declaration => "function",
         "function" | "method" | "macro" => "function.call",
         "property" | "field" => "property",
@@ -814,6 +834,12 @@ impl CodeActionProvider for Fixes {
                             range,
                             version,
                         ));
+                        let project = host.project(&w)?;
+                        let read = |path: &std::path::Path| project.text_of(path).ok();
+                        let levels = crate::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
+                        // The pages stay last.
+                        let pages = own.iter().position(|a| crate::rustlint::opens(a).is_some()).unwrap_or(own.len());
+                        own.splice(pages..pages, levels);
                     }
                     own
                 }

@@ -72,13 +72,6 @@ pub fn painter(language: &str, path: &Path) -> Option<crate::paintedhl::Painter>
     script.then(|| std::sync::Arc::new(gradle_kotlin) as crate::paintedhl::Painter)
 }
 
-/// The painted words of the manifest at `path`.
-#[cfg(test)]
-pub(crate) fn paints_of(path: &Path, text: &str) -> crate::paintedhl::Paints {
-    let found = Manifest::of(path).expect("a manifest").paints(text).into_iter();
-    found.map(|(span, role)| (span, name_of(role))).collect()
-}
-
 fn gradle_kotlin(text: &str) -> crate::paintedhl::Paints {
     let found = Manifest::GradleKotlin.paints(text).into_iter();
     found.map(|(span, role)| (span, name_of(role))).collect()
@@ -271,9 +264,6 @@ mod tests {
     /// Every word of the table `tests/idea_colours/gradle.tsv`, in both themes, with its font and its line.
     #[test]
     fn gradle_scripts_match_the_table_of_idea() {
-        /// Kotlin calls the extension `ProjectExtensionsKt.repositories` for a lambda: the method of `Project` takes a
-        /// Groovy closure, as that of `dependencies` does, which the table has right.
-        const WRONG_THERE: &str = "repositories";
         let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
         let table = std::fs::read_to_string(crate_dir.join("tests/idea_colours/gradle.tsv")).unwrap();
         crate::syntax::register_grammars();
@@ -294,7 +284,7 @@ mod tests {
             let kotlin = manifest == Manifest::GradleKotlin;
             let at = text.find(line).unwrap_or_else(|| panic!("{line} in {file}")) + line.find(word).unwrap();
             // The parts of a coordinate are told apart on purpose.
-            if word.contains(':') || word == WRONG_THERE && kotlin {
+            if word.contains(':') {
                 continue;
             }
             read += 1;

@@ -2,8 +2,9 @@
 //! the gutter. rust-analyzer goes from a name to its declaration; what it doesn't tell is which of an action's usages
 //! binds a key and which one runs.
 
+use openidea_plugin::diagnostics::{Diagnostic, DiagnosticsProvider};
 use openidea_plugin::indexing::{Anchor, Document, DocumentIndexer, Edges};
-use openidea_plugin::{Error, Invocation, Plugin, Position, Range, register_plugin};
+use openidea_plugin::{Error, Invocation, Plugin, Position, Range, Severity, register_plugin};
 
 #[derive(Default)]
 struct Actions;
@@ -128,6 +129,35 @@ impl Source<'_> {
             }
         }
         None
+    }
+
+    /// Where the visibility before `at` starts, else `at`.
+    fn visible(&self, at: usize) -> usize {
+        self.text(0..at).trim_end().strip_suffix("pub").map_or(at, str::len)
+    }
+
+    /// The attributes right before `at`.
+    fn attributes(&self, at: usize) -> &str {
+        let mut from = at;
+        loop {
+            let before = self.text(0..from).trim_end();
+            if !before.ends_with(']') {
+                return self.text(from..at);
+            }
+            let mut depth = 0usize;
+            let open = before.bytes().rposition(|c| {
+                match c {
+                    b']' => depth += 1,
+                    b'[' => depth -= 1,
+                    _ => {}
+                }
+                depth == 0
+            });
+            match open.filter(|open| before[..*open].ends_with('#')) {
+                Some(open) => from = open - 1,
+                None => return self.text(from..at),
+            }
+        }
     }
 
     /// The parts of what is between the brackets at `open`, cut at its commas. Those of a closure's parameters are
@@ -290,6 +320,152 @@ pub fn places(text: &str) -> Vec<Place> {
     out
 }
 
+/// `KeyBinding::new("ctrl-o", Open, context)` with its key written out.
+struct Binding {
+    keys: String,
+    /// The action and the context as they are written, without spaces.
+    action: String,
+    context: String,
+    /// The string of the key, in bytes.
+    at: std::ops::Range<usize>,
+    /// Where the block it is in opens.
+    block: usize,
+    /// Below a `cfg` or in an arm of a `match`: it may not be there together with the others.
+    conditional: bool,
+}
+
+/// The keystrokes of a binding in one spelling: `Shift-Ctrl-O` is `ctrl-shift-o`, and so is `ctrl-O`.
+fn keystrokes(keys: &str) -> String {
+    let stroke = |stroke: &str| {
+        // `ctrl--` binds the minus.
+        let (modifiers, key) = match stroke.strip_suffix("--") {
+            Some(modifiers) => (modifiers, "-"),
+            None => stroke.rsplit_once('-').filter(|(_, key)| !key.is_empty()).unwrap_or(("", stroke)),
+        };
+        let mut all: Vec<String> = modifiers.split('-').filter(|m| !m.is_empty()).map(str::to_lowercase).collect();
+        if key.len() == 1 && key.as_bytes()[0].is_ascii_uppercase() {
+            all.push("shift".into());
+        }
+        for modifier in &mut all {
+            if matches!(modifier.as_str(), "super" | "win") {
+                *modifier = "cmd".into();
+            }
+        }
+        all.sort();
+        all.dedup();
+        all.push(key.to_lowercase());
+        all.join("-")
+    };
+    keys.split_whitespace().map(stroke).collect::<Vec<_>>().join(" ")
+}
+
+/// The bindings of a file whose key is a string, those of its tests left out.
+fn bindings(text: &str) -> Vec<Binding> {
+    let code = code(text);
+    let source = Source { code: &code };
+    let squeezed = |range: std::ops::Range<usize>| text[range].split_whitespace().collect::<String>();
+    let mut out = Vec::new();
+    let tests: Vec<_> = (source.words("mod").into_iter())
+        .filter(|at| {
+            source.attributes(source.visible(*at)).split_whitespace().collect::<String>().contains("cfg(test)")
+        })
+        .filter_map(|at| {
+            let open = at + code[at..].iter().position(|c| *c == b'{')?;
+            Some(open..source.close(open)?)
+        })
+        .collect();
+    for at in source.words("KeyBinding").into_iter().filter(|at| !tests.iter().any(|t| t.contains(at))) {
+        let open = at + "KeyBinding::new".len();
+        if !code[at..].starts_with(b"KeyBinding::new(") {
+            continue;
+        }
+        let arguments = source.arguments(open);
+        let [keys, action, context, ..] = &arguments[..] else { continue };
+        let from = keys.start + text[keys.clone()].len() - text[keys.clone()].trim_start().len();
+        let written = text[keys.clone()].trim();
+        let Some(written) = written.strip_prefix('"').and_then(|k| k.strip_suffix('"')) else { continue };
+        if written.contains(['\\', '"']) || written.trim().is_empty() {
+            continue;
+        }
+        // Back to the block around it, and to the start of its statement there.
+        let (mut depth, mut block, mut statement) = (0usize, None, None);
+        for (i, c) in code[..at].iter().enumerate().rev() {
+            match c {
+                b')' | b']' | b'}' => depth += 1,
+                b'(' | b'[' => depth = depth.saturating_sub(1),
+                b'{' if depth == 0 => {
+                    block = Some(i);
+                    break;
+                }
+                b'{' => depth -= 1,
+                b';' if depth == 0 && statement.is_none() => statement = Some(i),
+                _ => {}
+            }
+        }
+        let Some(block) = block else { continue };
+        let before = source.text(statement.unwrap_or(block)..at);
+        let conditional = before.contains("cfg!(")
+            || before.contains("=>")
+            || before.trim_start_matches([';', '{', ' ', '\n', '\t', '\r']).starts_with("#[cfg")
+            || source.attributes(at).contains("cfg");
+        out.push(Binding {
+            keys: keystrokes(written),
+            action: squeezed(action.clone()),
+            context: squeezed(context.clone()),
+            at: from..from + written.len() + 2,
+            block,
+            conditional,
+        });
+    }
+    out
+}
+
+/// The bindings of one key to another action in the same context, each with the one before it, as indices: GPUI tries the
+/// later first, and the earlier only when nothing handles that. Two actions that share several keys do so on purpose:
+/// Stop and Stop Debugging, of which one is handled at a time.
+fn conflicts(all: &[Binding]) -> Vec<(usize, usize)> {
+    // Taking a key away on purpose.
+    let off = |b: &Binding| ["NoAction", "Unbind"].iter().any(|n| b.action.contains(n));
+    let beside = |a: &Binding, b: &Binding| a.block == b.block && a.context == b.context;
+    let mut found = Vec::new();
+    for (new, binding) in all.iter().enumerate().filter(|(_, b)| !b.conditional && !off(b)) {
+        let same = |b: &Binding| !b.conditional && beside(b, binding) && b.keys == binding.keys;
+        let Some(old) = all[..new].iter().rposition(same) else { continue };
+        let before = &all[old];
+        if off(before) || before.action == binding.action {
+            continue;
+        }
+        let shared = all.iter().filter(|b| beside(b, binding) && b.action == before.action && b.keys != binding.keys);
+        let on_purpose = shared
+            .into_iter()
+            .any(|a| all.iter().any(|b| beside(b, binding) && b.action == binding.action && b.keys == a.keys));
+        if !on_purpose {
+            found.push((old, new));
+        }
+    }
+    found
+}
+
+impl DiagnosticsProvider for Actions {
+    fn diagnostics(&mut self, doc: &openidea_plugin::diagnostics::Document) -> Vec<Diagnostic> {
+        let text = &doc.text;
+        let all = bindings(text);
+        let found = conflicts(&all).into_iter().map(|(old, new)| {
+            let (old, new) = (&all[old], &all[new]);
+            let place = Place { role: Role::Key, action: String::new(), at: new.at.clone() };
+            let range = ranges(text, &[place])[0];
+            let line = text[..old.at.start].matches('\n').count() + 1;
+            let keys = text[new.at.clone()].trim_matches('"').to_owned();
+            let message = format!(
+                "{keys} is bound to {} in the same context on line {line}, which runs only when nothing handles {}",
+                old.action, new.action
+            );
+            Diagnostic::new(range, Severity::Warning, message).code("key-conflict")
+        });
+        found.collect()
+    }
+}
+
 /// The positions of `places`, which are in order.
 fn ranges(text: &str, places: &[Place]) -> Vec<Range> {
     let (mut at, mut position) = (0, Position { line: 0, character: 0 });
@@ -330,7 +506,7 @@ impl DocumentIndexer for Actions {
     }
 }
 
-register_plugin!(Actions, indexing);
+register_plugin!(Actions, indexing, diagnostics);
 
 #[cfg(test)]
 mod tests {
@@ -364,6 +540,77 @@ mod tests {
                         fn go(&mut self, action: &Go, _: &mut Window, cx: &mut Context<Self>) {}\nfn quit(_: &Quit, cx: &mut App) {}\n\
                         fn on_action(x: &Nothing) {}";
         assert_eq!(found(handlers), named(Role::Handler, &["Open", "Close", "Go", "Quit", "Tab"]));
+    }
+
+    fn clashes(text: &str) -> Vec<String> {
+        let all = bindings(text);
+        let shown = |(old, new): (usize, usize)| format!("{}: {} {}", all[new].keys, all[old].action, all[new].action);
+        conflicts(&all).into_iter().map(shown).collect()
+    }
+
+    #[test]
+    fn one_key_for_two_actions_in_one_context_is_a_conflict() {
+        let text = "fn keys(cx: &mut App) {\n    let ws = Some(\"Workspace\");\n    cx.bind_keys([\n\
+                    KeyBinding::new(\"ctrl-shift-o\", Open, ws),\n\
+                    KeyBinding::new(\"Shift-ctrl-O\", app::Close, ws),\n\
+                    KeyBinding::new(\"ctrl--\", ZoomOut, None), KeyBinding::new(\"ctrl-k ctrl-c\", A, None),\n    ]);\n\
+                    cx.bind_keys([KeyBinding::new(\"ctrl--\", Go { to: 1 }, None), KeyBinding::new(\"ctrl-k ctrl-C\", B, None)]);\n}\n";
+        assert_eq!(clashes(text), ["ctrl-shift-o: Open app::Close", "ctrl--: ZoomOut Go{to:1}"]);
+        let doc = openidea_plugin::diagnostics::Document {
+            path: "/p/a.rs".into(),
+            language: "rust".into(),
+            text: text.into(),
+            version: 1,
+        };
+        let problems = Actions.diagnostics(&doc);
+        let first = &problems[0];
+        assert_eq!(
+            first.message,
+            "Shift-ctrl-O is bound to Open in the same context on line 4, which runs only when nothing handles app::Close"
+        );
+        assert_eq!((first.range.start, first.range.end.character), (Position { line: 4, character: 16 }, 30));
+    }
+
+    #[test]
+    fn bindings_that_do_not_meet_are_no_conflict() {
+        for text in [
+            // Another context, the same action, a key taken away.
+            "fn f() { [KeyBinding::new(\"a\", A, None), KeyBinding::new(\"a\", B, Some(\"Editor\"))] }",
+            "fn f() { [KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"a\", A, ws)] }",
+            "fn f() { [KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"a\", NoAction {}, ws), KeyBinding::new(\"a\", B, ws)] }",
+            // Another keymap, another branch, another system.
+            "fn f() { [KeyBinding::new(\"a\", A, ws)] } fn g() { [KeyBinding::new(\"a\", B, ws)] }",
+            "fn f() { if x { [KeyBinding::new(\"a\", A, ws)] } else { [KeyBinding::new(\"a\", B, ws)] } }",
+            "fn f() { match x { 1 => KeyBinding::new(\"a\", A, ws), _ => KeyBinding::new(\"a\", B, ws) } }",
+            "fn f() { [#[cfg(target_os = \"macos\")] KeyBinding::new(\"a\", A, ws), #[cfg(any(windows, unix))] KeyBinding::new(\"a\", B, ws)] }",
+            "fn f() { #[cfg(unix)] cx.bind_keys([KeyBinding::new(\"b\", C, ws), KeyBinding::new(\"a\", A, ws)]);\n cx.bind_keys([KeyBinding::new(\"a\", B, ws)]); }",
+            // Two actions that share their keys, here and on another system; a test.
+            "fn f() { [#[cfg(unix)] KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"b\", A, ws), #[cfg(unix)] KeyBinding::new(\"a\", B, ws), KeyBinding::new(\"b\", B, ws)] }",
+            "#[cfg(test)]\npub mod tests { fn f() { [KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"a\", B, ws)] } }",
+            // A key that is not written here, and keys that only look alike.
+            "fn f() { [KeyBinding::new(key, A, ws), KeyBinding::new(key, B, ws), KeyBinding::new(\"ctrl-a\", A, ws), KeyBinding::new(\"secondary-a\", B, ws)] }",
+            "fn f() { KeyBinding::new(\"",
+        ] {
+            assert_eq!(clashes(text), [""; 0], "{text}");
+        }
+    }
+
+    /// `GPUI_SOURCES=<folder> cargo test -- --ignored --nocapture` lists the conflicts of real code.
+    #[test]
+    #[ignore = "reads a folder of sources"]
+    fn conflicts_of_a_folder() {
+        let mut open = vec![std::path::PathBuf::from(std::env::var("GPUI_SOURCES").unwrap())];
+        let mut count = 0;
+        while let Some(path) = open.pop() {
+            if path.is_dir() && !path.ends_with("target") {
+                open.extend(std::fs::read_dir(path).unwrap().flatten().map(|e| e.path()));
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                let text = std::fs::read_to_string(&path).unwrap_or_default();
+                count += bindings(&text).len();
+                clashes(&text).iter().for_each(|c| println!("{}: {c}", path.display()));
+            }
+        }
+        println!("{count} bindings");
     }
 
     #[test]

@@ -377,26 +377,24 @@ mod tests {
     }
 
     /// The colour and font of a word in a file as the editor paints it, as the tables of `tests/idea_colours` write them.
-    fn shown(language: &str, text: &str, paints: &Paints, at: usize, dark: bool) -> String {
+    fn shown(text: &str, paints: &Paints, at: usize, dark: bool) -> String {
         use gpui_kit::component::highlighter::{HighlightTheme, SyntaxHighlighter};
         crate::syntax::register_grammars();
         let config = crate::theme::config(dark).highlight.expect("highlight");
         let mut theme = (*HighlightTheme::default_dark()).clone();
         theme.style = config;
-        let mut base = SyntaxHighlighter::new(language);
+        let mut base = SyntaxHighlighter::new("kotlin");
         base.update(None, &Rope::from_str(text), None);
-        let style = |name: &str| theme.style.syntax.style_in(language, name).unwrap_or_default();
+        let style = |name: &str| theme.style.syntax.style_in("kotlin", name).unwrap_or_default();
         let whole = 0..text.len();
-        let mut runs = base.styles(&whole, &theme);
-        if language == "kotlin" {
-            let lexemes = Lexemes::new(&Rope::from_str(text));
-            runs = filled(runs, |run| lexemes.has_word(run), || lexemes.paints(), style);
-        }
+        let runs = base.styles(&whole, &theme);
+        let lexemes = Lexemes::new(&Rope::from_str(text));
+        let runs = filled(runs, |run| lexemes.has_word(run), || lexemes.paints(), style);
         let runs = over(runs, paints, &whole, style);
         let found = runs.into_iter().find(|(run, _)| run.contains(&at)).map(|(_, style)| style).unwrap_or_default();
         let plain = theme.style.syntax.style("variable").and_then(|s| s.color);
         let color = found.color.or(plain).expect("the colour of text");
-        let mut out = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(color)) >> 8);
+        let mut out = crate::ideacolours::hex(color);
         if found.font_style == Some(gpui_kit::FontStyle::Italic) {
             out += " italic";
         }
@@ -419,7 +417,7 @@ mod tests {
     }
 
     /// The rows of a table that the editor shows in another way, as `file: word is …, in IDEA …`.
-    fn differences(table: &str, paint: impl Fn(&str, &str) -> (&'static str, Paints)) -> Vec<String> {
+    fn differences(table: &str, paint: impl Fn(&str) -> Paints) -> Vec<String> {
         let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures");
         let mut out = Vec::new();
         for row in table.lines().filter(|l| !l.starts_with('#')) {
@@ -432,7 +430,7 @@ mod tests {
             let text = std::fs::read_to_string(fixtures.join(file)).unwrap().replace("\r\n", "\n");
             let start = text.find(line).unwrap_or_else(|| panic!("{file}: {line}"));
             let at = start + line.find(word).unwrap() + (word.len() - word.trim_start().len());
-            let (language, paints) = paint(file, &text);
+            let paints = paint(&text);
             for (is_dark, cell) in [(true, dark), (false, light)] {
                 // The tables have the colour of an underline; the editor's has that of its word.
                 let (cell, underline) = match cell.split_once(" underline") {
@@ -440,7 +438,7 @@ mod tests {
                     None => (cell, ""),
                 };
                 let want = cell.replace("text", "#080808") + underline;
-                let have = shown(language, &text, &paints, at, is_dark);
+                let have = shown(&text, &paints, at, is_dark);
                 if !alike(&have, &want) {
                     let name = Path::new(file).file_name().unwrap().to_string_lossy().into_owned();
                     out.push(format!("{name}: {} is {have}, in IDEA {want}", word.trim()));
@@ -452,14 +450,14 @@ mod tests {
     }
 
     /// Word by word as IntelliJ IDEA has it, but for what takes more than the file to know, and for the functions of
-    /// routes, which Ktor does not mark as the table assumes.
+    /// routes, which Ktor marked up to 3.3.1: the table is for the 3.6 of the fixture.
     #[test]
     fn kotlin_has_the_colours_of_idea_word_by_word() {
         let table = include_str!("../tests/idea_colours/kotlin.tsv");
         let with = |version: KtorVersion| {
-            let paint = |_: &str, text: &str| {
+            let paint = |text: &str| {
                 let found = ide_language::kotlin_paints(text, version).into_iter();
-                ("kotlin", found.map(|(range, role)| (range, name_of(role))).collect::<Paints>())
+                found.map(|(range, role)| (range, name_of(role))).collect::<Paints>()
             };
             let found = differences(table, paint);
             let mut words: Vec<String> = found.iter().map(|d| d.split(" is ").next().unwrap().to_owned()).collect();
@@ -473,14 +471,14 @@ mod tests {
             "OrderRoutes.kt: order",
             "Library.kt: libraryModule",
             "Orders.kt: LAZY",
+            // `doctags.rs` colours documentation.
+            "Application.kt: Started",
         ];
-        // `Route` has no `@KtorDsl` in any Ktor 3, and so neither have functions on it that are not marked themselves.
-        let unmarked = ["OrderRoutes.kt: orderById", "OrderRoutes.kt: authenticate"];
         // Marked up to 3.3.1: https://github.com/ktorio/ktor/blob/3.3.2/ktor-server/ktor-server-core/common/src/io/ktor/server/routing/RoutingNode.kt
         let until_3_3_1 = ["OrderRoutes.kt: route", "OrderRoutes.kt: get", "OrderRoutes.kt: delete"];
         for (version, known) in [
-            (KtorVersion(3, 3, 1), [&of_others[..], &unmarked].concat()),
-            (KtorVersion(3, 6, 0), [&of_others[..], &unmarked, &until_3_3_1].concat()),
+            (KtorVersion(3, 3, 1), [&of_others[..], &until_3_3_1].concat()),
+            (KtorVersion(3, 6, 0), of_others.to_vec()),
         ] {
             let (mut words, found) = with(version);
             let mut known: Vec<String> = known.into_iter().map(str::to_owned).collect();
@@ -526,18 +524,8 @@ suspend fun g() { return f(null, 'c') }
             let want =
                 crate::theme::config(true).highlight.expect("highlight").syntax.style(name).and_then(|s| s.color);
             let want = format!("#{:06x}", u32::from(gpui_kit::Rgba::from(want.expect("a colour"))) >> 8);
-            assert_eq!(&shown("kotlin", broken, &none, at, true)[..7], want, "{word}");
+            assert_eq!(&shown(broken, &none, at, true)[..7], want, "{word}");
         }
-    }
-
-    #[test]
-    fn gradle_has_the_colours_of_idea_word_by_word() {
-        let table = include_str!("../tests/idea_colours/gradle.tsv");
-        let found = differences(table, |file, text| {
-            let language = if file.ends_with(".kts") { "kotlin" } else { "groovy" };
-            (language, crate::manifesthl::paints_of(Path::new(file), text))
-        });
-        assert!(found.is_empty(), "{}", found.join("\n"));
     }
 
     #[test]

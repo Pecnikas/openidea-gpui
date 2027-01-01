@@ -70,6 +70,11 @@ impl Sources {
         source: &Value,
     ) {
         let reference = source["sourceReference"].as_i64().filter(|id| *id > 0);
+        // Disassembly from LLDB: the line is one of that text, not of the file whose breakpoint was hit.
+        let path = source["path"].as_str();
+        if crate::is_native(&session.adapter) && path.is_some_and(|p| crate::is_pseudo_path(Some(source), p)) {
+            return;
+        }
         if let Some(path) = self.hit(thread, stop, frame) {
             if let Some(id) = reference {
                 self.references.lock().insert(id, (path.clone(), None));
