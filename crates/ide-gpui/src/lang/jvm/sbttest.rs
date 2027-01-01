@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 macro_rules! patterns {
     ($($name:ident = $re:literal;)*) => {
-        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());)*
+        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));)*
     };
 }
 

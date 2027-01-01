@@ -8,6 +8,8 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod output;
 
 pub mod framing {
