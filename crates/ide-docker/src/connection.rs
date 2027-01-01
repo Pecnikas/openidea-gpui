@@ -3,7 +3,7 @@
 //! like in IDEA: `docker.json` in the app data directory; registry passwords
 //! live beside it in an owner-only `docker-passwords.json`.
 
-use ide_core::{IdeError, IdeResult};
+use ide_core::{IdeError, IdeResult, user_file};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::BTreeMap;
@@ -208,7 +208,9 @@ pub fn save_settings(data_dir: &Path, settings: &DockerSettings) -> IdeResult<()
         }
     }
     let bytes = serde_json::to_vec_pretty(settings).map_err(|e| IdeError::internal(e.to_string()))?;
-    write_file(&data_dir.join(SETTINGS_FILE), &bytes, false)?;
+    let file = data_dir.join(SETTINGS_FILE);
+    user_file::keep_damaged::<DockerSettings>(&file)?;
+    write_file(&file, &bytes, false)?;
     // Forget passwords of registries that are gone.
     let mut passwords = read_passwords(data_dir);
     let before = passwords.len();
@@ -222,7 +224,9 @@ fn read_passwords(data_dir: &Path) -> BTreeMap<String, String> {
 
 fn write_passwords(data_dir: &Path, all: &BTreeMap<String, String>) -> IdeResult<()> {
     let bytes = serde_json::to_vec_pretty(all).map_err(|e| IdeError::internal(e.to_string()))?;
-    write_file(&data_dir.join(PASSWORDS_FILE), &bytes, true)
+    let file = data_dir.join(PASSWORDS_FILE);
+    user_file::keep_damaged::<BTreeMap<String, String>>(&file)?;
+    write_file(&file, &bytes, true)
 }
 
 pub fn registry_password(data_dir: &Path, id: &str) -> Option<String> {
@@ -478,5 +482,20 @@ mod tests {
             DockerConnection { endpoint: DockerEndpoint::Socket { path: "/var/run/docker.sock".into() }, ..injected() };
         save_settings(dir, &DockerSettings { connections: vec![repointed.clone()], registries: Vec::new() }).unwrap();
         assert_eq!(load_settings(dir).connections, vec![repointed]);
+    }
+
+    #[test]
+    fn damaged_settings_and_passwords_are_kept_beside_the_new_ones() {
+        let tmp = tempfile::tempdir().unwrap();
+        for name in [SETTINGS_FILE, PASSWORDS_FILE] {
+            std::fs::write(tmp.path().join(name), "{\"a\": [").unwrap();
+        }
+        save_settings(tmp.path(), &load_settings(tmp.path())).unwrap();
+        set_registry_password(tmp.path(), "r", Some("p")).unwrap();
+        assert_eq!(registry_password(tmp.path(), "r").as_deref(), Some("p"));
+        for name in [SETTINGS_FILE, PASSWORDS_FILE] {
+            let kept = tmp.path().join(format!("{name}.damaged"));
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), "{\"a\": [", "{name}");
+        }
     }
 }

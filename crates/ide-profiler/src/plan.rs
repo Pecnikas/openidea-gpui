@@ -735,7 +735,9 @@ mod tests {
             other => panic!("{other:?}"),
         }
         // Under uv the project's manager owns the environment: no pip command.
-        let uv = cfg("python", "uv", &["run", "python", "main.py"]);
+        let uv = dir.path().join("uv").to_string_lossy().into_owned();
+        std::fs::write(&uv, "").unwrap();
+        let uv = cfg("python", &uv, &["run", "python", "main.py"]);
         assert!(matches!(
             prepare(dir.path(), &uv, dir.path(), ProfileMode::Cpu, "yappi"),
             ProfilePrepared::MissingTool { install: None, .. }

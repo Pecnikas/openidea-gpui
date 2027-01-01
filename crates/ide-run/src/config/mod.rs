@@ -401,7 +401,7 @@ fn write_array(path: &Path, key: &str, configs: &[&RunConfig], suppressed: Optio
         fs::create_dir_all(dir)?;
     }
     // The project watcher skips this writer's temporary file, which Git doesn't ignore.
-    ide_vfs::write_atomic(path, text.as_bytes())?;
+    ide_core::atomic_file::write_atomic(path, text.as_bytes())?;
     Ok(())
 }
 
@@ -413,18 +413,18 @@ fn ignore_local(root: &Path) -> IdeResult<()> {
 /// Adds `entry` to `.openidea/.gitignore` unless it is already listed.
 pub(crate) fn ignore_private(root: &Path, entry: &str) -> IdeResult<()> {
     let file = project_dir::path(root, ".gitignore");
-    let current = fs::read_to_string(&file).unwrap_or_default();
-    if current.lines().any(|l| l.trim() == entry) {
+    // Bytes: the user's own lines stay as they are in any encoding.
+    let mut text = ide_core::user_file::read(&file)?.unwrap_or_default();
+    if String::from_utf8_lossy(&text).lines().any(|l| l.trim() == entry) {
         return Ok(());
     }
-    let mut text = current;
     if text.is_empty() {
-        text.push_str("# Per-user IDE state\n");
-    } else if !text.ends_with('\n') {
-        text.push('\n');
+        text.extend_from_slice(b"# Per-user IDE state\n");
+    } else if !text.ends_with(b"\n") {
+        text.push(b'\n');
     }
-    text.push_str(entry);
-    text.push('\n');
+    text.extend_from_slice(entry.as_bytes());
+    text.push(b'\n');
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -486,6 +486,17 @@ mod tests {
         assert_eq!(e.kind, ErrorKind::InvalidInput, "{shown}");
         assert_eq!(fs::read(path).unwrap(), damaged, "{shown}");
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1, "{shown}");
+    }
+
+    #[test]
+    fn a_gitignore_in_another_encoding_keeps_its_lines() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = project_dir::path(dir.path(), ".gitignore");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"/caf\xe9/").unwrap();
+        ignore_private(dir.path(), "/bin/").unwrap();
+        ignore_private(dir.path(), "/bin/").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"/caf\xe9/\n/bin/\n");
     }
 
     #[test]

@@ -168,19 +168,19 @@ pub struct Ledger {
 }
 
 impl Ledger {
-    /// Loads `<dir>/grants.json`; a missing or unreadable file gives an empty
-    /// ledger with `needs_migration()` true.
+    /// Loads `<dir>/grants.json`. A missing file gives an empty ledger with `needs_migration()` true; one that
+    /// cannot be read an empty ledger, which asks for every permission again.
     pub fn load(dir: &Path) -> Self {
         let path = dir.join(LEDGER_FILE);
-        let file: Option<File> = std::fs::read_to_string(&path).ok().and_then(|s| match serde_json::from_str(&s) {
-            Ok(f) => Some(f),
-            Err(e) => {
+        let read = std::fs::read(&path);
+        let existed = !matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound);
+        let read = read.and_then(|bytes| Ok(serde_json::from_slice::<File>(&bytes)?));
+        let file = read.unwrap_or_else(|e| {
+            if existed {
                 tracing::warn!("{}: {e}; starting with an empty grant ledger", path.display());
-                None
             }
+            File::default()
         });
-        let existed = file.is_some();
-        let file = file.unwrap_or_default();
         Self { path: Some(path), migrated: file.migrated || existed, grants: file.grants.into_iter().collect() }
     }
 
@@ -894,6 +894,13 @@ mod tests {
         assert!(l.set(&r.subject, &cap, false));
         assert!(l.get(&r.subject).unwrap().setting_fs_paths.is_empty());
         assert!(!l.forget_setting_fs_path(&r.subject, &cap));
+    }
+
+    #[test]
+    fn a_damaged_ledger_grants_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(LEDGER_FILE), "{\"grants\": [").unwrap();
+        assert!(!Ledger::load(tmp.path()).needs_migration(), "not the plugins of before the ledger");
     }
 
     #[test]

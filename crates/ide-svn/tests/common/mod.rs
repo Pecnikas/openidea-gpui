@@ -89,6 +89,10 @@ pub fn repo() -> Option<Repo> {
     Some(repo)
 }
 
+/// English messages, and names of every script even where the machine that runs the tests has no locale set.
+pub const TERMINAL_LOCALE: [(&str, &str); 2] =
+    [("LC_MESSAGES", "C"), ("LC_CTYPE", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })];
+
 impl Repo {
     /// Runs svn for setup, the way a user in a terminal would.
     pub fn svn(&self, cwd: &Path, args: &[&str]) -> String {
@@ -98,8 +102,8 @@ impl Repo {
             .arg("--config-dir")
             .arg(config_dir())
             .current_dir(cwd)
+            .envs(TERMINAL_LOCALE)
             .env_remove("LC_ALL")
-            .env("LC_MESSAGES", "C")
             .output()
             .unwrap();
         assert!(out.status.success(), "svn {args:?}: {}", String::from_utf8_lossy(&out.stderr));

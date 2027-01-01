@@ -6,6 +6,7 @@ use crate::java::tomcat::artifact::{deployment, deployment_configs, recorded_art
 use crate::java::tomcat::context::{context_name, deployed_context_xml_with_descriptor};
 use crate::java::tomcat::installation::effective_base_dir;
 use ide_core::IdeResult;
+use ide_core::atomic_file::write_atomic_unsynced;
 use std::fs;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -148,6 +149,7 @@ pub fn deployment_action(
         d.extras.params.get("contextDescriptor").map(|s| s.trim()).filter(|s| !s.is_empty()).map(|s| root.join(s));
     let xml = deployed_context_xml_with_descriptor(&doc, custom_descriptor.as_deref(), !debug)?;
     fs::create_dir_all(&contexts)?;
-    fs::write(contexts.join(format!("{descriptor_name}.xml")), xml)?;
+    // The running Tomcat watches this folder and deploys what it reads.
+    write_atomic_unsynced(&contexts.join(format!("{descriptor_name}.xml")), xml.as_ref())?;
     resolve_deployment_info(root, &base, d, idx)
 }
