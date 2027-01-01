@@ -2,11 +2,11 @@
 //! any code block runs on its own when it is a command the IDE knows. The gutter part is in `decor.rs`.
 
 use crate::app::locale;
-use crate::edit::actions::line_end;
-use crate::edit::actions::line_start;
 use crate::lang::jvm::build::{GRADLE_SCRIPTS, GRADLE_SETTINGS};
 use ide_core::settings::MarkdownCommandDirectory;
 use ide_run::RunConfig;
+use ide_text::line_end;
+use ide_text::line_start;
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;

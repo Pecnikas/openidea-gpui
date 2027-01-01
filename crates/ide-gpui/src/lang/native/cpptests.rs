@@ -607,7 +607,7 @@ static TEST_DECL: LazyLock<Regex> = LazyLock::new(|| {
         r"((?:DOCTEST_)?TEST_CASE(?:_TEMPLATE(?:_DEFINE)?)?|SCENARIO|TEMPLATE_(?:PRODUCT_|LIST_)?TEST_CASE(?:_SIG)?)\s*\(\s*",
         r"((?:DOCTEST_)?TEST_CASE_FIXTURE|TEST_CASE_METHOD|TEST_CASE_PERSISTENT_FIXTURE|SCENARIO_METHOD|TEMPLATE_(?:PRODUCT_|LIST_)?TEST_CASE_METHOD(?:_SIG)?)\s*\(",
     ))
-    .unwrap()
+    .expect("a valid pattern")
 });
 static LITERAL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#""((?:[^"\\]|\\.)*)""#).expect("a valid pattern"));
 static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\(.)").expect("a valid pattern"));

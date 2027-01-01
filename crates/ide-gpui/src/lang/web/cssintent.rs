@@ -1,10 +1,10 @@
 //! Introduce ruleset in Show Context Actions (Alt+Enter) on declarations of a CSS, SCSS or Less rule: moves them to a
 //! new rule with the same selector, where that changes nothing of what the browser computes.
 
-use crate::edit::actions::line_start;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
+use ide_text::line_start;
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
