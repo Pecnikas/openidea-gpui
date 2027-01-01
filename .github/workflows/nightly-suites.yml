@@ -6,6 +6,8 @@ name: Test suites in containers
 on:
   schedule:
     - cron: "47 4 * * *"
+  push:
+    branches: [test/suite-python-nightly-trial]
   workflow_dispatch:
     inputs:
       suites:
