@@ -381,8 +381,9 @@ pub fn backspace(text: &str, caret: usize) -> Option<Change> {
 }
 
 /// A comment that programs read at the top of the file; it is not about the entry below it.
-static DIRECTIVE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^#(!|cloud-config|\s*(yaml-language-server:|\$schema:|yamllint\s))").unwrap());
+static DIRECTIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^#(!|cloud-config|\s*(yaml-language-server:|\$schema:|yamllint\s))").expect("a valid pattern")
+});
 
 /// The line that ends the text of `node`.
 fn content_end(text: &str, outline: &Outline, node: usize) -> usize {
@@ -456,8 +457,9 @@ pub fn move_entry(text: &str, caret: usize, up: bool) -> Option<Change> {
 }
 
 /// `server.ssl.enabled`, optionally with the colon. Not `app.kubernetes.io/name`, one key, or `10.0.0.1`.
-static KEY_SEQUENCE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^[\p{L}_$][\p{L}\p{N}_$-]*(?:\.[\p{L}\p{N}_$][\p{L}\p{N}_$-]*)+:?\s*$").unwrap());
+static KEY_SEQUENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[\p{L}_$][\p{L}\p{N}_$-]*(?:\.[\p{L}\p{N}_$][\p{L}\p{N}_$-]*)+:?\s*$").expect("a valid pattern")
+});
 
 /// Where keys pasted at the caret go: beside an entry of a mapping, or under a key without a value.
 enum Target {
@@ -565,7 +567,7 @@ pub fn paste_keys(text: &str, caret: usize, pasted: &str, unit: usize) -> Option
 static KEY_LINE: LazyLock<Regex> = LazyLock::new(|| {
     let key = r#"(?:"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'|[^#\s](?:[^\s:#]|:\S|\S#|\s+[^\s#:])*?)"#;
     let opens = r"(?P<opens>(?:\s+[&!]\S*)*(?:\s+(?P<scalar>[|>][-+\d]{0,2}))?)(?:\s+#.*|\s*)$";
-    Regex::new(&format!(r"^(?P<markers>(?:- +)*){key}\s*:(?:{opens}|\s)")).unwrap()
+    Regex::new(&format!(r"^(?P<markers>(?:- +)*){key}\s*:(?:{opens}|\s)")).expect("a valid pattern")
 });
 
 /// The column a block was copied from when its first line `first` came without its indentation and holds a script

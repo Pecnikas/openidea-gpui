@@ -8,16 +8,17 @@ use std::sync::LazyLock;
 const MAX_QUERY: usize = 200;
 const MAX_POWER_BITS: u64 = 4096;
 
-static PLAIN_NUMBER: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^[+-]?[0-9.]+$").unwrap());
+static PLAIN_NUMBER: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"^[+-]?[0-9.]+$").expect("a valid pattern"));
 /// `2026-12-23`, `23/12/2026` and `2026-12` name a file more often than a calculation.
 static DATE: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(
         r"^(?:[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}|[0-9]{4}/[0-9]{1,2}/[0-9]{1,2}|[0-9]{1,2}-[0-9]{1,2}-[0-9]{4}|[0-9]{1,2}/[0-9]{1,2}/[0-9]{4}|(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2]))$",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 static NUMBER: LazyLock<regex::Regex> =
-    LazyLock::new(|| regex::Regex::new(r"^(?i:0x([0-9a-f]+)|0b([01]+)|([0-9]*)\.?([0-9]*))").unwrap());
+    LazyLock::new(|| regex::Regex::new(r"^(?i:0x([0-9a-f]+)|0b([01]+)|([0-9]*)\.?([0-9]*))").expect("a valid pattern"));
 
 /// An exact fraction: decimals add up without rounding noise, and 64-bit integers keep every digit.
 type Fraction = BigRational;
