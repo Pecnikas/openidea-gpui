@@ -172,7 +172,7 @@ jobs:
       - name: yaml-language-server (ide-host)
         if: matrix.language == 'yaml'
         working-directory: crates/ide-host
-        run: ../../e2e-bin/lang yaml_e2e:: --ignored --test-threads=1
+        run: "../../e2e-bin/lang yaml_e2e:: --ignored --test-threads=1"
       - name: Gradle sync
         if: matrix.language == 'kotlin'
         working-directory: crates/ide-host
