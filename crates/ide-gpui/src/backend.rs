@@ -25,7 +25,7 @@ use std::time::Duration;
 /// How long a quit or a termination signal waits for the host to stop its children.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
-pub const IDENTITY: &str = "io.github.pecnikas.openidea-gpui";
+pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
 
 pub const ENV_CONFIG_DIR: &str = "OPENIDEA_GPUI_CONFIG_DIR";

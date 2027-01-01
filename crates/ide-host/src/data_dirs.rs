@@ -5,6 +5,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The app's id, which names its settings and data folders.
+pub const APP_ID: &str = "io.github.pecnikas.openidea-gpui";
+
 /// Moves the rebuildable local data (tools, language servers, indexes, caches).
 pub const LOCAL_DATA_ENV: &str = "OPENIDEA_LOCAL_DATA_DIR";
 /// Moves the configuration (settings, recent projects, language definitions, window state).

@@ -44,7 +44,7 @@ The plugin API is defined in [`wit/`](../wit/) (`openidea:plugin@1.28.0`, world
 The `openidea-plugin` tool scaffolds, builds, checks and links plugins:
 
 ```sh
-cargo install --locked --git https://github.com/l0ng-ai/openidea ide-host --bin openidea-plugin
+cargo install --locked --git https://github.com/Pecnikas/openidea-gpui ide-host --bin openidea-plugin
 # in a checkout of this repository: cargo install --path crates/ide-host --bin openidea-plugin
 
 openidea-plugin new my-plugin                          # Rust command plugin (SDK)
@@ -75,7 +75,7 @@ plugin API and WASI and links against the IDE's: every function it imports
 exists with the same signature, and it exports the plugin world. It prints what the user will be asked to grant.
 
 `link` adds the folder to `links.json` in the IDE's plugins directory
-(`$OPENIDEA_PLUGINS_DIR`, default `<app-data>/ai.l0ng.openidea/plugins`). Linked
+(`$OPENIDEA_PLUGINS_DIR`, default `<app-data>/io.github.pecnikas.openidea-gpui/plugins`). Linked
 plugins are read from the folder itself, so the edit loop is `build` then
 Settings › Plugins › _Reload_. `unlink` and `links` undo and list.
 
@@ -1288,7 +1288,7 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-openidea-plugin = { git = "https://github.com/l0ng-ai/openidea", tag = "vX.Y.Z" }   # or { path = "…/sdk/rust/openidea-plugin" }
+openidea-plugin = { git = "https://github.com/Pecnikas/openidea-gpui", tag = "vX.Y.Z" }   # or { path = "…/sdk/rust/openidea-plugin" }
 
 [profile.release]
 opt-level = "s"
@@ -4646,20 +4646,16 @@ in place of every publisher but `--keep`; `check` also takes a `.oiplugin`.
 ### 8.1 Official and community plugins
 
 The IDE's default marketplace is `plugins-index.json` of the latest release.
-It lists two kinds of plugins:
+There are two kinds of plugins:
 
 - **Official** (`plugins/official/`, ids `openidea.*`): maintained in this
   repository, built and signed by its release workflow, and kept working as
   the API changes. New official plugins are proposed in an issue first; they
   cover general needs or show how to use part of the API.
 - **Community** (their authors' ids and keys): developed in their authors'
-  repositories and listed through the registry,
-  [l0ng-ai/openidea-plugins](https://github.com/l0ng-ai/openidea-plugins).
-  An author registers a publisher (an id prefix, its public key and the GitHub
-  accounts that may change it) and adds each plugin version by pull request;
-  the registry checks the package (digest, signature, `openidea-plugin check`)
-  and publishes its index, which `plugins-index.yml` merges into the release's
-  within the hour. Its README has the rules.
+  repositories. This project has no registry for them yet, so the default
+  marketplace lists none: an author publishes the package, which installs from
+  disk, or a marketplace of their own.
 
 The four `blame-annotations`, `container-runner`, `test-runner` and `todo-finder`
 packages are small API 1.4 examples, with native tests and checked-in components,
@@ -4669,7 +4665,7 @@ the examples to a real tool.
 Pull requests that add a plugin to this repository are for official plugins.
 A plugin that needs a new extension point of the IDE itself (a new
 `contributes.<point>` kind) brings the extension point here, as its own pull
-request, and the plugin to the registry. An extension point between plugins
+request, and the plugin stays with its author. An extension point between plugins
 needs none of that: the plugin declares it in `[[extension-points]]` and the
 plugins that extend it depend on it
 ([Depending on other plugins](#depending-on-other-plugins-and-extension-points-api-15)).

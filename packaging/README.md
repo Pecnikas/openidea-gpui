@@ -2,6 +2,16 @@
 
 How to build the macOS, Linux and Windows packages, sign them and publish a release.
 
+## Plugin marketplace
+
+The app lists plugins from `plugins-index.json` of the latest release. The release workflow writes it with `packaging/plugins.sh`, next to the packages of `plugins/official`. They have to be signed; without a key the marketplace of a release is empty. To set the key up once:
+
+```sh
+cargo run --release -p ide-host --bin openidea-plugin -- keygen plugins.key   # prints the public key
+```
+
+Store the contents of `plugins.key` as the repository secret `PLUGIN_SIGNING_KEY` and the public key as the repository variable `OPENIDEA_OFFICIAL_PLUGIN_KEYS`, and keep a copy of the file outside GitHub: installed plugins update only to packages signed with the same key, or with one it endorsed.
+
 ## Building
 
 You need the Rust toolchain pinned in `mise.toml` (currently 1.100.0 with rustfmt and clippy; `mise install rust` sets it up). A clean build takes a long time: gpui, gpui-component and the OpenIDEA crates are compiled from source. Later builds are incremental.
