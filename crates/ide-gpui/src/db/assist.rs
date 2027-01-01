@@ -36,18 +36,12 @@ impl Console {
     }
 
     pub(super) fn load_model(&mut self, cx: &mut Context<Self>) {
-        let (task, id) = (self.read_model(false, cx), self.source.id.clone());
-        let forgotten = self.backend.call_trusted(cx, move |host, w| async move {
-            crate::sqlstrings::forget(&host, &w, &id).await;
-            Ok(())
-        });
+        let task = self.read_model(false, cx);
         cx.spawn(async move |this, cx| match task.await {
             Ok(Some(model)) => {
-                let _ = forgotten.await;
                 this.update(cx, |this, cx| {
                     this.model = Some(model);
                     this.update_hints(cx);
-                    this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
                 })
                 .ok();
             }

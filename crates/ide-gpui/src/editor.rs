@@ -206,8 +206,6 @@ impl Highlighting {
 }
 
 pub struct DocView {
-    /// Whether it was on screen: a restored tab behind another one has not been.
-    seen: bool,
     delimited: delimited::State,
     pub blame: Entity<crate::blame::Blame>,
     pub path: PathBuf,
@@ -234,8 +232,6 @@ pub struct DocView {
     pub send: crate::agent::sendto::Button,
     /// A Gemfile: its bundle's check and the locked versions (`bundler.rs`).
     pub bundle: Option<Entity<crate::bundler::Bundle>>,
-    /// A migration or a class of jOOQ's generator: how they differ (`jooq/stale.rs`).
-    pub jooq_stale: Option<Entity<crate::jooq::stale::Stale>>,
     /// The build file of a project that is not loaded (`unlinked.rs`).
     pub unlinked: Option<Entity<crate::unlinked::Unlinked>>,
     /// Counts edit events, so an answer to a question asked before an edit can tell the text moved.
@@ -292,16 +288,10 @@ pub struct DocView {
     pub pommodel: crate::pommodel::Check,
     pub javainspect: crate::javainspect::Check,
     pub configinspect: crate::configinspect::Check,
-    pub axumroutes: crate::axumroutes::Check,
-    pub diesel: crate::diesel::Check,
     /// The checks of the Python inspections.
     pub pyinspect: crate::pyinspect::Check,
     /// The checks of a Django template.
     pub django: crate::django::Check,
-    /// The check of the names of go-jet's columns.
-    pub go_jet: crate::gojet::AliasCheck,
-    /// The check of the SQL in strings.
-    pub sql: crate::sqlstrings::Check,
     pub cucumber: crate::cucumber::Check,
     pub text_inspections: crate::textinspect::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
@@ -565,10 +555,6 @@ impl DocView {
                     let fix = crate::configinspect::Fix { view: weak.clone() };
                     state.lsp_mut().code_action_providers.push(Rc::new(fix));
                 }
-                if language == "rust" {
-                    let fix = crate::axumroutes::Fix { view: weak.clone() };
-                    state.lsp_mut().code_action_providers.push(Rc::new(fix));
-                }
                 crate::pyinspect::Fixes::install(weak.clone(), &info.path, state);
                 crate::django::Fixes::install(weak.clone(), &language, state);
                 crate::cucumber::Fix::install(weak.clone(), &info.path, state);
@@ -613,13 +599,6 @@ impl DocView {
                 state.lsp_mut().code_action_providers.push(Rc::new(fixes));
             });
             for producer in crate::javainspect::PRODUCERS {
-                crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
-            }
-        }
-        if language == "rust" {
-            for producer in
-                [crate::axumroutes::PRODUCER, crate::diesel::SCHEMA, crate::diesel::MODEL, crate::diesel::ROWS]
-            {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
@@ -743,12 +722,6 @@ impl DocView {
                 crate::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
             }
         }
-        if language == "go" {
-            crate::pydantic::track(info.path.to_path_buf(), crate::gojet::ALIASES, intel.clone(), cx);
-        }
-        if crate::sqlstrings::applies(&language) {
-            crate::pydantic::track(info.path.to_path_buf(), crate::sqlstrings::PRODUCER, intel.clone(), cx);
-        }
         if crate::cucumber::is_feature(&info.path) {
             crate::pydantic::track(info.path.to_path_buf(), crate::cucumber::PRODUCER, intel.clone(), cx);
         }
@@ -783,8 +756,6 @@ impl DocView {
             .then(|| cx.new(|cx| crate::bundler::Bundle::new(backend.clone(), info.path.to_path_buf(), cx)));
         let unlinked = crate::unlinked::applies(&info.path)
             .then(|| cx.new(|cx| crate::unlinked::Unlinked::new(backend.clone(), info.path.to_path_buf(), cx)));
-        let jooq_stale = crate::jooq::stale::applies(&info.path)
-            .then(|| cx.new(|cx| crate::jooq::stale::Stale::new(backend.clone(), info.path.to_path_buf(), cx)));
         let mut subscriptions = vec![
             cx.observe(&breakpoints, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
             cx.observe(&bookmarks, |this, _, cx| this.state.update(cx, |_, cx| cx.notify())),
@@ -873,9 +844,6 @@ impl DocView {
         if let Some(u) = &unlinked {
             subscriptions.push(cx.observe(u, |_, _, cx| cx.notify()));
         }
-        if let Some(s) = &jooq_stale {
-            subscriptions.push(cx.observe(s, |_, _, cx| cx.notify()));
-        }
         if let Some(b) = &bundle {
             subscriptions.push(cx.observe(b, |this, _, cx| this.show_locked_versions(cx)));
             subscriptions.push(cx.subscribe(b, |this, _, event: &crate::bundler::BundleEvent, cx| match event {
@@ -892,7 +860,6 @@ impl DocView {
             plugin_marks,
             tab_title: Default::default(),
             marker_tip: None,
-            seen: false,
             delimited: delimited::State::load(&info.path, &backend.dirs.data),
             path: info.path.to_path_buf(),
             root: None,
@@ -910,7 +877,6 @@ impl DocView {
             review,
             send: crate::agent::sendto::Button::new(agent_button),
             bundle,
-            jooq_stale,
             unlinked,
             edits: 0,
             edited_at: Vec::new(),
@@ -959,12 +925,8 @@ impl DocView {
             pommodel: Default::default(),
             javainspect: Default::default(),
             configinspect: Default::default(),
-            axumroutes: Default::default(),
-            diesel: Default::default(),
             pyinspect: Default::default(),
             django: Default::default(),
-            sql: Default::default(),
-            go_jet: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
             snippet: None,
@@ -1067,12 +1029,8 @@ impl DocView {
         crate::pomdup::schedule(&mut this, true, cx);
         crate::javainspect::schedule(&mut this, true, cx);
         crate::configinspect::schedule(&mut this, true, cx);
-        crate::axumroutes::schedule(&mut this, true, cx);
-        crate::diesel::schedule(&mut this, true, cx);
         crate::pyinspect::schedule(&mut this, true, cx);
         crate::django::schedule(&mut this, true, cx);
-        crate::sqlstrings::schedule(&mut this, true, cx);
-        crate::gojet::schedule(&mut this, true, cx);
         crate::cucumber::schedule(&mut this, true, cx);
         crate::textinspect::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
@@ -1331,7 +1289,6 @@ impl DocView {
                 self.state.update(cx, |s, cx| s.set_highlighter(grammar, cx));
             }
             self.state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
-            decor::suspend_calls(self, cx);
         }
         self.refresh_diags(cx);
         cx.notify();
@@ -1916,19 +1873,12 @@ impl DocView {
         );
     }
 
-    /// Navigate › Related Symbol: a C-family file's headers or sources; in a Kotlin file the migrations of a jOOQ
-    /// name (`jooq.rs`), else the other side of a Koin definition or request (`koin.rs`); else the files Rails relates
-    /// to this one (`rails.rs`). A list when there are several.
+    /// Navigate › Related Symbol: a C-family file's headers or sources; else the files Rails relates to this one
+    /// (`rails.rs`). A list when there are several.
     pub fn goto_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.related_task = None;
         if crate::headersource::applies(&self.path) {
             return self.related_symbol(window, cx);
-        }
-        if matches!(self.language.as_str(), "go" | "proto") {
-            return self.go_related(window, cx);
-        }
-        if self.language == "kotlin" {
-            return crate::jooq::related(self, window, cx);
         }
         let state = self.state.read(cx);
         let (text, offset) = (state.text().clone(), state.cursor());
@@ -2021,23 +1971,6 @@ impl DocView {
         );
     }
 
-    /// The Go method of an `rpc`, the mock of an interface, and back.
-    fn go_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (path, text, intel) = (self.path.clone(), self.text(cx), self.intel.clone());
-        self.ask(
-            move |host, w, _, _, pos| async move {
-                ide_host::ops::go_related::go_related(&host, &w, path.into(), text, pos.line).await
-            },
-            move |this, found, _, cx| match found.as_slice() {
-                [] => this.say(Level::Info, "No related symbols found".into(), cx),
-                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
-                _ => intel.update(cx, |i, cx| i.pick("Related Symbol", hints::goto_items(&found), cx)),
-            },
-            window,
-            cx,
-        );
-    }
-
     fn goto_kind(
         &mut self,
         kind: ide_lsp::types::GotoKind,
@@ -2045,10 +1978,6 @@ impl DocView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // buf's server has no implementations.
-        if self.language == "proto" && kind == ide_lsp::types::GotoKind::Implementation {
-            return self.go_related(window, cx);
-        }
         let intel = self.intel.clone();
         self.ask(
             move |host, w, _, doc, pos| async move { ide_host::ops::lsp::lsp_goto(&host, &w, doc, pos, kind).await },
@@ -2325,7 +2254,7 @@ impl DocView {
         crate::scala::retain_runnable(&mut found, &self.path, &rel, &text);
         let row = state.cursor_position().line;
         use crate::targets::Kind;
-        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make, Kind::Just];
+        let kinds = [Kind::Test, Kind::Suite, Kind::Script, Kind::Make];
         let found_at = |kind| found.iter().find(|t| t.kind == kind);
         let target = found
             .iter()
@@ -3210,13 +3139,9 @@ impl DocView {
         crate::mdproblems::schedule(self, false, cx);
         crate::pomdup::schedule(self, false, cx);
         crate::configinspect::schedule(self, false, cx);
-        crate::axumroutes::schedule(self, false, cx);
-        crate::diesel::schedule(self, false, cx);
         crate::javainspect::schedule(self, false, cx);
         crate::pyinspect::schedule(self, false, cx);
         crate::django::schedule(self, false, cx);
-        crate::sqlstrings::schedule(self, false, cx);
-        crate::gojet::schedule(self, false, cx);
         crate::cucumber::schedule(self, false, cx);
         crate::textinspect::schedule(self, false, cx);
         let mut last = None;
@@ -4380,12 +4305,8 @@ impl DocView {
         crate::csharpunused::on_event(self, event, cx);
         crate::pomdup::on_event(self, event, cx);
         crate::configinspect::on_event(self, event, cx);
-        crate::axumroutes::on_event(self, event, cx);
-        crate::diesel::on_event(self, event, cx);
         crate::pyinspect::on_event(self, event, cx);
         crate::django::on_event(self, event, cx);
-        crate::sqlstrings::on_event(self, event, cx);
-        crate::gojet::on_editor_event(self, event, cx);
         crate::cucumber::on_event(self, event, cx);
         crate::textinspect::on_event(self, event, cx);
         if let BackendEvent::Ide(IdeEvent::LspRefresh { server, kind: ide_core::event::LspRefreshKind::InlayHints }) =
@@ -4981,10 +4902,6 @@ impl DocView {
 
 impl Render for DocView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !std::mem::replace(&mut self.seen, true) {
-            let doc = self.doc;
-            self.backend.call(cx, move |host, w| async move { ops::doc::doc_shown(&host, &w, doc).await }).detach();
-        }
         let (delimited_bar, delimited_grid) = self.delimited_views(window, cx);
         let show_text = delimited_grid.is_none();
         self.list_open = self.state.read(cx).completion_menu_state().open;
@@ -5540,7 +5457,6 @@ impl Render for DocView {
             .children(self.bundle.clone().filter(|_| !preview).and_then(|b| crate::bundler::banner(&b, cx)))
             .children(crate::blame::banner(&self.blame.clone(), cx))
             .children(self.unlinked.clone().filter(|_| !preview).and_then(|u| crate::unlinked::banner(&u, cx)))
-            .children(self.jooq_stale.clone().filter(|_| !preview).and_then(|s| crate::jooq::stale::banner(&s, cx)))
             .children(bar)
             .children(tidy)
             .children(find_bar)

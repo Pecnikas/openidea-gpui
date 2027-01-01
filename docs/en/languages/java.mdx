@@ -26,7 +26,7 @@ A fallback starts only while the server listed before it is not installed. To pi
 
 ### What ships with the IDE
 
-On top of plain jdtls, OpenIDEA loads its own extension bundles from the [`toolkits/`](https://github.com/Pecnikas/openidea-gpui/tree/main/toolkits) folder of the repository:
+On top of plain jdtls, OpenIDEA loads its own extension bundles from the [`java/`](https://github.com/l0ng-ai/openidea/tree/main/java) folder of the repository:
 
 - **java-usages**: Find Usages that tells reads from writes and, for a field, includes its getters, setters and builders (Lombok ones too). Find Usages searches project sources first (**Project Files**) and searches dependency jars only when you ask for **Project and Libraries**.
 - **Spring configuration navigation**: see [Spring](#spring).
@@ -141,12 +141,6 @@ What it cannot convert, such as a `case` that falls through or a chained assignm
 
 Each stub keeps the declaration's modifiers, visibility, annotations, type parameters with bounds, receiver, parameter names and types and return type. Default values and KDoc are left out, and bodies are `TODO("Not yet implemented")`. A stub goes to `<Name>.<set>.kt` in the same package folder of the set, or is added to `<Name>.kt` or that file when it is already there. Existing text is never replaced, and a file with another package is shown as disabled. **Generate** applies all files as one change, so a single **Undo** in the `expect` file's editor restores every file and removes the new ones. When the Gradle project is not loaded, the list comes from the folders under `src/` and the default source set hierarchy.
 
-### JSON to Kotlin Data Class
-
-**Code › JSON to Kotlin Data Class…**, the editor's context menu in a Kotlin file and Find Action (`kotlin.jsonToDataClass`, no default shortcut) turn a JSON sample into `@Serializable` data classes for kotlinx.serialization. The sample starts as the selected text when that is JSON; the clipboard is not read. The dialog shows the sample in an editable field (a syntax error is shown with its line and column), a name for each inferred class (renaming one renames every use; names the file already has are refused) and a preview.
-
-Keys become camelCase properties: `user_id` gives `userId` with `@SerialName("user_id")`, and a keyword such as `class` stays as it is, in backticks. A property that is `null` or missing somewhere in the sample is nullable with `= null`. Whole numbers are `Int`, or `Long` when one of the values needs it; numbers with a fraction are `Double`. What the sample does not decide (only `null`, an empty list, mixed types) is a `JsonElement`, and an empty object a `JsonObject`. Insert adds the classes after the declaration at the caret, or at a blank caret line, together with the imports the file does not have yet, as one edit. The project needs the kotlinx.serialization plugin and its JSON library; the action does not add them.
-
 ### Detekt
 
 **Code › Run Detekt** (also in the editor menu of a Kotlin file) runs `detekt` on the project and lists its findings in **Problems** under the source `detekt`, with the rule name as the code. Findings the baseline hides do not appear. Turn on **Settings › Languages & Frameworks › Detekt › Check a Kotlin file when it is saved** to check each saved Kotlin file alone. Detekt runs only in a trusted project.
@@ -154,22 +148,6 @@ Keys become camelCase properties: `user_id` gives `userId` with `@SerialName("us
 Install it first (for example `brew install detekt`) or set its path in the same settings page. An empty configuration file uses the first of `detekt.yml`, `.detekt.yml`, `config/detekt/detekt.yml` and `config/detekt.yml`, and an empty baseline the first of `detekt-baseline.xml`, `config/detekt/baseline.xml` and `config/detekt/detekt-baseline.xml`. A path you set that does not exist is reported as an error.
 
 For a finding of a detekt 1.x project that has a baseline, right-click it in **Problems** and choose **Add to Detekt Baseline…**. The preview shows the one `<ID>` line that is added to `CurrentIssues`; **Add** writes it as an undoable edit and checks the file again. Nothing is written when the file or the baseline changed since the check, or when the baseline is not a detekt 1.x baseline.
-
-**Rule jars** in the same settings page adds rule sets: comma-separated jars, absolute or relative to the project (detekt's `--plugins`).
-
-detekt 2 has rules that need type information, such as `UnusedVariable`, `SleepInsteadOfDelay` and `SuspendFunSwallowedCancellation`. They run (`--analysis-mode full`) when the IDE knows the classpath of every module with Kotlin code, which it takes from the Java language server once that has imported the project. Until then, and for Kotlin Multiplatform and Android modules, detekt runs in its light mode, those rules find nothing, and the first **Run Detekt** of a project says so. A file checked on save also needs its module to be compiled; if names in it don't resolve, it is checked in light mode. The full analysis takes about twice as long and can report findings a baseline created in light mode does not have. detekt 1.x runs as before.
-
-### Coroutines and Arrow in Kotlin
-
-A line that calls a `suspend` function has an icon in the gutter. The Kotlin language server tells which calls suspend: calls of values with a `suspend` function type, such as a `suspend` lambda parameter, and implicit ones (`for` over a suspending iterator, destructuring) have no icon. Turn the icons off in **Settings › Editor › General › Gutter Icons › Kotlin suspend calls**.
-
-The inspection **Exception thrown in an Arrow Raise scope** marks `throw`, `require`, `check` and `error` directly in the block of Arrow's `either`, `effect`, `ior` or `recover`, and in functions with a `Raise` receiver or context parameter, where `raise` or `ensure` would return the error instead. Lambdas and functions inside, `catch` blocks and `try` blocks with a `catch` are left alone. Where the error type is written out as `String` (`Raise<String>`, `either<String, Int>`), `error("…")` and `require(…) { "…" }` have a quick fix that keeps the message as the error.
-
-**Unused Either in an Arrow Raise scope** marks a call in such a scope whose `Either` nothing uses, so that its error is lost; the quick fix adds `.bind()`. Only functions declared in the same file with `Either<…>` written out as their return type are known.
-
-**Blocking call in a coroutine** marks calls that hold the thread in a `suspend` function or in the block of `launch` or `async`, as a weak warning: `Thread.sleep`, `runBlocking`, JDBC's `executeQuery` and `executeUpdate`, `Files.read…`, reading and writing a `File`, reading an `InputStream`, and `get()` of a `Future`, the last ones only where the file shows the type. For `Thread.sleep`, `Alt+Enter` replaces it with `delay`. Code in `withContext(Dispatchers.IO)`, `withContext` of a dispatcher that isn't known, `runInterruptible` and other lambdas is left alone, and so is `main`.
-
-**Secret in a string literal** marks a literal given to a name that ends with `password`, `secret`, `token`, `apiKey` and the like. It is off by default; turn it on in **Settings › Editor › Inspections**. Placeholders, templates and the sources of tests are left out.
 
 ## Documentation comments
 
@@ -191,7 +169,7 @@ An Application configuration can also use a Maven module with `packaging=pom`, s
 
 A JUnit 5 test class or method run from the gutter of a Maven module starts on jdtls' test classpath with OpenIDEA's JUnit Platform runner, without Maven, like IDEA (**Settings › Build, Execution, Deployment › Maven › Run tests using**). The runner adds `junit-platform-launcher` of the engine's version when the project has none (from the local repository, else downloaded once from Maven Central). As in IDEA, the test JVM gets the module's Surefire configuration: `argLine` (with `@{…}` late replacement), `systemPropertyVariables`, `environmentVariables`, `workingDirectory`, `additionalClasspathElements` and `classpathDependencyExcludes`, read from the effective POM of the last Maven sync (before a sync, from the module's own `pom.xml`). Resource filtering and Surefire's other settings (forking, includes, groups) don't apply; choose **Maven** to run through Surefire.
 
-Test results are read from the JUnit XML reports Maven and Gradle write, so passed tests are listed as well. The test tree supports rerunning failed tests, one by one also for Kotlin tests named in backticks and tests of `@Nested` classes. VM options of a Gradle run configuration are applied to the JVMs Gradle forks (`run`, `bootRun`, `test`). When a classpath is too long for the command line (common on Windows), it is moved into an argument file or a manifest-only jar.
+Test results are read from the JUnit XML reports Maven and Gradle write, so passed tests are listed as well. The test tree supports rerunning failed tests. VM options of a Gradle run configuration are applied to the JVMs Gradle forks (`run`, `bootRun`, `test`). When a classpath is too long for the command line (common on Windows), it is moved into an argument file or a manifest-only jar.
 
 See [Run configurations](/en/guide/run) and [Testing](/en/guide/testing).
 
@@ -236,22 +214,6 @@ In a `module-info.java`, Go to Declaration opens the service types of `uses` and
 ### MyBatis
 
 Navigation between MyBatis mapper interfaces and their XML statements is available from the MyBatis Navigator plugin ([`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)). It is not part of the IDE itself.
-
-### jOOQ
-
-- SQL in jOOQ's plain SQL methods is highlighted in Kotlin: `resultQuery`, and `query`, `fetch`, `fetchOne`, `fetchValue` and the others of that kind, `execute`, `field`, `condition`, `table` and `sql` of `DSL` or a `DSLContext` (known by a name such as `dsl`, `ctx` or `create`). So is the SQL of JDBC's `prepareStatement`. A `// language=` comment comes first.
-- **Navigate › Related Symbol…** on a generated table or column (`ORDERS`, `ORDERS.STATUS`, `Tables.ORDERS`), or on a name in `DSL.table("…")` or `DSL.name("…")`, goes to the Flyway migrations behind it: the one that created it, then those that changed it. Migrations are read from `db/migration` folders, those of the file's own module first. Flyway locations written out in the build file or the application configuration (`locations = arrayOf("classpath:db/shop")`, `spring.flyway.locations`) replace that folder. Renames are followed, and undo migrations are left out. When a connected data source has the table or column, the list also has it and selects it in the Database tool window.
-- When the generated classes are behind the migrations of their module, a banner above the migration and the class names the tables and columns that differ, with **Regenerate jOOQ Sources** and **Ignore**. The contents are compared, not the dates. There is no banner when a migration can't be read completely, or when the build computes which tables are generated.
-- **Regenerate jOOQ Sources** in the Run menu runs the build's code generation task (`jooqCodegen`, `generateJooq`, …) in the Run tool window, with a chooser when there are several. The IDE never runs it on its own.
-
-### Koin
-
-**Navigate › Related Symbol…** connects both sides of a [Koin](https://insert-koin.io) dependency in Kotlin:
-
-- On a request (`by inject()`, `get<T>()`, `getAll()`, `koinInject()`, `koinViewModel()`, `by viewModel()`, or `get()` as an argument in a definition) it goes to the definitions of that type with the same qualifier.
-- On a definition (`single`, `factory`, `scoped`, `viewModel`, `worker`, `singleOf` and its siblings, or a class or function annotated with `@Single`, `@Factory`, `@Scoped` or `@KoinViewModel`) it goes to the requests for it, also by the types of `bind` and `binds`.
-
-With several targets it shows a chooser, definitions of test modules last. Types are told apart by package and imports. When a type can't be told, nothing is found; a missing definition is not reported. Koin scopes are not compared.
 
 ## Resource bundles
 

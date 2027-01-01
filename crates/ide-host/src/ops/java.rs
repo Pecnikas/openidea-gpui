@@ -1,6 +1,5 @@
 //! Java launch support: classpath / JDK resolution and the java-debug server (jdtls).
 pub(crate) mod cache;
-pub mod kotlin_classpath;
 
 use crate::Host;
 use ide_command::command;

@@ -1,7 +1,0 @@
-#:schema ../schema.json
-name = "x"
-port = 80
-
-[[steps]]
-kind = "run"
-command = "ls"

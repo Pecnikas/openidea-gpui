@@ -1,2 +1,0 @@
-FROM a
-WORKDIR x/y

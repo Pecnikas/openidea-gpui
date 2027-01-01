@@ -34,26 +34,6 @@ pub(super) fn page() -> PageSpec {
                     .into_any_element()
             },
         )]))
-        .section(Section::new("Instead of the built-in support", NATIVE.map(native).into()))
-}
-
-/// Formats the IDE serves itself, and the server that can do it instead (`native` in `languages/*.toml`).
-pub const NATIVE: [(&str, &str); 7] = [
-    ("JSON", "vscode-json-language-server"),
-    ("YAML", "yaml-language-server"),
-    ("TOML", "taplo"),
-    ("XML", "lemminx"),
-    ("Dockerfile", "dockerfile-language-server"),
-    ("Protocol Buffers", "buf"),
-    ("GraphQL", "graphql-lsp"),
-];
-
-fn native((format, server): (&'static str, &'static str)) -> Opt {
-    let toggle = Opt::toggle(format!("{PREFIX}.{server}.enabled"), format!("{server} for {format}"));
-    match server {
-        "lemminx" => toggle.hint("Also validates documents against their XSD."),
-        _ => toggle,
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

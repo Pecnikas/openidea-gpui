@@ -2081,7 +2081,7 @@ echo 'openjdk version 1.8'
 /// The same jar supplies the JDT command and the private Maven output redirector.
 pub fn kotlin_bridge_bundle(data_dir: &Path) -> Option<PathBuf> {
     let extension = data_dir.join("kotlin-bridge-1.0.0.jar");
-    let bytes = include_bytes!("../../../toolkits/kotlin/kotlin-bridge/openidea-kotlin-bridge.jar");
+    let bytes = include_bytes!("../../../java/kotlin-bridge/openidea-kotlin-bridge.jar");
     if std::fs::read(&extension).is_ok_and(|old| old == bytes) {
         return Some(extension);
     }
@@ -2127,7 +2127,7 @@ pub fn usages_bundle(data_dir: &Path) -> Option<PathBuf> {
         data_dir,
         "java-usages",
         "1.23.2",
-        include_bytes!("../../../toolkits/java/java-usages/openidea-java-usages.jar"),
+        include_bytes!("../../../java/java-usages/openidea-java-usages.jar"),
     )
 }
 
@@ -2137,33 +2137,33 @@ pub fn jdbc_bridge_jar(data_dir: &Path) -> Option<PathBuf> {
         data_dir,
         "jdbc-bridge",
         "2.0.0",
-        include_bytes!("../../../toolkits/java/jdbc-bridge/openidea-jdbc-bridge.jar"),
+        include_bytes!("../../../java/jdbc-bridge/openidea-jdbc-bridge.jar"),
     )
 }
 
-/// Extracts the JUnit test runner (`toolkits/java/junit-runner`; JUnit Platform and JUnit 4) into the application's data directory.
+/// Extracts the JUnit test runner (`java/junit-runner`; JUnit Platform and JUnit 4) into the application's data directory.
 pub fn junit_runner_jar(data_dir: &Path) -> Option<PathBuf> {
     install_bundle(
         data_dir,
         "junit-runner",
         "1.0.0",
-        include_bytes!("../../../toolkits/java/junit-runner/openidea-junit-runner.jar"),
+        include_bytes!("../../../java/junit-runner/openidea-junit-runner.jar"),
     )
 }
 
-/// Extracts the Android preview host helper (`toolkits/java/android-preview`) into the application's data directory.
+/// Extracts the Android preview host helper (`java/android-preview`) into the application's data directory.
 pub fn android_preview_jar(data_dir: &Path) -> Option<PathBuf> {
     install_bundle(
         data_dir,
         "android-preview",
         "1.0.0",
-        include_bytes!("../../../toolkits/java/android-preview/openidea-android-preview.jar"),
+        include_bytes!("../../../java/android-preview/openidea-android-preview.jar"),
     )
 }
 
-/// The IDE's Java build (`toolkits/java/java-build`): the resident javac server and the Maven
+/// The IDE's Java build (`java/java-build`): the resident javac server and the Maven
 /// extension that records the build model.
-const JAVA_BUILD: &[u8] = include_bytes!("../../../toolkits/java/java-build/openidea-java-build.jar");
+const JAVA_BUILD: &[u8] = include_bytes!("../../../java/java-build/openidea-java-build.jar");
 
 /// Extracts the Java build jar into the application's data directory.
 pub fn java_build_jar(data_dir: &Path) -> Option<PathBuf> {
@@ -2265,7 +2265,7 @@ pub fn jvm_inspect_bundle(data_dir: &Path) -> Option<PathBuf> {
         data_dir,
         "jvm-inspect",
         "1.4.0",
-        include_bytes!("../../../toolkits/java/jvm-inspect/openidea-jvm-inspect.jar"),
+        include_bytes!("../../../java/jvm-inspect/openidea-jvm-inspect.jar"),
     )
 }
 
@@ -2361,10 +2361,7 @@ mod usages_bundle_tests {
         }
         let jar = super::jvm_inspect_bundle(dir.path()).unwrap();
         assert_eq!(jar, dir.path().join("jvm-inspect-1.4.0.jar"));
-        assert_eq!(
-            std::fs::read(&jar).unwrap(),
-            include_bytes!("../../../toolkits/java/jvm-inspect/openidea-jvm-inspect.jar")
-        );
+        assert_eq!(std::fs::read(&jar).unwrap(), include_bytes!("../../../java/jvm-inspect/openidea-jvm-inspect.jar"));
         assert!(!dir.path().join("jvm-inspect-0.9.0.jar").exists());
         assert_eq!(std::fs::read(dir.path().join("java-usages-1.7.0.jar")).unwrap(), b"old");
     }
@@ -2373,10 +2370,7 @@ mod usages_bundle_tests {
     fn installs_the_exact_bundle_and_reuses_it() {
         let dir = tempfile::tempdir().unwrap();
         let jar = super::usages_bundle(dir.path()).unwrap();
-        assert_eq!(
-            std::fs::read(&jar).unwrap(),
-            include_bytes!("../../../toolkits/java/java-usages/openidea-java-usages.jar")
-        );
+        assert_eq!(std::fs::read(&jar).unwrap(), include_bytes!("../../../java/java-usages/openidea-java-usages.jar"));
         assert_eq!(super::usages_bundle(dir.path()), Some(jar));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
@@ -2404,7 +2398,7 @@ mod usages_bundle_tests {
         assert_eq!(jar, dir.path().join("android-preview-1.0.0.jar"));
         assert_eq!(
             std::fs::read(&jar).unwrap(),
-            include_bytes!("../../../toolkits/java/android-preview/openidea-android-preview.jar")
+            include_bytes!("../../../java/android-preview/openidea-android-preview.jar")
         );
     }
 }

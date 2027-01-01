@@ -1,4 +1,4 @@
-//! Resident javac processes (`toolkits/java/java-build`, `ai.openidea.javac.Server`): one JVM per JDK
+//! Resident javac processes (`java/java-build`, `ai.openidea.javac.Server`): one JVM per JDK
 //! and JVM options, kept warm between builds, compiling independent source sets concurrently.
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};

@@ -1,6 +1,0 @@
-syntax = "proto3";
-package a.v1;
-message M {
-  reserved 2;
-  string a = 2;
-}

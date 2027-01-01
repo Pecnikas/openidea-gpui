@@ -109,8 +109,7 @@ fn toml_value(line: &str, key: &str) -> Option<(usize, usize)> {
 
 /// Every coordinate with a plain version that the file declares: `"g:a:v"` strings in scripts and catalogs, and the
 /// catalog's `module = "g:a"` / `group = "g", name = "a"` libraries with `version = "v"` or `version.ref = "key"`
-/// (the version is then the `[versions]` entry). The plugins of a catalog count by their marker artifacts
-/// ([`plugin_marker`]). `from`/`to` are UTF-16 offsets of the version.
+/// (the version is then the `[versions]` entry). `from`/`to` are UTF-16 offsets of the version.
 pub fn dependencies(file_name: &str, text: &str) -> Vec<ManifestDependency> {
     let mut out = Vec::new();
     let toml = is_catalog(file_name);
@@ -141,30 +140,13 @@ pub fn dependencies(file_name: &str, text: &str) -> Vec<ManifestDependency> {
             section = name.trim().to_owned();
             continue;
         }
-        if section == "plugins"
-            && let Some((id, from, to)) = plugin_text(line)
-        {
-            let version = &line[from..to];
-            if plain_version(version) {
-                out.push(ManifestDependency {
-                    package: plugin_marker(id),
-                    requirement: version.to_owned(),
-                    from: utf16(text, at + from),
-                    to: utf16(text, at + to),
-                });
-            }
+        if section != "libraries" {
             continue;
         }
-        if section != "libraries" && section != "plugins" {
-            continue;
-        }
-        let plugin = (section == "plugins").then(|| toml_value(line, "id").map(|(s, e)| plugin_marker(&line[s..e])));
-        let module = plugin.unwrap_or_else(|| {
-            toml_value(line, "module").map(|(s, e)| line[s..e].to_owned()).or_else(|| {
-                let group = toml_value(line, "group").map(|(s, e)| &line[s..e])?;
-                let name = toml_value(line, "name").map(|(s, e)| &line[s..e])?;
-                Some(format!("{group}:{name}"))
-            })
+        let module = toml_value(line, "module").map(|(s, e)| line[s..e].to_owned()).or_else(|| {
+            let group = toml_value(line, "group").map(|(s, e)| &line[s..e])?;
+            let name = toml_value(line, "name").map(|(s, e)| &line[s..e])?;
+            Some(format!("{group}:{name}"))
         });
         let Some(module) = module.filter(|m| m.split(':').count() == 2 && m.split(':').all(coordinate_part)) else {
             continue;
@@ -187,126 +169,6 @@ pub fn dependencies(file_name: &str, text: &str) -> Vec<ManifestDependency> {
         }
     }
     out
-}
-
-/// The artifact that stands for the plugin `id` in Maven repositories.
-pub fn plugin_marker(id: &str) -> String {
-    format!("{id}:{id}.gradle.plugin")
-}
-
-pub fn is_plugin_marker(package: &str) -> bool {
-    package.split_once(':').is_some_and(|(id, _)| plugin_marker(id) == package)
-}
-
-/// `alias = "id:version"` of `[plugins]`: the id, and the byte range of the version in `line`.
-fn plugin_text(line: &str) -> Option<(&str, usize, usize)> {
-    let (key, value) = line.split_once('=')?;
-    let value = value.trim_start();
-    let quote = value.chars().next().filter(|c| matches!(c, '"' | '\'') && !key.trim_start().starts_with('#'))?;
-    let start = line.len() - value.len() + 1;
-    let end = start + line[start..].find(quote)?;
-    let (id, version) = line[start..end].split_once(':')?;
-    coordinate_part(id).then_some((id, end - version.len(), end))
-}
-
-pub const PLUGIN_PORTAL: &str = "https://plugins.gradle.org/m2";
-
-/// The Maven repositories a settings script resolves plugins from (`pluginManagement { repositories { … } }`), as far
-/// as their addresses are written out; the Gradle Plugin Portal when it names none, as Gradle does.
-pub fn plugin_repositories(settings: &str) -> Vec<String> {
-    let code: Vec<(usize, char)> = code_chars(settings);
-    let block = block_in(settings, &code, 0..settings.len(), "pluginManagement")
-        .and_then(|outer| block_in(settings, &code, outer, "repositories"));
-    let Some(block) = block else { return vec![PLUGIN_PORTAL.to_owned()] };
-    let mut found: Vec<(usize, String)> = Vec::new();
-    for (name, address) in [
-        ("gradlePluginPortal", PLUGIN_PORTAL),
-        ("mavenCentral", "https://repo1.maven.org/maven2"),
-        ("google", "https://dl.google.com/dl/android/maven2"),
-    ] {
-        found.extend(words(settings, &code, block.clone(), name).map(|at| (at, address.to_owned())));
-    }
-    for (from, to) in strings(settings, false) {
-        let address = &settings[from..to];
-        if block.contains(&from) && address.starts_with("https://") && !address.contains('$') {
-            let before = settings[..from - 1].trim_end_matches([' ', '(', '=', '\t']);
-            if ["maven", "url", "uri", "setUrl"].iter().any(|w| before.ends_with(w)) {
-                found.push((from, address.trim_end_matches('/').to_owned()));
-            }
-        }
-    }
-    found.sort();
-    let mut out: Vec<String> = Vec::new();
-    for (_, address) in found {
-        if !out.contains(&address) {
-            out.push(address);
-        }
-    }
-    out
-}
-
-/// The characters outside strings and comments.
-fn code_chars(text: &str) -> Vec<(usize, char)> {
-    let literals = strings(text, false);
-    let mut literals = literals.iter().peekable();
-    let mut out = Vec::new();
-    let mut skip = 0;
-    for (at, c) in text.char_indices() {
-        while literals.next_if(|(_, end)| *end < at).is_some() {}
-        if at < skip || literals.peek().is_some_and(|(start, end)| *start <= at && at < *end) {
-            continue;
-        }
-        let rest = &text[at..];
-        if rest.starts_with("//") {
-            skip = at + rest.find('\n').unwrap_or(rest.len());
-        } else if rest.starts_with("/*") {
-            skip = at + rest.find("*/").map_or(rest.len(), |i| i + 2);
-        } else {
-            out.push((at, c));
-        }
-    }
-    out
-}
-
-/// Where the word `name` stands in the code within `range`.
-fn words<'a>(
-    text: &'a str,
-    code: &'a [(usize, char)],
-    range: std::ops::Range<usize>,
-    name: &'a str,
-) -> impl Iterator<Item = usize> + 'a {
-    let part = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
-    text[range.clone()].match_indices(name).map(move |(i, _)| range.start + i).filter(move |at| {
-        code.binary_search_by_key(at, |(i, _)| *i).is_ok()
-            && !part(text[..*at].chars().next_back())
-            && !part(text[at + name.len()..].chars().next())
-    })
-}
-
-/// The inside of the block `name { … }` within `range`.
-fn block_in(
-    text: &str,
-    code: &[(usize, char)],
-    range: std::ops::Range<usize>,
-    name: &str,
-) -> Option<std::ops::Range<usize>> {
-    words(text, code, range.clone(), name).find_map(|at| {
-        let after = at + name.len();
-        let open =
-            after + text[after..].find(|c: char| !c.is_whitespace()).filter(|i| text[after + i..].starts_with('{'))?;
-        let mut depth = 0;
-        for &(i, c) in code.iter().skip_while(|(i, _)| *i < open).take_while(|(i, _)| *i < range.end) {
-            match c {
-                '{' => depth += 1,
-                '}' => depth -= 1,
-                _ => {}
-            }
-            if depth == 0 {
-                return Some(open + 1..i);
-            }
-        }
-        None
-    })
 }
 
 /// The `[versions]` entries of a catalog: key and the byte range of a plain string value.
@@ -550,61 +412,6 @@ mod tests {
                 ("org.slf4j:slf4j-api".into(), "2.0.9".into(), "2.0.9".into()),
             ]
         );
-    }
-
-    #[test]
-    fn catalogs_declare_plugins_by_their_markers() {
-        let text = "[versions]\nkotlin = \"2.0.0\"\n\n[libraries]\nstdlib = { module = \"org.jetbrains.kotlin:kotlin-stdlib\", version.ref = \"kotlin\" }\n\n[plugins]\njvm = { id = \"org.jetbrains.kotlin.jvm\", version.ref = \"kotlin\" }\nshadow = { id = \"com.example.shadow\", version = \"8.1.0\" }\nshort = \"com.example.short:1.2\"\n# old = \"com.example.old:1.2\"\nbare = { id = \"com.example.bare\" }\nrange = { id = \"com.example.range\", version = { strictly = \"[1,2[\" } }\ndynamic = \"com.example.dynamic:1.+\"\n";
-        let marker = |id: &str| format!("{id}:{id}.gradle.plugin");
-        assert_eq!(
-            deps("libs.versions.toml", text),
-            vec![
-                ("org.jetbrains.kotlin:kotlin-stdlib".into(), "2.0.0".into(), "2.0.0".into()),
-                (marker("org.jetbrains.kotlin.jvm"), "2.0.0".into(), "2.0.0".into()),
-                (marker("com.example.shadow"), "8.1.0".into(), "8.1.0".into()),
-                (marker("com.example.short"), "1.2".into(), "1.2".into()),
-            ]
-        );
-        let windows = text.replace("[plugins]", "# ключ\n[plugins]").replace('\n', "\r\n");
-        assert_eq!(deps("libs.versions.toml", &windows), deps("libs.versions.toml", text));
-        assert!(is_plugin_marker(&marker("com.example.short")));
-        assert!(!is_plugin_marker("com.example:short.gradle.plugin") && !is_plugin_marker("a:b"));
-    }
-
-    #[test]
-    fn plugins_come_from_the_repositories_of_the_settings() {
-        assert_eq!(plugin_repositories(""), [PLUGIN_PORTAL]);
-        let elsewhere = "dependencyResolutionManagement { repositories { mavenCentral() } }";
-        assert_eq!(plugin_repositories(elsewhere), [PLUGIN_PORTAL]);
-        let kotlin = r#"pluginManagement {
-    // repositories { mavenLocal() }
-    includeBuild("build-logic")
-    repositories {
-        google { content { includeGroupByRegex("com\\.android.*") } }
-        // maven("https://old.example.com")
-        maven("https://repo.example.com/plugins/")
-        maven { url = uri("https://more.example.com/m2") }
-        maven("$base/m2")
-        maven("http://plain.example.com")
-        gradlePluginPortal()
-    }
-}
-dependencyResolutionManagement { repositories { mavenCentral() } }"#;
-        assert_eq!(
-            plugin_repositories(kotlin),
-            [
-                "https://dl.google.com/dl/android/maven2",
-                "https://repo.example.com/plugins",
-                "https://more.example.com/m2",
-                PLUGIN_PORTAL
-            ]
-        );
-        assert_eq!(plugin_repositories(&kotlin.replace('\n', "\r\n")), plugin_repositories(kotlin));
-        let other = "// ё\npluginManagementё { repositories { mavenCentral() } }";
-        assert_eq!(plugin_repositories(other), [PLUGIN_PORTAL]);
-        let groovy =
-            "pluginManagement { repositories { maven { url 'https://repo.example.com/m2' }\n mavenCentral() } }";
-        assert_eq!(plugin_repositories(groovy), ["https://repo.example.com/m2", "https://repo1.maven.org/maven2"]);
     }
 
     #[test]

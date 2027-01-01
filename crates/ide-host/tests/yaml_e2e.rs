@@ -59,10 +59,6 @@ fn check_server_version() {
     });
 }
 
-fn native() -> bool {
-    std::env::var_os("OPENIDEA_YAML_NATIVE").is_some()
-}
-
 fn utf16_len(s: &str) -> u32 {
     s.encode_utf16().count() as u32
 }
@@ -105,12 +101,6 @@ impl Yaml {
         }));
         host.trust.decide(&root, true, false).unwrap();
         host.open_project(WINDOW, &root).unwrap();
-        // The IDE serves YAML itself unless settings turn the server on. `OPENIDEA_YAML_NATIVE=1` runs these tests
-        // on the IDE's own answers.
-        if !native() {
-            let (scope, key) = (ide_workspace::SettingsScope::Global, "languageServers.yaml-language-server");
-            ops::project::settings_set(&host, WINDOW, scope, key.into(), "{\"enabled\": true}".into()).unwrap();
-        }
         Yaml { host, root, events, _tmp: tmp }
     }
 
@@ -141,7 +131,6 @@ impl Yaml {
 
     async fn doc(&self, file: &str) -> (DocId, String) {
         let info = ops::doc::doc_open(&self.host, WINDOW, self.root.join(file)).await.unwrap();
-        ops::doc::doc_shown(&self.host, WINDOW, info.id).await.unwrap();
         let info = ops::doc::doc_snapshot(&self.host, WINDOW, info.id).await.unwrap();
         (info.id, info.text)
     }
@@ -657,10 +646,6 @@ async fn reformat_keeps_comments_and_documents_and_a_selection_says_it_cannot() 
     assert_eq!(formatted, "# Settings\nfirst:\n  a: 1 # why\n---\nsecond:\n  b: 2\n");
     // Re-indenting only some lines of a block would change what the YAML means.
     let selection = Range::new(Pos::new(4, 0), Pos::new(5, 10));
-    if native() {
-        // Prettier formats the whole file then and says so.
-        return;
-    }
     let refused = ops::lsp::lsp_format(&y.host, WINDOW, doc, Some(selection), options).await.unwrap_err();
     assert!(refused.message.contains("doesn't support range formatting"), "{refused:?}");
 }
@@ -754,14 +739,12 @@ async fn under_a_dot_folder_a_schema_is_chosen_in_the_status_bar() {
     use ide_host::ops::yaml::{SchemaChoice, choose_schema, schemas};
     let file = ".github/workflows/lint.yml";
     let y = Yaml::start_in(".dotfiles/ci", &[(file, BROKEN_WORKFLOW)]).await;
-    // SchemaStore's `**/.github/workflows/*.yml` does not reach into `.dotfiles` in the server.
-    if !native() {
-        y.no_diagnostic(file, "Incorrect type").await;
-    }
+    // SchemaStore's `**/.github/workflows/*.yml` does not reach into `.dotfiles`.
+    y.no_diagnostic(file, "Incorrect type").await;
     let (doc, _) = y.doc(file).await;
     let found =
         y.retry("schemas", || async { schemas(&y.host, WINDOW, doc, false).await.ok().flatten().ok_or(()) }).await;
-    assert!(native() || found.is_empty(), "{found:?}");
+    assert!(found.is_empty(), "{found:?}");
     let all = schemas(&y.host, WINDOW, doc, true).await.unwrap().unwrap();
     let workflow = all.into_iter().find(|s| s.label() == "GitHub Workflow").expect("the catalog lists the schema");
     let path = y.root.join(file);

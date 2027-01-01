@@ -46,7 +46,7 @@ Cargo workspace 由 `crates/*` 组成（见根目录 `Cargo.toml`）。插件和
 | `ide-build`    | Maven、Gradle 工具窗口的模型（POM 解析、Gradle 任务列表、后台同步），以及 Maven、Gradle、Cargo、Go、TypeScript 的 Build Project。                                                                      |
 | `ide-coverage` | Run with Coverage：各覆盖率工具的启动方案和报告解析（lcov、Go cover profile、JaCoCo XML）。                                                                                                            |
 | `ide-profiler` | Run with Profiler：采样分析器的启动方案，并把各种输出统一成一个调用树模型。                                                                                                                            |
-| `ide-sdk`      | SDK 与工具链：解释器发现（Python、Node.js、Rust、Go、TypeScript）、virtualenv、pip，把选中的工具链应用到语言服务器、运行配置和终端。嵌入 `toolkits/` 中的 JDT LS 扩展包 `java-usages` 和 `kotlin-bridge`。 |
+| `ide-sdk`      | SDK 与工具链：解释器发现（Python、Node.js、Rust、Go、TypeScript）、virtualenv、pip，把选中的工具链应用到语言服务器、运行配置和终端。嵌入 `java/` 中的 JDT LS 扩展包 `java-usages` 和 `kotlin-bridge`。 |
 | `ide-tools`    | 语言服务器和调试适配器的安装器：注册表、检测、下载解压到托管的工具目录，从不需要 `sudo`。嵌入为 JDT LS 打过补丁的 Lombok agent。                                                                       |
 | `ide-terminal` | 基于原生 PTY 的集成终端会话（由 `ide-gpui` 用 `alacritty_terminal` 渲染）。                                                                                                                                                 |
 

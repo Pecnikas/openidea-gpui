@@ -57,11 +57,6 @@ pub enum Event {
         path: Vec<String>,
         comparison: Comparison,
     },
-    /// JVM: the test at `path` is a method, run as `[class, method()]` whatever the tree calls it.
-    Method {
-        path: Vec<String>,
-        method: Vec<String>,
-    },
     Summary {
         passed: u32,
         failed: u32,
@@ -91,8 +86,6 @@ pub struct Results {
     summary: Option<(u32, u32, u32, Option<f64>)>,
     /// The classes the reports show to be Kotest specs: their tests rerun by name, not as methods.
     pub kotest: std::collections::BTreeSet<String>,
-    /// JVM: the class and the method (`[a.OrderTest$Paid, ships()]`) of the tests known to be methods, by path.
-    methods: HashMap<Vec<String>, Vec<String>>,
     pub version: u64,
     pub finished: bool,
 }
@@ -174,9 +167,6 @@ impl Results {
                 Event::Comparison { path, comparison } => {
                     let n = self.node(&path);
                     self.nodes[n].comparison.get_or_insert(comparison);
-                }
-                Event::Method { path, method } => {
-                    self.methods.insert(path, method);
                 }
                 Event::Summary { passed, failed, skipped, ms } => self.summary = Some((passed, failed, skipped, ms)),
             }
@@ -291,14 +281,6 @@ impl Results {
             .filter(|n| n.children.is_empty() && n.own == Some(Status::Failed))
             .map(|n| n.path.clone())
             .collect()
-    }
-
-    /// `path` as a rerun takes it: a JVM method by its class and `name()`, any other test as it is.
-    pub fn rerun_path(&self, path: Vec<String>) -> Vec<String> {
-        match self.methods.get(&path) {
-            Some(method) if !path.first().is_some_and(|class| self.kotest.contains(class)) => method.clone(),
-            _ => path,
-        }
     }
 
     /// Each file gets its own name filter so tests with the same titles in other files keep their snapshots. Vitest
@@ -656,14 +638,6 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
         "rustc" => return config.is_test.then_some(Framework::Cargo),
         "npm" | "deno" | "bun" => return Some(Framework::Js),
         "pytest" => return Some(Framework::Pytest),
-        // `go run`, `go generate` and `go mod` run no tests.
-        "go" if config
-            .args
-            .first()
-            .is_some_and(|a| matches!(a.as_str(), "run" | "generate" | "mod" | "work" | "get")) =>
-        {
-            return None;
-        }
         "go" => return Some(Framework::Go),
         "gradle" | "maven" | "junit" => return Some(Framework::Jvm),
         "sbt" => return Some(Framework::Sbt),
@@ -1382,27 +1356,6 @@ fn surefire_ms(text: &str) -> Option<f64> {
     duration_ms(&text.replace(',', ""))
 }
 
-/// The class and the method of a test Gradle's log names by its containers (`OrderTest > Paid > ships()`): a nested
-/// class goes by its binary name, and one with a display name (`when paid`) by a wildcard.
-fn gradle_method(parts: &[&str]) -> Option<Vec<String>> {
-    // What follows the method are its invocations.
-    let at = (1..parts.len()).find(|&i| ide_run::junit::method_name(parts[i]).len() < parts[i].len())?;
-    // A Kotest spec is logged by its full class name, a JUnit class by its simple one.
-    if parts[0].contains('.') && (at > 1 || !is_class_name(ide_run::junit::method_name(parts[at]))) {
-        return None;
-    }
-    let mut class = parts[0].to_owned();
-    for nested in &parts[1..at] {
-        class.push('$');
-        class.push_str(if is_class_name(nested) { nested } else { "*" });
-    }
-    Some(vec![class, format!("{}()", ide_run::junit::method_name(parts[at]))])
-}
-
-fn is_class_name(name: &str) -> bool {
-    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_')
-}
-
 #[derive(Default)]
 pub struct JvmParser {
     failure: Option<Vec<String>>,
@@ -1432,9 +1385,7 @@ impl LineParser for JvmParser {
                     // A Kotest leaf under containers comes as `shop.OrderSpec.Then: it ships`.
                     let p =
                         p.strip_prefix(parts[0]).and_then(|r| r.strip_prefix('.')).filter(|_| last > 1).unwrap_or(p);
-                    // A Kotest title may end in `()` itself; those are logged under the full class name.
-                    let method = p.strip_suffix("()").filter(|m| !parts[0].contains('.') || is_class_name(m));
-                    method.unwrap_or(p).to_owned()
+                    p.strip_suffix("()").unwrap_or(p).to_owned()
                 })
                 .collect();
             let status = match &m[2] {
@@ -1443,7 +1394,6 @@ impl LineParser for JvmParser {
                 _ => Status::Skipped,
             };
             events.push(result(path.clone(), status, m.get(3).and_then(|d| duration_ms(d.as_str()))));
-            events.extend(gradle_method(&parts).map(|method| Event::Method { path: path.clone(), method }));
             self.failure = (status == Status::Failed).then_some(path);
             self.located = false;
         } else if let Some(m) = GRADLE_SUMMARY.captures(line) {
@@ -2354,14 +2304,6 @@ fn kotest_name(name: &str) -> &str {
     ["Given: ", "When: ", "Then: ", "And: "].iter().find_map(|k| name.strip_prefix(k)).unwrap_or(name)
 }
 
-/// The method a JVM test name stands for: `adds(int, int)` → `adds`; a name in words keeps its parentheses.
-fn jvm_method(name: &str) -> &str {
-    match name.split_once('(') {
-        Some((method, _)) if is_class_name(method) => method,
-        _ => ide_run::junit::method_name(name),
-    }
-}
-
 fn jvm_args(
     config: &RunConfig,
     failed: &[&Vec<String>],
@@ -2369,8 +2311,11 @@ fn jvm_args(
 ) -> Option<(Vec<String>, std::collections::BTreeMap<String, String>)> {
     let (specs, failed): (Vec<&Vec<String>>, Vec<&Vec<String>>) =
         failed.iter().copied().partition(|p| is_kotest(config, p, kotest));
-    let tests: Vec<(String, String)> =
-        failed.iter().filter(|p| p.len() >= 2).map(|p| (p[0].clone(), jvm_method(&p[1]).to_owned())).collect();
+    let tests: Vec<(String, String)> = failed
+        .iter()
+        .filter(|p| p.len() >= 2)
+        .map(|p| (p[0].clone(), p[1].split('(').next().unwrap_or(&p[1]).to_owned()))
+        .collect();
     let spec_classes = unique(specs.iter().map(|p| p[0].clone()));
     let classes = unique(failed.iter().filter(|p| p.len() == 1).map(|p| p[0].clone()).chain(spec_classes.clone()));
     if tests.is_empty() && classes.is_empty() {
@@ -2387,8 +2332,7 @@ fn jvm_args(
     if config.kind == "maven" || config.command.contains("mvn") {
         let mut specs: Vec<String> = Vec::new();
         for class in unique(tests.iter().map(|t| t.0.clone())) {
-            let methods =
-                unique(tests.iter().filter(|t| t.0 == class).map(|t| crate::spock::maven_filter(&t.1))).join("+");
+            let methods = unique(tests.iter().filter(|t| t.0 == class).map(|t| t.1.clone())).join("+");
             specs.push(format!("{class}#{methods}"));
         }
         specs.extend(classes.into_iter().filter(|c| !tests.iter().any(|t| &t.0 == c)));
@@ -2396,7 +2340,7 @@ fn jvm_args(
         args.push(format!("-Dtest={}", specs.join(",")));
         return Some((args, env));
     }
-    let filters = unique(tests.iter().map(|t| format!("{}.{}", t.0, crate::spock::gradle_filter(&t.1))).chain(classes));
+    let filters = unique(tests.iter().map(|t| format!("{}.{}", t.0, t.1)).chain(classes));
     let args = drop_flag(&config.args, &["--tests"])
         .into_iter()
         .chain(filters.into_iter().flat_map(|f| ["--tests".to_owned(), f]))
@@ -2862,12 +2806,17 @@ impl Shared {
             if case.output.as_deref().is_some_and(|o| o.contains("io.kotest.engine.")) {
                 self.results.kotest.insert(case.class_name.clone());
             }
-            let method =
-                (case.method || is_method_in(&case)).then(|| vec![case.class_name.clone(), format!("{}()", case.name)]);
-            let logged = self.logged_as(&case);
-            if !logged.is_empty() {
-                let known = logged.into_iter().filter_map(|path| Some(Event::Method { path, method: method.clone()? }));
-                events.extend(known);
+            let simple = case.class_name.rsplit('.').next().unwrap_or(&case.class_name).to_owned();
+            // Gradle's log names a nested test with its containers (`Spec > context > test`), the report without.
+            let named = |class: &str| {
+                let names = [case.name.clone(), format!("{}()", case.name)];
+                self.results.nodes.iter().any(|n| {
+                    n.children.is_empty()
+                        && n.path.last().is_some_and(|l| names.contains(l))
+                        && n.path[..n.path.len() - 1].iter().any(|c| c == class)
+                })
+            };
+            if named(&case.class_name) || named(&simple) {
                 continue;
             }
             let path = vec![case.class_name, case.name];
@@ -2877,47 +2826,12 @@ impl Shared {
                 TestCaseStatus::Skipped => Status::Skipped,
             };
             events.push(result(path.clone(), status, case.duration_ms));
-            events.extend(method.map(|method| Event::Method { path: path.clone(), method }));
             let text = [case.message, case.output, case.stdout].into_iter().flatten().collect::<Vec<_>>().join("\n");
             events.extend(text.lines().map(|l| Event::Output { path: path.clone(), line: l.to_owned() }));
         }
         self.results.apply(events);
         self.wake.unbounded_send(()).ok();
     }
-
-    /// The paths Gradle's log gave the test `case` reports: under its simple class name, a nested test also with the
-    /// containers (`Spec > context > test`) that the report leaves out.
-    fn logged_as(&self, case: &ide_run::junit::TestCaseReport) -> Vec<Vec<String>> {
-        let names = [case.name.clone(), format!("{}()", case.name)];
-        let simple = case.class_name.rsplit('.').next().unwrap_or(&case.class_name);
-        let nested: Vec<&str> = simple.split('$').collect();
-        let invocations = |name: &str| ide_run::junit::method_name(name).len() < name.len();
-        let holds = |containers: &[String]| {
-            // Only a Kotest test and an invocation of a method have more containers than their classes; an old Gradle
-            // logs a nested class as one, `OrderTest$Paid`.
-            (!case.method || containers.len() == nested.len() || containers.iter().any(|c| c.contains('$')))
-                && (containers.iter().any(|c| *c == case.class_name || c == simple)
-                    // `OrderTest$Paid` as `OrderTest > Paid`, or as `OrderTest > when paid` with a display name.
-                    || nested.len() > 1
-                        && containers.len() >= nested.len()
-                        && containers[0] == nested[0]
-                        && containers.iter().zip(&nested).skip(1).all(|(c, n)| {
-                            c == n || !is_class_name(c) && !invocations(c)
-                        }))
-        };
-        let tests = self.results.nodes.iter().filter(|n| n.children.is_empty());
-        tests
-            .filter(|n| n.path.split_last().is_some_and(|(last, containers)| names.contains(last) && holds(containers)))
-            .map(|n| n.path.clone())
-            .collect()
-    }
-}
-
-/// Whether the stack trace of a failed test runs through a method of its name (or a coroutine of it) in its class.
-fn is_method_in(case: &ide_run::junit::TestCaseReport) -> bool {
-    let frame = format!("{}.{}(", case.class_name, case.name);
-    let lambda = format!("{}${}$", case.class_name, case.name);
-    case.output.as_deref().is_some_and(|o| o.contains(&frame) || o.contains(&lambda))
 }
 
 actions!(testtree, [ExpandAll, CollapseAll, UpdateSnapshots, ToggleNavigateWithSingleClick]);
@@ -2970,16 +2884,8 @@ fn jvm_test(path: &[String]) -> Option<(String, Option<String>)> {
 /// The 1-based line of `test` in `text`, the source of `class`; else that of the class. A method named by its
 /// parameters or its invocation (`adds(int)[1]`) is the method.
 pub(crate) fn jvm_test_line(text: &str, class: &str, test: Option<&str>) -> Option<u32> {
-    let simple = class.rsplit('.').next().unwrap_or(class);
-    let declared = |name: &str, from: usize| {
-        let class = format!(r"\b(?:class|object|record|interface)\s+`?({})\b", regex::escape(name));
-        Some(from + Regex::new(&class).ok()?.captures(&text[from..])?.get(1)?.start())
-    };
-    // Each nested class of `Outer$Inner` is after its outer one, and its methods after it.
-    let nested = simple.split('$').skip(1).try_fold(0, |from, name| declared(name, from));
-    let from = nested.unwrap_or(0);
     let line = |pattern: String| {
-        let found = from + Regex::new(&pattern).ok()?.captures(&text[from..])?.get(1)?.start();
+        let found = Regex::new(&pattern).ok()?.captures(text)?.get(1)?.start();
         Some(text[..found].matches('\n').count() as u32 + 1)
     };
     let method = test.and_then(|test| {
@@ -2989,10 +2895,8 @@ pub(crate) fn jvm_test_line(text: &str, class: &str, test: Option<&str>) -> Opti
         line(format!(r"(?m)^[ \t]*(?:@[\w.]+(?:\([^)\n]*\))?[ \t]+)*(?:[\w<>\[\],.?]+[ \t]+)+({name})[ \t]*\("))
             .or_else(|| line(format!(r"(?m)\bfun[ \t]+`({words}|{name})`[ \t]*\(")))
     });
-    method.or_else(|| {
-        let at = declared(simple.rsplit('$').next().unwrap_or(simple), 0)?;
-        Some(text[..nested.filter(|n| *n > 0).unwrap_or(at)].matches('\n').count() as u32 + 1)
-    })
+    let simple = class.rsplit(['.', '$']).next().unwrap_or(class);
+    method.or_else(|| line(format!(r"\b(?:class|object|record|interface)\s+({})\b", regex::escape(simple))))
 }
 
 /// The start all of the packages of a Go test run share, up to a `/`: `example.com/shop/`. Their rows leave it out.
@@ -3072,8 +2976,7 @@ impl TestPanel {
     }
 
     pub fn failed(&self) -> Vec<Vec<String>> {
-        let r = &self.feed.lock().unwrap().results;
-        r.failed_paths().into_iter().map(|p| r.rerun_path(p)).collect()
+        self.feed.lock().unwrap().results.failed_paths()
     }
 
     pub(crate) fn snapshot_runs(&self, config: &RunConfig) -> Result<std::collections::VecDeque<RunConfig>, String> {
@@ -3177,7 +3080,7 @@ impl TestPanel {
         let (mut out, mut todo) = (Vec::new(), vec![i]);
         while let Some(n) = todo.pop().and_then(|i| r.get(i)) {
             if n.children.is_empty() {
-                out.push(r.rerun_path(n.path.clone()));
+                out.push(n.path.clone());
             }
             todo.extend(n.children.iter().rev());
         }
@@ -3982,132 +3885,6 @@ mod tests {
         assert!(!again.env.contains_key("kotest_filter_specs"), "{:?}", again.env);
     }
 
-    fn report(class: &str, name: &str, output: Option<&str>) -> ide_run::junit::TestCaseReport {
-        ide_run::junit::TestCaseReport {
-            class_name: class.into(),
-            name: ide_run::junit::method_name(name).into(),
-            method: ide_run::junit::method_name(name) != name,
-            status: ide_run::junit::TestCaseStatus::Failed,
-            duration_ms: None,
-            message: None,
-            output: output.map(str::to_owned),
-            stdout: None,
-        }
-    }
-
-    fn failed_reruns(c: &RunConfig, r: &Results) -> Vec<RunConfig> {
-        let failed: Vec<_> = r.failed_paths().into_iter().map(|p| r.rerun_path(p)).collect();
-        rerun_failed_runs(c, &failed, &r.kotest)
-    }
-
-    #[test]
-    fn failed_junit_tests_named_in_words_and_nested_ones_rerun_alone() {
-        let c = cfg("gradle", "./gradlew", &["test"]);
-        let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
-        for line in [
-            "LibraryTest > overdue loans() FAILED",
-            "LibraryTest > lends, twice (again)() FAILED",
-            "LibraryTest > lends many(int) > copy 1 FAILED",
-            "LibraryTest > Fines > late fee grows() FAILED",
-            "LibraryTest > Fines > Waived > none() FAILED",
-            "LibraryTest > when closed > no loans() FAILED",
-        ] {
-            shared.push(&format!("{line}\n    org.opentest4j.AssertionFailedError at LibraryTest.kt:14\n\n"));
-        }
-        shared.finish(Some(1));
-        assert_eq!(own(&shared.results, &["LibraryTest", "Fines", "late fee grows"]), Some(Status::Failed));
-        let filters = |r: &Results| {
-            let runs = failed_reruns(&c, r);
-            assert_eq!(runs.len(), 1, "{runs:?}");
-            assert!(runs[0].env.is_empty(), "{:?}", runs[0].env);
-            runs[0].args.iter().skip(1).filter(|a| *a != "--tests").cloned().collect::<Vec<_>>()
-        };
-        assert_eq!(
-            filters(&shared.results),
-            [
-                "LibraryTest.overdue loans",
-                "LibraryTest.lends, twice (again)",
-                "LibraryTest.lends many",
-                "LibraryTest$Fines.late fee grows",
-                "LibraryTest$Fines$Waived.none",
-                "LibraryTest$*.no loans",
-            ]
-        );
-        // The reports know the classes: no test shows twice, and each filter is exact.
-        let class = "com.example.LibraryTest";
-        shared.add_reports(vec![
-            report(class, "overdue loans()", None),
-            report(class, "lends, twice (again)()", None),
-            report(class, "copy 1", None),
-            report("com.example.LibraryTest$Fines", "late fee grows()", None),
-            report("com.example.LibraryTest$Fines$Waived", "none()", None),
-            report("com.example.LibraryTest$Closed", "no loans()", None),
-        ]);
-        assert_eq!(shared.results.counts().failed, 6);
-        assert_eq!(
-            filters(&shared.results),
-            [
-                "com.example.LibraryTest.overdue loans",
-                "com.example.LibraryTest.lends, twice (again)",
-                "LibraryTest.lends many",
-                "com.example.LibraryTest$Fines.late fee grows",
-                "com.example.LibraryTest$Fines$Waived.none",
-                "com.example.LibraryTest$Closed.no loans",
-            ]
-        );
-    }
-
-    #[test]
-    fn a_report_of_the_outer_class_is_not_a_nested_test_of_the_same_name() {
-        let (feed, _wake) = Shared::new(&cfg("gradle", "./gradlew", &["test"]));
-        let mut shared = feed.lock().unwrap();
-        shared.push("ATest > Inner > adds() FAILED\n");
-        shared.finish(Some(1));
-        shared.add_reports(vec![report("a.ATest", "adds()", None), report("a.ATest$Inner", "adds()", None)]);
-        assert_eq!(shared.results.failed_paths(), [vec!["ATest", "Inner", "adds"], vec!["a.ATest", "adds"]]);
-    }
-
-    #[test]
-    fn a_failed_maven_test_named_in_words_reruns_alone() {
-        let c = cfg("maven", "./mvnw", &["test"]);
-        let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
-        shared.finish(Some(1));
-        let trace = |class: &str, name: &str| {
-            format!("org.opentest4j.AssertionFailedError: no\n\tat {class}.{name}(LibraryTest.kt:40)\n")
-        };
-        let (outer, inner) = ("a.LibraryTest", "a.LibraryTest$Fines");
-        shared.add_reports(vec![
-            report(outer, "overdue loans, twice", Some(&trace(outer, "overdue loans, twice"))),
-            report(outer, "waits for it", Some(&trace("a.LibraryTest$waits for it$1", "invokeSuspend"))),
-            report(inner, "late fee grows", Some(&trace(inner, "late fee grows"))),
-        ]);
-        let runs = failed_reruns(&c, &shared.results);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(
-            runs[0].args,
-            ["test", "-Dtest=a.LibraryTest#overdue loans? twice+waits for it,a.LibraryTest$Fines#late fee grows"]
-        );
-    }
-
-    #[test]
-    fn a_kotest_test_named_like_a_call_stays_a_kotest_one() {
-        let c = cfg("gradle", "./gradlew", &["test"]);
-        let (feed, _wake) = Shared::new(&c);
-        let mut shared = feed.lock().unwrap();
-        shared
-            .push("shop.CartSpec > calls pay() FAILED\nshop.CartSpec > discounts > shop.CartSpec.ten percent FAILED\n");
-        shared.finish(Some(1));
-        let engine = "\tat shop.CartSpec$1$1.invokeSuspend(CartSpec.kt:9)\n\tat io.kotest.engine.TestX.run(TestX.kt:1)";
-        shared.add_reports(vec![report("shop.CartSpec", "ten percent", Some(engine))]);
-        let runs = failed_reruns(&c, &shared.results);
-        assert_eq!(runs.len(), 1);
-        assert_eq!(runs[0].args, ["test", "--tests", "shop.CartSpec"]);
-        let kotest = &runs[0].env["kotest_filter_tests"];
-        assert_eq!(kotest, r"(calls pay\(\)( -- *)?|discounts( -- ten percent( -- *)?)?)");
-    }
-
     #[test]
     fn kotest_reruns_keep_each_spec_with_its_own_failed_tests() {
         let c = cfg("gradle", "./gradlew", &["test"]);
@@ -4429,11 +4206,6 @@ class OrderTest {
 ";
         let at = |test| jvm_test_line(kotlin, "a.MoneyTest", Some(test));
         assert_eq!((at("adds two amounts()"), at("plain()")), (Some(3), Some(4)));
-        let nested =
-            "class A {\n  @Test fun `is sent`() {}\n  inner class Paid {\n    @Test fun `is sent`() {}\n  }\n}\n";
-        assert_eq!(jvm_test_line(nested, "a.A$Paid", Some("is sent")), Some(4), "the nested class's own");
-        assert_eq!(jvm_test_line(nested, "a.A", Some("is sent")), Some(2));
-        assert_eq!(jvm_test_line(nested, "a.A$Paid", None), Some(3));
     }
 
     #[test]
@@ -4874,7 +4646,6 @@ test_a.py::test_skip PASSED                                              [100%]
         let case = |name: &str, status| ide_run::junit::TestCaseReport {
             class_name: "shop.core.model.MoneyTest".into(),
             name: name.into(),
-            method: false,
             status,
             duration_ms: Some(3.0),
             message: None,
@@ -4955,7 +4726,6 @@ test_a.py::test_skip PASSED                                              [100%]
         let case = |name: &str, status| ide_run::junit::TestCaseReport {
             class_name: "shop.core.model.MoneyTest".into(),
             name: name.into(),
-            method: false,
             status,
             duration_ms: Some(3.0),
             message: None,
@@ -4978,8 +4748,6 @@ test_a.py::test_skip PASSED                                              [100%]
     fn frameworks_are_told_from_kind_and_command() {
         let f = |k, c, a: &[&str]| framework_of(&cfg(k, c, a));
         assert_eq!(f("go", "go", &["test"]), Some(Framework::Go));
-        assert_eq!(f("go", "go", &["run", "./cmd/app"]), None);
-        assert_eq!(f("go", "go", &["mod", "tidy"]), None);
         assert_eq!(f("", "python", &["-m", "pytest"]), Some(Framework::Pytest));
         assert_eq!(f("", "./gradlew", &["test"]), Some(Framework::Jvm));
         assert_eq!(f("", "npx", &["vitest"]), Some(Framework::Js));

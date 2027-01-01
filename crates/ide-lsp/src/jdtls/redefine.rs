@@ -1,5 +1,5 @@
 //! [`ClassRedefiner`] over `openidea.jvm.redefine` of the JVM inspector bundle that runs inside
-//! jdtls (`toolkits/java/jvm-inspect`).
+//! jdtls (`java/jvm-inspect`).
 
 use super::jvm_inspect::{command_error, decode, target_json};
 use crate::LspManager;

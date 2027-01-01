@@ -92,7 +92,7 @@ pub(super) fn string_keys(
 }
 
 /// The open document's text, or the file's.
-pub(super) fn text_of(project: &Project, path: &Path) -> Option<String> {
+fn text_of(project: &Project, path: &Path) -> Option<String> {
     if let Some(text) = project.documents.text_of(path) {
         return Some(text);
     }

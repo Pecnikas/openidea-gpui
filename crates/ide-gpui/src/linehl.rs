@@ -38,35 +38,6 @@ fn lines(text: &str, mut line: impl FnMut(&str, usize, &mut Out)) -> Parts {
     (masked, regions, out.tokens)
 }
 
-/// The parts of a text whose own parser names the colours.
-fn painted(text: &str, tokens: Vec<Token>) -> Parts {
-    let masked = text.bytes().map(|b| if b == b'\n' { '\n' } else { ' ' }).collect();
-    let regions = tokens.iter().map(|(range, _)| range.clone()).collect();
-    (masked, regions, tokens)
-}
-
-pub(crate) fn hocon(text: &str) -> Parts {
-    painted(text, ide_language::conf::hocon::paints(text))
-}
-
-pub(crate) fn nginx(text: &str) -> Parts {
-    painted(text, ide_language::conf::nginx::paints(text))
-}
-
-pub(crate) fn systemd(text: &str) -> Parts {
-    painted(text, ide_language::conf::systemd::paints(text))
-}
-
-/// The folds of the languages of `ide_language::conf`.
-pub(crate) fn conf_folds(language: &str, text: &str) -> Vec<FoldRange> {
-    let folds = match language {
-        "nginx" => ide_language::conf::nginx::folding(text),
-        "systemd" => ide_language::conf::systemd::folding(text),
-        _ => ide_language::conf::hocon::folding(text),
-    };
-    folds.iter().map(|f| FoldRange::new(f.start_line as usize, f.end_line as usize)).collect()
-}
-
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
@@ -748,18 +719,6 @@ mod tests {
         assert_eq!(folds("textproto", "color: \"#fff\" tags: [\n  \"a\"\n]\n"), [(0, 2)]);
         assert_eq!(folds("textproto", "a: \"#\" # tags: [\n  \"a\"\n]\n"), []);
         assert_eq!(folds("textproto", "a { b: 1\n}\nc { }\n"), []);
-    }
-
-    #[test]
-    fn configuration_languages_fold_their_blocks() {
-        let hocon = "a {\n  b = [\n    1\n  ]\n}\nc { d = 1 }\n";
-        let nginx = "http {\n  server {\n    listen 80;\n  }\n}\n";
-        let rows = |language, text| -> Vec<(usize, usize)> {
-            conf_folds(language, text).into_iter().map(|f| (f.start_line, f.end_line)).collect()
-        };
-        assert_eq!(rows("hocon", hocon), [(0, 4), (1, 3)]);
-        assert_eq!(rows("nginx", nginx), [(0, 4), (1, 3)]);
-        assert_eq!(rows("systemd", "[Unit]\nAfter=a\n\n[Install]\nAlso=b\n"), [(0, 1), (3, 4)]);
     }
 
     fn doc(lines: &[&str]) -> Vec<String> {

@@ -2523,8 +2523,6 @@ pub struct DetektSettings {
     pub config: String,
     /// The baseline file; empty = `detekt-baseline.xml` and its usual places in the project.
     pub baseline: String,
-    /// Jars with more rules (`--plugins`), absolute or relative to the project.
-    pub rule_jars: Vec<String>,
 }
 
 /// Build Tools › Gradle.
@@ -2634,7 +2632,7 @@ pub struct MavenSettings {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum MavenRunTestsUsing {
-    /// OpenIDEA's JUnit Platform runner on the language server's test classpath (`toolkits/java/junit-runner`).
+    /// OpenIDEA's JUnit Platform runner on the language server's test classpath (`java/junit-runner`).
     #[default]
     Ide,
     /// Surefire (`mvn test -Dtest=…`).
@@ -3910,22 +3908,12 @@ mod gradle_settings_tests {
             executable: "/bin/detekt".into(),
             config: "d.yml".into(),
             baseline: "b.xml".into(),
-            rule_jars: vec!["rules.jar".into()],
         };
         let json = serde_json::to_value(&settings).unwrap();
         assert_eq!(json["languages"]["detekt"]["checkOnSave"], true);
-        assert_eq!(json["languages"]["detekt"]["ruleJars"][0], "rules.jar");
         assert!(json["languages"]["kotlin"].get("checkOnSave").is_none());
         let restored: Settings = serde_json::from_value(json).unwrap();
         assert_eq!(restored.languages.detekt, settings.languages.detekt);
-    }
-
-    #[test]
-    fn detekt_settings_without_rule_jars_load_unchanged() {
-        let old = r#"{"checkOnSave":true,"executable":"/bin/detekt","config":"d.yml","baseline":"b.xml"}"#;
-        let detekt: DetektSettings = serde_json::from_str(old).unwrap();
-        assert!(detekt.check_on_save && detekt.rule_jars.is_empty());
-        assert_eq!((&*detekt.executable, &*detekt.config, &*detekt.baseline), ("/bin/detekt", "d.yml", "b.xml"));
     }
 }
 

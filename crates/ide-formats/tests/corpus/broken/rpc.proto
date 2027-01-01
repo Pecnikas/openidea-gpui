@@ -1,6 +1,0 @@
-syntax = "proto3";
-package a.v1;
-message M {}
-service S {
-  rpc Get(Nope) returns (M);
-}

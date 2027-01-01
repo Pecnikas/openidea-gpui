@@ -212,16 +212,6 @@ pub struct CondaEnvironment {
     pub prefix: PathBuf,
 }
 
-/// Environment variables with a secret; their values are never printed.
-#[derive(Clone, Default)]
-pub struct SecretEnv(pub BTreeMap<String, String>);
-
-impl std::fmt::Debug for SecretEnv {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set().entries(self.0.keys()).finish()
-    }
-}
-
 /// Per-start options taken from settings.
 #[derive(Clone, Debug, Default)]
 pub struct StartOptions {
@@ -241,8 +231,6 @@ pub struct StartOptions {
     pub direct_stop: Option<DirectStop>,
     /// Set by `ide-host` after authorizing a plugin-owned run configuration.
     pub plugin_authorized: bool,
-    /// Variables for the process alone: they are in no configuration, list or message.
-    pub secret_env: SecretEnv,
 }
 
 /// Owns the run process trees and kills any remaining processes on drop.
@@ -622,7 +610,6 @@ impl ProcessManager {
             return Err(IdeError::invalid("input cannot be redirected from a file when emulating a terminal"));
         }
         let mut env = launch_env(root, config)?;
-        env.vars.extend(options.secret_env.0.clone());
         let python = crate::is_python_kind(&config.kind);
         let conda = options.conda.as_ref().filter(|_| python);
         if python {

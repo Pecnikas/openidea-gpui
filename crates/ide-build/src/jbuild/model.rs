@@ -1,5 +1,5 @@
 //! The build model of a Maven reactor or Gradle build as the build tool itself configures it,
-//! recorded by the prepare run (`toolkits/java/java-build` `BuildModel`, `gradle-build.init.gradle`), and when that run is due.
+//! recorded by the prepare run (`java/java-build` `BuildModel`, `gradle-build.init.gradle`), and when that run is due.
 use super::*;
 use std::fs;
 use std::hash::{Hash, Hasher};

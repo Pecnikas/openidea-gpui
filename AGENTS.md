@@ -17,13 +17,8 @@ Islands Light is the default theme. `crates/ide-gpui/src/theme.rs` holds the col
 - `languages/<id>.toml` — language definitions (detection, comments, LSP, DAP).
 - `sdk/`, `wit/` — plugin SDK and interface definitions; `plugins/` — sample and bundled plugins.
   Plugin docs: `plugins/README.md`, `plugins/themes.md`.
-- `toolkits/<language>/<module>` — helpers written in the language's own ecosystem, checked in as built
-  jars and embedded into the app by `ide-sdk` / `ide-tools`. A module's README or `build.py`
-  says how to rebuild its jar.
-  - `toolkits/java/`: JDT LS bundles (`java-usages`; `jvm-inspect`, which works with java-debug), the resident
-    javac and Maven extension (`java-build`), `junit-runner`, `jdbc-bridge` for the database tools,
-    `android-preview`, and the patched Lombok agent (`lombok`).
-  - `toolkits/kotlin/`: `kotlin-bridge`, the JDT LS bundle that shows Kotlin classes to Java in Maven projects.
+- `java/` — JDT LS extension bundles (`java-usages`, `kotlin-bridge`) and the patched
+  Lombok agent, embedded into the app by `ide-sdk` / `ide-tools`.
 - `vendor/` — vendored GPUI and gpui-component (see `vendor/README.md`); `packaging/` — macOS and Linux bundles.
 - `fixtures/` — sample projects per language for manual and automated testing.
 - `docs/` — the Mintlify documentation site (`docs.json` navigation, `en/` and `zh/` pages);

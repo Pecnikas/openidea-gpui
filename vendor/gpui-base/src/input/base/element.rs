@@ -3066,9 +3066,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     .flatten();
             }
         };
-        let mut highlighter = highlighter.as_mut();
-        // A language without a grammar still shows its diagnostics.
-        if highlighter.is_none() && diagnostics.is_empty() {
+        let Some(highlighter) = highlighter.as_mut() else {
             return (!state.masked)
                 .then(|| {
                     compose_decoration_collections(
@@ -3078,7 +3076,7 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
                     )
                 })
                 .flatten();
-        }
+        };
 
         let mut styles = Vec::with_capacity(visible_buffer_lines.len());
         // Byte ranges of the flushed line groups; the composed styles are
@@ -3096,11 +3094,10 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> TextElement<M, R> {
             } else {
                 text.line_end_offset(end_line)
             };
-            let range_styles = match highlighter.as_mut().filter(|_| !skip) {
-                Some(highlighter) => {
-                    highlighter.styles(&(byte_start..byte_end), state.editor_style.highlight_styles.as_ref())
-                }
-                None => vec![(byte_start..byte_end, HighlightStyle::default())],
+            let range_styles = if skip {
+                vec![(byte_start..byte_end, HighlightStyle::default())]
+            } else {
+                highlighter.styles(&(byte_start..byte_end), state.editor_style.highlight_styles.as_ref())
             };
 
             group_ranges.push(byte_start..byte_end);

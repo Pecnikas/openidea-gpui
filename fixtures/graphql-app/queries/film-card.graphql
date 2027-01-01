@@ -1,8 +1,0 @@
-fragment FilmCard on Film {
-  id
-  title
-  genre
-  length
-  # Deprecated: use images.
-  poster
-}

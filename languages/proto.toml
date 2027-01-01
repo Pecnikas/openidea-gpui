@@ -9,7 +9,6 @@ tree-sitter = "proto"
 
 [[language-servers]]
 name = "buf"
-native = true
 command = "buf"
 args = ["lsp", "serve"]
 root-markers = ["buf.yaml", "buf.work.yaml", "buf.gen.yaml"]

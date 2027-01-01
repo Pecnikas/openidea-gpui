@@ -22,7 +22,6 @@ const BUILTIN: &[(&str, &str)] = &[
     ("cfscript", include_str!("../../../languages/cfscript.toml")),
     ("clojure", include_str!("../../../languages/clojure.toml")),
     ("cmake", include_str!("../../../languages/cmake.toml")),
-    ("codeowners", include_str!("../../../languages/codeowners.toml")),
     ("cpp", include_str!("../../../languages/cpp.toml")),
     ("csharp", include_str!("../../../languages/csharp.toml")),
     ("css", include_str!("../../../languages/css.toml")),
@@ -57,7 +56,6 @@ const BUILTIN: &[(&str, &str)] = &[
     ("hcl", include_str!("../../../languages/hcl.toml")),
     ("helm-template", include_str!("../../../languages/helm-template.toml")),
     ("hlsl", include_str!("../../../languages/hlsl.toml")),
-    ("hocon", include_str!("../../../languages/hocon.toml")),
     ("html", include_str!("../../../languages/html.toml")),
     ("http", include_str!("../../../languages/http.toml")),
     ("ignore", include_str!("../../../languages/ignore.toml")),
@@ -72,7 +70,6 @@ const BUILTIN: &[(&str, &str)] = &[
     ("jsonl", include_str!("../../../languages/jsonl.toml")),
     ("jsp", include_str!("../../../languages/jsp.toml")),
     ("julia", include_str!("../../../languages/julia.toml")),
-    ("just", include_str!("../../../languages/just.toml")),
     ("kotlin", include_str!("../../../languages/kotlin.toml")),
     ("latex", include_str!("../../../languages/latex.toml")),
     ("less", include_str!("../../../languages/less.toml")),
@@ -81,7 +78,6 @@ const BUILTIN: &[(&str, &str)] = &[
     ("makefile", include_str!("../../../languages/makefile.toml")),
     ("markdown", include_str!("../../../languages/markdown.toml")),
     ("mdx", include_str!("../../../languages/mdx.toml")),
-    ("nginx", include_str!("../../../languages/nginx.toml")),
     ("nix", include_str!("../../../languages/nix.toml")),
     ("objective-c", include_str!("../../../languages/objective-c.toml")),
     ("objective-cpp", include_str!("../../../languages/objective-cpp.toml")),
@@ -109,10 +105,8 @@ const BUILTIN: &[(&str, &str)] = &[
     ("slint", include_str!("../../../languages/slint.toml")),
     ("sql", include_str!("../../../languages/sql.toml")),
     ("svelte", include_str!("../../../languages/svelte.toml")),
-    ("templ", include_str!("../../../languages/templ.toml")),
     ("strings", include_str!("../../../languages/strings.toml")),
     ("swift", include_str!("../../../languages/swift.toml")),
-    ("systemd", include_str!("../../../languages/systemd.toml")),
     ("t4", include_str!("../../../languages/t4.toml")),
     // Before `terraform`: the later definition wins, so a user's terraform.toml that lists `tftest.hcl` keeps it.
     ("terraform-deploy", include_str!("../../../languages/terraform-deploy.toml")),
@@ -283,10 +277,6 @@ impl Tables {
                 a.removed_patterns.iter().any(|r| r.trim() == pattern || r.trim().eq_ignore_ascii_case(pattern))
             })
         };
-        // `*.conf` in the user's File Types covers the names of `.conf` files built-in languages take, too.
-        let conf_is_users = file_types.associations.iter().any(|(id, a)| {
-            index_of(id).is_some() && a.patterns.iter().any(|p| p.trim().eq_ignore_ascii_case("*.conf"))
-        });
         let mut builtin_globs = Vec::new();
         for (i, l) in languages.iter().enumerate() {
             for ext in &l.extensions {
@@ -295,9 +285,6 @@ impl Tables {
                 }
             }
             for name in l.filenames.iter().filter(|n| !removed(l, n)) {
-                if conf_is_users && name.ends_with(".conf") {
-                    continue;
-                }
                 if name.contains(['*', '?']) {
                     builtin_globs.push((name.clone(), i));
                 } else {
@@ -567,9 +554,8 @@ impl LanguageRegistry {
     /// Detects by Override File Type, exact file name, then file-name pattern
     /// (`Dockerfile.*`), then extension (longest compound first, e.g. `d.ts`),
     /// then hashbang / first line and toolchain headers; falls back to plaintext. The user's patterns
-    /// win over the definitions'. `text` is what is known of the file's text, at least its first line: a `.conf`
-    /// file is told by more of it.
-    pub fn detect(&self, path: &Path, text: Option<&str>) -> LanguageId {
+    /// win over the definitions'.
+    pub fn detect(&self, path: &Path, first_line: Option<&str>) -> LanguageId {
         let state = self.state();
         let (t, languages) = (&state.tables, &state.languages);
         if !t.overrides.is_empty()
@@ -599,12 +585,6 @@ impl LanguageRegistry {
         if let Some(l) = framework_language(true).or_else(|| framework_language(false)) {
             return l.id.clone();
         }
-        if !user_ext
-            && let Some(id) = crate::conf::detect::language(path, text)
-            && let Some(l) = languages.iter().find(|l| l.id.as_str() == id)
-        {
-            return l.id.clone();
-        }
         let ext = with_ascii_lowercase(file_name, |lower| {
             let mut rest = lower;
             while let Some(dot) = rest.find('.') {
@@ -618,7 +598,7 @@ impl LanguageRegistry {
         if let Some(i) = ext {
             return languages[i].id.clone();
         }
-        if let Some(line) = text.map(|t| t.lines().next().unwrap_or_default()) {
+        if let Some(line) = first_line {
             if let Some((_, i)) = t.hashbangs.iter().find(|(h, _)| hashbang_runs(line, h)) {
                 return languages[*i].id.clone();
             }
@@ -1981,15 +1961,11 @@ mod tests {
             ("Dockerfile.dev", "dockerfile"),
             ("Makefile", "makefile"),
             ("rules.mk", "makefile"),
-            ("justfile", "just"),
-            (".justfile", "just"),
-            ("ci/release.just", "just"),
             ("CMakeLists.txt", "cmake"),
             ("api.proto", "proto"),
             ("schema.graphql", "graphql"),
             ("checkout.feature", "gherkin"),
             ("schema.prisma", "prisma"),
-            ("page.templ", "templ"),
             ("main.tf", "terraform"),
             ("prod.tfvars", "terraform-vars"),
             ("network.tfcomponent.hcl", "terraform-stack"),
@@ -2002,19 +1978,6 @@ mod tests {
             ("tfcomponent.hcl", "hcl"),
             ("flake.nix", "nix"),
             ("setup.cfg", "ini"),
-            ("app.conf", "ini"),
-            ("src/main/resources/application.conf", "hocon"),
-            ("application.prod.conf", "hocon"),
-            ("application-test.conf", "hocon"),
-            ("reference.conf", "hocon"),
-            ("base.hocon", "hocon"),
-            ("deploy/library.service", "systemd"),
-            ("library.timer", "systemd"),
-            ("library.service.d/local.conf", "systemd"),
-            ("library.desktop", "ini"),
-            ("deploy/nginx.conf", "nginx"),
-            ("nginx.dev.conf", "nginx"),
-            ("nginx/conf.d/default.conf", "nginx"),
             ("app.properties", "properties"),
             (".env", "dotenv"),
             (".env.local", "dotenv"),
@@ -2028,7 +1991,6 @@ mod tests {
             ("Containerfile.dev.containerignore", "ignore"),
             ("Dockerfile.ignore", "dockerfile"),
             (".gitattributes", "gitattributes"),
-            (".github/CODEOWNERS", "codeowners"),
             ("server.log", "log"),
             ("player.gd", "gdscript"),
             ("main.tscn", "godot-resource"),
@@ -2227,25 +2189,6 @@ mod tests {
         reg.set_file_types(FileTypes::default());
         assert_eq!(detect(&reg, "main.rs"), "rust");
         assert_eq!(detect(&reg, "x.foo"), "plaintext");
-    }
-
-    #[test]
-    fn the_content_tells_conf_files_apart_unless_the_user_did() {
-        let reg = reg().fork();
-        let hocon = "app {\n  port = ${?PORT}\n}\n";
-        let of = |path: &str, text: &str| reg.detect(Path::new(path), Some(text)).as_str().to_owned();
-        assert_eq!(of("service.conf", hocon), "hocon");
-        assert_eq!(of("service.conf", "app {"), "ini", "the first line alone says little");
-        assert_eq!(of("service.conf", "[a]\nb = 1\n"), "ini");
-        let mut ft = FileTypes::default();
-        ft.associations.insert("ini".into(), assoc(&["*.conf"], &[], &[]));
-        reg.set_file_types(ft.clone());
-        for path in ["service.conf", "application.conf", "application.dev.conf", "nginx.conf", "nginx/conf.d/a.conf"] {
-            assert_eq!(of(path, hocon), "ini", "{path}");
-        }
-        ft.associations.insert("nginx".into(), assoc(&["application.conf"], &[], &[]));
-        reg.set_file_types(ft);
-        assert_eq!(of("application.conf", hocon), "nginx");
     }
 
     #[test]

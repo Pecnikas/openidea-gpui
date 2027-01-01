@@ -334,7 +334,7 @@ async fn java_searches_skip_indexed_sources_but_keep_exclusions_outside_scope() 
         server.command = bin;
     }
     server.args.extend(["-data".into(), dir.path().join("metadata").to_string_lossy().into_owned()]);
-    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../toolkits/java/java-usages/openidea-java-usages.jar");
+    let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../java/java-usages/openidea-java-usages.jar");
     server
         .initialization_options
         .as_mut()
@@ -385,7 +385,7 @@ async fn lombok_generated_members_appear_in_document_symbols() {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();
     let agent = dunce::canonicalize(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../toolkits/java/lombok/lombok-1.18.48-openidea.4.jar"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../java/lombok/lombok-1.18.48-openidea.4.jar"),
     )
     .unwrap();
     std::fs::write(
@@ -578,7 +578,6 @@ async fn missing_binary_is_reported_with_install_hint() {
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
-        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,
@@ -942,7 +941,6 @@ async fn typescript_language_server_end_to_end() {
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
-        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,
@@ -1018,7 +1016,6 @@ fn npm_server(tools: &Path, name: &str, bin: &str, init: Option<serde_json::Valu
         tsserver_project: false,
         tsserver_project_extras: Default::default(),
         resync_on_configuration: false,
-        native: false,
         ignored_progress_token_prefixes: vec![],
         display_name: None,
         pinned: None,

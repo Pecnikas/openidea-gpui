@@ -152,7 +152,7 @@ pub fn with_rust_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     v
 }
 
-/// A Kotlin file's menu also has the argument fills, JSON to Kotlin Data Class and Generate Missing Actuals after Generate, Replace Deprecated
+/// A Kotlin file's menu also has the argument fills and Generate Missing Actuals after Generate, Replace Deprecated
 /// Usages in Refactor after Change Signature, and the TypeScript client and Detekt items at the end.
 pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
     let at = v.iter().position(|e| e.label() == Some("Generate\u{2026}")).map_or(v.len(), |i| i + 1);
@@ -162,7 +162,6 @@ pub fn with_kotlin_items(mut v: Vec<Entry>, read_only: bool) -> Vec<Entry> {
         [
             item("Fill Missing Arguments", Box::new(crate::kotlinfill::FillMissingArguments)),
             item("Fill All Arguments", Box::new(crate::kotlinfill::FillAllArguments)),
-            item("JSON to Kotlin Data Class\u{2026}", Box::new(crate::jsonkotlin::JsonToKotlinDataClass)),
             Entry::Item(
                 "Generate Missing Actuals\u{2026}".into(),
                 Box::new(crate::kmpactuals::GenerateMissingActuals),
@@ -511,16 +510,6 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                 list.extend([Entry::Sep, Entry::Item(manifest.title().into(), install, false)]);
             }
             list.extend(file_entries(&view.path));
-            if view.language == "go" {
-                let text = view.text(cx);
-                if crate::gojet::applies(&text) {
-                    let regenerate = Box::new(crate::gojet::RegenerateGoJetCode);
-                    list.push(Entry::Item(crate::gojet::TITLE.into(), regenerate, false));
-                }
-                if crate::gojet::names_tables(&text) {
-                    list.push(Entry::Item(crate::gojet::SHOW.into(), Box::new(crate::gojet::ShowGoJetTable), false));
-                }
-            }
             if view.language == "ruby" {
                 list.push(Entry::Sep);
                 list.push(Entry::Item(

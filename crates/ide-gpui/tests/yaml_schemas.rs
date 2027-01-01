@@ -1,5 +1,6 @@
-//! Configuration files in the editor without a language server: JSON Schema mappings written into `settings.toml` by
-//! hand reach an open file, the status bar shows the schema, and a restored tab nobody looks at starts nothing.
+//! JSON Schema mappings written into `settings.toml` by hand reach yaml-language-server while the file is open.
+//! The status bar shows the schema of a JSON file too.
+//! Runs on request (`-- --ignored`) with yaml-language-server and vscode-json-language-server on the PATH.
 
 mod common;
 
@@ -10,6 +11,7 @@ use std::time::Duration;
 const SCHEMA: &str = r#"{"type": "object", "properties": {"retries": {"type": "integer"}}}"#;
 
 #[gpui_kit::test]
+#[ignore = "needs yaml-language-server"]
 fn a_hand_edited_schema_mapping_validates_the_open_file(cx: &mut TestAppContext) {
     let mut rig =
         rig_prepared(cx, &[("config.yaml", b"retries: many\n"), ("schema.json", SCHEMA.as_bytes())], false, |_| {});
@@ -17,10 +19,11 @@ fn a_hand_edited_schema_mapping_validates_the_open_file(cx: &mut TestAppContext)
     let file = rig.project().join("config.yaml");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file.clone(), None, window, cx)));
     let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
-    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
-    let formats = host.projects()[0].formats.clone();
-    // The file was seen and checked without a schema before the mapping is added.
-    rig.until("the shown file", |_| formats.state().documents == 1);
+    // The server is up and has checked the file without a schema before the mapping is added.
+    rig.until("yaml-language-server", |cx| {
+        intel.read_with(cx, |i, _| i.server_lines().iter().any(|l| l == "yaml-language-server: ready"))
+    });
+    std::thread::sleep(Duration::from_secs(2));
     rig.cx.run_until_parked();
     let before = intel.read_with(&rig.cx, |i, _| i.diagnostics_for(&file));
     assert!(before.is_empty(), "{before:?}");
@@ -38,16 +41,16 @@ fn a_hand_edited_schema_mapping_validates_the_open_file(cx: &mut TestAppContext)
 }
 
 #[gpui_kit::test]
+#[ignore = "needs vscode-json-language-server"]
 fn the_status_bar_shows_the_schema_of_a_json_file(cx: &mut TestAppContext) {
-    let mut rig = rig_prepared(
-        cx,
-        &[("config.json", b"{\"$schema\": \"./schema.json\", \"retries\": 1}\n"), ("schema.json", SCHEMA.as_bytes())],
-        false,
-        |_| {},
-    );
+    let mut rig = rig_prepared(cx, &[("config.json", b"{\"retries\": 1}\n")], false, |_| {});
     rig.trust();
     let file = rig.project().join("config.json");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    rig.until("vscode-json-language-server", |cx| {
+        intel.read_with(cx, |i, _| i.server_lines().iter().any(|l| l == "vscode-json-language-server: ready"))
+    });
     for _ in 0..200 {
         rig.cx.executor().advance_clock(Duration::from_millis(500));
         std::thread::sleep(Duration::from_millis(20));

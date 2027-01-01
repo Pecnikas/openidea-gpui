@@ -66,7 +66,7 @@ pub async fn revision_virtual_document(
         .ok_or_else(|| ide_core::IdeError::not_found("file is absent at this revision"))?;
     Ok(ide_lsp::types::VirtualDocument {
         uri: uri.into(),
-        language_id: host.languages.detect(&target.path, Some(&text)),
+        language_id: host.languages.detect(&target.path, text.lines().next()),
         text,
         title: target.path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
         description: Some(format!("{} · {}", target.repo.display(), target.revision)),

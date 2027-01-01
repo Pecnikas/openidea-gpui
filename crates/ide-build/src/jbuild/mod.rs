@@ -4,7 +4,7 @@
 //!
 //! - **Model.** A prepare run generates sources, processes resources and records each
 //!   project's source roots, classpaths, compiler configuration and annotation processor path:
-//!   Maven's `process-resources` and `testResources` with the `toolkits/java/java-build` extension, or
+//!   Maven's `process-resources` and `testResources` with the `java/java-build` extension, or
 //!   Gradle's `openideaBuildModel` task from `gradle-build.init.gradle`. It runs only when what
 //!   the model is built from changes ([`model::prepare_fingerprint`],
 //!   [`model::gradle_prepare_fingerprint`]): build scripts, settings, the launcher, generator
@@ -788,7 +788,7 @@ pub struct JavaBuild<'a> {
     pub root: &'a Path,
     pub model: &'a BuildModel,
     pub cache: &'a Path,
-    /// `toolkits/java/java-build`'s jar: the javac server and the Maven extension.
+    /// `java/java-build`'s jar: the javac server and the Maven extension.
     pub jar: &'a Path,
     /// Changes when the jar does, so models recorded by an older extension are prepared again.
     pub jar_version: &'a str,

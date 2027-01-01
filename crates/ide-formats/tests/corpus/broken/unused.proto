@@ -1,4 +1,0 @@
-syntax = "proto3";
-package a.v1;
-import "google/protobuf/any.proto";
-message M {}

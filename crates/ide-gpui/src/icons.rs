@@ -84,8 +84,6 @@ pub const GUTTER_RUN_PASSED: &str = "ui-icons/expui/gutter/runSuccess.svg";
 pub const GUTTER_RUN_FAILED: &str = "ui-icons/expui/gutter/runError.svg";
 pub const GUTTER_IMPLEMENTED: &str = "ui-icons/expui/gutter/implementedMethod.svg";
 pub const GUTTER_RECURSIVE: &str = "ui-icons/expui/gutter/recursiveMethod.svg";
-/// A call of a Kotlin suspend function.
-pub const GUTTER_SUSPEND: &str = "ui-icons/openidea/gutter/suspendCall.svg";
 pub const GUTTER_OVERRIDING: &str = "ui-icons/expui/gutter/overridingMethod.svg";
 /// The web's `gutter-navigate`: a Python declaration's stub, or a stub's implementation.
 pub const GUTTER_STUB: &str = "ui-icons/expui/general/autoscrollToSource.svg";
@@ -400,7 +398,6 @@ mod tests {
             GUTTER_IMPLEMENTED,
             GUTTER_OVERRIDING,
             GUTTER_RECURSIVE,
-            GUTTER_SUSPEND,
             GUTTER_BULB,
             GUTTER_BP_DISABLED,
             GUTTER_BP_INVALID,

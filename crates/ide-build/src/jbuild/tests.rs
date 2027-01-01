@@ -3,7 +3,7 @@ use crate::BuildModel;
 use std::fs;
 use std::sync::Mutex as StdMutex;
 
-const JAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../toolkits/java/java-build/openidea-java-build.jar");
+const JAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../java/java-build/openidea-java-build.jar");
 
 fn write(root: &Path, rel: &str, text: &str) {
     let path = root.join(rel);

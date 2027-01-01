@@ -8,7 +8,6 @@ use std::ops::Range;
 use std::path::Path;
 
 mod micronaut;
-mod wiremock;
 
 struct Annotation {
     name: String,
@@ -752,17 +751,6 @@ impl<'a> Jvm<'a> {
 
     /// The Feign methods and `RestTemplate` / `WebClient` / `RestClient` calls whose URL literal matches the endpoint.
     pub fn callers(&self, method: &str, url: &str) -> Vec<Caller> {
-        let calls = self.requests().into_iter().map(|(_, c)| c);
-        let mut out: Vec<Caller> =
-            calls.filter(|c| (method == "ANY" || c.method == method) && same_route(&c.url, url)).collect();
-        // A method with several paths is one caller.
-        out.dedup_by(|a, b| a.name == b.name && a.path == b.path && (a.line, a.col) == (b.line, b.col));
-        out
-    }
-
-    /// Every Feign method and `RestTemplate` / `WebClient` / `RestClient` call with a URL literal, and where its URL
-    /// is written.
-    fn requests(&self) -> Vec<(Vec<Range<usize>>, Caller)> {
         let mut out = Vec::new();
         for (f, file) in self.files.iter().enumerate() {
             for (t, ty) in file.types.iter().enumerate() {
@@ -786,29 +774,30 @@ impl<'a> Jvm<'a> {
                     seen.push((f, m));
                     let paths = if found.paths.is_empty() { vec![String::new()] } else { found.paths };
                     let verb = found.methods.first().map_or("GET", String::as_str);
+                    let Some(path) = paths.iter().map(|p| join_url(&prefix, p)).find(|p| same_route(p, url)) else {
+                        continue;
+                    };
+                    if method != "ANY" && verb != method {
+                        continue;
+                    }
                     let (line, col) = self.files[f].src.position(m.at);
-                    let mappings = m.annotations.iter().filter(|a| a.name.ends_with("Mapping"));
-                    let written: Vec<_> = mappings.flat_map(|a| self.argument(f, a, &["value", "path"])).collect();
-                    out.extend(paths.iter().map(|path| {
-                        let caller = Caller {
-                            path: self.files[f].path.to_path_buf(),
-                            line,
-                            col,
-                            name: format!("{}.{}", ty.name, m.name),
-                            method: verb.to_owned(),
-                            url: join_url(&prefix, path),
-                            service: service.clone(),
-                        };
-                        (written.clone(), caller)
-                    }));
+                    out.push(Caller {
+                        path: self.files[f].path.to_path_buf(),
+                        line,
+                        col,
+                        name: format!("{}.{}", ty.name, m.name),
+                        method: verb.to_owned(),
+                        url: path,
+                        service: service.clone(),
+                    });
                 }
             }
-            self.rest_calls(f, &mut out);
+            self.rest_calls(f, method, url, &mut out);
         }
         out
     }
 
-    fn rest_calls(&self, f: usize, out: &mut Vec<(Vec<Range<usize>>, Caller)>) {
+    fn rest_calls(&self, f: usize, method: &str, url: &str, out: &mut Vec<Caller>) {
         const TEMPLATE: &[(&str, &str)] = &[
             ("getForObject", "GET"),
             ("getForEntity", "GET"),
@@ -859,17 +848,17 @@ impl<'a> Jvm<'a> {
                     "put" if writes_map(src, at) => continue,
                     _ => (*verb).to_owned(),
                 };
-                if !VERBS.contains(&verb.as_str()) {
+                if !VERBS.contains(&verb.as_str()) || (method != "ANY" && verb != method) {
                     continue;
                 }
                 let (host, path) = split_url(&written);
-                if !path.starts_with('/') {
+                if path.is_empty() || !path.starts_with('/') || !same_route(path, url) {
                     continue;
                 }
                 let holder = file.types.iter().flat_map(|t| t.methods.iter().map(move |m| (t, m)));
                 let holder = holder.filter(|(_, m)| m.at < at && at < m.end).max_by_key(|(_, m)| m.at);
                 let (line, col) = src.position(first.start);
-                let caller = Caller {
+                out.push(Caller {
                     path: file.path.to_path_buf(),
                     line,
                     col,
@@ -881,8 +870,7 @@ impl<'a> Jvm<'a> {
                     url: path.to_owned(),
                     // A bare host is a load-balanced service id; a real one can be any service.
                     service: host.filter(|h| !h.contains(['.', ':', '{']) && *h != "localhost").map(str::to_owned),
-                };
-                out.push((vec![first.clone()], caller));
+                });
             }
         }
     }
@@ -891,7 +879,8 @@ impl<'a> Jvm<'a> {
 /// Whether the receiver of the `put` at `at` is declared in this file as a map.
 fn writes_map(src: &Source, at: usize) -> bool {
     let before = &src.code[..at - 1];
-    let receiver = before.rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap_or_default();
+    let start = before.rfind(|c: char| !(c.is_alphanumeric() || c == '_')).map_or(0, |i| i + 1);
+    let receiver = &before[start..];
     src.words(receiver).any(|i| {
         let line = &src.code[src.code[..i].rfind('\n').map_or(0, |n| n + 1)..i];
         let java = line.contains("Map<") || line.trim_end().ends_with("Properties");

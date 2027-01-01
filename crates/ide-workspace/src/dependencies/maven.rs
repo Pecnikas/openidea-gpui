@@ -81,15 +81,10 @@ pub fn artifacts_by_prefix_url(prefix: &str) -> Option<String> {
 
 /// The published version metadata of one artifact on Central.
 pub fn metadata_url(group: &str, artifact: &str) -> Option<String> {
-    metadata_url_in("https://repo1.maven.org/maven2", group, artifact)
-}
-
-/// The published version metadata of one artifact in the Maven repository at `base`.
-pub fn metadata_url_in(base: &str, group: &str, artifact: &str) -> Option<String> {
     // The group's dots are directories; an artifact id is one directory, dots and all.
     (part(group, 200) && part(artifact, 100) && artifact != "." && artifact != "..").then(|| {
         let path = group.split('.').chain([artifact]).collect::<Vec<_>>().join("/");
-        format!("{}/{path}/maven-metadata.xml", base.trim_end_matches('/'))
+        format!("https://repo1.maven.org/maven2/{path}/maven-metadata.xml")
     })
 }
 

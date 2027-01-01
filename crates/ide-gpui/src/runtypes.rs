@@ -2179,24 +2179,6 @@ static MAKE: Type = Type {
     },
 };
 
-/// A recipe of a justfile, with the arguments for its parameters.
-static JUST: Type = Type {
-    id: "just",
-    label: "Just",
-    owns_cwd: true,
-    defaults: &[],
-    fields: &[req("recipe", "Recipe"), f("arguments", "Arguments"), f("justfileDir", "Justfile directory")],
-    line: |q| {
-        let args = [words(q, "recipe"), words(q, "arguments")].concat();
-        let dir = p(q, "justfileDir").trim();
-        Line { command: "just".into(), args, cwd: (!dir.is_empty()).then(|| dir.to_owned()) }
-    },
-    from: |c| {
-        let recipe = c.args.first().filter(|a| c.command == "just" && !a.starts_with('-') && !a.contains('='))?;
-        Some(params(&[("recipe", recipe.clone()), ("arguments", join_args(&c.args[1..])), ("justfileDir", dir(c))]))
-    },
-};
-
 #[cfg(any(target_os = "macos", test))]
 static XCODE: Type = Type {
     id: "xcode",
@@ -2240,51 +2222,6 @@ static UNITY_TEST: Type = Type {
     from: |_| None,
 };
 
-/// A GPUI application whose edits show in the running window: `dx serve --hot-patch …`.
-static GPUI: Type = Type {
-    id: "gpui",
-    label: "GPUI Hot Reload",
-    owns_cwd: false,
-    defaults: &[("features", "gpui/hot-reload")],
-    fields: &[
-        f("package", "Package (-p)"),
-        f("bin", "Binary (--bin)"),
-        f("features", "Features"),
-        f("arguments", "dx arguments"),
-        f("programArgs", "Program arguments"),
-    ],
-    line: |q| {
-        let mut args =
-            ide_run::gpui_arguments(p(q, "package").trim(), p(q, "bin").trim(), &feature_list(p(q, "features")));
-        args.extend(words(q, "arguments"));
-        let program = p(q, "programArgs").trim();
-        if !program.is_empty() {
-            args.extend(["--args".to_owned(), program.to_owned()]);
-        }
-        line("dx", args)
-    },
-    from: |c| {
-        let own = ide_run::gpui_arguments("", "", "");
-        let mut rest = c.args.strip_prefix(own.as_slice()).filter(|_| name_of(&c.command) == "dx")?.iter();
-        let (mut q, mut extra) = (Params::new(), Vec::new());
-        while let Some(a) = rest.next() {
-            let key = match a.as_str() {
-                "-p" => "package",
-                "--bin" => "bin",
-                "--features" => "features",
-                "--args" => "programArgs",
-                _ => {
-                    extra.push(a.clone());
-                    continue;
-                }
-            };
-            q.insert(key.into(), rest.next()?.clone());
-        }
-        q.insert("arguments".into(), join_args(&extra));
-        Some(q)
-    },
-};
-
 /// What the running Unity Editor writes to its Console.
 static UNITY_CONSOLE: Type = Type {
     id: crate::run::unity::CONSOLE,
@@ -2296,13 +2233,12 @@ static UNITY_CONSOLE: Type = Type {
     from: |_| Some(Params::new()),
 };
 
-pub static TYPES: [&Type; 34 + cfg!(target_os = "macos") as usize] = [
+pub static TYPES: [&Type; 32 + cfg!(target_os = "macos") as usize] = [
     #[cfg(target_os = "macos")]
     &XCODE,
     &SHELL,
     &PROGRAM,
     &CARGO,
-    &GPUI,
     &NPM,
     &NODE,
     &PYTHON,
@@ -2327,7 +2263,6 @@ pub static TYPES: [&Type; 34 + cfg!(target_os = "macos") as usize] = [
     &CMAKE_APPLICATION,
     &MESON_APPLICATION,
     &MAKE,
-    &JUST,
     &REMOTE_DEBUG,
     &CORE_DUMP,
     &NODE_ATTACH,
@@ -2420,10 +2355,6 @@ impl Type {
                 }
             }
         }
-        if self.id == "gpui" {
-            // `dx` sends what is built to its makers otherwise.
-            config.env.entry("DX_TELEMETRY_ENABLED".into()).or_insert_with(|| "false".into());
-        }
         if self.id == "flutter" {
             config.debug_adapter = Some("dart".into());
         }
@@ -2463,65 +2394,10 @@ impl Type {
     }
 }
 
-/// Why a GPUI Hot Reload configuration cannot start: it needs the Dioxus CLI, which nothing installs by itself.
-pub fn gpui_unavailable(config: &RunConfig, root: &std::path::Path, found: impl FnOnce() -> bool) -> Option<String> {
-    (config.kind == "gpui" && !found()).then(|| {
-        format!(
-            "'{}' was not started: dx, the Dioxus CLI that patches the running program, was not found. Install the \
-             version this project's GPUI needs with `cargo install dioxus-cli --version {} --locked`.",
-            config.name,
-            ide_run::gpui_dx_version(root)
-        )
-    })
-}
-
-/// What edits a GPUI Hot Reload run does not show, for a package whose views are in its library.
-pub fn gpui_notice(config: &RunConfig, root: &std::path::Path) -> Option<&'static str> {
-    if config.kind != "gpui" {
-        return None;
-    }
-    let at = config.args.iter().position(|a| a == "-p").and_then(|i| config.args.get(i + 1));
-    ide_run::gpui_has_library(root, at.map_or("", String::as_str)).then_some(
-        "Edits in the library of this package (src/lib.rs) will not show in the running window: dx patches the binary \
-         and the other crates of the workspace. Move the binary into a package of its own to see them.",
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::prelude::v1::test;
-
-    #[test]
-    fn a_gpui_hot_reload_line_is_made_and_read_back() {
-        let q = params(&[
-            ("package", "app".into()),
-            ("bin", "app".into()),
-            ("features", "gpui/hot-reload, demo".into()),
-            ("arguments", "--verbose".into()),
-            ("programArgs", "--light a.txt".into()),
-        ]);
-        let made = GPUI.apply(config("gpui", "dx", &[]), q);
-        let line = made.args.join(" ");
-        assert!(line.starts_with("serve --hot-patch "), "{line}");
-        assert!(
-            line.ends_with("-p app --bin app --features gpui/hot-reload,demo --verbose --args --light a.txt"),
-            "{line}"
-        );
-        assert_eq!(made.env.get("DX_TELEMETRY_ENABLED").map(String::as_str), Some("false"));
-        let back = GPUI.form_params(&RunConfig { extras: Default::default(), ..made.clone() }).unwrap();
-        assert_eq!(GPUI.apply(made.clone(), back).args, made.args);
-
-        let dir = tempfile::tempdir().unwrap();
-        let why = gpui_unavailable(&made, dir.path(), || false).unwrap();
-        assert!(why.contains("cargo install dioxus-cli --version 0."), "{why}");
-        assert_eq!(gpui_unavailable(&made, dir.path(), || true), None);
-        assert_eq!(gpui_notice(&made, dir.path()), None);
-        std::fs::create_dir(dir.path().join("src")).unwrap();
-        std::fs::write(dir.path().join("src/lib.rs"), "").unwrap();
-        std::fs::write(dir.path().join("Cargo.toml"), "[package]\nname = \"app\"\n").unwrap();
-        assert!(gpui_notice(&made, dir.path()).is_some());
-    }
 
     fn config(kind: &str, command: &str, args: &[&str]) -> RunConfig {
         RunConfig {
@@ -2638,13 +2514,6 @@ mod tests {
         assert_eq!((p(&q, "target"), p(&q, "makefileDir"), p(&q, "arguments")), ("test", "/p/sub", "-j4"));
         let again = MAKE.apply(make.clone(), q);
         assert_eq!((&again.command, &again.args, &again.cwd), (&make.command, &make.args, &make.cwd));
-
-        // Just: recipe, its arguments and directory.
-        let just = config("just", "just", &["build", "release", "a b"]);
-        let q = JUST.form_params(&just).unwrap();
-        assert_eq!((p(&q, "recipe"), p(&q, "arguments")), ("build", "release \"a b\""));
-        assert_eq!(JUST.apply(just.clone(), q).args, just.args);
-        assert!(JUST.form_params(&config("just", "just", &["--justfile", "a.just", "build"])).is_none());
 
         // C/C++ Single File: the binary runs, a before launch step compiles it, and follows the flags.
         let file = "/p/hello.c";

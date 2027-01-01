@@ -496,10 +496,6 @@ async fn start_inner(
     if config.extras.target.is_none() {
         config.extras.target = ide_sdk::apply::run_target(&config, &project.settings.effective()).map(str::to_owned);
     }
-    let secret_env = super::gojet::secret_environment(&project, &config).await?;
-    if !secret_env.0.is_empty() && config.extras.target.as_deref().is_some_and(|t| !t.is_empty()) {
-        return Err(IdeError::invalid("go-jet's generator runs on the project's machine, not on a run target"));
-    }
     let mut sink = project.sink.clone();
     let mut direct_stop = None;
     let mut plugin_authorized = false;
@@ -567,7 +563,6 @@ async fn start_inner(
                     conda: None,
                     direct_stop: None,
                     plugin_authorized: true,
-                    secret_env: Default::default(),
                 },
                 sink,
                 Box::new(move |c| on_output(c)),
@@ -607,7 +602,6 @@ async fn start_inner(
                 conda: None,
                 direct_stop: None,
                 plugin_authorized,
-                secret_env: Default::default(),
             };
             project.require_trust()?;
             return host.processes.start(
@@ -857,7 +851,6 @@ async fn start_inner(
         conda,
         direct_stop,
         plugin_authorized,
-        secret_env,
     };
     project.require_trust()?;
     if config.kind == "r"

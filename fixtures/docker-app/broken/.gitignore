@@ -1,5 +1,0 @@
-logs/
-!logs/keep.txt
-logs/old/
-*.tmp # temporary
-out\bin

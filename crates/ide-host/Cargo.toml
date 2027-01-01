@@ -68,8 +68,7 @@ ide-docker = { path = "../ide-docker" }
 ide-flutter = { path = "../ide-flutter" }
 semver = "1"
 serde.workspace = true
-jsonschema = { version = "0.68", default-features = false }
-ide-formats.workspace = true
+jsonschema = { version = "0.33", default-features = false }
 serde_json = { workspace = true, features = ["raw_value"] }
 toml.workspace = true
 specta.workspace = true
@@ -85,8 +84,6 @@ tokio = { workspace = true, features = ["io-std", "net", "signal"] }
 tracing.workspace = true
 tree-sitter.workspace = true
 tree-sitter-go = "0.25.0"
-tree-sitter-kotlin-ng = "1.1.0"
-tree-sitter-rust = "0.24.2"
 url = "2"
 tracing-subscriber.workspace = true
 parking_lot.workspace = true

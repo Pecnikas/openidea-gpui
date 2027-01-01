@@ -72,10 +72,7 @@ mod xml_catalog;
 mod xml_comment;
 mod yaml_schema;
 
-pub use compose::{
-    KUBERNETES as KUBERNETES_SCHEMA, detected_schema_with, helm_values_schema, is_compose_content,
-    is_named_compose_file,
-};
+pub use compose::{is_compose_content, is_named_compose_file};
 pub use external_project::{LIBRARY_SCRIPT_BYTES_LIMIT, ScriptLibraries, script_lib_file};
 pub use injections::{InjectedRange, InjectionProvider, MAX_INJECTED_DOCUMENT_BYTES};
 pub use inspect::{CheckedServer, DocumentCheck, FileInspection, InspectHost, InspectOptions};
@@ -95,7 +92,6 @@ pub use scope::{CandidateFiles, CandidateFn, CandidateQuery, MAX_CANDIDATES};
 pub use server::NotificationHold;
 pub use server_log::set_server_log_dir;
 pub use uri::{path_to_uri_string, uri_target, uri_to_path};
-pub use xml_catalog::bundled as bundled_xml_schema;
 pub use yaml_schema::{NO_SCHEMA_URL, YamlSchema};
 
 use angular_rename::Templates;
@@ -717,7 +713,7 @@ const JAVA_IMPLEMENTATIONS: &str = "openidea.java.implementations";
 /// with it, for implementation classes in dependencies: its standard request puts those at the
 /// start of the decompiled class instead of at the method.
 const JAVA_IMPLEMENTATION_LOCATIONS: &str = "openidea.java.implementationLocations";
-/// jdtls command (`toolkits/java/java-usages`): the implementations of several types and methods of a
+/// jdtls command (`java/java-usages`): the implementations of several types and methods of a
 /// library class. The standard request searches the JDK too, for one of them at a time.
 const JAVA_IMPLEMENTATION_MARKERS: &str = "openidea.java.implementationMarkers";
 

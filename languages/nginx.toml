@@ -1,8 +1,0 @@
-id = "nginx"
-name = "nginx"
-# Other `.conf` files are nginx's by their folder and content: `crates/ide-language/src/conf/detect.rs`.
-extensions = ["nginx", "nginxconf"]
-filenames = ["nginx.conf", "nginx.*.conf", "nginx-*.conf", "*.nginx.conf", "nginx.conf.template", "default.conf.template", "fastcgi_params", "scgi_params", "uwsgi_params", "proxy_params"]
-line-comment = "#"
-indent = { tab-size = 4, insert-spaces = true }
-ui-mode = "Nginx"

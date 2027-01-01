@@ -1,5 +1,5 @@
 //! Pull Members Up / Push Members Down through the app-owned JDT extension
-//! (`toolkits/java/java-usages`), or through Phoxite's own requests when the document's
+//! (`java/java-usages`), or through Phoxite's own requests when the document's
 //! server advertises them (`crate::phoxite`). The server checks the move and computes the edit; the UI
 //! shows its problems and applies the edit itself.
 use super::COMMAND_TIMEOUT;

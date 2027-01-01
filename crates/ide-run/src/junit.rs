@@ -23,9 +23,6 @@ pub struct TestCaseReport {
     pub class_name: String,
     /// Method name without `()`.
     pub name: String,
-    /// The report gave the name with its parameters (`adds()`): it is a method, not a title.
-    #[serde(default)]
-    pub method: bool,
     pub status: TestCaseStatus,
     pub duration_ms: Option<f64>,
     /// Failure / error / skip message.
@@ -105,7 +102,7 @@ fn push_text(buf: &mut Option<String>, text: &str) {
 /// display name may carry the parameter types after the method (`shouldX()`, `parse (empty input)()`) and an
 /// invocation's indexes (`add(int, int)[1]`). The parentheses of a Kotlin or Spock name such as
 /// `parse (empty input)` are part of it.
-pub fn method_name(name: &str) -> &str {
+fn method_name(name: &str) -> &str {
     let mut end = name.len();
     while let Some(open) = name[..end].strip_suffix(']').and_then(|rest| rest.rfind('[')) {
         let index = &name[open + 1..end - 1];
@@ -188,11 +185,9 @@ pub fn parse_report(xml: &str) -> Vec<TestCaseReport> {
                 let test = attr(&a, "name").unwrap_or_default();
                 let duration_ms =
                     attr(&a, "time").and_then(|t| t.replace(',', "").parse::<f64>().ok()).map(|s| s * 1000.0);
-                let method = method_name(test);
                 let case = TestCaseReport {
                     class_name,
-                    name: method.to_owned(),
-                    method: method.len() < test.len(),
+                    name: method_name(test).to_owned(),
                     status: TestCaseStatus::Passed,
                     duration_ms,
                     message: None,

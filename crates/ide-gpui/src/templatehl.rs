@@ -1,7 +1,7 @@
 //! Highlighting for languages without a grammar of their own: templates whose tags stand in HTML (Twig, Blade, EJS) or
 //! in plain text (T4), Unity's shaders and YAML assets, and HTTP request files. Like Helm templates, a language's constructs are
 //! blanked out before the text around them is parsed, and coloured on their own. The formats `linehl` reads line by line
-//! are registered here too, and those with a parser of their own in `ide_language::conf`.
+//! are registered here too.
 
 use crate::helm::{Split, Token, ident_len, layered_factory, string_end};
 use gpui_kit::component::input::InputHighlighterFactory;
@@ -25,9 +25,6 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "asciidoc" => ("asciidoc", "text", crate::linehl::asciidoc),
         "gherkin" => ("gherkin", "text", crate::linehl::gherkin),
         "http" => ("http", "text", http),
-        "hocon" => ("hocon", "text", crate::linehl::hocon),
-        "nginx" => ("nginx", "text", crate::linehl::nginx),
-        "systemd" => ("systemd", "text", crate::linehl::systemd),
         _ => return None,
     };
     Some(layered_factory(language, base, split))

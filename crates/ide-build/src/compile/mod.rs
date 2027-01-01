@@ -1885,7 +1885,7 @@ fn launch_file(content: &[u8], extension: &str) -> IdeResult<PathBuf> {
 }
 
 fn add_extension(step: &mut BuildStep) -> IdeResult<()> {
-    let jar = launch_file(include_bytes!("../../../../toolkits/java/java-build/openidea-java-build.jar"), "jar")?;
+    let jar = launch_file(include_bytes!("../../../../java/java-build/openidea-java-build.jar"), "jar")?;
     let mut extensions = vec![jar];
     step.args.retain(|arg| {
         let Some(paths) = arg.strip_prefix(EXTENSIONS) else { return true };

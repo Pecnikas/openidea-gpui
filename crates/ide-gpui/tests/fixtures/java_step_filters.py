@@ -6,7 +6,7 @@ import tempfile
 import time
 
 repo = pathlib.Path(__file__).resolve().parents[4]
-sys.path.append(str(repo / "toolkits/java/jvm-inspect/tests"))
+sys.path.append(str(repo / "java/jvm-inspect/tests"))
 sys.dont_write_bytecode = True
 from jdtls_harness import debug_session, start_jdtls, stop_jdtls, wait_ready
 

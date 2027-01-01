@@ -1,8 +1,0 @@
-id = "systemd"
-name = "systemd Unit"
-# Drop-ins (`*.service.d/*.conf`) and files of the same extensions that are no units are told apart in
-# `crates/ide-language/src/conf/detect.rs`.
-extensions = ["service", "socket", "timer", "path", "mount", "automount", "swap", "slice", "target"]
-line-comment = "#"
-indent = { tab-size = 4, insert-spaces = true }
-ui-mode = "Properties files"

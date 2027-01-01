@@ -1085,8 +1085,6 @@ pub struct DatabasePanel {
     skipped: String,
     expanded: HashSet<Node>,
     schemas: HashMap<String, Vec<String>>,
-    /// Shown once the tables and columns around it are read.
-    awaited: Option<Node>,
     tables: HashMap<(String, String), Vec<TableInfo>>,
     /// The tables unfolded so far, with their columns.
     columns: HashMap<Node, ide_db::TableDetails>,
@@ -1119,7 +1117,6 @@ impl DatabasePanel {
             skipped: String::new(),
             expanded: HashSet::new(),
             schemas: HashMap::new(),
-            awaited: None,
             tables: HashMap::new(),
             columns: HashMap::new(),
             connected: HashSet::new(),
@@ -1316,7 +1313,6 @@ impl DatabasePanel {
         let key = id.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::db::db_connect(&host, &w, key.clone()).await?;
-            crate::sqlstrings::forget(&host, &w, &key).await;
             ops::db::db_schemas(&host, &w, key).await
         });
         let generation = self.generation;
@@ -1335,9 +1331,7 @@ impl DatabasePanel {
                             this.expanded.insert(Node::Schema(id.clone(), only.clone()));
                             this.load_tables(id.clone(), only.clone(), cx);
                         }
-                        this.schemas.insert(id.clone(), schemas);
-                        this.listed(&Node::Source(id), cx);
-                        this.backend.events.update(cx, |_, cx| cx.emit(crate::backend::BackendEvent::DatabaseRead));
+                        this.schemas.insert(id, schemas);
                     }
                     Err(e) => {
                         this.expanded.remove(&Node::Source(id));
@@ -1368,9 +1362,7 @@ impl DatabasePanel {
                     Ok(tables) => {
                         this.load_sizes(id.clone(), schema.clone(), cx);
                         let tables = this.arrange(tables);
-                        let read = Node::Schema(id.clone(), schema.clone());
                         this.tables.insert((id, schema), tables);
-                        this.listed(&read, cx);
                     }
                     Err(e) => this.error = Some(e.message),
                 }
@@ -1379,34 +1371,6 @@ impl DatabasePanel {
             .ok();
         })
         .detach();
-    }
-
-    /// Selects a table or column of a connected data source, first reading what the tree has not listed yet.
-    pub fn show_node(&mut self, node: Node, cx: &mut Context<Self>) {
-        // From the data source inwards: it may be connected without the tree, by a console.
-        let around: Vec<Node> = std::iter::successors(node.parent(), Node::parent).collect();
-        for listed in around.into_iter().rev() {
-            match &listed {
-                Node::Source(id) if !self.schemas.contains_key(id) => self.load_schemas(id.clone(), cx).detach(),
-                Node::Schema(id, schema) if !self.tables.contains_key(&(id.clone(), schema.clone())) => {
-                    self.load_tables(id.clone(), schema.clone(), cx);
-                }
-                Node::Table(..) if !self.columns.contains_key(&listed) => self.load_columns(listed.clone(), cx),
-                _ => continue,
-            }
-            self.awaited = Some(node);
-            return;
-        }
-        self.awaited = None;
-        self.reveal(node, cx);
-    }
-
-    /// What was read under `parent` may be what the awaited node waits for.
-    fn listed(&mut self, parent: &Node, cx: &mut Context<Self>) {
-        let within = |n: &Node| std::iter::successors(n.parent(), Node::parent).any(|p| p == *parent);
-        if let Some(node) = self.awaited.take_if(|n| within(n)) {
-            self.show_node(node, cx);
-        }
     }
 
     /// The table names shown under `schema` of `id`, once read.

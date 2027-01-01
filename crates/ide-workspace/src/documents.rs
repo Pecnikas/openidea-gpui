@@ -79,7 +79,7 @@ pub struct TextSnapshot {
     pub text: String,
 }
 
-/// Language of a file from its path and its text, or the beginning of it: at least the first line (hashbangs).
+/// Language of a file from its path and first line (hashbangs).
 pub type DetectLanguage = dyn Fn(&Path, Option<&str>) -> LanguageId + Send + Sync;
 
 /// CodeMirror mode of a file replacing its language's own one; `None` keeps it.
@@ -473,14 +473,15 @@ impl Documents {
     }
 
     /// The language and mode `path` gets when opened, without opening it (previews, diffs
-    /// of other revisions), detected from `text` (at least its first line) or, without one,
-    /// its open buffer or the beginning of the file on disk.
-    pub fn language_of(&self, path: &Path, text: Option<&str>) -> DocumentLanguage {
-        let current = match text {
+    /// of other revisions), detected from `first_line` (hashbangs) or, without one, the
+    /// first line of its open buffer or of the file on disk.
+    pub fn language_of(&self, path: &Path, first_line: Option<&str>) -> DocumentLanguage {
+        let current = match first_line {
             Some(_) => None,
-            None => self.text_of(path).or_else(|| head_on_disk(path)),
+            None => self.text_of(path).or_else(|| first_line_on_disk(path)),
         };
-        let language = (self.detect_language)(path, text.or(current.as_deref()));
+        let first_line = first_line.or(current.as_deref()).and_then(|l| l.lines().next());
+        let language = (self.detect_language)(path, first_line);
         let ui_mode = (self.detect_ui_mode)(path, &language);
         DocumentLanguage { language, ui_mode }
     }
@@ -813,7 +814,7 @@ impl Documents {
         }
         let Opened { loaded, encoding_chosen, editorconfig, doc, encoding, has_bom, native_to_ascii } =
             self.as_opened(path)?;
-        let language = (self.detect_language)(path, Some(&loaded.text));
+        let language = (self.detect_language)(path, loaded.text.lines().next());
         let ui_mode = (self.detect_ui_mode)(path, &language);
         // Archive entries (`<jar>!/<entry>`) are read-only and kept from language
         // servers and Local History, which only know real files.
@@ -1603,7 +1604,9 @@ impl Documents {
             let old_path = std::mem::replace(&mut st.path, target.clone());
             st.uri = None;
             let defaults = self.file_defaults();
-            let language = (self.detect_language)(&st.path, Some(&st.doc.text()));
+            let first_line = st.doc.text();
+            let first_line = first_line.lines().next();
+            let language = (self.detect_language)(&st.path, first_line);
             let ui_mode = (self.detect_ui_mode)(&st.path, &language);
             let language_changed = language != st.language;
             st.language = language.clone();
@@ -1942,7 +1945,7 @@ impl Documents {
                 continue;
             }
             let text = st.doc.text();
-            let language = (self.detect_language)(&st.path, Some(&text));
+            let language = (self.detect_language)(&st.path, text.lines().next());
             let ui_mode = (self.detect_ui_mode)(&st.path, &language);
             if language == st.language && ui_mode == st.ui_mode {
                 continue;
@@ -2388,12 +2391,12 @@ impl Documents {
     }
 }
 
-/// The beginning of a file, no more of it than telling its language takes; `None` when it can't be read.
-fn head_on_disk(path: &Path) -> Option<String> {
-    use std::io::Read;
-    let mut head = Vec::new();
-    std::fs::File::open(path).ok()?.take(16 * 1024).read_to_end(&mut head).ok()?;
-    Some(String::from_utf8_lossy(&head).into_owned())
+/// The first line of a file, read no further than a hashbang needs; `None` when it can't be read.
+fn first_line_on_disk(path: &Path) -> Option<String> {
+    use std::io::{BufRead, Read};
+    let mut line = String::new();
+    std::io::BufReader::new(std::fs::File::open(path).ok()?.take(1024)).read_line(&mut line).ok()?;
+    Some(line)
 }
 
 #[cfg(test)]

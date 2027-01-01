@@ -769,13 +769,8 @@ fn apply_written(
             {
                 bridge.schedule();
             }
-            project.formats.reconfigure();
             let lsp = project.lsp.clone();
             host.runtime.spawn(async move { lsp.reconfigure().await });
-        }
-    } else if ["files", "general", "jsonSchemas"].iter().any(|k| key.starts_with(k)) {
-        for project in affected() {
-            project.formats.reconfigure();
         }
     }
     let roots_changed = key == "projectStructure"

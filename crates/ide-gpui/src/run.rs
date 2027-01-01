@@ -59,7 +59,7 @@ actions!(run, [ClearConsole, ImportTests]);
 /// The files the detected configurations come from (`CONFIG_FILES` of the web's `features/run/index.ts`).
 static CONFIG_FILES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(
-        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|Package\.swift|project\.pbxproj|[^/]+\.xcscheme|pubspec\.yaml|lib/main\.dart|package\.json|deno\.jsonc?|Cargo\.toml|gleam\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|launchSettings\.json|[^/]+\.(?:cs|fs|vb)proj|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|\.?[Jj]ustfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
+        r"(?:^|/)(?:\.openidea/run(?:\.local)?\.toml|Package\.swift|project\.pbxproj|[^/]+\.xcscheme|pubspec\.yaml|lib/main\.dart|package\.json|deno\.jsonc?|Cargo\.toml|gleam\.toml|build\.gradle(?:\.kts)?|pom\.xml|go\.(?:mod|work)|launchSettings\.json|[^/]+\.(?:cs|fs|vb)proj|pyproject\.toml|setup\.cfg|pytest\.ini|manage\.py|(?:GNU)?[Mm]akefile|justfile|CMakeLists\.txt|CMakeCache\.txt|index-[^/]+\.json|meson\.build|intro-targets\.json)$",
     )
     .unwrap()
 });
@@ -1793,9 +1793,6 @@ impl Run {
             self.tell(why.clone(), cx);
             return job.fail(self, why, cx);
         }
-        if let Some(notice) = runtypes::gpui_notice(&config, self.root().unwrap_or(Path::new(""))) {
-            self.tell(notice.into(), cx);
-        }
         // A test of an Android module runs with the variant chosen now.
         let android = crate::android::unittests::with_variant(
             config,
@@ -1850,10 +1847,6 @@ impl Run {
             return Err(why.to_owned());
         }
         if let Some(why) = runtypes::kotlin_unavailable(config, &root) {
-            return Err(why);
-        }
-        let has_dx = || ide_dap::adapter::resolve_binary(&config.command, &root).is_some();
-        if let Some(why) = runtypes::gpui_unavailable(config, &root, has_dx) {
             return Err(why);
         }
         if config.kind == "compound" {
@@ -3744,7 +3737,6 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "bun" => "file-bun",
         "deno" => "file-ts",
         "cargo" => "file-cargo",
-        "gpui" | "diesel" => "file-rust",
         "gradle" => "file-gradle",
         "android" => "file-kotlin",
         "flutter" => "file-dart",

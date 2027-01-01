@@ -45,7 +45,7 @@ fn split_file(
         Some((_, snap)) => (snap.language.clone(), snap.text.clone()),
         None => {
             let Ok(text) = project.text_of(path) else { return Ok(false) };
-            (project.languages.detect(path, Some(&text)), text)
+            (project.languages.detect(path, text.lines().next()), text)
         }
     };
     let snap = match &doc {

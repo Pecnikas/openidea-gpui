@@ -249,16 +249,6 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
                 crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
             }
         });
-        let kotlin = ws.active_editor(cx).is_some_and(|v| {
-            let v = v.read(cx);
-            v.language == "kotlin" && !v.read_only
-        });
-        on!(kotlin, crate::jsonkotlin::JsonToKotlinDataClass, |this, window, cx| {
-            if let Some(view) = this.active_editor(cx) {
-                let lang = crate::jsonkotlin::Kotlin::new(&view.read(cx).text(cx));
-                crate::jsonstructs::open(this, view, Box::new(lang), window, cx);
-            }
-        });
         let go = ws.active_editor(cx).is_some_and(|v| v.read(cx).language == "go");
         on!(go, crate::goplayground::OpenInGoPlayground, |this, window, cx| {
             if let Some(view) = this.active_editor(cx) {
@@ -404,9 +394,6 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         });
         on!(listed.1, unit::StopTestDiscovery, |this, _, cx| this.unit_tests().update(cx, |p, cx| p.stop(cx)));
     }
-    on!(project == Some(true), crate::jooq::RegenerateJooqSources, |this, window, cx| {
-        crate::jooq::regenerate(this, window, cx)
-    });
     on!(project == Some(true), crate::reqsync::SyncRequirements, |this, window, cx| {
         crate::reqsync::start(this, None, window, cx)
     });
@@ -431,9 +418,6 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(ws.project().is_some(), crate::irb::RunIrbConsole, |this, _, cx| crate::irb::open(this, cx));
     on!(ws.active_editor(cx).is_some(), crate::irb::ExecuteSelectionInIrbConsole, |this, _, cx| {
         crate::irb::execute_selection(this, cx)
-    });
-    on!(ws.project().is_some(), crate::diesel::NewDieselMigration, |this, window, cx| {
-        crate::diesel::new_migration(this, window, cx)
     });
     on!(ws.project().is_some(), crate::evcxr::RunRustConsole, |this, _, cx| crate::evcxr::open(this, cx));
     on!(ws.project().is_some(), crate::evcxr::RestartRustConsole, |this, _, cx| crate::evcxr::restart(this, cx));
@@ -989,7 +973,6 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::golang::GoGenerateFile, |this, _, cx| {
         this.go_generate(crate::golang::Scope::File, cx)
     });
-    on!(project == Some(true), crate::cargocheck::CheckDependencies, |this, _, cx| crate::cargocheck::check(this, cx));
     on!(project == Some(true), crate::golint::RunGolangciLint, |this, _, cx| this.golangci_lint(cx));
     on!(project == Some(true), crate::detekt::RunDetekt, |this, _, cx| this.run_detekt(cx));
     on!(project == Some(true), crate::detekt::AddToDetektBaseline, |this, window, cx| {
@@ -1001,10 +984,6 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project == Some(true), crate::golang::GoGeneratePackage, |this, _, cx| {
         this.go_generate(crate::golang::Scope::Package, cx)
     });
-    on!(project == Some(true), crate::gojet::RegenerateGoJetCode, |this, window, cx| {
-        crate::gojet::regenerate(this, window, cx)
-    });
-    on!(project == Some(true), crate::gojet::ShowGoJetTable, |this, _, cx| { crate::gojet::show_table(this, cx) });
     macro_rules! go_module {
         ($($action:ident $op:ident),*) => {$(
             on!(project == Some(true), crate::golang::$action, |this, window, cx| {
@@ -1220,8 +1199,6 @@ fn tools_actions() -> Vec<MenuItem> {
         MenuItem::action("HTTP Client: Show History\u{2026}", crate::httpclient::ShowHttpHistory),
         MenuItem::action("HTTP Client: Show Cookies\u{2026}", crate::httpclient::ShowHttpCookies),
         MenuItem::action("Show Publish Order", crate::cargo::ShowPublishOrder),
-        MenuItem::action("Check Cargo Dependencies", crate::cargocheck::CheckDependencies),
-        MenuItem::action("New Diesel Migration\u{2026}", crate::diesel::NewDieselMigration),
         MenuItem::action("Generate DTD from XML File", crate::xmldtd::GenerateDtd),
         MenuItem::separator(),
         MenuItem::Submenu(Menu {
@@ -1305,7 +1282,6 @@ pub fn menus() -> Vec<Menu> {
         MenuItem::action("Stop", StopSelected),
         MenuItem::action("Build Project", BuildProject),
         MenuItem::action("Rebuild Project", RebuildProject),
-        MenuItem::action("Regenerate jOOQ Sources", crate::jooq::RegenerateJooqSources),
         MenuItem::action("Select Build Variant\u{2026}", crate::android::SelectBuildVariant),
         MenuItem::Submenu(Menu {
             name: "Android Build".into(),
@@ -1617,7 +1593,6 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::action("Fill Missing Arguments", crate::kotlinfill::FillMissingArguments),
                 MenuItem::action("Fill All Arguments", crate::kotlinfill::FillAllArguments),
                 MenuItem::action("JSON to Go Struct\u{2026}", crate::gojson::JsonToGoStruct),
-                MenuItem::action("JSON to Kotlin Data Class\u{2026}", crate::jsonkotlin::JsonToKotlinDataClass),
                 MenuItem::action("Open in Go Playground\u{2026}", crate::goplayground::OpenInGoPlayground),
                 MenuItem::separator(),
                 MenuItem::action("Convert Java File to Kotlin File", crate::lsp::ConvertJavaToKotlin),

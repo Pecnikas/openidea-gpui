@@ -1,5 +1,5 @@
 //! The exception class at a caret, for the exception breakpoint intention, through the
-//! app-owned JDT extension (`toolkits/java/java-usages`).
+//! app-owned JDT extension (`java/java-usages`).
 use super::COMMAND_TIMEOUT;
 use crate::LspManager;
 use crate::types::ExceptionClassRef;

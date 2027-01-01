@@ -1,5 +1,5 @@
 //! [`StreamTracer`] over the `openidea.jvm.stream.*` commands of the JVM inspector bundle that runs
-//! inside jdtls (`toolkits/java/jvm-inspect`).
+//! inside jdtls (`java/jvm-inspect`).
 
 use super::jvm_inspect::{command_error, decode, target_json};
 use crate::LspManager;

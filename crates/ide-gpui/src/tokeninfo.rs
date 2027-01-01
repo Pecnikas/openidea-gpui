@@ -58,13 +58,9 @@ pub fn publish(answer: &Answer, view: Option<Entity<DocView>>, mut last: Last, c
         last.servers = view.read(cx).server_states().unwrap_or_default();
     }
     *answer.borrow_mut() = Some(last);
-    let Some(view) = view else { return };
-    view.update(cx, |v, cx| {
-        crate::decor::suspend_calls(v, cx);
-        if v.inspecting_token() {
-            cx.notify();
-        }
-    });
+    if let Some(view) = view.filter(|v| v.read(cx).inspecting_token()) {
+        view.update(cx, |_, cx| cx.notify());
+    }
 }
 
 /// A name of the server's legend; an index the legend does not have stays a number.

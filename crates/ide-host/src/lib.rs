@@ -16,7 +16,6 @@ pub mod devcontainer_built;
 pub mod diagnostics_store;
 mod direnv;
 pub mod environment;
-pub mod formats;
 mod formatter;
 pub use formatter::sql_style;
 pub mod github_auth;
@@ -412,7 +411,6 @@ impl Host {
     pub fn plugin_languages_changed(&self) {
         for project in self.projects() {
             project.documents.redetect_languages();
-            project.formats.reconfigure();
             let lsp = project.lsp.clone();
             self.runtime.spawn(async move { lsp.reconfigure().await });
         }
@@ -543,7 +541,6 @@ impl Host {
         }
         project.files_events_active.store(false, std::sync::atomic::Ordering::Release);
         project.plugin_diagnostics.close();
-        project.formats.close();
         // A project served without a window shares its files with a window whose root lies
         // around or below its own: their diagnostics stay.
         let background = mcp::BackgroundProjects::is_key(window);
@@ -879,7 +876,6 @@ impl Host {
         }
         for project in &projects {
             project.plugin_diagnostics.close();
-            project.formats.close();
             if let Some(bridge) = &project.kotlin_bridge {
                 bridge.stop();
             }

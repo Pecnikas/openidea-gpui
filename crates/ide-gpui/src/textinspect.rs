@@ -17,8 +17,6 @@ use std::time::Duration;
 const DELAY: Duration = Duration::from_millis(300);
 /// Not for files with a JSON schema, whose types are checked against that.
 const WITHOUT_SCHEMA: &str = "yaml-incompatible-types";
-/// Not for the sources of tests.
-pub const KOTLIN_SECRET: &str = "kotlin-hardcoded-secret";
 
 #[derive(Default)]
 pub struct Check {
@@ -108,10 +106,6 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let state = v.state.read(cx);
             if stamp(&state.text().to_string()) != of {
                 return;
-            }
-            let of_project = v.root.as_deref().and_then(|root| v.path.strip_prefix(root).ok()).unwrap_or(&v.path);
-            if ide_language::is_test_source(of_project) {
-                found.retain(|f| f.producer != KOTLIN_SECRET);
             }
             let profile = profile_of(&v.backend.effective());
             let text = state.text().clone();

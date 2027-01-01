@@ -37,20 +37,6 @@ const CATALOG_TEMPLATE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </catalog>
 "#;
 
-/// The bundled schema for a schema location (a namespace or system ID of the catalog), if there is one.
-pub fn bundled(location: &str) -> Option<&'static str> {
-    let secure = location.replacen("http://", "https://", 1);
-    let file = match secure.trim_end_matches('/') {
-        l if l.starts_with("https://www.doctrine-project.org/schemas/orm/doctrine-mapping") => "doctrine-mapping.xsd",
-        l if l.starts_with("https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-ext") => {
-            "liquibase-dbchangelog-ext.xsd"
-        }
-        l if l.starts_with("https://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-") => "liquibase-dbchangelog.xsd",
-        _ => return None,
-    };
-    SCHEMAS.iter().find(|(name, _)| *name == file).map(|(_, text)| *text)
-}
-
 /// Writes the bundled catalog (idempotent) and prepends it to LemMinX `xml.catalogs`.
 pub fn configure_lemminx_catalogs(cfg: &mut LanguageServerConfig) {
     if cfg.name != SERVER {

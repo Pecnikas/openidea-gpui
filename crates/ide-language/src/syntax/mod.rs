@@ -6,13 +6,10 @@ mod cargo_specification;
 mod cfml;
 mod configuration;
 mod csharp_types;
-mod diesel;
 mod editor;
-mod embedded_sql;
 mod external;
 mod folding;
 mod go_errors;
-mod go_jet;
 mod go_layout;
 mod go_signature;
 mod go_tags;
@@ -26,8 +23,6 @@ mod java_inspect;
 mod java_recursion;
 mod java_strings;
 mod java_to_kotlin;
-mod jooq;
-mod koin;
 mod kotlin_actual;
 mod kotlin_refactor;
 mod kotlin_replace;
@@ -90,8 +85,6 @@ mod script_tests;
 mod selection;
 mod sfc;
 mod shell_command;
-mod sqlcalls;
-mod sqlx_rows;
 mod toc;
 mod unity_yaml;
 mod variable_roles;
@@ -106,11 +99,8 @@ pub use cache::{MAX_CACHED_TREES, SyntaxCache, SyntaxCacheStats};
 pub use cargo_specification::cargo_specification;
 pub use configuration::{ConfigurationKey, maven_placeholders};
 pub use csharp_types::CsharpType;
-pub use diesel::{DieselColumn, DieselModel, DieselTable};
 pub use editor::{EditorGrammar, editor_grammars};
-pub use embedded_sql::{EmbeddedSql, VALUE as SQL_VALUE};
 pub use external::{ExternalFold, ExternalSymbol, ExternalSyntax, ExternalToken, set_external_syntax};
-pub use go_jet::JetResult;
 pub use go_layout::{FieldOrder, FieldOrderUse, StructLayout};
 pub use go_signature::GoFunction;
 use grammars::{SPECS, Spec};
@@ -123,11 +113,6 @@ pub use java_inspect::{JavaCheck, JavaCheckOptions, JavaFinding, JavaFix};
 pub use java_recursion::JavaRecursion;
 pub use java_strings::{JavaString, JavaStringEdits};
 pub use java_to_kotlin::JavaToKotlin;
-pub use jooq::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
-pub use koin::{
-    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
-    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
-};
 pub use kotlin_actual::{ActualStub, DeclShape};
 pub use kotlin_refactor::{
     KotlinArg, KotlinCall, KotlinClass, KotlinDecl, KotlinEdits, KotlinFunction, KotlinIntroduce, KotlinMember,
@@ -143,7 +128,6 @@ pub use kotlin_ts::{
     kotlin_ts_client, plan_insertion,
 };
 pub use langcomment::{INJECTED_LANGUAGES, comment_injections, takes_language_comments};
-pub use langcomment::{has_string_tokens, sql_tokens, string_tokens};
 pub use lines::{shift_pos, shift_range};
 pub use literals::{Literal, LiteralKind, SpellingKind, SpellingRegion};
 pub use outline::{merge_impl_traits, merge_kinds, merge_visibility};
@@ -167,11 +151,10 @@ pub use python_models::{
 pub use python_property::PythonMethod;
 pub use rust_generate::{RustField, RustStruct};
 pub use script_tests::{ScriptTest, merge_script_tests};
-pub use sqlx_rows::{SqlxQuery, SqlxStruct};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::OnceLock;
-pub use toc::{OutdatedToc, heading_anchor, without_jsx as mdx_without_jsx};
+pub use toc::{OutdatedToc, heading_anchor};
 use tree_sitter::{Language, Parser, Tree};
 pub use variable_roles::{VariableRole, VariableRoles};
 pub use vue::{VueComponentImport, VueRefAccess, VueRefElement};
@@ -322,9 +305,6 @@ impl Syntax {
             return None;
         }
         match lang.as_str() {
-            "hocon" => Some(crate::conf::hocon::outline(text)),
-            "nginx" => Some(crate::conf::nginx::outline(text)),
-            "systemd" => Some(crate::conf::systemd::outline(text)),
             "restructuredtext" => Some(rst::outline(text)),
             "shaderlab" | "hlsl" => Some(shader_languages::outline(lang.as_str(), text)),
             "uss" => Some(ui_toolkit::outline("uss", text)),
@@ -404,12 +384,6 @@ impl Syntax {
     fn custom_folding(&self, lang: &LanguageId, text: &str) -> Vec<FoldRange> {
         if text.len() > MAX_PARSE_BYTES {
             return Vec::new();
-        }
-        match lang.as_str() {
-            "hocon" => return crate::conf::hocon::folding(text),
-            "nginx" => return crate::conf::nginx::folding(text),
-            "systemd" => return crate::conf::systemd::folding(text),
-            _ => {}
         }
         folding::custom_folding(text, self.comment_tokens(lang))
     }

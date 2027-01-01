@@ -365,7 +365,6 @@ mod tests {
                 Event::Output { path, line } => format!("out {}: {line}", path.join(" > ")),
                 Event::SnapshotFailure { path } => format!("snapshot {}", path.join(" > ")),
                 Event::Comparison { path, .. } => format!("comparison {}", path.join(" > ")),
-                Event::Method { path, .. } => format!("method {}", path.join(" > ")),
                 Event::Summary { .. } => "summary".into(),
             })
             .collect()

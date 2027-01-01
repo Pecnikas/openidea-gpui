@@ -624,7 +624,7 @@ fn prepare_transient_open(
     text: String,
 ) -> PreparedTransientOpen {
     let uri = crate::uri::path_to_uri(&path);
-    let language = mgr.languages.detect(&path, Some(&text));
+    let language = mgr.languages.detect(&path, text.lines().next());
     let language_id = mgr.languages.server_language_id(&language, &t.server.name);
     let params = json!({
         "textDocument": { "uri": uri, "languageId": language_id, "version": 0, "text": text }

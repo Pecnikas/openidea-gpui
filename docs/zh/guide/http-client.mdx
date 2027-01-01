@@ -271,24 +271,6 @@ Java 和 Kotlin 中的 Micronaut 控制器也会与 Spring 一并建立索引：
 
 Micronaut 为每个 `@Get` 自动添加的 `HEAD` 路由、管理端点（`@Endpoint`）、在代码中构建的路由以及 Groovy 控制器不会列出。如果继承链中位于控制器与该方法之间的类没有导入 `io.micronaut.http.annotation`，继承的方法也不会列出。
 
-### Ktor
-
-Kotlin 中的 Ktor 路由也会建立索引，来源是项目里的 `routing { … }` 代码块（跳过测试源集和排除的文件夹）：
-
-- `get` / `post` / `put` / `patch` / `delete` / `head` / `options` / `query`、`method` 和 `handle`，加上外层各个 `route` 的路径；还包括 `sse`、`webSocket`、`staticResources`、`staticFiles`、`swaggerUI` 和 `openAPI`。`authenticate` 等包在路由外面的代码块不会改变路径。
-- `fun Route.orders()` 这样的函数会带着调用处的前缀跟踪到其他文件，自定义的包装函数（`fun Route.admin(build: Route.() -> Unit)`）也一样。挂载两次的函数会列出两次，没有任何地方挂载的函数不会列出。
-- 路径可以是字符串字面量，文件、对象或伴生对象中的 `const val` 或 `val`，由调用处传入上述值的函数参数，或用 `+` 和字符串模板拼成的组合。路径、方法或前缀只有运行时才能确定，或名称可能对应多个声明的路由不会列出，以免显示错误的 URL。
-- 路径按 Ktor 的写法显示：`{id?}`、`{path...}`、`*` 和 `Regex(…)`，在生成的请求中会变成变量。请求发往该模块 `application.conf` 中的 `ktor.deployment.port` 和 `ktor.deployment.rootPath`（取 `${?PORT}` 之前写出的值，不看各环境的文件），没有时发往 `http://localhost:8080`。不读取 `application.yaml`、传给 `embeddedServer` 的端口和类型安全的 `@Resource` 路由。
-- 每个路由都有边栏图标，提供 **在 HTTP 客户端中生成请求**、**查找客户端** 和 **复制完整 URL**。可在 **设置 › 编辑器** 的 **边栏图标** 中关闭。
-- **端点** 工具窗口右键菜单中的 **查找客户端** 除 Feign、`RestTemplate`、`WebClient` 和 `RestClient` 之外，还会列出 Ktor HTTP 客户端的调用，并计入客户端 `defaultRequest` 中的基础 URL。只有同一模块的 `testApplication` 测试中，方法和路径都完整写出且只对应一个路由的调用才算确定，其余都标为 **可能的匹配**。
-- 在客户端调用的 URL 上使用 **转到声明** 会打开它到达的路由（`testApplication` 测试中也可以），以及响应它的 [WireMock](https://wiremock.org) 桩：Java 和 Kotlin 中的 `urlEqualTo`、`urlPathEqualTo`、`urlPathMatching` 和 `urlPathTemplate`。在桩的 URL 上则打开它所响应的 Ktor 客户端、Feign、`RestTemplate`、`WebClient` 和 `RestClient` 调用。有多个位置时会显示列表。公共主机的 URL 在这里没有路由。
-
-`application.conf` 与 Kotlin 代码可以互相跳转：
-
-- 在 `environment.config.property("a.b")`、`propertyOrNull`、`config("a")`、`configList`，或 `ConfigFactory.load().getString("a.b")` 等 Typesafe Config 读取方法的键上使用 **转到声明** 会打开该键。`application.conf` 和某个环境的文件都设置了它时，会显示列表。所用配置属于代码所在的 Gradle 模块；库的代码在只有一个应用时使用该应用的配置。
-- 在键上使用 **查找用法** 会列出读取它的 Kotlin 代码。运行时拼出的键找不到。
-- 在 `ktor.application.modules` 的元素上使用 **转到声明** 会打开对应的函数，除非有两个同名函数。
-
 ### Flask 和 FastAPI
 
 Flask 和 FastAPI 的路由也会建立索引，来源是导入了这两个框架之一的 Python 文件（跳过虚拟环境和排除的文件夹）：
@@ -323,26 +305,6 @@ Go 的路由也会建立索引，来源是使用 `net/http`、Gin、Chi 或 Gori
 - 路由器会沿着变量、结构体字段、函数参数和返回值继续追踪，也包括项目中的其他包：`users.Register(r.Group("/users"))` 会把 `Register` 中的路由放到 `/users` 下。
 - 路径可以是字符串字面量、常量、由调用方传入这些值的函数参数、代码中直接写出的字符串列表的元素（`for _, path := range paths`、`paths ...string`），或它们的 `+` 拼接。通过自己编写的函数（`a.Get("/users", h)`）注册的路由，会列在传入路径的位置。路径、方法或前缀只有在运行时才能确定的路由（配置值、遍历结构体列表的循环）会被略过，而不是显示在错误的 URL 下。项目中没有任何地方传入的 Gin 路由组上的路由也是如此。
 - 路径参数写成 `{name}`（`:id`、`*path`、`{id:[0-9]+}` 和 `{path...}` 会变成 `{id}` 和 `{path}`）。这些路由会出现在 **端点** 工具窗口和随处搜索的 **端点** 标签页中，请求发往 `http://localhost:8080`。
-
-### Axum
-
-Axum 的路由也会建立索引，来源是项目中的 Rust 文件（跳过 `tests`、`benches`、`target`、`#[cfg(test)]` 代码以及排除的文件夹）：
-
-- `route`、`route_service`、`nest`、`nest_service` 和 `merge`，以及 `get(…).post(…)`、`any` 和 `on(MethodFilter::…)`。处理程序可以是函数，也可以是就地编写的闭包。
-- 路由器会沿着变量、函数参数和返回值、方法、模块以及工作区中的其他 crate 继续追踪，因此无论在哪里注册，路由都显示完整路径。
-- utoipa 的 `routes!(…)` 从 `#[utoipa::path(…)]` 读取方法和路径，aide 的 `api_route` 与 `route` 的读取方式相同。
-- 路径可以是字符串字面量、常量、由调用方传入这些值的参数、`format!` 或 `concat!`。路径或前缀只有在运行时才能确定的路由会被略过，而不是显示在错误的 URL 下。
-- 路径参数写成 `{name}`（`:id`、`*rest` 和 `{*rest}` 会变成 `{id}` 和 `{rest}`）。`Query<…>` 中结构体的字段会成为查询参数。
-- 每处注册旁都有边栏图标，提供 **在 HTTP 客户端中生成请求** 和 **复制完整 URL**；请求发往 `http://localhost:3000`。可在 **设置 › 编辑器** 的 **边栏图标** 中关闭。
-
-有些错误可以通过编译，但会让 Axum 在程序启动时 panic。它们会在输入时标记为错误：
-
-- 路径不以 `/` 开头；`Alt+Enter` 可补上，
-- 在 Axum 0.8 及以上版本中使用 `/:id` 和 `/*rest`，应写成 `/{id}` 和 `/{*rest}`；`Alt+Enter` 可改写路径，
-- 在 Axum 0.8 及以上版本中对 `/` 使用 `nest`，应改用 `merge`，
-- 同一个路由器中有两条方法和路径都相同的路由，或路径相同但参数名不同的路由。提示会指出第一条路由的位置，即使它在其他文件或 crate 中。在条件分支中添加的路由不参与比较。
-
-可在 **设置 › 编辑器 › 检查** 中关闭此检查：**Rust** 下的 **Axum route that panics at startup**。
 
 插件可以提供其他框架的端点，这些端点旁会有 **在 HTTP 客户端中打开** 边栏图标。
 

@@ -1752,26 +1752,6 @@ mod tests {
     }
 
     #[test]
-    fn kotlin_templates_for_coroutine_tests_mocks_and_serialization_expand() {
-        let text = |before: &str, language: &str| {
-            tab_row(&site(before, language), &User::default()).map(|r| snippet::parse(&r.snippet).text)
-        };
-        for (abbrev, want) in [
-            ("runt", "@Test\nfun () = runTest {\n    \n}"),
-            ("coev", "coEvery {  } returns "),
-            ("cover", "coVerify {  }"),
-            ("scls", "@Serializable\ndata class ()"),
-        ] {
-            assert_eq!(text(abbrev, "kotlin").as_deref(), Some(want), "{abbrev}");
-            assert_eq!(text(abbrev, "java"), None, "{abbrev}");
-        }
-        let serializer = text("kser", "kotlin").unwrap();
-        assert!(serializer.starts_with("object ValueSerializer : KSerializer<Value> {\n    override val descriptor"));
-        assert!(serializer.contains("value: Value) = encoder.encodeString(value.toString())\n"), "{serializer}");
-        assert!(serializer.ends_with("deserialize(decoder: Decoder): Value = Value(decoder.decodeString())\n}"));
-    }
-
-    #[test]
     fn a_users_postfix_template_expands_and_wins_over_a_built_in() {
         let mut options = Options::parse(Some(r#"{"disabled":["rust.if"]}"#));
         assert!(options.enabled && options.expand_with_tab);

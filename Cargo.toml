@@ -57,7 +57,6 @@ ide-jvm-inspect = { path = "crates/ide-jvm-inspect" }
 ide-jdwp = { path = "crates/ide-jdwp" }
 ide-heap = { path = "crates/ide-heap" }
 ide-streams = { path = "crates/ide-streams" }
-ide-formats = { path = "crates/ide-formats" }
 
 # serialization & IPC typing
 serde = { version = "1", features = ["derive"] }

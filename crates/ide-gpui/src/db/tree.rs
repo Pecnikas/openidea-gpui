@@ -185,8 +185,7 @@ impl DatabasePanel {
                 }
                 match result {
                     Ok(details) => {
-                        this.columns.insert(node.clone(), details);
-                        this.listed(&node, cx);
+                        this.columns.insert(node, details);
                     }
                     Err(e) => {
                         this.expanded.remove(&node);

@@ -14,6 +14,5 @@ tags = ["OpenTag", "CloseTag", "SelfClosingTag"]
 
 [[language-servers]]
 name = "lemminx"
-native = true
 command = "lemminx"
 install-hint = "Install Eclipse LemMinX (https://github.com/redhat-developer/vscode-xml/releases) and put the lemminx binary on PATH"
