@@ -1716,7 +1716,7 @@ const MDX_BUTTON: &str =
 const MDX_DOC: &str = "import { Button } from \"./Button\"\n\nexport const count = 2\n\n# Hello\n\n<Button label=\"hi\" />\n\n<Button label={count} />\n\n{count.toFixed()}\n";
 
 /// The MDX Language Server with the `typescript.tsdk` the launcher adds. Set
-/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server
+/// `OPENIDEA_TEST_NPM_TOOLS` to a dir with `npm i @mdx-js/language-server@0.6.4
 /// typescript@6 @types/react`; the project is created inside it, so that it
 /// resolves the React types.
 #[tokio::test(flavor = "multi_thread")]
