@@ -232,13 +232,13 @@ pub async fn start(config: WebServerConfig, base: PathBuf) -> IdeResult<RunningW
     }
     let web_dir = dunce::canonicalize(&config.web_dir).map_err(|e| {
         IdeError::invalid(format!(
-            "web assets directory {} is not readable: {e} (build the frontend with `pnpm build` or pass --web-dir)",
+            "web assets directory {} is not readable: {e} (pass the built frontend with --web-dir)",
             config.web_dir.display()
         ))
     })?;
     if !web_dir.join("index.html").is_file() {
         return Err(IdeError::invalid(format!(
-            "web assets directory {} does not contain index.html (build the frontend with `pnpm build`)",
+            "web assets directory {} does not contain index.html (pass the built frontend with --web-dir)",
             web_dir.display()
         )));
     }
