@@ -3,11 +3,11 @@
 
 use crate::edit::actions::{Out, Sel, apply, line_end, line_start};
 use crate::edit::editor::DocView;
-use crate::edit::literals::{Kind, literal_at};
 use crate::ui::chooser::{Item, Picked};
 use crate::ui::prompt::Level;
 use gpui_kit::component::input::{RangeDecoration, RangeDecorationStyle};
 use gpui_kit::*;
+use ide_edit::literals::{Kind, literal_at};
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
