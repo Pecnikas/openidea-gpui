@@ -7,13 +7,19 @@ use ide_core::{IdeError, IdeEvent, IdeResult, event::McpUiRequest};
 use parking_lot::{Mutex, MutexGuard};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Notify, oneshot};
 
+/// How long a tool waits for a window that is still opening its project.
+const WINDOW_OPENS_WITHIN: Duration = Duration::from_secs(15);
+
 #[derive(Default)]
-pub struct Requests(Mutex<State>);
+pub struct Requests(Mutex<State>, Notify);
 #[derive(Default)]
 struct State {
     ready: HashSet<String>,
+    /// Windows that said at least once whether they answer, since their project opened.
+    settled: HashSet<String>,
     pending: HashMap<u32, Pending>,
 }
 struct Pending {
@@ -42,6 +48,13 @@ impl Requests {
         } else {
             self.forget_window(window);
         }
+        self.0.lock().settled.insert(window.into());
+        self.1.notify_waiters();
+    }
+    /// `window`'s project closed: the next one it opens has to get ready again.
+    pub(crate) fn project_closed(&self, window: &str) {
+        self.forget_window(window);
+        self.0.lock().settled.remove(window);
     }
     /// `window` closed: its own requests fail, and the ones it shows for a project served in
     /// the background move to another window.
@@ -82,6 +95,38 @@ impl Requests {
         self.0.lock().ready.contains(window)
     }
 
+    /// Waits until the call's window, which the host knows before it has loaded the project, has
+    /// said whether it answers requests: an early call must not take it for a missing window.
+    /// Fails when the window does not get there in time. Returns at once for a project served in
+    /// the background and for a restricted one, whose window answers nothing.
+    pub(super) async fn window_opened(&self, call: &Call) -> IdeResult<()> {
+        let settled = || self.0.lock().settled.contains(call.window());
+        let opened = async {
+            loop {
+                let changed = self.1.notified();
+                tokio::pin!(changed);
+                changed.as_mut().enable();
+                if settled() {
+                    return;
+                }
+                changed.await;
+            }
+        };
+        if super::BackgroundProjects::is_key(call.window()) || !call.project.is_trusted() {
+            return Ok(());
+        }
+        tokio::select! {
+            biased;
+            _ = opened => Ok(()),
+            _ = call.cancel.cancelled() => Err(IdeError::cancelled()),
+            _ = call.project.closed.cancelled() => Err(IdeError::unavailable("MCP request denied: project closed")),
+            _ = tokio::time::sleep(WINDOW_OPENS_WITHIN) => Err(IdeError::unavailable(format!(
+                "the window of {} is still opening the project; retry in a few seconds",
+                call.root().display()
+            ))),
+        }
+    }
+
     pub(super) async fn ask(&self, call: &Call, request: McpUiRequest) -> IdeResult<()> {
         self.ask_inner(call, request).await.map(|_| ())
     }
@@ -108,6 +153,7 @@ impl Requests {
     }
 
     async fn ask_inner(&self, call: &Call, request: McpUiRequest) -> IdeResult<Option<String>> {
+        self.window_opened(call).await?;
         let id = super::tool::request_id().0;
         let (tx, mut rx) = oneshot::channel();
         let (value_tx, value_rx) = oneshot::channel();
@@ -277,6 +323,27 @@ mod tests {
         call.project.closed.cancel();
         let error = f.host.mcp_requests.ask(&call, f.confirm()).now_or_never().expect("fails at once").unwrap_err();
         assert_eq!(error.message, "MCP request denied: project closed");
+    }
+
+    /// On the paused clock the wait takes no time.
+    #[tokio::test]
+    async fn a_window_that_never_gets_ready_is_an_error() {
+        let f = Fixture::new().await;
+        let window = |root: &std::path::Path, name: &str| {
+            let project = f.host.open_project(name, root).unwrap();
+            Call { window: name.into(), root: root.to_path_buf(), project, ..f.background_call() }
+        };
+        let root = f.host.project("main").unwrap().root.clone();
+        let call = window(&root, "opening");
+        tokio::time::pause();
+        let before = tokio::time::Instant::now();
+        let error = f.host.mcp_requests.ask(&call, f.confirm()).await.unwrap_err();
+        assert!(error.message.contains("is still opening the project"), "{}", error.message);
+        assert_eq!(before.elapsed().as_secs(), WINDOW_OPENS_WITHIN.as_secs());
+        // One that answered before and stopped is no longer opening: nothing to wait for.
+        f.host.mcp_requests.set_ready("opening", false);
+        let error = f.host.mcp_requests.ask(&call, McpUiRequest::FlushBreakpoints).now_or_never();
+        assert_eq!(error.unwrap().unwrap_err().message, "MCP request denied: no project window is available");
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
