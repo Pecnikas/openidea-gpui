@@ -679,8 +679,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         // Both fixtures contain link -> ../outside, link/victim, ../escaped, and a mode-7777 file.
         for (kind, bytes) in [
-            (ArchiveKind::TarXz, include_bytes!("../tests/fixtures/escape.tar.xz").as_slice()),
-            (ArchiveKind::TarBz2, include_bytes!("../tests/fixtures/escape.tar.bz2").as_slice()),
+            (ArchiveKind::TarXz, include_bytes!("../../tests/fixtures/escape.tar.xz").as_slice()),
+            (ArchiveKind::TarBz2, include_bytes!("../../tests/fixtures/escape.tar.bz2").as_slice()),
         ] {
             let tmp = tempfile::tempdir().unwrap();
             fs::create_dir(tmp.path().join("outside")).unwrap();
@@ -817,7 +817,7 @@ mod tests {
 
     #[test]
     fn windows_shims_name_the_tool_relative_to_themselves() {
-        let tool = Path::new("/Users/张三/AppData/Local/ai.l0ng.openidea/tools/taplo");
+        let tool = Path::new("/Users/张三/AppData/Local/io.github.pecnikas.openidea-gpui/tools/taplo");
         let bin = tool.join("bin");
         assert_eq!(cmd_path(&bin, &tool.join("taplo.exe")), "%~dp0..\\taplo.exe");
         assert_eq!(cmd_path(&bin, &tool.join("gems/bin/solargraph")), "%~dp0..\\gems\\bin\\solargraph");
