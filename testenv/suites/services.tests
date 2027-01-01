@@ -29,7 +29,7 @@ ide-formats compose compose_agrees_on_what_it_refuses
 ide-gpui remote a_project_on_a_real_ssh_host
 ide-gpui remote a_project_reopened_in_its_container
 ide-gpui remote a_real_server_in_a_wsl_distribution
-ide-gpui services usage_follows_only_visible_selection
+ide-gpui services usage_follows_only_visible_selection OPENIDEA_DOCKER=/run/testenv/fake_usage.py
 ide-host container_php_real reads_the_php_of_docker_and_compose_targets
 ide-host container_python_real compose_target_is_the_python_interpreter OPENIDEA_DOCKER_TEST_DIR=/tmp/testenv/python
 ide-host docker_run_targets_real debugs_go_in_docker_and_compose_containers

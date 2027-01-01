@@ -21,6 +21,9 @@ install -d -o tester -g tester -m 700 "/run/user/$(id -u tester)"
 server=$repo/target/debug/openidea-server
 [ ! -e "$server" ] || [ "$OPENIDEA_SERVER_BINARY" -nt "$server" ] || strip -o "$OPENIDEA_SERVER_BINARY" "$server"
 
+# usage_follows_only_visible_selection has this script for the docker command.
+install -m 755 "$repo/crates/ide-gpui/tests/common/fake_usage.py" "$state/fake_usage.py"
+
 # The images the tests name; the one of the Compose daemon test is never pulled by the test.
 for image in alpine:latest busybox:latest php:8.3-cli python:3.12-alpine python:3.12-slim; do
   docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
