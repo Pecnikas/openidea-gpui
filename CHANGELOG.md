@@ -42,7 +42,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Gradle version catalogs: `libs.…` completes in build scripts, and newer versions of the plugins are offered. They are looked up in the repositories of `pluginManagement`, else on the Gradle Plugin Portal, in trusted projects only.
 - detekt 2 runs the rules that need types once the project's classpath is known, and loads rule jars of your own.
 - Tests named in backticks and tests in nested classes, Java's `@Nested` too, run from the editor, and Rerun Failed Tests runs them one by one.
-- JSON to Kotlin Data Class… makes `@Serializable` classes from a sample. New live templates: `runt`, `coev`, `cover`, `scls`, `kser`.
+- JSON to Kotlin Data Class… makes `@Serializable` classes from a sample. New live templates: `runt`, `coev`, `cover`, `scls`, `kser`, and for Ktor and Koin `ktroute`, `ktget`, `ktpost`, `ktplugin`, `ktclient`, `kmodule`, `ksingle`.
 
 ### Go
 
@@ -95,7 +95,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 ### Editor
 
 - Java, Python, JavaScript, TypeScript, HTML, XML, CSS, YAML, TOML, Markdown, SQL and shell scripts have the colours of IntelliJ IDEA's Islands themes, with brighter values in YAML and TOML, commands and variables in shell scripts and fields in Python. Go has them in Islands Light.
-- `.properties` files are highlighted.
+- `.properties` files are highlighted. Keywords of Islands Dark for red-green vision are lighter and easier to read.
 
 ### Changed
 
@@ -122,6 +122,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - The environment Poetry keeps in its cache is used without choosing it by hand.
 - Kotlin: a construct the highlighter does not know, such as `[]` as a default value, no longer leaves the rest of the file without colours and Structure.
 - Figures of matplotlib that the IDE missed while a program ran are in Plots when it ends.
+- Rust: a derive or an attribute macro taken from the completion list comes without `()`.
 - Rust: Inline on a function adds the brackets that keep the value the same. Blocking calls are no longer marked in tests, examples and builders.
 - Rerunning a debug session no longer asks whether to stop the program that is just ending.
 - MCP tools wait for a window that is still opening its project, instead of finding nothing in it.
