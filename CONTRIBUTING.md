@@ -1,12 +1,12 @@
 # Contributing to OpenIDEA GPUI
 
 These rules apply to everyone, and to any coding agent working on their behalf.
-Project layout, coding rules, commands, checks and the evidence a PR needs are in [AGENTS.md](AGENTS.md).
+Project layout, coding rules, commands and checks are in [AGENTS.md](AGENTS.md).
 
 ## Set up the clone
 
-Run `.githooks/setup.sh` once after cloning (on Windows from Git Bash; Claude Code runs it by itself). It turns on
-the hooks in `.githooks/`, which check a commit in well under a second:
+Run `.githooks/setup.sh` once after cloning (on Windows from Git Bash; Claude Code and Codex run it once you trust the
+folder and its hooks). It turns on the hooks in `.githooks/`, which check a commit in well under a second:
 
 - `commit-msg`: the title is a [Conventional Commits](https://www.conventionalcommits.org/) one, and the message is in English;
 - `pre-commit`: the author is a person, the added text and comments are in English, and nothing new points at the
@@ -72,7 +72,7 @@ OpenIDEA GPUI began as a fork of [OpenIDEA](https://github.com/l0ng-ai/openidea)
   and what else the change could affect. Changes to what users see need before/after
   screenshots; multi-step interactions need a recording. UI that goes away with a removed
   feature, copy-only and non-visual changes don't; write "No visible change" and say what
-  you checked instead. [AGENTS.md](AGENTS.md#issues--prs) lists the evidence for each kind of
+  you checked instead. [The `pr` skill](.agents/skills/pr/SKILL.md) lists the evidence for each kind of
   change (tests, `language_smoke` output, perf numbers, real-machine logs…).
 - Changes to what users see follow [DESIGN.md](DESIGN.md) and the existing UI: `theme.rs`
   colours and metrics, existing views, both themes, keyboard access. Restructuring a layout or navigation
