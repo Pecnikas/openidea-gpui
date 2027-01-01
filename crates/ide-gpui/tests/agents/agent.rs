@@ -6,9 +6,7 @@
 //! `codex`, `gemini`…); it is skipped otherwise.
 
 use crate::common;
-#[path = "../common/agent.rs"]
-mod rig;
-
+use crate::rig::{self, AgentRig, agent_rig, click, pending_permission, replies, until};
 use gpui_kit::{
     App, AppContext as _, Entity, Focusable as _, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
     WindowOptions, point, px,
@@ -17,7 +15,6 @@ use ide_agent::{AgentEntry, AgentStatus, AgentToolStatus};
 use ide_core::settings::AgentSkillMode;
 use ide_gpui::ai::agent::AgentPanel;
 use ide_gpui::shell::workspace::{ToolId, Workspace};
-use rig::{AgentRig, agent_rig, click, pending_permission, replies, until};
 
 /// Hold a scripted slow turn until the UI has observed it. Under load, draining the GPUI event
 /// queue can otherwise consume the whole turn before the next click or status assertion.
