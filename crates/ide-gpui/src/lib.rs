@@ -325,6 +325,7 @@ pub mod structure;
 pub mod swift;
 mod swiftsource;
 pub mod swifttest;
+pub mod swipe;
 pub mod syncoutput;
 pub mod syntax;
 pub mod syntaxnav;
