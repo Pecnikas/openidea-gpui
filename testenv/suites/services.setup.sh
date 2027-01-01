@@ -22,7 +22,7 @@ server=$repo/target/debug/openidea-server
 [ ! -e "$server" ] || [ "$OPENIDEA_SERVER_BINARY" -nt "$server" ] || strip -o "$OPENIDEA_SERVER_BINARY" "$server"
 
 # The images the tests name; the one of the Compose daemon test is never pulled by the test.
-for image in busybox:latest php:8.3-cli python:3.12-alpine python:3.12-slim; do
+for image in alpine:latest busybox:latest php:8.3-cli python:3.12-alpine python:3.12-slim; do
   docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
 done
 
