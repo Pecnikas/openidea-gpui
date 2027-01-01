@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, git_cli, git_cli_env, git_conflict, rig};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::git::{Git, RepoState};
+use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::Path;
 
 fn model(rig: &Rig) -> Entity<Git> {
@@ -313,7 +313,7 @@ fn a_long_commit_message_scrolls_inside_the_details_pane(cx: &mut TestAppContext
     git_cli(&dir, &["commit", "-qam", &format!("subject\n\n{message}")]);
     rig.cx.update(|_, cx| {
         rig.ws.update(cx, |w, cx| {
-            w.show_tool(ide_gpui::workspace::ToolId::Git, cx);
+            w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx);
             w.git_bar().update(cx, |b, cx| b.toggle(cx));
         });
         git.update(cx, |g, cx| g.load_log(true, cx));
@@ -350,7 +350,7 @@ fn the_tool_window_and_branch_popup_render(cx: &mut TestAppContext) {
             g.load_log(true, cx);
         });
         rig.ws.update(cx, |w, cx| {
-            w.show_tool(ide_gpui::workspace::ToolId::Git, cx);
+            w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx);
             w.git_bar().update(cx, |b, cx| b.toggle(cx));
         });
     });
@@ -378,7 +378,7 @@ fn the_log_has_a_graph_loads_pages_on_scroll_and_filters(cx: &mut TestAppContext
         git_cli(&dir, &["commit", "-qm", &format!("c{i}")]);
     }
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
         git.update(cx, |g, cx| g.load_log(true, cx));
     });
     wait(&mut rig, &git, "the first page and its graph", |g| g.log.len() == 50 && g.graph.len() == 50);
@@ -445,7 +445,7 @@ fn the_branch_popup_searches_and_its_menu_merges_renames_and_asks_before_delete(
     wait(&mut rig, &git, "both branches", |g| g.branches.len() == 2 && g.branch_name() == Some(base.as_str()));
     let feature = git.read_with(&rig.cx, |g, _| g.branches.iter().find(|b| b.name == "feature/x").cloned().unwrap());
 
-    let rows = ide_gpui::git::branch_menu_rows(&feature, Some(&base), false);
+    let rows = ide_gpui::vcs::git::branch_menu_rows(&feature, Some(&base), false);
     assert!(rows.len() >= 6);
     let bar = rig.ws.read_with(&rig.cx, |w, _| w.git_bar().clone());
     rig.cx.update(|window, cx| {
@@ -501,7 +501,7 @@ fn conflicted_repo_at(rig: &mut Rig, file: &str) -> (Entity<Git>, std::path::Pat
     git_cli(&dir, &["commit", "-qam", "main edit"]);
     git_conflict(&dir, &["merge", "side"]);
     refresh(rig, &git);
-    wait(rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     (git, dir)
 }
 
@@ -526,19 +526,21 @@ fn the_resolver_lists_conflicts_resolves_a_block_and_apply_marks_it_resolved(cx:
     rig.cx.run_until_parked();
     assert!(dialog.read_with(&rig.cx, |d, _| d.error().is_some()), "applying with markers left is refused");
 
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::vcs::git::How::Theirs, window, cx))
+    });
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
     assert!(text.contains("from side") && !text.contains("<<<<<<<") && !text.contains("from main"), "{text}");
     assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
 }
 
 /// Opens the resolver on the conflict of `a.txt` and gives its result.
-fn resolver(rig: &mut Rig) -> (Entity<ide_gpui::git::ConflictsDialog>, Entity<EditorState>) {
+fn resolver(rig: &mut Rig) -> (Entity<ide_gpui::vcs::git::ConflictsDialog>, Entity<EditorState>) {
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| {
-        ide_gpui::keymap::bind(cx);
+        ide_gpui::shell::keymap::bind(cx);
         dialog.update(cx, |d, cx| d.show(window, cx))
     });
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
@@ -564,7 +566,7 @@ fn prompt_title(rig: &Rig) -> Option<String> {
 
 #[gpui_kit::test]
 fn the_texts_of_a_merge_are_compared_and_the_edits_stay(cx: &mut TestAppContext) {
-    use ide_gpui::git::Comparison;
+    use ide_gpui::vcs::git::Comparison;
     let mut rig = rig(cx);
     let (_git, _dir) = conflicted_repo(&mut rig);
     let (dialog, result) = resolver(&mut rig);
@@ -620,12 +622,12 @@ fn applying_with_an_indented_conflict_marker_asks_first(cx: &mut TestAppContext)
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Cancel", window, cx)));
     rig.settle(std::time::Duration::from_millis(100));
-    assert_eq!(git.read_with(&rig.cx, |g, _| ide_gpui::git::ConflictsDialog::conflicted(g).len()), 1);
+    assert_eq!(git.read_with(&rig.cx, |g, _| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len()), 1);
 
     // A file may hold such lines on purpose.
     rig.cx.simulate_keystrokes("cmd-enter");
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Apply Anyway", window, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), text);
 }
 
@@ -666,20 +668,20 @@ fn a_file_that_holds_marker_lines_of_its_own_is_applied_without_a_question(cx: &
     git_cli(&dir, &["commit", "-qam", "main edit"]);
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
 
     let (dialog, _result) = resolver(&mut rig);
     assert_eq!(dialog.read_with(&rig.cx, |d, _| d.tinted().len()), 1, "only the real conflict is listed");
     click(&mut rig, "merge-all-theirs");
     rig.cx.simulate_keystrokes("cmd-enter");
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert_eq!(prompt_title(&rig), None);
     assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), format!("{own}a\nb\nc\nfrom side\n"));
 }
 
 #[gpui_kit::test]
 fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppContext) {
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
     let base = git.read_with(&rig.cx, |g, _| g.branch_name().unwrap().to_owned());
@@ -696,7 +698,7 @@ fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppCo
     git_conflict(&dir, &["merge", "side"]);
     std::fs::write(dir.join("new.txt"), "x\n").unwrap();
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflicts", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 2);
+    wait(&mut rig, &git, "the conflicts", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len() == 2);
     rig.cx.update(|_, cx| rig.ws.update(cx, |w, cx| w.show_tool(ToolId::Commit, cx)));
     let panel = rig.ws.read_with(&rig.cx, |w, _| w.commit_panel());
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
@@ -748,17 +750,17 @@ fn a_conflicted_file_of_the_commit_view_opens_in_the_resolver(cx: &mut TestAppCo
 /// A shortcut of the workspace does nothing while a dialog is over it.
 #[gpui_kit::test]
 fn shortcuts_do_not_reach_the_workspace_under_a_dialog(cx: &mut TestAppContext) {
-    use ide_gpui::prompt::{Choice, Prompt};
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
+    use ide_gpui::ui::prompt::{Choice, Prompt};
     let mut rig = rig(cx);
     conflicted_repo(&mut rig);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let push = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
     let ws = rig.ws.clone();
     type Open = fn(
-        &mut ide_gpui::workspace::Workspace,
+        &mut ide_gpui::shell::workspace::Workspace,
         &mut gpui_kit::Window,
-        &mut gpui_kit::Context<ide_gpui::workspace::Workspace>,
+        &mut gpui_kit::Context<ide_gpui::shell::workspace::Workspace>,
     );
     let ask = |input: Option<String>| Prompt {
         title: "Question".into(),
@@ -770,7 +772,7 @@ fn shortcuts_do_not_reach_the_workspace_under_a_dialog(cx: &mut TestAppContext) 
         ("Trusted Locations", |w, window, cx| w.manage_trusted_locations(window, cx)),
         ("New Project", |w, window, cx| w.new_project(window, cx)),
         ("Conflicts", |w, window, cx| w.conflicts().clone().update(cx, |d, cx| d.show(window, cx))),
-        ("Settings", |_, window, cx| window.dispatch_action(Box::new(ide_gpui::settings::OpenSettings), cx)),
+        ("Settings", |_, window, cx| window.dispatch_action(Box::new(ide_gpui::config::settings::OpenSettings), cx)),
     ];
     let quiet = |rig: &mut Rig, name: &str| {
         rig.cx.run_until_parked();
@@ -846,7 +848,7 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
     git_cli(&dir, &["commit", "-qam", "main edit"]);
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
@@ -858,7 +860,7 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
     assert_eq!(conflicts.len(), 2, "{start}");
 
     // F7 walks them round, and the sides scroll along.
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let caret = |rig: &Rig| state.read_with(&rig.cx, |r, _| r.selected_range().start);
     rig.cx.simulate_keystrokes("f7");
     assert_eq!(caret(&rig), conflicts[0]);
@@ -886,7 +888,7 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
     assert_eq!(text(&rig), simple, "so does it the restored conflicts");
     click(&mut rig, "merge-all-both");
     rig.cx.simulate_keystrokes("cmd-enter");
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let saved = std::fs::read_to_string(dir.join("a.txt")).unwrap();
     assert!(saved.contains("1 two 3\n") && saved.contains("from main\nfrom side\n"), "{saved}");
 }
@@ -914,7 +916,7 @@ fn the_merge_editor_of_a_plugin_resolves_a_file_when_settings_choose_it(cx: &mut
     let button = rig.cx.debug_bounds("conflict-plugin").expect("the button that runs the plugin");
     assert!(dialog.read_with(&rig.cx, |d, _| d.result().is_none()));
     rig.cx.simulate_click(button.center(), gpui_kit::Modifiers::none());
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
     assert!(!dialog.read_with(&rig.cx, |d, _| d.is_open()));
 
@@ -948,15 +950,15 @@ fn a_resolution_is_not_reused_when_the_file_conflicts_again(cx: &mut TestAppCont
     git_cli(&dir, &["commit", "-qam", "main edit"]);
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "two conflicts", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 2);
+    wait(&mut rig, &git, "two conflicts", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len() == 2);
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     let a = dir.join("a.txt");
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select(a.clone(), window, cx)));
     rig.until("a loaded", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::vcs::git::How::Theirs, window, cx)));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
-    wait(&mut rig, &git, "a resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 1);
+    wait(&mut rig, &git, "a resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len() == 1);
     rig.until("b selected", |cx| {
         cx.update(|window, _| window.refresh());
         dialog.read_with(cx, |d, _| d.selected().is_some_and(|s| s.ends_with("b.txt")) && d.result().is_some())
@@ -964,7 +966,7 @@ fn a_resolution_is_not_reused_when_the_file_conflicts_again(cx: &mut TestAppCont
 
     git_cli(&dir, &["checkout", "-m", "--", "a.txt"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "a conflicts again", |g| ide_gpui::git::ConflictsDialog::conflicted(g).len() == 2);
+    wait(&mut rig, &git, "a conflicts again", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len() == 2);
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.select(a.clone(), window, cx)));
     rig.until("a loaded", |cx| {
         dialog.read_with(cx, |d, _| d.selected().is_some_and(|s| s.ends_with("a.txt")) && d.result().is_some())
@@ -980,7 +982,7 @@ fn accept_theirs_resolves_the_whole_file(cx: &mut TestAppContext) {
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.cx.update(|_, cx| dialog.update(cx, |d, cx| d.accept(ide_vcs::ConflictSide::Theirs, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert!(std::fs::read_to_string(dir.join("a.txt")).unwrap().contains("from side"));
 }
 
@@ -1004,7 +1006,7 @@ fn applying_a_merge_keeps_the_encoding_and_line_endings_and_updates_the_open_tab
     git_cli(&dir, &["commit", "-qam", "main edit"]);
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let path = dir.join("a.txt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(path.clone(), None, window, cx)));
     let ws = rig.ws.clone();
@@ -1013,9 +1015,11 @@ fn applying_a_merge_keeps_the_encoding_and_line_endings_and_updates_the_open_tab
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::vcs::git::How::Theirs, window, cx))
+    });
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert_eq!(std::fs::read(&path).unwrap(), file("side \u{e9}"));
     rig.until("the tab shows the result", |cx| {
         ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).text(cx).contains("side \u{e9}\n")))
@@ -1095,14 +1099,15 @@ fn during_a_rebase_yours_keeps_the_users_own_lines(cx: &mut TestAppContext) {
     git_cli(&dir, &["checkout", "-q", "mine"]);
     git_conflict(&dir, &["rebase", &base]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
 
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Ours, window, cx)));
+    rig.cx
+        .update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::vcs::git::How::Ours, window, cx)));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
     assert!(text.contains("my work") && !text.contains("upstream"), "{text}");
 }
@@ -1120,12 +1125,12 @@ fn push_in_the_branch_menu_opens_the_push_dialog(cx: &mut TestAppContext) {
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
     rig.cx.update(|window, cx| git.update(cx, |g, cx| g.branch_action(current, 6, window, cx)));
     rig.until("the plan", |cx| dialog.read_with(cx, |d, _| d.plan().is_some()));
-    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.mode()), Some(ide_gpui::git::SyncMode::Push));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.mode()), Some(ide_gpui::vcs::git::SyncMode::Push));
 }
 
 fn commit_ticked(rig: &mut Rig, git: &Entity<Git>, ticked: Vec<std::path::PathBuf>) {
     let request =
-        ide_gpui::git::CommitRequest { message: "ticked".into(), include: Some(ticked), ..Default::default() };
+        ide_gpui::vcs::git::CommitRequest { message: "ticked".into(), include: Some(ticked), ..Default::default() };
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit_with(request, cx)));
 }
 
@@ -1182,7 +1187,9 @@ fn resolved_blocks_survive_reselecting_and_closing_the_resolver(cx: &mut TestApp
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| {
+        dialog.update(cx, |d, cx| d.resolve(Some(0), ide_gpui::vcs::git::How::Theirs, window, cx))
+    });
     let resolved = dialog.read_with(&rig.cx, |d, cx| d.result().unwrap().read(cx).value().to_string());
     assert!(!resolved.contains("<<<<<<<"), "{resolved}");
 
@@ -1212,9 +1219,9 @@ fn a_conflict_in_a_library_file_is_resolved_and_the_file_stays_read_only(cx: &mu
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the three panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
-    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::git::How::Theirs, window, cx)));
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.resolve(None, ide_gpui::vcs::git::How::Theirs, window, cx)));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.apply(window, cx)));
-    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the file resolved", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let text = std::fs::read_to_string(&file).unwrap();
     assert!(text.contains("from side") && !text.contains("<<<<<<<") && !text.contains("from main"), "{text}");
     assert!(git_cli(&dir, &["diff", "--name-only", "--diff-filter=U"]).trim().is_empty());
@@ -1274,7 +1281,7 @@ fn a_file_changed_outside_the_editor_shows_up_as_a_change(cx: &mut TestAppContex
 fn show_log(rig: &mut Rig, git: &Entity<Git>, select: bool) {
     rig.cx.update(|_, cx| {
         rig.ws.update(cx, |w, cx| {
-            w.show_tool(ide_gpui::workspace::ToolId::Git, cx);
+            w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx);
             w.git_bar().update(cx, |b, cx| b.toggle(cx));
         });
         git.update(cx, |g, cx| g.load_log(true, cx));
@@ -1393,7 +1400,7 @@ fn id_of(dir: &Path, subject: &str) -> String {
 }
 
 /// `first`, then `b`, `c`, `d`, each adding its own file; the log of the model is loaded.
-fn linear(rig: &mut Rig) -> (Entity<Git>, std::path::PathBuf, Entity<ide_gpui::git::LogPanel>) {
+fn linear(rig: &mut Rig) -> (Entity<Git>, std::path::PathBuf, Entity<ide_gpui::vcs::git::LogPanel>) {
     let (git, dir) = repo(rig);
     for name in ["b", "c", "d"] {
         std::fs::write(dir.join(format!("{name}.txt")), format!("{name}\n")).unwrap();
@@ -1422,7 +1429,7 @@ fn asked(rig: &mut Rig) -> (bool, Vec<&'static str>) {
     overlay.read_with(&rig.cx, |o, _| (o.is_open(), o.labels()))
 }
 
-fn menu(rig: &mut Rig, panel: &Entity<ide_gpui::git::LogPanel>, id: &str, action: usize) {
+fn menu(rig: &mut Rig, panel: &Entity<ide_gpui::vcs::git::LogPanel>, id: &str, action: usize) {
     let id = id.to_owned();
     rig.cx.update(|window, cx| panel.update(cx, |p, cx| p.run_commit(id, action, window, cx)));
 }
@@ -1691,9 +1698,9 @@ fn an_update_keeps_the_commits_it_received_for_the_update_info_log(cx: &mut Test
     wait(&mut rig, &git, "a second update brings nothing", |g| g.update_info.is_none() && g.log.len() == 6);
 }
 
-fn open_log(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::git::LogPanel> {
+fn open_log(rig: &mut Rig, git: &Entity<Git>) -> Entity<ide_gpui::vcs::git::LogPanel> {
     rig.cx.update(|_, cx| {
-        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::workspace::ToolId::Git, cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
         git.update(cx, |g, cx| g.load_log(true, cx));
     });
     rig.cx.run_until_parked();
@@ -2119,7 +2126,7 @@ fn the_signature_column_marks_signed_commits_of_the_rows_on_screen(cx: &mut Test
     assert_eq!(panel.read_with(&rig.cx, |p, _| p.columns()), ["Author", "Date", "Signature"]);
 }
 
-fn checks_log(rig: &mut Rig, remote: Option<&str>) -> (Entity<ide_gpui::git::LogPanel>, Entity<Git>) {
+fn checks_log(rig: &mut Rig, remote: Option<&str>) -> (Entity<ide_gpui::vcs::git::LogPanel>, Entity<Git>) {
     checks_log_of(rig, remote, true, 2)
 }
 
@@ -2128,7 +2135,7 @@ fn checks_log_of(
     remote: Option<&str>,
     trusted: bool,
     more: usize,
-) -> (Entity<ide_gpui::git::LogPanel>, Entity<Git>) {
+) -> (Entity<ide_gpui::vcs::git::LogPanel>, Entity<Git>) {
     if trusted {
         rig.trust();
     }
@@ -2156,7 +2163,7 @@ fn settle_log(rig: &mut Rig) {
     }
 }
 
-fn show_checks(rig: &mut Rig, panel: &Entity<ide_gpui::git::LogPanel>, until: &'static str) {
+fn show_checks(rig: &mut Rig, panel: &Entity<ide_gpui::vcs::git::LogPanel>, until: &'static str) {
     rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.pick_view(5, cx)));
     for _ in 0..50 {
         rig.cx.executor().advance_clock(std::time::Duration::from_millis(50));
@@ -2515,7 +2522,7 @@ fn made(rig: &mut Rig, git: &Entity<Git>, paths: &[std::path::PathBuf]) {
 }
 
 /// The Project view lists a file written after it loaded once its watcher has run.
-fn listed(rig: &mut Rig, tree: &Entity<ide_gpui::tree::Tree>, names: &[&str]) {
+fn listed(rig: &mut Rig, tree: &Entity<ide_gpui::project::tree::Tree>, names: &[&str]) {
     let tree = tree.clone();
     rig.until("the Project view listing", |cx| {
         cx.executor().advance_clock(std::time::Duration::from_millis(300));
@@ -2674,7 +2681,9 @@ fn the_project_view_stages_what_it_deletes_and_adds_what_it_creates(cx: &mut Tes
 
     std::fs::create_dir_all(dir.join("a")).unwrap();
     std::fs::write(dir.join("a/__init__.py"), "").unwrap();
-    rig.cx.update(|window, cx| tree.update(cx, |t, cx| t.new_package(ide_gpui::tree::PackageKind::Python, window, cx)));
+    rig.cx.update(|window, cx| {
+        tree.update(cx, |t, cx| t.new_package(ide_gpui::project::tree::PackageKind::Python, window, cx))
+    });
     let input = tree.read_with(&rig.cx, |t, _| t.inline_input()).expect("the name editor");
     rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value("a.b".to_owned(), window, cx)));
     rig.cx.simulate_keystrokes("enter");
@@ -2825,7 +2834,7 @@ fn a_saved_patch_only_says_so_by_default(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_saved_patch_offers_the_file_manager_when_asked(cx: &mut TestAppContext) {
-    assert_eq!(patch_notice_actions(cx, Some("ask")), [ide_gpui::ctxmenu::FILE_MANAGER]);
+    assert_eq!(patch_notice_actions(cx, Some("ask")), [ide_gpui::shell::ctxmenu::FILE_MANAGER]);
 }
 
 fn commit_all(dir: &Path, message: &str) -> String {
@@ -2874,7 +2883,7 @@ fn lists_of(git: &Entity<Git>, rig: &Rig) -> Vec<(String, Vec<String>)> {
             .map(|l| {
                 let mut own: Vec<String> = files
                     .iter()
-                    .filter(|f| ide_gpui::git::list_of(&g.lists, f) == l.id)
+                    .filter(|f| ide_gpui::vcs::git::list_of(&g.lists, f) == l.id)
                     .map(|f| f.to_string())
                     .collect();
                 own.sort();
@@ -3011,7 +3020,8 @@ fn an_existing_list_of_that_name_is_reused_and_kept(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir, side) = pick_setup(&mut rig);
     automatic_lists(&rig, ide_workspace::settings::SettingsScope::Global);
-    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.edit_lists(|s| _ = ide_gpui::git::add_list(s, "side edit"), cx)));
+    rig.cx
+        .update(|_, cx| git.update(cx, |g, cx| g.edit_lists(|s| _ = ide_gpui::vcs::git::add_list(s, "side edit"), cx)));
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.cherry_pick(vec![side], cx)));
     wait(&mut rig, &git, "the files in the list", |g| {
         g.changes.iter().any(|c| c.rel_path == "s.txt") && g.lists.files.contains_key("s.txt")
@@ -3111,7 +3121,7 @@ fn an_automatic_list_the_user_renamed_stays(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_automatic_list_with_a_file_still_changed_stays(cx: &mut TestAppContext) {
-    let lists = keep_after_abort(cx, |s, id| ide_gpui::git::move_files(s, &["b.txt".to_owned()], id));
+    let lists = keep_after_abort(cx, |s, id| ide_gpui::vcs::git::move_files(s, &["b.txt".to_owned()], id));
     assert_eq!(lists.len(), 2, "{lists:?}");
     assert_eq!(lists[1].1, vec!["b.txt".to_owned()]);
 }
@@ -3122,8 +3132,8 @@ fn two_quick_list_edits_both_survive_a_refresh(cx: &mut TestAppContext) {
     let (git, _dir) = repo(&mut rig);
     rig.cx.update(|_, cx| {
         git.update(cx, |g, cx| {
-            g.edit_lists(|s| _ = ide_gpui::git::add_list(s, "one"), cx);
-            g.edit_lists(|s| _ = ide_gpui::git::add_list(s, "two"), cx);
+            g.edit_lists(|s| _ = ide_gpui::vcs::git::add_list(s, "one"), cx);
+            g.edit_lists(|s| _ = ide_gpui::vcs::git::add_list(s, "two"), cx);
         })
     });
     settle(&mut rig, &git);
@@ -3149,7 +3159,7 @@ fn conflicts_of_java_imports_resolve_to_both_sides_when_asked(cx: &mut TestAppCo
     write("import a.A;\nimport a.Main;\n");
     git_conflict(&dir, &["merge", "side"]);
     refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the conflict", |g| !ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     let dialog = rig.ws.read_with(&rig.cx, |w, _| w.conflicts().clone());
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.show(window, cx)));
     rig.until("the panes", |cx| dialog.read_with(cx, |d, _| d.result().is_some()));
@@ -3189,7 +3199,7 @@ fn a_resolved_file_leaves_the_conflicts_before_the_repository_is_read_again(cx: 
         cx.observe(&git, move |git, cx| {
             let g = git.read(cx);
             if g.busy.is_none() {
-                log.borrow_mut().push(ide_gpui::git::ConflictsDialog::conflicted(g).len());
+                log.borrow_mut().push(ide_gpui::vcs::git::ConflictsDialog::conflicted(g).len());
             }
         })
     });
@@ -3197,6 +3207,6 @@ fn a_resolved_file_leaves_the_conflicts_before_the_repository_is_read_again(cx: 
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.accept_side(vec![a.clone()], ide_vcs::ConflictSide::Theirs, cx)));
     rig.until("the operation", |_| !seen.borrow().is_empty());
     assert_eq!(seen.borrow()[0], 0, "gone with the operation, not with the refresh after it");
-    wait(&mut rig, &git, "the refresh", |g| ide_gpui::git::ConflictsDialog::conflicted(g).is_empty());
+    wait(&mut rig, &git, "the refresh", |g| ide_gpui::vcs::git::ConflictsDialog::conflicted(g).is_empty());
     assert!(std::fs::read_to_string(&a).unwrap().contains("from side"));
 }

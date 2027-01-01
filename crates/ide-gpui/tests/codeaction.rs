@@ -8,7 +8,7 @@ use gpui_kit::TestAppContext;
 #[gpui_kit::test]
 fn alt_enter_then_enter_applies_the_fix_once_and_undoes_in_one_step(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -34,7 +34,7 @@ fn alt_enter_then_enter_applies_the_fix_once_and_undoes_in_one_step(cx: &mut Tes
 #[gpui_kit::test]
 fn the_fix_list_is_a_ui_font_row_of_the_web_height(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -89,7 +89,7 @@ fn the_fix_list_is_as_wide_as_its_longest_bold_title(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn alt_shift_enter_applies_the_preferred_fix_without_the_list(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -113,8 +113,8 @@ fn a_quick_fix_right_after_generate_is_a_quick_fix(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     rig.cx.update(|window, cx| {
-        window.dispatch_action(Box::new(ide_gpui::lsp::GenerateCode), cx);
-        window.dispatch_action(Box::new(ide_gpui::lsp::ApplyQuickFix), cx);
+        window.dispatch_action(Box::new(ide_gpui::code::lsp::GenerateCode), cx);
+        window.dispatch_action(Box::new(ide_gpui::code::lsp::ApplyQuickFix), cx);
     });
     rig.until("the fix", |cx| view.read_with(cx, |v, cx| v.text(cx)) == "_let value = 1;\n");
 }
@@ -123,7 +123,7 @@ fn a_quick_fix_right_after_generate_is_a_quick_fix(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_action_that_fails_says_why(cx: &mut TestAppContext) {
     let (mut rig, _) = common::rig_fake(cx, &[("refused.fk", b"let value = 1;\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("refused.fk");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -156,7 +156,7 @@ fn an_action_that_fails_says_why(cx: &mut TestAppContext) {
 fn alt_enter_on_an_if_offers_the_javascript_intentions(cx: &mut TestAppContext) {
     let source = "function f(a) {\n    if (a && b) {\n        x();\n    }\n}\n";
     let mut rig = common::rig_with(cx, &[("a.ts", source.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.ts");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
