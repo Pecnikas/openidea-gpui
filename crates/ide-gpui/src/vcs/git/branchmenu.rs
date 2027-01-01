@@ -38,7 +38,7 @@ fn svn_rows(b: &Branch, favorite: bool) -> Vec<Row> {
     ]
 }
 
-/// Entries of the web's branch menu that have a host operation.
+/// The entries of the branch menu.
 pub fn rows(b: &Branch, current: Option<&str>, favorite: bool) -> Vec<Row> {
     let cur = current.unwrap_or("HEAD");
     let mut rows = vec![
@@ -151,12 +151,8 @@ impl Git {
         }
         if let Some(root) = self.key.as_deref() {
             let file = super::keyed_file(&self.backend, root, "branch-favorites");
-            let saved = file
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&file, serde_json::to_vec(&list).unwrap_or_default()));
-            if let Err(e) = saved {
-                tracing::warn!("branch favorites {}: {e}", file.display());
+            if let Err(e) = super::commit::lists::save_json(&file, &list) {
+                tracing::warn!("branch favorites {}: {}", file.display(), e.message);
             }
         }
         self.favorites = Some(list);
@@ -193,7 +189,7 @@ impl Git {
         .detach();
     }
 
-    /// The checked out branch is pulled with the configured update method, as the web does.
+    /// The checked out branch is pulled with the configured update method.
     fn update_current(&mut self, cx: &mut Context<Self>) {
         let method = self.backend.call(cx, |host, w| async move {
             Ok(crate::backend::effective_settings(&host, &w).vcs.git.update_method == "rebase")

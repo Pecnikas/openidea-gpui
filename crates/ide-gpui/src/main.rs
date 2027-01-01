@@ -94,10 +94,11 @@ fn main() {
     ide_tools::drop_moved_venvs(&dirs.data.join("tools"));
     let refresh_shell_path = ide_host::shell_env::inherit_login_shell_path(IDENTITY);
     ide_tools::extend_process_path(&dirs.data);
+    ide_core::locale::repair_process_env();
     if let Some(refresh) = refresh_shell_path {
         refresh();
     }
-    // Only now may another thread start: the PATH changes above assume there is none.
+    // Only now may another thread start: the changes of the environment above assume there is none.
     log::start_writer();
     #[cfg(unix)]
     let core = Arc::new(OnceLock::<Arc<Core>>::new());

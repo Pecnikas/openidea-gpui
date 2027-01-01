@@ -563,7 +563,7 @@ pub struct Tree {
     panes: panes::Panes,
     solution: solution::Pane,
     /// Set while a Unity project is open.
-    unity: Option<crate::lang::dotnet::unitytree::Marks>,
+    unity: Option<ide_buildfiles::unitytree::Marks>,
     unity_meta_warnings: bool,
     sort: Sort,
     folders_first: bool,

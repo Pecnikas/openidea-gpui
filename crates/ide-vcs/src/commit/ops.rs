@@ -297,7 +297,7 @@ pub(crate) fn apply_resolving_empty(
     let run = |args: &[&str]| {
         is_empty.set(false);
         cli::run_streaming(r.root(), args, cancel, &|line| {
-            // Git runs with LC_ALL=C. An empty pick leaves a prepared commit message.
+            // Git runs in the C locale. An empty pick leaves a prepared commit message.
             is_empty.set(
                 is_empty.get()
                     || line.contains("nothing to commit")

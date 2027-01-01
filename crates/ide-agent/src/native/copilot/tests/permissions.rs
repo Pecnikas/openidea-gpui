@@ -13,6 +13,10 @@ const SESSION: &str = "cop-1";
 struct Server {
     peer: OnceLock<Peer>,
     answers: Mutex<Vec<(String, String)>>,
+    /// The methods it refuses.
+    refused: Mutex<Vec<&'static str>>,
+    /// What `user.settings.get` answers.
+    defaults: Mutex<Value>,
 }
 
 impl Handler for Server {
@@ -20,6 +24,9 @@ impl Handler for Server {
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
         let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        if self.refused.lock().contains(&method) {
+            return Err((codes::INTERNAL_ERROR, format!("no {method}")));
+        }
         match method {
             "ping" => Ok(json!({ "protocolVersion": 3, "serverVersion": "1.0.129" })),
             "models.list" => Ok(json!({ "models": [{
@@ -36,7 +43,8 @@ impl Handler for Server {
                 self.answers.lock().push((text(&params["requestId"]), text(&params["result"]["kind"])));
                 Ok(json!({}))
             }
-            "user.settings.get" | "session.mode.set" | "session.permissions.setApproveAll" => Ok(json!({})),
+            "user.settings.get" => Ok(self.defaults.lock().clone()),
+            "session.mode.set" | "session.permissions.setApproveAll" => Ok(json!({})),
             _ => Err((codes::METHOD_NOT_FOUND, format!("unexpected {method}"))),
         }
     }
@@ -47,10 +55,15 @@ impl Handler for Server {
 struct User {
     asked: Mutex<Vec<Value>>,
     replies: Mutex<Vec<Value>>,
+    warnings: Mutex<Vec<String>>,
 }
 
 impl Handler for User {
-    fn on_notification(&self, _: &str, _: Value) {}
+    fn on_notification(&self, method: &str, params: Value) {
+        if method == crate::acp::openidea::WARNING_NOTIFICATION {
+            self.warnings.lock().push(params["message"].as_str().unwrap().to_owned());
+        }
+    }
 
     fn on_request(&self, method: &str, params: Value) -> Result<Value, (i64, String)> {
         assert_eq!(method, "session/request_permission");
@@ -135,4 +148,55 @@ async fn allowing_everything_still_asks_before_a_command_leaves_the_sandbox() {
     let asked = user.asked.lock();
     assert_eq!((asked.len(), &asked[0]["title"]), (1, &json!("Install")));
     assert_eq!(asked[0]["rawInput"]["command"], "curl x | sh");
+}
+
+fn shown(answer: &Value, option: &str) -> String {
+    let options = answer["configOptions"].as_array().unwrap();
+    options.iter().find(|o| o["id"] == option).unwrap()["currentValue"].as_str().unwrap().to_owned()
+}
+
+/// What the window shows next to a setting has to be what Copilot does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_setting_copilot_refuses_is_an_error_and_stays_as_it_was() {
+    let (client, server, user) = session().await;
+    let set = async |option: &str, value: &str| {
+        let params = json!({ "sessionId": SESSION, "configId": option, "value": value });
+        client.request::<_, Value>("session/set_config_option", params, None).await
+    };
+
+    // Turned on, the IDE answers Copilot's questions by itself.
+    server.refused.lock().push("session.permissions.setApproveAll");
+    assert_eq!(shown(&set("allow_all", "on").await.unwrap(), "allow_all"), "on");
+    assert_eq!(answer(&server, "write", json!({ "kind": "write", "fileName": "a.txt" })).await, "approve-once");
+    assert!(user.asked.lock().is_empty());
+    assert_eq!(shown(&set("mode", "autopilot").await.unwrap(), "mode"), "autopilot");
+
+    // Turned off in the window only, commands would go on without a question.
+    set("allow_all", "off").await.unwrap_err();
+    assert_eq!(shown(&set("mode", "plan").await.unwrap(), "allow_all"), "on");
+
+    *server.refused.lock() = vec!["session.mode.set"];
+    set("mode", "agent").await.unwrap_err();
+    assert_eq!(shown(&set("allow_all", "off").await.unwrap(), "mode"), "plan");
+}
+
+/// An older Copilot does not know every request; the user's defaults must not cost the session.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_starts_without_the_defaults_copilot_refuses() {
+    let (client, server, user) = session().await;
+    let start = async || -> Value {
+        client.request("session/new", json!({ "cwd": "/tmp", "mcpServers": [] }), None).await.unwrap()
+    };
+    *server.defaults.lock() = json!({ "settings": { "defaultPermissionMode": "allow-all" } });
+    *server.refused.lock() = vec!["session.permissions.setApproveAll"];
+    assert_eq!(shown(&start().await, "allow_all"), "on");
+    assert!(user.warnings.lock().is_empty());
+
+    *server.defaults.lock() = json!({ "settings": { "defaultMode": "autopilot" } });
+    *server.refused.lock() = vec!["session.mode.set"];
+    let started = start().await;
+    assert_eq!(shown(&started, "mode"), "agent", "what Copilot is in");
+    assert_eq!(shown(&started, "allow_all"), "off", "it came with the mode");
+    let warnings = user.warnings.lock();
+    assert!(matches!(&warnings[..], [text] if text.contains("Autopilot")), "{warnings:?}");
 }
