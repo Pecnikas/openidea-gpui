@@ -1025,6 +1025,24 @@ mod tests {
     }
 
     #[test]
+    fn the_digest_depends_on_every_file_the_manifest_and_the_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = package(tmp.path());
+        let digest = || package_digest(tmp.path(), &files).unwrap();
+        let signed = digest();
+        for file in [&files[0], Path::new(MANIFEST_FILE)] {
+            let path = tmp.path().join(file);
+            let content = std::fs::read(&path).unwrap();
+            std::fs::write(&path, [&content[..], b" "].concat()).unwrap();
+            assert_ne!(digest(), signed, "{file:?}");
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(digest(), signed);
+        }
+        std::fs::rename(tmp.path().join(&files[0]), tmp.path().join("dist/other.wasm")).unwrap();
+        assert_ne!(package_digest(tmp.path(), &[PathBuf::from("dist/other.wasm")]).unwrap(), signed);
+    }
+
+    #[test]
     fn a_package_has_a_limited_number_of_files() {
         let tmp = tempfile::tempdir().unwrap();
         let (out, dest) = (tmp.path().join("many.oiplugin"), tmp.path().join("dest"));
