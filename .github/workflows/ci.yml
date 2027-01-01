@@ -137,6 +137,9 @@ jobs:
       # inherit: lldb needs their debug info.
       - name: Keep the dev profile to this checkout
         run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
+      # A test somebody ignored or renamed has to be in one of the lists in testenv/suites.
+      - name: Every ignored test is in a list
+        run: cargo test --locked -p ide-core --test ignored_tests
       - name: Test
         env:
           TARGETS: ${{ needs.changes.outputs.targets }}
