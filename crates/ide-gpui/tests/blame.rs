@@ -226,6 +226,8 @@ fn an_option_that_is_not_saved_says_so(cx: &mut TestAppContext) {
     std::fs::create_dir_all(settings.join("in the way")).unwrap();
     rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_ignore_whitespace(cx)));
     wait(&mut rig, "the reason", |cx| blame.read_with(cx, |b, _| b.notice.is_some()));
+}
+
 /// Annotate where the history cannot be read: the gutter says why, it does not stay empty.
 #[gpui_kit::test]
 fn annotate_says_why_there_is_nothing_to_show(cx: &mut TestAppContext) {

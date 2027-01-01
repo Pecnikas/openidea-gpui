@@ -1911,6 +1911,8 @@ fn a_plugins_check_that_cannot_be_turned_off_says_so(cx: &mut TestAppContext) {
     rig.until("the reason", |cx| errors(cx) > before);
     let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
     assert!(host.global_settings.effective().vcs.commit.disabled_plugin_checks.is_empty());
+}
+
 /// Stashes that cannot be read any more stay listed, with the reason: an empty list would read as lost work.
 #[gpui_kit::test]
 fn stashes_that_cannot_be_read_do_not_disappear(cx: &mut TestAppContext) {
