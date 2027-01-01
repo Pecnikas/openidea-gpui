@@ -51,9 +51,24 @@ fn has(words: &[&str], name: &str) -> bool {
     words.binary_search(&name).is_ok()
 }
 
+/// A property, which IDEA underlines when it can be set.
+fn property(name: &str, member: bool, open: &[Open<'_>]) -> Role {
+    let set = if !member && of_project(open) { PROJECT_VARIABLES } else { VARIABLES };
+    // The values of a publication's description are objects of their own.
+    let described = open.iter().rev().take(32).any(|o| o.brace && matches!(o.of, "pom" | "descriptor"));
+    if !described && has(set, name) { Role::Mutable } else { Role::Property }
+}
+
+/// Whether an unqualified name belongs to the project or the settings.
+fn of_project(open: &[Open<'_>]) -> bool {
+    open.iter().rev().take(32).filter(|o| o.brace).all(|o| OF_PROJECT.contains(&o.of))
+}
+
 /// How a call is written.
 struct Call<'t> {
     name: &'t str,
+    /// The word before it: `tasks` of `tasks.test`.
+    receiver: &'t str,
     /// After a `.`
     member: bool,
     /// With types: `register<Copy>("…")`.
@@ -63,10 +78,10 @@ struct Call<'t> {
 }
 
 fn call(of: &Call<'_>, open: &[Open<'_>]) -> Option<Role> {
-    let Call { name, member, types, block } = *of;
+    let Call { name, receiver, member, types, block } = *of;
     let mut blocks = open.iter().rev().take(32).filter(|o| o.brace);
     let within = blocks.next().map_or("", |o| o.of);
-    let in_project = !member && open.iter().rev().take(32).filter(|o| o.brace).all(|o| OF_PROJECT.contains(&o.of));
+    let in_project = !member && of_project(open);
     let marked = in_project && block && has(SCRIPT, name)
         || !member && within == "plugins" && has(PLUGINS, name)
         || !member && within == "kotlin" && has(KOTLIN, name);
@@ -79,6 +94,10 @@ fn call(of: &Call<'_>, open: &[Open<'_>]) -> Option<Role> {
         if name == "project" || !own && !block {
             return Some(Role::Extension);
         }
+    }
+    // `tasks.test { … }`
+    if member && block && matches!(receiver, "tasks" | "sourceSets" | "configurations") && !has(CONTAINER, name) {
+        return Some(Role::Property);
     }
     if has(EXTENSIONS, name) {
         // A method goes before an extension of its name, unless it can't be called so.
@@ -100,17 +119,13 @@ fn call(of: &Call<'_>, open: &[Open<'_>]) -> Option<Role> {
     None
 }
 
-/// The names a script declares, innermost last, with the depth of the block they are in. Those at 0 are its properties.
+/// The names a script declares, innermost last, with the depth of the block they are in: they are plain text.
 #[derive(Default)]
 struct Declared<'t>(Vec<(usize, &'t str)>);
 
 impl<'t> Declared<'t> {
-    fn role(&self, name: &str) -> Option<Role> {
-        match self.0.iter().rev().take(256).find(|(_, own)| *own == name) {
-            Some((0, _)) => Some(Role::Field),
-            Some(_) => None,
-            None => Some(Role::Property),
-        }
+    fn has(&self, name: &str) -> bool {
+        self.0.iter().rev().take(256).any(|(_, own)| *own == name)
     }
 
     /// The parameters of the lambda whose `{` is before `rest`.
@@ -165,7 +180,8 @@ pub(super) fn paint(text: &str, out: &mut Paints) {
                 for (part, role) in own {
                     let named = text[part.clone()].strip_prefix('$').filter(|name| name.chars().all(is_word));
                     if role == Role::Variable {
-                        out.extend(named.and_then(|name| declared.role(name)).map(|role| (part, role)));
+                        let own = named.filter(|name| !declared.has(name));
+                        out.extend(own.map(|name| (part, property(name, false, &open))));
                     } else if parts.iter().any(|(p, _)| p.contains(&part.start)) {
                         out.push((part, role));
                     }
@@ -224,11 +240,15 @@ pub(super) fn paint(text: &str, out: &mut Paints) {
                 let bracket = after[types..].trim_start_matches([' ', '\t']);
                 let member = before == '.';
                 let role = match last {
+                    // The grammar has a number's colour for them.
+                    _ if !member && quoted.is_none() && matches!(name, "true" | "false" | "null") => {
+                        Some(Role::Keyword)
+                    }
                     _ if !member && quoted.is_none() && KEYWORDS.contains(&name) => None,
                     "fun" | "class" | "interface" | "object" | "typealias" => None,
                     "val" | "var" => {
                         declared.0.push((depth, name));
-                        (depth == 0).then_some(Role::Field)
+                        None
                     }
                     // A parameter and its type, and the type of anything else.
                     _ if c.is_ascii_digit() || c.is_uppercase() || before == ':' => None,
@@ -250,12 +270,13 @@ pub(super) fn paint(text: &str, out: &mut Paints) {
                         Some(Role::Extension)
                     }
                     _ if bracket.starts_with(['(', '{']) => {
-                        let of = Call { name, member, types: types > 0, block: bracket.starts_with('{') };
+                        let of =
+                            Call { name, receiver: word, member, types: types > 0, block: bracket.starts_with('{') };
                         call(&of, &open)
                     }
                     _ if assigns(after) && open.last().is_some_and(|o| !o.brace) => Some(Role::Argument),
-                    _ if member => Some(Role::Property),
-                    _ => declared.role(name),
+                    _ if member => Some(property(name, true, &open)),
+                    _ => (!declared.has(name)).then(|| property(name, false, &open)),
                 };
                 out.extend(role.map(|role| (at..at + len, role)));
                 if quoted.is_some() || !KEYWORDS.contains(&name) {
