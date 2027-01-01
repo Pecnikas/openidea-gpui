@@ -376,6 +376,9 @@ impl<'t> Reader<'t> {
 }
 
 fn outline(text: &str) -> Outline {
+    if crate::too_deep(text).is_some() {
+        return Outline::default();
+    }
     let mut reader = Reader { text, tokens: tokens(text), at: 0, out: Outline::default(), bodies: 0 };
     // The package may come after a declaration; it counts for the whole file.
     let at = reader.tokens.iter().position(|t| &text[t.span.clone()] == "package");
@@ -457,6 +460,9 @@ fn compile(text: &str, context: &Context<'_>) -> Vec<Problem> {
             continue;
         }
         if let Some((_, text)) = (context.import)(&next) {
+            if crate::too_deep(&text).is_some() {
+                return Vec::new();
+            }
             queue.extend(outline(&text).imports.into_iter().map(|(_, n, _)| n));
             files.insert(next, text);
         }
@@ -511,6 +517,9 @@ fn capital(text: &str) -> String {
 }
 
 pub fn check(text: &str, context: &Context<'_>) -> Vec<Problem> {
+    if let Some(at) = crate::too_deep(text) {
+        return vec![crate::depth_problem(at)];
+    }
     let outline = outline(text);
     let mut out = Vec::new();
     // All of them, where the compiler stops at the first.

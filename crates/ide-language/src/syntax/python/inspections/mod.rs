@@ -1,5 +1,4 @@
-//! PyCharm's Python inspections that only read the syntax tree, as the web version's `features/analysis/python*.ts`:
-//! the problems of a text, each with the change that fixes it, and the `# noinspection` comments that silence them.
+//! PyCharm's Python inspections that only read the syntax tree: the problems of a text, each with the change that fixes it, and the `# noinspection` comments that silence them.
 //! Offsets are byte offsets into the text.
 
 mod decorators;
