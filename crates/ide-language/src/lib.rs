@@ -17,6 +17,7 @@ pub const COMPOSE_SCHEMA_URL: &str =
 pub mod conf;
 pub mod django;
 pub mod jinja;
+mod kotlin_dsl;
 mod markers;
 pub mod plugin_point;
 mod registry;
@@ -24,6 +25,7 @@ pub mod shader_languages;
 pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
+pub use kotlin_dsl::{DslRole, kotlin_dsl};
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
 pub use registry::{FileTypes, LanguageRegistry, NameClassifier, wildcard_match};

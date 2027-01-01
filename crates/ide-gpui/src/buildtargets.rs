@@ -215,6 +215,29 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     })
 }
 
+/// The build script of the project that `project(":core")` or `include(":core")` names at `offset` of a Gradle script.
+pub fn gradle_project(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
+    static NAMED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\b(?:project|include)\b(?:\s*\(?\s*(?:path\s*[:=]\s*)?)((?:["'][\w:./-]*["']\s*,?\s*)+)"#)
+            .unwrap()
+    });
+    static PATH: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"["']([\w:./-]+)["']"#).unwrap());
+    if file_of(file.file_name()?.to_str()?) != Some(File::Gradle) {
+        return None;
+    }
+    let all = NAMED.captures_iter(text).filter_map(|found| found.get(1));
+    let list = all.into_iter().find(|list| list.range().contains(&offset))?;
+    let name = PATH
+        .captures_iter(list.as_str())
+        .filter_map(|found| found.get(1))
+        .find(|name| (list.start() + name.start()..=list.start() + name.end()).contains(&offset))?;
+    let inside = name.as_str().trim_start_matches(':').replace(':', "/");
+    let is_build = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
+    let folder = file.ancestors().skip(1).find(is_build)?.join(inside);
+    let scripts = ["build.gradle.kts", "build.gradle"].map(|script| folder.join(script));
+    scripts.into_iter().find(|script| script.is_file()).or_else(|| folder.is_dir().then_some(folder))
+}
+
 /// The file or folder that the string at `offset` of a Vite or Vitest configuration names: an `alias`, the `root`, an
 /// `input`. Nothing of the configuration is run, so only paths that are written out are followed.
 pub fn vite_path(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
@@ -254,6 +277,28 @@ pub fn vite_path(file: &Path, text: &str, offset: usize) -> Option<PathBuf> {
 mod tests {
     use super::*;
     use core::prelude::v1::test;
+
+    #[test]
+    fn project_paths_lead_to_their_scripts() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in ["settings.gradle.kts", "core/build.gradle.kts", "libs/ui/build.gradle", "app/build.gradle.kts"] {
+            std::fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.join(path), "").unwrap();
+        }
+        let leads = |file: &str, text: &str, at: &str| {
+            let found = gradle_project(&root.join(file), text, text.find(at).unwrap() + 1)?;
+            Some(found.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/"))
+        };
+        let settings = "// й\r\ninclude(\":core\", \":libs:ui\")\r\ninclude ':gone'\r\n";
+        assert_eq!(leads("settings.gradle.kts", settings, ":core").as_deref(), Some("core/build.gradle.kts"));
+        assert_eq!(leads("settings.gradle.kts", settings, ":libs").as_deref(), Some("libs/ui/build.gradle"));
+        assert_eq!(leads("settings.gradle.kts", settings, ":gone"), None);
+        let script = "api(project(\":core\"))\nimplementation project(path: ':libs:ui')\napi(\"a:core\")\n";
+        assert_eq!(leads("app/build.gradle.kts", script, ":core").as_deref(), Some("core/build.gradle.kts"));
+        assert_eq!(leads("app/build.gradle.kts", script, ":libs").as_deref(), Some("libs/ui/build.gradle"));
+        assert_eq!(leads("app/build.gradle.kts", script, "a:core"), None);
+    }
 
     #[test]
     fn paths_of_a_vite_configuration_lead_to_files() {
