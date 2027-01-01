@@ -44,8 +44,8 @@ ide-lsp real_servers phoxite_pulls_a_member_up_end_to_end
 ide-lsp real_servers phoxite_serves_the_twig_templates_of_the_project_it_serves_php_in
 ide-run dotnet_cli fsharp_and_vb_configurations_build_run_and_resolve_their_assembly
 ide-run dotnet_tests_cli lists_each_test_project_of_a_solution_without_running_it
-ide-run lib plots::tests::r_saves_base_and_ggplot_pages_on_page_change_and_exit
-ide-run lib plots::tests::r_sources_the_project_or_home_profile_and_respects_explicit_devices
+ide-run lib scripting::plots::tests::r_saves_base_and_ggplot_pages_on_page_change_and_exit
+ide-run lib scripting::plots::tests::r_sources_the_project_or_home_profile_and_respects_explicit_devices
 ide-scaffold scaffold_smoke cakephp
 ide-scaffold scaffold_smoke codeigniter
 ide-scaffold scaffold_smoke dart

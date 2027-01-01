@@ -2,8 +2,8 @@
 //! definition to the places that ask for it. The gutter icons (`decor.rs`) lead there too.
 
 use crate::edit::editor::DocView;
+use crate::navigate::quick::Item;
 use crate::ui::prompt::Level;
-use crate::ui::quick::Item;
 use gpui_kit::*;
 use ide_host::ops::koin::{KoinPlace, koin_related};
 

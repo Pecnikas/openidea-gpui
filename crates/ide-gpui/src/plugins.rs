@@ -1,34 +1,21 @@
 //! Plugins (`features/plugins`): the plugin host every window shares, the Plugins page (installed plugins and the
 //! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
 
-pub mod buildtools;
-pub mod change_review;
 pub mod commit;
-pub mod console;
-pub mod content;
-pub mod decorations;
-mod downloads;
+pub mod editor;
 pub mod events;
 pub mod links;
-pub mod markers;
 pub mod merge;
 pub mod navigation;
-pub mod programs;
-pub mod prompts;
-pub mod report;
+pub mod page;
 pub mod requests;
-pub mod screenshots;
-pub mod settings;
-pub mod status;
-pub mod tabtitles;
 pub mod ui;
-pub mod updates;
 pub mod view;
-pub mod when;
 mod window;
 
 use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
 use crate::ui::theme::{self, metrics};
+use editor::decorations;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -44,11 +31,13 @@ use ide_host::plugins::{
     PluginSource, PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
 };
 use ide_plugin::{Appearance, Limits};
+use page::{downloads, report, screenshots, settings};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+use ui::console;
 
 actions!(plugins, [ShowPlugins, RunPluginCommand, InstallPluginFromDisk, ImportIntellijTheme]);
 
