@@ -1,7 +1,7 @@
 name: Set up Rust
 description: >
   Installs the Rust toolchain pinned in mise.toml, the Linux libraries GPUI links against, and the
-  cargo cache.
+  cargo cache. On the project's own runner, everything the jobs need, which then stays installed there.
 inputs:
   cache-key:
     description: Cache key shared by jobs that build the same thing (Swatinem/rust-cache shared-key).
@@ -12,7 +12,13 @@ inputs:
 runs:
   using: composite
   steps:
+    # No cache action there: the build folder and the downloads stay on the machine.
+    - name: Programs and folders of the project's runner
+      if: runner.environment == 'self-hosted'
+      shell: bash
+      run: .github/scripts/selfhosted/setup.sh
     - name: Rust toolchain from mise.toml
+      if: runner.environment == 'github-hosted'
       shell: bash
       run: |
         set -euo pipefail
@@ -22,7 +28,7 @@ runs:
         rustup default "$version"
         rustc --version
     - name: Linux libraries
-      if: runner.os == 'Linux'
+      if: runner.os == 'Linux' && runner.environment == 'github-hosted'
       shell: bash
       run: |
         sudo apt-get update -qq
@@ -30,6 +36,7 @@ runs:
           libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev \
           libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev subversion
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: runner.environment == 'github-hosted'
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
