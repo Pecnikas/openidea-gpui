@@ -41,6 +41,8 @@ fn fake() -> &'static Path {
 fn lock() -> MutexGuard<'static, ()> {
     static LOCK: Mutex<()> = Mutex::new(());
     let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // The stream of the test before may still be starting: it would write its pid after the files are cleared.
+    ide_gpui::logcat::stop_streams(Duration::from_secs(10));
     let dir = fake();
     if let Ok(pid) = std::fs::read_to_string(dir.join("emulator.pid")) {
         kill(pid.trim());
@@ -78,8 +80,12 @@ fn stream_pid(rig: &mut Rig, serial: &str) -> u32 {
     let file = fake().join(format!("logcat-{serial}.pid"));
     // The file exists before the fake has written the number.
     let pid = || -> Option<u32> { std::fs::read_to_string(&file).ok()?.trim().parse().ok() };
-    rig.until("the logcat process", |_| pid().is_some());
-    pid().unwrap()
+    let mut running = None;
+    rig.until("the logcat process", |_| {
+        running = pid().filter(|pid| alive(*pid));
+        running.is_some()
+    });
+    running.unwrap()
 }
 
 fn gone(pid: u32) {
