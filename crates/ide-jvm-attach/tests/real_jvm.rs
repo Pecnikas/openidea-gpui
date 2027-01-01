@@ -90,10 +90,7 @@ fn reported_major(java: &PathBuf) -> u32 {
 #[test]
 #[ignore = "needs a real JDK >= 11: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn attaches_to_a_real_jvm() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("Main.java");
     std::fs::write(&source, MAIN_JAVA).unwrap();
@@ -172,10 +169,7 @@ fn read_jdwp_port(child: &mut Child) -> u16 {
 #[test]
 #[ignore = "needs a real JDK: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn finds_a_real_jvm_by_its_jdwp_port() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let child = Command::new(&java)
         .arg("-XX:+StartAttachListener")
         .arg("-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0")
@@ -259,10 +253,7 @@ fn assert_created(reply: HeapDumpReply, path: &Path) {
 #[test]
 #[ignore = "needs a real JDK >= 8: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn dumps_a_running_jvm() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let major = reported_major(&java);
     let dir = tempfile::tempdir().unwrap();
     let mut guard = launch_main(&java, dir.path(), &["-XX:+StartAttachListener", "-Xmx64m"]);
@@ -309,13 +300,10 @@ fn jdwp_command(stream: &mut TcpStream, id: u32, command_set: u8, command: u8) {
 #[test]
 #[ignore = "needs a real JDK >= 17: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn dumps_while_suspended() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let major = reported_major(&java);
     if !histogram_safe_while_suspended(major) {
-        eprintln!("JDK {major} hangs attach requests while suspended; skipping");
+        ide_core::needs::skipped("jdk-17", &format!("JDK {major} hangs attach requests while suspended"));
         return;
     }
     let dir = tempfile::tempdir().unwrap();
@@ -357,10 +345,7 @@ fn dumps_while_suspended() {
 #[test]
 #[ignore = "needs a real JDK >= 8: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn ensure_listener_starts_a_listener_on_demand() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut guard = launch_main(&java, dir.path(), &[]);
     let pid = guard.0.id();
@@ -384,10 +369,7 @@ fn ensure_listener_starts_a_listener_on_demand() {
 #[test]
 #[ignore = "needs a real JDK >= 8: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn thread_print_reports_a_deadlock() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let dir = tempfile::tempdir().unwrap();
     let mut guard = launch_class(&java, dir.path(), "Deadlock", DEADLOCK_JAVA, &["-XX:+StartAttachListener"]);
     let pid = guard.0.id();
@@ -409,13 +391,10 @@ fn thread_print_reports_a_deadlock() {
 #[test]
 #[ignore = "needs a real JDK >= 21: set OPENIDEA_TEST_JAVA to its bin/java"]
 fn thread_dump_json_lists_virtual_threads() {
-    let Some(java) = std::env::var_os("OPENIDEA_TEST_JAVA").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_TEST_JAVA is not set; skipping");
-        return;
-    };
+    let Some(java) = ide_core::needs::variable("OPENIDEA_TEST_JAVA", "jdk").map(PathBuf::from) else { return };
     let major = reported_major(&java);
     if major < 21 {
-        eprintln!("JDK {major} has no virtual threads; skipping");
+        ide_core::needs::skipped("jdk-21", &format!("JDK {major} has no virtual threads"));
         return;
     }
     let dir = tempfile::tempdir().unwrap();

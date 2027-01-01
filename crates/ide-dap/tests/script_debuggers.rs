@@ -366,8 +366,7 @@ fn installed(case: &Case) -> bool {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn script_debuggers() {
-    let Some(dir) = std::env::var_os("OPENIDEA_DAP_FIXTURES").map(PathBuf::from) else {
-        eprintln!("OPENIDEA_DAP_FIXTURES not set");
+    let Some(dir) = ide_core::needs::variable("OPENIDEA_DAP_FIXTURES", "dap-fixtures").map(PathBuf::from) else {
         return;
     };
     let dir = dir.canonicalize().unwrap();
