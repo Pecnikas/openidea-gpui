@@ -1,5 +1,7 @@
 //! The project model that ties documents, settings and history together.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod files;
 mod host;
 mod project;
