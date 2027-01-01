@@ -3,7 +3,11 @@
 use crate::common;
 
 use common::rig_fake;
-use gpui_kit::TestAppContext;
+use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::{App, Entity, Result, SharedString, Task, TestAppContext, Window};
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
 
 #[gpui_kit::test]
 fn alt_enter_then_enter_applies_the_fix_once_and_undoes_in_one_step(cx: &mut TestAppContext) {
@@ -100,6 +104,108 @@ fn alt_shift_enter_applies_the_preferred_fix_without_the_list(cx: &mut TestAppCo
     rig.until("the fix", |cx| view.read_with(cx, |v, cx| v.text(cx)) == "_let value = 1;\n");
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
     assert!(!state.read_with(&rig.cx, |s, _| s.code_action_menu_state().open));
+}
+
+/// A provider with a fixed list, which notes the action it is asked to perform.
+struct Listed {
+    name: &'static str,
+    actions: Vec<lsp_types::CodeAction>,
+    performed: Rc<RefCell<Vec<String>>>,
+}
+
+impl CodeActionProvider for Listed {
+    fn id(&self) -> SharedString {
+        self.name.into()
+    }
+
+    fn code_actions(
+        &self,
+        _: Entity<EditorState>,
+        _: Range<usize>,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        Task::ready(Ok(self.actions.clone()))
+    }
+
+    fn perform_code_action(
+        &self,
+        _: Entity<EditorState>,
+        action: lsp_types::CodeAction,
+        _: bool,
+        _: &mut Window,
+        _: &mut App,
+    ) -> Task<Result<()>> {
+        self.performed.borrow_mut().push(format!("{}: {}", self.name, action.title));
+        Task::ready(Ok(()))
+    }
+}
+
+fn listed(title: &str, kind: &str, preferred: bool) -> lsp_types::CodeAction {
+    let kind = Some(kind.to_owned().into());
+    lsp_types::CodeAction { title: title.into(), kind, is_preferred: Some(preferred), ..Default::default() }
+}
+
+/// A tab whose actions come from a `server` and, after it, from `ours`. Returns what the list shows after alt-enter
+/// and what alt-enter, Enter and then alt-shift-enter perform.
+fn shown_and_performed(
+    cx: &mut TestAppContext,
+    server: Vec<lsp_types::CodeAction>,
+    ours: Vec<lsp_types::CodeAction>,
+) -> (Vec<String>, Vec<String>) {
+    let (mut rig, _) = rig_fake(cx, &[("a.txt", b"let value = 1;\n")]);
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let file = rig.project().join("a.txt");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.active_editor(cx).is_some()));
+    rig.cx.run_until_parked();
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let performed = Rc::<RefCell<Vec<String>>>::default();
+    state.update(&mut rig.cx, |s, _| {
+        let provider = |name, actions| Rc::new(Listed { name, actions, performed: performed.clone() });
+        s.lsp_mut().code_action_providers = vec![provider("server", server), provider("ours", ours)];
+    });
+    rig.cx.simulate_keystrokes("alt-enter");
+    rig.until("the list", |cx| state.read_with(cx, |s, _| s.code_action_menu_state().open));
+    let titles = state
+        .read_with(&rig.cx, |s, _| s.code_action_menu_state().items.iter().map(|i| i.action.title.clone()).collect());
+    rig.cx.simulate_keystrokes("enter");
+    rig.until("the chosen action", |_| performed.borrow().len() == 1);
+    rig.cx.simulate_keystrokes("alt-shift-enter");
+    rig.until("the first fix", |_| performed.borrow().len() == 2);
+    let performed = performed.borrow().clone();
+    (titles, performed)
+}
+
+#[gpui_kit::test]
+fn a_fix_of_ours_comes_before_the_other_actions_of_the_server(cx: &mut TestAppContext) {
+    let (titles, performed) = shown_and_performed(
+        cx,
+        vec![
+            listed("Suppress", "quickfix", false),
+            listed("Organize imports", "source.organizeImports", false),
+            listed("Extract to local variable", "refactor.extract", false),
+        ],
+        vec![listed("Inject language", "refactor.rewrite", false), listed("Change to 2.0.20", "quickfix", true)],
+    );
+    assert_eq!(
+        titles,
+        ["Change to 2.0.20", "Suppress", "Organize imports", "Extract to local variable", "Inject language"]
+    );
+    assert_eq!(performed, ["ours: Change to 2.0.20"; 2]);
+}
+
+#[gpui_kit::test]
+fn the_servers_preferred_fix_stays_first_when_ours_is_not_preferred(cx: &mut TestAppContext) {
+    let (titles, performed) = shown_and_performed(
+        cx,
+        vec![listed("Import the class", "quickfix", true), listed("Organize imports", "source.organizeImports", false)],
+        vec![listed("Ignore the problem", "quickfix", false)],
+    );
+    assert_eq!(titles, ["Import the class", "Ignore the problem", "Organize imports"]);
+    assert_eq!(performed, ["server: Import the class"; 2]);
 }
 
 /// Generate leaves its filter for the list it is about to open; a quick fix asked for before that takes none of it.

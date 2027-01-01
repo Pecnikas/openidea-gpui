@@ -132,7 +132,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: rust-analyzer
@@ -194,7 +194,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       # One test binary at a time: all of them at once do not fit on the runner's disk.
@@ -234,7 +234,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.m2/repository
-          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests.rs', 'crates/ide-host/tests/jvm/java_build.rs') }}
+          key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
       - name: Test the rest of the workspace
@@ -244,6 +244,10 @@ jobs:
           cargo test --locked --no-fail-fast --workspace --exclude ide-gpui --exclude ide-host --exclude ide-lsp || status=$?
           scripts/skip-report.sh "$OPENIDEA_SKIP_LOG"
           exit "$status"
+      # Out of the folder that the cache keeps: they build in a minute.
+      - name: Test the plugin SDK and the plugins
+        if: '!cancelled()'
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       # Only from a run whose tests passed: a key is saved once, and later runs hit it and save nothing, so a
       # repository saved part-filled by a failed run would stay so. Without the markers of failed downloads, which
       # would keep the next runs from trying them again.

@@ -69,7 +69,7 @@ A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when i
 | You touched             | Run                                                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Rust                    | `cargo fmt --all --check`; for each crate you touched, `cargo clippy -p <crate> --all-targets -- -D warnings` and its tests. After changing a `pub` item, also the crates that use it. The tests of the whole workspace need 32 GB of memory: leave them to CI. |
-| Plugins, SDK or `wit/`  | `plugins/build.sh`, `cargo test -p ide-host --test plugins`                                                         |
+| Plugins, SDK or `wit/`  | `plugins/build.sh`, `.github/scripts/plugin-tests.sh`, `cargo test -p ide-host --test plugins`                      |
 | UI or runtime behaviour | Verify in the running app (`cargo run -p ide-gpui`)                                                                 |
 
 ### Tests that need a tool
@@ -92,7 +92,7 @@ A test that is too slow or needs too much for a normal run is `#[ignore = "reaso
 A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run.
 
 - **Linux (ide-host and ide-lsp tests)**
-- **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`.
+- **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`, and those of the plugin SDK and the official plugins (`.github/scripts/plugin-tests.sh`).
 - **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
 - **Linux (the app without test features)**: `cargo check`, because the tests turn on features the app does not have.
 - **macOS arm64**: the `ide-gpui` tests listed in `.github/linux-test-skips.txt`.

@@ -17,7 +17,8 @@ pub fn is_task(name: &str) -> bool {
 
 /// The project-relative test file of an editor's configuration (`gutter:app/src/test/java/ATest.java:adds`).
 fn test_file(id: &str) -> Option<&str> {
-    static FILE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^gutter:(.+?\.(?:java|kt)):").unwrap());
+    static FILE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^gutter:(.+?\.(?:java|kt)):").expect("a valid pattern"));
     Some(FILE.captures(id)?.get(1)?.as_str())
 }
 

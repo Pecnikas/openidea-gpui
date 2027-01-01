@@ -51,7 +51,7 @@ impl AppModule {
 
 fn quoted(key: &str) -> Regex {
     // `applicationId = "x"`, `applicationId "x"`, `applicationId("x")`, single or double quotes.
-    Regex::new(&format!(r#"\b{key}\s*(?:=\s*|\(\s*)?["']([A-Za-z_][\w.]*)["']"#)).unwrap()
+    Regex::new(&format!(r#"\b{key}\s*(?:=\s*|\(\s*)?["']([A-Za-z_][\w.]*)["']"#)).expect("a valid pattern")
 }
 
 static APPLICATION_ID: LazyLock<Regex> = LazyLock::new(|| quoted("applicationId"));
@@ -61,11 +61,11 @@ static DEBUG_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?s)(?:\bdebug|getByName\(\s*["']debug["']\s*\))\s*\{[^}]*?\bapplicationIdSuffix\s*(?:=\s*|\(\s*)?["']([^"']*)["']"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 static APP_PLUGIN: LazyLock<Regex> = LazyLock::new(|| {
     // `id("com.android.application")`, `apply plugin: 'com.android.application'`, `alias(libs.plugins.android.application)`.
-    Regex::new(r#"com\.android\.application|plugins\.android\.application\b"#).unwrap()
+    Regex::new(r#"com\.android\.application|plugins\.android\.application\b"#).expect("a valid pattern")
 });
 
 /// What a build script says about an app module, or `None` when it does not apply the application plugin.

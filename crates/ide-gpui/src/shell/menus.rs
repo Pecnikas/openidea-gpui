@@ -1539,7 +1539,7 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Import JetBrains Settings…", ImportJetBrainsSettings),
                 MenuItem::action("Rename Project\u{2026}", RenameProject),
-                MenuItem::action("Trusted Locations\u{2026}", crate::app::trust::ManageTrustedLocations),
+                MenuItem::action("Trusted Locations\u{2026}", crate::shell::entry::trust::ManageTrustedLocations),
                 MenuItem::action("Edit File Templates\u{2026}", crate::project::newproject::EditFileTemplates),
                 MenuItem::separator(),
                 MenuItem::action("Override File Type\u{2026}", crate::project::filetypes::OverrideFileType),

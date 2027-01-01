@@ -257,12 +257,12 @@ fn the_splash_screen_closes_when_the_window_paints(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     // Looked at before the project window can paint again, which it does whenever the host reports something.
     rig.cx.update(|_, cx| {
-        ide_gpui::ui::look::show_splash(cx);
-        assert!(ide_gpui::ui::look::splash_open(cx));
+        ide_gpui::shell::look::show_splash(cx);
+        assert!(ide_gpui::shell::look::splash_open(cx));
         assert_eq!(cx.windows().len(), 2);
     });
     rig.cx.update(|window, _| window.refresh());
     rig.cx.run_until_parked();
-    assert!(!rig.cx.read(ide_gpui::ui::look::splash_open));
+    assert!(!rig.cx.read(ide_gpui::shell::look::splash_open));
     assert_eq!(rig.cx.read(|cx| cx.windows().len()), 1, "only the project window is left");
 }

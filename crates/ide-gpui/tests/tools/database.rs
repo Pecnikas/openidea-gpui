@@ -1002,7 +1002,7 @@ fn data_sources_of_the_idea_folder_are_offered_once_the_project_is_trusted(cx: &
     let ws = rig.ws.clone();
     // The answer of the question a project's first open asks.
     let root = ws.read_with(&rig.cx, |w, _| w.project().unwrap().root.clone());
-    ws.update(&mut rig.cx, |w, cx| w.decide_trust(root, ide_gpui::app::trust::Decision::TrustProject, cx));
+    ws.update(&mut rig.cx, |w, cx| w.decide_trust(root, ide_gpui::shell::entry::trust::Decision::TrustProject, cx));
     let overlay = ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     let offer = |cx: &mut gpui_kit::VisualTestContext| {
         overlay.read_with(cx, |o, _| o.notice().is_some_and(|n| n.1.contains("orders")))

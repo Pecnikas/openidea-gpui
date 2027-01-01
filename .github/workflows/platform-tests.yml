@@ -168,6 +168,9 @@ jobs:
           sleep 2
           kill "$follow" 2>/dev/null || true
           exit "$status"
+      - name: Test the plugin SDK and the plugins
+        if: "!cancelled() && matrix.part == 'workspace' && startsWith(matrix.shard, '1/')"
+        run: CARGO_TARGET_DIR="$RUNNER_TEMP/target" .github/scripts/plugin-tests.sh
       - name: Summary
         if: always() && env.LOG != ''
         run: |
