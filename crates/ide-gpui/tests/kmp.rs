@@ -5,7 +5,7 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::TestAppContext;
-use ide_gpui::decor::MarkKind;
+use ide_gpui::edit::paint::decor::MarkKind;
 
 const COMMON: &str = "package shop.time\n\nexpect fun now(): Long\n\nexpect class Clock {\n    fun tick(): Int\n}\n";
 const JVM: &str = "package shop.time\n\nactual fun now(): Long = System.currentTimeMillis()\n\nactual class Clock {\n    actual fun tick(): Int = 1\n}\n";

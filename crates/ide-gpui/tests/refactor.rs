@@ -5,7 +5,7 @@ mod common;
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
 use ide_core::{FileEdit, Pos, Range, TextEdit, WorkspaceEdit};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 use ide_host::ops;
 
 fn files(list: &[(&'static str, &'static str)]) -> Vec<(&'static str, &'static [u8])> {
@@ -42,7 +42,7 @@ fn edit(path: std::path::PathBuf, at: Vec<(u32, u32)>) -> FileEdit {
 }
 
 fn refactor_two(rig: &mut Rig) {
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(rig, "a.txt", 1);
     open(rig, "b.txt", 2);
     let p = rig.project();
@@ -75,7 +75,7 @@ fn typing_after_a_refactoring_makes_undo_an_ordinary_one(cx: &mut TestAppContext
 #[gpui_kit::test]
 fn undo_after_a_refactoring_reverts_every_file_in_one_step(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.txt", "hello\nhello\n"), ("b.txt", "hello\n"), ("c.txt", "hello\n")]));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.txt", 1);
     open(&mut rig, "b.txt", 2);
     let p = rig.project();
@@ -145,7 +145,7 @@ fn focus_editor(rig: &mut Rig, view: &Entity<DocView>) {
 #[gpui_kit::test]
 fn a_refactoring_that_leaves_the_text_alone_takes_no_undo_step_of_the_editor(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n"), ("b.txt", "hello\n")]));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.txt", 1);
     let a = views(&rig)[0].clone();
     focus_editor(&mut rig, &a);
@@ -182,7 +182,7 @@ fn a_refactoring_that_leaves_the_text_alone_takes_no_undo_step_of_the_editor(cx:
 #[gpui_kit::test]
 fn a_refactoring_of_a_file_in_two_groups_is_undone_in_both_views(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n")]));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.txt", 1);
     rig.cx.simulate_keystrokes("cmd-\\");
     let ws = rig.ws.clone();

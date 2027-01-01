@@ -5,9 +5,9 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext, VisualTestContext};
-use ide_gpui::decor::{self, MarkKind};
-use ide_gpui::endpoints::{EndpointsPanel, REQUESTS_FILE};
-use ide_gpui::workspace::ToolId;
+use ide_gpui::edit::paint::decor::{self, MarkKind};
+use ide_gpui::http::endpoints::{EndpointsPanel, REQUESTS_FILE};
+use ide_gpui::shell::workspace::ToolId;
 
 const ORDERS: &str = "orders/src/main/java/shop/OrderController.java";
 const CALLER: &str = "web/src/main/java/web/OrderClient.java";
@@ -40,7 +40,7 @@ fn click(rig: &mut Rig, selector: &'static str) {
     rig.cx.simulate_click(at, Default::default());
 }
 
-fn active(cx: &mut VisualTestContext, ws: &Entity<ide_gpui::workspace::Workspace>) -> String {
+fn active(cx: &mut VisualTestContext, ws: &Entity<ide_gpui::shell::workspace::Workspace>) -> String {
     let path = ws.read_with(cx, |w, cx| w.active_editor(cx).map(|v| v.read(cx).path.clone()));
     path.map(|p| p.to_string_lossy().replace('\\', "/")).unwrap_or_default()
 }
@@ -171,7 +171,7 @@ fn axum_routes_have_icons_and_the_ones_that_panic_are_marked_and_fixed(cx: &mut 
         cx,
         &[("Cargo.toml", manifest.as_bytes()), ("src/lib.rs", AXUM.as_bytes()), ("src/users.rs", users.as_bytes())],
     );
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let ws = rig.ws.clone();
     let open = |rig: &mut Rig, name: &str| {
         let path = rig.project().join(name);
@@ -251,8 +251,14 @@ fn python_routes_have_icons_and_a_client_s_call_leads_to_its_route(cx: &mut Test
     let text = view.read_with(&rig.cx, |v, cx| v.text(cx));
     let at = text.find("items").unwrap();
     let (host, window) = ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
-    let asked =
-        ide_gpui::django::definition(&host, &window, rig.project().join("tests/test_api.py"), text, at, "python");
+    let asked = ide_gpui::lang::py::django::definition(
+        &host,
+        &window,
+        rig.project().join("tests/test_api.py"),
+        text,
+        at,
+        "python",
+    );
     let (found, bytes) = host.runtime.block_on(asked).expect("the route");
     assert!(found[0].path.ends_with("app/main.py"), "{found:?}");
     assert_eq!((found[0].range.start.line, bytes.len()), (5, "/items/5".len()));

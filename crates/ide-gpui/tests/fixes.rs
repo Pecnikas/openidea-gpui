@@ -6,10 +6,10 @@ use common::{Rig, git_cli, rig_with};
 use gpui_kit::component::input::{Paste, Position};
 use gpui_kit::{AppContext as _, ClipboardItem, Entity, EntityInputHandler as _, TestAppContext};
 use ide_core::{DocId, IdeResult, Pos, Range, TextEdit};
-use ide_gpui::editor::{DocView, apply_format};
-use ide_gpui::quick::OpenFile;
-use ide_gpui::search::SearchPanel;
-use ide_gpui::workspace::{CloseTab, Save};
+use ide_gpui::edit::editor::{DocView, apply_format};
+use ide_gpui::navigate::search::SearchPanel;
+use ide_gpui::shell::workspace::{CloseTab, Save};
+use ide_gpui::ui::quick::OpenFile;
 use ide_host::{Host, ops};
 use std::cell::Cell;
 use std::future::Future;
@@ -84,7 +84,7 @@ fn notice(rig: &Rig) -> Option<String> {
     rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).notice().map(|n| n.1.clone()))
 }
 
-fn rig_notice(cx: &mut gpui_kit::VisualTestContext, ws: &Entity<ide_gpui::workspace::Workspace>) -> bool {
+fn rig_notice(cx: &mut gpui_kit::VisualTestContext, ws: &Entity<ide_gpui::shell::workspace::Workspace>) -> bool {
     ws.read_with(cx, |w, cx| w.overlay().read(cx).notice().is_some_and(|n| n.1.starts_with("Not saved")))
 }
 
@@ -385,7 +385,7 @@ fn a_reopened_file_does_not_attach_to_the_discarded_buffer(cx: &mut TestAppConte
 #[gpui_kit::test]
 fn closing_the_last_tab_keeps_the_shortcuts_working(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n")]));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     open(&mut rig, "a.txt", 1);
     rig.cx.dispatch_action(CloseTab);
     rig.cx.run_until_parked();
@@ -411,7 +411,7 @@ fn init_repo(rig: &Rig) -> PathBuf {
     dir
 }
 
-fn git_model(rig: &Rig) -> Entity<ide_gpui::git::Git> {
+fn git_model(rig: &Rig) -> Entity<ide_gpui::vcs::git::Git> {
     rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone())
 }
 
@@ -423,7 +423,7 @@ fn git_saves_unsaved_tabs_first_and_stops_when_that_fails(cx: &mut TestAppContex
     let git = git_model(&rig);
     let g = git.clone();
     rig.until("the repository", |cx| {
-        g.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo && g.busy.is_none())
+        g.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo && g.busy.is_none())
     });
     open(&mut rig, "a.txt", 1);
     insert(&mut rig, "X");
@@ -451,7 +451,7 @@ fn git_saves_unsaved_tabs_first_and_stops_when_that_fails(cx: &mut TestAppContex
 #[gpui_kit::test]
 fn a_click_outside_closes_quick_open(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n")]));
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("cmd-shift-o");
     let quick = rig.ws.read_with(&rig.cx, |w, _| w.quick().clone());
     assert!(quick.read_with(&rig.cx, |q, _| q.is_open()));
@@ -503,7 +503,7 @@ fn a_blocked_checkout_raises_a_notice(cx: &mut TestAppContext) {
     let git = git_model(&rig);
     let g = git.clone();
     rig.until("the repository", |cx| {
-        g.read_with(cx, |g, _| g.repo == ide_gpui::git::RepoState::Repo && g.busy.is_none())
+        g.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo && g.busy.is_none())
     });
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.checkout("feature".into(), cx)));
     let ws = rig.ws.clone();
@@ -514,7 +514,7 @@ fn a_blocked_checkout_raises_a_notice(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn terminal_input_arrives_in_order(cx: &mut TestAppContext) {
-    use ide_gpui::term::TermPanel;
+    use ide_gpui::terminal::term::TermPanel;
     let mut rig = rig_with(cx, &[]);
     rig.trust();
     let weak = rig.ws.downgrade();

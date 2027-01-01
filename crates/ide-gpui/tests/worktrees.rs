@@ -4,8 +4,8 @@ mod common;
 
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
-use ide_gpui::git::{Git, RepoState};
-use ide_gpui::workspace::Workspace;
+use ide_gpui::shell::workspace::Workspace;
+use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::PathBuf;
 
 fn wait(rig: &mut Rig, git: &Entity<Git>, what: &str, mut done: impl FnMut(&Git) -> bool) {
@@ -48,12 +48,13 @@ fn new_worktree_from_the_branch_menu_lists_and_opens_it(cx: &mut TestAppContext)
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
     let topic = branch(&git, &rig, "topic");
-    let rows = ide_gpui::git::branch_menu_rows(&topic, Some("main"), false);
+    let rows = ide_gpui::vcs::git::branch_menu_rows(&topic, Some("main"), false);
     assert!(rows.iter().any(
-        |r| matches!(r, ide_gpui::ctxpop::Row::Item { label, .. } if label.contains("New Worktree from 'topic'"))
+        |r| matches!(r, ide_gpui::ui::ctxpop::Row::Item { label, .. } if label.contains("New Worktree from 'topic'"))
     ));
 
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_new_worktree(git.clone(), topic.clone(), window, cx));
+    let dialog =
+        rig.cx.update(|window, cx| ide_gpui::vcs::git::open_new_worktree(git.clone(), topic.clone(), window, cx));
     let location = dialog.read_with(&rig.cx, |d, cx| d.location(cx));
     assert_eq!(PathBuf::from(&location), dir.parent().unwrap().join("project-topic"));
     rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.create(true, window, cx)));
@@ -65,7 +66,7 @@ fn new_worktree_from_the_branch_menu_lists_and_opens_it(cx: &mut TestAppContext)
 
     // The branch is checked out there now: a second worktree of it gets a new branch, and a taken one is refused.
     let main = branch(&git, &rig, "main");
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_new_worktree(git.clone(), main, window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_new_worktree(git.clone(), main, window, cx));
     rig.cx.update(|window, cx| {
         dialog.update(cx, |d, cx| {
             d.set_create_branch(true, "topic", window, cx);
@@ -138,7 +139,7 @@ fn new_worktree_sees_a_branch_checked_out_elsewhere_without_the_worktrees_tab(cx
     git_cli(&dir, &["worktree", "add", "-q", elsewhere.to_str().unwrap(), "topic"]);
     let topic = branch(&git, &rig, "topic");
     assert!(git.read_with(&rig.cx, |g, _| g.worktrees.is_empty()), "the Worktrees tab was never opened");
-    let dialog = rig.cx.update(|window, cx| ide_gpui::git::open_new_worktree(git.clone(), topic, window, cx));
+    let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_new_worktree(git.clone(), topic, window, cx));
     rig.until("a new branch for the taken one", |cx| dialog.read_with(cx, |d, _| d.creates_branch()));
     let location = dialog.read_with(&rig.cx, |d, cx| d.location(cx));
     assert_eq!(PathBuf::from(location), dir.parent().unwrap().join("project-topic-worktree"));
@@ -146,7 +147,7 @@ fn new_worktree_sees_a_branch_checked_out_elsewhere_without_the_worktrees_tab(cx
 
 #[gpui_kit::test]
 fn the_menu_of_a_worktree_copies_its_name_branch_and_path(cx: &mut TestAppContext) {
-    use ide_gpui::workspace::ToolId;
+    use ide_gpui::shell::workspace::ToolId;
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
     let path = dir.parent().unwrap().join("wt-topic");

@@ -15,8 +15,6 @@ use std::sync::{Arc, Mutex};
 
 mod aspnet;
 mod axum;
-mod django;
-mod drf;
 mod go;
 mod jvm;
 mod ktor;
@@ -24,14 +22,15 @@ mod matching;
 mod node;
 mod php;
 mod python;
-mod python_body;
-mod python_calls;
 pub(crate) mod reach;
 mod request;
 mod source;
 
-pub(crate) use ktor::{config, module_of};
+// The modules of the folders, under the paths the rest of the code names them by.
 pub(crate) use python::FlaskEndpoint;
+use python::{django, drf, python_body, python_calls};
+
+pub(crate) use ktor::{config, module_of};
 
 /// Files handed out at most, and bytes in total: the controllers and HTTP clients of a
 /// large multi-project tree fit well inside these, and they are indexed once.

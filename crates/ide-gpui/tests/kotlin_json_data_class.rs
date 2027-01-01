@@ -5,8 +5,8 @@ mod common;
 
 use common::rig_with;
 use gpui_kit::{Action as _, ClipboardItem, Modifiers, TestAppContext};
-use ide_gpui::jsonkotlin::JsonToKotlinDataClass;
-use ide_gpui::jsonstructs::JsonStructsDialog;
+use ide_gpui::lang::json::jsonstructs::JsonStructsDialog;
+use ide_gpui::lang::jvm::kotlin::jsonkotlin::JsonToKotlinDataClass;
 
 const JSON: &str = r#"{"user_id": 1, "profile": {"name": "Ann"}, "extra": null}"#;
 
@@ -16,7 +16,7 @@ fn the_selected_json_becomes_data_classes_and_one_undo_removes_them(cx: &mut Tes
         "package com.example\n\nimport java.io.File\n\nval sample = \"\"\"{JSON}\"\"\"\n\nfun main() {{\n    println(sample)\n}}\n"
     );
     let mut rig = rig_with(cx, &[("Main.kt", original.as_bytes())]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("Main.kt");
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
     let ws = rig.ws.clone();
@@ -29,7 +29,7 @@ fn the_selected_json_becomes_data_classes_and_one_undo_removes_them(cx: &mut Tes
     rig.cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("never read".into())));
 
     rig.cx.update(|window, cx| window.dispatch_action(JsonToKotlinDataClass.boxed_clone(), cx));
-    let open = |w: &ide_gpui::workspace::Workspace| w.deploy_dialog::<JsonStructsDialog>();
+    let open = |w: &ide_gpui::shell::workspace::Workspace| w.deploy_dialog::<JsonStructsDialog>();
     rig.until("the dialog", |cx| ws.read_with(cx, |w, _| open(w).is_some()));
     let dialog = rig.ws.read_with(&rig.cx, |w, _| open(w)).unwrap();
     rig.until("the preview", |cx| dialog.read_with(cx, |d, _| !d.code().is_empty()));

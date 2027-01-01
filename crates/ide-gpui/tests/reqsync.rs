@@ -6,7 +6,7 @@ mod common;
 
 use common::rig_prepared;
 use gpui_kit::TestAppContext;
-use ide_gpui::reqsync::SyncDialog;
+use ide_gpui::lang::py::packages::reqsync::SyncDialog;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -45,7 +45,9 @@ fn environment(project: &Path) -> bool {
 
 fn open_dialog(rig: &mut common::Rig, path: &Path) -> gpui_kit::Entity<SyncDialog> {
     let path = path.to_path_buf();
-    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| ide_gpui::reqsync::start(w, Some(path), window, cx)));
+    rig.cx.update(|window, cx| {
+        rig.ws.update(cx, |w, cx| ide_gpui::lang::py::packages::reqsync::start(w, Some(path), window, cx))
+    });
     let ws = rig.ws.clone();
     rig.until("the dialog", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<SyncDialog>().is_some()));
     rig.ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<SyncDialog>()).unwrap()
@@ -105,7 +107,7 @@ fn sync_requirements_chooses_applies_cancels_and_finds_nothing_more(cx: &mut Tes
     // A repeated scan proposes nothing.
     rig.cx.update(|window, cx| {
         let path = path.clone();
-        rig.ws.update(cx, |w, cx| ide_gpui::reqsync::start(w, Some(path), window, cx))
+        rig.ws.update(cx, |w, cx| ide_gpui::lang::py::packages::reqsync::start(w, Some(path), window, cx))
     });
     let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
     rig.until_clocked("the notice", |cx| {

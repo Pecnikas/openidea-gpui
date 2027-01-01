@@ -4,7 +4,7 @@ mod common;
 
 use common::{Rig, rig_with};
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::everywhere::{Everywhere, Sec, Tab};
+use ide_gpui::navigate::everywhere::{Everywhere, Sec, Tab};
 
 fn show(rig: &mut Rig) -> Entity<Everywhere> {
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.search_everywhere(Tab::All, window, cx)));
@@ -143,7 +143,7 @@ fn the_funnel_of_the_files_tab_leaves_out_a_file_type(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn an_action_row_shows_its_shortcut(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     show(&mut rig);
     rig.cx.simulate_input("/actions go to class");
     rig.cx.run_until_parked();
@@ -155,7 +155,7 @@ fn an_action_row_shows_its_shortcut(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn cmd_shift_a_opens_search_everywhere_on_actions(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"a\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.cx.simulate_keystrokes("cmd-shift-a");
     rig.cx.run_until_parked();
     let e = rig.ws.read_with(&rig.cx, |w, _| w.everywhere().clone());
@@ -250,7 +250,7 @@ fn empty_zip(names: &[&str]) -> Vec<u8> {
 fn files_with_non_project_items_list_the_entries_of_library_archives(cx: &mut TestAppContext) {
     let jar = empty_zip(&["com/acme/Gadget.class", "gadget.properties"]);
     let mut rig = rig_with(cx, &[("gadget.txt", b"x\n"), ("lib/acme.jar", &jar)]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let e = show(&mut rig);
     let root = ide_vfs::archive_root(&rig.project().join("lib/acme.jar"));
     rig.cx.update(|window, cx| {
@@ -357,7 +357,7 @@ fn a_name_typed_in_the_wrong_keyboard_layout_is_found(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn files_with_non_project_items_list_the_files_of_library_folders(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("gadget.txt", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let library = rig.dir.path().join("site-packages");
     std::fs::create_dir_all(library.join("acme")).unwrap();
     std::fs::write(library.join("acme/gadget.py"), "").unwrap();
@@ -415,7 +415,7 @@ fn a_search_starts_with_the_one_line_selected_in_the_editor(cx: &mut TestAppCont
 
 #[test]
 fn a_query_that_ends_with_a_separator_looks_for_folders() {
-    use ide_gpui::everywhere::directories;
+    use ide_gpui::navigate::everywhere::directories;
     assert_eq!(directories(Tab::All, "src/"), Some("src"));
     assert_eq!(directories(Tab::Files, "src\\"), cfg!(windows).then_some("src"));
 }
@@ -423,7 +423,7 @@ fn a_query_that_ends_with_a_separator_looks_for_folders() {
 #[gpui_kit::test]
 fn tab_moves_through_the_tabs_and_keeps_the_query(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let e = show(&mut rig);
     rig.cx.simulate_input("a");
     let tab = |rig: &Rig| e.read_with(&rig.cx, |e, cx| (e.tab(), e.input().read(cx).value().to_string()));
@@ -440,12 +440,12 @@ fn tab_moves_through_the_tabs_and_keeps_the_query(cx: &mut TestAppContext) {
 fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
     let (ws, overlay) = (rig.ws.clone(), rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone()));
-    let choices = vec![ide_gpui::prompt::Choice::cancel()];
-    let prompt = ide_gpui::prompt::Prompt { title: "Allow?".into(), body: String::new(), input: None, choices };
+    let choices = vec![ide_gpui::ui::prompt::Choice::cancel()];
+    let prompt = ide_gpui::ui::prompt::Prompt { title: "Allow?".into(), body: String::new(), input: None, choices };
     rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.ask(prompt, window, cx)));
     let open = |rig: &mut Rig| {
         rig.cx.update(|window, cx| {
-            ws.update(cx, |w, cx| w.quick_open(ide_gpui::quick::Mode::Line, window, cx));
+            ws.update(cx, |w, cx| w.quick_open(ide_gpui::ui::quick::Mode::Line, window, cx));
         });
         let line = rig.ws.read_with(&rig.cx, |w, cx| w.quick().read(cx).is_open());
         let e = show(rig);
@@ -460,7 +460,7 @@ fn the_search_popups_wait_for_an_open_question(cx: &mut TestAppContext) {
 fn find_action_lists_every_tool_window_and_the_gitlab_accounts(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("a.txt", b"x\n")]);
     let e = show(&mut rig);
-    for tool in ide_gpui::workspace::ToolId::ALL {
+    for tool in ide_gpui::shell::workspace::ToolId::ALL {
         assert!(tool.action().is_some(), "no action shows {}", tool.label());
     }
     for (query, name) in [("maven", "Maven"), ("gradle", "Gradle"), ("gitlab acc", "GitLab Accounts")] {
@@ -494,7 +494,7 @@ fn going_to_a_file_replaces_search_everywhere(cx: &mut TestAppContext) {
     let mut rig = rig_with(cx, &[("needle.txt", b"x\n")]);
     let e = show(&mut rig);
     rig.cx.update(|window, cx| {
-        rig.ws.update(cx, |w, cx| w.quick_open(ide_gpui::quick::Mode::Files, window, cx));
+        rig.ws.update(cx, |w, cx| w.quick_open(ide_gpui::ui::quick::Mode::Files, window, cx));
     });
     rig.cx.run_until_parked();
     assert!(!e.read_with(&rig.cx, |e, _| e.is_open()));

@@ -6,7 +6,7 @@ mod common;
 use common::Rig;
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, TestAppContext};
-use ide_gpui::editor::DocView;
+use ide_gpui::edit::editor::DocView;
 
 const FILES: &[(&str, &[u8])] = &[
     ("manage.py", b"import django\n"),
@@ -44,7 +44,7 @@ fn open_file(
         std::fs::write(&python, "#!/bin/sh\nexit 1\n").unwrap();
         common::make_executable(&python);
     });
-    rig.cx.update(|_, cx| ide_gpui::keymap::bind(cx));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     rig.trust();
     let file = dunce::canonicalize(rig.project()).unwrap().join(name);
     rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
