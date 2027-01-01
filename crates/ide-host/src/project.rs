@@ -63,6 +63,8 @@ pub struct Project {
     pub settings: Arc<SettingsStore>,
     pub documents: Arc<Documents>,
     pub(crate) plugin_diagnostics: Arc<crate::plugins::diagnostics::Diagnostics>,
+    /// Problems, completion and hover of configuration files; idle until one is shown.
+    pub formats: Arc<crate::formats::Formats>,
     pub history: Arc<LocalHistory>,
     pub(crate) library_classes: crate::ops::library_classes::Cache,
     /// Undo stack of file move / rename refactorings.
@@ -770,7 +772,9 @@ impl Host {
         let exclusions_epoch: Arc<std::sync::atomic::AtomicU64> = Arc::default();
         let groovy_exclusions = Arc::new(Mutex::new(groovy_exclusions_key(&excludes, &member_excludes.read())));
         let library_watch: Arc<Mutex<Option<ide_sdk::libraries::WatchedLibraryRoot>>> = Arc::default();
+        let formats_slot: Arc<std::sync::OnceLock<std::sync::Weak<crate::formats::Formats>>> = Arc::default();
         let watcher = {
+            let formats_slot = formats_slot.clone();
             let agents_weak = agents_weak.clone();
             let files_events_active = files_events_active.clone();
             let run_configs_flight = run_configs_flight.clone();
@@ -841,7 +845,14 @@ impl Host {
                     index.update(&reported(batch, &changed, &ignored), &reported(batch, &batch.removed, &ignored_gone));
                     kotlin_bridge.files_changed(changed.iter().chain(&batch.removed));
                     crate::ops::routes::sources_changed(&root, changed.iter().chain(&batch.removed));
+                    crate::ops::diesel::files_changed(&root, changed.iter().chain(&batch.removed));
                     crate::ops::django::files_changed(&root, &changed, &batch.removed);
+                    crate::ops::jooq::files_changed(&root, changed.iter().chain(&batch.removed));
+                    crate::ops::koin::files_changed(&root, changed.iter().chain(&batch.removed));
+                    if let Some(formats) = formats_slot.get().and_then(std::sync::Weak::upgrade) {
+                        changed.iter().chain(&batch.removed).for_each(|path| formats.file_changed(path));
+                        formats.files_changed(!batch.created.is_empty() || !batch.removed.is_empty(), &changed);
+                    }
                     phpstan.files_removed(batch.removed.iter());
                     swiftlint.files_removed(batch.removed.iter());
                     lsp.project_files_changed(batch.created.iter().chain(&batch.removed));
@@ -1259,9 +1270,23 @@ impl Host {
         let plugin_diagnostics =
             crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &root);
         documents.add_observer(plugin_diagnostics.clone());
+        let formats = crate::formats::Formats::new(
+            &documents,
+            index.clone(),
+            languages.clone(),
+            settings.clone(),
+            root.clone(),
+            trusted.clone(),
+            self.local_data_dir.join("cache").join("json-schemas"),
+            sink.clone(),
+            self.runtime.clone(),
+        );
+        formats_slot.set(Arc::downgrade(&formats)).ok();
+        documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
         let closed = CancellationToken::new();
         let project = Arc::new(Project {
             plugin_diagnostics,
+            formats,
             trusted,
             unwatched_sync: closed.child_token(),
             closed,
@@ -1746,8 +1771,21 @@ impl Host {
             crate::plugins::diagnostics::Diagnostics::new(sink.clone(), self.runtime.clone(), &documents, &dir);
         documents.add_observer(plugin_diagnostics.clone());
         let (trusted, closed) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
+        let formats = crate::formats::Formats::new(
+            &documents,
+            index.clone(),
+            languages.clone(),
+            settings.clone(),
+            dir.clone(),
+            trusted.clone(),
+            self.local_data_dir.join("cache").join("json-schemas"),
+            sink.clone(),
+            self.runtime.clone(),
+        );
+        documents.add_observer(Arc::new(crate::formats::FormatsObserver(Arc::downgrade(&formats))));
         let project = Arc::new(Project {
             plugin_diagnostics,
+            formats,
             unity_editor: UnityEditor::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             unity_pipeline: UnityPipeline::new(dir.clone(), sink.clone(), trusted.clone(), closed.clone()),
             trusted,

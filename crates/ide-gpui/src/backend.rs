@@ -80,6 +80,10 @@ fn adopt_old_dir(old: &Path, new: PathBuf) -> PathBuf {
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     Ide(IdeEvent),
+    /// A data source was connected or refreshed, or a console may have changed its tables.
+    DatabaseRead,
+    /// Gradle reported its projects again: their source folders may be others.
+    BuildLoaded,
     /// Whether a file reached through a link, which a repository outside the project tracks, has changes; `None` when
     /// it is no such file any more.
     LinkedFile {

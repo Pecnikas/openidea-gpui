@@ -56,6 +56,8 @@ pub enum MarkKind {
     },
     /// The line calls the method it is in.
     Recursive,
+    /// The line calls a Kotlin suspend function.
+    Suspend,
     /// A command in a code block of a Markdown file.
     Command(crate::mdcommands::Command),
     /// A plugin's line marker.
@@ -89,6 +91,7 @@ pub struct Marks {
     /// The Spring request mappings, by the row of their annotation.
     endpoints: RefCell<Vec<Mark>>,
     recursive: RefCell<Vec<Mark>>,
+    suspend: RefCell<Vec<Mark>>,
     colors: RefCell<Vec<Mark>>,
     plugins: RefCell<Vec<Mark>>,
     commands: RefCell<Vec<Mark>>,
@@ -155,6 +158,7 @@ impl Marks {
         Self::in_rows(&self.stubs, &rows, &mut f);
         Self::in_rows(&self.endpoints, &rows, &mut f);
         Self::in_rows(&self.recursive, &rows, &mut f);
+        Self::in_rows(&self.suspend, &rows, &mut f);
         Self::in_rows(&self.colors, &rows, &mut f);
         Self::in_rows(&self.plugins, &rows, &mut f);
         Self::in_rows(&self.commands, &rows, &mut f);
@@ -173,6 +177,7 @@ impl Marks {
                 &self.stubs,
                 &self.endpoints,
                 &self.recursive,
+                &self.suspend,
                 &self.colors,
                 &self.plugins,
                 &self.commands,
@@ -193,6 +198,11 @@ impl Marks {
         let mut found = Vec::new();
         self.for_rows(row as usize..row as usize + 1, |m| found.push(m.clone()));
         found.into_iter().nth(n)
+    }
+
+    /// The rows of the suspend call icons.
+    pub fn suspend_rows(&self) -> Vec<u32> {
+        self.suspend.borrow().iter().map(|m| m.row).collect()
     }
 
     /// The plugins' line markers.
@@ -242,6 +252,7 @@ impl Marks {
             &self.stubs,
             &self.endpoints,
             &self.recursive,
+            &self.suspend,
             &self.colors,
             &self.plugins,
             &self.commands,
@@ -578,12 +589,19 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             // The margin follows the project's effective Code Style in `DocView::on_backend`.
             crate::lens::reconfigured(view, cx);
             endpoints_later(view, Duration::ZERO, cx);
+            suspend_calls(view, cx);
             colors_later(view, Duration::ZERO, cx);
             commands_later(view, Duration::ZERO, cx);
             crate::cargofeatures::refresh(view, cx);
             cx.notify();
         }
-        BackendEvent::Ide(IdeEvent::ProjectTrustChanged { .. }) => commands_later(view, Duration::ZERO, cx),
+        BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted, .. }) => {
+            commands_later(view, Duration::ZERO, cx);
+            // The endpoints of a restricted project are not read.
+            if *trusted {
+                endpoints_later(view, STUBS_AFTER_EDIT, cx);
+            }
+        }
         _ => {}
     }
 }
@@ -793,7 +811,7 @@ fn set_states(view: &DocView, run: &crate::run::Run, cx: &App) {
                 };
                 Some((m.row, state?))
             }
-            MarkKind::Run(t) if matches!(t.kind, targets::Kind::Script | targets::Kind::Make) => {
+            MarkKind::Run(t) if matches!(t.kind, targets::Kind::Script | targets::Kind::Make | targets::Kind::Just) => {
                 let config = targets::config(t, &view.path, &view.rel_path().to_string_lossy())?;
                 Some((m.row, run.config_state(&config.id)?))
             }
@@ -1121,6 +1139,55 @@ fn recursive_later(view: &mut DocView, cx: &mut Context<DocView>) {
     view.decor.put(Slot::Recursive, task);
 }
 
+/// The gutter icon group of `editor.gutterIconsDisabled` for Kotlin suspend calls.
+pub const SUSPEND_CALLS: &str = "kotlinSuspendCalls";
+
+/// The rows of `text` that call a suspend function, each once: servers give those names the `async` modifier, in
+/// declarations, imports and callable references (`::load`) too.
+fn suspend_rows(tokens: &ide_lsp::types::SemanticTokens, text: &gpui_kit::component::input::Rope) -> Vec<u32> {
+    let bit = |name: &str| tokens.token_modifiers.iter().take(32).position(|m| m == name).map_or(0, |i| 1u32 << i);
+    let (suspends, declares) = (bit("async"), bit("declaration") | bit("definition"));
+    let call = |t: &&[u32; 5]| {
+        if t[4] & suspends == 0 || t[4] & declares != 0 || t[0] as usize >= text.lines_len() {
+            return false;
+        }
+        let start = text.line_start_offset(t[0] as usize);
+        let before = text.slice(start..lsp::offset_of(text, Pos::new(t[0], t[1])).max(start)).to_string();
+        !before.trim_end().ends_with("::") && !before.trim_start().starts_with("import ")
+    };
+    let mut rows: Vec<u32> = tokens.data.as_chunks::<5>().0.iter().filter(call).map(|t| t[0]).collect();
+    rows.sort_unstable();
+    rows.dedup();
+    rows
+}
+
+/// The suspend call icons of a Kotlin file, from the last semantic tokens. Tokens of older text are left alone: the
+/// icons move with the edits until the tokens of the new text come.
+pub(crate) fn suspend_calls(view: &mut DocView, cx: &mut Context<DocView>) {
+    if view.language != "kotlin" {
+        return;
+    }
+    let editor = view.backend.effective().editor;
+    let on = editor.show_gutter_icons
+        && !editor.gutter_icons_disabled.iter().any(|g| g == SUSPEND_CALLS)
+        && view.highlighting() != crate::editor::Highlighting::None;
+    let rows = if on {
+        let answer = view.hints().answer();
+        let answer = answer.borrow();
+        let Some(last) = answer.as_ref().filter(|l| l.text == *view.state.read(cx).text()) else { return };
+        let tokens = last.answer.as_ref().ok().and_then(Option::as_ref);
+        tokens.map(|t| suspend_rows(t, &last.text)).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if rows != view.decor.marks.suspend_rows() {
+        view.decor.marks.most.take();
+        *view.decor.marks.suspend.borrow_mut() =
+            rows.into_iter().map(|row| Mark { row, kind: MarkKind::Suspend }).collect();
+        view.state.update(cx, |_, cx| cx.notify());
+    }
+}
+
 /// Python stub markers (web `pythonStubs.ts`): the declarations of a module that its stub declares too, and
 /// the other way round in the stub; the host finds the counterpart file and matches the declarations.
 fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
@@ -1166,16 +1233,34 @@ fn stubs_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
 
 /// The gutter icon group of `editor.gutterIconsDisabled` for request mappings.
 pub const SPRING_REQUESTS: &str = "springRequests";
+/// The group for Axum routes.
+pub const AXUM_ROUTES: &str = "axumRoutes";
+/// The group for Ktor routes.
+pub const KTOR_ROUTES: &str = "ktorRoutes";
 
-/// The request mappings of a Spring source, as the project's endpoint list has them: that list follows the saved
+/// A framework whose endpoints have icons, their group and words of the files that may declare some.
+type EndpointIcons = (&'static str, &'static str, &'static [&'static str]);
+const SPRING_ICONS: EndpointIcons = ("Spring", SPRING_REQUESTS, &["Mapping"]);
+const AXUM_ICONS: EndpointIcons = ("Axum", AXUM_ROUTES, &["route", "nest"]);
+const KTOR_ICONS: EndpointIcons = ("Ktor", KTOR_ROUTES, &["io.ktor.server", "io.ktor.routing"]);
+
+/// The request mappings of a Spring source or the routes of a Ktor or an Axum one, as the project's endpoint list has them: that list follows the saved
 /// files, so a mapping being typed gets its icon when the file is saved.
 fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
-    if !view.path.extension().is_some_and(|e| e == "java" || e == "kt") {
-        return;
-    }
+    let kinds: &[EndpointIcons] = match view.path.extension().and_then(|e| e.to_str()) {
+        Some("java") => &[SPRING_ICONS],
+        Some("kt") => &[SPRING_ICONS, KTOR_ICONS],
+        Some("rs") => &[AXUM_ICONS],
+        _ => return,
+    };
     let editor = view.backend.effective().editor;
-    let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == SPRING_REQUESTS);
-    if !on || !view.state.read(cx).text().to_string().contains("Mapping") {
+    let text = view.state.read(cx).text().to_string();
+    let shown = kinds.iter().filter(|(_, group, words)| {
+        let on = editor.show_gutter_icons && !editor.gutter_icons_disabled.iter().any(|g| g == group);
+        on && words.iter().any(|w| text.contains(w))
+    });
+    let frameworks: Vec<&str> = shown.map(|(framework, ..)| *framework).collect();
+    if frameworks.is_empty() {
         view.decor.tasks[Slot::Endpoints as usize] = None;
         if !view.decor.marks.endpoints.borrow().is_empty() {
             view.decor.marks.most.take();
@@ -1193,7 +1278,7 @@ fn endpoints_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView
         |host, w, _, ()| async move { ide_host::ops::routes::routes_list(&host, &w).await },
         move |v, found, cx| {
             let Some(mut found) = found else { return };
-            found.retain(|e| e.framework == "Spring");
+            found.retain(|e| frameworks.contains(&e.framework.as_str()));
             let mut marks: Vec<Mark> = Vec::new();
             for (row, endpoint) in crate::endpoints::of_file(found, &path) {
                 // One mapping of several methods or paths is one icon.
@@ -1771,7 +1856,7 @@ pub fn icon_click(view: &mut DocView, row: usize, slot: usize, cx: &mut Context<
             cx.notify();
         }
         MarkKind::Endpoint(endpoint) => cx.emit(crate::editor::DocEvent::Endpoint(endpoint)),
-        MarkKind::Recursive => {}
+        MarkKind::Recursive | MarkKind::Suspend => {}
         MarkKind::Plugin(mark) => {
             if let Some(action) = mark.action() {
                 crate::plugins::markers::run(view, action, cx);

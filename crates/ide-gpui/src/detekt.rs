@@ -14,6 +14,7 @@ use ide_core::{
     CancellationToken, Diagnostic, FileEdit, IdeError, IdeEvent, IdeResult, Pos, Range, Severity, TextEdit,
     WorkspaceEdit,
 };
+use ide_host::ops::java::kotlin_classpath::{KotlinClasspath, kotlin_classpath};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ffi::OsString;
 use std::io::Read as _;
@@ -28,6 +29,10 @@ gpui_kit::actions!(detekt, [RunDetekt, AddToDetektBaseline]);
 /// The producer of the problems in the Problems view.
 pub const SOURCE: &str = "detekt";
 
+/// What detekt 2 prints when sources it checks with types have compiler errors.
+const UNRESOLVED: &str = "compiler errors found during analysis";
+/// The newest `--jvm-target` every detekt 2 knows.
+const NEWEST_TARGET: u32 = 24;
 const LIMIT: Duration = Duration::from_secs(300);
 const WHERE: &str = "Settings \u{203a} Languages & Frameworks \u{203a} Detekt";
 const CONFIGS: [&str; 4] = ["detekt.yml", ".detekt.yml", "config/detekt/detekt.yml", "config/detekt.yml"];
@@ -352,6 +357,8 @@ pub struct Setup {
     pub baseline: Option<PathBuf>,
     /// The baseline is the one of the settings, for every file.
     pub pinned: bool,
+    /// The jars with more rules.
+    pub plugins: Vec<PathBuf>,
 }
 
 fn configured(value: &str, root: &Path, what: &str) -> Result<Option<PathBuf>, String> {
@@ -389,7 +396,9 @@ pub fn setup(settings: &DetektSettings, root: &Path, from: &Path) -> Result<Setu
     let config = configured(&settings.config, root, "configuration file")?.or_else(|| discover(&CONFIGS, from, root));
     let pinned = configured(&settings.baseline, root, "baseline file")?;
     let baseline = pinned.clone().or_else(|| discover(&BASELINES, from, root));
-    Ok(Setup { bin, config, baseline, pinned: pinned.is_some() })
+    let jars = settings.rule_jars.iter().filter_map(|jar| configured(jar, root, "rule jar").transpose());
+    let plugins = jars.collect::<Result<_, _>>()?;
+    Ok(Setup { bin, config, baseline, pinned: pinned.is_some(), plugins })
 }
 
 // ---- running
@@ -460,8 +469,47 @@ fn failure(out: &std::process::Output) -> String {
     if lines.is_empty() { format!("detekt failed ({code})") } else { format!("detekt: {}", lines.join(" ")) }
 }
 
+/// What a run found.
+#[derive(Debug)]
+pub struct Report {
+    pub found: Vec<Found>,
+    /// detekt 2 checked without type information: the rules that need it were skipped.
+    pub light: bool,
+}
+
+/// `paths` as detekt `major` reads a list: 1.x splits at `,` and `;`, 2 at the separator of the platform.
+fn list(paths: &[PathBuf], major: Option<u32>) -> OsString {
+    let platform = if cfg!(windows) { ";" } else { ":" };
+    let separator = if major.is_some_and(|m| m >= 2) { platform } else { "," };
+    paths.iter().map(|p| p.as_os_str()).collect::<Vec<_>>().join(separator.as_ref())
+}
+
+/// The options that turn on the rules that need types, as the text of an argument file: a classpath can be longer than
+/// a command line on Windows. There a backslash escapes the next character.
+fn type_options(types: &KotlinClasspath) -> String {
+    let quote = |text: &str| format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""));
+    let mut out =
+        format!("--analysis-mode full\n--classpath {}\n", quote(&list(&types.entries, Some(2)).to_string_lossy()));
+    if let Some(home) = &types.jdk_home {
+        out += &format!("--jdk-home {}\n", quote(&home.to_string_lossy()));
+    }
+    // The default target 1.8 makes each call of an inline function compiled for a newer one an error.
+    if let Some(major) = types.jdk_major {
+        let target = if major <= 8 { "1.8".to_owned() } else { major.min(NEWEST_TARGET).to_string() };
+        out += &format!("--jvm-target {target}\n");
+    }
+    out
+}
+
 /// Runs detekt on `input` (a file or the project root); the reports go to a folder that is removed afterwards.
-pub fn run(setup: &Setup, root: &Path, input: &Path, cancel: &CancellationToken) -> IdeResult<Vec<Found>> {
+/// detekt 2 checks with `types`, the classpath of `input`, when it is known.
+pub fn run(
+    setup: &Setup,
+    root: &Path,
+    input: &Path,
+    types: Option<&KotlinClasspath>,
+    cancel: &CancellationToken,
+) -> IdeResult<Report> {
     let dir = tempfile::tempdir().map_err(|e| IdeError::internal(format!("detekt: {e}")))?;
     let (sarif, txt) = (dir.path().join("detekt.sarif"), dir.path().join("detekt.txt"));
     let mut args: Vec<OsString> = vec!["--input".into(), input.into()];
@@ -470,7 +518,9 @@ pub fn run(setup: &Setup, root: &Path, input: &Path, cancel: &CancellationToken)
     }
     // A project run without a pinned baseline gives detekt none when its findings carry signatures (detekt 1.x):
     // each finding is filtered by its own baseline below. Without signatures only detekt can apply one.
-    let per_finding = !setup.pinned && input.is_dir() && major(&setup.bin, root) == Ok(1);
+    let asked = input.is_dir() || types.is_some() || !setup.plugins.is_empty();
+    let version = if asked { major(&setup.bin, root).ok() } else { None };
+    let per_finding = !setup.pinned && input.is_dir() && version == Some(1);
     let passed = if per_finding { None } else { setup.baseline.clone() };
     if let Some(baseline) = &passed {
         args.extend(["--baseline".into(), baseline.into()]);
@@ -478,7 +528,25 @@ pub fn run(setup: &Setup, root: &Path, input: &Path, cancel: &CancellationToken)
     let report = |kind: &str, file: &Path| OsString::from(format!("{kind}:{}", file.display()));
     args.extend(["--base-path".into(), root.into(), "--report".into(), report("sarif", &sarif)]);
     args.extend(["--report".into(), report("txt", &txt)]);
-    let out = exec(&setup.bin, &args, root, cancel)?;
+    if !setup.plugins.is_empty() {
+        args.extend(["--plugins".into(), list(&setup.plugins, version)]);
+    }
+    let two = version.is_some_and(|v| v >= 2);
+    let types = types.filter(|_| two);
+    let mut full = args.clone();
+    if let Some(types) = types {
+        let file = dir.path().join("types.args");
+        std::fs::write(&file, type_options(types)).map_err(|e| IdeError::internal(format!("detekt: {e}")))?;
+        full.push(OsString::from(format!("@{}", file.display())));
+    }
+    let mut out = exec(&setup.bin, &full, root, cancel)?;
+    // One file is checked against compiled classes, which can be older than the sources: with names that don't
+    // resolve, rules report what isn't so. A whole project has scripts, whose names never resolve here.
+    let says = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains(UNRESOLVED);
+    let unresolved = types.is_some() && input.is_file() && (says(&out.stdout) || says(&out.stderr));
+    if unresolved {
+        out = exec(&setup.bin, &args, root, cancel)?;
+    }
     // 2 means findings above the limit: the reports are there.
     if !matches!(out.status.code(), Some(0 | 2)) {
         return Err(IdeError::invalid(failure(&out)));
@@ -514,7 +582,7 @@ pub fn run(setup: &Setup, root: &Path, input: &Path, cancel: &CancellationToken)
         }
         shown.push(f);
     }
-    Ok(shown)
+    Ok(Report { found: shown, light: two && (types.is_none() || unresolved) })
 }
 
 fn major(bin: &Path, root: &Path) -> Result<u32, String> {
@@ -566,6 +634,9 @@ static PUBLISHED: LazyLock<Mutex<HashMap<PathBuf, HashSet<PathBuf>>>> = LazyLock
 /// The number of the newest run that published each file: an older run that ends later leaves it alone.
 static STAMPS: LazyLock<Mutex<HashMap<Key, u64>>> = LazyLock::new(Default::default);
 
+static TOLD_LIGHT: LazyLock<Mutex<HashSet<PathBuf>>> = LazyLock::new(Default::default);
+const LIGHT: &str = "detekt ran without type information, so the rules that need it, such as UnusedVariable and SleepInsteadOfDelay, found nothing. The classpath comes from the Java language server: run Detekt again when it has imported the project.";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Scope {
     Project,
@@ -579,6 +650,7 @@ struct Outcome {
     hashes: HashMap<PathBuf, u64>,
     /// Files that were written while the run was going.
     changed: HashSet<PathBuf>,
+    light: bool,
 }
 
 /// Publishes `out` as the results of `scope`, but not for a file whose open text, when the run started or now, is
@@ -643,9 +715,60 @@ fn open_hashes(editors: &Entity<crate::editor::EditorArea>, cx: &App) -> HashMap
     views.iter().map(|v| v.read(cx)).filter(|v| kotlin(&v.path)).map(|v| (v.path.clone(), hash(&v.text(cx)))).collect()
 }
 
+async fn check(
+    host: &ide_host::Host,
+    window: &str,
+    settings: DetektSettings,
+    root: PathBuf,
+    input: PathBuf,
+    scope: Scope,
+    cancel: CancellationToken,
+) -> IdeResult<Outcome> {
+    // A script has a classpath of its own.
+    let types = if input.extension().is_some_and(|e| e == "kts") {
+        None
+    } else {
+        kotlin_classpath(host, window, input.clone(), &cancel).await.unwrap_or_else(|e| {
+            tracing::info!("detekt runs without types: {}", e.message);
+            None
+        })
+    };
+    host.blocking(move || {
+        // The disk text before the run: what detekt reads of a file it is asked about.
+        let mut hashes = HashMap::new();
+        if let Scope::File(path) = &scope {
+            hashes.insert(path.clone(), disk_hash(path));
+        }
+        let started = std::time::SystemTime::now();
+        let from = if input.is_dir() { input.clone() } else { input.parent().unwrap_or(&root).to_path_buf() };
+        let Report { found, light } = setup(&settings, &root, &from)
+            .map_err(IdeError::invalid)
+            .and_then(|setup| run(&setup, &root, &input, types.as_ref(), &cancel))?;
+        for f in &found {
+            hashes.entry(f.path.clone()).or_insert_with(|| disk_hash(&f.path));
+        }
+        let changed = found
+            .iter()
+            .filter(|f| std::fs::metadata(&f.path).and_then(|m| m.modified()).is_ok_and(|m| m > started))
+            .map(|f| f.path.clone())
+            .collect();
+        Ok(Outcome { root, found, hashes, changed, light })
+    })
+    .await
+}
+
 type Now = Rc<dyn Fn(&App) -> HashMap<PathBuf, u64>>;
 
-/// Runs detekt on `scope`: the findings now shown and the files left out (changed), `None` when a newer run or a cancel took over.
+/// What the user hears of a run.
+struct Summary {
+    /// The findings now shown.
+    shown: usize,
+    /// The files left out: they changed.
+    skipped: usize,
+    light: bool,
+}
+
+/// Runs detekt on `scope`; `None` when a newer run or a cancel took over.
 /// A project run is a background task of the status bar that can be cancelled there.
 fn start(
     backend: &Backend,
@@ -654,7 +777,7 @@ fn start(
     before: HashMap<PathBuf, u64>,
     now: Now,
     cx: &mut App,
-) -> Task<Result<Option<(usize, usize)>, String>> {
+) -> Task<Result<Option<Summary>, String>> {
     let project = match backend.host.project(&backend.window) {
         Ok(project) => project,
         Err(e) => return Task::ready(Err(e.message)),
@@ -667,47 +790,26 @@ fn start(
     };
     let (number, cancel) = begin(&key);
     let run_scope = scope.clone();
-    let task = backend.call_trusted(cx, move |host, _| async move {
-        host.blocking(move || {
-            let id = matches!(run_scope, Scope::Project).then(ide_core::TaskId::next);
-            let task_event = |done| IdeEvent::Task {
-                id: id.unwrap_or_else(ide_core::TaskId::next),
-                title: "Detekt".into(),
-                message: None,
-                fraction: None,
-                done,
-                cancellable: true,
-            };
-            let _handle = id.map(|id| {
-                sink.emit(task_event(false));
-                let token = cancel.clone();
-                ide_core::task::on_cancel(id, move || token.cancel())
-            });
-            // The disk text before the run: what detekt reads of a file it is asked about.
-            let mut hashes = HashMap::new();
-            if let Scope::File(path) = &run_scope {
-                hashes.insert(path.clone(), disk_hash(path));
-            }
-            let started = std::time::SystemTime::now();
-            let from = if input.is_dir() { input.clone() } else { input.parent().unwrap_or(&root).to_path_buf() };
-            let found = setup(&settings, &root, &from)
-                .map_err(IdeError::invalid)
-                .and_then(|setup| run(&setup, &root, &input, &cancel));
-            if id.is_some() {
-                sink.emit(task_event(true));
-            }
-            let found = found?;
-            for f in &found {
-                hashes.entry(f.path.clone()).or_insert_with(|| disk_hash(&f.path));
-            }
-            let changed = found
-                .iter()
-                .filter(|f| std::fs::metadata(&f.path).and_then(|m| m.modified()).is_ok_and(|m| m > started))
-                .map(|f| f.path.clone())
-                .collect();
-            Ok(Outcome { root, found, hashes, changed })
-        })
-        .await
+    let task = backend.call_trusted(cx, move |host, window| async move {
+        let id = matches!(run_scope, Scope::Project).then(ide_core::TaskId::next);
+        let task_event = |done| IdeEvent::Task {
+            id: id.unwrap_or_else(ide_core::TaskId::next),
+            title: "Detekt".into(),
+            message: None,
+            fraction: None,
+            done,
+            cancellable: true,
+        };
+        let _handle = id.map(|id| {
+            sink.emit(task_event(false));
+            let token = cancel.clone();
+            ide_core::task::on_cancel(id, move || token.cancel())
+        });
+        let out = check(&host, &window, settings, root, input, run_scope, cancel).await;
+        if id.is_some() {
+            sink.emit(task_event(true));
+        }
+        out
     });
     let intel = intel.clone();
     cx.spawn(async move |cx| {
@@ -720,7 +822,9 @@ fn start(
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Ok(None),
             Err(e) => return Err(e.message),
         };
-        Ok(Some(cx.update(|cx| publish(&intel, &scope, number, out, [&before, &now(cx)], cx))))
+        let light = out.light;
+        let (shown, skipped) = cx.update(|cx| publish(&intel, &scope, number, out, [&before, &now(cx)], cx));
+        Ok(Some(Summary { shown, skipped, light }))
     })
 }
 
@@ -773,6 +877,7 @@ impl Workspace {
     pub fn run_detekt(&mut self, cx: &mut Context<Self>) {
         let editors = self.editors().clone();
         let before = open_hashes(&editors, cx);
+        let root = self.project().map(|p| p.root.clone()).unwrap_or_default();
         let task = start(
             self.backend(),
             self.intel(),
@@ -785,7 +890,11 @@ impl Workspace {
             let result = task.await;
             this.update(cx, |this, cx| match result {
                 Err(message) => this.notify(Level::Error, message, cx),
-                Ok(Some((shown, skipped))) => {
+                Ok(Some(Summary { shown, skipped, light })) => {
+                    // Once for each project: it stays true until its import is done, and can stay true for good.
+                    if light && TOLD_LIGHT.lock().unwrap().insert(root) {
+                        this.notify(Level::Info, LIGHT, cx);
+                    }
                     if shown > 0 {
                         this.problems().update(cx, |p, cx| p.set_tab(crate::problems::Tab::Project, cx));
                         this.show_tool(ToolId::Problems, cx);
@@ -1086,10 +1195,107 @@ mod tests {
         );
         ide_core::script::write_executable_script(&bin, script);
         let baseline = root.join("detekt-baseline.xml");
-        let setup = Setup { bin, config: None, baseline: Some(baseline.clone()), pinned: false };
-        run(&setup, root, root, &CancellationToken::new()).unwrap();
+        let setup = Setup { bin, config: None, baseline: Some(baseline.clone()), pinned: false, plugins: Vec::new() };
+        run(&setup, root, root, None, &CancellationToken::new()).unwrap();
         let args = std::fs::read_to_string(log).unwrap();
         assert!(args.contains(&format!("--baseline {}", baseline.display())), "{args}");
+    }
+
+    /// A stand-in that logs its arguments, an argument file's text too, and prints `says` when it checks with types.
+    #[cfg(unix)]
+    fn stand_in(root: &Path, version: &str, says: &str) -> (Setup, PathBuf) {
+        let (bin, log) = (root.join("detekt"), root.join("args.log"));
+        let script = format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo {version}; exit 0; fi\necho \"RUN $*\" >> {log}\nwhile [ $# -gt 0 ]; do case \"$1\" in --report) case \"$2\" in sarif:*) s=${{2#sarif:}};; esac; shift 2;; @*) cat \"${{1#@}}\" >> {log}; echo '{says}'; shift;; *) shift;; esac; done\necho '{{\"runs\":[{{\"results\":[]}}]}}' > \"$s\"\n",
+            log = log.display()
+        );
+        ide_core::script::write_executable_script(&bin, script);
+        let plugins = vec![root.join("a.jar"), root.join("b.jar")];
+        (Setup { bin, config: None, baseline: None, pinned: false, plugins }, log)
+    }
+
+    fn known() -> KotlinClasspath {
+        let entries = vec!["/lib/a b.jar".into(), "/lib/c.jar".into()];
+        KotlinClasspath { entries, jdk_home: Some("/jdk".into()), jdk_major: Some(17) }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn detekt_2_checks_with_types_when_the_classpath_is_known() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let (setup, log) = stand_in(root, "2.0.0-alpha.8", "");
+        let jars = |separator: &str| format!("--plugins {0}/a.jar{separator}{0}/b.jar", root.display());
+        assert!(!run(&setup, root, root, Some(&known()), &CancellationToken::new()).unwrap().light);
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(args.contains(&jars(":")), "{args}");
+        assert!(
+            args.ends_with(
+                "\n--analysis-mode full\n--classpath \"/lib/a b.jar:/lib/c.jar\"\n--jdk-home \"/jdk\"\n--jvm-target 17\n"
+            ),
+            "{args}"
+        );
+        std::fs::remove_file(&log).unwrap();
+        assert!(run(&setup, root, root, None, &CancellationToken::new()).unwrap().light);
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(!args.contains("--analysis-mode") && !args.contains('@'), "{args}");
+
+        // 1.x gets what it always got, and lists its jars its own way.
+        let (setup, _) = stand_in(root, "1.23.8", "");
+        std::fs::remove_file(&log).unwrap();
+        assert!(!run(&setup, root, root, Some(&known()), &CancellationToken::new()).unwrap().light);
+        let args = std::fs::read_to_string(&log).unwrap();
+        assert!(args.contains(&jars(",")) && !args.contains('@') && !args.contains("--analysis-mode"), "{args}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_with_unresolved_names_is_checked_again_without_types() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let file = root.join("A.kt");
+        std::fs::write(&file, "").unwrap();
+        let says = "There were 2 compiler errors found during analysis. This affects accuracy of reporting.";
+        let (setup, log) = stand_in(root, "2.0.0-alpha.8", says);
+        let runs = |input: &Path| {
+            std::fs::remove_file(&log).ok();
+            let light = run(&setup, root, input, Some(&known()), &CancellationToken::new()).unwrap().light;
+            (light, std::fs::read_to_string(&log).unwrap().matches("RUN ").count())
+        };
+        assert_eq!(runs(&file), (true, 2));
+        assert_eq!(runs(root), (false, 1), "the scripts of a project never resolve");
+    }
+
+    #[test]
+    fn an_argument_file_escapes_backslashes_and_an_old_jdk_is_1_8() {
+        let types = KotlinClasspath {
+            entries: vec![r"C:\My libs\a.jar".into()],
+            jdk_home: Some(r"C:\jdk".into()),
+            jdk_major: Some(8),
+        };
+        assert_eq!(
+            type_options(&types),
+            "--analysis-mode full\n--classpath \"C:\\\\My libs\\\\a.jar\"\n--jdk-home \"C:\\\\jdk\"\n--jvm-target 1.8\n"
+        );
+        let newest = type_options(&KotlinClasspath { jdk_major: Some(26), ..Default::default() });
+        assert!(newest.ends_with("--jvm-target 24\n"), "{newest}");
+    }
+
+    #[test]
+    fn a_missing_rule_jar_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        std::fs::write(root.join("detekt"), "").unwrap();
+        std::fs::write(root.join("rules.jar"), "").unwrap();
+        let mut settings = DetektSettings {
+            executable: "./detekt".into(),
+            rule_jars: vec!["rules.jar".into(), " ".into()],
+            ..Default::default()
+        };
+        assert_eq!(setup(&settings, root, root).unwrap().plugins, [root.join("rules.jar")]);
+        settings.rule_jars.push("gone.jar".into());
+        let err = setup(&settings, root, root).unwrap_err();
+        assert!(err.contains("rule jar") && err.contains("gone.jar"), "{err}");
     }
 
     #[cfg(unix)]
@@ -1225,12 +1431,14 @@ mod tests {
             "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 1.23.6; exit 0; fi\nwhile [ $# -gt 0 ]; do case \"$1\" in --report) case \"$2\" in sarif:*) s=${{2#sarif:}};; txt:*) t=${{2#txt:}};; esac; shift 2;; *) shift;; esac; done\ncat > \"$s\" <<'EOS'\n{sarif}\nEOS\ncat > \"$t\" <<'EOS'\n{txt}\nEOS\nexit 2\n"
         );
         ide_core::script::write_executable_script(&bin, script);
-        let setup = Setup { bin, config: None, baseline: None, pinned: false };
-        let found = run(&setup, root, root, &CancellationToken::new()).unwrap();
+        let setup = Setup { bin, config: None, baseline: None, pinned: false, plugins: Vec::new() };
+        let found = run(&setup, root, root, None, &CancellationToken::new()).unwrap().found;
         assert_eq!(found.len(), 1, "A.kt is in the module's baseline");
         assert!(found[0].path.ends_with("B.kt"));
         std::fs::write(root.join("app/detekt-baseline.xml"), "<Blacklist/>").unwrap();
-        assert!(run(&setup, root, root, &CancellationToken::new()).unwrap_err().message.contains("cannot be used"));
+        assert!(
+            run(&setup, root, root, None, &CancellationToken::new()).unwrap_err().message.contains("cannot be used")
+        );
     }
 
     const BASELINE: &str = "<?xml version=\"1.0\" ?>\n<SmellBaseline>\n  <ManuallySuppressedIssues>\n    <ID>Manual:a</ID>\n  </ManuallySuppressedIssues>\n  <CurrentIssues>\n    <ID>MagicNumber:A.kt$x</ID>\n  </CurrentIssues>\n</SmellBaseline>\n";

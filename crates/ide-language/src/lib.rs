@@ -14,12 +14,14 @@ use std::path::{Path, PathBuf};
 pub const COMPOSE_SCHEMA_URL: &str =
     "https://raw.githubusercontent.com/compose-spec/compose-go/v2.16.2/schema/compose-spec.json";
 
+pub mod conf;
 pub mod django;
 pub mod jinja;
 mod markers;
 pub mod plugin_point;
 mod registry;
 pub mod shader_languages;
+pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
@@ -43,17 +45,26 @@ pub use syntax::{
 };
 pub use syntax::{Change, Intention, IntentionStyle, markdown_table, markup};
 pub use syntax::{DeprecatedKind, KotlinDeprecated, KotlinReplacement, ReceiverKind, ReplaceOutcome, ReplaceParam};
+pub use syntax::{DieselColumn, DieselModel, DieselTable};
 pub use syntax::{
     DocstringStyle, PYTHON_INSPECTIONS, PythonFile, PythonFix, PythonImport, PythonInspection, PythonMethod,
     PythonProblem, cargo_specification, python_doc_url, python_docstring, python_import_of,
 };
 pub use syntax::{EditorGrammar, ScriptTest, editor_grammars, merge_script_tests};
+pub use syntax::{EmbeddedSql, JetResult, SQL_VALUE, has_string_tokens, sql_tokens, string_tokens};
 pub use syntax::{
     FieldOrder, FieldOrderUse, GoFunction, InheritDoc, PhpClass, PhpGenerator, PhpProperty, RustField, RustStruct,
     StructLayout,
 };
 pub use syntax::{Finding, InspectionRule, findings_at};
-pub use syntax::{INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, takes_language_comments};
+pub use syntax::{
+    INJECTED_LANGUAGES, OutdatedToc, comment_injections, heading_anchor, mdx_without_jsx, takes_language_comments,
+};
+pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
+pub use syntax::{
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
+    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+};
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,
     kotlin_ts_client, plan_insertion,
@@ -66,6 +77,7 @@ pub use syntax::{
 pub use syntax::{
     PydanticArg, PydanticBinding, PydanticClass, PydanticField, PydanticLookup, PydanticModule, PydanticValidator,
 };
+pub use syntax::{SqlxQuery, SqlxStruct};
 pub use syntax::{
     YamlAnchor, YamlDialect, YamlKeyStep, YamlName, YamlNameKind, YamlNames, decode_uri_component, shape_yaml_outline,
 };
@@ -350,6 +362,10 @@ pub struct LanguageServerConfig {
     /// it parses a document.
     #[serde(default)]
     pub resync_on_configuration: bool,
+    /// The IDE itself does what this server does for the language (`ide-formats`): the server stays off until
+    /// Settings › Language Servers turns it on, and then takes the IDE's place.
+    #[serde(default)]
+    pub native: bool,
     /// Server-created work-done tokens to ignore, including slash-delimited suffixes.
     /// Client-created request tokens are handled independently.
     #[serde(default)]

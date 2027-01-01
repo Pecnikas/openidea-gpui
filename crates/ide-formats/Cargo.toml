@@ -1,0 +1,31 @@
+[package]
+name = "ide-formats"
+description = "Syntax checks, schema completion and hover for configuration formats, without language servers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+apollo-compiler = "1.34"
+pep440_rs = "0.7"
+pep508_rs = "0.9"
+ide-language.workspace = true
+jsonschema = { version = "0.68", default-features = false }
+serde_json.workspace = true
+saphyr-parser = "0.5"
+taplo = { version = "0.14", default-features = false, features = ["serde"] }
+toml.workspace = true
+toml_parser = "1.1"
+protox = "0.10"
+miette = { version = "7", default-features = false }
+globset.workspace = true
+ide-docker = { path = "../ide-docker" }
+url = "2"
+roxmltree = "0.21"
+fancy-regex = "0.21"
+regex.workspace = true
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+ignore.workspace = true
+tempfile.workspace = true

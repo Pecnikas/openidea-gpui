@@ -26,7 +26,7 @@ Java 的代码智能由 Eclipse JDT Language Server（jdtls）提供，OpenIDEA 
 
 ### 随 IDE 提供的部分
 
-在原版 jdtls 之上，OpenIDEA 会加载仓库 [`java/`](https://github.com/l0ng-ai/openidea/tree/main/java) 目录里的扩展 bundle：
+在原版 jdtls 之上，OpenIDEA 会加载仓库 [`toolkits/`](https://github.com/Pecnikas/openidea-gpui/tree/main/toolkits) 目录里的扩展 bundle：
 
 - **java-usages**：查找用法能区分读和写；对字段，还会一并找出它的 getter、setter 和 builder（包括 Lombok 生成的）。查找用法默认只搜项目源码（**项目文件**），选择 **项目和库** 时才会搜索依赖 jar。
 - **Spring 配置导航**：见 [Spring](#spring)。
@@ -141,6 +141,12 @@ IDE 内置 `javac` 编译服务的 JVM 选项填在 **设置 › 构建、执行
 
 存根保留声明的修饰符、可见性、注解、带上界的类型参数、接收者、参数名与类型以及返回类型；默认值和 KDoc 不会复制，函数体为 `TODO("Not yet implemented")`。存根写入该源集同包目录下的 `<Name>.<set>.kt`；若 `<Name>.kt` 或该文件已存在，则追加到其中。已有文本从不被替换，包名不同的文件所在行会被禁用。**Generate** 把所有文件作为一次修改应用，在 `expect` 文件的编辑器中一次 **撤销** 即可还原所有文件并删除新建的文件。Gradle 项目未加载时，列表来自 `src/` 下的文件夹和默认源集层级。
 
+### JSON to Kotlin Data Class
+
+**代码 › JSON to Kotlin Data Class…**、Kotlin 文件的编辑器右键菜单和 Find Action（`kotlin.jsonToDataClass`，无默认快捷键）会把 JSON 样本转成用于 kotlinx.serialization 的 `@Serializable` 数据类。样本的初始内容是选中的文本（须为 JSON），不会读取剪贴板。对话框显示可编辑的样本（语法错误会给出行列）、每个推断类的名称（重命名会更新所有引用，文件中已有的名称会被拒绝）以及预览。
+
+键会变成 camelCase 属性：`user_id` 为 `userId` 并带上 `@SerialName("user_id")`；`class` 这样的关键字保持原样，写在反引号中。样本中某处为 `null` 或缺失的属性是可空的，默认值为 `= null`。整数为 `Int`，某个值超出范围时为 `Long`；带小数的数字为 `Double`。样本无法确定的内容（只有 `null`、空数组、混合类型）为 `JsonElement`，空对象为 `JsonObject`。插入会把类放在光标所在声明之后（光标在空行时放在该行），并加入文件中还没有的 import，整体是一次编辑。项目需要自行添加 kotlinx.serialization 插件和 JSON 库，此操作不会添加它们。
+
 ### Detekt
 
 **代码 › Run Detekt**（Kotlin 文件的编辑器菜单里也有）对项目运行 `detekt`，把结果列在 **问题** 中，来源为 `detekt`，代码为规则名。基线已排除的发现不会出现。打开 **设置 › 语言和框架 › Detekt › 保存 Kotlin 文件时检查**，可以在每次保存时只检查该文件。Detekt 只在受信任的项目中运行。
@@ -148,6 +154,22 @@ IDE 内置 `javac` 编译服务的 JVM 选项填在 **设置 › 构建、执行
 请先安装它（例如 `brew install detekt`），或在同一设置页填写路径。配置文件留空时使用 `detekt.yml`、`.detekt.yml`、`config/detekt/detekt.yml`、`config/detekt.yml` 中第一个存在的；基线留空时使用 `detekt-baseline.xml`、`config/detekt/baseline.xml`、`config/detekt/detekt-baseline.xml` 中第一个存在的。填写了但不存在的路径会作为错误显示。
 
 对于有基线的 detekt 1.x 项目，在 **问题** 中右键某条发现并选择 **Add to Detekt Baseline…**。预览会显示将添加到 `CurrentIssues` 的那一行 `<ID>`；点击 **添加** 后它作为可撤销的编辑写入，并重新检查该文件。如果文件或基线在检查之后发生变化，或基线不是 detekt 1.x 格式，则不会写入任何内容。
+
+同一设置页的 **规则 JAR** 用于添加规则集，多个 JAR 用逗号分隔，可用绝对路径或相对于项目的路径（即 detekt 的 `--plugins`）。
+
+detekt 2 有一些需要类型信息的规则，例如 `UnusedVariable`、`SleepInsteadOfDelay` 和 `SuspendFunSwallowedCancellation`。当 IDE 知道每个含 Kotlin 代码的模块的类路径时，这些规则才会运行（`--analysis-mode full`）；类路径来自已导入项目的 Java 语言服务器。在此之前，以及对于 Kotlin Multiplatform 和 Android 模块，detekt 以轻量模式运行，这些规则不会有任何发现，项目的第一次 **Run Detekt** 会给出提示。保存时检查单个文件还要求其模块已编译；如果文件中有无法解析的名称，则以轻量模式检查。完整分析耗时约为两倍，并且可能报告轻量模式下创建的基线中没有的发现。detekt 1.x 的运行方式不变。
+
+### Kotlin 中的协程与 Arrow
+
+调用 `suspend` 函数的行在行号栏有一个图标。哪些调用会挂起由 Kotlin 语言服务器给出：对 `suspend` 函数类型的值（例如 `suspend` lambda 参数）的调用，以及隐式调用（对挂起迭代器的 `for`、解构）没有图标。可在 **设置 › 编辑器 › 常规 › Gutter Icons › Kotlin suspend calls** 中关闭这些图标。
+
+检查 **Exception thrown in an Arrow Raise scope** 会标记直接位于 Arrow 的 `either`、`effect`、`ior` 或 `recover` 代码块中，以及带有 `Raise` 接收者或上下文参数的函数中的 `throw`、`require`、`check` 和 `error`；在这些位置，`raise` 或 `ensure` 可以把错误作为返回值。其中的 lambda 和函数、`catch` 块以及带 `catch` 的 `try` 块不受影响。当错误类型明确写为 `String`（`Raise<String>`、`either<String, Int>`）时，`error("…")` 和 `require(…) { "…" }` 提供快速修复，把消息保留为错误。
+
+**Unused Either in an Arrow Raise scope** 会标记此类作用域中返回的 `Either` 未被使用的调用，这时其中的错误会丢失；快速修复会加上 `.bind()`。只识别在同一文件中声明、并明确写出返回类型 `Either<…>` 的函数。
+
+**Blocking call in a coroutine** 以弱警告标记在 `suspend` 函数或 `launch`、`async` 代码块中占用线程的调用：`Thread.sleep`、`runBlocking`、JDBC 的 `executeQuery` 和 `executeUpdate`、`Files.read…`、`File` 的读写、`InputStream` 的读取，以及 `Future` 的 `get()`；后几种仅在文件中能看出类型时标记。对于 `Thread.sleep`，`Alt+Enter` 可将其替换为 `delay`。`withContext(Dispatchers.IO)`、使用未知调度器的 `withContext`、`runInterruptible` 和其他 lambda 中的代码以及 `main` 不受影响。
+
+**Secret in a string literal** 会标记赋给以 `password`、`secret`、`token`、`apiKey` 等结尾的名称的字符串字面量。该检查默认关闭，可在 **设置 › 编辑器 › 检查** 中开启。占位符、字符串模板和测试源码不会被标记。
 
 ## 文档注释
 
@@ -167,7 +189,7 @@ main 方法、测试类和测试方法旁的边栏图标会创建这些配置；
 
 在 Maven 模块的装订区域运行 JUnit 5 测试类或方法时，OpenIDEA 用自带的 JUnit Platform 运行器在 jdtls 的测试类路径上直接启动，不经过 Maven，与 IDEA 一致（**设置 › 构建、执行、部署 › Maven › 运行测试使用**）。项目没有 `junit-platform-launcher` 时，运行器会补上与 engine 同版本的 launcher（先找本地仓库，找不到再从 Maven Central 下载一次）。与 IDEA 一样，测试 JVM 会应用模块的 Surefire 配置：`argLine`（支持 `@{…}` 晚替换）、`systemPropertyVariables`、`environmentVariables`、`workingDirectory`、`additionalClasspathElements` 和 `classpathDependencyExcludes`，取自最近一次 Maven 同步的有效 POM（同步前取模块自己的 `pom.xml`）。资源过滤和 Surefire 的其他设置（fork、includes、groups）不会生效；需要时请选 **Maven**，通过 Surefire 运行。
 
-测试结果从 Maven 和 Gradle 生成的 JUnit XML 报告中读取，通过的测试也会列出；测试树支持只重跑失败的测试。Gradle 运行配置的 VM 选项会作用到 Gradle fork 出来的 JVM（`run`、`bootRun`、`test`）。类路径超出命令行长度限制时（Windows 上常见），会改用参数文件或只含 manifest 的 jar。
+测试结果从 Maven 和 Gradle 生成的 JUnit XML 报告中读取，通过的测试也会列出；测试树支持只重跑失败的测试，用反引号命名的 Kotlin 测试和 `@Nested` 类中的测试也能单独重跑。Gradle 运行配置的 VM 选项会作用到 Gradle fork 出来的 JVM（`run`、`bootRun`、`test`）。类路径超出命令行长度限制时（Windows 上常见），会改用参数文件或只含 manifest 的 jar。
 
 另见[运行配置](/zh/guide/run)和[测试](/zh/guide/testing)。
 
@@ -212,6 +234,22 @@ Java 调试使用 jdtls 内的 Microsoft java-debug，Kotlin 调试使用 Kotlin
 ### MyBatis
 
 MyBatis mapper 接口与 XML 语句之间的跳转由 MyBatis Navigator 插件（[`plugins/official/mybatis`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/mybatis)）提供，不属于 IDE 本体。
+
+### jOOQ
+
+- Kotlin 中 jOOQ 纯 SQL 方法里的 SQL 会高亮显示：`resultQuery`，以及 `DSL` 或 `DSLContext`（按 `dsl`、`ctx`、`create` 等名称识别）的 `query`、`fetch`、`fetchOne`、`fetchValue` 等同类方法、`execute`、`field`、`condition`、`table` 和 `sql`。JDBC 的 `prepareStatement` 中的 SQL 也一样。`// language=` 注释优先。
+- 在生成的表或列（`ORDERS`、`ORDERS.STATUS`、`Tables.ORDERS`），或 `DSL.table("…")`、`DSL.name("…")` 中的名称上使用 **导航 › 相关符号…**，会跳到对应的 Flyway 迁移：先是创建它的迁移，然后是修改它的迁移。迁移从 `db/migration` 文件夹读取，优先使用当前文件所在模块的迁移。构建文件或应用配置中直接写出的 Flyway 位置（`locations = arrayOf("classpath:db/shop")`、`spring.flyway.locations`）会取代该文件夹。会跟踪重命名，并忽略撤销迁移。已连接的数据源中有该表或列时，列表中也会列出，选择后在“数据库”工具窗口中选中它。
+- 生成的类落后于所在模块的迁移时，迁移文件和生成的类上方会显示横幅，列出不一致的表和列，并提供 **Regenerate jOOQ Sources** 和 **Ignore**。比较的是内容，而不是日期。如果有迁移无法完整读取，或者生成哪些表由构建计算得出，则不显示横幅。
+- “运行”菜单中的 **Regenerate jOOQ Sources** 会在“运行”工具窗口中执行构建的代码生成任务（`jooqCodegen`、`generateJooq` 等），有多个任务时可以选择。IDE 不会自动运行它。
+
+### Koin
+
+在 Kotlin 中，**导航 › 相关符号…** 连接 [Koin](https://insert-koin.io) 依赖的两端：
+
+- 在请求处（`by inject()`、`get<T>()`、`getAll()`、`koinInject()`、`koinViewModel()`、`by viewModel()`，或定义中作为参数的 `get()`），跳到该类型且限定符相同的定义。
+- 在定义处（`single`、`factory`、`scoped`、`viewModel`、`worker`、`singleOf` 等，或带有 `@Single`、`@Factory`、`@Scoped`、`@KoinViewModel` 注解的类或函数），跳到请求它的位置，也包括通过 `bind` 和 `binds` 绑定的类型。
+
+有多个目标时显示选择列表，测试模块中的定义排在最后。类型按包名和导入区分。无法确定类型时不会给出结果；缺少定义时不会报告。不比较 Koin 的作用域（scope）。
 
 ## 已知限制
 

@@ -380,6 +380,7 @@ impl crate::Host {
                 // Reconfigure running LSP servers when an attached member or external content
                 // root's trust may have flipped so servers switch between project and bundled SDKs.
                 if member_trust_changed || roots.iter().any(|r| r != &project.root) {
+                    project.formats.reconfigure();
                     project.lsp.reconfigure().await;
                 }
                 continue;
@@ -465,6 +466,7 @@ impl crate::Host {
                     self.debugger.stop_key(&window).await;
                 }
             }
+            project.formats.reconfigure();
             project.lsp.reconfigure().await;
             crate::ops::sdk::container_python::ensure(self, &project);
             project.sink.emit(ide_core::IdeEvent::ProjectTrustChanged { root: project.root.clone().into(), trusted });

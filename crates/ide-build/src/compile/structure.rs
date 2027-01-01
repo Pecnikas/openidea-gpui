@@ -2229,7 +2229,8 @@ mod tests {
         assert!(!entries.iter().any(|(_, to)| to == Path::new("WEB-INF/lib/lib")), "{entries:?}");
     }
 
-    const JAVA_BUILD_JAR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../java/java-build/openidea-java-build.jar");
+    const JAVA_BUILD_JAR: &str =
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../../toolkits/java/java-build/openidea-java-build.jar");
 
     fn test_jdk() -> Option<StructureJdk> {
         let home = std::env::var_os("JAVA_HOME").map(PathBuf::from).filter(|h| h.join("bin").is_dir())?;

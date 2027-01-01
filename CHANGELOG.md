@@ -4,6 +4,76 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
+
+### Configuration files
+
+- JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server. The IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. Nothing of this is loaded before the first such file is opened.
+- Dockerfiles: errors by BuildKit's rules, completion of instructions, flags, stages, variables and paths, rename and quick fixes. `COPY` and `ADD` warn about a file that is missing or left out by `.dockerignore`, with a jump to the rule. Advice is an inspection of its own and follows `# check=skip=`.
+- Docker Compose: unknown services, networks and volumes, cycles, taken ports and missing files, links to the stages and arguments of the Dockerfile, variables from `.env`.
+- `.gitignore`, `.dockerignore` and CODEOWNERS: rules that have no effect, completion of paths, and the files a rule matches.
+- HOCON: `application.conf`, its variants for environments, `reference.conf` and includes are read as one configuration. `${path}` leads to the key in every layer, unknown substitutions are marked, and the hover shows the value of each layer with passwords and tokens hidden.
+- nginx and systemd: misplaced and misspelled directives and keys, descriptions, and links from `proxy_pass` to its `upstream`, through includes and between units.
+- justfiles: highlighting, Structure, errors, completion and navigation with `import` and `mod`. A recipe runs from its icon in the editor.
+- GraphQL: the schema is built from all files of the project, and operations are checked against it. GraphQL Config files are read.
+- Markdown: links to files, folders, pictures, headings and labels are checked and completed, a link shows what it leads to, and renaming a heading changes the links to it across the project. `[[…]]` work in folders with an Obsidian, marksman or markdown-oxide configuration.
+- `requirements.txt`: errors in package lines, repeated packages, and versions that conflict with the files of `-r` and `-c`.
+
+### Kotlin
+
+- Ktor: routes in Endpoints and Search Everywhere, also those declared in `Route` extension functions, in wrappers of your own and with constants. Icons beside them make a request, find clients and copy the URL. Find Clients lists the calls of Ktor's HTTP client.
+- Ktor: Go to Declaration opens the `application.conf` key that Kotlin code reads and the functions listed in `ktor.application.modules`, and Find Usages on a key lists the code that reads it. A client's URL leads to its route and WireMock stubs, and a stub's URL to the calls it answers, for Feign, `RestTemplate`, `WebClient` and `RestClient` too.
+- jOOQ: SQL in jOOQ and JDBC calls is highlighted, completed and checked against the database schema. Regenerate jOOQ Sources runs the Gradle task. Related Symbol on a table or column opens the Flyway migrations that made or changed it, and shows it in the Database tool window when a connected data source has it.
+- jOOQ: a banner tells when the generated classes are behind the Flyway migrations, names the tables and columns that differ and offers to regenerate them.
+- Koin: Related Symbol goes from a request (`by inject()`, `get()`, `koinViewModel()`) to its definitions, and from a definition to the places that ask for it.
+- Coroutines: lines that call `suspend` functions have an icon. Exceptions thrown inside an Arrow `either` or `Raise` scope are marked.
+- New inspections: blocking calls in coroutines, with a fix that turns `Thread.sleep` into `delay`; `Either` results dropped in an Arrow Raise scope, with a fix that adds `.bind()`; secrets in string literals, off by default.
+- Gradle version catalogs: `libs.…` completes in build scripts, and newer versions of the plugins are offered. They are looked up in the repositories of `pluginManagement`, else on the Gradle Plugin Portal, in trusted projects only.
+- detekt 2 runs the rules that need types once the project's classpath is known, and loads rule jars of your own.
+- Tests named in backticks and tests in nested classes, Java's `@Nested` too, run from the editor, and Rerun Failed Tests runs them one by one.
+- JSON to Kotlin Data Class… makes `@Serializable` classes from a sample. New live templates: `runt`, `coev`, `cover`, `scls`, `kser`.
+
+### Go
+
+- SQL in strings is highlighted without a `language=` comment, also when it is joined from constants, for `database/sql`, pgx, sqlx, go-jet and squirrel. Tables, columns and aliases complete from the connected data source; an unresolved one is a warning.
+- go-jet: Regenerate go-jet Code… runs the module's generator on a PostgreSQL data source, and the password stays out of the command. Generated code that no longer fits the connected database is a warning. Show Table in Database opens the table or column of `table.Book.Title`.
+- go-jet: a column name in `.AS("…")` that no `db` tag of the result struct has is a warning.
+- Related Symbol goes from an `rpc` in a `.proto` file to the Go method that serves it, and from an interface to its gomock or mockery mock, and back.
+- templ: `.templ` files have highlighting, Structure and the templ language server.
+- Formats, JSON, regular expressions, struct tags and routes are highlighted in Go strings, and the commands of goose and dbmate in SQL migrations.
+
+### Rust
+
+- Axum: routes in Endpoints and Search Everywhere with their whole paths, across modules and crates, and an icon that makes a request. Routes that would stop the program at its start are errors while you type.
+- Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
+- Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
+- GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
+- SQL in strings of sqlx, Diesel's `sql_query` and the query calls of database clients is highlighted without a comment. With a connected database, tables and columns complete and unknown ones are marked.
+- sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
+- Packages with `console-subscriber` have run configurations for tokio-console.
+- Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
+
+### Changed
+
+- These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
+- Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
+- `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
+- A full check with detekt 2 takes about twice as long and may find what an older baseline lacks. `@TestInstance` alone no longer makes a class a test.
+- Requests generated from Ktor routes use the port and root path of `application.conf`, not always port 8080. A string in Kotlin or Java that leads somewhere is a link as a whole, not one word of it.
+- Go to Implementation(s) in a `.proto` file leads to the Go method.
+- gopls no longer colours strings in Go. `// language=text` keeps a string plain.
+
+### Fixed
+
+- Remote development: a file with unsaved text can be saved after the connection was lost and restored.
+- Extract Method in Java renames the new method, not the type of a parameter.
+- Go to File closes Search Everywhere, and the other way round.
+- `go run`, `go generate` and `go mod` no longer open an empty test tree.
+- Single-line imports stay folded when the file is parsed again.
+- Icons in the gutter also appear in files that were open before the project was trusted.
+
 ## [0.4.0] - 2026-12-31
 
 Inspections and quick fixes that work without a language server, Emmet and inline suggestions, Django and Android tooling, gRPC and MongoDB, debugging on My Mac, and one set of rules for every dialog.
@@ -472,7 +542,8 @@ Tracked in a matrix of 171 rows, each one a visible element or behaviour of the 
 
 Based on OpenIDEA by l0ng-ai (Apache-2.0), built on GPUI from Zed and gpui-component by Longbridge (both Apache-2.0). Not affiliated with or endorsed by the OpenIDEA authors. See NOTICE and THIRD_PARTY_LICENSES.md.
 
-[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/Pecnikas/openidea-gpui/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.5.0
 [0.4.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.4.0
 [0.3.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.3.0
 [0.2.0]: https://github.com/Pecnikas/openidea-gpui/releases/tag/v0.2.0

@@ -25,6 +25,29 @@ fn standard(method: &str) -> bool {
     ide_http::parse::METHODS.contains(&method)
 }
 
+/// The string literal of a Java or Kotlin line around `offset`, without its quotes; none in a template (`$name`, `${…}`)
+/// and next to one, whose names have declarations of their own.
+pub fn literal_at(text: &str, offset: usize) -> Option<Range<usize>> {
+    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let line = text[start..].split('\n').next()?;
+    let mut chars = line.char_indices();
+    let mut open: Option<usize> = None;
+    while let Some((i, c)) = chars.next() {
+        match (c, open) {
+            ('\\', Some(_)) => drop(chars.next()),
+            ('"', None) => open = Some(i + 1),
+            ('"', Some(from)) => {
+                if (start + from..=start + i).contains(&offset) {
+                    return (from < i && !line[from..i].contains('$')).then(|| start + from..start + i);
+                }
+                open = None;
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// The request whose URL covers `offset`.
 pub fn target_at(text: &str, offset: usize) -> Option<Target> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| regex(r"^\s*(?:([A-Z][A-Z0-9_-]*)\s+)?(\S+)"));
@@ -187,6 +210,18 @@ mod tests {
             assert_eq!(found(none), None, "{none}");
         }
         assert_eq!(target_at(text, text.len()), None);
+    }
+
+    #[test]
+    fn the_whole_string_at_the_caret() {
+        let text = "val a = 1\nclient.get(\"/orders/é\") + f(\"a\\\"b\", \"$x/y\", \"\")";
+        let found = |s: &str| literal_at(text, text.find(s).unwrap() + 1).map(|r| &text[r]);
+        assert_eq!(found("/orders"), Some("/orders/é"));
+        assert_eq!(literal_at("f(\"/заказы\")\r\n", 6), Some(3..16));
+        assert_eq!(found("b\","), Some("a\\\"b"));
+        for none in ["val", "client", "$x", ") +", "\"\")"] {
+            assert_eq!(found(none), None, "{none}");
+        }
     }
 
     #[test]

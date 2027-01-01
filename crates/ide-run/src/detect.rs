@@ -5,6 +5,7 @@
 
 pub(crate) mod cmake;
 mod dotnet;
+pub(crate) mod gpui;
 pub(crate) mod meson;
 mod swiftpm;
 pub(crate) mod xcode;
@@ -687,6 +688,44 @@ fn detect_cargo(root: &Path, out: &mut Vec<RunConfig>) {
             let mut run = config(id, format!("cargo run {bin}"), "cargo", "cargo", &args).debug("codelldb");
             if dir != root {
                 run.extras.module = Some(ide_core::ipc_path::to_ipc(&relative(root, dir)));
+            }
+            out.push(run);
+        }
+    }
+    for (pkg, dir, m) in &packages {
+        gpui::detect(root, &manifest, (pkg, dir, m), &cargo_bins(dir, m), out);
+    }
+    // tokio-console shows the tasks of a program with `console-subscriber`, which needs an unstable part of Tokio.
+    let watched = |m: &toml::Table| m.get("dependencies").is_some_and(|d| d.get("console-subscriber").is_some());
+    for (pkg, dir, m) in packages.iter().filter(|(_, _, m)| watched(m)) {
+        for bin in cargo_bins(dir, m) {
+            let (id, name) = (format!("tokio-console:{pkg}:{bin}"), format!("cargo run {bin} for tokio-console"));
+            let mut run = config(id, name, "cargo", "cargo", &["run", "-p", pkg, "--bin", &bin]).debug("codelldb");
+            run.env.insert("RUSTFLAGS".into(), "--cfg tokio_unstable".into());
+            out.push(run);
+        }
+    }
+    if packages.iter().any(|(_, _, m)| watched(m)) {
+        out.push(config("tokio-console", "tokio-console", "shell", "tokio-console", &[]));
+    }
+    // The Diesel CLI looks for `diesel.toml` from its folder upwards, and reads DATABASE_URL from `.env`.
+    let mut diesel: Vec<(&str, &Path)> = packages.iter().map(|(pkg, dir, _)| (pkg.as_str(), dir.as_path())).collect();
+    if !diesel.iter().any(|(_, dir)| *dir == root) {
+        diesel.push(("workspace", root));
+    }
+    diesel.retain(|(_, dir)| dir.join("diesel.toml").is_file());
+    for (pkg, dir) in &diesel {
+        for (id, name, args) in [
+            ("run", "run", &["migration", "run"][..]),
+            ("redo", "redo", &["migration", "redo"]),
+            ("revert", "revert", &["migration", "revert"]),
+            ("pending", "list", &["migration", "list"]),
+        ] {
+            let suffix = if diesel.len() > 1 { format!(" ({pkg})") } else { String::new() };
+            let id = format!("diesel:{pkg}:{id}");
+            let mut run = config(id, format!("diesel migration {name}{suffix}"), "diesel", "diesel", args);
+            if *dir != root {
+                run = run.in_dir(Some(dir.to_path_buf()));
             }
             out.push(run);
         }

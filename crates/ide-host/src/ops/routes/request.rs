@@ -4,8 +4,11 @@
 use super::source::resolved;
 use super::{Endpoint, module_dir};
 use ide_http::env::Environments;
+use ide_language::conf::ConfFiles;
+use ide_language::conf::hocon::{Layer, Layers, ValueKind, parse_path};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 
 /// The addresses the development servers listen on by default.
 fn default_address(framework: &str) -> &'static str {
@@ -13,7 +16,7 @@ fn default_address(framework: &str) -> &'static str {
         "Flask" => "http://127.0.0.1:5000",
         "FastAPI" | "Django" | "Laravel" | "Symfony" => "http://127.0.0.1:8000",
         "ASP.NET Core" => "http://localhost:5000",
-        "Express" | "Fastify" | "NestJS" | "Koa" | "Hono" => "http://localhost:3000",
+        "Express" | "Fastify" | "NestJS" | "Koa" | "Hono" | "Axum" => "http://localhost:3000",
         _ => "http://localhost:8080",
     }
 }
@@ -24,6 +27,7 @@ pub(super) fn address(endpoint: &Endpoint, root: &Path) -> String {
     let configured = match endpoint.framework.as_str() {
         "Spring" => jvm_address(path, true),
         "JAX-RS" | "Micronaut" => jvm_address(path, false),
+        "Ktor" => ktor_address(path),
         "ASP.NET Core" => path
             .ancestors()
             .skip(1)
@@ -109,6 +113,61 @@ fn spring_https(settings: &[HashMap<String, String>]) -> bool {
                 || given(&["server.ssl.certificate".to_owned()])
         }
     }
+}
+
+struct SavedFiles;
+
+impl ConfFiles for SavedFiles {
+    fn read(&self, path: &Path) -> Option<Arc<str>> {
+        super::read_source(path).map(Into::into)
+    }
+
+    fn list(&self, dir: &Path) -> Vec<String> {
+        super::file_names(dir)
+    }
+}
+
+/// `ktor.deployment` in the `application.conf` of the module, whose environments are not chosen here.
+fn ktor_address(source: &Path) -> Option<String> {
+    let dirs = super::resource_dirs(source);
+    let mut all = dirs.iter().map(|dir| Layers::of_application(dir, &SavedFiles, &|| false));
+    let layers = all.find(|l| l.files.iter().any(|f| f.layer == Layer::Main))?;
+    let value = |key: &str| written(&layers, &parse_path(key)?, 0);
+    let port = value("ktor.deployment.port").filter(|p| p != "0" && p.parse::<u16>().is_ok());
+    let context = value("ktor.deployment.rootPath").unwrap_or_default();
+    let context = context.trim_matches('/');
+    let slash = if context.is_empty() { "" } else { "/" };
+    Some(format!("http://localhost:{}{slash}{context}", port.as_deref().unwrap_or("8080")))
+}
+
+/// The value the configuration gives a key without an environment and its variables: the last one of the
+/// application's own file, then of the files it includes, then the default. None when it is put together.
+fn written(layers: &Layers, key: &[String], depth: usize) -> Option<String> {
+    let root = |file: usize| &layers.files[layers.files[file].root].layer;
+    let mut entries: Vec<_> =
+        layers.definitions(key).into_iter().filter(|e| !matches!(root(e.file), Layer::Environment(_))).collect();
+    entries.sort_by_key(|e| match (&layers.files[e.file].layer, root(e.file)) {
+        (Layer::Main, _) => 2,
+        (_, Layer::Main) => 1,
+        _ => 0,
+    });
+    for entry in entries.iter().rev() {
+        if entry.kind != ValueKind::Substitution {
+            return entry.text.clone();
+        }
+        let span = entry.value_span?;
+        let mut references = layers.references.iter().filter(|r| r.file == entry.file);
+        let named = references.find(|r| span.start <= r.span.start && r.span.end <= span.end)?;
+        // A variable of the environment has no value here: what was written before it stays.
+        let value = match layers.environment_variable(named) {
+            None if depth < 8 => written(layers, &layers.resolved(named, usize::MAX - 1), depth + 1),
+            _ => None,
+        };
+        if value.is_some() || !named.optional {
+            return value;
+        }
+    }
+    None
 }
 
 /// The name a service is known by to its clients.
@@ -231,10 +290,27 @@ fn with_variable(address: &str, known: &Environments, env: Option<&str>) -> Opti
     Some(format!("{scheme}{{{{{name}}}}}{}", if holds_context { "" } else { context }))
 }
 
+/// A Ktor path with `{name}` for `{name?}`, `{name...}`, `*` and a regular expression.
+fn plain_parameters(url: &str) -> String {
+    let (plain, regex) = url.split_once("/Regex(").map_or((url, None), |(plain, regex)| (plain, Some(regex)));
+    let segment = |segment: &str| match segment {
+        "*" => "{segment}".to_owned(),
+        "{...}" => "{path}".to_owned(),
+        _ => segment.replace("...}", "}").replace("?}", "}"),
+    };
+    let mut out = plain.split('/').map(segment).collect::<Vec<_>>().join("/");
+    if let Some(regex) = regex {
+        let name = regex.split_once("(?<").and_then(|(_, rest)| rest.split_once('>')).map_or("path", |(name, _)| name);
+        out += &format!("/{{{name}}}");
+    }
+    out
+}
+
 pub(super) fn block(endpoint: &Endpoint, address: &str, known: &Environments, env: Option<&str>) -> String {
     let address = with_variable(address, known, env).unwrap_or_else(|| address.to_owned());
     let method = if endpoint.method == "ANY" { "GET" } else { endpoint.method.as_str() };
-    let path = endpoint.url.replace('{', "{{").replace('}', "}}");
+    let url = if endpoint.framework == "Ktor" { plain_parameters(&endpoint.url) } else { endpoint.url.clone() };
+    let path = url.replace('{', "{{").replace('}', "}}");
     let query = endpoint.query.iter().map(|q| match q.split_once('=') {
         Some(_) => q.clone(),
         None => format!("{q}={{{{{q}}}}}"),
@@ -287,6 +363,47 @@ mod tests {
             block(&e, "http://localhost:9100/shop", &none, None),
             "### Users.save\nPOST http://localhost:9100/shop/users/{{id}}?page=1&q={{q}}\nContent-Type: application/json\n\n{}\n"
         );
+    }
+
+    #[test]
+    fn the_parameters_of_a_ktor_path_become_variables() {
+        for (url, expected) in [
+            ("/orders/{id?}", "/orders/{{id}}"),
+            ("/files/{path...}", "/files/{{path}}"),
+            ("/assets/{...}", "/assets/{{path}}"),
+            ("/a/*/file-{n}.txt", "/a/{{segment}}/file-{{n}}.txt"),
+            ("/a/Regex(/(?<id>\\d+)/x)", "/a/{{id}}"),
+            ("/a/Regex(\\d+)", "/a/{{path}}"),
+        ] {
+            let e = Endpoint { url: url.into(), query: Vec::new(), body: false, ..endpoint(Path::new("A.kt"), "Ktor") };
+            let text = block(&e, "http://localhost:8080", &Environments::default(), None);
+            assert_eq!(text.lines().nth(1), Some(format!("POST http://localhost:8080{expected}").as_str()), "{url}");
+        }
+    }
+
+    #[test]
+    fn a_ktor_request_has_the_deployment_of_its_module() {
+        let of = |files: &[(&str, &str)]| address_of("Ktor", files);
+        let main = |text: &str| of(&[("application.conf", text)]);
+        assert_eq!(main("ktor.deployment.port = 9090"), "http://localhost:9090");
+        assert_eq!(main("ktor { deployment { port = 9090, port = ${?PORT} } }"), "http://localhost:9090");
+        assert_eq!(main("ktor.deployment { port = ${?PORT} }"), "http://localhost:8080");
+        assert_eq!(main("ktor.deployment { port = ${PORT} }"), "http://localhost:8080");
+        assert_eq!(main("ktor.deployment { port = 0, rootPath = \"/shop/\" }"), "http://localhost:8080/shop");
+        assert_eq!(main("http.port = 7000\nktor.deployment.port = ${http.port}"), "http://localhost:7000");
+        assert_eq!(main("ktor.deployment { port = \"70\"${x} }"), "http://localhost:8080");
+        assert_eq!(main("ktor.deployment.port = ${ktor.deployment.port}"), "http://localhost:8080");
+        let lines = "ktor {\r\n  deployment {\r\n    port = 9090\r\n    rootPath = заказы\r\n  }\r\n}\r\n";
+        assert_eq!(main(lines), "http://localhost:9090/заказы");
+        // The defaults, an included file and an environment's file.
+        let files = [
+            ("application.conf", "include \"server\"\nktor.deployment.rootPath = api"),
+            ("server.conf", "ktor.deployment { port = 7100, rootPath = old }"),
+            ("reference.conf", "ktor.deployment.port = 1000"),
+            ("application-prod.conf", "ktor.deployment.port = 80"),
+        ];
+        assert_eq!(of(&files), "http://localhost:7100/api");
+        assert_eq!(of(&[("other.conf", "ktor.deployment.port = 1")]), "http://localhost:8080");
     }
 
     /// The address of a Spring endpoint whose module has these resource files.

@@ -13,16 +13,23 @@ ConPTY runtime 1.25.260930003, embedded in Windows builds. Copyright (c) Microso
 Corporation. Licensed under MIT; see its [license](crates/ide-core/resources/conpty/LICENSE)
 and [package provenance](crates/ide-core/resources/conpty/README.md).
 
+## nginx documentation
+
+`crates/ide-language/src/conf/nginx/reference.tsv` lists nginx's directives and variables with the first sentence of
+their descriptions, extracted from the [nginx documentation](https://github.com/nginx/nginx.org) at `a13e0c8ca39d`.
+Copyright (C) 2002-2021 Igor Sysoev, Copyright (C) 2011-2026 Nginx, Inc. 2-clause BSD license, see
+[crates/ide-language/src/conf/nginx/LICENSE](crates/ide-language/src/conf/nginx/LICENSE).
+
 ## Project Lombok
 
-`java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
+`toolkits/java/lombok/lombok-1.18.48-openidea.4.jar` contains Project Lombok v1.18.48 with the Equinox
 classloader fix from [projectlombok/lombok#4059](https://github.com/projectlombok/lombok/pull/4059),
-the [compact record constructor builder fix](java/lombok/patches/builder-compact-constructor.patch),
-the [`@SneakyThrows` interface method fix](java/lombok/patches/sneaky-throws-interface-method.patch)
+the [compact record constructor builder fix](toolkits/java/lombok/patches/builder-compact-constructor.patch),
+the [`@SneakyThrows` interface method fix](toolkits/java/lombok/patches/sneaky-throws-interface-method.patch)
 and the ECJ constructor-call fix from [projectlombok/lombok#4089](https://github.com/projectlombok/lombok/pull/4089).
 Copyright (C) 2009-2021 The Project Lombok Authors. MIT license and bundled component
-notices are retained in [java/lombok/LICENSE](java/lombok/LICENSE) and inside the jar.
-Source tag, patch commits and build instructions: [java/lombok/README.md](java/lombok/README.md).
+notices are retained in [toolkits/java/lombok/LICENSE](toolkits/java/lombok/LICENSE) and inside the jar.
+Source tag, patch commits and build instructions: [toolkits/java/lombok/README.md](toolkits/java/lombok/README.md).
 
 ## JetBrains IntelliJ Platform icons
 

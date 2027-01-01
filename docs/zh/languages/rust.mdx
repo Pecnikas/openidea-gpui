@@ -76,6 +76,55 @@ OpenIDEA 读取 `Cargo.toml`（以及 `[workspace]` 的成员），自动识别�
 
 如果某个 `.rs` 文件上层的任何文件夹里都没有带 `[package]` 的 `Cargo.toml`，它会单独运行：不会生成 Cargo 项目，源文件旁也不会写入任何内容。`fn main` 左侧栏有图标，项目树的右键菜单也可以运行；只含测试的文件用 `rustc --test` 整体运行，单个测试和 `mod tests` 按名称运行。配置类型为 **Rust Single File**：源文件、编译器、编译参数（默认 `--edition 2024`）、程序参数，以及是否构建测试。编译器取自 **设置 › 语言 › Rust** 中选择的工具链的 `rustc`，否则取 `PATH` 中的；都没有时不会启动，也不会下载任何内容。二进制带调试信息，生成在运行缓存中各次启动独有的文件夹里，运行或调试会话结束后即删除。编译信息可点击跳转到文件和行。属于 Cargo 包的文件，以及示例、集成测试、基准测试和文档测试，仍由 Cargo 运行。
 
+## Axum 路由
+
+[Axum](/zh/guide/http-client#axum) 应用的路由会以完整路径列在 **端点** 工具窗口和随处搜索中；会让程序在启动时 panic 的路由会在输入时标记出来。
+
+## 异步代码中的阻塞调用
+
+在使用 Tokio 的文件中，`async fn` 和 `tokio::spawn(async { … })` 内会阻塞运行时线程的调用会被标记：`std::thread::sleep`、`futures::executor::block_on`、`reqwest::blocking::get` 和 `std::net::TcpStream::connect` 显示为警告，`std::fs` 的函数显示为弱警告。对于 `tokio::time` 或 `tokio::fs` 中有对应版本的调用，`Alt+Enter` 会替换并加上 `.await`。测试、闭包（例如传给 `spawn_blocking` 的闭包）以及 `main` 中的文件访问不会被标记。跨 `.await` 持有锁的问题由 Clippy 报告，可以将其选为外部 linter。
+
+这两项检查位于 **设置 › 编辑器 › 检查** 的 **Rust** 下。
+
+## GPUI 热重载
+
+对于依赖 `gpui` 0.3 或更高版本（或 `gpui-pre`）的包，运行配置中每个二进制文件都有一个 **hot reload** 条目，类型为 **GPUI Hot Reload**。它用 `dx serve --hot-patch` 启动应用：保存对 `render` 函数的修改后，crate 编译完成即显示在正在运行的窗口中，窗口状态保持不变。
+
+- 需要与 GPUI 匹配的 Dioxus CLI 版本。缺少 `dx` 时，提示中会给出对应的 `cargo install` 命令；IDE 不会自行安装。
+- GPUI 的 `hot-reload` 特性只在本次运行中启用，`Cargo.toml` 不变。构建使用单独的文件夹，因此首次构建与全新构建耗时相同。
+- `dx` 会更新二进制文件和工作区中的其他 crate，但不会更新同一个包中与 `src/main.rs` 并列的 `src/lib.rs`。启动这样的包时 IDE 会给出提示；请把视图或二进制文件放到单独的包中。
+- 修改结构体字段后需要重新启动。
+- `dx` 的遥测已关闭（配置的环境变量中有 `DX_TELEMETRY_ENABLED=false`）。
+
+**GPUI Actions** 插件（[`plugins/official/gpui`](https://github.com/l0ng-ai/openidea/tree/main/plugins/official/gpui)）提供从动作到其按键绑定、处理函数和菜单项，从按键绑定到处理函数，以及从处理函数到按键的装订区箭头，还有实时模板（`gpuiview`、`gpuicomp`、`gpuiactions`、`gpuikey`、`gpuion`、`gpuispawn`、`gpuitest`）和文件模板 **GPUI View**。
+
+GPUI 的检查器以 `路径:行:列` 显示元素的创建位置，把它粘贴到 **转到文件** 即可打开。
+
+依赖 `console-subscriber` 的包会多出两个运行配置：**cargo run … for tokio-console** 使用 `--cfg tokio_unstable` 构建；**tokio-console** 在控制台中显示正在运行的程序的任务，需要先执行 `cargo install tokio-console`。
+
+## SQL 与 sqlx
+
+- 字符串中的 SQL 无需注释即可高亮：完整语句（`SELECT … FROM`），或传给 sqlx 的 `query…` 函数和宏、`diesel::sql_query`、`QueryBuilder` 以及连接的 `query…` 和 `execute` 方法的字符串。`format!` 的值不算在内。
+- 在 **Database** 工具窗口连接数据源后，这些字符串可以补全表和列，数据库中不存在的表和列会被标记；`SELECT` 中的列需要带上表名（`a.owner`）才会检查。参见[编辑器指南](/zh/guide/editor)。
+- 如果查询没有返回 `query_as` 所用结构体某个字段对应的列，该结构体会被标记，无需数据库。支持 `rename`、`rename_all`、`default`、`skip` 和 `flatten`；含有 `*` 或未命名表达式的查询不检查。
+
+## Diesel
+
+- `diesel::table!` 宏会与已连接的数据库比较：数据库中不存在的表和列会被标记，宏中遗漏了列的表也会被标记。运行 **diesel migration run** 或 `diesel print-schema` 可使两者一致。
+- 带有 `#[diesel(table_name = …)]` 并派生 `Selectable`、`Insertable`、`AsChangeset` 或 `Identifiable` 的结构体，其字段会按对应 `table!` 宏中的列进行检查，宏在其他文件中也可以，无需数据库。
+- 含有 `diesel.toml` 的包会有 **diesel migration run**、**redo**、**revert** 和 **list** 运行配置。它们需要 Diesel CLI，CLI 从环境变量或 `.env` 读取 `DATABASE_URL`。
+- **工具 › New Diesel Migration…** 在 `diesel.toml` 指定的位置创建迁移文件夹，其中包含空的 `up.sql` 和 `down.sql`，不需要 CLI。
+
+## 检查依赖
+
+**工具 › Check Cargo Dependencies** 在工作区上运行以下已安装的工具，并在 **问题** 中列出结果：
+
+- `cargo-audit`：有安全公告、无人维护或已撤回的 crate，
+- `cargo-deny`（项目文件夹中有 `deny.toml` 时）：其错误和警告，
+- `cargo-machete`：包中未使用的依赖。
+
+问题显示在包含该 crate 的 `Cargo.toml` 条目上；如果是其他 crate 引入的，则显示在引入它的条目上。不会安装或修改任何内容；cargo-audit 和 cargo-deny 会下载 RustSec 公告数据库。
+
 ## 发布顺序
 
 在 **Cargo** 工具窗口选中一个工作区成员，点击 **Show Publish Order**（也在 **Tools** 菜单中），预览发布它需要做什么。对话框按依赖在前、该成员在最后的顺序列出所需的本地 crate，每个只列一次，仅用于开发的依赖不计入。每一步说明它为何出现以及有何阻碍：`publish = false`、没有版本号的路径依赖、依赖环，或期望来自 crates.io 却只发布到其他注册表的 crate 是阻碍项；工作区之外的路径依赖，或无法离线匹配的备用注册表则标为未知。某个版本是否已在注册表上不会被检查。按 Enter 打开该步骤的 `Cargo.toml`。这只是预览：不会发布任何内容，也不会修改清单。

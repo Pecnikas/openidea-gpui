@@ -16,6 +16,7 @@ pub mod debug;
 pub mod dependencies;
 pub mod deploy;
 pub mod devcontainer;
+pub mod diesel;
 pub mod django;
 pub mod doc;
 pub mod docker;
@@ -25,13 +26,18 @@ pub mod fs;
 pub mod github;
 pub mod go_modules;
 pub mod go_playground;
+pub mod go_related;
+pub mod gojet;
 pub mod heap;
 pub mod history;
 pub mod host_metrics;
 pub mod http;
 pub mod ios;
 pub mod java;
+pub mod jooq;
 pub mod jvm_icons;
+pub mod koin;
+pub(crate) mod ktor;
 pub(crate) mod library_classes;
 pub(crate) mod library_files;
 pub mod lsp;
@@ -123,13 +129,17 @@ ide_command::domains!(
     github: crate::ops::github,
     go_modules: crate::ops::go_modules,
     go_playground: crate::ops::go_playground,
+    go_related: crate::ops::go_related,
+    gojet: crate::ops::gojet,
     heap: crate::ops::heap,
     history: crate::ops::history,
     host_metrics: crate::ops::host_metrics,
     http: crate::ops::http,
     ios: crate::ops::ios,
     java: crate::ops::java,
+    jooq: crate::ops::jooq,
     jvm_icons: crate::ops::jvm_icons,
+    koin: crate::ops::koin,
     lsp: crate::ops::lsp,
     mcp: crate::mcp::service,
     mcp_reports: crate::mcp::reports,
@@ -155,6 +165,7 @@ ide_command::domains!(
     search: crate::ops::search,
     search_commands: crate::ops::search::commands,
     spell: crate::ops::spell,
+    diesel: crate::ops::diesel,
     ssh: crate::ops::ssh,
     svn: crate::ops::svn,
     stream_trace: crate::ops::stream_trace,
