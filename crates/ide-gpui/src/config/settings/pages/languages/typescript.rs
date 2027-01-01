@@ -1,5 +1,5 @@
-//! Languages & Frameworks › TypeScript (web: `LanguagePages.tsx` `TypeScriptPage`). Writing a `languages.*` key
-//! reconfigures the project's language servers: vtsls restarts with the chosen TypeScript, memory limit and log.
+//! Languages & Frameworks › TypeScript. Writing a `languages.*` key reconfigures the project's language servers: vtsls
+//! restarts with the chosen TypeScript, memory limit and log.
 
 use crate::config::settings::{Opt, PageSpec, Section, groups};
 
