@@ -1,5 +1,5 @@
-//! Syntax highlighting from a grammar's own `highlights.scm`, for languages the
-//! UI has no CodeMirror mode for.
+//! Syntax highlighting from a grammar's own `highlights.scm`, for languages
+//! without a highlighter of their own.
 //!
 //! Capture names follow the nvim-treesitter / Zed conventions (`@keyword`,
 //! `@string.special.symbol`, ...) and are folded into [`SyntaxHighlightKind`] by
