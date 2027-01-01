@@ -320,7 +320,7 @@ fn run_post_start(cmd: &LifecycleCommand, root: &Path, sink: &SharedSink, cancel
     progress(Some("Starting…".into()), false);
     let tail = Arc::new(Mutex::new(Vec::<String>::new()));
     let on_line = |name: Option<&str>, line: String| {
-        tracing::info!(target: "post_start", "{}{line}", name.map(|n| format!("[{n}] ")).unwrap_or_default());
+        tracing::info!(target: ide_core::redact::PROGRAM_OUTPUT, "{}{line}", name.map(|n| format!("[{n}] ")).unwrap_or_default());
         progress(Some(line.clone()), false);
         let mut tail = tail.lock();
         tail.push(match name {

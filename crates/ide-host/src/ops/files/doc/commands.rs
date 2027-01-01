@@ -29,7 +29,7 @@ pub async fn doc_open_virtual(host: &Host, window: &str, uri: String) -> IdeResu
     .await
 }
 
-/// The language and CodeMirror mode `path` is shown with in an editor, without opening
+/// The language and editor mode `path` is shown with in an editor, without opening
 /// it: previews of closed files and diffs. `first_line` is the shown text's (a revision's)
 /// for hashbang detection; without it the file's on disk counts.
 #[command(trust = always)]
@@ -242,7 +242,7 @@ pub async fn doc_folding(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec
     .await
 }
 
-/// Tree-sitter/built-in highlighting for languages the UI has no CodeMirror
+/// Tree-sitter/built-in highlighting for languages the client has no
 /// mode for (or supplements); empty without a query/parser or on large documents.
 #[command(trust = always)]
 pub async fn doc_highlights(host: &Host, window: &str, doc: DocId) -> IdeResult<SyntaxHighlights> {

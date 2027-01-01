@@ -1,5 +1,5 @@
-//! The Environment Variables dialog of a run configuration (web: `features/run/EnvDialog.tsx`):
-//! an editable table of user variables, Copy / Paste, and the inherited system variables.
+//! The Environment Variables dialog of a run configuration: an editable table of user variables, Copy / Paste, and the
+//! inherited system variables.
 
 use crate::backend::Backend;
 use crate::exec::run::parse_env;

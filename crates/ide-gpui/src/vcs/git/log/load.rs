@@ -215,6 +215,7 @@ impl Git {
     pub fn show_commit(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected = Some(id.clone());
         self.commit_files.clear();
+        self.commit_files_error = None;
         self.load_containing(id.clone(), cx);
         let files = self.backend.call(cx, {
             let id = id.clone();
@@ -222,10 +223,13 @@ impl Git {
         });
         let wanted = id.clone();
         cx.spawn(async move |this, cx| {
-            let files = files.await.unwrap_or_default();
+            let files = files.await;
             this.update(cx, |this, cx| {
                 if this.selected.as_deref() == Some(wanted.as_str()) {
-                    this.commit_files = files;
+                    match files {
+                        Ok(files) => this.commit_files = files,
+                        Err(e) => this.commit_files_error = Some(e.message),
+                    }
                     cx.notify();
                 }
             })

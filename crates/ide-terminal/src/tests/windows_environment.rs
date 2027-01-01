@@ -18,7 +18,7 @@ fn cmd(script: &str) -> TerminalOptions {
     }
 }
 
-/// Spawns `opts` and answers ConPTY's cursor-position query, as xterm.js does.
+/// Spawns `opts` and answers ConPTY's cursor-position query, as a terminal does.
 fn spawn(manager: &TerminalManager, opts: TerminalOptions) -> (TerminalInfo, Receiver<String>) {
     let (tx, rx) = mpsc::channel();
     let sink: SharedSink = Arc::new(|_| {});
