@@ -2,7 +2,7 @@
 //! translated to and from ACP. A codex thread is an ACP session; a subagent's thread is
 //! a subagent session of the thread that spawned it.
 
-mod commands;
+pub(crate) mod commands;
 mod powershell;
 mod translate;
 mod trust;
@@ -14,8 +14,9 @@ mod tests;
 
 use super::Shim;
 use crate::acp::AUTH_REQUIRED;
-use crate::provider::ProviderSpec;
-use crate::{AgentCommand, AgentCommandChoice, AgentCommandSource, SESSION_STATE_UPDATE};
+use crate::acp::openidea::SESSION_STATE_UPDATE;
+use crate::providers::provider::ProviderSpec;
+use crate::{AgentCommand, AgentCommandChoice, AgentCommandSource};
 use commands::{BuiltinCommand, ParsedCommand};
 use ide_jsonrpc::{Framing, Handler, Peer, RpcError, codes};
 use parking_lot::Mutex;
@@ -87,7 +88,7 @@ pub(crate) fn connect(
 pub(crate) async fn discover(
     spec: ProviderSpec,
     cwd: std::path::PathBuf,
-) -> Result<crate::catalogs::Discovered, String> {
+) -> Result<crate::providers::catalogs::Discovered, String> {
     let service_model = spec.service.as_ref().map(|s| s.model.clone());
     let spec = tokio::task::spawn_blocking({
         let cwd = cwd.clone();
@@ -106,7 +107,7 @@ pub(crate) async fn discover(
         Framing::Lines,
     )
     .map_err(|e| e.to_string())?;
-    let _stop = crate::catalogs::KillPeer(peer.clone());
+    let _stop = crate::providers::catalogs::KillPeer(peer.clone());
     tokio::time::timeout(Duration::from_secs(30), async {
         let _: Value = peer.request("initialize", initialize_params(), None).await.map_err(|e| e.to_string())?;
         peer.notify("initialized", Value::Null).map_err(|e| e.to_string())?;
@@ -136,7 +137,7 @@ pub(crate) async fn discover(
             settings.fit_effort(&models);
         }
         let options = translate::config_options(&models, &settings);
-        let config = crate::config::options_of(&json!({ "configOptions": options }));
+        let config = crate::task::config::options_of(&json!({ "configOptions": options }));
         let levels = models
             .iter()
             .map(|model| {
@@ -144,14 +145,14 @@ pub(crate) async fn discover(
                 settings.model = model.id.clone();
                 settings.fit_effort(&models);
                 let options = translate::config_options(&models, &settings);
-                let levels = crate::config::options_of(&json!({ "configOptions": options }))
+                let levels = crate::task::config::options_of(&json!({ "configOptions": options }))
                     .into_iter()
                     .filter(|o| matches!(o.category.as_deref(), Some("thought_level" | "model_config")))
                     .collect();
                 (model.id.clone(), levels)
             })
             .collect();
-        Ok(crate::catalogs::Discovered { config, commands: None, levels })
+        Ok(crate::providers::catalogs::Discovered { config, commands: None, levels })
     })
     .await
     .map_err(|_| "Codex model discovery timed out".to_owned())?
@@ -465,7 +466,7 @@ impl CodexShim {
 
     fn warning(&self, message: impl Into<String>) {
         if let Some(client) = self.client.get() {
-            let _ = client.notify(crate::WARNING_NOTIFICATION, json!({ "message": message.into() }));
+            let _ = client.notify(crate::acp::openidea::WARNING_NOTIFICATION, json!({ "message": message.into() }));
         }
     }
 
@@ -669,7 +670,7 @@ impl CodexShim {
             .and_then(|t| t.settings.as_mut())
             .ok_or_else(|| invalid(format!("no session {session}")))?;
         if option == translate::MODEL
-            && crate::config::asks_for_unlisted_model(params)
+            && crate::task::config::asks_for_unlisted_model(params)
             && !models.iter().any(|m| m.id == value)
         {
             settings.set_unlisted_model(value);
@@ -844,7 +845,10 @@ impl CodexShim {
             BuiltinCommand::Logout => {
                 self.call("account/logout", Value::Null).await?;
                 self.state.lock().rate_limits = None;
-                self.emit(session, json!({ "sessionUpdate": crate::LIMITS_UPDATE, "limits": [], "signedOut": true }));
+                self.emit(
+                    session,
+                    json!({ "sessionUpdate": crate::acp::openidea::LIMITS_UPDATE, "limits": [], "signedOut": true }),
+                );
                 self.say(session, "Logged out from Codex account.");
             }
             BuiltinCommand::Goal => self.goal_command(session, &command.rest).await?,
@@ -1157,7 +1161,10 @@ impl CodexShim {
             changed
         };
         if changed {
-            self.emit(session, json!({ "sessionUpdate": crate::BACKGROUND_TASKS_UPDATE, "tasks": tasks }));
+            self.emit(
+                session,
+                json!({ "sessionUpdate": crate::acp::openidea::BACKGROUND_TASKS_UPDATE, "tasks": tasks }),
+            );
         }
         running
     }

@@ -369,7 +369,7 @@ mod tests {
         assert_eq!(names("Auto.xcodeproj"), ["Auto"]);
         assert_eq!(names("Multi.xcodeproj"), ["App", "Ext", "Kit"]);
         if std::process::Command::new("xcodebuild").arg("-version").output().map_or(true, |o| !o.status.success()) {
-            eprintln!("skipped the comparison: no xcodebuild");
+            ide_core::needs::skipped("xcode", "xcodebuild is not installed");
             return;
         }
         let tmp = tempfile::tempdir().unwrap();

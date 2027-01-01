@@ -21,22 +21,14 @@ fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Whether svn is installed: skipped locally without it, a failure in CI (`CI` set).
+/// Whether svn is installed; says so where the test has to skip itself.
 fn have_svn() -> bool {
     have(&["svn", "svnadmin"])
 }
 
 /// Whether `tools` are installed, likewise.
 fn have(tools: &[&str]) -> bool {
-    let missing: Vec<&str> = tools.iter().copied().filter(|t| which(t).is_none()).collect();
-    if missing.is_empty() {
-        return true;
-    }
-    // Windows CI runners have no Subversion from a trusted source: the tests skip there.
-    if !cfg!(windows) && std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false") {
-        panic!("CI must install {missing:?} for the Subversion tests");
-    }
-    false
+    tools.iter().all(|t| ide_core::needs::on_path(t).is_some())
 }
 
 /// `path` as a `file://` URL, `file:///C:/…` on Windows.

@@ -46,6 +46,8 @@ threads=${TESTENV_THREADS:-$((cpus < mem ? cpus : mem))}
 
 out=$repo/target/testenv/results/$suite
 rm -rf "$out" && mkdir -p "$out" "$repo/target/tmp"
+# The tests that skip themselves write here (crates/ide-core/src/needs.rs), as the container's user.
+: > "$out/skips.jsonl" && chmod a+w "$out/skips.jsonl"
 # CARGO_TARGET_TMPDIR of the integration tests.
 chmod 1777 "$repo/target/tmp"
 
@@ -77,11 +79,13 @@ while IFS= read -r set; do
   done
   expr=$(list | while IFS= read -r line; do [ "$(settings <<< "$line")" != "$set" ] || printf '%s\n' "$line"; done | filter)
   docker exec "$name" rm -f "$meta/store/testenv/junit.xml"
-  docker exec -u "$user" "${env[@]}" -e NEXTEST_HIDE_PROGRESS_BAR=1 "$name" xvfb-run --auto-servernum \
+  docker exec -u "$user" "${env[@]}" -e OPENIDEA_SKIP_LOG="$out/skips.jsonl" -e NEXTEST_HIDE_PROGRESS_BAR=1 \
+    "$name" xvfb-run --auto-servernum \
     cargo-nextest nextest run --binaries-metadata "$meta/binaries.json" --cargo-metadata "$meta/cargo.json" \
     --config-file "$meta/nextest.toml" --profile testenv --run-ignored all \
     --test-threads "$threads" --no-fail-fast --no-tests pass -E "($expr) & ($only)" "${rest[@]}" || failed=$?
   n=$((n + 1))
   docker exec "$name" sh -c "cp '$meta/store/testenv/junit.xml' '$out/$n.xml' && chmod a+r '$out/$n.xml'" || true
 done < <(list | settings | sort -u)
+"$(dirname "$here")/scripts/skip-report.sh" "$out/skips.jsonl"
 exit "$failed"

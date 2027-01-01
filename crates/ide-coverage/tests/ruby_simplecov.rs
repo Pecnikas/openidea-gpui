@@ -9,7 +9,7 @@ use std::process::Command;
 
 fn ruby_with(gems: &[&str]) -> bool {
     let script = gems.iter().map(|g| format!("gem '{g}';")).collect::<String>();
-    Command::new("ruby").args(["-e", &script]).output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("simplecov", "ruby", &["-e", &script])
 }
 
 fn copy_dir(from: &Path, to: &Path) {
@@ -32,7 +32,7 @@ fn fixture() -> PathBuf {
 #[test]
 fn rake_test_with_coverage_reports_the_library_line_by_line() {
     if !ruby_with(&["rake", "minitest", "simplecov"]) {
-        return eprintln!("skipped: no ruby with rake, minitest and simplecov");
+        return;
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();

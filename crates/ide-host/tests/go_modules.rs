@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn go_available() -> bool {
-    std::process::Command::new("go").arg("version").output().is_ok_and(|o| o.status.success())
+    ide_core::needs::works("go", "go", &["version"])
 }
 
 fn answer(target: &str) -> (&'static str, String) {
