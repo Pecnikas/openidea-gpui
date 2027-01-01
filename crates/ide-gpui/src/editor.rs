@@ -1962,6 +1962,9 @@ impl DocView {
         if self.language == "kotlin" {
             return crate::jooq::related(self, window, cx);
         }
+        if self.language == "rust" {
+            return self.route_related(window, cx);
+        }
         let state = self.state.read(cx);
         let (text, offset) = (state.text().clone(), state.cursor());
         let (path, edits) = (self.path.clone(), self.edits);
@@ -2047,6 +2050,23 @@ impl DocView {
                         .collect();
                     intel.update(cx, |i, cx| i.pick("Related Symbol", items, cx))
                 }
+            },
+            window,
+            cx,
+        );
+    }
+
+    /// The function that answers the Axum route at the caret, or the routes of the function.
+    fn route_related(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (path, text, intel) = (self.path.clone(), self.text(cx), self.intel.clone());
+        self.ask(
+            move |host, w, _, _, pos| async move {
+                ide_host::ops::routes::routes_related(&host, &w, path.into(), text, pos).await
+            },
+            move |this, found, _, cx| match found.as_slice() {
+                [] => this.say(Level::Info, "No related symbols found".into(), cx),
+                [one] => intel.update(cx, |i, cx| i.open(one.path.to_path_buf(), Some(one.range.start), cx)),
+                _ => intel.update(cx, |i, cx| i.pick("Related Symbol", hints::goto_items(&found), cx)),
             },
             window,
             cx,
