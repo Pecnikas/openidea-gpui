@@ -1,9 +1,11 @@
 #!/bin/bash
 # Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone[:<k>/<n>]] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
-# Runs the tests of each package one test binary at a time (the library's unit tests, every
-# integration test, then the doctests) and deletes each binary after its run. ide-host and ide-gpui
-# have some 80 test binaries each, of several hundred MB; all of them at once need more disk than a
-# GitHub-hosted runner has. Keeps going after a failure and exits non-zero if any target failed.
+# Runs the tests of each package (the library's unit tests, every integration test, then the doctests) a batch
+# of test binaries at a time and deletes them after their run. ide-host and ide-gpui have hundreds of test
+# binaries, of some hundred MB to 1 GB each; all of them at once need more disk than a GitHub-hosted runner
+# has. One cargo call builds a batch, so that its binaries link side by side; the free disk space says how many
+# make a batch ($TEST_BATCH: a fixed number), the memory how many link at once. Keeps going after a failure and
+# exits non-zero if any target failed.
 # --skips names tests not to run, one per line: `<package>:<target> <test>` (target `lib` for the
 # unit tests, else the test file's name); `#` starts a comment.
 # --only runs just those names, for the macOS job that covers the Linux exclusions.
@@ -112,21 +114,105 @@ test_flags() {
   done
 }
 
+# A link of a test binary needs about 3 GB of memory (ide-host, ide-gpui), more than compiling most crates does.
+cpus=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo "${NUMBER_OF_PROCESSORS:-2}")
+if [ -r /proc/meminfo ]; then
+  memory=$(awk '/^MemTotal/ { print int($2 / 1048576 + 0.5) }' /proc/meminfo)
+else
+  memory=$(($(sysctl -n hw.memsize 2>/dev/null || echo 0) / 1073741824))
+fi
+link_jobs=$((memory / 3))
+[ "$link_jobs" -ge 1 ] || link_jobs=1
+[ "$link_jobs" -le "$cpus" ] || link_jobs=$cpus
+
+# How many test binaries may be on the disk at once: 1.5 GB each, 10 GB stay free.
+batch_size() {
+  local free n=${TEST_BATCH:-}
+  if [ -z "$n" ]; then
+    # On the project's runner target/ is a link to another place.
+    free=$(df -Pk "$([ -d target ] && echo target/ || echo .)" | awk 'NR == 2 { print int($4 / 1048576) }')
+    n=$(((free - 10) * 2 / 3))
+    [ "$n" -le 24 ] || n=24
+  fi
+  [ "$n" -ge 1 ] || n=1
+  echo "$n"
+}
+
+# The executables of the tests the cargo flags select, built.
+build() { # <package> <cargo flags...>
+  local pkg=$1
+  shift
+  cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
+    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
+}
+
+delete() { # <executables, one per line>
+  local exes
+  [ -n "$1" ] || return 0
+  mapfile -t exes <<< "$1"
+  rm -f -- "${exes[@]}"
+}
+
+# The targets of the next batch: the cargo flags of each.
+batch=()
+# The first batch of a package also compiles what it depends on, which takes all CPUs; so it has two targets,
+# which is enough to compile the library for its unit tests and for the integration tests at the same time.
+first_batch=true
+run_batch() { # <package>
+  local pkg=$1 flags=() jobs=(--jobs "$link_jobs") line out names
+  [ ${#batch[@]} -gt 0 ] || return 0
+  $first_batch && jobs=()
+  first_batch=false
+  for line in "${batch[@]}"; do flags+=($line); done
+  echo "::group::$pkg ${flags[*]}"
+  if ! out=$(build "$pkg" "${jobs[@]}" "${flags[@]}"); then
+    echo "::endgroup::"
+    if [ ${#batch[@]} -eq 1 ]; then
+      failed+=("$pkg ${flags[*]} (build)")
+    else
+      # One that does not build must not hide the others.
+      local targets=("${batch[@]}")
+      for line in "${targets[@]}"; do
+        batch=("$line")
+        run_batch "$pkg"
+      done
+    fi
+    batch=()
+    return
+  fi
+  if ! cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "${args[@]}" 2> >(tee "$errors" >&2); then
+    sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
+    # Cargo ends with the targets that failed: `-p ide-host --test svn`.
+    mapfile -t names < <(grep -oE '`-p [^`]+`' "$errors" | tr -d '`' | sort -u)
+    [ ${#names[@]} -gt 0 ] || names=("$pkg ${flags[*]}")
+    failed+=("${names[@]}")
+  fi
+  delete "$out"
+  batch=()
+  echo "::endgroup::"
+}
+
 run() { # <package> <target> <cargo target flags...>
   local pkg=$1 target=$2
   shift 2
   in_shard "$pkg:$target" || return 0
-  local skip=()
+  local skip=() most
   if [ -n "$skips_file" ]; then
     local name
     while read -r name; do skip+=("$name"); done < <(
       sed 's/#.*//' "$skips_file" | awk -v k="$pkg:$target" '$1 == k { print $2 }')
     if $only && [ ${#skip[@]} -eq 0 ]; then return; fi
   fi
+  if [ ${#skip[@]} -eq 0 ] && [ "$parts" -eq 1 ]; then
+    batch+=("$*")
+    if $first_batch; then most=2; else most=$(batch_size); fi
+    [ ${#batch[@]} -lt "$most" ] || run_batch "$pkg"
+    return
+  fi
+  # Some of its tests are left out: it runs by itself.
   echo "::group::$pkg $*"
-  local out exes
-  if ! out=$(cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
-    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'); then
+  local out
+  if ! out=$(build "$pkg" "$@"); then
     failed+=("$pkg $* (build)")
     echo "::endgroup::"
     return
@@ -168,7 +254,7 @@ run() { # <package> <target> <cargo target flags...>
     fi
     if [ ${#keep[@]} -eq 0 ]; then
       echo "no tests left to run"
-      [ -n "$out" ] && mapfile -t exes <<< "$out" && rm -f -- "${exes[@]}"
+      delete "$out"
       echo "::endgroup::"
       return
     fi
@@ -176,12 +262,14 @@ run() { # <package> <target> <cargo target flags...>
     run_args+=(--exact "${keep[@]}")
   fi
   cargo test --locked -p "$pkg" "$@" -- "${run_args[@]}" || failed+=("$pkg $*")
-  mapfile -t exes <<< "$out"
-  [ -n "$out" ] && rm -f -- "${exes[@]}"
+  delete "$out"
   echo "::endgroup::"
 }
 
+errors=$(mktemp)
+trap 'rm -f "$errors"' EXIT
 for pkg in "${pkgs[@]}"; do
+  first_batch=true
   kinds=$(jq -r --arg p "$pkg" '.packages[] | select(.name == $p) | .targets[] | "\(.kind | join(",")) \(.name)"' <<< "$meta")
   [ -n "$kinds" ] || { echo "::error::no package $pkg"; exit 1; }
   if $only; then
@@ -200,6 +288,7 @@ for pkg in "${pkgs[@]}"; do
       test) run "$pkg" "$name" --test "$name" ;;
     esac
   done <<< "$kinds"
+  run_batch "$pkg"
   if grep -Eq '^(lib|rlib)[ ,]' <<< "$kinds" && in_shard "$pkg:doc"; then
     echo "::group::$pkg --doc"
     cargo test --locked -p "$pkg" --doc || failed+=("$pkg --doc")
