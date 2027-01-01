@@ -4,10 +4,10 @@
 //! chooser whose last row creates a test from a template.
 
 use crate::lang::native::headersource::{HEADERS, SOURCES};
+use crate::navigate::quick::{Item, ItemRun};
 use crate::shell::workspace::Workspace;
 use crate::testing::testcreate;
 use crate::ui::prompt::Level;
-use crate::ui::quick::{Item, ItemRun};
 use gpui_kit::*;
 use ide_core::Pos;
 use ide_host::ops;

@@ -4,9 +4,9 @@
 use crate::app::locale;
 use crate::backend::Backend;
 use crate::lang::go::golang;
+use crate::navigate::quick::{QuickClose, QuickDown, QuickUp};
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::{Choice, Level, Prompt};
-use crate::ui::quick::{QuickClose, QuickDown, QuickUp};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
