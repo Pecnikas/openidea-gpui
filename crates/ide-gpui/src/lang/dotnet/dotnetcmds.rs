@@ -3,10 +3,10 @@
 
 use crate::app::locale::{message, messages, text};
 use crate::exec::build::Job;
+use crate::navigate::quick::{Item, ItemRun};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::dialog;
 use crate::ui::prompt::Level;
-use crate::ui::quick::{Item, ItemRun};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::checkbox::Checkbox;
