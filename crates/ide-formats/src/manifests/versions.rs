@@ -180,13 +180,9 @@ fn of_dependency<'p>(path: &'p [String]) -> Option<&'p [String]> {
     path.get(from..)
 }
 
-/// The key that names a package where a manifest gives each of them a table: `[dependencies.serde]`.
-fn named_by_table(at: &At<'_>, rest: &[String], text: &str, out: &mut Paints) {
-    let in_header = || {
-        let line = text[..at.span.start].rsplit('\n').next().unwrap_or_default();
-        line.trim_start().starts_with('[')
-    };
-    if at.kind == Kind::Key && rest.len() == 1 && in_header() {
+/// The key that names a package, as in `package.json`: `serde = "1"`, `[dependencies.serde]`.
+fn name(at: &At<'_>, rest: &[String], out: &mut Paints) {
+    if at.kind == Kind::Key && rest.len() == 1 {
         out.push((at.span.clone(), Role::Package));
     }
 }
@@ -194,7 +190,7 @@ fn named_by_table(at: &At<'_>, rest: &[String], text: &str, out: &mut Paints) {
 pub(super) fn cargo(text: &str, at: &At<'_>, out: &mut Paints) {
     let (value, start) = (&text[at.span.clone()], at.span.start);
     if let Some(rest) = of_dependency(at.path) {
-        named_by_table(at, rest, text, out);
+        name(at, rest, out);
         if at.kind != Kind::String {
             return;
         }
@@ -266,7 +262,7 @@ pub(super) fn pyproject(text: &str, at: &At<'_>, out: &mut Paints) {
         rest = at.path.get(way.len()..);
     }
     if let Some(rest) = rest {
-        named_by_table(at, rest, text, out);
+        name(at, rest, out);
     }
     if at.kind != Kind::String {
         return;

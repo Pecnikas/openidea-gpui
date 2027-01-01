@@ -8,6 +8,9 @@
 
 mod golang;
 mod gradle;
+pub mod links;
+#[cfg(test)]
+mod links_tests;
 pub mod npm;
 mod scan;
 mod shell;

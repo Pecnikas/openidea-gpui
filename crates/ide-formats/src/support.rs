@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 ///
 /// A line per format, nothing else: branches that each add one do not collide. Keep them in alphabetical order.
 pub static SUPPORTED: &[(&str, &dyn Support)] = &[
+    ("go.sum", &crate::manifests::links::GoSum),
     ("graphql", &crate::graphql::Graphql),
     ("hocon", &crate::conf::Hocon),
     ("just", &crate::just::Just),
